@@ -1749,8 +1749,7 @@ Admin measures and retention (`POST /api/v1/admin/measures` and `/retention`; th
   retention (RES-4); an empty window has no day to count; and the read is exact or refused within the walks' row
   bound (RES-7). Accepted, 2026-11-29.
 - `active_users`, `new_users`, `opened_reports` and `resolved_reports` without both dates answer 422; Mastodon
-  answers 500, a server error Kopje does not reproduce; `active_users` joined the in-range keys here. Accepted,
-  2026-11-29.
+  answers 500, a server error Kopje does not reproduce. Accepted, 2026-11-29.
 - `start_at` and `end_at` (of measures and of retention) are read as ISO 8601 only, and only when both the date
   written and the UTC instant lie from 1583-01-01 to 9998-12-31; any other value answers 422 `Invalid date
   supplied` to the OAuth admin, as an unreadable date does. The bound keeps every date of the answer in

@@ -14,9 +14,7 @@ import { reservationOf } from "./remote-media";
 //
 // - active_users: the local accounts with a login on each UTC day (activity_logins, instance-activity.ts), counted
 //   exactly where Mastodon's HyperLogLog estimates (activeUsers): not a walk, one read of at most MEASURE_ROWS + 1
-//   candidate login rows of the days kept at the Store's clock (storeNow, activeLogins), so a day before the kept days,
-//   which a prune before it may have deleted, is never counted (a future day's row stored early is the exception,
-//   instance-activity.ts activityKeptDays).
+//   candidate login rows of the days kept at the Store's clock (storeNow, activeLogins; its edges: RES-4).
 // - new_users: the local accounts by local_accounts.created_at (new_users_measure.rb).
 // - opened_reports: the reports, local and inbound, by created_at (opened_reports_measure.rb).
 // - resolved_reports: the resolved reports by action_taken_at (resolved_reports_measure.rb); an unresolved report's
@@ -406,27 +404,33 @@ function bucketDays(period: MeasurePeriod | null, inRange: boolean): { lo: strin
 // MEASURE_ROWS + 1 candidate rows; more than MEASURE_ROWS candidates answer `too_many`. Mastodon's HyperLogLog
 // estimates; this counts.
 function activeUsers(db: Db, period: MeasurePeriod | null, storeNow: number): MeasureResult {
-  const { current, previous } = period ?? { current: { first: 0, last: -1 }, previous: { first: 0, last: -1 } };
-  if (current.first > current.last) {
+  if (period === null || period.current.first > period.current.last) {
     return { status: "ok", measure: { total: 0, previousTotal: 0, data: [] } };
   }
+  const { current, previous } = period;
   const rows = activeLogins(db, dayString(previous.first), dayString(current.last), storeNow, MEASURE_ROWS + 1);
   if (rows.length > MEASURE_ROWS) {
     return { status: "too_many", rows: "logins" };
   }
-  const accounts = (window: DayWindow) => {
-    const [first, last] = [dayString(window.first), dayString(window.last)];
-    return new Set(rows.filter((row) => row.day >= first && row.day <= last).map((row) => row.account_id)).size;
-  };
+  // The read spans the previous window's first day to the current one's last, which ends where the other begins.
+  const [currentFirst, previousLast] = [dayString(current.first), dayString(previous.last)];
+  const currentAccounts = new Set<string>();
+  const previousAccounts = new Set<string>();
   const perDay = new Map<string, number>();
   for (const row of rows) {
-    perDay.set(row.day, (perDay.get(row.day) ?? 0) + 1);
+    if (row.day >= currentFirst) {
+      currentAccounts.add(row.account_id);
+      perDay.set(row.day, (perDay.get(row.day) ?? 0) + 1);
+    }
+    if (row.day <= previousLast) {
+      previousAccounts.add(row.account_id);
+    }
   }
   const data = Array.from({ length: current.last - current.first + 1 }, (_, i) => {
     const day = dayString(current.first + i);
     return { date: `${day}T00:00:00Z`, value: perDay.get(day) ?? 0 };
   });
-  return { status: "ok", measure: { total: accounts(current), previousTotal: accounts(previous), data } };
+  return { status: "ok", measure: { total: currentAccounts.size, previousTotal: previousAccounts.size, data } };
 }
 
 function measureOf(
