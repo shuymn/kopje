@@ -1826,8 +1826,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   (MD-2); dimensions and retention answer `[]`. Any other caller is refused by the gate (403 `Forbidden`) before the
   body is read, in Mastodon 4.7.5's refusal order.
   `src/domain/admin-domain-blocks.ts`, `src/domain/admin-measures.ts`; `test/admin-domain-blocks.test.ts`,
-  `test/admin-measures.test.ts`, `test/admin-measures-keys.test.ts`, `test/admin-measures-bounds.test.ts`,
-  `test/admin-domain-blocks-replay.test.ts`.
+  `test/admin-measures.test.ts`, `test/admin-measures-keys.test.ts`, `test/admin-measures-media.test.ts`,
+  `test/admin-measures-bounds.test.ts`, `test/admin-domain-blocks-replay.test.ts`.
   Announcements are the Access admin's (AUTH-5), never the OAuth admin's; each write logs its row in its own transaction
   (`test/admin-announcements.test.ts`, `test/cli.test.ts`).
   Trends reviews are the Access admin's too (`/admin/trends`, `kopje-admin trends`: AUTH-5), hashtags, statuses, links
