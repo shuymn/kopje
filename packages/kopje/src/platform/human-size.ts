@@ -17,25 +17,23 @@ const SIGNIFICANT = 3;
 // The digits before the decimal point of x > 0, as Rails' digit_count computes them.
 const digitCount = (x: number) => Math.floor(Math.log10(x) + 1);
 
-// The decimal string `value` (no exponent, positive) rounded half up to `places` decimals (negative: to tens and more),
-// without trailing zeros.
+// The decimal string `value` (positive, no exponent and no trailing fractional zeros, as Number::toString writes one in
+// [1, 1024)) rounded half up to `places` decimals (negative: to tens and more), without trailing zeros.
 function roundHalfUp(value: string, places: number): string {
   const [whole = "", fraction = ""] = value.split(".");
-  const digits = BigInt(whole + fraction);
   const drop = fraction.length - places;
-  let kept = digits;
-  let scale = fraction.length;
-  if (drop > 0) {
-    const divisor = 10n ** BigInt(drop);
-    kept = digits / divisor + (2n * (digits % divisor) >= divisor ? 1n : 0n);
-    scale = places;
+  if (drop <= 0) {
+    return value;
   }
-  if (scale <= 0) {
-    return String(kept * 10n ** BigInt(-scale));
+  const digits = BigInt(whole + fraction);
+  const divisor = 10n ** BigInt(drop);
+  const kept = digits / divisor + (2n * (digits % divisor) >= divisor ? 1n : 0n);
+  if (places <= 0) {
+    return String(kept * 10n ** BigInt(-places));
   }
-  const text = String(kept).padStart(scale + 1, "0");
-  const decimals = text.slice(-scale).replace(/0+$/, "");
-  return decimals === "" ? text.slice(0, -scale) : `${text.slice(0, -scale)}.${decimals}`;
+  const text = String(kept).padStart(places + 1, "0");
+  const decimals = text.slice(-places).replace(/0+$/, "");
+  return decimals === "" ? text.slice(0, -places) : `${text.slice(0, -places)}.${decimals}`;
 }
 
 // `bytes`, a safe integer of at least 0.

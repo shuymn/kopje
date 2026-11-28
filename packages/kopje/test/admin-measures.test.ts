@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { adminMeasure, MEASURE_DAYS, MEASURE_ROWS, MEDIA_CHARGE_MAX } from "../src/domain/admin-measures";
+import { adminMeasure, MEASURE_DAYS, MEASURE_ROWS } from "../src/domain/admin-measures";
 import { SEVER_ROUND } from "../src/domain/remote-suspension";
 import { MAX_MEASURE_KEYS } from "../src/mastodon/admin";
 import {
@@ -12,6 +12,7 @@ import {
   measure,
   measureInput,
   MEASURES,
+  MEDIA_CHARGE_MAX,
   remoteAccountsOn,
 } from "./admin-measure-helpers";
 import { bearer, form, json, sql, userToken } from "./api-helpers";

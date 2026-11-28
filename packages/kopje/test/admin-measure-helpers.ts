@@ -1,4 +1,7 @@
-import type { MeasureInput } from "../src/domain/admin-measures";
+import { expect } from "vitest";
+
+import { type MeasureInput, MEDIA_FILES } from "../src/domain/admin-measures";
+import { STILL_CHARGE_MAX } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -22,6 +25,38 @@ export async function measure(w: World, body: Record<string, unknown>, token: st
   const init = json(body);
   const response = await w.h.request(MEASURES, token === null ? init : bearer(token, init));
   return { status: response.status, body: await response.json<unknown>() };
+}
+
+// The one measure a 200 answer holds.
+export async function only(w: World, body: Record<string, unknown>): Promise<Measure> {
+  const answer = await measure(w, body);
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  const measures = answer.body as Measure[];
+  expect(measures).toHaveLength(1);
+  return measures[0]!;
+}
+
+// The most one counted instance_media_attachments slot's bytes can be: its file at the largest reservation
+// (MEDIA_FILES) and a video's recorded still at STILL_CHARGE_MAX.
+export const MEDIA_CHARGE_MAX = Math.max(...MEDIA_FILES.map((file) => file.max)) + STILL_CHARGE_MAX;
+
+// The distinct domains of the Store's accounts.
+export async function knownDomains(w: Pick<World, "h">): Promise<number> {
+  return (
+    await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
+  )[0]!.n;
+}
+
+// `n` new domains, unrelated to any other, each with one account.
+export async function padDomains(w: Pick<World, "h">, n: number): Promise<void> {
+  await sql(
+    w.h.store,
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+		INSERT INTO accounts (id, uri, username, domain)
+		SELECT printf('%018d', 8000000000000 + ?2 + i), 'https://p' || (?2 + i) || '.example/u', 'u', 'p' || (?2 + i) || '.example' FROM n`,
+    n,
+    await knownDomains(w),
+  );
 }
 
 // The admin's credential and a measure's input, for a Store operation run directly.

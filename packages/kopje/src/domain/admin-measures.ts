@@ -232,9 +232,6 @@ export const MEDIA_FILES = (["attachment", "thumbnail"] as const).flatMap((kind)
   }),
 );
 
-// The most one counted slot's bytes can be: its file at its reservation and a video's recorded still.
-export const MEDIA_CHARGE_MAX = Math.max(...MEDIA_FILES.map((file) => file.max)) + STILL_CHARGE_MAX;
-
 // Each candidate's account `a`, then its slots `m` (an account without one is one candidate), and for MEDIA_KINDS the
 // slot's stored object `o`, its still `st` and its attachment row `x`, each by a unique key inside the capped stage.
 const MEDIA_JOINS = `
@@ -246,7 +243,7 @@ const MEDIA_JOINS = `
 // A kept slot's bytes: its object's charge less a queued still's (a claim's reservation, or 0), so a recorded still
 // counts. NULL, unreadable, for a ledger no writer of remote-media.ts and remote-media-stills.ts produces: no object
 // for the token (B1), an object not stored (B2), of another slot (B3) or kind (B4), no attachment row or one of
-// another account (B5), a still of a slot that takes none (B6, stillQualifiesSql), a queued still charged other than
+// another account (B5), a still of a slot other than a video attachment's (B6), a queued still charged other than
 // 0 or a claim's STILL_OUTPUT_LIMIT with no outcome (B7), a recorded still outside 1 to STILL_CHARGE_MAX (B8), or a
 // file (the charge less any still's) outside 0 to the reservation of its kind and category (B9).
 const MEDIA_VALUE = `CASE WHEN o.token IS NULL OR o.state <> 'stored' OR o.slot_id IS NOT m.id OR o.kind IS NOT m.kind
@@ -398,8 +395,9 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
     days?.hi ?? null,
     dated,
   );
-  // What a counted bucket adds: its candidates, or a value walk's sum of their values.
-  const amount = (bucket: Bucket) => (walk.value === undefined ? bucket.n : (bucket.s ?? 0));
+  // What a counted bucket adds: its candidates, or a value walk's sum of their values; a day with none adds 0.
+  const amount = (bucket: Bucket | undefined) =>
+    bucket === undefined ? 0 : walk.value === undefined ? bucket.n : (bucket.s ?? 0);
   let candidates = 0;
   let counted = 0;
   let unreadable = 0;
@@ -429,10 +427,7 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
   if (unreadable > 0) {
     return { status: "unreadable" };
   }
-  const data = series((date) => {
-    const bucket = byDay.get(dayNumber(date));
-    return bucket === undefined ? 0 : amount(bucket);
-  });
+  const data = series((date) => amount(byDay.get(dayNumber(date))));
   if (inRange && period !== null) {
     const current = windowCount(byDay, period.current);
     return { status: "ok", measure: { total: current, previousTotal: windowCount(byDay, period.previous), data } };

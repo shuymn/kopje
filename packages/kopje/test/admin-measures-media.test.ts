@@ -5,14 +5,23 @@ import {
   adminMeasure,
   MEASURE_DOMAINS,
   MEASURE_ROWS,
-  MEDIA_CHARGE_MAX,
   MEDIA_FILES,
   walkOf,
   walkSql,
 } from "../src/domain/admin-measures";
 import { STILL_OUTPUT_LIMIT } from "../src/platform/av-bytes";
 import { REMOTE_MEDIA_ACCOUNT_INDEX } from "../src/platform/stored-bounds";
-import { cachedFile, type Measure, measure, measureInput, remoteAccountsOn } from "./admin-measure-helpers";
+import {
+  cachedFile,
+  type CachedFile,
+  knownDomains,
+  measure,
+  MEDIA_CHARGE_MAX,
+  measureInput,
+  only,
+  padDomains,
+  remoteAccountsOn,
+} from "./admin-measure-helpers";
 import { bearer, json, sql } from "./api-helpers";
 import { plannedRun } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
@@ -34,14 +43,6 @@ const media = (domain: unknown, extra: Record<string, unknown> = {}, top: Record
   instance_media_attachments: { domain, ...extra },
   ...top,
 });
-
-async function only(w: World, body: Record<string, unknown>): Promise<Measure> {
-  const answer = await measure(w, body);
-  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-  const measures = answer.body as Measure[];
-  expect(measures).toHaveLength(1);
-  return measures[0]!;
-}
 
 // `n` new accounts on `domain`, their ids.
 async function accountsOn(w: World, n: number, domain: string): Promise<string[]> {
@@ -245,161 +246,105 @@ describe("the stored times a dated request needs (D12)", () => {
 });
 
 describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
-  // Each fixture: one file on its own domain, made as the writers make it, then changed to the state no writer makes.
-  type Fixture = { name: string; make: (w: World, account: string) => Promise<void> };
+  // Each fixture: one file on its own domain, made as the writers make it (`file`), then, with `change`, changed to the
+  // state no writer makes.
+  type Fixture = {
+    name: string;
+    file: Parameters<typeof cachedFile>[2];
+    change?: (w: World, file: CachedFile) => Promise<unknown>;
+  };
   const update = (w: World, statement: string, ...params: SqlStorageValue[]) => sql(w.h.store, statement, ...params);
+  // A statement run past the tables' CHECKs, as an edited Store could hold its row.
+  const pastChecks = async (w: World, statement: string, ...params: SqlStorageValue[]) => {
+    await update(w, "PRAGMA ignore_check_constraints = 1");
+    await update(w, statement, ...params);
+    await update(w, "PRAGMA ignore_check_constraints = 0");
+  };
   const fixtures: Fixture[] = [
     {
       name: "B1 no object for the slot's token",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, { charge: 100 });
-        await update(w, "DELETE FROM remote_media_objects WHERE token = ?", file.token);
-      },
+      file: { charge: 100 },
+      change: (w, file) => update(w, "DELETE FROM remote_media_objects WHERE token = ?", file.token),
     },
     {
       name: "B2 a reserved object",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, { charge: 100 });
-        await update(
+      file: { charge: 100 },
+      change: (w, file) =>
+        update(
           w,
           "UPDATE remote_media_objects SET state = 'reserved', content_type = NULL, stored_at = NULL WHERE token = ?",
           file.token,
-        );
-      },
+        ),
     },
     {
       name: "B3 an object of another slot",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, { charge: 100 });
-        await update(w, "UPDATE remote_media_objects SET slot_id = 999999 WHERE token = ?", file.token);
-      },
+      file: { charge: 100 },
+      change: (w, file) => update(w, "UPDATE remote_media_objects SET slot_id = 999999 WHERE token = ?", file.token),
     },
     {
       name: "B4 an object of another kind",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, { charge: 100 });
-        await update(w, "UPDATE remote_media_objects SET kind = 'avatar' WHERE token = ?", file.token);
-      },
+      file: { charge: 100 },
+      change: (w, file) => update(w, "UPDATE remote_media_objects SET kind = 'avatar' WHERE token = ?", file.token),
     },
     {
       name: "B5 no attachment row",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, { charge: 100 });
-        await update(w, "DELETE FROM media_attachments WHERE id = ?", file.attachment);
-      },
+      file: { charge: 100 },
+      change: (w, file) => update(w, "DELETE FROM media_attachments WHERE id = ?", file.attachment),
     },
     {
       name: "B5 an attachment row of another account",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, { charge: 100 });
-        await update(w, "UPDATE media_attachments SET account_id = ? WHERE id = ?", w.alice.id, file.attachment);
-      },
+      file: { charge: 100 },
+      change: (w, file) =>
+        update(w, "UPDATE media_attachments SET account_id = ? WHERE id = ?", w.alice.id, file.attachment),
     },
     {
       name: "B6 a still of a thumbnail",
-      make: async (w, account) => {
-        await cachedFile(w, account, { kind: "thumbnail", charge: 100, still: { state: "queued", charge: 0 } });
-      },
+      file: { kind: "thumbnail", charge: 100, still: { state: "queued", charge: 0 } },
     },
-    {
-      name: "B6 a still of an image attachment",
-      make: async (w, account) => {
-        await cachedFile(w, account, { charge: 100, still: { state: "queued", charge: 0 } });
-      },
-    },
+    { name: "B6 a still of an image attachment", file: { charge: 100, still: { state: "queued", charge: 0 } } },
     {
       name: "B6 a still of a video thumbnail",
-      make: async (w, account) => {
-        await cachedFile(w, account, {
-          kind: "thumbnail",
-          category: "video",
-          charge: 100,
-          still: { state: "queued", charge: 0 },
-        });
-      },
+      file: { kind: "thumbnail", category: "video", charge: 100, still: { state: "queued", charge: 0 } },
     },
     {
       name: "B7 a queued still charged 400",
-      make: async (w, account) => {
-        await cachedFile(w, account, {
-          category: "video",
-          charge: 1_000,
-          still: { state: "queued", charge: 400, claims: 1 },
-        });
-      },
+      file: { category: "video", charge: 1_000, still: { state: "queued", charge: 400, claims: 1 } },
     },
     {
       name: "B7 a queued reservation with no claim",
-      make: async (w, account) => {
-        await cachedFile(w, account, {
-          category: "video",
-          charge: 1_000 + STILL_OUTPUT_LIMIT,
-          still: { state: "queued", charge: STILL_OUTPUT_LIMIT, claims: 0 },
-        });
+      file: {
+        category: "video",
+        charge: 1_000 + STILL_OUTPUT_LIMIT,
+        still: { state: "queued", charge: STILL_OUTPUT_LIMIT, claims: 0 },
       },
     },
     {
-      // Past the table's CHECK (a queued still with an outcome holds no charge), as an edited Store could hold it.
+      // Past the table's CHECK (a queued still with an outcome holds no charge).
       name: "B7 a queued reservation with an outcome",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, {
-          category: "video",
-          charge: 1_000 + STILL_OUTPUT_LIMIT,
-          still: { state: "queued", charge: STILL_OUTPUT_LIMIT, claims: 1 },
-        });
-        await update(w, "PRAGMA ignore_check_constraints = 1");
-        await update(w, "UPDATE remote_media_stills SET outcome = 'retry' WHERE token = ?", file.token);
-        await update(w, "PRAGMA ignore_check_constraints = 0");
+      file: {
+        category: "video",
+        charge: 1_000 + STILL_OUTPUT_LIMIT,
+        still: { state: "queued", charge: STILL_OUTPUT_LIMIT, claims: 1 },
       },
+      change: (w, file) =>
+        pastChecks(w, "UPDATE remote_media_stills SET outcome = 'retry' WHERE token = ?", file.token),
     },
     {
       name: "B8 a recorded still charged 0",
-      make: async (w, account) => {
-        const file = await cachedFile(w, account, {
-          category: "video",
-          charge: 1_000,
-          still: { state: "stored", charge: 1 },
-        });
-        await update(w, "PRAGMA ignore_check_constraints = 1");
-        await update(w, "UPDATE remote_media_stills SET still_charge = 0 WHERE token = ?", file.token);
-        await update(w, "PRAGMA ignore_check_constraints = 0");
-      },
+      file: { category: "video", charge: 1_000, still: { state: "stored", charge: 1 } },
+      change: (w, file) => pastChecks(w, "UPDATE remote_media_stills SET still_charge = 0 WHERE token = ?", file.token),
     },
-    {
-      name: "B9 a thumbnail past its reservation",
-      make: async (w, account) => {
-        await cachedFile(w, account, { kind: "thumbnail", charge: 2_097_152 });
-      },
-    },
-    {
-      name: "B9 an image past its reservation",
-      make: async (w, account) => {
-        await cachedFile(w, account, { charge: 18_874_367 });
-      },
-    },
-    {
-      name: "B9 a video past its reservation",
-      make: async (w, account) => {
-        await cachedFile(w, account, { category: "video", charge: 41_943_040 });
-      },
-    },
-    {
-      name: "B9 an audio file past its reservation",
-      make: async (w, account) => {
-        await cachedFile(w, account, { category: "audio", charge: 41_943_040 });
-      },
-    },
+    { name: "B9 a thumbnail past its reservation", file: { kind: "thumbnail", charge: 2_097_152 } },
+    { name: "B9 an image past its reservation", file: { charge: 18_874_367 } },
+    { name: "B9 a video past its reservation", file: { category: "video", charge: 41_943_040 } },
+    { name: "B9 an audio file past its reservation", file: { category: "audio", charge: 41_943_040 } },
     {
       name: "B9 a thumbnail of a video, which takes no reservation",
-      make: async (w, account) => {
-        await cachedFile(w, account, { kind: "thumbnail", category: "video", charge: 100 });
-      },
+      file: { kind: "thumbnail", category: "video", charge: 100 },
     },
     {
       name: "B9 a still charged more than its object",
-      make: async (w, account) => {
-        await cachedFile(w, account, { category: "video", charge: 3, still: { state: "stored", charge: 5 } });
-      },
+      file: { category: "video", charge: 3, still: { state: "stored", charge: 5 } },
     },
   ];
 
@@ -411,7 +356,8 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
       // A readable file beside it: the domain answers until the fixture breaks its own.
       await cachedFile(w, account!, { charge: 10 });
       expect((await only(w, media(domain))).total, fixture.name).toBe("10");
-      await fixture.make(w, account!);
+      const file = await cachedFile(w, account!, fixture.file);
+      await fixture.change?.(w, file);
       expect(await measure(w, media(domain)), fixture.name).toEqual(unreadable);
       expect(await measure(w, media(domain, {}, RANGE)), fixture.name).toEqual(unreadable);
     }
@@ -509,19 +455,8 @@ describe("the caps of instance_media_attachments", () => {
     const w = await world();
     const [a] = await accountsOn(w, 1, D);
     await cachedFile(w, a!, { charge: 64 });
-    const known = async () =>
-      (
-        await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
-      )[0]!.n;
-    const pad = async (n: number) =>
-      sql(
-        w.h.store,
-        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
-				INSERT INTO accounts (id, uri, username, domain)
-				SELECT printf('%018d', 8000000000000 + ?2 + i), 'https://p' || (?2 + i) || '.example/u', 'u', 'p' || (?2 + i) || '.example' FROM n`,
-        n,
-        await known(),
-      );
+    const known = () => knownDomains(w);
+    const pad = (n: number) => padDomains(w, n);
     await pad(MEASURE_DOMAINS - (await known()));
     expect(await known()).toBe(MEASURE_DOMAINS);
     expect((await only(w, media(D, { include_subdomains: true }))).total).toBe("64");

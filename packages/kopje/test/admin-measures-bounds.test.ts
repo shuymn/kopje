@@ -19,10 +19,12 @@ import {
 import {
   followed,
   followersOn,
+  knownDomains,
   localAccounts,
   type Measure,
   measure,
   measureInput,
+  padDomains,
   remoteAccountsOn,
   reportsOf,
   videosOf,
@@ -48,24 +50,15 @@ function periodOf(start: string, end: string): MeasurePeriod {
   return period;
 }
 
-// Every served measure is a walk.
-const WALKED: readonly ServedMeasure[] = SERVED_MEASURES;
-
-// The walk's statement as SQLite compiles it: its plan and the opcodes of a Bloom filter (FilterAdd, Filter).
-async function compiled(w: World, key: ServedMeasure, includeSubdomains: boolean) {
+// The opcodes of a Bloom filter (FilterAdd, Filter) in the walk's statement as SQLite compiles it.
+async function bloomOpcodes(w: World, key: ServedMeasure, includeSubdomains: boolean): Promise<number> {
   return runInDurableObject(w.h.store, (_instance, state) => {
     const query = walkSql(walkOf(key, includeSubdomains));
     const params = ["d.example", includeSubdomains ? 1 : 0, "2026-10-01", "2026-10-02", 1];
-    return {
-      plan: state.storage.sql
-        .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
-        .toArray()
-        .map((row) => row.detail),
-      bloom: state.storage.sql
-        .exec<{ opcode: string }>(`EXPLAIN ${query}`, ...params)
-        .toArray()
-        .filter((row) => row.opcode === "FilterAdd" || row.opcode === "Filter").length,
-    };
+    return state.storage.sql
+      .exec<{ opcode: string }>(`EXPLAIN ${query}`, ...params)
+      .toArray()
+      .filter((row) => row.opcode === "FilterAdd" || row.opcode === "Filter").length;
   });
 }
 
@@ -99,13 +92,13 @@ describe("the walks under stale statistics (RES-7)", () => {
     await videosOf(w, "a.domain IN ('sub.d.example', 'later.example')");
     const capture = async () => {
       const out: Record<string, { rows: number; plan: string[]; bloom: number }> = {};
-      for (const key of WALKED) {
+      for (const key of SERVED_MEASURES) {
         for (const includeSubdomains of [false, true]) {
           const run = await walked(w, key, { includeSubdomains, period: periodOf("2026-10-01", "2026-10-02") });
           out[`${key} ${includeSubdomains}`] = {
             rows: run.rows,
             plan: run.plan,
-            bloom: (await compiled(w, key, includeSubdomains)).bloom,
+            bloom: await bloomOpcodes(w, key, includeSubdomains),
           };
         }
       }
@@ -163,7 +156,7 @@ describe("the walks under stale statistics (RES-7)", () => {
       const run = await walked(w, key);
       expect(run.result).toEqual(tooMany("follows"));
       expect(run.plan.join(" | ")).not.toContain("BLOOM");
-      expect((await compiled(w, key, false)).bloom).toBe(0);
+      expect(await bloomOpcodes(w, key, false)).toBe(0);
       // Each local account's probe, then three rows per candidate (index entry and row, the other side by key,
       // the co-routine's row).
       expect(run.rows).toBeLessThanOrEqual(1_000 + 3 * (MEASURE_ROWS + 1));
@@ -247,19 +240,8 @@ describe("the walks stop at MEASURE_ROWS raw candidates", () => {
   it(`instance_accounts: the skip-scan visits at most ${MEASURE_DOMAINS} domains, matching or not`, async () => {
     const w = await world();
     await remoteAccountsOn(w, 1, "d.example");
-    const known = async () =>
-      (
-        await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
-      )[0]!.n;
-    const pad = async (n: number) =>
-      sql(
-        w.h.store,
-        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
-				INSERT INTO accounts (id, uri, username, domain)
-				SELECT printf('%018d', 8000000000000 + ?2 + i), 'https://p' || (?2 + i) || '.example/u', 'u', 'p' || (?2 + i) || '.example' FROM n`,
-        n,
-        await known(),
-      );
+    const known = () => knownDomains(w);
+    const pad = (n: number) => padDomains(w, n);
     await pad(MEASURE_DOMAINS - (await known()));
     expect(await known()).toBe(MEASURE_DOMAINS);
     const sub = { includeSubdomains: true };
@@ -417,10 +399,7 @@ describe("the rows a measure reads", () => {
     // subdomain of m.example whose name is 1,000 bytes (an import's: accounts.domain has no byte bound), each with one
     // account, so the subdomain walks read one range of accounts_domain_username for each, and m.example the rest of
     // MEASURE_ROWS accounts.
-    const known = (
-      await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
-    )[0]!.n;
-    const subdomains = MEASURE_DOMAINS - known;
+    const subdomains = MEASURE_DOMAINS - (await knownDomains(w));
     await sql(
       w.h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -466,11 +445,7 @@ describe("the rows a measure reads", () => {
 				UNION ALL SELECT 1 FROM reports WHERE length(CAST(created_at AS BLOB)) <> 24`,
       ),
     ).toEqual([]);
-    expect(
-      (
-        await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
-      )[0]!.n,
-    ).toBe(MEASURE_DOMAINS);
+    expect(await knownDomains(w)).toBe(MEASURE_DOMAINS);
     const start = "2025-10-01";
     const end = "2026-10-01";
     const period = periodOf(start, end);

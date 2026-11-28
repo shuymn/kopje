@@ -7,6 +7,7 @@ import {
   localAccounts,
   type Measure,
   measure,
+  only,
   remoteAccountsOn,
   reportsOf,
 } from "./admin-measure-helpers";
@@ -24,14 +25,6 @@ import { world, type World } from "./remote-suspension-helpers";
 const D = "d.example";
 const FORBIDDEN = { status: 403, body: { error: "Forbidden" } };
 const point = (date: string, value: string) => ({ date, value });
-
-async function only(w: World, body: Record<string, unknown>): Promise<Measure> {
-  const answer = await measure(w, body);
-  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-  const measures = answer.body as Measure[];
-  expect(measures).toHaveLength(1);
-  return measures[0]!;
-}
 
 // The local accounts' created_at, the five of world() at `at` and the others as given.
 async function localsAt(w: World, at: string): Promise<void> {
