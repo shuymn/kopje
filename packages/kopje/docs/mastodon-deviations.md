@@ -132,9 +132,7 @@ A pull request that fixes a gap removes the exceptions that cite it.
   retention answer `[]`, retention after its 400 for a missing `start_at` or `end_at` and 422 for an invalid date, as
   Mastodon 4.7.5 does. Kopje has no sign-ups, recorded IPs or allowlist mode. Trends review through the Mastodon admin
   API (approve, reject) answers 403; the Access admin reviews trends (`kopje-admin trends`). Accepted, 2026-10-16. Of
-  the measures (`POST /api/v1/admin/measures`), `active_users` (Kopje keeps login days only for the instance activity,
-  from the upgrade that added them and for today, the 184 days before it and tomorrow, plus an imported backlog until
-  the prune reaches it (RES-4 in `docs/threat-model.md`), where the measure takes any range), `interactions` (no count
+  the measures (`POST /api/v1/admin/measures`), `interactions` (no count
   of replies, boosts, follows, votes and favourites by day survives their undo), `tag_accounts`, `tag_uses` and
   `tag_servers` (no hashtag history over an arbitrary range, and a hashtag's API id names no stored row) and
   `instance_statuses` (a server's statuses stay stored while their deletion runs) answer 422
@@ -1736,7 +1734,18 @@ Admin measures and retention (`POST /api/v1/admin/measures` and `/retention`; th
 - `include_subdomains` is read as Rails casts a boolean: empty, `0`, `f`, `F`, `false`, `FALSE`, `off` and `OFF` are
   false; Mastodon takes any value sent as true, `"false"` included. The series counts the domain itself only, as
   Mastodon 4.7.5 does.
-- `new_users`, `opened_reports` and `resolved_reports` without both dates answer 422; Mastodon answers 500.
+- `active_users` counts exactly the local accounts with a login, as the instance activity records one (the setup's
+  account and an authenticated request), on each UTC day of its window, where Mastodon estimates with HyperLogLog. Its
+  window is the dates as written, both days whole; its series has one point per day of that window, dated
+  `YYYY-MM-DDT00:00:00Z`. A window past 366 days answers 422 `date range too long`, and the UTC instants' axis caps
+  only the other keys of a request, so a window of 366 written days whose instants span 368 steps is served alone. The
+  days before the upgrade that added login rows (`0072_activity_tracking`) and outside the days kept (today less 184
+  days to tomorrow, judged on the Store's clock, RES-4 in `docs/threat-model.md`) read 0, an unpruned row of such a day
+  included. Written dates in reverse order answer `"0"`, `"0"` and `data` `[]`, where Mastodon answers 500. More than
+  20,000 login rows in the kept days of both windows answer 422 `too many logins to count (more than 20000); the total
+  is not known`. `activity_api_enabled` does not turn it off, as on Mastodon.
+- `active_users`, `new_users`, `opened_reports` and `resolved_reports` without both dates answer 422; Mastodon
+  answers 500.
 - `start_at` and `end_at` (of measures and of retention) are read as ISO 8601 only, and only when both the date
   written and the UTC instant lie from 1583-01-01 to 9998-12-31; any other value answers 422 `Invalid date
   supplied` to the OAuth admin, as an unreadable date does. The bound keeps every date of the answer in

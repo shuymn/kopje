@@ -12,6 +12,10 @@ import { reservationOf } from "./remote-media";
 // walk reads at most MEASURE_ROWS + 1 raw candidates, and one more than MEASURE_ROWS answers `too_many` (422), never
 // an undercount.
 //
+// - active_users: the local accounts with a login on each UTC day (activity_logins, instance-activity.ts), counted
+//   exactly where Mastodon's HyperLogLog estimates (activeUsers): not a walk, one read of at most MEASURE_ROWS + 1
+//   login rows of the days kept at the Store's clock (storeNow, activeLogins), so a day a prune before it may have
+//   deleted is never counted.
 // - new_users: the local accounts by local_accounts.created_at (new_users_measure.rb).
 // - opened_reports: the reports, local and inbound, by created_at (opened_reports_measure.rb).
 // - resolved_reports: the resolved reports by action_taken_at (resolved_reports_measure.rb); an unresolved report's
@@ -37,10 +41,12 @@ import { reservationOf } from "./remote-media";
 // Ranges (Mastodon 4.7.5's base_measure.rb:95-105): an in-range measure (IN_RANGE_MEASURES) totals its rows from the
 // start date's 00:00 UTC to the end date's 00:00 UTC, both included, the dates as the caller wrote them
 // (DateTime#to_date keeps the offset); previous_total the same window moved back by L + 1 days, L = end date − start
-// date, so the time of day does not move it. The series is QueryHelper's axis (measurePeriod), each day with its rows
-// (date_trunc('day', t)). The instance_* totals count all time, with include_subdomains the subdomains' rows too;
-// their series count the domain itself only, as account_domain_sql compares with a LIKE that has no wildcard
-// (query_helper.rb:26-32).
+// date, so the time of day does not move it. active_users counts whole days, its series one point per day of the
+// window as written. The other series are QueryHelper's axis (measurePeriod), each day with its rows
+// (date_trunc('day', t)). The handler builds the axis, and caps it at MEASURE_DAYS, only when a key other than
+// active_users is requested, and caps active_users' written window at MEASURE_DAYS only when it is requested. The
+// instance_* totals count all time, with include_subdomains the subdomains' rows too; their series count the domain
+// itself only, as account_domain_sql compares with a LIKE that has no wildcard (query_helper.rb:26-32).
 //
 // Stored times are read through isoTimeSql (the 24-byte form Kopje writes): a candidate whose needed time is anything
 // else (an import's 'now', a NUL, an oversized value) makes the measure `unreadable` (422) rather than drop it. A time
