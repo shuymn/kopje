@@ -1,6 +1,7 @@
 import { expect } from "vitest";
 
-import { type MeasureInput, MEDIA_FILES } from "../src/domain/admin-measures";
+import { MEASURE_DAYS, MEASURE_ROWS, type MeasureInput, MEDIA_FILES } from "../src/domain/admin-measures";
+import { MAX_MEASURE_KEYS } from "../src/mastodon/admin";
 import { STILL_CHARGE_MAX } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { bearer, json, sql } from "./api-helpers";
@@ -40,6 +41,24 @@ export async function only(w: World, body: Record<string, unknown>): Promise<Mea
 // (MEDIA_FILES) and a video's recorded still at STILL_CHARGE_MAX.
 export const MEDIA_CHARGE_MAX = Math.max(...MEDIA_FILES.map((file) => file.max)) + STILL_CHARGE_MAX;
 
+// The largest answer, from each field's own maximum: MAX_MEASURE_KEYS measures, each with the longest key and unit, a
+// total and every point's value at MEASURE_ROWS slots of MEDIA_CHARGE_MAX bytes (a walk counts no more candidates, and
+// no slot more bytes; a count, active_users' distinct accounts included, is at most MEASURE_ROWS), the longest
+// human_value ("1023 Bytes"), previous_total at MEASURE_ROWS, and MEASURE_DAYS points in the longer date form,
+// active_users' YYYY-MM-DDT00:00:00Z (a four-digit year: dates outside 1583 to 9998 are refused), as JSON bytes: all
+// ASCII, nothing escapes. No one measure has all of them.
+const LARGEST_SUM = String(MEASURE_ROWS * MEDIA_CHARGE_MAX);
+export const ANSWER_MAXIMUM = JSON.stringify(
+  Array.from({ length: MAX_MEASURE_KEYS }, () => ({
+    key: "instance_media_attachments",
+    unit: "bytes",
+    total: LARGEST_SUM,
+    human_value: "1023 Bytes",
+    previous_total: String(MEASURE_ROWS),
+    data: Array.from({ length: MEASURE_DAYS }, () => ({ date: "9998-12-31T00:00:00Z", value: LARGEST_SUM })),
+  })),
+).length;
+
 // The distinct domains of the Store's accounts.
 export async function knownDomains(w: Pick<World, "h">): Promise<number> {
   return (
@@ -59,10 +78,11 @@ export async function padDomains(w: Pick<World, "h">, n: number): Promise<void> 
   );
 }
 
-// The admin's credential and a measure's input, for a Store operation run directly.
-export async function measureInput(w: World, input: MeasureInput) {
+// The admin's credential and a measure's input, for a Store operation run directly (outside the kernel, so the
+// Store's time is given: NOW, or `storeNow`).
+export async function measureInput(w: World, input: MeasureInput, storeNow = NOW) {
   const credential = { tokenHash: await sha256Hex(w.admin), scope: "admin:read" as const, now: NOW };
-  return { credential, ...input };
+  return { credential, storeNow, ...input };
 }
 
 let next = 7_000_000_000_000;

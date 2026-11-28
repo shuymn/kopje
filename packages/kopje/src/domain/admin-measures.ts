@@ -4,6 +4,7 @@ import { STILL_OUTPUT_LIMIT } from "../platform/av-bytes";
 import { isoTimeSql, REMOTE_MEDIA_ACCOUNT_INDEX, STILL_CHARGE_MAX } from "../platform/stored-bounds";
 import { deletingSql } from "./audience";
 import { ADMIN_PERMISSION, adminReadOperation } from "./auth";
+import { activeLogins } from "./instance-activity";
 import { reservationOf } from "./remote-media";
 
 // The measures Kopje serves of Mastodon's Admin::Metrics::Measure (app/lib/admin/metrics/measure/*.rb, v4.7.5, the
@@ -72,6 +73,7 @@ export const MEASURE_DOMAINS = 10_000;
 export const MEASURE_DAYS = 366;
 
 export const SERVED_MEASURES = [
+  "active_users",
   "new_users",
   "opened_reports",
   "resolved_reports",
@@ -84,9 +86,13 @@ export const SERVED_MEASURES = [
 
 export type ServedMeasure = (typeof SERVED_MEASURES)[number];
 
+// The measures counted by a walk (walkOf); active_users counts the login rows instead (activeUsers).
+export type WalkedMeasure = Exclude<ServedMeasure, "active_users">;
+
 // The measures whose total is in the time range (total_in_time_range? true): they need both dates and give
 // previous_total.
 export const IN_RANGE_MEASURES: ReadonlySet<ServedMeasure> = new Set([
+  "active_users",
   "new_users",
   "opened_reports",
   "resolved_reports",
@@ -138,10 +144,11 @@ export type MeasureTime = { date: number; ns: bigint };
 // Calendar days, both included, as days since 1970-01-01; none when first > last.
 type DayWindow = { first: number; last: number };
 
-// A request's dates: the series' axis (UTC dates), the total's window and the previous one.
-export type MeasurePeriod = { axis: string[]; current: DayWindow; previous: DayWindow };
+// A request's dates: the series' axis (UTC dates; null when no requested key uses it), the total's window and the
+// previous one.
+export type MeasurePeriod = { axis: string[] | null; current: DayWindow; previous: DayWindow };
 
-export type MeasureRows = "accounts" | "reports" | "follows" | "media" | "domains";
+export type MeasureRows = "accounts" | "reports" | "follows" | "media" | "logins" | "domains";
 
 export type MeasureValue = { total: number; previousTotal: number | null; data: { date: string; value: number }[] };
 
@@ -160,18 +167,26 @@ export type MeasureInput = {
   period: MeasurePeriod | null;
 };
 
-// The period of start_at and end_at, or `too_long` past MEASURE_DAYS days. The axis is QueryHelper's
+// The period of start_at and end_at, with the axis only when `axis` asks for it (a requested key other than
+// active_users uses it), or `too_long` when that axis passes MEASURE_DAYS days. The axis is QueryHelper's
 // (query_helper.rb:18-24): generate_series(start_at::timestamp, end_at::timestamp, '1 day')::date of each instant as
 // Rails quotes it (UTC, microseconds truncated), none when end_at < start_at; at most MEASURE_DAYS + 1 steps are
 // generated, one past the cap to detect it. The windows are BaseMeasure's time_period and previous_time_period.
-export function measurePeriod(start: MeasureTime, end: MeasureTime): MeasurePeriod | "too_long" {
-  const axis: string[] = [];
-  const last = floorDiv(end.ns, 1000n);
-  for (let at = floorDiv(start.ns, 1000n); at <= last && axis.length <= MEASURE_DAYS; at += DAY_US) {
-    axis.push(dayString(Number(floorDiv(at, DAY_US))));
-  }
-  if (axis.length > MEASURE_DAYS) {
-    return "too_long";
+export function measurePeriod(
+  start: MeasureTime,
+  end: MeasureTime,
+  options: { axis: boolean },
+): MeasurePeriod | "too_long" {
+  let axis: string[] | null = null;
+  if (options.axis) {
+    axis = [];
+    const last = floorDiv(end.ns, 1000n);
+    for (let at = floorDiv(start.ns, 1000n); at <= last && axis.length <= MEASURE_DAYS; at += DAY_US) {
+      axis.push(dayString(Number(floorDiv(at, DAY_US))));
+    }
+    if (axis.length > MEASURE_DAYS) {
+      return "too_long";
+    }
   }
   const shift = end.date - start.date + 1;
   return {
@@ -190,7 +205,7 @@ const matchSql = (column: string) =>
 // its time (`dated`: for a window or the series; ?5 is 1 when it is dated, measureOf) and the time (`time`). A value
 // walk sums `value` over its counted candidates where a counting walk counts them; a NULL value is unreadable.
 type Walk = {
-  rows: Exclude<MeasureRows, "domains">;
+  rows: Exclude<MeasureRows, "logins" | "domains">;
   with?: string;
   from: string;
   kept: string;
@@ -257,7 +272,7 @@ const MEDIA_VALUE = `CASE WHEN o.token IS NULL OR o.state <> 'stored' OR o.slot_
       ).join(" ")} END, 0)
 		THEN NULL ELSE o.charge - CASE WHEN st.state = 'queued' THEN st.still_charge ELSE 0 END END`;
 
-export function walkOf(key: ServedMeasure, includeSubdomains: boolean): Walk {
+export function walkOf(key: WalkedMeasure, includeSubdomains: boolean): Walk {
   switch (key) {
     case "new_users":
       return { rows: "accounts", from: "local_accounts l", kept: "1", dated: "?5", time: isoTimeSql("l.created_at") };
@@ -360,7 +375,8 @@ function bucketDays(period: MeasurePeriod | null, inRange: boolean): { lo: strin
   if (period === null) {
     return null;
   }
-  const ends = period.axis.length === 0 ? [] : [dayNumber(period.axis[0]!), dayNumber(period.axis.at(-1)!)];
+  const axis = period.axis ?? [];
+  const ends = axis.length === 0 ? [] : [dayNumber(axis[0]!), dayNumber(axis.at(-1)!)];
   if (inRange) {
     for (const window of [period.current, period.previous]) {
       if (window.first <= window.last) {
@@ -376,7 +392,42 @@ function bucketDays(period: MeasurePeriod | null, inRange: boolean): { lo: strin
   return lo > hi ? null : { lo: dayString(lo), hi: dayString(hi) };
 }
 
-function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureInput): MeasureResult {
+// active_users (active_users_measure.rb): the distinct local accounts of the login rows (activity_logins, a row per
+// account and UTC day) of each window's days as written, whole days, and a point per day of the current window, dated
+// YYYY-MM-DDT00:00:00Z (Date#to_time(:utc).iso8601). One read of the days from the previous window's first to the
+// current one's last, clipped to the days kept at the Store's time `storeNow` (activeLogins), returns at most
+// MEASURE_ROWS + 1 rows; one more than MEASURE_ROWS answers `too_many`. Mastodon's HyperLogLog estimates; this counts.
+function activeUsers(db: Db, period: MeasurePeriod | null, storeNow: number): MeasureResult {
+  const { current, previous } = period ?? { current: { first: 0, last: -1 }, previous: { first: 0, last: -1 } };
+  if (current.first > current.last) {
+    return { status: "ok", measure: { total: 0, previousTotal: 0, data: [] } };
+  }
+  const rows = activeLogins(db, dayString(previous.first), dayString(current.last), storeNow, MEASURE_ROWS + 1);
+  if (rows.length > MEASURE_ROWS) {
+    return { status: "too_many", rows: "logins" };
+  }
+  const accounts = (window: DayWindow) => {
+    const [first, last] = [dayString(window.first), dayString(window.last)];
+    return new Set(rows.filter((row) => row.day >= first && row.day <= last).map((row) => row.account_id)).size;
+  };
+  const perDay = new Map<string, number>();
+  for (const row of rows) {
+    perDay.set(row.day, (perDay.get(row.day) ?? 0) + 1);
+  }
+  const data = Array.from({ length: current.last - current.first + 1 }, (_, i) => {
+    const day = dayString(current.first + i);
+    return { date: `${day}T00:00:00Z`, value: perDay.get(day) ?? 0 };
+  });
+  return { status: "ok", measure: { total: accounts(current), previousTotal: accounts(previous), data } };
+}
+
+function measureOf(
+  db: Db,
+  { key, domain, includeSubdomains, period, storeNow }: MeasureInput & { storeNow: number },
+): MeasureResult {
+  if (key === "active_users") {
+    return activeUsers(db, period, storeNow);
+  }
   const series = (value: (date: string) => number) =>
     (period?.axis ?? []).map((date) => ({ date, value: value(date) }));
   const inRange = IN_RANGE_MEASURES.has(key);
@@ -386,7 +437,7 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
   const walk = walkOf(key, includeSubdomains);
   const days = bucketDays(period, inRange);
   // A candidate needs its time only for a window (an in-range measure with dates) or a point of the series.
-  const dated = period !== null && (inRange || period.axis.length > 0) ? 1 : 0;
+  const dated = period !== null && (inRange || (period.axis?.length ?? 0) > 0) ? 1 : 0;
   const buckets = db.all<Bucket>(
     walkSql(walk),
     domain,
@@ -435,8 +486,8 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
   return { status: "ok", measure: { total: counted, previousTotal: null, data } };
 }
 
-// One measure, in its own read transaction.
-export const adminMeasure = adminReadOperation<MeasureInput, MeasureResult>(
-  ADMIN_PERMISSION.viewDashboard,
-  (db, input) => measureOf(db, input),
-);
+// One measure, in its own read transaction, with the Store's time in `storeNow` (active_users' kept days).
+export const adminMeasure = adminReadOperation.atStoreTime("storeNow")<
+  MeasureInput & { storeNow: number },
+  MeasureResult
+>(ADMIN_PERMISSION.viewDashboard, (db, input) => measureOf(db, input));

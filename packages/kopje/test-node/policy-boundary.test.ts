@@ -319,11 +319,13 @@ const RULES: readonly Rule[] = [
   },
   {
     // The instance activity's counts and logins (migration 0072) are written where a status, an account or a login
-    // is recorded only through one module's writers, which hold the CHECKs' rules, and read by its answer and prune.
+    // is recorded only through one module's writers, which hold the CHECKs' rules, and read by its answer, its prune
+    // and the admin measure active_users.
     name: "reads or writes the instance activity",
     pattern: readsOrWrites("activity_counts", "activity_logins"),
     allowed: {
-      "src/domain/instance-activity.ts": "the counters and the login record, the 12 weeks, and the retention prune",
+      "src/domain/instance-activity.ts":
+        "the counters and the login record, the 12 weeks, the retention prune, and the admin measure active_users' login read (activeLogins)",
     },
   },
   {
