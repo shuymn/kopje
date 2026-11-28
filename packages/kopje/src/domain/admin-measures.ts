@@ -412,7 +412,8 @@ function activeUsers(db: Db, period: MeasurePeriod | null, storeNow: number): Me
   if (rows.length > MEASURE_ROWS) {
     return { status: "too_many", rows: "logins" };
   }
-  // The read spans the previous window's first day to the current one's last, which ends where the other begins.
+  // The read spans the previous window's first day to the current one's last; the previous window's last day is the
+  // day before the current one's first.
   const [currentFirst, previousLast] = [dayString(current.first), dayString(previous.last)];
   const currentAccounts = new Set<string>();
   const previousAccounts = new Set<string>();
