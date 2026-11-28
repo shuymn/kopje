@@ -279,7 +279,7 @@ export const noteActivity = sessionOperation<{ tokenHash: string; now: number },
 // when either is not a calendar day. The prune and the admin measure active_users (activeLogins) both judge them, each
 // on the Store's clock at its transaction's admission, so a measure never reads a day a prune before it may have
 // deleted.
-export function activityKeptDays(now: number): { oldest: string; latest: string } | null {
+function activityKeptDays(now: number): { oldest: string; latest: string } | null {
   const oldest = utcDay(now - ACTIVITY_RETENTION_DAYS * DAY_MS);
   const latest = utcDay(now + DAY_MS);
   return oldest === null || latest === null ? null : { oldest, latest };
