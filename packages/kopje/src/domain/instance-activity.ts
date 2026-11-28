@@ -277,8 +277,10 @@ export const noteActivity = sessionOperation<{ tokenHash: string; now: number },
 
 // RES-4: the days activity rows are kept at `now`, both included: today less ACTIVITY_RETENTION_DAYS to tomorrow; null
 // when either is not a calendar day. The prune and the admin measure active_users (activeLogins) both judge them, each
-// on the Store's clock at its transaction's admission, so a measure never reads a day a prune before it may have
-// deleted.
+// on the Store's clock at its transaction's admission. While the Store's UTC day does not go back between its
+// transactions, a measure never reads a day before the kept days, which a prune before it may have deleted, so its
+// answer for such a day does not depend on the prune. The exception is the upper edge: a row of a day after the kept
+// days, stored before its day (an import's, a restore's), counts once its day is kept unless a prune reached it first.
 function activityKeptDays(now: number): { oldest: string; latest: string } | null {
   const oldest = utcDay(now - ACTIVITY_RETENTION_DAYS * DAY_MS);
   const latest = utcDay(now + DAY_MS);

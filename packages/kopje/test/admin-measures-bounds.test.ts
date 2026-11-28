@@ -321,8 +321,9 @@ const REQUEST_BUDGET = 700_000;
 // read); a follow walk also reads each local account and its probe, empty or not; the skip-scan reads each domain's
 // index entry and queue row, and the queue twice more (the matched domains and the domain count), and each matched
 // domain's range of accounts_domain_username reads the entry that ends it. The grouped buckets are not rows read.
-// active_users reads one range of the activity_logins primary key: each row it returns, at most MEASURE_ROWS + 1 by its
-// LIMIT, or fewer and the entry that ends the range. Each MEASURE_ROWS + 1: a walk reads one candidate past its cap,
+// active_users reads one range of the activity_logins primary key: each candidate row it returns, at most
+// MEASURE_ROWS + 1 by its LIMIT (more than MEASURE_ROWS candidates refuse), or fewer and the entry that ends the range,
+// which is read but is not a candidate. Each MEASURE_ROWS + 1: a walk reads one candidate past its cap,
 // and MEASURE_DOMAINS + 1 bounds the domains.
 const AUTH = LOCALS + 9;
 const R = MEASURE_ROWS + 1;

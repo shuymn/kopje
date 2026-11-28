@@ -4685,15 +4685,17 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   counter rows and one login row per account and kept day; a restored or imported backlog stays until the prune reaches
   it. The 5-minute cron deletes at most 500 rows of each table outside those days a run, oldest first, each range read
   by the table's key, so an imported backlog of old or later days clears and a run that finds one deletes at least one;
-  in the Store's maintenance or readonly state it waits. The kept days are judged on the Store's clock, by the prune
-  and by the admin measure `active_users` alike (`activityKeptDays`), so the measure never counts a day a prune before
-  it could have deleted while the Store's UTC day does not go back between its transactions. A row of a day two or more
-  days after the Store's when it was stored (an import's or a restore's) counts once its day is kept, unless a prune
-  deleted it while it lay after the kept days (accepted). The day's answer is one `kopje_state` row (`activity_answer`,
-  never dumped). `pruneActivity` in `src/domain/instance-activity.ts`; `test/instance-activity.test.ts` ("keeps today,
-  the 184 days before it and tomorrow, and the cutoff moves with the day", "prunes by key at most 500 rows a table a run
-  at the worst case, with stale statistics"), `test/admin-measures-logins.test.ts` ("judge the kept days at the Store's
-  clock across midnight, as the cron's prune does").
+  in the Store's maintenance or readonly state it waits. The kept days are judged on the Store's clock, by the prune and
+  by the admin measure `active_users` alike (`activityKeptDays`). At the lower edge, while the Store's UTC day does not
+  go back between its transactions, the measure never counts a day before the kept days, which a prune before it may
+  have deleted, so its answer for such a day does not depend on whether a prune ran. The upper edge is the exception: a
+  row of a future day stored before its day (an import's or a restore's, two or more days after the Store's day) counts
+  once its day is kept, unless a prune deleted it while it lay after the kept days (accepted). The day's answer is one
+  `kopje_state` row (`activity_answer`, never dumped). `pruneActivity` in `src/domain/instance-activity.ts`;
+  `test/instance-activity.test.ts` ("keeps today, the 184 days before it and tomorrow, and the cutoff moves with the
+  day", "prunes by key at most 500 rows a table a run at the worst case, with stale statistics"),
+  `test/admin-measures-logins.test.ts` ("judge the kept days at the Store's clock across midnight, as the cron's prune
+  does").
   _Enforced (main)_ for replies walks (migration `0099_reply_walks`): `reply_walks` holds one row per root status, a
   context walk's kept while it runs (at most a day after its latest start) and an hour after it finishes, a claim
   deleting at most `WALK_PRUNE_BATCH` (100) expired rows, a create walk's until it ends or its claim a day after it was

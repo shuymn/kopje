@@ -935,14 +935,16 @@ that fetches nothing. A block names a domain, stored as `blockedDomain` returns 
   account without one is a candidate too), and reads each counted slot's object and still by their primary keys and its
   attachment row by its id, inside the walk; it only reads the cache, which `remote-media.ts` and
   `remote-media-stills.ts` write. `active_users` reads one range of the `activity_logins` primary key, the days of both
-  windows within the days kept at the Store's clock, at most `MEASURE_ROWS` + 1 rows (`activeLogins` in
+  windows within the days kept at the Store's clock, at most `MEASURE_ROWS` + 1 candidate rows (`activeLogins` in
   `src/domain/instance-activity.ts`, the only module that reads those rows), and counts the distinct accounts in the
   Store. A series has at most `MEASURE_DAYS` (366) points, its dates from 1583-01-01 to 9998-12-31, and a request names
   at most `MAX_MEASURE_KEYS` (16) known keys, each repeating its series, so the answer stays under 400 KB
-  (`test/admin-measure-helpers.ts` derives it); each distinct key is one read of at most 200,000 rows, and a request of
-  all nine served keys reads at most 576,123 rows, within 700,000, with 1,000 local accounts, the deployment assumption
-  the figures rest on (`test/admin-measures-bounds.test.ts` derives both). The totals fall as the domain job severs a
-  blocked domain's follows.
+  (`test/admin-measure-helpers.ts` derives it); each distinct key is one read of at most 200,000 rows, and the domain
+  processing of a request of all nine served keys (its authorization and each measure's read) reads at most 576,123 rows
+  with 1,000 local accounts, the deployment assumption the figures rest on (`test/admin-measures-bounds.test.ts` derives
+  both). That figure leaves out the applied migrations a cold Store's first call reads (125 rows) and each call's
+  admission gate (`readGate`); with them the request stays far within 700,000. The totals fall as the domain job severs
+  a blocked domain's follows.
 
 - **Precedence.** The rule of a host is the block on the host itself or on its nearest parent, the longest match
   (Mastodon's `DomainBlock.rule_for`). A host is covered when its rule is a `suspend`, so a child `noop` exempts its

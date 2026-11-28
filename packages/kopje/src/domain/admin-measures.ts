@@ -14,8 +14,9 @@ import { reservationOf } from "./remote-media";
 //
 // - active_users: the local accounts with a login on each UTC day (activity_logins, instance-activity.ts), counted
 //   exactly where Mastodon's HyperLogLog estimates (activeUsers): not a walk, one read of at most MEASURE_ROWS + 1
-//   login rows of the days kept at the Store's clock (storeNow, activeLogins), so a day a prune before it may have
-//   deleted is never counted.
+//   candidate login rows of the days kept at the Store's clock (storeNow, activeLogins), so a day before the kept days,
+//   which a prune before it may have deleted, is never counted (a future day's row stored early is the exception,
+//   instance-activity.ts activityKeptDays).
 // - new_users: the local accounts by local_accounts.created_at (new_users_measure.rb).
 // - opened_reports: the reports, local and inbound, by created_at (opened_reports_measure.rb).
 // - resolved_reports: the resolved reports by action_taken_at (resolved_reports_measure.rb); an unresolved report's
@@ -402,7 +403,8 @@ function bucketDays(period: MeasurePeriod | null, inRange: boolean): { lo: strin
 // account and UTC day) of each window's days as written, whole days, and a point per day of the current window, dated
 // YYYY-MM-DDT00:00:00Z (Date#to_time(:utc).iso8601). One read of the days from the previous window's first to the
 // current one's last, clipped to the days kept at the Store's time `storeNow` (activeLogins), returns at most
-// MEASURE_ROWS + 1 rows; one more than MEASURE_ROWS answers `too_many`. Mastodon's HyperLogLog estimates; this counts.
+// MEASURE_ROWS + 1 candidate rows; more than MEASURE_ROWS candidates answer `too_many`. Mastodon's HyperLogLog
+// estimates; this counts.
 function activeUsers(db: Db, period: MeasurePeriod | null, storeNow: number): MeasureResult {
   const { current, previous } = period ?? { current: { first: 0, last: -1 }, previous: { first: 0, last: -1 } };
   if (current.first > current.last) {

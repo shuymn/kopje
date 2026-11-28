@@ -1742,10 +1742,14 @@ Admin measures and retention (`POST /api/v1/admin/measures` and `/retention`; th
   days before the upgrade that added login rows (`0072_activity_tracking`) and outside the days kept (today less 184
   days to tomorrow, judged on the Store's clock, RES-4 in `docs/threat-model.md`) read 0, an unpruned row of such a day
   included. Written dates in reverse order answer `"0"`, `"0"` and `data` `[]`, where Mastodon answers 500. More than
-  20,000 login rows in the kept days of both windows answer 422 `too many logins to count (more than 20000); the total
-  is not known`. `activity_api_enabled` does not turn it off, as on Mastodon.
+  20,000 candidate login rows (the rows of the kept days of both windows) answer 422 `too many logins to count (more
+  than 20000); the total is not known`. `activity_api_enabled` does not turn it off, as on Mastodon. The reasons:
+  Kopje stores one row per account and day, so it counts where Redis estimates; the series is bounded by its window,
+  so its window is capped as the axis is for the other keys; the login rows are kept only for the instance activity's
+  retention (RES-4); an empty window has no day to count; and the read is exact or refused within the walks' row
+  bound (RES-7). Accepted, 2026-11-29.
 - `active_users`, `new_users`, `opened_reports` and `resolved_reports` without both dates answer 422; Mastodon
-  answers 500.
+  answers 500, a server error Kopje does not reproduce. Accepted for `active_users`, 2026-11-29.
 - `start_at` and `end_at` (of measures and of retention) are read as ISO 8601 only, and only when both the date
   written and the UTC instant lie from 1583-01-01 to 9998-12-31; any other value answers 422 `Invalid date
   supplied` to the OAuth admin, as an unreadable date does. The bound keeps every date of the answer in
