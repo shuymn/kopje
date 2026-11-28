@@ -302,6 +302,23 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
       },
     },
     {
+      name: "B6 a still of an image attachment",
+      make: async (w, account) => {
+        await cachedFile(w, account, { charge: 100, still: { state: "queued", charge: 0 } });
+      },
+    },
+    {
+      name: "B6 a still of a video thumbnail",
+      make: async (w, account) => {
+        await cachedFile(w, account, {
+          kind: "thumbnail",
+          category: "video",
+          charge: 100,
+          still: { state: "queued", charge: 0 },
+        });
+      },
+    },
+    {
       name: "B7 a queued still charged 400",
       make: async (w, account) => {
         await cachedFile(w, account, {
@@ -358,6 +375,24 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
       name: "B9 an image past its reservation",
       make: async (w, account) => {
         await cachedFile(w, account, { charge: 18_874_367 });
+      },
+    },
+    {
+      name: "B9 a video past its reservation",
+      make: async (w, account) => {
+        await cachedFile(w, account, { category: "video", charge: 41_943_040 });
+      },
+    },
+    {
+      name: "B9 an audio file past its reservation",
+      make: async (w, account) => {
+        await cachedFile(w, account, { category: "audio", charge: 41_943_040 });
+      },
+    },
+    {
+      name: "B9 a thumbnail of a video, which takes no reservation",
+      make: async (w, account) => {
+        await cachedFile(w, account, { kind: "thumbnail", category: "video", charge: 100 });
       },
     },
     {
