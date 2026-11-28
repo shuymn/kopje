@@ -69,7 +69,7 @@ const point = (day: string, value: string) => ({ date: `${day}T00:00:00Z`, value
 const at = (date: string) => ({ date: dayNumber(date), ns: BigInt(dayNumber(date)) * DAY_NS });
 
 // The login statements active_users runs directly at the Store's time `storeNow`, the rows they return, the rows they
-// read (a range that ends before its LIMIT also reads the entry past it), and the result.
+// read (a range that ends before its LIMIT also reads the entry past it, when there is one), and the result.
 async function loginRead(w: World, start: string, end: string, storeNow: number) {
   const period = measurePeriod(at(start), at(end), { axis: false });
   if (period === "too_long") {
