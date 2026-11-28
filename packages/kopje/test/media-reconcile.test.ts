@@ -8,9 +8,9 @@ import { sha256Hex } from "../src/security/tokens";
 import { bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
-import { BUILD } from "./helpers";
+import { BUILD, storeClock } from "./helpers";
 import { added } from "./local-emoji-helpers";
-import { atStoreTime, bytes, clocksAt, mediaForm, storeClock, TestCodec, upload, uploaded } from "./media-helpers";
+import { atStoreTime, bytes, clocksAt, mediaForm, TestCodec, upload, uploaded } from "./media-helpers";
 import { ACCESS, setAccess } from "./ops-helpers";
 import { community, getJson, post } from "./status-helpers";
 

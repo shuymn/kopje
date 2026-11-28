@@ -13,12 +13,14 @@ import { authorize, type Credential, type Judged, refuseSuspended, type Suspende
 import { readOperation, sessionOperation, writeOperation } from "./operation";
 
 // GET /api/v1/instance/activity (Mastodon's Api::V1::Instances::ActivityController and ActivityTracker), from the
-// tables of migration 0072_activity_tracking. This module is their only writer (test-node/policy-boundary.test.ts):
+// tables of migration 0072_activity_tracking. This module alone reads and writes them
+// (test-node/policy-boundary.test.ts):
 //   - statuses: each local public or unlisted status or boost, counted in the transaction that creates it
 //     (Status#update_statistics); a deletion takes nothing back.
 //   - registrations: each local account the setup creates (User#prepare_new_user!); imports and restores count none.
 //   - logins: the local accounts with a login on a UTC day: the setup's account (prepare_new_user! records its login
 //     too) and an account's authenticated request (noteActivity, at most one Store call per token and day).
+// The admin measure active_users (domain/admin-measures.ts) reads the logins here too (activeLogins).
 // Days are UTC dates YYYY-MM-DD. Mastodon 4.5.21's sum reads week_edge_days inclusively (activity_controller.rb:34-36,
 // activity_tracker.rb:41-42), so week i holds the 7 days D-7i to D-7i+6; week 0 holds today only (activityWeeks).
 
@@ -26,8 +28,8 @@ export const ACTIVITY_WEEKS = 12;
 export const ACTIVITY_WINDOW_DAYS = 7;
 
 // RES-4: the rows kept are those of today and the ACTIVITY_RETENTION_DAYS before it (Mastodon's 6-month expiry),
-// and tomorrow's (a clock ahead of the Store's); the cron deletes the others, at most ACTIVITY_PRUNE_ROWS a table a
-// run.
+// and tomorrow's (a clock ahead of the Store's), today judged on the Store's clock (activityKeptDays); the cron deletes
+// the others, at most ACTIVITY_PRUNE_ROWS a table a run.
 export const ACTIVITY_RETENTION_DAYS = 184;
 export const ACTIVITY_PRUNE_ROWS = 500;
 
@@ -273,17 +275,29 @@ export const noteActivity = sessionOperation<{ tokenHash: string; now: number },
 
 // ---- Retention (the 5-minute cron, jobs/scheduled.ts)
 
-type ActivityPruned = { counts: number; logins: number };
-
-// RES-4: deletes up to ACTIVITY_PRUNE_ROWS rows of each table outside the kept days (before today -
-// ACTIVITY_RETENTION_DAYS, or after tomorrow: an imported or restored day), oldest first, each by its key's range. The
-// deleted rows are the cursor: a run that finds such rows deletes at least one.
-export const pruneActivity = writeOperation<{ now: number }, ActivityPruned>((db, { now }) => {
+// RES-4: the days activity rows are kept at `now`, both included: today less ACTIVITY_RETENTION_DAYS to tomorrow; null
+// when either is not a calendar day. The prune and the admin measure active_users (activeLogins) both judge them, each
+// on the Store's clock at its transaction's admission. While the Store's UTC day does not go back between its
+// transactions, a measure never reads a day before the kept days, which a prune before it may have deleted, so its
+// answer for such a day does not depend on the prune. The exception is the upper edge: a row of a day after the kept
+// days, stored before its day (an import's, a restore's), counts once its day is kept unless a prune reached it first.
+function activityKeptDays(now: number): { oldest: string; latest: string } | null {
   const oldest = utcDay(now - ACTIVITY_RETENTION_DAYS * DAY_MS);
   const latest = utcDay(now + DAY_MS);
-  if (oldest === null || latest === null) {
+  return oldest === null || latest === null ? null : { oldest, latest };
+}
+
+type ActivityPruned = { counts: number; logins: number };
+
+// RES-4: deletes up to ACTIVITY_PRUNE_ROWS rows of each table outside the kept days (activityKeptDays at the Store's
+// time: before them, or after them, an imported or restored day), oldest first, each by its key's range. The deleted
+// rows are the cursor: a run that finds such rows deletes at least one.
+export const pruneActivity = writeOperation.atStoreTime("now")<{ now: number }, ActivityPruned>((db, { now }) => {
+  const kept = activityKeptDays(now);
+  if (kept === null) {
     return { counts: 0, logins: 0 };
   }
+  const { oldest, latest } = kept;
   let counts = 0;
   for (const kind of ACTIVITY_KINDS) {
     for (const range of ["day < ?2", "day > ?3"]) {
@@ -311,3 +325,24 @@ export const pruneActivity = writeOperation<{ now: number }, ActivityPruned>((db
   }
   return { counts, logins };
 });
+
+// ---- The admin measure active_users (domain/admin-measures.ts)
+
+// The login rows of the days from ?1 to ?2, both included, by the primary key's range, at most ?3 of them.
+export const ACTIVITY_LOGINS_SQL =
+  "SELECT day, account_id FROM activity_logins WHERE day >= ?1 AND day <= ?2 ORDER BY day, account_id LIMIT ?3";
+
+export type ActivityLogin = { day: string; account_id: string };
+
+// The login rows of the days from `first` to `last` (YYYY-MM-DD, both included) that are kept at the Store's time
+// `storeNow` (activityKeptDays), at most `limit` of them in key order: a stored row outside the kept days (a restore's
+// backlog) is neither read nor counted toward the limit. No statement runs when no kept day is asked for.
+export function activeLogins(db: Db, first: string, last: string, storeNow: number, limit: number): ActivityLogin[] {
+  const kept = activityKeptDays(storeNow);
+  if (kept === null) {
+    return [];
+  }
+  const lo = first > kept.oldest ? first : kept.oldest;
+  const hi = last < kept.latest ? last : kept.latest;
+  return lo > hi ? [] : db.all<ActivityLogin>(ACTIVITY_LOGINS_SQL, lo, hi, limit);
+}

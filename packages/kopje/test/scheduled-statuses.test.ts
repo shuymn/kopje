@@ -37,8 +37,7 @@ import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, json, login, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { convertToVideo, IMAGES_AND_VIDEO, imageUpload, NOT_READY, postAs } from "./av-posting-helpers";
-import { BUILD } from "./helpers";
-import { storeClock } from "./media-helpers";
+import { BUILD, storeClock } from "./helpers";
 import { avWorld, type AvWorld, clock, completed, held, queued, SECOND, T0 } from "./media-processing-helpers";
 import { measuredStatements, observedSql } from "./read-helpers";
 import {

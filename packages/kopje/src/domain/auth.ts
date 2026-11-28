@@ -411,13 +411,15 @@ export const checkAdminCredential = readOperation<UserCredential, Authorized<tru
 
 // Operations of the Mastodon admin API (R37, VIS-29): the admin gate, then, in the same transaction, `granted` must
 // hold the route's permission, else `forbidden`, as Mastodon's policies refuse a role without the permission.
-// `granted` is ADMIN_PERMISSIONS outside tests.
+// `granted` is ADMIN_PERMISSIONS outside tests. `.atStoreTime(field)` declares one that also takes the Store's own
+// time in `field` (operation.ts), the credential still judged at its request time.
 export function adminGuarded(declare: Declare, granted: number) {
-  return <I, O>(
-    permission: AdminPermission,
-    run: (db: Db, input: I, admin: Admin) => O,
-  ): StoreOperation<I & { credential: UserCredential | null }, Authorized<O>> =>
-    declare<I & { credential: UserCredential | null }, Authorized<O>>((db, input) => {
+  const asAdmin =
+    <I, O>(
+      permission: AdminPermission,
+      run: (db: Db, input: I & { credential: UserCredential | null }, admin: Admin) => O,
+    ) =>
+    (db: Db, input: I & { credential: UserCredential | null }): Authorized<O> => {
       const gate = adminGate(db, input.credential);
       if (gate.status !== "ok") {
         return gate;
@@ -435,7 +437,20 @@ export function adminGuarded(declare: Declare, granted: number) {
           context: contextOf(viewer.accountId, viewer.now),
         }),
       };
-    });
+    };
+  const operation = <I, O>(
+    permission: AdminPermission,
+    run: (db: Db, input: I, admin: Admin) => O,
+  ): StoreOperation<I & { credential: UserCredential | null }, Authorized<O>> =>
+    declare<I & { credential: UserCredential | null }, Authorized<O>>(asAdmin(permission, run));
+  const atStoreTime =
+    <C extends StoreClock>(clock: C) =>
+    <I extends Record<C, number>, O>(
+      permission: AdminPermission,
+      run: (db: Db, input: I, admin: Admin) => O,
+    ): TimedOperation<I & { credential: UserCredential | null }, Authorized<O>, C> =>
+      declare.atStoreTime(clock)<I & { credential: UserCredential | null }, Authorized<O>>(asAdmin(permission, run));
+  return Object.assign(operation, { atStoreTime });
 }
 
 export const adminReadOperation = adminGuarded(readOperation, ADMIN_PERMISSIONS);

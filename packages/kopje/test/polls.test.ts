@@ -20,8 +20,7 @@ import { endPolls } from "../src/jobs/scheduled";
 import { API_BODY_LIMIT } from "../src/mastodon/params";
 import { type ApiHarness, bearer, form, json, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { BUILD } from "./helpers";
-import { storeClock } from "./media-helpers";
+import { BUILD, storeClock } from "./helpers";
 import { remoteAccounts, staleStatistics, watchedCursor } from "./read-helpers";
 import {
   block,

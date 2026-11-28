@@ -8,6 +8,15 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Added
+
+- The admin measure `active_users` (`POST /api/v1/admin/measures`) is served: the distinct local accounts with a login
+  on each UTC day of the dates as written, `previous_total` for the window before it, and one point a day, where it
+  answered 422 `measure active_users is not served`. It needs both dates, counts only the days the instance activity
+  keeps (today less 184 days to tomorrow, by the Store's clock), and answers 422 past 366 days or past 20,000 candidate
+  login rows. The cron's prune of the instance activity now judges the kept days by the Store's clock instead of the
+  Worker's.
+
 ### Changed
 
 - `POST` and `PUT /api/v1/statuses` no longer read a scalar `media_ids` (`media_ids=<id>` or `"media_ids": "<id>"`) as a

@@ -36,7 +36,8 @@ import { remoteStillsRound, type RemoteStillsDeps } from "./remote-stills";
 //     then rings the delivery doorbell for what they record. In the Store's maintenance or readonly state, they wait.
 //   - OAuth: removes apps nobody used for a day (RES-6) and expired codes and web sessions (domain/oauth.ts).
 //   - instance activity: deletes the counts and logins outside the kept days, at most ACTIVITY_PRUNE_ROWS of each
-//     (domain/instance-activity.ts pruneActivity). In the Store's maintenance or readonly state, they wait.
+//     (domain/instance-activity.ts pruneActivity), judged on the Store's clock. In the Store's maintenance or readonly
+//     state, they wait.
 //   - collections: deletes the rejected and revoked items unchanged for a day, at most RETIRED_ROWS_PER_ROUND
 //     (domain/collections.ts pruneCollectionItems). In the Store's maintenance or readonly state, they wait.
 //   - instance counts: refreshes the kept peer domain count /api/v1/instance presents (domain/instance.ts
@@ -77,7 +78,7 @@ export async function handleScheduled(env: Env, deps: ScheduledDeps): Promise<vo
     "kopje.scheduled.oauth_sweep_failed",
   );
   await cronStep(
-    () => callStore(() => store().pruneActivity(deps.build(env), { now: deps.now() })),
+    () => callStore(() => store().pruneActivity(deps.build(env))),
     "kopje.scheduled.activity_prune_failed",
   );
   await cronStep(

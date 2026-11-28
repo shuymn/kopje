@@ -399,14 +399,7 @@ describe("the keys Kopje does not serve (MD-2)", () => {
     const w = await world();
     const alice = await userToken(w.h, "alice@example.com", ADMIN_SCOPES);
     const range = { start_at: "2026-10-01", end_at: "2026-10-02" };
-    for (const key of [
-      "active_users",
-      "interactions",
-      "tag_accounts",
-      "tag_uses",
-      "tag_servers",
-      "instance_statuses",
-    ]) {
+    for (const key of ["interactions", "tag_accounts", "tag_uses", "tag_servers", "instance_statuses"]) {
       const body = { keys: [key], [key]: { id: "1", domain: D }, ...range };
       expect(await measure(w, body)).toEqual({ status: 422, body: { error: `measure ${key} is not served` } });
       for (const token of [alice, null]) {

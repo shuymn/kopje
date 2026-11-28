@@ -9,16 +9,8 @@ import { MAX_MEDIA_DESCRIPTION_LENGTH } from "../src/platform/stored-bounds";
 import { bearer, json, sql, userToken } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
-import {
-  atStoreTime,
-  type Attachment,
-  bytes,
-  mediaForm,
-  multipartForm,
-  storeClock,
-  TestCodec,
-  uploaded,
-} from "./media-helpers";
+import { storeClock } from "./helpers";
+import { atStoreTime, type Attachment, bytes, mediaForm, multipartForm, TestCodec, uploaded } from "./media-helpers";
 import { community, getJson, outbound, post } from "./status-helpers";
 
 // `thumbnail` on image uploads, image updates and status edits: refused with MediaAttachment's validation error

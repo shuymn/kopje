@@ -11,8 +11,8 @@ import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, type App, bearer, form, json, login, setSetting, settle, sql } from "./api-helpers";
 import { countingStore, NOW } from "./app-helpers";
 import { IMAGES_AND_VIDEO, imageReservation, imageUpload, NOT_READY, postAs } from "./av-posting-helpers";
-import { BUILD } from "./helpers";
-import { DESCRIPTION_TOO_LONG, OVERLONG_DESCRIPTIONS, storeClock } from "./media-helpers";
+import { BUILD, storeClock } from "./helpers";
+import { DESCRIPTION_TOO_LONG, OVERLONG_DESCRIPTIONS } from "./media-helpers";
 import {
   avWorld,
   type AvWorld,

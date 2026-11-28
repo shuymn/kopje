@@ -5,6 +5,7 @@ import { SEVER_ROUND } from "../src/domain/remote-suspension";
 import { MAX_MEASURE_KEYS } from "../src/mastodon/admin";
 import {
   ADMIN_SCOPES,
+  ANSWER_MAXIMUM,
   cachedFile,
   followed,
   followersOn,
@@ -46,23 +47,6 @@ async function total(w: World, domain: string, extra: Record<string, unknown> = 
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   return (answer.body as Measure[])[0]!.total;
 }
-
-// The largest answer, from each field's own maximum: MAX_MEASURE_KEYS measures, each with the longest key and unit, a
-// total and every point's value at MEASURE_ROWS slots of MEDIA_CHARGE_MAX bytes (a walk counts no more candidates, and
-// no slot more bytes; a count is at most MEASURE_ROWS), the longest human_value ("1023 Bytes"), previous_total at
-// MEASURE_ROWS, and MEASURE_DAYS points dated YYYY-MM-DD (a four-digit year: dates outside 1583 to 9998 are refused),
-// as JSON bytes: all ASCII, nothing escapes. No one measure has all of them.
-const LARGEST_SUM = String(MEASURE_ROWS * MEDIA_CHARGE_MAX);
-const ANSWER_MAXIMUM = JSON.stringify(
-  Array.from({ length: MAX_MEASURE_KEYS }, () => ({
-    key: "instance_media_attachments",
-    unit: "bytes",
-    total: LARGEST_SUM,
-    human_value: "1023 Bytes",
-    previous_total: String(MEASURE_ROWS),
-    data: Array.from({ length: MEASURE_DAYS }, () => ({ date: "9998-12-31", value: LARGEST_SUM })),
-  })),
-).length;
 
 describe("the measure instance_follows", () => {
   it("count local accounts' accepted follows of the domain's accounts, as Mastodon's entity", async () => {

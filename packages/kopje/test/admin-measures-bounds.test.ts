@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { dashboardGranted } from "../src/domain/admin-domain-blocks";
 import {
@@ -13,10 +13,13 @@ import {
   type MeasurePeriod,
   SERVED_MEASURES,
   type ServedMeasure,
+  type WalkedMeasure,
   walkOf,
   walkSql,
 } from "../src/domain/admin-measures";
+import { ACTIVITY_LOGINS_SQL } from "../src/domain/instance-activity";
 import {
+  ANSWER_MAXIMUM,
   followed,
   followersOn,
   knownDomains,
@@ -24,12 +27,15 @@ import {
   type Measure,
   measure,
   measureInput,
+  measureResponse,
   padDomains,
   remoteAccountsOn,
   reportsOf,
   videosOf,
 } from "./admin-measure-helpers";
 import { sql } from "./api-helpers";
+import { NOW } from "./app-helpers";
+import { storeClock } from "./helpers";
 import { observedSql, plannedRun, rowsRead, scansOf, type SqlRow, staleStatistics } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 
@@ -38,12 +44,20 @@ import { world, type World } from "./remote-suspension-helpers";
 // read at saturation against the approved budget.
 
 const WALK = new RegExp(`LIMIT ${MEASURE_ROWS + 1}\\)`);
+const LOGINS = /FROM activity_logins/;
 const DAY_NS = 86_400_000_000_000n;
+
+// The keys counted by a walk: all but active_users, which reads the login rows (ACTIVITY_LOGINS_SQL).
+const WALKED = SERVED_MEASURES.filter((key): key is WalkedMeasure => key !== "active_users");
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const at = (date: string) => ({ date: dayNumber(date), ns: BigInt(dayNumber(date)) * DAY_NS });
 
 function periodOf(start: string, end: string): MeasurePeriod {
-  const period = measurePeriod(at(start), at(end));
+  const period = measurePeriod(at(start), at(end), { axis: true });
   if (period === "too_long") {
     throw new Error("too long");
   }
@@ -51,7 +65,7 @@ function periodOf(start: string, end: string): MeasurePeriod {
 }
 
 // The opcodes of a Bloom filter (FilterAdd, Filter) in the walk's statement as SQLite compiles it.
-async function bloomOpcodes(w: World, key: ServedMeasure, includeSubdomains: boolean): Promise<number> {
+async function bloomOpcodes(w: World, key: WalkedMeasure, includeSubdomains: boolean): Promise<number> {
   return runInDurableObject(w.h.store, (_instance, state) => {
     const query = walkSql(walkOf(key, includeSubdomains));
     const params = ["d.example", includeSubdomains ? 1 : 0, "2026-10-01", "2026-10-02", 1];
@@ -92,7 +106,7 @@ describe("the walks under stale statistics (RES-7)", () => {
     await videosOf(w, "a.domain IN ('sub.d.example', 'later.example')");
     const capture = async () => {
       const out: Record<string, { rows: number; plan: string[]; bloom: number }> = {};
-      for (const key of SERVED_MEASURES) {
+      for (const key of WALKED) {
         for (const includeSubdomains of [false, true]) {
           const run = await walked(w, key, { includeSubdomains, period: periodOf("2026-10-01", "2026-10-02") });
           out[`${key} ${includeSubdomains}`] = {
@@ -307,12 +321,16 @@ const REQUEST_BUDGET = 700_000;
 // account has one slot, then the object, the still and the attachment row, which a slot of another kind does not
 // read); a follow walk also reads each local account and its probe, empty or not; the skip-scan reads each domain's
 // index entry and queue row, and the queue twice more (the matched domains and the domain count), and each matched
-// domain's range of accounts_domain_username reads the entry that ends it. The grouped buckets are not rows read. Each
-// MEASURE_ROWS + 1: a walk reads one candidate past its cap, and MEASURE_DOMAINS + 1 bounds the domains.
+// domain's range of accounts_domain_username reads the entry that ends it. The grouped buckets are not rows read.
+// active_users reads one range of the activity_logins primary key: each candidate row it returns, at most
+// MEASURE_ROWS + 1 by its LIMIT (more than MEASURE_ROWS candidates refuse), or fewer and the entry that ends the range,
+// which is read but is not a candidate. Each MEASURE_ROWS + 1: a walk reads one candidate past its cap,
+// and MEASURE_DOMAINS + 1 bounds the domains.
 const AUTH = LOCALS + 9;
 const R = MEASURE_ROWS + 1;
 const D = MEASURE_DOMAINS + 1;
 const WALK_ROWS: Record<ServedMeasure, number> = {
+  active_users: R,
   new_users: 2 * Math.min(LOCALS, R),
   opened_reports: 2 * R,
   resolved_reports: 2 * R,
@@ -323,7 +341,7 @@ const WALK_ROWS: Record<ServedMeasure, number> = {
   instance_media_attachments: 7 * R + 5 * D,
 };
 const keyMaximum = (key: ServedMeasure) => 2 * AUTH + WALK_ROWS[key];
-// A request of all eight keys: the handler's authorization once, each operation's own and its walk.
+// A request of all nine keys: the handler's authorization once, each operation's own and its walk.
 const requestMaximum = AUTH + SERVED_MEASURES.reduce((sum, key) => sum + AUTH + WALK_ROWS[key], 0);
 
 // The buckets one walk returns at most: the days between the windows' ends and the axis', and 'skip', 'undated',
@@ -339,13 +357,27 @@ const WALK_BYTES_MAX = GROUPS_MAX * BUCKET_BYTES;
 const bucketBytes = (rows: readonly SqlRow[]) =>
   rows.reduce((sum, row) => sum + new TextEncoder().encode(row.bucket as string).length + ("s" in row ? 3 : 2) * 8, 0);
 
-// The rows the walk statement returns, as they leave SQLite, and the result.
-async function bucketsOf(w: World, given: Awaited<ReturnType<typeof input>>) {
+// The login rows active_users returns at most, as they leave SQLite: MEASURE_ROWS + 1 of a 10-byte day and an 18-byte
+// account id (the CHECKs of migration 0072_activity_tracking).
+const LOGIN_BYTES_MAX = R * (10 + 18);
+
+const loginBytes = (rows: readonly SqlRow[]) =>
+  rows.reduce(
+    (sum, row) =>
+      sum +
+      new TextEncoder().encode(row.day as string).length +
+      new TextEncoder().encode(row.account_id as string).length,
+    0,
+  );
+
+// The rows the statements `pattern` matches return, as they leave SQLite (a walk's buckets, or the login rows), and
+// the result.
+async function rowsOf(w: World, pattern: RegExp, given: Awaited<ReturnType<typeof input>>) {
   return runInDurableObject(w.h.store, (_instance, state) => {
     const rows: SqlRow[] = [];
     const result = adminMeasure.run(
       observedSql(state.storage.sql, (seen, query) => {
-        if (WALK.test(query)) {
+        if (pattern.test(query)) {
           rows.push(...seen);
         }
       }),
@@ -362,7 +394,9 @@ describe("the rows a measure reads", () => {
     }
     expect(keyMaximum("instance_accounts")).toBe(92_025);
     expect(keyMaximum("instance_media_attachments")).toBe(192_030);
-    expect(requestMaximum).toBe(555_113);
+    expect(keyMaximum("active_users")).toBe(22_019);
+    expect(requestMaximum).toBe(576_123);
+    expect(LOGIN_BYTES_MAX).toBe(560_028);
     expect(requestMaximum).toBeLessThanOrEqual(REQUEST_BUDGET);
   });
 
@@ -376,6 +410,7 @@ describe("the rows a measure reads", () => {
     const reported = await remoteAccountsOn(w, 1, "reported.example");
     const target = String(reported + 1).padStart(18, "0");
     await reportsOf(w, 1, w.alice.id, target, "2026-01-01T00:00:00.000Z");
+    await sql(w.h.store, "INSERT INTO activity_logins (day, account_id) VALUES ('2026-05-01', '299999999999999999')");
     await sql(w.h.store, "ANALYZE");
     await localAccounts(w, LOCALS - 5, "2026-10-01T00:00:00.000Z");
     // The walks' candidates, each at MEASURE_ROWS: accounts on m.example and its subdomains (below), follows of
@@ -395,7 +430,23 @@ describe("the rows a measure reads", () => {
       left -= n;
     }
     await reportsOf(w, MEASURE_ROWS - 1, w.alice.id, target, "2026-01-01T00:00:00.000Z");
-    // The domains the skip-scan visits: MEASURE_DOMAINS in all, every one but the follow and report walks' domains a
+    // active_users' login rows: MEASURE_ROWS in the 174 days of the window (2025-10-01 to 2026-10-01) kept at NOW
+    // (2026-04-11 to 2026-10-13), the seeded one included; 1,000 in the window before the kept days, which the read
+    // never reaches; and some after the window, the first of which ends the range.
+    await sql(
+      w.h.store,
+      `WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM n WHERE k < ?1 - 1)
+			INSERT INTO activity_logins (day, account_id)
+			SELECT date('2026-04-11', '+' || (k % 174) || ' days'), printf('%018d', 300000000000000000 + k / 174) FROM n`,
+      MEASURE_ROWS - 1,
+    );
+    await sql(
+      w.h.store,
+      `WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM n WHERE k < 999)
+			INSERT INTO activity_logins (day, account_id)
+			SELECT date('2026-04-01', '+' || (k % 10) || ' days'), printf('%018d', 400000000000000000 + k) FROM n
+			UNION ALL SELECT date('2026-10-02', '+' || (k % 3) || ' days'), printf('%018d', 500000000000000000 + k) FROM n`,
+    ); // The domains the skip-scan visits: MEASURE_DOMAINS in all, every one but the follow and report walks' domains a
     // subdomain of m.example whose name is 1,000 bytes (an import's: accounts.domain has no byte bound), each with one
     // account, so the subdomain walks read one range of accounts_domain_username for each, and m.example the rest of
     // MEASURE_ROWS accounts.
@@ -457,6 +508,7 @@ describe("the rows a measure reads", () => {
       instance_reports: "reported.example",
       instance_media_attachments: "m.example",
     };
+    // The kept days are judged at NOW: inputOf's storeNow, and the Store's clock for the request below.
     const inputOf = async (key: ServedMeasure) =>
       input(w, key, { domain: domains[key] ?? null, includeSubdomains: true, period });
     const credential = (await inputOf("new_users")).credential;
@@ -467,16 +519,29 @@ describe("the rows a measure reads", () => {
     let request = handlerAuth;
     for (const key of SERVED_MEASURES) {
       // The production statement's plan under the stale statistics, and its rows.
-      const run = await plannedRun(w.h, WALK, adminMeasure, await inputOf(key));
+      const statement = key === "active_users" ? LOGINS : WALK;
+      const given = await inputOf(key);
+      const run = await plannedRun(w.h, statement, adminMeasure, given);
+      expect(run.plans, key).toHaveLength(1);
       for (const plan of run.plans) {
         expect(plan.plan.join(" | "), key).not.toContain("BLOOM");
-        expect(scansOf(plan.plan, SEARCHED), key).toEqual([]);
+        expect(scansOf(plan.plan, [...SEARCHED, "activity_logins"]), key).toEqual([]);
       }
-      const operation = await rowsRead(w.h, adminMeasure, await inputOf(key));
-      const out = await bucketsOf(w, await inputOf(key));
-      expect(out.result, key).toMatchObject({ status: "ok", value: { status: "ok" } });
-      expect(out.rows.length, key).toBeLessThanOrEqual(GROUPS_MAX);
-      expect(bucketBytes(out.rows), key).toBeLessThanOrEqual(WALK_BYTES_MAX);
+      const operation = await rowsRead(w.h, adminMeasure, given);
+      const out = await rowsOf(w, statement, given);
+      if (key === "active_users") {
+        // Not a walk: one range of the primary key, its rows returned to the Store's code (no buckets).
+        expect(run.plans[0]!.query).toBe(ACTIVITY_LOGINS_SQL);
+        expect(run.plans[0]!.plan).toEqual(["SEARCH activity_logins USING PRIMARY KEY (day>? AND day<?)"]);
+        expect(out.result).toMatchObject({ value: { status: "ok", measure: { data: { length: MEASURE_DAYS } } } });
+        expect(out.rows).toHaveLength(MEASURE_ROWS);
+        expect(out.rows.length).toBeLessThanOrEqual(R);
+        expect(loginBytes(out.rows)).toBeLessThanOrEqual(LOGIN_BYTES_MAX);
+      } else {
+        expect(out.result, key).toMatchObject({ status: "ok", value: { status: "ok" } });
+        expect(out.rows.length, key).toBeLessThanOrEqual(GROUPS_MAX);
+        expect(bucketBytes(out.rows), key).toBeLessThanOrEqual(WALK_BYTES_MAX);
+      }
       figures[key] = handlerAuth + operation;
       request += operation;
       expect(figures[key], key).toBeLessThanOrEqual(keyMaximum(key));
@@ -486,16 +551,19 @@ describe("the rows a measure reads", () => {
       expect(figures[key], key).toBeGreaterThan(keyMaximum(key) - 100);
     }
     expect(request).toBeLessThanOrEqual(requestMaximum);
-    // The request itself: all eight keys, each computed once.
+    // The request itself: all nine keys, each computed once, at the Store's clock NOW.
     const body: Record<string, unknown> = { keys: [...SERVED_MEASURES], start_at: start, end_at: end };
     for (const [key, domain] of Object.entries(domains)) {
       body[key] = { domain, include_subdomains: true };
     }
-    const answer = await measure(w, body);
-    expect(answer.status, JSON.stringify(answer.body).slice(0, 200)).toBe(200);
-    expect((answer.body as Measure[]).map((m) => [m.key, m.data.length])).toEqual(
-      SERVED_MEASURES.map((key) => [key, MEASURE_DAYS]),
-    );
+    storeClock(NOW);
+    const response = await measureResponse(w, body);
+    const text = await response.text();
+    expect(response.status, text.slice(0, 200)).toBe(200);
+    const answered = JSON.parse(text) as Measure[];
+    expect(answered.map((m) => [m.key, m.data.length])).toEqual(SERVED_MEASURES.map((key) => [key, MEASURE_DAYS]));
+    expect(answered[0]).toMatchObject({ key: "active_users", total: String(Math.ceil((MEASURE_ROWS - 1) / 174) + 1) });
+    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(ANSWER_MAXIMUM);
   }, 300_000);
 
   it("keep the buckets within GROUPS_MAX at the first and last measurable years", async () => {
@@ -516,7 +584,7 @@ describe("the rows a measure reads", () => {
     ] as const) {
       const period = periodOf(start, end);
       expect(period.axis).toHaveLength(365);
-      const out = await bucketsOf(w, await input(w, "new_users", { period }));
+      const out = await rowsOf(w, WALK, await input(w, "new_users", { period }));
       expect(out.result).toMatchObject({ value: { status: "ok" } });
       expect(out.rows.length).toBeGreaterThan(MEASURE_DAYS);
       expect(out.rows.length).toBeLessThanOrEqual(GROUPS_MAX);

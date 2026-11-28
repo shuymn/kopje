@@ -669,13 +669,15 @@ const TOO_MANY: Record<MeasureRows, string> = {
   reports: `too many reports to count (more than ${MEASURE_ROWS}); the total is not known`,
   follows: `too many follows to count (more than ${MEASURE_ROWS}); the total is not known`,
   media: `too many accounts and cached files to count (more than ${MEASURE_ROWS}); the total is not known`,
+  logins: `too many logins to count (more than ${MEASURE_ROWS}); the total is not known`,
   domains: `too many domains to search (more than ${MEASURE_DOMAINS}); the total is not known`,
 };
 
 // A measure as REST::Admin::MeasureSerializer writes it (measure_serializer.rb:4-20): key, unit, total, human_value
 // (instance_media_attachments only: number_to_human_size of its total in bytes, in English, humanSize), previous_total
 // (in-range measures only) and data, numbers as strings. A data point's date is the axis' SQL date, which Rails writes
-// as YYYY-MM-DD (query_helper.rb:6-8).
+// as YYYY-MM-DD (query_helper.rb:6-8), or for active_users the day as YYYY-MM-DDT00:00:00Z
+// (active_users_measure.rb:17-24, as the measure dates it).
 function presentMeasure(key: ServedMeasure, measure: MeasureValue) {
   const media = key === "instance_media_attachments";
   return {
@@ -697,7 +699,9 @@ function presentMeasure(key: ServedMeasure, measure: MeasureValue) {
 // - a key Kopje does not serve (MD-2) answers 422, the whole request;
 // - more than MAX_MEASURE_KEYS known keys answer 422;
 // - an in-range key without both dates answers 422 (Mastodon's is a server error);
-// - an axis past MEASURE_DAYS days answers 422;
+// - the axis past MEASURE_DAYS days answers 422, built and judged only when a key other than active_users is
+//   requested; active_users' window as written (its series' days) past MEASURE_DAYS days answers 422 too, judged only
+//   when it is requested;
 // - each distinct key is computed once, in its own read (adminMeasure), and a walk past its cap or an unreadable
 //   stored time or value answers 422.
 // Fediblockhole sends instance_follows with no dates (fetch_instance_follows, __init__.py:529-567), so its data is
@@ -734,8 +738,10 @@ export const measures: ApiHandler = dashboardParams(async (c, deps, p) => {
   if (undated !== undefined) {
     return mastodonError(422, `measure ${undated} needs start_at and end_at`);
   }
-  const period = start.at === null || end.at === null ? null : measurePeriod(start.at, end.at);
-  if (period === "too_long") {
+  const axis = served.some((key) => key !== "active_users");
+  const period = start.at === null || end.at === null ? null : measurePeriod(start.at, end.at, { axis });
+  const written = period === null || period === "too_long" ? 0 : period.current.last - period.current.first + 1;
+  if (period === "too_long" || (served.includes("active_users") && written > MEASURE_DAYS)) {
     return mastodonError(422, `date range too long (at most ${MEASURE_DAYS} days)`);
   }
   const values = new Map<ServedMeasure, MeasureValue>();
@@ -754,7 +760,7 @@ export const measures: ApiHandler = dashboardParams(async (c, deps, p) => {
       case "too_many":
         return mastodonError(422, TOO_MANY[result.rows]);
       case "unreadable": {
-        // instance_media_attachments' ledger values (B1 to B9) or a needed time; any other key's times.
+        // instance_media_attachments' ledger values (B1 to B9) or a needed time; any other walked key's times.
         const stored = key === "instance_media_attachments" ? "values" : "times";
         return mastodonError(422, `measure ${key}: stored ${stored} not readable; the total is not known`);
       }

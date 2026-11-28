@@ -11,6 +11,7 @@ import {
 import { MAX_MEDIA_DESCRIPTION_LENGTH } from "../src/platform/stored-bounds";
 import { bearer, type ApiHarness } from "./api-helpers";
 import { ANIMATED_WEBP } from "./fixtures/images";
+import { storeClock } from "./helpers";
 import { localRgba, type OutputCall, type RgbaControl } from "./images-binding";
 import { animatedWebp } from "./remote-media-fixtures";
 import type { User } from "./status-helpers";
@@ -330,15 +331,6 @@ export function exifWithTag(tag: number, value: string): Uint8Array {
   view.setUint32(18, 26, true);
   tiff.set(text, 26);
   return new Uint8Array([...ascii("Exif\0\0"), ...tiff]);
-}
-
-// Sets the Store's clock (this isolate's Date, which the Store's kernel reads) to `at`, faking Date if it is not yet:
-// the test then restores real timers itself (afterEach).
-export function storeClock(at: number): void {
-  if (!vi.isFakeTimers()) {
-    vi.useFakeTimers({ toFake: ["Date"] });
-  }
-  vi.setSystemTime(at);
 }
 
 // Moves both clocks to `at`: the Worker's (the harness's `now`) and the Store's.

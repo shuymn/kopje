@@ -28,7 +28,7 @@ import {
   WEBP_XMP,
   WIDE_PNG,
 } from "./fixtures/images";
-import { BUILD } from "./helpers";
+import { BUILD, storeClock } from "./helpers";
 import { pngOf } from "./local-emoji-helpers";
 import {
   type Attachment,
@@ -46,7 +46,6 @@ import {
   uploaded,
   atStoreTime,
   clocksAt,
-  storeClock,
 } from "./media-helpers";
 import { clock, forgetRestore } from "./media-processing-helpers";
 import { mp4, routeWorld } from "./media-route-helpers";
