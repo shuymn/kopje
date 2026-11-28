@@ -7,6 +7,7 @@ import {
   localAccounts,
   type Measure,
   measure,
+  only,
   remoteAccountsOn,
   reportsOf,
 } from "./admin-measure-helpers";
@@ -18,19 +19,12 @@ import { world, type World } from "./remote-suspension-helpers";
 // The measures of POST /api/v1/admin/measures besides instance_follows (test/admin-measures.test.ts), against Mastodon
 // 4.5.11's Admin::Metrics::Measure classes: new_users, opened_reports and resolved_reports with their windows and
 // previous_total (Mastodon 4.5.21's base_measure.rb:95-105), instance_accounts, instance_followers, instance_reports
-// and instance_media_attachments, the refused keys (MD-2), and stored times that cannot be read.
+// and instance_media_attachments' shape (its sums: test/admin-measures-media.test.ts), the refused keys (MD-2), and
+// stored times that cannot be read.
 
 const D = "d.example";
 const FORBIDDEN = { status: 403, body: { error: "Forbidden" } };
 const point = (date: string, value: string) => ({ date, value });
-
-async function only(w: World, body: Record<string, unknown>): Promise<Measure> {
-  const answer = await measure(w, body);
-  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-  const measures = answer.body as Measure[];
-  expect(measures).toHaveLength(1);
-  return measures[0]!;
-}
 
 // The local accounts' created_at, the five of world() at `at` and the others as given.
 async function localsAt(w: World, at: string): Promise<void> {
@@ -377,7 +371,7 @@ describe("the instance_* measures", () => {
     });
   });
 
-  it("instance_media_attachments: always 0 bytes, converted remote media included", async () => {
+  it("instance_media_attachments: 0 bytes for a converted remote attachment, which has no cached file", async () => {
     const w = await world();
     const base = await remoteAccountsOn(w, 1, D);
     // A converted remote attachment: its URL only, no stored file.

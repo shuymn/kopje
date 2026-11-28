@@ -41,6 +41,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- The admin measure `instance_media_attachments` (`POST /api/v1/admin/measures`) counts the bytes Kopje's cache holds
+  for the domain's accounts' attachment files and thumbnails, with its English `human_value` and a sum for each day,
+  where it always answered `0`. A domain past 20,000 accounts and cached files, or past 10,000 visited domains with
+  `include_subdomains`, answers 422 instead of `0`, and a cached file whose stored ledger Kopje could not have written
+  answers 422 `stored values not readable`. A dated request whose UTC instants give no day now answers the total of
+  `instance_accounts`, `instance_follows`, `instance_followers` and `instance_reports` with `data` `[]` even when a
+  stored time is unreadable, instead of 422.
 - The hashtags of a profile's Featured tab (`/@user/featured`) link to the account's posts with the hashtag
   (`/@user/tagged/:name`), as the featured hashtags on Mastodon's account timeline do. The link names the hashtag by its
   stored name, as the API's featured tag `url` does, where Mastodon's web app uses the display name. A featured hashtag

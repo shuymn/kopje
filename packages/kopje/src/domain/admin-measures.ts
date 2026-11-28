@@ -1,11 +1,13 @@
-import { ACCOUNTS_ID_INDEX } from "../db/indexes";
+import { ACCOUNTS_ID_INDEX, MEDIA_ID_INDEX } from "../db/indexes";
 import type { Db } from "../db/sql";
-import { isoTimeSql } from "../platform/stored-bounds";
+import { STILL_OUTPUT_LIMIT } from "../platform/av-bytes";
+import { isoTimeSql, REMOTE_MEDIA_ACCOUNT_INDEX, STILL_CHARGE_MAX } from "../platform/stored-bounds";
 import { deletingSql } from "./audience";
 import { ADMIN_PERMISSION, adminReadOperation } from "./auth";
+import { reservationOf } from "./remote-media";
 
-// The measures Kopje serves of Mastodon's Admin::Metrics::Measure (app/lib/admin/metrics/measure/*.rb, v4.5.11; the
-// ranges v4.5.21's, below), to the OAuth admin with view_dashboard (VIS-29). Each is computed exactly or refused: a
+// The measures Kopje serves of Mastodon's Admin::Metrics::Measure (app/lib/admin/metrics/measure/*.rb, v4.7.5, the
+// same as v4.5.21's), to the OAuth admin with view_dashboard (VIS-29). Each is computed exactly or refused: a
 // walk reads at most MEASURE_ROWS + 1 raw candidates, and one more than MEASURE_ROWS answers `too_many` (422), never
 // an undercount.
 //
@@ -21,19 +23,29 @@ import { ADMIN_PERMISSION, adminReadOperation } from "./auth";
 //   it by the request, where Mastodon creates the Follow at acceptance (follow_request.rb:34); the totals count the
 //   stored accepted edges.
 // - instance_reports: the reports whose target is on the domain, by reports.created_at.
-// - instance_media_attachments: always 0 bytes: Kopje does not count its cache of remote attachments' files, which
-//   kopje.remote_media.usage reports for the whole cache (docs/mastodon-deviations.md).
+// - instance_media_attachments: the bytes Kopje's cache (remote-media.ts, MEDIA-7) holds for the domain's accounts'
+//   attachments, by the attachment row's created_at: each stored attachment file and thumbnail slot's object charge,
+//   less a queued still's reservation, so a recorded video still counts where Mastodon 4.7.5 counts the original and
+//   its custom thumbnail (media_attachment.rb:317-319). Avatars, headers, emoji, pending and failed slots add nothing;
+//   reserved and doomed objects no slot shows. No account, suspension or block is excluded: the cache retires the
+//   bytes. The slots are found by their account_id, the cache's copy of the attachment row's, which every writer copies
+//   from that row and none changes (insertSlot from syncAttachmentFiles); the total is exact or refused while that
+//   holds, and on a Store edited to break it the slot's domain refuses (B5) while the attachment owner's domain answers
+//   without those bytes (docs/mastodon-deviations.md).
 //
-// Ranges (Mastodon 4.5.21's base_measure.rb:95-105): an in-range measure (IN_RANGE_MEASURES) totals its rows from the
+// Ranges (Mastodon 4.7.5's base_measure.rb:95-105): an in-range measure (IN_RANGE_MEASURES) totals its rows from the
 // start date's 00:00 UTC to the end date's 00:00 UTC, both included, the dates as the caller wrote them
 // (DateTime#to_date keeps the offset); previous_total the same window moved back by L + 1 days, L = end date − start
 // date, so the time of day does not move it. The series is QueryHelper's axis (measurePeriod), each day with its rows
 // (date_trunc('day', t)). The instance_* totals count all time, with include_subdomains the subdomains' rows too;
-// their series count the domain itself only, as 4.5.11's account_domain_sql compares with a LIKE that has no wildcard
+// their series count the domain itself only, as account_domain_sql compares with a LIKE that has no wildcard
 // (query_helper.rb:26-32).
 //
 // Stored times are read through isoTimeSql (the 24-byte form Kopje writes): a candidate whose needed time is anything
-// else (an import's 'now', a NUL, an oversized value) makes the measure `unreadable` (422) rather than drop it.
+// else (an import's 'now', a NUL, an oversized value) makes the measure `unreadable` (422) rather than drop it. A time
+// is needed only for a window or a point: an in-range measure needs it whenever the request has dates, an instance_*
+// measure only when its series has a point (a nonempty axis). A stored value instance_media_attachments sums is judged
+// with or without dates (MEDIA_VALUE's checks B1 to B9), and one no writer produces makes it `unreadable` too.
 //
 // The walks (RES-7) take raw candidates by one index in an inner query capped at MEASURE_ROWS + 1, and judge them
 // (state, deletion, domain, resolution, time) outside it, so no residual predicate lets a walk read past its cap.
@@ -48,6 +60,9 @@ import { ADMIN_PERMISSION, adminReadOperation } from "./auth";
 //   follows between local accounts are candidates too. Neither index is partial and the inner query has no term on
 //   follows but the join, so SQLite builds no Bloom filter on follows (a loop over every follow before the cap). Each
 //   local account costs one probe, empty or not.
+// - instance_media_attachments: instance_accounts' accounts, each LEFT JOINed to its slots by remote_media_account, so
+//   an account without a slot and a slot of another kind are candidates too; each kept slot's object and still by
+//   their primary keys and its attachment row by MEDIA_ID_INDEX, unique keys that add no candidate.
 //
 // The totals fall as the domain job severs a blocked domain's follows (R38), each round in its own transaction. Kopje
 // has no 5-minute cache (base_measure.rb:59-66): each request reads the Store.
@@ -126,7 +141,7 @@ type DayWindow = { first: number; last: number };
 // A request's dates: the series' axis (UTC dates), the total's window and the previous one.
 export type MeasurePeriod = { axis: string[]; current: DayWindow; previous: DayWindow };
 
-export type MeasureRows = "accounts" | "reports" | "follows" | "domains";
+export type MeasureRows = "accounts" | "reports" | "follows" | "media" | "domains";
 
 export type MeasureValue = { total: number; previousTotal: number | null; data: { date: string; value: number }[] };
 
@@ -172,7 +187,8 @@ const matchSql = (column: string) =>
 		= CAST('.' || ?1 AS BLOB)), 0)`;
 
 // A walk: its candidates (`from`, before the cap) and, per candidate, whether it counts (`kept`), whether it needs
-// its time (`dated`: for a window or the series; ?5 is 1 when the request has dates) and the time (`time`).
+// its time (`dated`: for a window or the series; ?5 is 1 when it is dated, measureOf) and the time (`time`). A value
+// walk sums `value` over its counted candidates where a counting walk counts them; a NULL value is unreadable.
 type Walk = {
   rows: Exclude<MeasureRows, "domains">;
   with?: string;
@@ -180,6 +196,7 @@ type Walk = {
   kept: string;
   dated: string;
   time: string;
+  value?: string;
 };
 
 const PEERS = `WITH RECURSIVE peers(domain) AS (
@@ -193,9 +210,54 @@ const PEERS = `WITH RECURSIVE peers(domain) AS (
 // An instance_* candidate dates the series when it is on the domain itself.
 const ON_DOMAIN = "?5 AND a.domain = ?1";
 
-export type WalkedMeasure = Exclude<ServedMeasure, "instance_media_attachments">;
+// The instance_* candidates of accounts: the domain's range of accounts_domain_username, or with include_subdomains
+// each matched domain's (PEERS).
+const domainAccounts = (includeSubdomains: boolean, joins = "") =>
+  includeSubdomains
+    ? {
+        with: PEERS,
+        from: `matched k CROSS JOIN accounts a INDEXED BY accounts_domain_username ON a.domain = k.domain${joins}`,
+      }
+    : { from: `accounts a INDEXED BY accounts_domain_username${joins} WHERE a.domain = ?1` };
 
-export function walkOf(key: WalkedMeasure, includeSubdomains: boolean): Walk {
+// The slots whose bytes instance_media_attachments counts: an attachment's file and its icon.
+const MEDIA_KINDS = "m.kind IN ('attachment', 'thumbnail')";
+
+// The kinds and categories of MEDIA_KINDS the cache takes, each with its reservation (reservationOf: the file and an
+// image's still).
+export const MEDIA_FILES = (["attachment", "thumbnail"] as const).flatMap((kind) =>
+  (["image", "video", "audio"] as const).flatMap((category) => {
+    const max = reservationOf(kind, category);
+    return max === null ? [] : [{ kind, category, max }];
+  }),
+);
+
+// Each candidate's account `a`, then its slots `m` (an account without one is one candidate), and for MEDIA_KINDS the
+// slot's stored object `o`, its still `st` and its attachment row `x`, each by a unique key inside the capped stage.
+const MEDIA_JOINS = `
+		LEFT JOIN remote_media m INDEXED BY ${REMOTE_MEDIA_ACCOUNT_INDEX} ON m.account_id = a.id
+		LEFT JOIN remote_media_objects o ON ${MEDIA_KINDS} AND o.token = m.token
+		LEFT JOIN remote_media_stills st ON ${MEDIA_KINDS} AND st.token = m.token
+		LEFT JOIN media_attachments x INDEXED BY ${MEDIA_ID_INDEX} ON ${MEDIA_KINDS} AND x.id = m.owner_id`;
+
+// A kept slot's bytes: its object's charge less a queued still's (a claim's reservation, or 0), so a recorded still
+// counts. NULL, unreadable, for a ledger no writer of remote-media.ts and remote-media-stills.ts produces: no object
+// for the token (B1), an object not stored (B2), of another slot (B3) or kind (B4), no attachment row or one of
+// another account (B5), a still of a slot other than a video attachment's (B6), a queued still charged other than
+// 0 or a claim's STILL_OUTPUT_LIMIT with no outcome (B7), a recorded still outside 1 to STILL_CHARGE_MAX (B8), or a
+// file (the charge less any still's) outside 0 to the reservation of its kind and category (B9).
+const MEDIA_VALUE = `CASE WHEN o.token IS NULL OR o.state <> 'stored' OR o.slot_id IS NOT m.id OR o.kind IS NOT m.kind
+			OR x.id IS NULL OR x.account_id IS NOT a.id
+			OR (st.token IS NOT NULL AND NOT (m.kind = 'attachment' AND m.category = 'video'))
+			OR (st.state = 'queued' AND NOT (st.still_charge = 0
+				OR (st.still_charge = ${STILL_OUTPUT_LIMIT} AND st.claims >= 1 AND st.outcome IS NULL)))
+			OR (st.state = 'stored' AND st.still_charge NOT BETWEEN 1 AND ${STILL_CHARGE_MAX})
+			OR NOT coalesce(o.charge - coalesce(st.still_charge, 0) BETWEEN 0 AND CASE ${MEDIA_FILES.map(
+        (file) => `WHEN m.kind = '${file.kind}' AND m.category = '${file.category}' THEN ${file.max}`,
+      ).join(" ")} END, 0)
+		THEN NULL ELSE o.charge - CASE WHEN st.state = 'queued' THEN st.still_charge ELSE 0 END END`;
+
+export function walkOf(key: ServedMeasure, includeSubdomains: boolean): Walk {
   switch (key) {
     case "new_users":
       return { rows: "accounts", from: "local_accounts l", kept: "1", dated: "?5", time: isoTimeSql("l.created_at") };
@@ -220,15 +282,19 @@ export function walkOf(key: WalkedMeasure, includeSubdomains: boolean): Walk {
     case "instance_accounts":
       return {
         rows: "accounts",
-        ...(includeSubdomains
-          ? {
-              with: PEERS,
-              from: "matched k CROSS JOIN accounts a INDEXED BY accounts_domain_username ON a.domain = k.domain",
-            }
-          : { from: "accounts a INDEXED BY accounts_domain_username WHERE a.domain = ?1" }),
+        ...domainAccounts(includeSubdomains),
         kept: `NOT ${deletingSql("a")}`,
         dated: ON_DOMAIN,
         time: isoTimeSql("a.created_at"),
+      };
+    case "instance_media_attachments":
+      return {
+        rows: "media",
+        ...domainAccounts(includeSubdomains, MEDIA_JOINS),
+        kept: `coalesce(${MEDIA_KINDS} AND m.token IS NOT NULL, 0)`,
+        dated: ON_DOMAIN,
+        time: isoTimeSql("x.created_at"),
+        value: MEDIA_VALUE,
       };
     case "instance_follows":
     case "instance_followers":
@@ -250,20 +316,29 @@ export function walkOf(key: WalkedMeasure, includeSubdomains: boolean): Walk {
 // A walk's statement: one row per bucket: each day from ?3 to ?4 that has candidates, 'skip' (not counted), 'undated'
 // (counted, no time needed), 'bad' (a needed time unreadable) and 'out' (a time outside those days), and for a walk
 // with peers 'domains' (the domains the skip-scan visited). `n` counts a bucket's candidates, `m` those at 00:00:00.000
-// UTC exactly. Each bucket is at most 10 bytes and two integers.
+// UTC exactly, and a value walk's `s` sums their values, 'bad' also for a NULL value, judged before the time so an
+// unreadable value refuses with or without dates. Each bucket is at most 10 bytes and two integers, three for a value
+// walk. A counting walk's statement has no value part, so its text is the same as before value walks.
 export function walkSql(walk: Walk): string {
+  const valued =
+    walk.value === undefined
+      ? { bad: "", value: "", sum: "", none: "" }
+      : { bad: "WHEN w.v IS NULL THEN 'bad' ", value: `, ${walk.value} AS v`, sum: ", sum(w.v) AS s", none: ", NULL" };
   const domains =
-    walk.with === undefined ? "" : `\n\tUNION ALL SELECT 'domains', count(*), 0 FROM peers WHERE domain IS NOT NULL`;
+    walk.with === undefined
+      ? ""
+      : `\n\tUNION ALL SELECT 'domains', count(*), 0${valued.none} FROM peers WHERE domain IS NOT NULL`;
   return `${walk.with ?? ""}
-	SELECT CASE WHEN NOT w.kept THEN 'skip' WHEN NOT w.dated THEN 'undated' WHEN w.t IS NULL THEN 'bad'
+	SELECT CASE WHEN NOT w.kept THEN 'skip' ${valued.bad}WHEN NOT w.dated THEN 'undated' WHEN w.t IS NULL THEN 'bad'
 		WHEN substr(w.t, 1, 10) BETWEEN ?3 AND ?4 THEN substr(w.t, 1, 10) ELSE 'out' END AS bucket,
-		count(*) AS n, count(CASE WHEN substr(w.t, 11) = 'T00:00:00.000Z' THEN 1 END) AS m
-	FROM (SELECT ${walk.kept} AS kept, ${walk.dated} AS dated, ${walk.time} AS t FROM ${walk.from}
+		count(*) AS n, count(CASE WHEN substr(w.t, 11) = 'T00:00:00.000Z' THEN 1 END) AS m${valued.sum}
+	FROM (SELECT ${walk.kept} AS kept, ${walk.dated} AS dated, ${walk.time} AS t${valued.value} FROM ${walk.from}
 		LIMIT ${MEASURE_ROWS + 1}) w
 	GROUP BY bucket${domains}`;
 }
 
-type Bucket = { bucket: string; n: number; m: number };
+// `s` is a value walk's sum of its bucket's values.
+type Bucket = { bucket: string; n: number; m: number; s?: number | null };
 
 // A window's rows: those of the days from its first, included, to its last, excluded, and the last day's at 00:00.
 function windowCount(days: ReadonlyMap<number, Bucket>, window: DayWindow): number {
@@ -305,19 +380,24 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
   const series = (value: (date: string) => number) =>
     (period?.axis ?? []).map((date) => ({ date, value: value(date) }));
   const inRange = IN_RANGE_MEASURES.has(key);
-  if (key === "instance_media_attachments" || (!inRange && domain === null)) {
+  if (!inRange && domain === null) {
     return { status: "ok", measure: { total: 0, previousTotal: null, data: series(() => 0) } };
   }
   const walk = walkOf(key, includeSubdomains);
   const days = bucketDays(period, inRange);
+  // A candidate needs its time only for a window (an in-range measure with dates) or a point of the series.
+  const dated = period !== null && (inRange || period.axis.length > 0) ? 1 : 0;
   const buckets = db.all<Bucket>(
     walkSql(walk),
     domain,
     includeSubdomains ? 1 : 0,
     days?.lo ?? null,
     days?.hi ?? null,
-    period === null ? 0 : 1,
+    dated,
   );
+  // What a counted bucket adds: its candidates, or a value walk's sum of their values; a day with none adds 0.
+  const amount = (bucket: Bucket | undefined) =>
+    bucket === undefined ? 0 : walk.value === undefined ? bucket.n : (bucket.s ?? 0);
   let candidates = 0;
   let counted = 0;
   let unreadable = 0;
@@ -332,7 +412,7 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
     if (bucket.bucket === "bad") {
       unreadable += bucket.n;
     } else if (bucket.bucket !== "skip") {
-      counted += bucket.n;
+      counted += amount(bucket);
       if (bucket.bucket !== "undated" && bucket.bucket !== "out") {
         byDay.set(dayNumber(bucket.bucket), bucket);
       }
@@ -347,7 +427,7 @@ function measureOf(db: Db, { key, domain, includeSubdomains, period }: MeasureIn
   if (unreadable > 0) {
     return { status: "unreadable" };
   }
-  const data = series((date) => byDay.get(dayNumber(date))?.n ?? 0);
+  const data = series((date) => amount(byDay.get(dayNumber(date))));
   if (inRange && period !== null) {
     const current = windowCount(byDay, period.current);
     return { status: "ok", measure: { total: current, previousTotal: windowCount(byDay, period.previous), data } };

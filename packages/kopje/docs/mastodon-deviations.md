@@ -1716,8 +1716,18 @@ streaming server's per-connection filter; R33 in [visibility.md](visibility.md))
 
 Admin measures and retention (`POST /api/v1/admin/measures` and `/retention`; the keys not served are MD-2):
 
-- `instance_media_attachments` is always 0 bytes (`human_value` `0 Bytes`): Kopje does not count its cache of remote
-  attachments' files, which `kopje.remote_media.usage` reports for the whole cache.
+- `instance_media_attachments` counts the bytes Kopje's cache of remote media holds for the domain's accounts'
+  attachments: each cached attachment file and its icon (thumbnail), the stills Kopje made (an animated image's, charged
+  with its file, and a video's) included, and nothing for avatars, headers, emoji or files not cached (yet, any more, or
+  ever). Mastodon counts each attachment's original and custom thumbnail (`combined_media_file_size`), not the stills,
+  and counts until its files are removed; Kopje counts while the cache holds them, whatever the account's or domain's
+  state. `human_value` is ActiveSupport 8.1.3.1's `number_to_human_size` in English (`1.21 KB`), where Mastodon writes
+  it in the request's locale. The total is exact or refused (422) for a Store in which each cached file's slot names its
+  own attachment's account, which every Kopje path keeps; on a Store edited by hand to break that, the file's slot
+  domain refuses and the attachment owner's domain answers without those bytes. A cached file whose ledger no Kopje
+  writer produces answers 422 `measure instance_media_attachments: stored values not readable; the total is not known`,
+  with or without dates. A Store imported from a dump counts 0 until the cache fills again; after a point-in-time
+  restore the total follows the ledger as `kopje.remote_media.usage` does, until its validation.
 - An absent, null or empty `domain` counts 0. Mastodon's totals (`Account.where(domain: params[:domain])`) count the
   local accounts, and their follows, statuses, reports and media, for an absent or null one, and nothing for an empty
   one (`domain = ''`). A `domain` is trimmed of JavaScript's white space and normalized as a domain block's (lowercase,
@@ -1740,11 +1750,14 @@ Admin measures and retention (`POST /api/v1/admin/measures` and `/retention`; th
   Gregorian calendar, while Ruby's `Date` is Julian before 1582-10-15, so `previous_total` can differ there: for the
   period 1583-01-01 to 1584-01-01, Kopje's previous window starts on 1581-12-31 and Mastodon 4.7.5's on
   1581-12-21. The axis, `total` and the series are not affected.
-- A measure past the bounds of its walk or its request ([docs/visibility.md](visibility.md), the admin measures)
-  answers 422 and no count, never an undercount; pending requests and accounts being deleted count toward the walk's.
-  So does a stored time that is not the ISO form Kopje writes (an import's). Mastodon sets no bound on the walk. Of
-  the range, Mastodon 4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and
-  answers for those two years; Kopje refuses a range past 366 days, so it answers no range the clamp would move.
+- A measure past the bounds of its walk or its request ([docs/visibility.md](visibility.md), the admin measures) answers
+  422 and no count, never an undercount; pending requests, accounts being deleted, and for `instance_media_attachments`
+  accounts without a cached file and cached files of other kinds count toward the walk's. So does a stored time that is
+  not the ISO form Kopje writes (an import's), where the answer needs it: always for `new_users`, `opened_reports` and
+  `resolved_reports` with dates, and for an `instance_*` measure only when its series has a point (dates whose UTC
+  instants give no day answer the total and `data` `[]`). Mastodon sets no bound on the walk. Of the range, Mastodon
+  4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and answers for those two years;
+  Kopje refuses a range past 366 days, so it answers no range the clamp would move.
 - `instance_follows` and `instance_followers` date an accepted request by the request; Mastodon by its acceptance.
 - Each request reads the Store; Mastodon caches each measure for 5 minutes.
 
