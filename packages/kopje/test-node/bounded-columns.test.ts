@@ -337,6 +337,8 @@ type Finding = { path: string; line: number; read: string; key?: string };
 // value it bounds itself (cutSql); none passes a bounded column through. Any other interpolation there is a finding,
 // so a raw column cannot hide behind one (an import alias of a helper included), unless ALLOWED names it.
 const SAFE_INTERPOLATIONS = new Set([
+  // The count of local accounts active in a window: a number over active_on, a CHECKed date (domain/instance.ts).
+  "activeCountSql",
   // The inbox an activity without `to` goes to: an inbox column, none bounded here (domain/audience.ts).
   "addressedInboxSql",
   // A follower's or voter's inbox, an inbox column within its own byte bound (domain/audience.ts).
@@ -590,6 +592,10 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   'src/domain/activities.ts interpolation thumbnailOfSql("m", "preview_url")': { count: 1, reason: ACTIVITYPUB },
   'src/domain/activities.ts interpolation thumbnailOfSql("m", "content_type")': { count: 1, reason: ACTIVITYPUB },
   'src/domain/activities.ts interpolation thumbnailOfSql("m", "blurhash")': { count: 1, reason: ACTIVITYPUB },
+  // The Note's Document facts (status-presenter.ts documentFacts): the meta within its stored bound, and the focus as
+  // REST shows it (focusShownSql).
+  'src/domain/activities.ts interpolation mediaMetaSql("m.meta")': { count: 1, reason: ACTIVITYPUB },
+  "src/domain/activities.ts interpolation MEDIA_COLUMN_MAP.focus_x": { count: 1, reason: ACTIVITYPUB },
   "src/domain/media-processing.ts interpolation MEDIA_COLUMN_MAP.thumbnail_preview": { count: 1, reason: LOCAL },
   "src/domain/media-processing.ts interpolation MEDIA_COLUMN_MAP.thumbnail_meta": { count: 1, reason: LOCAL },
   "src/domain/media-processing.ts interpolation MEDIA_COLUMN_MAP.thumbnail_blurhash": { count: 1, reason: LOCAL },

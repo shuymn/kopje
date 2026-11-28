@@ -1117,10 +1117,10 @@ Instance and apps (`/api/v1/apps`, `/api/v{1,2}/instance`, `/api/v1/peers/search
   identifier (RFC 6749 §2.2).
 - A registration's `scopes` that is empty once trimmed (a space) takes the default, `read`; Mastodon takes the default
   for an absent one only (`Api::V1::AppsController#app_scopes_or_default`). Accepted, 2026-11-18.
-- `usage.users.active_month` counts the available local accounts with an authenticated API or web request on one of the
-  last 29 UTC days, today included. Each account's day is recorded at most once a day, after the response, and a
-  request made while a dump holds the Store may go unrecorded. Mastodon 4.7.5 counts logins over the same days,
-  suspended users included.
+- `usage.users.active_month`, and NodeInfo's `activeMonth` and `activeHalfyear`, count the available local accounts with
+  an authenticated API or web request on one of the last 29 and 169 UTC days, today included. Each account's day is
+  recorded at most once a day, after the response, and a request made while a dump holds the Store may go unrecorded.
+  Mastodon 4.7.5 counts logins over the same days, suspended users included.
 - `stats.domain_count` of `/api/v1/instance` is the count of distinct remote account domains the 5-minute cron last
   kept (Mastodon keeps it in a cache as well: `Rails.cache.fetch('distinct_domain_count')`), at most 10 minutes old;
   past that, counted on request. A request counts it itself, and keeps nothing, whenever no kept count is that fresh:
@@ -1839,9 +1839,11 @@ Media (the `MediaAttachment` entity):
   Cloudflare Free and Pro, a `POST` whose body passes the zone's request limit (100 MiB, 104,857,600 bytes) is refused
   by Cloudflare (413, not a Mastodon JSON body) before Kopje reads it, so a file near the 90 MiB limit leaves about
   10 MiB for its thumbnail and the form; a larger thumbnail goes by `PUT`.
-- A local video's or audio file's `Document` in its Note writes `duration` to the millisecond (`PT29.964S`), where
-  Mastodon writes its stored seconds as ffprobe gives them (to the microsecond); the API's `meta` keeps the stored
-  value.
+- A local attachment's `Document` in its Note, whatever its type, writes `duration` to the millisecond (`PT29.964S`;
+  a converted gifv's 1.234567 seconds is `PT1.235S`), and only for stored seconds from 1/48,000 to 1,200 (the
+  verifier's range, `AUDIO_DURATION_LIMIT`), so an imported 1,200.5 is left out; Mastodon writes its stored seconds as
+  they are (ffprobe's, to the microsecond). The API's `meta` presents the stored value for video and audio within that
+  range only.
 - A local upload's `blurhash` (avatars and headers included; 4 × 4 components, alpha dropped) is computed, as
   Mastodon's BlurhashTranscoder computes one from the `small` style, from Images' raw RGBA output of Kopje's preview (at
   most 640 pixels an edge, where Mastodon's small style is 230,400 pixels), fitted within 100 pixels by area averaging
@@ -1850,6 +1852,10 @@ Media (the `MediaAttachment` entity):
   An upload stored by an earlier release keeps null; the media rebuild computes one for each row it makes again, and
   keeps the stored one when the RGBA output fails. A Note's `Document` carries `blurhash` only when the attachment has
   one, where Mastodon writes null.
+- A local status's Note gives an attachment's `width` and `height` only as whole numbers from 1 to 100,000, the values
+  Kopje's receiver accepts. Mastodon writes each value of its `meta.original` that passes Rails' `present?` (an empty
+  string, `false` and `nil` are left out). Only a converted or imported row holds another value (a fraction, or past
+  100,000); its dimension is left out. `duration` is given as the bullet above says. Accepted, 2026-11-29.
 - A remote attachment's `blurhash` is the value it was sent with when it is base83 with at most 5 by 5 components and
   the length they give, as Mastodon's `supported_blurhash?`; Kopje checks the whole string, where Mastodon's character
   check is line-anchored and keeps a valid first line followed by anything. Mastodon reassigns it, none included, on
@@ -2014,10 +2020,12 @@ Posting (`POST` and `PUT /api/v1/statuses`):
   these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
   surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
   (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
-- Kopje removes an app no user has authorized (unused after a day, or one a registration evicts: threat-model.md
-  RES-6); Mastodon removes an app only when its owner deletes it. An app a user authorized is never removed, so the
-  statuses posted through it keep showing it. A status or scheduled status whose app is gone all the same (one a dump
-  or a legacy import names) shows `application: null`, and such a scheduled status is published; Mastodon drops it.
+- Kopje removes an app no user has authorized only when a registration finds 500 such apps stored and evicts it (a Store
+  restored with more loses at most 500 a registration, which answers 429 until fewer than 500 remain: threat-model.md
+  RES-6). Mastodon removes an app only when its owner deletes it and bounds registration by its throttle alone
+  (`rack_attack.rb:112-114`). An app a user authorized is never removed, so the statuses posted through it keep showing
+  it. A status or scheduled status whose app is gone all the same (one a dump or a legacy import names) shows
+  `application: null`, and such a scheduled status is published; Mastodon drops it.
 - An edit whose only change is `quote_approval_policy` stores the policy, sends an `Update`, notifies as an edit does
   and sends `status.update`, but records no history entry and leaves `edited_at` as it was: the policy is not part of a
   status's versions, as with `PUT /api/v1/statuses/:id/interaction_policy`. Mastodon counts such a change as an edit
