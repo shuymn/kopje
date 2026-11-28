@@ -324,8 +324,9 @@ const REQUEST_BUDGET = 700_000;
 // remote_media_account, which its equality probe reads past the account's slots, so a candidate reads most when its
 // account has one slot, then the object, the still and the attachment row, which a slot of another kind does not
 // read); a follow walk also reads each local account and its probe, empty or not; the skip-scan reads each domain's
-// index entry and queue row, and the queue twice more (the matched domains and the domain count). The grouped buckets
-// are not rows read. Each MEASURE_ROWS + 1: a walk reads one candidate past its cap.
+// index entry and queue row, and the queue twice more (the matched domains and the domain count), and each matched
+// domain's range of accounts_domain_username reads the entry that ends it. The grouped buckets are not rows read. Each
+// MEASURE_ROWS + 1: a walk reads one candidate past its cap, and MEASURE_DOMAINS + 1 bounds the domains.
 const AUTH = LOCALS + 9;
 const R = MEASURE_ROWS + 1;
 const D = MEASURE_DOMAINS + 1;
@@ -334,10 +335,10 @@ const WALK_ROWS: Record<ServedMeasure, number> = {
   opened_reports: 2 * R,
   resolved_reports: 2 * R,
   instance_reports: 3 * R,
-  instance_accounts: 2 * R + 4 * D,
+  instance_accounts: 2 * R + 5 * D,
   instance_follows: 2 * LOCALS + 3 * R,
   instance_followers: 2 * LOCALS + 3 * R,
-  instance_media_attachments: 7 * R + 4 * D,
+  instance_media_attachments: 7 * R + 5 * D,
 };
 const keyMaximum = (key: ServedMeasure) => 2 * AUTH + WALK_ROWS[key];
 // A request of all eight keys: the handler's authorization once, each operation's own and its walk.
@@ -377,8 +378,9 @@ describe("the rows a measure reads", () => {
     for (const key of SERVED_MEASURES) {
       expect(keyMaximum(key), key).toBeLessThanOrEqual(KEY_BUDGET);
     }
-    expect(keyMaximum("instance_media_attachments")).toBe(182_029);
-    expect(requestMaximum).toBe(535_111);
+    expect(keyMaximum("instance_accounts")).toBe(92_025);
+    expect(keyMaximum("instance_media_attachments")).toBe(192_030);
+    expect(requestMaximum).toBe(555_113);
     expect(requestMaximum).toBeLessThanOrEqual(REQUEST_BUDGET);
   });
 
@@ -394,11 +396,8 @@ describe("the rows a measure reads", () => {
     await reportsOf(w, 1, w.alice.id, target, "2026-01-01T00:00:00.000Z");
     await sql(w.h.store, "ANALYZE");
     await localAccounts(w, LOCALS - 5, "2026-10-01T00:00:00.000Z");
-    // The walks' candidates, each at MEASURE_ROWS: accounts on m.example and a subdomain of it whose name is 1,000
-    // bytes (an import's: accounts.domain has no byte bound), follows of targets.example, followers on
-    // fans.example, reports of reported.example.
-    await remoteAccountsOn(w, MEASURE_ROWS / 2 - 1, "m.example");
-    await remoteAccountsOn(w, MEASURE_ROWS / 2, `${"x".repeat(1_000 - ".m.example".length)}.m.example`);
+    // The walks' candidates, each at MEASURE_ROWS: accounts on m.example and its subdomains (below), follows of
+    // targets.example, followers on fans.example, reports of reported.example.
     const locals = (await sql<{ id: string }>(w.h.store, "SELECT account_id AS id FROM local_accounts")).map(
       (r) => r.id,
     );
@@ -414,14 +413,34 @@ describe("the rows a measure reads", () => {
       left -= n;
     }
     await reportsOf(w, MEASURE_ROWS - 1, w.alice.id, target, "2026-01-01T00:00:00.000Z");
-    // Each other account of m.example and its subdomain with a stored video, its queued still and its attachment row:
-    // MEASURE_ROWS media candidates, each reading every row of the walk.
-    await videosOf(
-      w,
-      "a.domain IN ('m.example', ?1) AND a.id <> ?2",
-      `${"x".repeat(1_000 - ".m.example".length)}.m.example`,
-      String(seeded + 1).padStart(18, "0"),
+    // The domains the skip-scan visits: MEASURE_DOMAINS in all, every one but the follow and report walks' domains a
+    // subdomain of m.example whose name is 1,000 bytes (an import's: accounts.domain has no byte bound), each with one
+    // account, so the subdomain walks read one range of accounts_domain_username for each, and m.example the rest of
+    // MEASURE_ROWS accounts.
+    const known = (
+      await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
+    )[0]!.n;
+    const subdomains = MEASURE_DOMAINS - known;
+    await sql(
+      w.h.store,
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+			INSERT INTO accounts (id, uri, username, domain)
+			SELECT printf('%018d', 8000000000000 + i), 'https://p' || i || '.m.example/u', 'u',
+				substr(printf('%05d', i) || printf('%.1000c', 'p'), 1, 990) || '.m.example' FROM n`,
+      subdomains,
     );
+    await remoteAccountsOn(w, MEASURE_ROWS - 1 - subdomains, "m.example");
+    const matched = "(a.domain = 'm.example' OR a.domain GLOB '*.m.example')";
+    expect((await sql<{ n: number }>(w.h.store, `SELECT count(*) AS n FROM accounts a WHERE ${matched}`))[0]!.n).toBe(
+      MEASURE_ROWS,
+    );
+    expect(
+      (await sql<{ n: number }>(w.h.store, `SELECT count(DISTINCT domain) AS n FROM accounts a WHERE ${matched}`))[0]!
+        .n,
+    ).toBeGreaterThan(MEASURE_DOMAINS - 10);
+    // Each other account of m.example and its subdomains with a stored video, its queued still and its attachment row:
+    // MEASURE_ROWS media candidates, each reading every row of the walk.
+    await videosOf(w, `${matched} AND a.id <> ?1`, String(seeded + 1).padStart(18, "0"));
     expect(
       (await sql<{ n: number }>(w.h.store, "SELECT count(*) AS n FROM remote_media_stills WHERE state = 'queued'"))[0]!
         .n,
@@ -447,18 +466,11 @@ describe("the rows a measure reads", () => {
 				UNION ALL SELECT 1 FROM reports WHERE length(CAST(created_at AS BLOB)) <> 24`,
       ),
     ).toEqual([]);
-    // The domains the skip-scan visits, matching or not: MEASURE_DOMAINS in all, the padding ones 1,000 bytes each.
-    const known = (
-      await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
-    )[0]!.n;
-    await sql(
-      w.h.store,
-      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
-			INSERT INTO accounts (id, uri, username, domain)
-			SELECT printf('%018d', 8000000000000 + i), 'https://p' || i || '.example/u', 'u',
-				substr(printf('%05d', i) || printf('%.1000c', 'p'), 1, 992) || '.example' FROM n`,
-      MEASURE_DOMAINS - known,
-    );
+    expect(
+      (
+        await sql<{ n: number }>(w.h.store, "SELECT count(DISTINCT domain) AS n FROM accounts WHERE domain IS NOT NULL")
+      )[0]!.n,
+    ).toBe(MEASURE_DOMAINS);
     const start = "2025-10-01";
     const end = "2026-10-01";
     const period = periodOf(start, end);

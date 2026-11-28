@@ -937,7 +937,7 @@ that fetches nothing. A block names a domain, stored as `blockedDomain` returns 
   `MEASURE_DAYS` (366) points, its dates from 1583-01-01 to 9998-12-31, and a request names at most `MAX_MEASURE_KEYS`
   (16) known keys, each repeating its series, so the answer stays under 400 KB (`test/admin-measures.test.ts` derives
   it); each distinct key is one read of at most 200,000 rows, and a request of all eight served keys reads at most
-  535,111 rows, within 700,000, with 1,000 local accounts, the deployment assumption the figures rest on
+  555,113 rows, within 700,000, with 1,000 local accounts, the deployment assumption the figures rest on
   (`test/admin-measures-bounds.test.ts` derives both). The totals fall as the domain job severs a blocked domain's
   follows.
 
