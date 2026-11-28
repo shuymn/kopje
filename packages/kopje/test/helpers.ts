@@ -1,5 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { vi } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
 import type { Claim, ClaimedDelivery, DeliveryOutcome } from "../src/domain/deliveries";
@@ -14,6 +15,15 @@ export const BUILD = env.CF_VERSION_METADATA.id;
 // The shipped migrations by name, in order, and the newest: what a migrated Store reports as applied.
 export const MIGRATION_NAMES = MIGRATIONS.map((m) => m.name);
 export const LATEST_MIGRATION = MIGRATION_NAMES.at(-1);
+
+// Sets the Store's clock (this isolate's Date, which the Store's kernel reads) to `at`, faking Date (only Date, so vi.waitFor's
+// timers still run) if it is not yet: the test then restores real timers itself (afterEach).
+export function storeClock(at: number): void {
+  if (!vi.isFakeTimers()) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+  }
+  vi.setSystemTime(at);
+}
 
 // A promise and its resolvers, for holding one actor at an explicit await point (docs/engineering.md, "Tests").
 export function deferred<T = void>(): PromiseWithResolvers<T> {

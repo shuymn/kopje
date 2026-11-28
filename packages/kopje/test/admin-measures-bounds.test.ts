@@ -27,14 +27,15 @@ import {
   type Measure,
   measure,
   measureInput,
-  MEASURES,
+  measureResponse,
   padDomains,
   remoteAccountsOn,
   reportsOf,
   videosOf,
 } from "./admin-measure-helpers";
-import { bearer, json, sql } from "./api-helpers";
+import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { storeClock } from "./helpers";
 import { observedSql, plannedRun, rowsRead, scansOf, type SqlRow, staleStatistics } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 
@@ -369,29 +370,14 @@ const loginBytes = (rows: readonly SqlRow[]) =>
     0,
   );
 
-// The rows the login statement returns, as they leave SQLite, and the result.
-async function loginsOf(w: World, given: Awaited<ReturnType<typeof input>>) {
+// The rows the statements `pattern` matches return, as they leave SQLite (a walk's buckets, or the login rows), and
+// the result.
+async function rowsOf(w: World, pattern: RegExp, given: Awaited<ReturnType<typeof input>>) {
   return runInDurableObject(w.h.store, (_instance, state) => {
     const rows: SqlRow[] = [];
     const result = adminMeasure.run(
       observedSql(state.storage.sql, (seen, query) => {
-        if (LOGINS.test(query)) {
-          rows.push(...seen);
-        }
-      }),
-      given,
-    );
-    return { rows, result };
-  });
-}
-
-// The rows the walk statement returns, as they leave SQLite, and the result.
-async function bucketsOf(w: World, given: Awaited<ReturnType<typeof input>>) {
-  return runInDurableObject(w.h.store, (_instance, state) => {
-    const rows: SqlRow[] = [];
-    const result = adminMeasure.run(
-      observedSql(state.storage.sql, (seen, query) => {
-        if (WALK.test(query)) {
+        if (pattern.test(query)) {
           rows.push(...seen);
         }
       }),
@@ -533,25 +519,25 @@ describe("the rows a measure reads", () => {
     let request = handlerAuth;
     for (const key of SERVED_MEASURES) {
       // The production statement's plan under the stale statistics, and its rows.
-      const run = await plannedRun(w.h, key === "active_users" ? LOGINS : WALK, adminMeasure, await inputOf(key));
+      const statement = key === "active_users" ? LOGINS : WALK;
+      const given = await inputOf(key);
+      const run = await plannedRun(w.h, statement, adminMeasure, given);
       expect(run.plans, key).toHaveLength(1);
       for (const plan of run.plans) {
         expect(plan.plan.join(" | "), key).not.toContain("BLOOM");
         expect(scansOf(plan.plan, [...SEARCHED, "activity_logins"]), key).toEqual([]);
       }
-      const operation = await rowsRead(w.h, adminMeasure, await inputOf(key));
+      const operation = await rowsRead(w.h, adminMeasure, given);
+      const out = await rowsOf(w, statement, given);
       if (key === "active_users") {
         // Not a walk: one range of the primary key, its rows returned to the Store's code (no buckets).
         expect(run.plans[0]!.query).toBe(ACTIVITY_LOGINS_SQL);
         expect(run.plans[0]!.plan).toEqual(["SEARCH activity_logins USING PRIMARY KEY (day>? AND day<?)"]);
-        const out = await loginsOf(w, await inputOf(key));
         expect(out.result).toMatchObject({ value: { status: "ok", measure: { data: { length: MEASURE_DAYS } } } });
         expect(out.rows).toHaveLength(MEASURE_ROWS);
         expect(out.rows.length).toBeLessThanOrEqual(R);
         expect(loginBytes(out.rows)).toBeLessThanOrEqual(LOGIN_BYTES_MAX);
-        figures.loginRows = run.plans[0]!.rows;
       } else {
-        const out = await bucketsOf(w, await inputOf(key));
         expect(out.result, key).toMatchObject({ status: "ok", value: { status: "ok" } });
         expect(out.rows.length, key).toBeLessThanOrEqual(GROUPS_MAX);
         expect(bucketBytes(out.rows), key).toBeLessThanOrEqual(WALK_BYTES_MAX);
@@ -570,9 +556,8 @@ describe("the rows a measure reads", () => {
     for (const [key, domain] of Object.entries(domains)) {
       body[key] = { domain, include_subdomains: true };
     }
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(NOW);
-    const response = await w.h.request(MEASURES, bearer(w.admin, json(body)));
+    storeClock(NOW);
+    const response = await measureResponse(w, body);
     const text = await response.text();
     expect(response.status, text.slice(0, 200)).toBe(200);
     const answered = JSON.parse(text) as Measure[];
@@ -599,7 +584,7 @@ describe("the rows a measure reads", () => {
     ] as const) {
       const period = periodOf(start, end);
       expect(period.axis).toHaveLength(365);
-      const out = await bucketsOf(w, await input(w, "new_users", { period }));
+      const out = await rowsOf(w, WALK, await input(w, "new_users", { period }));
       expect(out.result).toMatchObject({ value: { status: "ok" } });
       expect(out.rows.length).toBeGreaterThan(MEASURE_DAYS);
       expect(out.rows.length).toBeLessThanOrEqual(GROUPS_MAX);

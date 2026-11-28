@@ -1,4 +1,3 @@
-import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { adminMeasure, dayNumber, MEASURE_DAYS, MEASURE_ROWS, measurePeriod } from "../src/domain/admin-measures";
@@ -7,8 +6,8 @@ import type { StoreStub } from "../src/platform/store-client";
 import { ADMIN_SCOPES, followed, type Measure, measure, measureInput, only } from "./admin-measure-helpers";
 import { setSetting, sql, userToken } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { BUILD, deferred } from "./helpers";
-import { observedSql, plannedRun, type SqlRow } from "./read-helpers";
+import { BUILD, deferred, storeClock } from "./helpers";
+import { measuredStatements } from "./read-helpers";
 import { world, type World } from "./remote-suspension-helpers";
 import { storeWith } from "./setup-helpers";
 import { community } from "./status-helpers";
@@ -30,13 +29,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-// The Store's clock at `iso` from here on, Date only so that vi.waitFor's timers still run; the Worker's stays NOW.
-function storeClock(iso: string): number {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(Date.parse(iso));
-  return Date.parse(iso);
-}
 
 const account = (n: number) => String(100_000_000_000_000_000n + BigInt(n));
 
@@ -70,7 +62,7 @@ const at = (date: string) => ({ date: dayNumber(date), ns: BigInt(dayNumber(date
 
 // The login statements active_users runs directly at the Store's time `storeNow`, the rows they return, the rows they
 // read (a range that ends before its LIMIT also reads the entry past it, when there is one), and the result.
-async function loginRead(w: World, start: string, end: string, storeNow: number) {
+async function loginRead(w: Pick<World, "h" | "admin">, start: string, end: string, storeNow: number) {
   const period = measurePeriod(at(start), at(end), { axis: false });
   if (period === "too_long") {
     throw new Error("too long");
@@ -80,28 +72,21 @@ async function loginRead(w: World, start: string, end: string, storeNow: number)
     { key: "active_users", domain: null, includeSubdomains: false, period },
     storeNow,
   );
-  const planned = await plannedRun(w.h, LOGINS, adminMeasure, input);
-  const rows = await runInDurableObject(w.h.store, (_instance, state) => {
-    const seen: SqlRow[] = [];
-    adminMeasure.run(
-      observedSql(state.storage.sql, (returned, query) => {
-        if (LOGINS.test(query)) {
-          seen.push(...returned);
-        }
-      }),
-      input,
-    );
-    return seen;
-  });
-  const read = planned.plans.reduce((sum, plan) => sum + plan.rows, 0);
-  return { result: planned.result, statements: planned.plans.length, rows: rows.length, read };
+  const { output, statements } = await measuredStatements(w.h, adminMeasure, input);
+  const reads = statements.filter((statement) => LOGINS.test(statement.query));
+  return {
+    result: output,
+    statements: reads.length,
+    rows: reads.reduce((sum, statement) => sum + statement.returned, 0),
+    read: reads.reduce((sum, statement) => sum + statement.rows, 0),
+  };
 }
 
 describe("the measure active_users", () => {
   it("count each window's distinct accounts over its whole UTC days as written, and each day's", async () => {
     const w = await world();
     await settled(w);
-    storeClock("2026-10-12T05:00:00.000Z");
+    storeClock(Date.parse("2026-10-12T05:00:00.000Z"));
     // Accounts 1 (A) to 10: the ends of both windows of 2026-10-01 to 2026-10-07, A on two days, and a day outside
     // each window.
     await logins(w.h.store, [
@@ -152,7 +137,7 @@ describe("the measure active_users", () => {
     const w = await world();
     await settled(w);
     // Kept at 2026-11-29T05:00Z: 2026-05-29 to 2026-11-30.
-    storeClock("2026-11-29T05:00:00.000Z");
+    storeClock(Date.parse("2026-11-29T05:00:00.000Z"));
     await logins(w.h.store, [
       ["2026-05-28", 1],
       ["2026-05-29", 2],
@@ -186,9 +171,9 @@ describe("the measure active_users", () => {
       });
     const h = await community(["owner"], "read write follow", { wrapStore });
     await setSetting(h.store, "admin_email", "owner@example.com");
-    const w = { h, admin: await userToken(h, "owner@example.com", ADMIN_SCOPES) } as unknown as World;
-    const before = "2026-11-29T23:59:59.999Z";
-    h.now.mockReturnValue(Date.parse(before));
+    const w = { h, admin: await userToken(h, "owner@example.com", ADMIN_SCOPES) };
+    const before = Date.parse("2026-11-29T23:59:59.999Z");
+    h.now.mockReturnValue(before);
     storeClock(before);
     // Kept at the 29th (2026-05-29 to 2026-11-30), not at the 30th (from 2026-05-30).
     await logins(h.store, [["2026-05-29", 1]]);
@@ -198,7 +183,7 @@ describe("the measure active_users", () => {
     try {
       await vi.waitFor(() => expect(calls).toHaveLength(1));
       // The handler took its credential on the 29th; the Store's clock passes midnight before the call reaches it.
-      vi.setSystemTime(Date.parse("2026-11-30T00:00:00.001Z"));
+      storeClock(Date.parse("2026-11-30T00:00:00.001Z"));
     } finally {
       held.resolve();
       answer = await request;
@@ -211,7 +196,7 @@ describe("the measure active_users", () => {
     // The cron, its Worker clock still on the 29th: the Store's clock decides, and the row is deleted.
     await handleScheduled({ ...h.env, MAINTENANCE: "off" } as unknown as Env, {
       build: () => BUILD,
-      now: () => Date.parse(before),
+      now: () => before,
       store: () => h.store,
     });
     expect(await sql(h.store, "SELECT count(*) AS n FROM activity_logins WHERE day = '2026-05-29'")).toEqual([
@@ -222,7 +207,7 @@ describe("the measure active_users", () => {
 
   it("count a day kept at the Store's clock before and after a prune at that clock", async () => {
     const w = await world();
-    storeClock("2026-11-29T23:59:59.999Z");
+    storeClock(Date.parse("2026-11-29T23:59:59.999Z"));
     await logins(w.h.store, [["2026-05-29", 1]]);
     expect((await only(w, users("2026-05-29", "2026-05-29"))).total).toBe("1");
     expect(await w.h.store.pruneActivity(BUILD)).toMatchObject({ logins: 0 });
@@ -235,7 +220,8 @@ describe("the measure active_users", () => {
     // Kept at 2026-12-11T05:00Z: from 2026-06-10. The windows of 2026-08-01 to 2026-09-30: 2026-05-31 to 2026-07-31
     // and the request's, so the read is 2026-06-10 to 2026-09-30, 113 days. MEASURE_ROWS rows of 177 accounts: 176 on
     // every day, the last on each but 2026-09-30, so 177 in each window.
-    const storeNow = storeClock("2026-12-11T05:00:00.000Z");
+    const storeNow = Date.parse("2026-12-11T05:00:00.000Z");
+    storeClock(storeNow);
     await sql(
       w.h.store,
       `WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM n WHERE k < ?1 - 1)
@@ -281,7 +267,8 @@ describe("the measure active_users", () => {
 
   it("read nothing for reversed written dates, or a window wholly outside the kept days", async () => {
     const w = await world();
-    const storeNow = storeClock("2026-10-12T05:00:00.000Z");
+    const storeNow = Date.parse("2026-10-12T05:00:00.000Z");
+    storeClock(storeNow);
     await logins(w.h.store, [
       ["2025-01-01", 1],
       ["2025-01-02", 2],
@@ -308,7 +295,7 @@ describe("the measure active_users", () => {
   it("cap its written window, and the instant axis only for the keys that use it", async () => {
     const w = await world();
     await settled(w);
-    storeClock("2026-10-12T05:00:00.000Z");
+    storeClock(Date.parse("2026-10-12T05:00:00.000Z"));
     await logins(w.h.store, [
       ["2026-09-29", 1],
       ["2026-10-01", 2],
@@ -342,7 +329,7 @@ describe("the measure active_users", () => {
   it("need both dates, and answer with other keys in order", async () => {
     const w = await world();
     await settled(w);
-    storeClock(new Date(NOW).toISOString());
+    storeClock(NOW);
     await followed(w, w.alice.id, 2, D);
     const undated = { status: 422, body: { error: "measure active_users needs start_at and end_at" } };
     for (const dates of [{}, { start_at: "2026-10-01" }, { end_at: "2026-10-01" }]) {
@@ -376,7 +363,7 @@ describe("the measure active_users", () => {
   it("refuse anyone but the OAuth admin first, and answer while the instance activity is off", async () => {
     const w = await world();
     await settled(w);
-    storeClock(new Date(NOW).toISOString());
+    storeClock(NOW);
     const body = { keys: ["active_users"] };
     // The OAuth admin would be answered 422; everyone else is refused before the body is read.
     expect((await measure(w, body)).status).toBe(422);

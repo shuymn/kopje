@@ -4,7 +4,7 @@ import { MEASURE_DAYS, MEASURE_ROWS, type MeasureInput, MEDIA_FILES } from "../s
 import { MAX_MEASURE_KEYS } from "../src/mastodon/admin";
 import { STILL_CHARGE_MAX } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
-import { bearer, json, sql } from "./api-helpers";
+import { type ApiHarness, bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import type { World } from "./remote-suspension-helpers";
 
@@ -22,14 +22,22 @@ export type Measure = {
   data: { date: string; value: string }[];
 };
 
-export async function measure(w: World, body: Record<string, unknown>, token: string | null = w.admin) {
+// The admin's token and the harness it requests through.
+type Admin = { h: Pick<ApiHarness, "request">; admin: string };
+
+// The response of a measure request with `token` (null: none).
+export function measureResponse(w: Admin, body: Record<string, unknown>, token: string | null = w.admin) {
   const init = json(body);
-  const response = await w.h.request(MEASURES, token === null ? init : bearer(token, init));
+  return w.h.request(MEASURES, token === null ? init : bearer(token, init));
+}
+
+export async function measure(w: Admin, body: Record<string, unknown>, token: string | null = w.admin) {
+  const response = await measureResponse(w, body, token);
   return { status: response.status, body: await response.json<unknown>() };
 }
 
 // The one measure a 200 answer holds.
-export async function only(w: World, body: Record<string, unknown>): Promise<Measure> {
+export async function only(w: Admin, body: Record<string, unknown>): Promise<Measure> {
   const answer = await measure(w, body);
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   const measures = answer.body as Measure[];
@@ -80,7 +88,7 @@ export async function padDomains(w: Pick<World, "h">, n: number): Promise<void> 
 
 // The admin's credential and a measure's input, for a Store operation run directly (outside the kernel, so the
 // Store's time is given: NOW, or `storeNow`).
-export async function measureInput(w: World, input: MeasureInput, storeNow = NOW) {
+export async function measureInput(w: Pick<World, "admin">, input: MeasureInput, storeNow = NOW) {
   const credential = { tokenHash: await sha256Hex(w.admin), scope: "admin:read" as const, now: NOW };
   return { credential, storeNow, ...input };
 }

@@ -28,7 +28,7 @@ import { ACTIVITY_VALUE_MAX, isActivityAccountId, utcDay } from "../src/platform
 import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, apiHarness, bearer, json, setSetting, sql, userToken } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { BUILD, completeSetup, migratedStore, testKernel, deferred } from "./helpers";
+import { BUILD, completeSetup, deferred, migratedStore, storeClock, testKernel } from "./helpers";
 import { mastodonActor } from "./inbox-helpers";
 import { create, followed, mastodonNote, setup } from "./inbox-status-helpers";
 import { ACCESS, copyConfig, dumpViaRpc, importViaRpc, setAccess } from "./ops-helpers";
@@ -100,13 +100,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-
-// The Store's clock at `now` from here on, Date only so that vi.waitFor's timers still run (pruneActivity takes the
-// Store's time); restored after each test.
-function storeClockAt(now: number): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(now);
-}
 
 describe("instance activity: the answer", () => {
   it("answers Mastodon's 12 weeks, the same for every caller, public only to one without a token", async () => {
@@ -680,7 +673,7 @@ describe("instance activity: concurrency", () => {
     const request = h.request(ACTIVITY);
     try {
       await vi.waitFor(() => expect(calls).toHaveLength(1));
-      storeClockAt(NOW);
+      storeClock(NOW);
       expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 2, logins: 0 });
     } finally {
       held.resolve();
@@ -709,12 +702,12 @@ describe("instance activity: retention", () => {
       logins: (await logins(h.store)).map((row) => row.day),
     });
     const kept = (agos: number[]) => agos.map((ago) => day(NOW - ago * DAY_MS)).toSorted();
-    storeClockAt(NOW + DAY_MS - 1);
+    storeClock(NOW + DAY_MS - 1);
     expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 4, logins: 2 });
     expect(await days()).toEqual({ counts: kept([184, 0, -1]), logins: kept([184, 0, -1]) });
     expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 0, logins: 0 });
     // A day later, the oldest kept day is past the cutoff.
-    storeClockAt(NOW + DAY_MS);
+    storeClock(NOW + DAY_MS);
     expect(await h.store.pruneActivity(BUILD)).toEqual({ counts: 2, logins: 1 });
     expect(await days()).toEqual({ counts: kept([0, -1]), logins: kept([0, -1]) });
   });
@@ -781,7 +774,7 @@ describe("instance activity: dumps", () => {
     expect(weeks[1]).toMatchObject({ statuses: "0", logins: "1", registrations: "1" });
     // Once published, the cron's rounds clear the old and later rows, a round's worth at a time.
     expect(await target.publish(BUILD, ACCESS)).toMatchObject({ ok: true });
-    storeClockAt(NOW);
+    storeClock(NOW);
     expect(await target.pruneActivity(BUILD)).toEqual({ counts: 2, logins: ACTIVITY_PRUNE_ROWS });
     expect(await target.pruneActivity(BUILD)).toEqual({ counts: 0, logins: 2 });
     expect(await logins(target)).toEqual([{ day: day(NOW - 2 * DAY_MS), account_id: "9".repeat(18) }]);
@@ -913,7 +906,7 @@ describe("instance activity: bounds", () => {
     expect(rows).toBeLessThanOrEqual(2 * 6 * ACTIVITY_PRUNE_ROWS);
     // The next runs finish the backlog, a full round each until the last, then find nothing.
     const rounds = [];
-    storeClockAt(NOW);
+    storeClock(NOW);
     for (;;) {
       const round = await h.store.pruneActivity(BUILD);
       if (round.counts === 0 && round.logins === 0) break;

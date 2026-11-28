@@ -7,10 +7,9 @@ import { publishScheduled } from "../src/jobs/scheduled";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
-import { BUILD } from "./helpers";
+import { BUILD, storeClock } from "./helpers";
 import { mastodonActor, serveWebFinger } from "./inbox-helpers";
 import { ALICE, AS, DAVE, mastodonNote, PUBLIC } from "./inbox-status-helpers";
-import { storeClock } from "./media-helpers";
 import {
   accountAt,
   accountCount,
