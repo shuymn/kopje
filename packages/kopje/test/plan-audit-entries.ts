@@ -186,7 +186,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts:53-54, the LIMITs at :189 and :261)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts MEASURE_ROWS, MEASURE_DOMAINS, the LIMITs of PEERS and walkSql)",
   },
   {
     id: "607fc035a5a3ff84",
@@ -194,7 +194,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts:53-54, the LIMITs at :189 and :261)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts MEASURE_ROWS, MEASURE_DOMAINS, the LIMITs of PEERS and walkSql)",
   },
   {
     id: "6bc414eca6f2b09c",
@@ -202,7 +202,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only. The follow measures loop over local_accounts (src/domain/admin-measures.ts:238-241): their candidates are capped at MEASURE_ROWS + 1 (:53, the LIMIT at :261), which does not stop the loop over local accounts with no follow, so a measure is O(local accounts), a deployment assumption (one person or a small group; an import may bring more)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only. The follow measures loop over local_accounts (src/domain/admin-measures.ts walkOf): their candidates are capped at MEASURE_ROWS + 1 (MEASURE_ROWS, the LIMIT of walkSql), which does not stop the loop over local accounts with no follow, so a measure is O(local accounts), a deployment assumption (one person or a small group; an import may bring more)",
   },
   {
     id: "bdf72c7b9ba57b07",
@@ -210,7 +210,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only. The follow measures loop over local_accounts (src/domain/admin-measures.ts:238-241): their candidates are capped at MEASURE_ROWS + 1 (:53, the LIMIT at :261), which does not stop the loop over local accounts with no follow, so a measure is O(local accounts), a deployment assumption (one person or a small group; an import may bring more)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only. The follow measures loop over local_accounts (src/domain/admin-measures.ts walkOf): their candidates are capped at MEASURE_ROWS + 1 (MEASURE_ROWS, the LIMIT of walkSql), which does not stop the loop over local accounts with no follow, so a measure is O(local accounts), a deployment assumption (one person or a small group; an import may bring more)",
   },
   {
     id: "d3b08cb9746f9019",
@@ -218,7 +218,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts:53-54, the LIMITs at :189 and :261)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts MEASURE_ROWS, MEASURE_DOMAINS, the LIMITs of PEERS and walkSql)",
   },
   {
     id: "afd34e3f93ee71bc",
@@ -234,7 +234,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts:53-54, the LIMITs at :189 and :261)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts MEASURE_ROWS, MEASURE_DOMAINS, the LIMITs of PEERS and walkSql)",
   },
   {
     id: "fe79c3ff8101310c",
@@ -242,7 +242,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
     disposition: "deliberate",
     reason:
-      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts:53-54, the LIMITs at :189 and :261)",
+      "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts MEASURE_ROWS, MEASURE_DOMAINS, the LIMITs of PEERS and walkSql)",
   },
   {
     id: "b4245fe9f65df15f",
