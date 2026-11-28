@@ -33,6 +33,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   posted in the last 30 and 180 days. `activeMonth` counts as `/api/v2/instance`'s `active_month` does, so two fresh
   responses on the same UTC day, with no account change between them, give the same number. An account whose sign-ins
   an earlier release did not record counts from its next one.
+- The link card round fetches the most recently due links first. While no more links are due than a round fetches, a
+  new status gets its card within a round. While more are due, older links wait behind newer ones. A link still
+  unfetched a day after it was queued is dropped as before, but now the oldest are the ones dropped. A link already
+  near its day when newer ones arrive can be dropped where it was fetched late before. A link dropped this way gets
+  another status's card of the same URL when one fetched within 14 days qualifies.
 
 ### Fixed
 
