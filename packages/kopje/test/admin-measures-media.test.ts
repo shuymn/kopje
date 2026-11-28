@@ -322,6 +322,20 @@ describe("the ledgers instance_media_attachments refuses (B1 to B9)", () => {
       },
     },
     {
+      // Past the table's CHECK (a queued still with an outcome holds no charge), as an edited Store could hold it.
+      name: "B7 a queued reservation with an outcome",
+      make: async (w, account) => {
+        const file = await cachedFile(w, account, {
+          category: "video",
+          charge: 1_000 + STILL_OUTPUT_LIMIT,
+          still: { state: "queued", charge: STILL_OUTPUT_LIMIT, claims: 1 },
+        });
+        await update(w, "PRAGMA ignore_check_constraints = 1");
+        await update(w, "UPDATE remote_media_stills SET outcome = 'retry' WHERE token = ?", file.token);
+        await update(w, "PRAGMA ignore_check_constraints = 0");
+      },
+    },
+    {
       name: "B8 a recorded still charged 0",
       make: async (w, account) => {
         const file = await cachedFile(w, account, {
