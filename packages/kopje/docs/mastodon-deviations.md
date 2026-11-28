@@ -1717,17 +1717,17 @@ streaming server's per-connection filter; R33 in [visibility.md](visibility.md))
 Admin measures and retention (`POST /api/v1/admin/measures` and `/retention`; the keys not served are MD-2):
 
 - `instance_media_attachments` counts the bytes Kopje's cache of remote media holds for the domain's accounts'
-  attachments: each cached attachment file and its icon (thumbnail), a video's still Kopje made included, and nothing
-  for avatars, headers, emoji or files not cached (yet, any more, or ever). Mastodon counts each attachment's original
-  and custom thumbnail (`combined_media_file_size`), not the stills, and counts until its files are removed; Kopje
-  counts while the cache holds them, whatever the account's or domain's state. `human_value` is ActiveSupport 8.1.3.1's
-  `number_to_human_size` in English (`1.21 KB`), where Mastodon writes it in the request's locale. The total is exact
-  or refused (422) for a Store in which each cached file's slot names its own attachment's account, which every Kopje
-  path keeps; on a Store edited by hand to break that, the file's slot domain refuses and the attachment owner's
-  domain answers without those bytes. A cached file whose ledger no Kopje writer produces answers 422 `measure
-  instance_media_attachments: stored values not readable; the total is not known`, with or without dates. An import
-  or a restored Store counts 0 until the cache fills again, and after a point-in-time restore the total follows the
-  ledger as `kopje.remote_media.usage` does, until its validation.
+  attachments: each cached attachment file and its icon (thumbnail), the stills Kopje made (an animated image's, charged
+  with its file, and a video's) included, and nothing for avatars, headers, emoji or files not cached (yet, any more, or
+  ever). Mastodon counts each attachment's original and custom thumbnail (`combined_media_file_size`), not the stills,
+  and counts until its files are removed; Kopje counts while the cache holds them, whatever the account's or domain's
+  state. `human_value` is ActiveSupport 8.1.3.1's `number_to_human_size` in English (`1.21 KB`), where Mastodon writes
+  it in the request's locale. The total is exact or refused (422) for a Store in which each cached file's slot names its
+  own attachment's account, which every Kopje path keeps; on a Store edited by hand to break that, the file's slot
+  domain refuses and the attachment owner's domain answers without those bytes. A cached file whose ledger no Kopje
+  writer produces answers 422 `measure instance_media_attachments: stored values not readable; the total is not known`,
+  with or without dates. A Store imported from a dump counts 0 until the cache fills again; after a point-in-time
+  restore the total follows the ledger as `kopje.remote_media.usage` does, until its validation.
 - An absent, null or empty `domain` counts 0. Mastodon's totals (`Account.where(domain: params[:domain])`) count the
   local accounts, and their follows, statuses, reports and media, for an absent or null one, and nothing for an empty
   one (`domain = ''`). A `domain` is trimmed of JavaScript's white space and normalized as a domain block's (lowercase,
