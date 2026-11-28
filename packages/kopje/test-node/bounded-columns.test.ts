@@ -549,6 +549,8 @@ const SNAPSHOT = "a field of an edit's media snapshot, bounded as an attachment'
 const SETTINGS = "the instance settings' stored-bound projections (settingProjectionSql), naming no bounded column";
 const NUMBER = "a number constant (the trends round’s count clamp, TREND_OBSERVED_MAX), naming no column";
 const MEASURE = "a measure walk's per-candidate judgements and its time (isoTimeSql), grouped into counts by day";
+const MEASURE_VALUE =
+  "a value walk's constant SQL parts and its per-candidate value (an integer the walk judges in SQL), summed by day";
 const THUMBNAIL =
   "a local upload's thumbnail column, one image row of the same account, bounded where the Store writes it (a selected column, not a bounded one of the same name)";
 const FOCUS =
@@ -660,6 +662,11 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   },
   "src/domain/admin-measures.ts interpolation walk.dated": { count: 1, reason: MEASURE },
   "src/domain/admin-measures.ts interpolation walk.time": { count: 1, reason: MEASURE },
+  // A value walk's parts (walkSql): constant SQL text, and its value as a projected number.
+  "src/domain/admin-measures.ts interpolation valued.none": { count: 1, reason: MEASURE_VALUE },
+  "src/domain/admin-measures.ts interpolation valued.bad": { count: 1, reason: MEASURE_VALUE },
+  "src/domain/admin-measures.ts interpolation valued.sum": { count: 1, reason: MEASURE_VALUE },
+  "src/domain/admin-measures.ts interpolation valued.value": { count: 1, reason: MEASURE_VALUE },
   "src/domain/status-rows.ts interpolation movedHeap": {
     count: 1,
     reason:

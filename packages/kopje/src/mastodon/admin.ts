@@ -36,6 +36,7 @@ import {
   type ReportAction,
 } from "../domain/reports";
 import { blockedDomain } from "../platform/domain-name";
+import { humanSize } from "../platform/human-size";
 import { railsBlank } from "../platform/rails-blank";
 import { railsBoolean } from "../platform/rails-boolean";
 import { rubyStrip } from "../platform/strip";
@@ -667,20 +668,21 @@ const TOO_MANY: Record<MeasureRows, string> = {
   accounts: `too many accounts to count (more than ${MEASURE_ROWS}); the total is not known`,
   reports: `too many reports to count (more than ${MEASURE_ROWS}); the total is not known`,
   follows: `too many follows to count (more than ${MEASURE_ROWS}); the total is not known`,
+  media: `too many accounts and cached files to count (more than ${MEASURE_ROWS}); the total is not known`,
   domains: `too many domains to search (more than ${MEASURE_DOMAINS}); the total is not known`,
 };
 
 // A measure as REST::Admin::MeasureSerializer writes it (measure_serializer.rb:4-20): key, unit, total, human_value
-// (instance_media_attachments only: number_to_human_size of its total, always 0), previous_total (in-range measures
-// only) and data, numbers as strings. A data point's date is the axis' SQL date, which Rails writes as YYYY-MM-DD
-// (query_helper.rb:6-8).
+// (instance_media_attachments only: number_to_human_size of its total in bytes, in English, humanSize), previous_total
+// (in-range measures only) and data, numbers as strings. A data point's date is the axis' SQL date, which Rails writes
+// as YYYY-MM-DD (query_helper.rb:6-8).
 function presentMeasure(key: ServedMeasure, measure: MeasureValue) {
   const media = key === "instance_media_attachments";
   return {
     key,
     unit: media ? "bytes" : null,
     total: String(measure.total),
-    ...(media ? { human_value: "0 Bytes" } : {}),
+    ...(media ? { human_value: humanSize(measure.total) } : {}),
     ...(measure.previousTotal === null ? {} : { previous_total: String(measure.previousTotal) }),
     data: measure.data.map((point) => ({ date: point.date, value: String(point.value) })),
   };
@@ -697,7 +699,7 @@ function presentMeasure(key: ServedMeasure, measure: MeasureValue) {
 // - an in-range key without both dates answers 422 (Mastodon's is a server error);
 // - an axis past MEASURE_DAYS days answers 422;
 // - each distinct key is computed once, in its own read (adminMeasure), and a walk past its cap or an unreadable
-//   stored time answers 422.
+//   stored time or value answers 422.
 // Fediblockhole sends instance_follows with no dates (fetch_instance_follows, __init__.py:529-567), so its data is
 // empty, as generate_series of NULLs is.
 export const measures: ApiHandler = dashboardParams(async (c, deps, p) => {
@@ -751,8 +753,11 @@ export const measures: ApiHandler = dashboardParams(async (c, deps, p) => {
     switch (result.status) {
       case "too_many":
         return mastodonError(422, TOO_MANY[result.rows]);
-      case "unreadable":
-        return mastodonError(422, `measure ${key}: stored times not readable; the total is not known`);
+      case "unreadable": {
+        // instance_media_attachments' ledger values (B1 to B9) or a needed time; any other key's times.
+        const stored = key === "instance_media_attachments" ? "values" : "times";
+        return mastodonError(422, `measure ${key}: stored ${stored} not readable; the total is not known`);
+      }
     }
     values.set(key, result.measure);
   }

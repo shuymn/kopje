@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { adminMeasure, MEASURE_DAYS, MEASURE_ROWS } from "../src/domain/admin-measures";
+import { adminMeasure, MEASURE_DAYS, MEASURE_ROWS, MEDIA_CHARGE_MAX } from "../src/domain/admin-measures";
 import { SEVER_ROUND } from "../src/domain/remote-suspension";
 import { MAX_MEASURE_KEYS } from "../src/mastodon/admin";
 import {
   ADMIN_SCOPES,
+  cachedFile,
   followed,
   followersOn,
   type Measure,
   measure,
   measureInput,
   MEASURES,
+  remoteAccountsOn,
 } from "./admin-measure-helpers";
 import { bearer, form, json, sql, userToken } from "./api-helpers";
 import { appTokenWith, rowsRead } from "./read-helpers";
@@ -44,17 +46,20 @@ async function total(w: World, domain: string, extra: Record<string, unknown> = 
   return (answer.body as Measure[])[0]!.total;
 }
 
-// The largest answer, from the constants: MAX_MEASURE_KEYS of the largest measure (the longest key, a unit,
-// human_value and previous_total), every count at MEASURE_ROWS (a walk counts no more) and every date YYYY-MM-DD (a
-// four-digit year: dates outside 1583 to 9998 are refused), as JSON bytes: all ASCII, nothing escapes.
+// The largest answer, from each field's own maximum: MAX_MEASURE_KEYS measures, each with the longest key and unit, a
+// total and every point's value at MEASURE_ROWS slots of MEDIA_CHARGE_MAX bytes (a walk counts no more candidates, and
+// no slot more bytes; a count is at most MEASURE_ROWS), the longest human_value ("1023 Bytes"), previous_total at
+// MEASURE_ROWS, and MEASURE_DAYS points dated YYYY-MM-DD (a four-digit year: dates outside 1583 to 9998 are refused),
+// as JSON bytes: all ASCII, nothing escapes. No one measure has all of them.
+const LARGEST_SUM = String(MEASURE_ROWS * MEDIA_CHARGE_MAX);
 const ANSWER_MAXIMUM = JSON.stringify(
   Array.from({ length: MAX_MEASURE_KEYS }, () => ({
     key: "instance_media_attachments",
     unit: "bytes",
-    total: String(MEASURE_ROWS),
-    human_value: "0 Bytes",
+    total: LARGEST_SUM,
+    human_value: "1023 Bytes",
     previous_total: String(MEASURE_ROWS),
-    data: Array.from({ length: MEASURE_DAYS }, () => ({ date: "9998-12-31", value: String(MEASURE_ROWS) })),
+    data: Array.from({ length: MEASURE_DAYS }, () => ({ date: "9998-12-31", value: LARGEST_SUM })),
   })),
 ).length;
 
@@ -325,6 +330,33 @@ describe("the measure instance_follows", () => {
     const mixed = await measure(w, { ...follows(D), keys: ["instance_follows", ...Array<string>(20).fill("nothing")] });
     expect(mixed).toEqual({ status: 200, body: [{ key: "instance_follows", unit: null, total: "2", data: [] }] });
   });
+
+  it("bound the answer of the largest media sums the fixtures make", async () => {
+    const w = await world();
+    const account = String((await remoteAccountsOn(w, 1, D)) + 1).padStart(18, "0");
+    // One video at its reservation with a recorded still (MEDIA_CHARGE_MAX bytes) on each day of a year.
+    for (let day = 0; day < MEASURE_DAYS; day += 1) {
+      await cachedFile(w, account, {
+        category: "video",
+        charge: MEDIA_CHARGE_MAX,
+        createdAt: new Date(Date.UTC(2025, 0, 1) + day * 86_400_000).toISOString(),
+        still: { state: "stored", charge: 2 * 1024 * 1024 },
+      });
+    }
+    const body = {
+      keys: Array<string>(MAX_MEASURE_KEYS).fill("instance_media_attachments"),
+      instance_media_attachments: { domain: D },
+      start_at: "2025-01-01",
+      end_at: "2026-01-01",
+    };
+    const answer = await w.h.request(MEASURES, bearer(w.admin, json(body)));
+    expect(answer.status).toBe(200);
+    const text = await answer.text();
+    const measures = JSON.parse(text) as Measure[];
+    expect(measures[0]!.total).toBe(String(MEASURE_DAYS * MEDIA_CHARGE_MAX));
+    expect(measures[0]!.data.at(-2)).toEqual({ date: "2025-12-31", value: String(MEDIA_CHARGE_MAX) });
+    expect(new TextEncoder().encode(text).byteLength).toBeLessThanOrEqual(ANSWER_MAXIMUM);
+  }, 60_000);
 
   it("falls as the domain job severs a blocked domain (row 20); a domain with only pending follows totals 0", async () => {
     const w = await world();

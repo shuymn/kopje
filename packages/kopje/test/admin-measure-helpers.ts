@@ -132,3 +132,111 @@ export async function localAccounts(w: Pick<World, "h">, n: number, createdAt: s
     createdAt,
   );
 }
+
+let fileSequence = 0;
+
+const CONTENT: Record<string, { type: string; ext: string; content: string }> = {
+  image: { type: "image", ext: "png", content: "image/png" },
+  video: { type: "video", ext: "mp4", content: "video/mp4" },
+  audio: { type: "audio", ext: "mp3", content: "audio/mpeg" },
+};
+
+export type CachedFile = { slot: number; token: string; attachment: string };
+
+// A remote file the cache (domain/remote-media.ts) holds for `account`, as its writers leave it: a slot of `kind`
+// showing a stored object charged `charge`, and for an attachment or thumbnail its media_attachments row (a new one
+// created at `createdAt`, or `attachment`'s), with `still` a row of remote_media_stills for the object.
+export async function cachedFile(
+  w: Pick<World, "h">,
+  account: string,
+  options: {
+    kind?: "attachment" | "thumbnail" | "avatar" | "header";
+    category?: "image" | "video" | "audio";
+    charge: number;
+    createdAt?: string;
+    attachment?: string;
+    still?: { state: "queued" | "stored"; charge: number; claims?: number; outcome?: "retry" | "park" };
+  },
+): Promise<CachedFile> {
+  const { kind = "attachment", category = "image", charge, createdAt = "2026-10-01T10:00:00.000Z", still } = options;
+  fileSequence += 1;
+  const token = `f${String(fileSequence).padStart(31, "0")}`;
+  const content = CONTENT[category]!;
+  let attachment = options.attachment ?? String(710_000_000_000_000_000n + BigInt(fileSequence));
+  if (kind === "avatar" || kind === "header") {
+    attachment = account;
+  } else if (options.attachment === undefined) {
+    await sql(
+      w.h.store,
+      "INSERT INTO media_attachments (id, account_id, type, url, created_at) VALUES (?, ?, ?, ?, ?)",
+      attachment,
+      account,
+      content.type,
+      `https://files.example/${token}`,
+      createdAt,
+    );
+  }
+  const [slot] = await sql<{ id: number }>(
+    w.h.store,
+    `INSERT INTO remote_media (kind, owner_id, account_id, url, host, category, lane, generation, enqueued_at, token,
+			ext, stored_at)
+		VALUES (?1, ?2, ?3, 'https://files.example/' || ?4, 'files.example', ?5, 0, 0, 1, ?4, ?6, 1) RETURNING id`,
+    kind,
+    attachment,
+    account,
+    token,
+    category,
+    content.ext,
+  );
+  await sql(
+    w.h.store,
+    `INSERT INTO remote_media_objects (token, slot_id, state, charge, kind, content_type, claimed_at, stored_at)
+		VALUES (?, ?, 'stored', ?, ?, ?, 1, 1)`,
+    token,
+    slot!.id,
+    charge,
+    kind,
+    content.content,
+  );
+  if (still !== undefined) {
+    const claims = still.claims ?? (still.state === "stored" ? 1 : 0);
+    await sql(
+      w.h.store,
+      `INSERT INTO remote_media_stills (token, state, claims, due_at, claimed_at, attempt, outcome, still_charge)
+			VALUES (?1, ?2, ?3, CASE WHEN ?2 = 'queued' THEN 1 END, CASE WHEN ?3 > 0 THEN 1 END,
+				CASE WHEN ?3 > 0 THEN printf('%032d', ?5) END, ?4, ?6)`,
+      token,
+      still.state,
+      claims,
+      still.outcome ?? null,
+      fileSequence,
+      still.charge,
+    );
+  }
+  return { slot: slot!.id, token, attachment };
+}
+
+// For each account `where` selects (a condition on accounts a, its parameters from ?1), one stored video attachment
+// slot charged 1,000 bytes with its attachment row and a queued still, as the measure's saturation reads them. An
+// account takes one at most: the rows are keyed by its id.
+export async function videosOf(w: Pick<World, "h">, where: string, ...params: SqlStorageValue[]): Promise<void> {
+  const key = "CAST(a.id AS INTEGER)";
+  const statements = [
+    `INSERT INTO media_attachments (id, account_id, type, url)
+			SELECT printf('%018d', 720000000000000000 + ${key}), a.id, 'video', 'https://files.example/v' || a.id
+			FROM accounts a WHERE ${where}`,
+    `INSERT INTO remote_media (kind, owner_id, account_id, url, host, category, lane, generation, enqueued_at, token, ext,
+				stored_at)
+			SELECT 'attachment', printf('%018d', 720000000000000000 + ${key}), a.id, 'https://files.example/v' || a.id,
+				'files.example', 'video', 0, 0, 1, printf('v%031d', ${key}), 'mp4', 1
+			FROM accounts a WHERE ${where}`,
+    `INSERT INTO remote_media_objects (token, slot_id, state, charge, kind, content_type, claimed_at, stored_at)
+			SELECT m.token, m.id, 'stored', 1000, 'attachment', 'video/mp4', 1, 1 FROM accounts a
+			CROSS JOIN remote_media m ON m.account_id = a.id AND m.token = printf('v%031d', ${key}) WHERE ${where}`,
+    `INSERT INTO remote_media_stills (token, state, claims, due_at, still_charge)
+			SELECT printf('v%031d', ${key}), 'queued', 0, 1, 0 FROM accounts a WHERE ${where}`,
+  ];
+  for (const statement of statements) {
+    await sql(w.h.store, statement, ...params);
+  }
+}

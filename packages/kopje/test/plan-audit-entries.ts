@@ -221,6 +221,14 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "the OAuth admin's measures (POST /api/v1/admin/measures, adminGuarded), operator-only; each reads at most MEASURE_ROWS + 1 rows of its window and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts:53-54, the LIMITs at :189 and :261)",
   },
   {
+    id: "afd34e3f93ee71bc",
+    scans: ["?: SCAN peers"],
+    site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> < src/domain/auth.ts#<anonymous>",
+    disposition: "deliberate",
+    reason:
+      "the OAuth admin's measure instance_media_attachments with include_subdomains (POST /api/v1/admin/measures, adminGuarded), operator-only; it reads at most MEASURE_ROWS + 1 candidates and MEASURE_DOMAINS + 1 peers (src/domain/admin-measures.ts MEASURE_ROWS, MEASURE_DOMAINS, the LIMITs of PEERS and walkSql)",
+  },
+  {
     id: "d8589742ced03205",
     scans: ["local_accounts: SCAN l"],
     site: "src/domain/admin-measures.ts#measureOf < src/domain/admin-measures.ts#<anonymous> in adminMeasure < src/domain/auth.ts#<anonymous> in adminGuarded",
