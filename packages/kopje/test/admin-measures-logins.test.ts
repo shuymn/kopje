@@ -68,8 +68,8 @@ const point = (day: string, value: string) => ({ date: `${day}T00:00:00Z`, value
 // The UTC dates as written and as instants.
 const at = (date: string) => ({ date: dayNumber(date), ns: BigInt(dayNumber(date)) * DAY_NS });
 
-// The login statements active_users runs directly at the Store's time `storeNow`, the rows they return, and the
-// result.
+// The login statements active_users runs directly at the Store's time `storeNow`, the rows they return, the rows they
+// read (a range that ends before its LIMIT also reads the entry past it), and the result.
 async function loginRead(w: World, start: string, end: string, storeNow: number) {
   const period = measurePeriod(at(start), at(end), { axis: false });
   if (period === "too_long") {
@@ -93,7 +93,8 @@ async function loginRead(w: World, start: string, end: string, storeNow: number)
     );
     return seen;
   });
-  return { result: planned.result, statements: planned.plans.length, rows: rows.length };
+  const read = planned.plans.reduce((sum, plan) => sum + plan.rows, 0);
+  return { result: planned.result, statements: planned.plans.length, rows: rows.length, read };
 }
 
 describe("the measure active_users", () => {
@@ -228,11 +229,12 @@ describe("the measure active_users", () => {
     expect((await only(w, users("2026-05-29", "2026-05-29"))).total).toBe("1");
   });
 
-  it(`answer 422 above ${MEASURE_ROWS} kept login rows, reading one row past them`, async () => {
+  it(`answer 422 above ${MEASURE_ROWS} candidate login rows, reading at most one past them`, async () => {
     const w = await world();
     await settled(w);
     // Kept at 2026-12-11T05:00Z: from 2026-06-10. The windows of 2026-08-01 to 2026-09-30: 2026-05-31 to 2026-07-31
-    // and the request's, so the read is 2026-06-10 to 2026-09-30, 113 days.
+    // and the request's, so the read is 2026-06-10 to 2026-09-30, 113 days. MEASURE_ROWS rows of 177 accounts: 176 on
+    // every day, the last on each but 2026-09-30, so 177 in each window.
     const storeNow = storeClock("2026-12-11T05:00:00.000Z");
     await sql(
       w.h.store,
@@ -245,13 +247,15 @@ describe("the measure active_users", () => {
     const atCap = await read();
     expect(atCap.statements).toBe(1);
     expect(atCap.rows).toBe(MEASURE_ROWS);
+    // The candidates and the entry that ends the range (the local accounts' logins of 2026-10-12).
+    expect(atCap.read).toBe(MEASURE_ROWS + 1);
     expect(atCap.result).toMatchObject({ value: { status: "ok" } });
     const totals = async () => {
       const m = await only(w, users("2026-08-01", "2026-09-30"));
       return [m.total, m.previous_total];
     };
     const kept = await totals();
-    expect(kept.map(Number).every((n) => n > 0)).toBe(true);
+    expect(kept).toEqual(["177", "177"]);
     // Rows in the requested days but before the kept ones are not read: the same answer and rows.
     await sql(
       w.h.store,
@@ -259,13 +263,16 @@ describe("the measure active_users", () => {
 			INSERT INTO activity_logins (day, account_id)
 			SELECT date('2026-05-31', '+' || (k % 10) || ' days'), printf('%018d', 300000000000000000 + k) FROM n`,
     );
-    expect((await read()).rows).toBe(MEASURE_ROWS);
+    expect(await read()).toMatchObject({ rows: MEASURE_ROWS, read: MEASURE_ROWS + 1 });
     expect(await totals()).toEqual(kept);
-    // One more kept row, and the total is not known.
-    await logins(w.h.store, [["2026-09-30", 999_999]]);
+    // Ten more candidates, and the total is not known: the read stops at one past the cap, whatever lies beyond it.
+    await logins(
+      w.h.store,
+      Array.from({ length: 10 }, (_, i) => ["2026-09-30", 999_990 + i] as [string, number]),
+    );
     const beyond = await read();
     expect(beyond.result).toEqual({ status: "ok", value: { status: "too_many", rows: "logins" } });
-    expect(beyond.rows).toBe(MEASURE_ROWS + 1);
+    expect(beyond).toMatchObject({ rows: MEASURE_ROWS + 1, read: MEASURE_ROWS + 1 });
     expect(await measure(w, users("2026-08-01", "2026-09-30"))).toEqual({
       status: 422,
       body: { error: `too many logins to count (more than ${MEASURE_ROWS}); the total is not known` },
@@ -335,6 +342,7 @@ describe("the measure active_users", () => {
   it("need both dates, and answer with other keys in order", async () => {
     const w = await world();
     await settled(w);
+    storeClock(new Date(NOW).toISOString());
     await followed(w, w.alice.id, 2, D);
     const undated = { status: 422, body: { error: "measure active_users needs start_at and end_at" } };
     for (const dates of [{}, { start_at: "2026-10-01" }, { end_at: "2026-10-01" }]) {
@@ -368,6 +376,7 @@ describe("the measure active_users", () => {
   it("refuse anyone but the OAuth admin first, and answer while the instance activity is off", async () => {
     const w = await world();
     await settled(w);
+    storeClock(new Date(NOW).toISOString());
     const body = { keys: ["active_users"] };
     // The OAuth admin would be answered 422; everyone else is refused before the body is read.
     expect((await measure(w, body)).status).toBe(422);
