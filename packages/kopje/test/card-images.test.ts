@@ -17,6 +17,7 @@ import {
 } from "../src/domain/card-images";
 import { CARD_DONOR_CANDIDATES, CARD_FRESH_MS, claimCards, enqueueCard, recordCard } from "../src/domain/link-cards";
 import { ORPHAN_GRACE_MS, RECONCILE_BATCH } from "../src/domain/media";
+import { SAFE_INTEGER_MAX } from "../src/platform/stored-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { cardWorld, type CardWorld, pageWith } from "./card-image-helpers";
@@ -166,6 +167,68 @@ describe("the link from a card to its image (recordCard)", () => {
     const second = await carded(w, "https://site.example/b");
     expect(second.card.image_id).toBe(first.card.image_id);
     expect(await w.images()).toHaveLength(1);
+  });
+
+  it("moves a claimable pending image a fresh card joins to now, from another page of the same image, and leaves one it may not claim", async () => {
+    const w = await cardWorld();
+    const first = await carded(w);
+    const id = first.card.image_id!;
+    await sql(w.h.store, "UPDATE card_images SET due_at = ?2 WHERE id = ?1", id, NOW - 1000);
+    // Three more images due later than it: without the move, a claim of one takes the latest of them.
+    const others = await seedPending(w, 1, 3);
+    await dueImages(w, others, [NOW - 10, NOW - 11, NOW - 12]);
+    w.clock.t = NOW + 1000;
+    const joined = await carded(w, "https://site.example/b");
+    expect(joined.card.image_id).toBe(id);
+    expect(await imageRow(w, id)).toMatchObject({ due_at: NOW + 1000, enqueued_at: NOW, attempts: 0, claim: 0 });
+    expect((await claim(w, [token(1)])).claims.map((c) => c.id)).toEqual([id]);
+
+    // A row a claim may not take is left as it is, and the joining card is attached to it all the same.
+    const cases: [string, (w: CardWorld, id: string) => Promise<unknown>][] = [
+      // Held: claimed, its hold open at the join.
+      ["held", (w) => claim(w, [token(1)])],
+      // Past its day at the join.
+      [
+        "past its day",
+        (w, id) =>
+          sql(
+            w.h.store,
+            "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1",
+            id,
+            NOW + 1000 - CARD_IMAGE_EXPIRE_MS - 1,
+          ),
+      ],
+      // At its last attempt, its hold ended.
+      [
+        "at its last attempt",
+        (w, id) => sql(w.h.store, "UPDATE card_images SET claim = 2, attempts = 2 WHERE id = ?", id),
+      ],
+      // At the last claim number.
+      [
+        "at the last claim number",
+        (w, id) => sql(w.h.store, "UPDATE card_images SET claim = ?2 WHERE id = ?1", id, SAFE_INTEGER_MAX),
+      ],
+      // Past a stored bound no other term reads (a pending row with a width): the join's record commits.
+      [
+        "past a bound",
+        (w, id) =>
+          bypassingBounds(w, "card_images_bounds_update", () =>
+            sql(w.h.store, "UPDATE card_images SET width = 0 WHERE id = ?", id),
+          ),
+      ],
+    ];
+    for (const [name, setup] of cases) {
+      const v = await cardWorld();
+      const { card } = await carded(v);
+      const image = card.image_id!;
+      await setup(v, image);
+      const [before] = await sql<{ due_at: number }>(v.h.store, "SELECT due_at FROM card_images WHERE id = ?", image);
+      v.clock.t = NOW + 1000;
+      const later = await carded(v, "https://site.example/b");
+      expect(later.card, name).toMatchObject({ image_id: image, fetched_at: NOW + 1000 });
+      expect(await imageRow(v, image), name).toMatchObject({ due_at: before!.due_at });
+      expect(before!.due_at, name).toBeLessThan(NOW + 1000 + (name === "held" ? CARD_IMAGE_HOLD_MS : 0));
+    }
   });
 
   it("reuses a stored image within CARD_FRESH_MS of stored_at, and fetches a new one after (kept while referenced)", async () => {

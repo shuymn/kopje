@@ -11,6 +11,7 @@ import {
   CARD_IMAGE_STORED_ID_INDEX,
   CARD_IMAGE_STORED_INDEX,
   cardImageEdgeSql,
+  cardImagePastBoundSql,
   cardUrlPastSql,
   SAFE_INTEGER_MAX,
   storedCountSql,
@@ -26,7 +27,8 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 // rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts recordCard, the donor copy):
 //
 // - Record (link-cards.ts recordCard, linkCardImage): an attached card with an image_url takes a stored row of that URL
-//   stored within CARD_FRESH_MS, else a pending one, else a new pending row: at most one row written.
+//   stored within CARD_FRESH_MS, else a pending one (moved to now when a claim could take it: promoteCardImage, also
+//   called by the link-card walk's donor copy), else a new pending row: at most one row written.
 // - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) first expires at most
 //   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued more than CARD_IMAGE_EXPIRE_MS ago (never an open hold), then, only
 //   while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK stored rows from its
@@ -113,6 +115,28 @@ export function linkCardImage(db: Db, statusId: string, fresh: number, now: numb
     );
   }
   db.run("UPDATE status_cards SET image_id = ?2 WHERE status_id = ?1 AND image_url <> ''", statusId, id);
+  // A row inserted above, or a stored one, is not moved.
+  promoteCardImage(db, statusId, now);
+}
+
+// Moves the pending image of status ?1's card to the front of the walk (due at ?2) when a claim could take it: due
+// earlier (not held, not stored), within its day, with an attempt left and a claim number below SAFE_INTEGER_MAX
+// (each read through its stored projection, so a row C1 would delete is not moved), and its stored values within their
+// bounds (a row past them is skipped, never updated: card_images_bounds_update would abort the card's record or copy).
+// enqueued_at, attempts and claim are kept, so the day still counts from the first queueing. Called for a fresh card
+// only (a record, the link-card walk's donor copy), never by an expiry. One key seek of status_cards and one of
+// card_images.
+export function promoteCardImage(db: Db, statusId: string, now: number): void {
+  db.run(
+    `UPDATE card_images SET due_at = ?2
+		WHERE id = (SELECT image_id FROM status_cards WHERE status_id = ?1) AND due_at < ?2
+			AND ${storedCountSql("enqueued_at")} >= ?2 - ${CARD_IMAGE_EXPIRE_MS}
+			AND ${storedCountSql("attempts", CARD_IMAGE_MAX_ATTEMPTS)} < ${CARD_IMAGE_MAX_ATTEMPTS}
+			AND ${storedCountSql("claim")} < ${SAFE_INTEGER_MAX}
+			AND NOT (${cardImagePastBoundSql("card_images")})`,
+    statusId,
+    now,
+  );
 }
 
 // ---- The round's operations
