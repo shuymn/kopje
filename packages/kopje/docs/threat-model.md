@@ -759,7 +759,8 @@ against their own instance. TLS is assumed between all parties.
   `handle_implicit_update!`), and an older one, or one that names none for an edited status, changes nothing
   (Mastodon's `process_status_update_service.rb:32-34`), so
   a peer's cached copy from before an edit rolls nothing back; an `Update` dated more than 5 minutes ahead
-  of the clock is ignored (no change, history or notification), and its edit waits for another delivery; a status whose
+  of the clock is ignored (no change, history or notification) and answered 202, so a sender whose clock runs more
+  than 5 minutes ahead has every edit ignored until its clock is right; a status whose
   `Delete` was recorded takes no `Update`. A status Kopje fetches again that it stores under the document's id, by its
   author (search, `/authorize_interaction`, a signed-in poll read, a pin sync, which fetches every status its account's
   featured collection lists on the account's origin, stored or not, and a replies walk, which fetches every node it

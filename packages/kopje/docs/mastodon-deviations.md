@@ -2942,8 +2942,13 @@ and RES-2 in [threat-model.md](threat-model.md))
 (Mastodon's `ActivityPub::Activity::Delete`, `Create`, `Update` and `Undo`; ID-7 in `docs/threat-model.md`)
 
 - A retraction lasts 30 days, so a `Create` replayed after that is accepted again. Mastodon's `Tombstone` has no expiry
-  (`delete.rb`, `create.rb`, `update.rb`) and is cleared when the account's key changes (`process_account_service.rb`).
+  (written by `delete.rb`, read by `create.rb:18`, which an `Update` of a status Mastodon does not hold reaches through
+  `Create#perform`, `update.rb:39`) and is cleared when the account's keys all change (`process_account_service.rb`).
   Permanent tombstones, the wildcard ones included, would grow without bound.
+- An `Undo` that arrives before its `Like`, `Announce`, `Follow` or `Block` is kept 30 days too, so the late activity
+  is ignored here. Mastodon remembers such an `Undo` for 6 hours (`delete_later!`, `activity.rb:102-104`;
+  `undo.rb:28,79,99,112,124`) and applies the activity when it arrives after them. The retraction's one lifetime keeps
+  an undone activity from coming back (ID-7). Accepted, 2026-11-29.
 - A `Delete` of an object Kopje does not hold is recorded for its sender only. In Mastodon, which checks only that the
   object's host is the sender's (`delete.rb`), another actor's `Delete` leaves a `Tombstone` that also blocks the
   author's later `Create`.
@@ -2994,8 +2999,11 @@ and RES-2 in [threat-model.md](threat-model.md))
   Mastodon's `RemoveStatusService` deletes the row at once: an `Update` that arrives in between applies to the hidden
   row and goes with it, where Mastodon's would create the status again if it is recent.
 - An `Update` whose `updated` is more than five minutes ahead of the clock is ignored (`src/domain/remote-statuses.ts`);
-  Mastodon has no such check. The edit is lost until another delivery or a later edit: the sender does not send it
-  again when the receiver's clock catches up.
+  Mastodon has no such check. Mastodon stores a future `edited_at` and then refuses the author's later edits dated
+  before it until that time (`process_status_update_service.rb:28,443-445`); the five minutes bound that window here.
+  The ignored `Update` is answered 202, so it is not sent again, and a later edit is dated by the same clock: a sender
+  whose clock runs more than five minutes ahead has every edit ignored until its clock is right. Accepted,
+  2026-11-14.
 - Kopje reads `atomUri` only as an http(s) URI. An OStatus-era `tag:` identity, which Mastodon gave statuses before
   ActivityPub (`OStatus::TagManager`, `app/lib/ostatus/tag_manager.rb:22`) and which a cutover may keep as a stored
   status's uri, is ignored, so an activity naming such a status only by it matches nothing; no Mastodon writes a new
