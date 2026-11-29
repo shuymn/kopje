@@ -160,7 +160,9 @@ const ID_SQL = `CASE WHEN typeof(id) = 'text' AND length(CAST(id AS BLOB)) = 18 
 
 type Walked = {
   id: string | null;
-  // 1 when the row is due (not an open hold).
+  // 1 when the row is an open hold, judged by its typed values (OPEN_HOLD_SQL).
+  held: number;
+  // 1 when the row is due.
   due: number;
   // 1 when a stored value of the row is past its bound (card_images_bounds_update's predicate).
   past: number;
@@ -169,6 +171,10 @@ type Walked = {
   claim: number | null;
   enqueued: number | null;
 };
+
+// Whether the row is an open hold at ?2, by its typed values: an integer attempt open and an integer due time later than
+// now. Such a row is never dropped, whatever else it holds, so its claim's record may still store over it.
+const OPEN_HOLD_SQL = `(typeof(attempts) = 'integer' AND attempts > 0 AND typeof(due_at) = 'integer' AND due_at > ?2)`;
 
 // The walk's projections: each NULL past its stored bound.
 const WALKED = `${ID_SQL} AS id, CASE WHEN NOT (${cardUrlPastSql("source_url", false)}) THEN source_url END AS url,
@@ -269,30 +275,43 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
     return out;
   }
   const walk = db.all<Walked>(
-    `SELECT ${WALKED}, due_at <= ?2 AS due, ${cardImagePastBoundSql("card_images")} AS past ${WALK_SQL}`,
+    `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
+		${cardImagePastBoundSql("card_images")} AS past ${WALK_SQL}`,
     cutoff,
     now,
   );
   // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same walk, before the
-  // loop changes any of its rows.
-  if (walk.some((row) => row.id === null)) {
-    db.run(`DELETE FROM card_images WHERE id IN (SELECT id ${WALK_SQL}) AND ${ID_SQL} IS NULL`, cutoff);
+  // loop changes any of its rows, unless it is an open hold.
+  if (walk.some((row) => row.id === null && row.held !== 1)) {
+    db.run(
+      `DELETE FROM card_images WHERE id IN (SELECT id ${WALK_SQL}) AND ${ID_SQL} IS NULL AND NOT ${OPEN_HOLD_SQL}`,
+      cutoff,
+      now,
+    );
   }
   let next = 0;
   for (const row of walk) {
-    const { id, due, past, url, attempts, claim, enqueued } = row;
-    // Deleted above; or not due (an open hold): skipped, without a write, keeping its rank.
-    if (id === null || due !== 1) {
+    const { id, held, due, past, url, attempts, claim, enqueued } = row;
+    // Deleted above, or an open hold: skipped, without a write, keeping its rank.
+    if (id === null || held === 1) {
       continue;
     }
     const drop = () => {
       out.dropped++;
       db.run("DELETE FROM card_images WHERE id = ?1", id);
     };
-    // C1: a stored value past its bound, dropped by key before any update could abort the claim on it (an open hold
-    // was skipped above, so its claim's record may still store over it); then a counter past its range or given up
-    // (the walk reads no row past its day); C0: unreferenced.
-    if (past === 1 || url === null || attempts === null || claim === null || enqueued === null) {
+    // C1: a stored value past its bound (a due time that is not an integer included), dropped by key before any update
+    // could abort the claim on it.
+    if (past === 1) {
+      drop();
+      continue;
+    }
+    // Not due yet (a refunded or released row before its claim's hold end): skipped, keeping its rank.
+    if (due !== 1) {
+      continue;
+    }
+    // C1: a counter past its range or given up (the walk reads no row past its day); C0: unreferenced.
+    if (url === null || attempts === null || claim === null || enqueued === null) {
       drop();
       continue;
     }

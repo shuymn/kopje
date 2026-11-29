@@ -845,6 +845,37 @@ describe("the claim (claimCardImages)", () => {
     expect(await imageRow(v, rows[0]!)).toMatchObject({ width: 4, height: 3, stored_at: NOW, due_at: null });
   });
 
+  it("drops 64 rows whose due time is past its stored rule, so the next claim takes the healthy row behind them", async () => {
+    const w = await cardWorld();
+    const [healthy, ...bad] = await seedPending(w, 1, CARD_IMAGE_CLAIM_WALK + 1);
+    const edge = NOW - CARD_IMAGE_EXPIRE_MS + 1;
+    await ranked(w, [healthy!], [edge]);
+    await dueImages(w, [healthy!], [edge]);
+    await bypassingBounds(w, "card_images_bounds_update", () =>
+      sql(w.h.store, "UPDATE card_images SET due_at = 'invalid' WHERE id <> ?", healthy!),
+    );
+    expect(await claim(w, [token(1)])).toMatchObject({ dropped: bad.length, claims: [] });
+    expect((await claim(w, [token(2)])).claims.map((c) => c.id)).toEqual([healthy]);
+  });
+
+  it("keeps a row whose key is past its stored rule while its hold is open, and deletes one not held", async () => {
+    const w = await cardWorld();
+    const [id, other] = await seedPending(w, 1, 2);
+    await ranked(w, [id!, other!], [NOW - 1, NOW - 2]);
+    expect((await claim(w, [token(1)])).claims.map((c) => c.id)).toEqual([id]);
+    // Both keys past their rule: the held one (its claim in flight) and one not held, so the delete runs.
+    await bypassingBounds(w, "card_images_bounds_update", () =>
+      sql(w.h.store, "UPDATE card_images SET id = id || 'x' WHERE id IN (?, ?)", id!, other!),
+    );
+    await claim(w, [token(2)]);
+    expect(await imageRow(w, `${id}x`)).toBeDefined();
+    expect(await imageRow(w, `${other}x`)).toBeUndefined();
+    // Once its hold has ended, the walk deletes it.
+    w.clock.t = NOW + CARD_IMAGE_HOLD_MS;
+    await claim(w, [token(3)]);
+    expect(await imageRow(w, `${id}x`)).toBeUndefined();
+  });
+
   it("claims a due row queued exactly CARD_IMAGE_EXPIRE_MS ago", async () => {
     const w = await cardWorld();
     const [id] = await seedPending(w, 1, 1);
