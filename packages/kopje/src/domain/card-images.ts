@@ -27,9 +27,9 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 // recordCard, the donor copy):
 //
 // - Record (link-cards.ts recordCard, linkCardImage): an attached card with an image_url takes a stored row of that URL
-//   stored within CARD_FRESH_MS, else a pending one, whose enqueued_at moves to now while no claim has taken it
-//   (joinCardImage, also called by the link-card walk's donor copy: its rank and its day run from the last card that
-//   needs it), else a new pending row: at most one row written.
+//   stored within CARD_FRESH_MS, else a pending one, whose enqueued_at moves to now (joinCardImage, also called by the
+//   link-card walk's donor copy: its rank and its day run from the last card that needs it), else a new pending row:
+//   at most one row written.
 // - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) first expires at most
 //   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued (or last joined) more than CARD_IMAGE_EXPIRE_MS ago (never an open
 //   hold), then, only while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK
@@ -124,17 +124,17 @@ export function linkCardImage(db: Db, statusId: string, fresh: number, now: numb
 }
 
 // A fresh card of status ?1 needs its pending image at ?2: the row's enqueued_at (its rank and the start of its day)
-// moves to ?2, when no claim has taken the row yet (claim 0, read through its stored projection): a row already tried
-// keeps its rank and its first day, so re-shares neither push an image that keeps failing back to the front nor keep it
-// past its day, and a fresh card joining it waits at that rank. due_at, attempts and claim are kept. Never moved back
-// (an enqueued_at at or after ?2 stays). A row whose stored values fail the bounds trigger's predicate is skipped,
+// moves to ?2. due_at, attempts and claim are kept, so a hold stays open, a refunded row stays due at its claim's hold
+// end (it yields until then however often it is re-shared), and the attempts still cap its claims: a pending image
+// lives while cards keep naming it within a day, at most one claim per hold of it. Never moved back (an enqueued_at at
+// or after ?2 stays). A row whose stored values fail the bounds trigger's predicate is skipped,
 // never updated (the trigger would abort the card's record or copy). Called for a fresh card only (a record, the
 // link-card walk's donor copy), never by an expiry. One key seek of status_cards and one of card_images.
 export function joinCardImage(db: Db, statusId: string, now: number): void {
   db.run(
     `UPDATE card_images SET enqueued_at = ?2
 		WHERE id = (SELECT image_id FROM status_cards WHERE status_id = ?1) AND due_at IS NOT NULL
-			AND enqueued_at < ?2 AND ${storedCountSql("claim")} = 0 AND NOT (${cardImagePastBoundSql("card_images")})`,
+			AND enqueued_at < ?2 AND NOT (${cardImagePastBoundSql("card_images")})`,
     statusId,
     now,
   );

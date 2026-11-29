@@ -443,6 +443,31 @@ describe("the card image round", () => {
     }
   });
 
+  it("stores a recovered image a fresh card joins just before its day ends", async () => {
+    const w = await cardWorld(SHARE);
+    await withImages(w);
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1, due_at = ?1", NOW - CARD_IMAGE_EXPIRE_MS + 2_000);
+    // One refund (its claim tried once), then its source recovers.
+    w.clock.t = NOW - 1_000;
+    const refuse = wrapped(w.h.store, "webHopRefused", () => Promise.reject(new Error("one refund before recovery")));
+    expect(await w.imageRound({ store: () => refuse })).toMatchObject({ unattempted: 1 });
+    // Three healthy images queued, then a fresh card names the tried one.
+    w.clock.t = NOW - 100;
+    for (let i = 0; i < 3; i++) {
+      await postWithImage(w, `${SITE}other${i}`, `https://good.example/${i}.webp`);
+    }
+    w.clock.t = NOW - 1;
+    const copy = await postWithImage(w, `${SITE}copy`, IMAGE);
+    w.clock.t = NOW;
+    await w.imageRound();
+    w.clock.t = NOW + TICK;
+    await w.imageRound();
+    expect(await presentedImage(w, copy)).toMatch(STORED_IMAGE);
+    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
+      await env.MEDIA.delete(`files/${row.token}/full`);
+    }
+  });
+
   it("stores older healthy images despite a newer malformed pending row", async () => {
     const w = await cardWorld(SHARE);
     await withImages(w, CARD_IMAGE_ROUND_CLAIMS + 1);

@@ -200,10 +200,17 @@ describe("the link from a card to its image (recordCard)", () => {
     expect(await imageRow(w, id)).toEqual({ ...was, enqueued_at: NOW + 1000 });
     expect((await claim(w, [token(1)])).claims.map((c) => c.id)).toEqual([id]);
 
+    // Held (claimed, its hold open): joined, its hold kept.
+    const held = await cardWorld();
+    const image = (await carded(held)).card.image_id!;
+    await claim(held, [token(1)]);
+    const holding = (await imageRow(held, image))!;
+    held.clock.t = NOW + 1000;
+    await carded(held, "https://site.example/b");
+    expect(await imageRow(held, image)).toEqual({ ...holding, enqueued_at: NOW + 1000 });
+
     // Left as it is, the joining card attached to it all the same (so its record committed), when the row is:
     const cases: [string, (w: CardWorld, id: string) => Promise<unknown>][] = [
-      // claimed, its hold open;
-      ["held", (w) => claim(w, [token(1)])],
       // stored;
       [
         "stored",
@@ -240,11 +247,11 @@ describe("the link from a card to its image (recordCard)", () => {
     }
   });
 
-  it("keeps the rank of an image already tried when a fresh card joins it, so a fresh image comes first", async () => {
+  it("a re-shared tried image yields the round after its refund", async () => {
     const w = await cardWorld();
     const { card } = await carded(w);
     const a = card.image_id!;
-    // A claimed and refunded (its attempt given back, claim 1).
+    // A claimed and refunded: its attempt given back, due again at its claim's hold end.
     const [c] = (await claim(w, [token(1)])).claims;
     await w.op(recordCardImage, {
       id: c!.id,
@@ -256,11 +263,14 @@ describe("the link from a card to its image (recordCard)", () => {
     // H, a new card's image, queued after A.
     const [h] = await seedPending(w, 1, 1);
     await ranked(w, [h!], [NOW + 500]);
-    // A joined by a fresh card: its rank stays.
+    // A joined by a fresh card: it ranks first, but is not due before its hold end, so H is claimed.
     w.clock.t = NOW + 1000;
     expect((await carded(w, "https://site.example/b")).card.image_id).toBe(a);
-    expect(await imageRow(w, a)).toMatchObject({ enqueued_at: NOW, claim: 1, attempts: 0 });
+    expect(await imageRow(w, a)).toMatchObject({ enqueued_at: NOW + 1000, claim: 1, attempts: 0 });
     expect((await claim(w, [token(2)])).claims.map((x) => x.id)).toEqual([h]);
+    // At its hold end A comes, ahead of the older rows.
+    w.clock.t = NOW + CARD_IMAGE_HOLD_MS;
+    expect((await claim(w, [token(3)])).claims.map((x) => x.id)).toEqual([a]);
   });
 
   it("reuses a stored image within CARD_FRESH_MS of stored_at, and fetches a new one after (kept while referenced)", async () => {
