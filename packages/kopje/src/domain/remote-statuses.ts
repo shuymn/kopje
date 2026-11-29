@@ -1047,8 +1047,9 @@ export type ResolveInput = {
   present: PresentInput;
 };
 
-// jobsPending: the status found has a quote whose verification is due, or the account resolved, or the status's author,
-// is left with a pending move (remote-collections.ts): the Worker asks the Queue for a job round.
+// jobsPending: the status found has a quote whose verification is due, or the store of the account resolved, or of the
+// status's author, left a collection sync waiting (StoredActor.syncWaiting, a pending move's included): the Worker
+// asks the Queue for a job round.
 export type ResolveResult = {
   accounts: Account[];
   statuses: Status[];
@@ -1057,11 +1058,11 @@ export type ResolveResult = {
 };
 
 // What a resolution stored, by id: the account, status or remote collection the query names, or nothing. quotesDue: the
-// status has a quote whose verification is due; movePending: the account stored, or the status's author, is left with
-// a pending move (StoredActor). Either asks the Worker for a job round.
+// status has a quote whose verification is due; syncWaiting: the store of the account, or of the status's author, left
+// a collection sync waiting (StoredActor). Either asks the Worker for a job round.
 export type StoredResolution =
-  | { kind: "account"; id: string | undefined; movePending?: boolean }
-  | { kind: "status"; id: string | undefined; quotesDue: boolean; movePending?: boolean }
+  | { kind: "account"; id: string | undefined; syncWaiting?: boolean }
+  | { kind: "status"; id: string | undefined; quotesDue: boolean; syncWaiting?: boolean }
   | { kind: "collection"; id: string }
   | { kind: "none" };
 
@@ -1134,18 +1135,18 @@ export function storeResolved(
   const storedActor = (
     actor: RemoteActorInput,
     revision: DocumentRevision,
-  ): (RemoteRow & { movePending: boolean }) | undefined => {
+  ): (RemoteRow & { syncWaiting: boolean }) | undefined => {
     const stored = upsertRemoteActor(db, actor, origin, now, revision);
     if (stored === "superseded") {
       const row = remoteAccount(db, actor.uri);
-      return row === undefined ? undefined : { ...row, movePending: false };
+      return row === undefined ? undefined : { ...row, syncWaiting: false };
     }
     return stored;
   };
   switch (resolved.kind) {
     case "account": {
       const stored = storedActor(resolved.actor, resolved.revision);
-      return { kind: "account", id: stored?.id, movePending: stored?.movePending === true };
+      return { kind: "account", id: stored?.id, syncWaiting: stored?.syncWaiting === true };
     }
     case "status": {
       const author = storedActor(resolved.author, resolved.revision);
@@ -1164,7 +1165,7 @@ export function storeResolved(
         kind: "status",
         id: stored.statusId,
         quotesDue: stored.statusId !== undefined && quoteDue(db, stored.statusId, now),
-        movePending: author.movePending,
+        syncWaiting: author.syncWaiting,
       };
     }
     case "collection": {
@@ -1335,9 +1336,9 @@ export const resolveSearch = userWriteOperation.atStoreTime("storeNow")<ResolveI
       : fetched;
   switch (stored.kind) {
     case "account":
-      return { ...account(stored.id), jobsPending: stored.movePending === true };
+      return { ...account(stored.id), jobsPending: stored.syncWaiting === true };
     case "status":
-      return { ...status(stored.id), jobsPending: stored.quotesDue || stored.movePending === true };
+      return { ...status(stored.id), jobsPending: stored.quotesDue || stored.syncWaiting === true };
     case "collection": {
       const shown = shownCollection(db, stored.id, accountId, input.present.origin);
       return { accounts: [], statuses: [], collections: shown === null ? [] : [shown] };

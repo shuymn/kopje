@@ -101,7 +101,7 @@ export const resolveInteraction = userWriteOperation.atStoreTime("storeNow")<Res
       const account = available ? presentAccountById(db, id, present) : undefined;
       return account === undefined
         ? notFound
-        : { target: { kind: "account", account }, jobsPending: stored.movePending === true };
+        : { target: { kind: "account", account }, jobsPending: stored.syncWaiting === true };
     }
     case "status": {
       const visible = stored.id === undefined ? null : viewableStatusId(db, null, stored.id);
@@ -112,7 +112,7 @@ export const resolveInteraction = userWriteOperation.atStoreTime("storeNow")<Res
           : presentStatus(db, visible, { ...input.present, page: true, viewer: contextOf(null, input.now) });
       return {
         target: status === null ? { kind: "not_found" } : { kind: "status", status },
-        jobsPending: stored.quotesDue || stored.movePending === true,
+        jobsPending: stored.quotesDue || stored.syncWaiting === true,
       };
     }
   }

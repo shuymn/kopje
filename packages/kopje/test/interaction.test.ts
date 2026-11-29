@@ -13,6 +13,7 @@ import { fixtureKeyGen, LEGACY_EMPTY_KEK } from "./federation-helpers";
 import { BUILD } from "./helpers";
 import { MASTODON, mastodonActor, RemoteWeb } from "./inbox-helpers";
 import { AS, mastodonNote } from "./inbox-status-helpers";
+import { withoutCollections } from "./move-helpers";
 import { quoting } from "./quote-helpers";
 import { plannedRun } from "./read-helpers";
 import { seedStatus } from "./status-helpers";
@@ -966,9 +967,11 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.web.fetched).toEqual([]);
   });
 
+  // bob's document names no collection here, so the look-up of the account asks for no round (the next tests).
   it("finds an account by its address, and asks for the quote round of a stored quote at once", async () => {
     const t = await world();
     const browser = await signIn(t);
+    t.web.serve(t.bob.uri, withoutCollections(t.bob.document));
     t.web.serve(
       `${MASTODON}/.well-known/webfinger?resource=${encodeURIComponent("acct:bob@mastodon.example")}`,
       {
@@ -990,13 +993,41 @@ describe("POST /authorize_interaction (look-up)", () => {
     expect(t.jobs).toHaveBeenCalledTimes(1);
   });
 
-  // An account whose document names, as its movedTo, an account Kopje does not know is left with a pending move, which
-  // the account's collection sync resolves: the look-up asks for that round at once. The look-up of the same account
-  // naming none, above, asks for none.
+  // An account whose document names its collections asks for their sync, and one whose document names, as its movedTo,
+  // an account Kopje does not know is left with a pending move, which the account's collection sync resolves: the
+  // look-up asks for that round at once. The look-up of the same account naming neither, above, asks for none.
+  it("asks for a jobs round at once for an account whose collections it asks to read", async () => {
+    const t = await world();
+    const browser = await signIn(t);
+    const account = await lookUp(t, browser, t.bob.uri);
+    expect(account.response.status).toBe(200);
+    expect(await sql(t.store, "SELECT 1 FROM collection_syncs")).toHaveLength(1);
+    expect(t.jobs).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a jobs round at once for a status's author whose collections it asks to read", async () => {
+    const t = await world();
+    const browser = await signIn(t);
+    const note = servedNote(t);
+    expect((await lookUp(t, browser, note.id)).html).toContain("the note");
+    expect(await sql(t.store, "SELECT 1 FROM collection_syncs")).toHaveLength(1);
+    expect(t.jobs).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for no jobs round for a status's author naming no collection", async () => {
+    const t = await world();
+    const browser = await signIn(t);
+    t.web.serve(t.bob.uri, withoutCollections(t.bob.document));
+    const note = servedNote(t);
+    expect((await lookUp(t, browser, note.id)).html).toContain("the note");
+    expect(await sql(t.store, "SELECT 1 FROM accounts WHERE uri = ?", t.bob.uri)).toHaveLength(1);
+    expect(t.jobs).not.toHaveBeenCalled();
+  });
+
   it("asks for a jobs round at once for an account it leaves with a pending move", async () => {
     const t = await world();
     const browser = await signIn(t);
-    t.web.serve(t.bob.uri, { ...t.bob.document, movedTo: "https://other.example/users/dest" });
+    t.web.serve(t.bob.uri, { ...withoutCollections(t.bob.document), movedTo: "https://other.example/users/dest" });
     const account = await lookUp(t, browser, t.bob.uri);
     expect(account.response.status).toBe(200);
     expect(await sql(t.store, "SELECT move_pending FROM accounts WHERE uri = ?", t.bob.uri)).toEqual([
@@ -1008,7 +1039,7 @@ describe("POST /authorize_interaction (look-up)", () => {
   it("asks for a jobs round at once for a status's author it leaves with a pending move", async () => {
     const t = await world();
     const browser = await signIn(t);
-    t.web.serve(t.bob.uri, { ...t.bob.document, movedTo: "https://other.example/users/dest" });
+    t.web.serve(t.bob.uri, { ...withoutCollections(t.bob.document), movedTo: "https://other.example/users/dest" });
     const note = servedNote(t);
     expect((await lookUp(t, browser, note.id)).html).toContain("the note");
     expect(await sql(t.store, "SELECT move_pending FROM accounts WHERE uri = ?", t.bob.uri)).toEqual([

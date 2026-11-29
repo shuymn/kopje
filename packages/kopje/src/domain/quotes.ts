@@ -678,8 +678,15 @@ export type QuoteVerification = {
 
 // done: no work of this quote is due now (finished, or retried after a backoff); due: some quote has work due now (a
 // quoted status this stored has a quote of its own to verify); next: a stage was completed and kept, and another is
-// waiting, which the Worker may run at once.
-export type QuoteVerified = { done: boolean; due: boolean; state: QuoteState | null; next: boolean };
+// waiting, which the Worker may run at once; syncWaiting: the stage's store of the author left a collection sync
+// waiting (StoredActor.syncWaiting), for the job rounds.
+export type QuoteVerified = {
+  done: boolean;
+  due: boolean;
+  state: QuoteState | null;
+  next: boolean;
+  syncWaiting?: boolean;
+};
 
 // The end of one verification: the state it leaves and its work: done (none left) or retry (a failure that may pass:
 // the next attempt after QUOTE_BACKOFF_MS, none after the last; an attempt is charged). A stamp found valid while a
@@ -789,17 +796,17 @@ function refreshQuoted(
   if (refreshed.kind === "refused" || refreshed.frozen) {
     return finish(db, row, keep, "done", now);
   }
-  return authorFetched(db, row, keep);
+  return authorFetched(db, row, keep, refreshed.syncWaiting);
 }
 
 // An author stage that stored, refreshed or stamped the author: counted (QUOTE_AUTHOR_FETCHES), and the quoted stage
 // is next.
-function authorFetched(db: Db, row: QuoteRow, keep: QuoteState): QuoteVerified {
+function authorFetched(db: Db, row: QuoteRow, keep: QuoteState, syncWaiting: boolean): QuoteVerified {
   db.run(
     `UPDATE quotes SET generation = ${NEW_GENERATION}, author_fetches = author_fetches + 1 WHERE status_id = ?`,
     row.status_id,
   );
-  return { done: false, due: true, state: keep, next: true };
+  return { done: false, due: true, state: keep, next: true, syncWaiting };
 }
 
 // The quoted-status stages: a stage fetching the author it named stores that account (or refetches a stale stored one:
@@ -836,7 +843,7 @@ function storeQuoted(
     if (stored === undefined || stored.frozen) {
       return finish(db, row, keep, "done", now);
     }
-    return authorFetched(db, row, keep);
+    return authorFetched(db, row, keep, stored.syncWaiting);
   }
   const fetched = input.quoted;
   if (fetched === undefined) {

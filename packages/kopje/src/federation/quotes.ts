@@ -156,7 +156,7 @@ type Rpc = <T>(call: (store: StoreStub) => Promise<T>) => Promise<T>;
 // work's rechecked fetch_as, a username, or null), so nothing one stage fetched answers another's fetch, and hands it
 // to the Store, which applies it only to the generation, stage and fetch address of the work it read. Returns whether
 // work is left due now: this quote's (unfinished), or another's (a quoted status it stored has a quote of its own, a
-// gone author's purge), for a later round.
+// gone author's purge, the collection sync an author stage's store asked for), for a later round.
 async function verifyQuote(
   rpc: Rpc,
   build: string,
@@ -166,12 +166,13 @@ async function verifyQuote(
   now: () => number,
   run: { generation: number; state: FederationState; settle: SettleGone },
 ): Promise<boolean> {
+  // A gone author's purge, or an author's collection sync, that a stage left waiting.
   let goneJobs = false;
   // The quoted status, its author, the status again (now storable), the stamp, and the decision.
   for (let stage = 0; stage < QUOTE_STAGES; stage++) {
     const work = await rpc((s) => s.quoteWork(build, { statusId, now: now() }));
     if (work === null) {
-      return false;
+      return goneJobs;
     }
     // The first stage is the claimed work's: if the quote changed since the claim, its outcome is discarded.
     const generation = stage === 0 ? run.generation : work.generation;
@@ -222,6 +223,7 @@ async function verifyQuote(
       );
       return goneJobs;
     }
+    goneJobs ||= result.syncWaiting === true;
     if (!result.next) {
       return goneJobs || !result.done || result.due;
     }

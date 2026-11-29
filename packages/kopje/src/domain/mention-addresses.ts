@@ -147,16 +147,19 @@ export function isOwnAccount(key: string, actor: RemoteActorInput): boolean {
 // the address (the holder is mentioned, never invalidated by this path), else upsertRemoteActor under the revision read
 // before the fetch (ID-1; a superseded, covered or refused document stores nothing, a frozen row takes only its routing
 // refresh). Composing then seeks every reference by its key (statuses.ts resolveMentions) and finds whatever row holds
-// the address, under mentionableBySql (R17). `origin`: the author's (ID-5).
+// the address, under mentionableBySql (R17). `origin`: the author's (ID-5). Returns whether a store whose savepoint
+// committed left a collection sync waiting (StoredActor.syncWaiting), for the caller's jobs round; every account is
+// stored either way.
 export function storeMentioned(
   db: Db,
   text: string,
   resolved: readonly ResolvedAddress[],
   origin: string,
   now: number,
-): void {
+): boolean {
+  let syncWaiting = false;
   if (resolved.length === 0) {
-    return;
+    return syncWaiting;
   }
   // The keys of the references the text makes, as composing seeks them.
   const keys = new Set(parseStatusText(text).mentions.map(mentionKey));
@@ -165,7 +168,7 @@ export function storeMentioned(
     if (!keys.has(key) || confirmed === null || !isOwnAccount(key, actor)) {
       continue;
     }
-    isolated(db, () => {
+    const stored = isolated(db, () => {
       const holder = db.first(
         `SELECT 1 AS x FROM accounts INDEXED BY accounts_domain_username
 				WHERE domain = ?1 AND lower(username) = lower(?2) AND uri <> ?3`,
@@ -173,9 +176,9 @@ export function storeMentioned(
         confirmed.username,
         actor.uri,
       );
-      if (holder === undefined) {
-        upsertRemoteActor(db, actor, origin, now, revision);
-      }
+      return holder === undefined ? upsertRemoteActor(db, actor, origin, now, revision) : undefined;
     });
+    syncWaiting ||= stored.ok && typeof stored.value === "object" && stored.value.syncWaiting;
   }
+  return syncWaiting;
 }

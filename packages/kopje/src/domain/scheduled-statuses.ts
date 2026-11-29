@@ -13,7 +13,7 @@ import {
   type QuotePolicyName,
   scheduledOwnSql,
 } from "./audience";
-import { userReadOperation, userWriteOperation } from "./auth";
+import { type UserContext, userReadOperation, type UserViewer, userWriteOperation } from "./auth";
 import { allocateLocalId } from "./ids";
 import { instanceOrigin } from "./instance-domain";
 import { DETACHED_GRACE_MS } from "./media";
@@ -25,6 +25,7 @@ import {
 } from "./mention-addresses";
 import { writeOperation } from "./operation";
 import { checkPoll, isPollInput, type PollInput } from "./polls";
+import { type Doorbell, withDoorbell } from "./remote-actors";
 import { MAX_STATUS_MEDIA } from "./status-bounds";
 import { isPlayable, type MediaAttachment, type MediaRow, presentMedia, type Status } from "./status-presenter";
 import { MEDIA_COLUMN_MAP } from "./status-rows";
@@ -420,11 +421,20 @@ function schedules(scheduledAt: string | undefined, scheduleNow: number): schedu
 // mention-addresses.ts) are stored either way, so a scheduled post's publication finds them by the addresses its params
 // keep. No scheduled_at, or a time not in the future at the request's time (`scheduleNow`), posts at once; otherwise
 // the post is checked as an immediate one (the status replied to, the media, a blank text), then against
-// ScheduledStatus's validations at that time, and kept with its media held.
+// ScheduledStatus's validations at that time, and kept with its media held. The stores of the accounts resolved ring
+// for a jobs round (withDoorbell), a post refused after them, or scheduled, included.
 export const postStatus = userWriteOperation.atStoreTime("storeNow")<
   ScheduleInput & { storeNow: number },
-  ScheduleResult
->((db, input, caller, viewer) => {
+  ScheduleResult & { jobsPending?: true }
+>(withDoorbell(postOrSchedule));
+
+function postOrSchedule(
+  doorbell: Doorbell,
+  db: Db,
+  input: ScheduleInput & { storeNow: number },
+  caller: UserViewer,
+  viewer: UserContext,
+): ScheduleResult {
   const { accountId } = caller;
   // AUTH-6: the app of the credential, which the Worker cannot name.
   const applicationId = storedApplicationId(caller.client.id);
@@ -452,11 +462,19 @@ export const postStatus = userWriteOperation.atStoreTime("storeNow")<
     return { status: "invalid", error: TOO_LONG };
   }
   if (!schedules(post.scheduledAt, scheduleNow)) {
-    return postNow(db, viewer, post, applicationId, input.storeNow, resolved);
+    return postNow(db, viewer, post, applicationId, input.storeNow, resolved, doorbell);
   }
   const scheduledAt = post.scheduledAt;
   // As PostStatusService#schedule_status!: allowed_mentions is kept in the params and checked at publication.
-  const prepared = preparePost(db, accountId, { ...post, allowedMentions: undefined }, null, input.storeNow, resolved);
+  const prepared = preparePost(
+    db,
+    accountId,
+    { ...post, allowedMentions: undefined },
+    null,
+    input.storeNow,
+    resolved,
+    doorbell,
+  );
   if (!isPrepared(prepared)) {
     return refusedPost(db, prepared, presentFor(input.present, accountId));
   }
@@ -504,7 +522,7 @@ export const postStatus = userWriteOperation.atStoreTime("storeNow")<
     throw new Error("the scheduled status was written with unreadable params");
   }
   return { status: "scheduled", value };
-});
+}
 
 // The post's step before any network work (mention-addresses.ts mentionGateOperation): the addresses of the text the
 // post would be written with (convertedPost), none when a check postStatus makes before it composes refuses or the key

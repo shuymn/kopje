@@ -200,12 +200,14 @@ export type ReplyStepInput = {
 
 // need: the step is not applied yet, and the Store needs the status's author (unknown, or stale: refresh, with its
 // state read here). next: the node handed out, charged. done: the walk is over for this claim (finished, or the
-// claim lost). jobsPending: the step started a removal (removeGone), whose batches the inbound job rounds run.
+// claim lost). jobsPending: the step started a removal (removeGone), whose batches the inbound job rounds run, or its
+// store of an author left a collection sync waiting (inbox.ts fetchedAuthor), which the job rounds run.
 export type AuthorNeed = { uri: string; refresh: boolean; state?: ActorState };
 export type ReplyStepAnswer = { next: ReplyStep | null; need: AuthorNeed | null; done: boolean; jobsPending: boolean };
 
 // The walk's counters, changed in memory by a step and written once (saveWalk); handout: the number of the hand-out
-// whose completion is awaited, null once it is applied; removed (not stored): the step started a removal. debtWalk:
+// whose completion is awaited, null once it is applied; removed (not stored): the step started a removal; syncWaiting
+// (not stored): the step's store of an author left a collection sync waiting (fetchedAuthor's doorbell). debtWalk:
 // its debt epoch, null for a walk that owes and considers nothing; debtAfter: the key of the last debt considered;
 // debtsSeen: the debts considered.
 type Walk = {
@@ -218,6 +220,7 @@ type Walk = {
   handouts: number;
   handout: number | null;
   removed: boolean;
+  syncWaiting: boolean;
   debtWalk: number | null;
   debtAfter: DebtKey | null;
   debtsSeen: number;
@@ -270,6 +273,7 @@ function walkOf(db: Db, statusId: string, token: string): Walk | undefined {
         handouts: row.handouts,
         handout: row.handout,
         removed: false,
+        syncWaiting: false,
         debtWalk: row.kind === CONTEXT_WALK ? row.debt_walk : null,
         debtAfter:
           row.debt_after_walk === null
@@ -903,6 +907,7 @@ function linkedTo(db: Db, statusId: string, parentId: string): boolean {
 // author, one off the status's origin, ID-6, one whose deletion has started, ID-7, or one that cannot be fetched).
 function authorFound(
   db: Db,
+  walk: Walk,
   status: RemoteStatusInput,
   input: ReplyStepInput,
 ): { need: AuthorNeed } | { store: () => RemoteRow | undefined } | null {
@@ -919,7 +924,7 @@ function authorFound(
           actors: { [authorUri]: author.document },
           revisions: author.revision === undefined ? {} : { [authorUri]: author.revision },
         };
-  const found = fetchedAuthor(db, authorUri, prefetched, input.origin, input.now);
+  const found = fetchedAuthor(db, authorUri, prefetched, input.origin, input.now, walk);
   if (!("reason" in found)) {
     return found;
   }
@@ -947,11 +952,17 @@ function fetchedContext(input: ReplyStepInput) {
 // fan-out, the quote, R38) when it names the stored author; one naming another changes nothing, as Mastodon's
 // Create#find_existing_status finds the status by its uri. Its place in the thread is its stored row's either way.
 // Returns the author the Store needs first, or null once applied.
-function refresh(db: Db, stored: StoredPlace, status: RemoteStatusInput, input: ReplyStepInput): AuthorNeed | null {
+function refresh(
+  db: Db,
+  walk: Walk,
+  stored: StoredPlace,
+  status: RemoteStatusInput,
+  input: ReplyStepInput,
+): AuthorNeed | null {
   if (status.attributedTo === null || status.attributedTo !== stored.author) {
     return null;
   }
-  const found = authorFound(db, status, input);
+  const found = authorFound(db, walk, status, input);
   if (found === null || "need" in found) {
     return found?.need ?? null;
   }
@@ -1003,13 +1014,13 @@ function judge(
       statusFailed(db, walk, node);
       return null;
     }
-    const need = refresh(db, stored, status, input);
+    const need = refresh(db, walk, stored, status, input);
     if (need === null) {
       validate(db, walk, node, repliesOf(false), input, parent.depth);
     }
     return need;
   }
-  const found = authorFound(db, status, input);
+  const found = authorFound(db, walk, status, input);
   if (found !== null && "need" in found) {
     return found.need;
   }
@@ -1068,7 +1079,7 @@ function applyStep(db: Db, walk: Walk, node: Node, input: ReplyStepInput): Autho
   // The root: stored (its claim checked it), refreshed, and read for its replies.
   if (node.valid === 1) {
     const stored = storedPlace(db, node.uri);
-    const need = stored === undefined ? null : refresh(db, stored, fetched.status, input);
+    const need = stored === undefined ? null : refresh(db, walk, stored, fetched.status, input);
     if (need === null) {
       readReplies(db, walk, node, fetched.replies, input);
     }
@@ -1164,7 +1175,7 @@ export const completeReplyStep = writeOperation.atStoreTime("now")<ReplyStepInpu
   walk.handout = null;
   const next = input.more ? handOut(db, walk, input.now) : null;
   saveWalk(db, walk);
-  const jobsPending = walk.removed;
+  const jobsPending = walk.removed || walk.syncWaiting;
   if (next === null && !hasWork(db, walk)) {
     finish(db, walk.id, walk.kind, input.now);
     return { next: null, need: null, done: true, jobsPending };

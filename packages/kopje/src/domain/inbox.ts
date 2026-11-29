@@ -119,6 +119,7 @@ import {
   unavailableRemote,
   revisionHolds,
   refreshRouting,
+  type Doorbell,
 } from "./remote-actors";
 import {
   collectionOf,
@@ -596,11 +597,8 @@ function recordFollowAnswer(
 // whatever the Worker's clock (`now`) says or however late the call comes.
 export type StoreReceiveInput = ReceiveInput & { storeNow: number };
 
-// What a handler's own stores ask the jobs round for, beside its result: movePending, an account other than the sender
-// stored by this call with its move pending and its sync waiting (StoredActor.movePending). It is the call's alone (a
-// store an earlier call made rang in that call's answer), and a store rolled back with the call rings nothing.
-type Doorbell = { movePending: boolean };
-
+// doorbell: rung by a handler's store of an account other than the sender (a boosted original's author, a Move's
+// target).
 type HandlerInput = StoreReceiveInput & { doorbell: Doorbell };
 
 type Handler<T extends InboundActivity["type"]> = (
@@ -1255,7 +1253,7 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
 // the target and the newest follow it covers (bound), carries local blocks and mutes over, and moves the first batch;
 // later batches come from the Queue or cron. A replay continues the job and never moves a follow made after it.
 const move: Handler<"Move"> = (db, actor, activity, input) => {
-  const { now, origin } = input;
+  const { now, origin, doorbell } = input;
   const job = db.first<{ done_at: number | null }>(
     "SELECT done_at FROM inbound_jobs WHERE kind = 'move' AND key = ?",
     activity.id,
@@ -1267,8 +1265,6 @@ const move: Handler<"Move"> = (db, actor, activity, input) => {
     return applied("moved", runJobBatch(db, { kind: "move", key: activity.id }, now) === "advanced");
   }
   let targetId: string;
-  // A target whose fresh document leaves its own move pending: the jobs round that resolves it is rung for.
-  let targetPending = false;
   if ("local" in activity.target) {
     const local = localAccount(db, activity.target.local);
     const aliases = db.first<{ also_known_as: string }>(
@@ -1294,7 +1290,8 @@ const move: Handler<"Move"> = (db, actor, activity, input) => {
       return ignored("unknown-target");
     }
     targetId = remote.id;
-    targetPending = remote.movePending;
+    // The target's fresh document asked for its sync (its collections, or its own move left pending): rung for.
+    doorbell.syncWaiting ||= remote.syncWaiting;
   }
   if (targetId === actor.id) {
     return ignored("self-move");
@@ -1361,10 +1358,7 @@ const move: Handler<"Move"> = (db, actor, activity, input) => {
     targetId,
     ...carried,
   );
-  return applied(
-    "moved",
-    runJobBatch(db, { kind: "move", key: activity.id }, now) === "advanced" || severed || targetPending,
-  );
+  return applied("moved", runJobBatch(db, { kind: "move", key: activity.id }, now) === "advanced" || severed);
 };
 
 // Moves the next MOVE_BATCH local followers covered by the Move. Returns whether any remain.
@@ -3288,10 +3282,10 @@ function announceable(authorId: string, actorId: string, visibility: Visibility)
 // author first), for the boosted original and the walks of replies collections (reply-walks.ts): a stored author is
 // used, a stale one is refetched first (applyRefresh, under the revision the need carried: a refresh is not content,
 // so the caller's checks then read the refreshed row), and an unknown one is fetched (need) and stored by `store`
-// (upsertRemoteActor), which the caller runs once its own checks pass, so a status it refuses stores no author. The
-// collection sync a refresh asks for is left to the job rounds. followers: the author's followers collection, which
-// VIS-6 reads. The caller has refused an author whose deletion has started (isDeletedActor, ID-7) first. `doorbell`
-// (the inbox's) is rung when the refresh, or `store`, stores the author with its move pending (StoredActor.movePending).
+// (upsertRemoteActor), which the caller runs once its own checks pass, so a status it refuses stores no author.
+// followers: the author's followers collection, which VIS-6 reads. The caller has refused an author whose deletion has
+// started (isDeletedActor, ID-7) first. `doorbell` is rung when the refresh, or `store`, leaves a sync of the author
+// waiting (StoredActor.syncWaiting).
 export type FetchedAuthor = { followers: string | null; store: () => RemoteRow | undefined };
 
 export function fetchedAuthor(
@@ -3300,7 +3294,7 @@ export function fetchedAuthor(
   prefetched: Prefetched | undefined,
   origin: string,
   now: number,
-  doorbell: Doorbell = { movePending: false },
+  doorbell: Doorbell,
 ): FetchedAuthor | ReceiveResult {
   const stored = remoteAccount(db, authorUri);
   const document = prefetched?.actors[authorUri];
@@ -3315,7 +3309,7 @@ export function fetchedAuthor(
       followers: followersOf(document.raw),
       store: () => {
         const stored = upsertRemoteActor(db, document, origin, now);
-        doorbell.movePending ||= stored?.movePending === true;
+        doorbell.syncWaiting ||= stored?.syncWaiting === true;
         return stored;
       },
     };
@@ -3327,7 +3321,7 @@ export function fetchedAuthor(
       return ignored("unfetchable");
     }
     author = refreshed.author;
-    doorbell.movePending ||= refreshed.movePending;
+    doorbell.syncWaiting ||= refreshed.syncWaiting;
   } else if (staleAccount(db, author.id, now)) {
     return {
       ...ignored("need-author-refresh"),
@@ -4076,14 +4070,14 @@ function receive(db: Db, input: StoreReceiveInput): ReceiveResult {
   // again (delivery-hosts.ts clearSenderHost), as Mastodon's inbox resets its signer's inbox host.
   clearSenderHost(db, actor.id);
   const handler = HANDLERS[activity.type] as Handler<typeof activity.type>;
-  const doorbell: Doorbell = { movePending: false };
+  const doorbell: Doorbell = { syncWaiting: false };
   const result = handler(db, actor, activity, { ...input, doorbell });
   // A sync of the actor's collections was asked for, or quotes have verification work due, or a create walk is, or an
-  // actor this call stored (a boosted original's author) is left with a pending move (only the job rounds verify,
-  // walk and resolve them): the Worker asks the Queue for a round (cron runs one regardless).
+  // actor this call stored (a boosted original's author, a Move's target) left a sync waiting (only the job rounds
+  // verify, walk and sync them): the Worker asks the Queue for a round (cron runs one regardless).
   const waiting =
     ("syncWaiting" in actor && actor.syncWaiting) ||
-    doorbell.movePending ||
+    doorbell.syncWaiting ||
     quotesDue(db, now) ||
     createWalkDue(db, input.storeNow);
   return waiting ? { ...result, jobsPending: true } : result;

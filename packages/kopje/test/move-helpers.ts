@@ -9,7 +9,7 @@ import { accountId, AS, followed, OTHER, type Setup } from "./inbox-status-helpe
 import type { QueueSim } from "./queue-sim";
 
 // The fixtures of the moved-account suites (#1561): test/collection-move.test.ts, test/collection-move-fetch.test.ts,
-// test/move-doorbells.test.ts, test/forward-delete.test.ts and test/account-moved.test.ts.
+// test/sync-doorbells.test.ts, test/forward-delete.test.ts and test/account-moved.test.ts.
 
 // The destination a pending Bob's document names, on another server.
 export const DEST = `${OTHER}/users/dest`;
@@ -82,6 +82,13 @@ export async function updated(
     object: document,
   };
   expect(await t.post(actor, update)).toBe(202);
+}
+
+// `document` naming none of the collections whose naming asks for a sync (collection-requests.ts actorCollections):
+// storing it asks for none unless it leaves a move pending.
+const COLLECTIONS = new Set(["featured", "featuredCollections", "featuredTags", "followers", "following", "outbox"]);
+export function withoutCollections(document: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(document).filter(([key]) => !COLLECTIONS.has(key)));
 }
 
 // Whether the Worker asked the Queue for a jobs round.

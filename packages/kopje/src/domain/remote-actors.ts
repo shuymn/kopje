@@ -128,9 +128,27 @@ export function originOf(uri: string | null): string | null {
 
 export type RemoteRow = { id: string; uri: string; domain: string };
 
-// What upsertRemoteActor stored. movePending: the store left the account's move pending and its sync's request waits
-// for a round (syncWaiting), so the caller rings the jobs queue for it.
-export type StoredActor = RemoteRow & { syncWaiting: boolean; movePending: boolean; frozen: boolean };
+// What upsertRemoteActor stored. syncWaiting: a sync it asked for waits for a round, the account's own (its collections,
+// or its move left pending) or the refresh of the holder whose handle it took (invalidateHolder), so the caller rings
+// the jobs queue for it.
+export type StoredActor = RemoteRow & { syncWaiting: boolean; frozen: boolean };
+
+// What an operation's stores of actors ask the jobs round for, beside its result: syncWaiting, a store of this
+// operation left a collection sync waiting (StoredActor.syncWaiting). It is the call's alone (a store an earlier call
+// made rang in that call's answer), and a store rolled back with the call rings nothing.
+export type Doorbell = { syncWaiting: boolean };
+
+// An operation's `run` given a Doorbell of its own, its answer marked jobsPending once a store rang it, whatever the
+// answer is (a refusal after the store included: the store commits with it), so the Worker asks the Queue for a round.
+export function withDoorbell<A extends unknown[], R extends object>(
+  run: (doorbell: Doorbell, ...args: A) => R,
+): (...args: A) => R & { jobsPending?: true } {
+  return (...args) => {
+    const doorbell: Doorbell = { syncWaiting: false };
+    const result = run(doorbell, ...args);
+    return doorbell.syncWaiting ? { ...result, jobsPending: true } : result;
+  };
+}
 
 // ID-1's revision fence. accounts.document_revision changes with every store of a remote actor's document (its profile,
 // keys, movedTo or routing), the Move handler's movedTo included (nextDocumentRevisionSql, migration 0073). A writer
@@ -249,8 +267,9 @@ function searchedHandle(db: Db, uri: string): Handle {
 // Mastodon queues an AccountRefreshWorker. Each account is asked for at most once per ACCOUNT_STALE_MS by an
 // invalidation (accounts.handle_refreshed_at, written only here): two actors whose WebFinger answers alternate would
 // otherwise invalidate each other through their refreshes forever. A stored time that is not a number, or in the
-// future, does not hold the request back. Writes the holder's row and, when asked, its collection_syncs row.
-function invalidateHolder(db: Db, handle: Handle, uri: string, now: number): void {
+// future, does not hold the request back. Writes the holder's row and, when asked, its collection_syncs row. Returns
+// whether the refresh asked for is due (requestCollectionSync), for the caller's syncWaiting.
+function invalidateHolder(db: Db, handle: Handle, uri: string, now: number): boolean {
   const holder = db.first<{ id: string; display_name: string; due: number }>(
     `SELECT id, display_name, CASE WHEN typeof(handle_refreshed_at) IN ('integer', 'real')
 				AND handle_refreshed_at > ?4 - ${ACCOUNT_STALE_MS} AND handle_refreshed_at <= ?4 THEN 0 ELSE 1 END AS due
@@ -262,7 +281,7 @@ function invalidateHolder(db: Db, handle: Handle, uri: string, now: number): voi
     now,
   );
   if (holder === undefined) {
-    return;
+    return false;
   }
   db.run(
     `UPDATE accounts SET username = '! ' || id, search_text = ?2,
@@ -273,9 +292,7 @@ function invalidateHolder(db: Db, handle: Handle, uri: string, now: number): voi
     holder.due,
     now,
   );
-  if (holder.due === 1) {
-    requestCollectionSync(db, holder.id, now, true);
-  }
+  return holder.due === 1 && requestCollectionSync(db, holder.id, now, true);
 }
 
 // R38 (Mastodon's set_immediate_protocol_attributes!): a verified document of an individually suspended account updates
@@ -388,7 +405,7 @@ function storeActor(
     if (protocol !== null) {
       refreshRouting(db, frozen.id, protocol);
     }
-    return { ...frozen, syncWaiting: false, movePending: false, frozen: true };
+    return { ...frozen, syncWaiting: false, frozen: true };
   }
   const published = actor.published === null ? NaN : Date.parse(actor.published);
   const createdAt = new Date(Number.isNaN(published) || published > now ? now : published).toISOString();
@@ -405,11 +422,9 @@ function storeActor(
   const searched = keep ? searchedHandle(db, actor.uri) : handle;
   if (hostCovered(db, hostDomain(actor.uri)) || hostCovered(db, domain)) {
     const row = remoteAccount(db, actor.uri);
-    return row === undefined ? undefined : { ...row, syncWaiting: false, movePending: false, frozen: true };
+    return row === undefined ? undefined : { ...row, syncWaiting: false, frozen: true };
   }
-  if (handle === actor.confirmed) {
-    invalidateHolder(db, handle, actor.uri, now);
-  }
+  const holderWaiting = handle === actor.confirmed && invalidateHolder(db, handle, actor.uri, now);
   // The snapshot of the emoji the stored name, bio and presented fields reference (custom-emojis.ts), replaced by
   // every refresh and Update(Person).
   const { fields, links } = presentedRemoteFields(db, actor.raw, domain);
@@ -537,8 +552,8 @@ function storeActor(
   // The sync is asked for when the document names a collection, or a destination to fetch (the move part).
   const collections = actorCollections(actor.raw);
   const listed = Object.values(collections).some((url) => url !== null);
-  const syncWaiting = (listed || pending) && requestCollectionSync(db, row.id, now);
-  return { ...row, syncWaiting, movePending: pending && syncWaiting, frozen: false };
+  const ownWaiting = (listed || pending) && requestCollectionSync(db, row.id, now);
+  return { ...row, syncWaiting: ownWaiting || holderWaiting, frozen: false };
 }
 
 // The id of the account a move named `id` (namedMove's href, or null) resolves to, for the account `self`: the stored
@@ -652,7 +667,7 @@ export function staleAccount(db: Db, id: string, now: number): boolean {
 // when the refetch was decided (DocumentRevision), and a superseded one stores nothing ('current', the stored row).
 // While it is stale:
 //   - a usable document of this actor (ok) is stored (upsertRemoteActor) while `expected` holds: 'refreshed', frozen if
-//     it stored nothing, movePending as the store left it (StoredActor);
+//     it stored nothing, syncWaiting as the store left it (StoredActor);
 //   - 'gone' (404 or 410) writes nothing, and nothing is stored under the account ('refused'), as for an author that
 //     cannot be fetched;
 //   - any other failure (null: unusable, another id, or one that may pass, budget and deadline included) stamps
@@ -667,9 +682,9 @@ export function applyRefresh(
   now: number,
   expected: DocumentRevision,
 ):
-  | { kind: "current" | "refreshed" | "stamped"; author: RemoteRow; frozen: boolean; movePending: boolean }
+  | { kind: "current" | "refreshed" | "stamped"; author: RemoteRow; frozen: boolean; syncWaiting: boolean }
   | { kind: "refused" } {
-  const current = { kind: "current", author, frozen: false, movePending: false } as const;
+  const current = { kind: "current", author, frozen: false, syncWaiting: false } as const;
   if (!staleAccount(db, author.id, now)) {
     return current;
   }
@@ -682,7 +697,7 @@ export function applyRefresh(
       author.id,
       new Date(now).toISOString(),
     );
-    return { kind: "stamped", author, frozen: false, movePending: false };
+    return { kind: "stamped", author, frozen: false, syncWaiting: false };
   }
   const stored = upsertRemoteActor(db, document, origin, now, expected);
   if (stored === "superseded") {
@@ -690,5 +705,5 @@ export function applyRefresh(
   }
   return stored === undefined
     ? { kind: "refused" }
-    : { kind: "refreshed", author: stored, frozen: stored.frozen, movePending: stored.movePending };
+    : { kind: "refreshed", author: stored, frozen: stored.frozen, syncWaiting: stored.syncWaiting };
 }
