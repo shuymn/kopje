@@ -1171,8 +1171,19 @@ it("applies the migration to the benchmark store within the budget", async () =>
     const MALFORMED_RUN = "hex(substr(CAST(description AS BLOB), 1, 2)) = 'FF80'";
     // The rows under the jamo spelling of 가, which 0087_tag_key_fixed_points renames.
     const jamoKeys = () => count("status_tags INDEXED BY status_tags_name WHERE name = char(0x1100, 0x1161)");
+    // The directory's starting schema, read from the Store (0021_directory's indexes, 0060_account_moves' column), and
+    // the directory rows seeded.
+    const directorySchema =
+      sql.exec("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'accounts_directory_new'").toArray()
+        .length > 0;
+    const movesSchema =
+      sql.exec("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'moved_to_account_id'").toArray().length > 0;
     const seeded = {
       accounts: count("accounts"),
+      directorySchema,
+      movesSchema,
+      discoverable: count("accounts WHERE discoverable = 1"),
+      moved: movesSchema ? count("accounts WHERE moved_to_account_id IS NOT NULL") : 0,
       local: count("local_accounts"),
       follows: count("follows"),
       // The remote statuses (the local quoting statuses are counted with their quotes).
@@ -1508,18 +1519,34 @@ it("applies the migration to the benchmark store within the budget", async () =>
       [SHAPE.local * 5 + pinningRemotes * 20, 0],
     ]);
   }
+  // The directory seed as specified, from the starting schema the Store reports (not the guards that seed it): with
+  // 0021's indexes, every local account and three in four remote ones discoverable; with 0060's column, one in 100
+  // remote ones moved to the next account. The seeded rows are those, before anything is measured.
+  let discoverable = 0;
+  let moved = 0;
+  let listed = 0;
+  for (let i = 0; i < accounts; i++) {
+    const local = i < SHAPE.local;
+    const isDiscoverable = seeded.directorySchema && (local || i % 4 !== 0);
+    const isMoved = seeded.movesSchema && !local && i % 100 === 1 && i + 1 < accounts;
+    discoverable += isDiscoverable ? 1 : 0;
+    moved += isMoved ? 1 : 0;
+    listed += isDiscoverable && !isMoved ? 1 : 0;
+  }
+  expect([seeded.directorySchema, seeded.movesSchema]).toEqual([
+    at > MIGRATIONS.findIndex((migration) => migration.name === "0021_directory"),
+    at > MIGRATIONS.findIndex((migration) => migration.name === "0060_account_moves"),
+  ]);
+  expect({ discoverable: seeded.discoverable, moved: seeded.moved }).toEqual({ discoverable, moved });
   // The directory's accounts were there to reindex, and each rebuilt index holds the discoverable accounts that have not
   // moved (the local ones for the two local indexes). A range from before 0021 or 0060 seeds none or no move.
   if (applied.includes("0126_directory_unmoved")) {
-    let all = 0;
-    for (let i = 0; i < accounts; i++) {
-      const local = i < SHAPE.local;
-      const moved = seededMoves && !local && i % 100 === 1 && i + 1 < accounts;
-      all += seededDirectory && (local || i % 4 !== 0) && !moved ? 1 : 0;
+    const local = seeded.directorySchema ? SHAPE.local : 0;
+    if (seeded.directorySchema) {
+      expect(local).toBeGreaterThan(0);
+      expect(listed).toBeGreaterThan(local);
     }
-    const local = seededDirectory ? SHAPE.local : 0;
-    expect(seededDirectory ? all : 1).toBeGreaterThan(local);
-    expect(measured.directoryIndexes).toEqual([all, local, all, local]);
+    expect(measured.directoryIndexes).toEqual([listed, local, listed, local]);
   }
   // The retractions were there to index, and the index holds every one.
   if (applied.includes("0117_retraction_counts")) {
