@@ -555,33 +555,38 @@ describe("the link card round", () => {
     expect(w.requests).toEqual([]);
   });
 
-  it("promotes the claimable pending image of a donor's card the walk copies, and not one the expiry copies", async () => {
+  it("joins the pending image of a donor's card the walk copies, and not one the expiry copies", async () => {
     const w = await world();
     const image = "https://cdn.example/a.png";
-    // Status A's card fetched with an image: its row pending, due earlier than any later card's.
+    // Status A's card fetched with an image: its row pending, queued earlier than any later card's.
     const a = await w.postLink(SITE);
     const [claim] = (await w.op(claimCards, { now: NOW })).claims;
     expect(claim?.statusId).toBe(a);
     const outcome = { kind: "card" as const, fields: cardFields({ imageUrl: image }) };
     expect(await w.op(recordCard, { ...claim!, outcome, now: NOW })).toEqual({ held: true });
-    const imageDue = async () =>
-      (await sql<{ id: string; due_at: number }>(w.h.store, "SELECT id, due_at FROM card_images"))[0]!;
-    const { id } = await imageDue();
-    await sql(w.h.store, "UPDATE card_images SET due_at = ?2 WHERE id = ?1", id, NOW - 1000);
-    // Status B links the same page: the walk attaches it from A's card, and the image moves to now.
+    const imageRow = async () =>
+      (
+        await sql<{ id: string; due_at: number; enqueued_at: number }>(
+          w.h.store,
+          "SELECT id, due_at, enqueued_at FROM card_images",
+        )
+      )[0]!;
+    const { id } = await imageRow();
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, NOW - 1000);
+    // Status B links the same page: the walk attaches it from A's card, and the image is joined.
     w.clock.t = NOW + 1000;
     const b = await w.postLink(SITE);
     const changes = async () => (await sql<{ n: number }>(w.h.store, "SELECT total_changes() AS n"))[0]!.n;
     const before = await changes();
     expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ attached: 1, claims: [] });
-    // The copy and the image's move: one row each (claimCards' bound counts one more row per attached walked row).
+    // The copy and the join: one row each (claimCards' bound counts one more row per attached walked row).
     expect((await changes()) - before).toBe(2);
     expect(await sql(w.h.store, "SELECT image_id FROM status_cards WHERE status_id = ?", b)).toEqual([
       { image_id: id },
     ]);
-    expect(await imageDue()).toEqual({ id, due_at: NOW + 1000 });
+    expect(await imageRow()).toEqual({ id, due_at: NOW, enqueued_at: NOW + 1000 });
     // An expired status C of the page, due far later so only the expiry reads it: attached, the image left.
-    await sql(w.h.store, "UPDATE card_images SET due_at = ?2 WHERE id = ?1", id, NOW - 1000);
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, NOW - 1000);
     const c = await w.postLink(SITE);
     await sql(
       w.h.store,
@@ -594,7 +599,7 @@ describe("the link card round", () => {
     expect(await sql(w.h.store, "SELECT image_id FROM status_cards WHERE status_id = ?", c)).toEqual([
       { image_id: id },
     ]);
-    expect(await imageDue()).toEqual({ id, due_at: NOW - 1000 });
+    expect(await imageRow()).toEqual({ id, due_at: NOW, enqueued_at: NOW - 1000 });
   });
 
   it("handles an expired row the walk meets past the expiry's batch as the expiry does, before giving it up", async () => {

@@ -45,7 +45,7 @@ import {
 import { rubyStrip } from "../platform/strip";
 import { cutJsonString } from "../security/html";
 import { cardEligibleSql, cardPublicSql } from "./audience";
-import { linkCardImage, promoteCardImage } from "./card-images";
+import { joinCardImage, linkCardImage } from "./card-images";
 import { NEW_GENERATION } from "./ids";
 import { writeOperation } from "./operation";
 import { actorUriSql, remoteAccountUrl } from "./profile-bounds";
@@ -73,8 +73,8 @@ import { parseStatusText } from "./status-text";
 //   unfetched (docs/mastodon-deviations.md, "Link previews"). Each row walked makes progress: an expired one is handled
 //   as the expiry handles it; any other is deleted (CARD_MAX_ATTEMPTS claims never finished, ineligible, or a token
 //   past SAFE_INTEGER_MAX), attached from another status's fresh copy of the same URL (fetched within CARD_FRESH_MS,
-//   Mastodon's 14-day reuse, keeping its fetched_at; an attached row's claimable pending image moved to now:
-//   card-images.ts promoteCardImage), deferred to the end of another row's open hold on the same URL (Mastodon's
+//   Mastodon's 14-day reuse, keeping its fetched_at; an attached row's pending image joined:
+//   card-images.ts joinCardImage), deferred to the end of another row's open hold on the same URL (Mastodon's
 //   fetch:<url> lock, across rounds), or claimed for CARD_HOLD_MS (a new claim token, one more attempt).
 // - The fence: recordCard applies only while the claim token, the generation, an open claim (attempts > 0) and a
 //   pending row are the claim's, and the status is eligible now. A card is attached, a failure deletes the row
@@ -431,7 +431,7 @@ const CACHED_TEMPLATE = `SELECT CASE WHEN NOT (${oembedTemplatePastSql("template
 	FROM card_oembed_endpoints WHERE domain = ?1 AND expires_at > ?2 AND expires_at <= ?3`;
 
 // See the module's head. `now` is the round's; at most CARD_EXPIRE_BATCH + 2 × CARD_CLAIM_WALK + OEMBED_EXPIRE_BATCH
-// rows are written (a walked row attached from a donor may also move its image: promoteCardImage).
+// rows are written (a walked row attached from a donor may also join its image: joinCardImage).
 export const claimCards = writeOperation<{ now: number }, CardClaims>((db, { now }) => {
   const out: CardClaims = { domain: null, claims: [], expired: 0, attached: 0, deferred: 0, givenUp: 0 };
   const domain = instanceDomain(db);
@@ -501,8 +501,8 @@ export const claimCards = writeOperation<{ now: number }, CardClaims>((db, { now
     }
     const copied = db.run(DONOR_COPY_SQL, id, now - CARD_FRESH_MS);
     if (copied > 0) {
-      // A fresh status (enqueued within its day): the copy's pending image, when a claim could take it, moves to now.
-      promoteCardImage(db, id, now);
+      // A fresh status (enqueued within its day): the copy's pending image is joined.
+      joinCardImage(db, id, now);
       out.attached++;
       continue;
     }

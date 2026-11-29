@@ -1,7 +1,12 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
-import { CARD_IMAGE_HOLD_MS, CARD_IMAGE_ROUND_CLAIMS, claimCardImages } from "../src/domain/card-images";
+import {
+  CARD_IMAGE_EXPIRE_MS,
+  CARD_IMAGE_HOLD_MS,
+  CARD_IMAGE_ROUND_CLAIMS,
+  claimCardImages,
+} from "../src/domain/card-images";
 import { ORPHAN_GRACE_MS, RECONCILE_BATCH } from "../src/domain/media";
 import {
   CARD_IMAGE_CLAIM_MS,
@@ -40,6 +45,14 @@ const webp = (bytes: Uint8Array) => () => new Response(bytes, { headers: { "cont
 const STORED_IMAGE = /^https:\/\/kopje\.test\/media\/[A-Za-z0-9_-]+\/full\.webp$/;
 // The 5-minute cron's tick.
 const TICK = 300_000;
+
+// A status of alice's linking `page`, whose card names `image` (routed to a WebP), attached through a card round.
+async function postWithImage(w: CardWorld, page: string, image: string) {
+  w.addRoutes({ [page]: pageWith(image), [image]: webp(await encodeWebp(64, 48)) });
+  const id = await w.postLink(page);
+  await w.cardRound();
+  return id;
+}
 
 // The image status `id`'s card presents (GET /api/v1/statuses/:id, which must answer 200).
 async function presentedImage(w: CardWorld, id: string) {
@@ -339,6 +352,70 @@ describe("the card image round", () => {
       expect(w.requests).toHaveLength(1);
       expect((await w.images()).every((row) => row.attempts === 0 && row.stored_at === null)).toBe(true);
     }
+  });
+
+  it("fetches a newly queued image first under a backlog, and its card presents it", async () => {
+    const w = await cardWorld(SHARE);
+    await withImages(w, CARD_IMAGE_ROUND_CLAIMS + 1);
+    w.clock.t += 1000;
+    const fresh = "https://cdn.example/new.webp";
+    const id = await postWithImage(w, `${SITE}new`, fresh);
+    w.requests.length = 0;
+    await w.imageRound();
+    // The backlog's rows share one rank (by id, test/card-images.test.ts); only the first request matters.
+    expect(w.requests[0]).toBe(`GET ${fresh}`);
+    expect(await presentedImage(w, id)).toMatch(STORED_IMAGE);
+    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
+      await env.MEDIA.delete(`files/${row.token}/full`);
+    }
+  });
+
+  it("gives the next round to a fresh image despite three refunds before their GET", async () => {
+    const w = await cardWorld(SHARE);
+    await withImages(w, 3);
+    let fresh = "";
+    // The fresh image is recorded while the first round's claims run, after they were taken.
+    const claimed = wrapped(w.h.store, "claimCardImages", async (n, real) => {
+      const result = await real();
+      if (n === 0) {
+        w.clock.t = NOW + 50;
+        fresh = await postWithImage(w, "https://site.example/new", "https://good.example/image.webp");
+        w.clock.t = NOW + 100;
+      }
+      return result;
+    });
+    // The backlog's host policy cannot be read: each of its claims is refunded before its GET.
+    const store = wrapped(claimed, "webHopRefused", (_n, real, input) =>
+      (input as { host: string }).host === "cdn.example" ? Promise.reject(new Error("policy unavailable")) : real(),
+    );
+    expect(await w.imageRound({ store: () => store })).toMatchObject({ claimed: 3, unattempted: 3 });
+    w.clock.t = NOW + TICK + 1_000;
+    expect(await w.imageRound({ store: () => store })).toMatchObject({ stored: 1 });
+    expect(await presentedImage(w, fresh)).toMatch(STORED_IMAGE);
+    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
+      await env.MEDIA.delete(`files/${row.token}/full`);
+    }
+  });
+
+  it("keeps an already-due image claimable across a concurrent card record", async () => {
+    const w = await cardWorld(SHARE);
+    const [original] = await withImages(w);
+    // A millisecond from its day.
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1, due_at = ?1", NOW - CARD_IMAGE_EXPIRE_MS + 1);
+    // A card naming the image is recorded at NOW + 1 while the claim, whose now is NOW, is on its way.
+    const store = wrapped(w.h.store, "claimCardImages", async (n, real) => {
+      if (n === 0) {
+        w.clock.t = NOW + 1;
+        await postWithImage(w, "https://site.example/second", IMAGE);
+      }
+      return real();
+    });
+    await w.imageRound({ store: () => store });
+    w.clock.t = NOW + TICK;
+    await w.imageRound();
+    expect(await presentedImage(w, original!)).toMatch(STORED_IMAGE);
+    const [row] = await w.images();
+    await env.MEDIA.delete(`files/${row!.token}/full`);
   });
 
   it("9422 from the RGBA output keeps the image without a blurhash and releases the rest of the round", async () => {
