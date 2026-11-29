@@ -129,21 +129,24 @@ A pull request that fixes a gap removes the exceptions that cite it.
   the admin's, made by `/setup`, an account is made only by invitation: the first sign-in through Cloudflare Access of
   an email the Access admin invited ([setup.md](setup.md), "Adding accounts"; threat model AUTH-9). Accepted,
   2026-10-15; the invitation rule, 2026-10-27.
-- **MD-2: Admin operations withheld from Mastodon's API.** Every admin route answers anyone but the OAuth admin 403
-  `Forbidden` first, after a suspended owner's 403, as Mastodon 4.7.5's `Admin::PermissionsConcern` does, before the
-  token's validity or scope, any lookup or the body is judged. A token of the OAuth admin that was revoked, or swept
-  once expired, is deleted, so it answers `Forbidden` where Mastodon, whose Doorkeeper 5.9.9 finds such a token's owner
-  until its vacuum, answers 401. The OAuth admin's role holds `manage_reports`, `manage_users`, `manage_federation` and
-  `view_dashboard` (`ADMIN_PERMISSIONS` in `src/domain/auth.ts`). Once it passes that gate with a current token granting
-  the route's scope, it is answered as follows.
+- **MD-2: Admin operations withheld from Mastodon's API.** Every admin route answers 403 `Forbidden` to a request
+  without a token, with a token the Store does not hold, or with a token of any account but the OAuth admin (an app
+  token included), after the 403 `Your login is currently disabled` of a suspended owner's token, as Mastodon 4.7.5's
+  `Admin::PermissionsConcern` does, before any lookup or the body is judged. Only then is the OAuth admin's token
+  judged: one that has expired, or was issued before the account's last suspension, is still held and answers 401, and
+  a current one that does not grant the route's scope answers 403 `This action is outside the authorized scopes`
+  (`adminGate` in `src/domain/auth.ts`). A token of the OAuth admin that was revoked, or swept once expired, is deleted,
+  so it answers `Forbidden` where Mastodon, whose Doorkeeper 5.9.9 finds such a token's owner until its vacuum, answers 401. The OAuth admin's role holds `manage_reports`, `manage_users`, `manage_federation` and `view_dashboard`
+  (`ADMIN_PERMISSIONS` in `src/domain/auth.ts`). Once it passes that gate, it is answered as follows.
   - Domain allows: the list answers `[]`, a create 403 `This action is not allowed`, and `GET` or `DELETE` by id 404.
     Mastodon serves them to a role with `manage_federation` (`domain_allows_controller.rb:19-47`,
     `domain_allow_policy.rb`). Kopje has no allowlist mode, so no allow exists. Accepted, 2026-10-16; the list's answer,
     2026-11-29.
   - IP, email domain and canonical email blocks: the lists, the creates and the canonical email test answer 403
-    `This action is not allowed`, and a read, change or delete by id 404, as Mastodon answers a role without
-    `manage_blocks`, whose controllers find a record by id before the policy runs. Kopje has no sign-ups and records no
-    IPs. Accepted, 2026-10-16.
+    `This action is not allowed`, as Mastodon answers a role without `manage_blocks` (its test answers 400 first when
+    `email` is missing, `canonical_email_blocks_controller.rb:59-61`), and a read, change or delete by id 404, as
+    Mastodon answers an id that names no record: its controllers find the record before the policy runs, and answer 403
+    for one that exists. Kopje stores no such record: it has no sign-ups and records no IPs. Accepted, 2026-10-16.
   - Trend reviews through the API (the approval and rejection of hashtags, posts, links and publishers) and the link
     publishers list answer 403 `This action is not allowed`, as Mastodon answers a role without `manage_taxonomies`
     (`preview_card_provider_policy.rb`, `preview_card_policy.rb`, `tag_policy.rb`, `admin/status_policy.rb:20-22`):
@@ -163,8 +166,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
     `authorize :dashboard, :index?`, answers 400 for a key that takes an object sent without it and 422 for an
     unreadable date (`dimensions_controller.rb:7-27`, `dimension.rb:4-21`). Accepted, 2026-10-16; the reason,
     2026-11-29.
-  - `POST /api/v1/admin/retention` answers `[]`, after its 400 for a missing `start_at` or `end_at` and 422 for an
-    invalid date, as Mastodon 4.7.5 does: Kopje has no sign-ups to group into cohorts. Accepted, 2026-10-16.
+  - `POST /api/v1/admin/retention` answers `[]`, after a 400 for a missing `start_at` or `end_at` and a 422 for an
+    invalid date, which Mastodon 4.7.5 answers too. Mastodon groups its users into cohorts by sign-up period
+    (`admin/metrics/retention.rb:47-63`); Kopje has no sign-ups to group. Accepted, 2026-10-16.
   - Of the measures (`POST /api/v1/admin/measures`), `interactions` (no count of replies, boosts, follows, votes and
     favourites by day survives their undo), `tag_accounts`, `tag_uses` and `tag_servers` (a hashtag's API id names no
     stored row, so the key's `id` cannot be resolved) and `instance_statuses` (Kopje keeps no count of a server's
@@ -174,7 +178,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
     2026-11-29.
   - Kopje does not offer silencing or memorializing, admin operations of Mastodon (`silence` answers 422), and
     moderation that severs relationships writes no `severed_relationships` notification, so an Account's `limited` and
-    `memorial` and a notification's `event` are never sent. Accepted, 2026-11-15.
+    `memorial` and a notification's `event` are never sent. Why `silence` is refused and no severance is notified:
+    Admin account actions and Remote suspension, below. Accepted, 2026-11-15.
 - **MD-3: Features Kopje does not offer answer as Mastodon with the feature off.** Donation campaigns answer as with no
   campaign source configured, since Kopje has no setting for one: `GET /api/v1/donation_campaigns` answers 204 to a
   signed-in user. E-mail subscriptions answer as with the setting off, since Kopje has no mailer:
@@ -187,7 +192,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
     [threat-model.md](threat-model.md)). Accepted, 2026-10-20; the reason, 2026-11-29.
   - At most 16 mentions (of available accounts, among the first 64 references, each the account that holds the handle
     when the announcement is read, as Mastodon's `Announcement#mentions` resolves it) and 16 hashtags are listed;
-    `content` links every hashtag. Mastodon lists every mention and hashtag the text holds (`announcement.rb:62-78`).
+    `content` links every hashtag (unless it is shown escaped, below). Mastodon lists every account the text mentions
+    that it finds and every hashtag the text holds (`announcement.rb:62-78`).
     The caps keep an announcement's presentation within the answer bounds (RES-3). Accepted, 2026-10-20; the reason,
     2026-11-29.
   - A text must be 1 to 10,000 UTF-8 bytes with no NUL and not blank, or the write is refused; Mastodon validates only
@@ -196,22 +202,25 @@ A pull request that fixes a gap removes the exceptions that cite it.
     reads and presents (RES-1, RES-2, RES-3). Accepted, 2026-10-20; the text's bound and the reason, 2026-11-29.
   - A scheduled announcement is published by the 5-minute cron's round, within 5 minutes after `scheduled_at`, with
     `published_at` = `scheduled_at`. Mastodon's scheduler looks 5 minutes ahead and queues the publication for
-    `scheduled_at` (`scheduled_statuses_scheduler.rb:26-34`), so Kopje's appears up to 5 minutes later. An announcement
+    `scheduled_at` (`scheduled_statuses_scheduler.rb:26-34`), and its worker records the time it runs as
+    `published_at` (`announcement.rb:50-51`). An announcement
     taken down by its end time sends no `announcement.delete` in either. Accepted, 2026-10-20.
   - At most 16 are published or scheduled and 1,000 kept; Mastodon sets no limit. The list holds every published one, so
     the caps bound its read and the stored rows (RES-3, RES-4). Accepted, 2026-10-20; the reason, 2026-11-29.
   - Reactions are grouped by name (Mastodon groups by name and emoji), and a Unicode reaction is any fully qualified RGI
-    emoji or its unqualified form, a superset of Mastodon's emoji map. Accepted, 2026-10-20.
+    emoji or its unqualified form, a superset of Mastodon's emoji map that also takes emoji newer than it
+    (`src/platform/emoji-names.ts`; which new emoji pass is an accepted risk in [threat-model.md](threat-model.md)).
+    Accepted, 2026-10-20.
 - **MD-5: Trends are worked out from Kopje's stored statuses.** Every 5 minutes Kopje counts again from the newest 4,000
   public originals with ids from yesterday 00:00 UTC on, classified by publication day (Mastodon counts on receipt); at
   most 100 hashtags per post and 8,000 in all are read, and the 400 hashtags with the most accounts today are scored.
   The window keeps a round's reads flat (RES-7 in [threat-model.md](threat-model.md)): past 4,000 public originals in
-  two days the oldest go uncounted, which lowers yesterday's count and raises scores, an accepted risk there. The 400
-  posts of that window with the most boosts and favourites (counted up to 10,000,000) are the new candidates, and the
-  stored trending posts are scored again while they still qualify, as Mastodon's refresh scores its stored trends again
-  first (`trends/statuses.rb:45-61`). A post published earlier but given a later id, or the reverse, is counted only
-  within that window. The next scoring round excludes deleted posts and unavailable authors; status lists apply R41 on
-  every read. At most 200 allowed hashtags and 200 allowed posts are kept, with 50 of each not allowed (unreviewed
+  two days the oldest go uncounted, which can lower yesterday's count and so raise scores, an accepted risk there. The
+  400 posts of that window with the most boosts and favourites (counted up to 10,000,000) are the new candidates, and
+  the stored trending posts are scored again while they still qualify, as Mastodon's refresh scores its stored trends
+  again first (`trends/statuses.rb:45-61`). A post published earlier but given a later id, or the reverse, is counted
+  only within that window. The next scoring round excludes deleted posts and unavailable authors; status lists apply R41
+  on every read. At most 200 allowed hashtags and 200 allowed posts are kept, with 50 of each not allowed (unreviewed
   before rejected), and 3 posts per author; the lists end at the top 200 allowed now, and an offset of 200 or more
   answers `[]`. A trending hashtag's `history` follows the Hashtags rules below (the trends lists' cap is 200), and a
   hashtag whose stored name is not in its own normalized form (an imported one) never trends. Reviews are made by the
@@ -238,16 +247,16 @@ A pull request that fixes a gap removes the exceptions that cite it.
   links are ordered by `Accept-Language` as posts are. A link's review is its own, else its publisher's: the review of
   the longest suffix of its domain, of two labels or more, that has one. Mastodon takes the longest stored publisher row
   of any suffix, reviewed or not (`preview_card_provider.rb:38-40`), and stores an unreviewed row when it asks for a
-  review (`trends/links.rb:81-85`), so there an unreviewed subdomain's row hides its parent's approval. Neither reads
-  `trendable_by_default` for links. `GET /api/v1/timelines/link` answers for a link listed and allowed now, as
-  Mastodon's; while trends are off it answers 404 at once, and the next round clears link trends. Turning trends off
-  clears nothing in Mastodon, and its link timeline does not read the setting: it keeps answering while the link is a
-  stored, allowed trend (`timelines/link_controller.rb:20-22`). It shows the public posts whose card has the link as its
-  URL after redirects, each page read from a window of the link's public cards (an empty page cut at its window links
-  on, as Kopje's other timelines); `local` and `remote` are not read, since Mastodon reads them only to require a user
-  when a topic feed is not public. Its answer may be cached publicly only when no token was sent: as Mastodon, any
-  request with an `Authorization` header gets a private answer (WEB-7). Accepted, 2026-10-20; the link rules,
-  2026-10-24.
+  review (`trends/links.rb:81-85`), so there an unreviewed subdomain's row hides its parent's approval. Neither approves
+  a link by `trendable_by_default`; Mastodon reads it only to skip that review pass (`trends.rb:28-29,46-47`). `GET
+  /api/v1/timelines/link` answers for a link listed and allowed now, as Mastodon's; while trends are off it answers 404
+  at once, and the next round clears link trends. Turning trends off clears nothing in Mastodon, and its link timeline
+  does not read the setting: it keeps answering while the link is a stored, allowed trend
+  (`timelines/link_controller.rb:20-22`). It shows the public posts whose card has the link as its URL after redirects,
+  each page read from a window of the link's public cards (an empty page cut at its window links on, as Kopje's other
+  timelines); `local` and `remote` are not read, since Mastodon reads them only to require a user when a topic feed is
+  not public. Its answer may be cached publicly only when no token was sent: as Mastodon, any request with an
+  `Authorization` header gets a private answer (WEB-7). Accepted, 2026-10-20; the link rules, 2026-10-24.
 - **MD-6: Media have no short link.** MediaAttachment `text_url` is always null. Mastodon shows it only for a local
   attachment with a shortcode, and has assigned no shortcode to new media since v3.5.0, so only its older local media
   show one; Kopje assigns none and serves no short link route. Accepted, 2026-10-22.
@@ -379,12 +388,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   account can have more, and its others stay listed by `GET /api/v1/featured_tags`.
 - Unlocking accepts the pending follow requests in job rounds after the response, at most 20 per round (the 5-minute
   cron resumes them); relocking stops it. Requests from an unavailable requester, or one the account or its blocked
-  domains cover, stay pending.
+  domains cover, stay pending. The rounds keep one profile edit from accepting an unbounded number of requests (RES-6
+  in [threat-model.md](threat-model.md); `src/domain/unlock-accepts.ts`).
 - While a media rebuild holds its lease, a profile edit answers 503, since replacing an image dooms the upload behind
   it.
-- A profile edit with an image is made through the media upload's pipeline, so it answers 429 as an upload does when the
-  account's or the instance's monthly budget of Images transformations is used up, and 503 when Images' own quota is
-  (`storeProfileImage` in `src/mastodon/media.ts`). Mastodon processes profile images itself and has no such state. The
+- A profile edit with an image is made through the media upload's pipeline, so on the API routes it answers 429 as an
+  upload does when the account's or the instance's monthly budget of Images transformations is used up, and 503 when
+  Images' own quota is (`storeProfileImage` in `src/mastodon/media.ts`); the settings page answers either with a 422
+  page holding the same message (`src/app/web.tsx`). Mastodon processes profile images itself and has no such state. The
   budgets bound what the operator is billed (RES-6 in [threat-model.md](threat-model.md)).
 - Field verification (`fields[].verified_at`, local accounts only) runs in the 5-minute cron's round after a save,
   not at once as Mastodon queues it, one account per round, and checks of an account are at least 5 minutes apart: a
@@ -400,7 +411,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   IPs, local and single-label names, and hosts the instance's domain policy refuses are never contacted.
 - The page is read through the web-page sink (NET-3 in [threat-model.md](threat-model.md)), whose rules field
   verification and link previews share: a redirect chain of at most 3 redirects within 10 seconds in all, where Mastodon
-  gives each response 30 seconds and each read 10 (`request.rb:15,86`); only a 200 `text/html` or
+  gives each response's reads 30 seconds in all and each read 10, besides its connection timeouts (`request.rb:15,86`);
+  only a 200 `text/html` or
   `application/xhtml+xml` page whose Content-Encoding is absent, `identity`, `gzip` or `br`, exactly its first 1 MiB
   after decoding (Mastodon reads to the end of the chunk that crosses 1 MiB); decoded by its BOM, its Content-Type
   charset, a meta prescan, then UTF-8 (`src/platform/html-charset.ts`). No rel=me is found after a `<select>` or
@@ -476,7 +488,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - Read through the web-page sink, as field verification reads a page (its rules: Profile credentials, above), with
   `Accept-Language: en, *;q=0.5`, where Mastodon sends its configured default locale, for which Kopje has no setting,
   and asks for and reads `text/html` only (`fetch_link_card_service.rb:48-55`). Mastodon decodes the page by a
-  detector's guess when it is above 60% confident, before the header's charset (`link_details_extractor.rb:286-306`), so
+  detector's guess when it is above 60% confident and the bytes are valid in it, before the header's charset
+  (`link_details_extractor.rb:286-306`), so
   a page that is not UTF-8 and declares no charset can show a garbled title here where Mastodon's guess reads it. The
   scan keeps at most 128 metas and 4 JSON-LD scripts of 32,768 characters each, values of at most 2,048 characters, and
   the first HTML `<title>` anywhere (Mastodon reads head's). No canonical URL is read (MD-5).
@@ -498,11 +511,13 @@ A pull request that fixes a gap removes the exceptions that cite it.
   (`fetch_oembed_service.rb:102-104`); any other `type` that is not a string is no card, where Rails reads the integers
   0 to 3 as types (`preview_card.rb:57`). A `title` that is not a string is blank, so the card falls back to OpenGraph,
   and an `author_name` or `provider_name` that is not a string is `''`, where Rails would cast them. An oEmbed card with
-  a blank title falls back to OpenGraph, where Mastodon saves it. A `twitter:player` page with a blank title is no card,
-  where Mastodon saves one with its html.
+  a blank title that Mastodon saves (a `link` or a `video`, or a `photo` with a `url`;
+  `fetch_link_card_service.rb:120-149`) falls back to OpenGraph here. A `twitter:player` page with a blank title is no
+  card, where Mastodon saves one with its html.
 - `width` and `height` (oEmbed's top-level ones, OpenGraph's `twitter:player:width` and `:height`) are a JSON integer or
   a string of one to five digits within 0 to 65,535, else 0, where Rails casts more forms, and a value past
-  2,147,483,647, which its 4-byte columns cannot hold, fails the job, so no card (`db/schema.rb`, `preview_cards`).
+  2,147,483,647 that Mastodon stores (a `photo` or `video` embed's, a player's; a `link` embed keeps 0), which its
+  4-byte columns cannot hold, fails the job, so no card (`db/schema.rb`, `preview_cards`).
 - A video's `html` is Kopje's fixed template, the twitter:player iframe as Mastodon's serializer sanitizes it
   (`allowfullscreen`, `scrolling` and `frameborder` forced, the sandbox added, a width or height omitted when the
   iframe has none or one past the same rule), from the src alone: an oEmbed `html` must hold exactly one iframe and no
@@ -518,7 +533,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   at a time; the month's starts are capped by `IMAGES_CARD_MONTHLY_TRANSFORMS` (attempts, not stored images: each image
   charges one before its WebP and one before the RGBA its blurhash is computed from, which Images may bill as one
   transformation; a start whose output is refused still counts). Once the month's share is used up no image is fetched;
-  an image still waiting 24 hours after its card was recorded is dropped, its card keeping `image` null, and newer ones
+  an image still waiting 24 hours after it was first queued (a later card naming the same image joins it) is dropped
+  as the rounds reach it, its card keeping `image` null, and newer ones
   are fetched when the next month starts.
 - The image is read below 8 MiB (as Mastodon), of JPEG, PNG, GIF or WebP by its signature (AVIF is refused), within
   16,777,216 pixels, 921,600 for a GIF (Mastodon's figures: Profile credentials, above), and within 65,535 pixels on
@@ -575,9 +591,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
   `src/domain/account-columns.ts`); Mastodon keeps 50 and cuts each at 2,047 characters. Each name and value is
   stripped as Ruby's `strip` strips it, as Mastodon's `Account::Field` does, but after Kopje's cut where Mastodon
   strips first, so a name or value whose leading whitespace pushes its text past the cut keeps less of it.
-- `noindex` is `false` for every local account, Mastodon's default: Kopje has no `noindex` setting, so no page leaves an
-  account out of search engines (the robots meta each page sends: Public pages, below). In Mastodon it is a preference
-  of the web settings, which the API only reads (`update_credentials` takes `indexable`, not `noindex`:
+- `noindex` is `false` for every local account, Mastodon's default: Kopje has no `noindex` setting, so no account asks
+  to be left out of search engines (the robots meta each page sends: Public pages, below). In Mastodon it is a
+  preference of the web settings, which the API only reads (`update_credentials` takes `indexable`, not `noindex`:
   `credentials_controller.rb:26-41`, `settings/privacy_controller.rb:21-23`). A remote account shows none, as in
   Mastodon. Accepted, 2026-11-14.
 - `roles` of a local account is the OAuth admin's Owner role (`id`, `name` and `color`) while that account is
