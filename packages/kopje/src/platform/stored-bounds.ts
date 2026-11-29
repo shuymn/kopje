@@ -1941,7 +1941,7 @@ export const OEMBED_EXPIRY_INDEX = "card_oembed_endpoints_expiry";
 // - CARD_IMAGE_TOKEN_BYTES: a stored token (media-files.ts FILE_TOKEN), in ASCII bytes;
 // - CARD_IMAGE_URL_BYTES: the presented image URL, in UTF-8 bytes of ASCII: 'https://' + a 253-byte host + '/media/' +
 //   a token + '/full.webp';
-// - CARD_IMAGE_MAX_ATTEMPTS: claims of a pending row since it was enqueued or released.
+// - CARD_IMAGE_MAX_ATTEMPTS: the unrefunded attempts of a pending row.
 export const CARD_IMAGE_BODY_LIMIT = 8 * 1024 * 1024;
 export const CARD_IMAGE_PIXELS = 230_400;
 export const CARD_DECODE_PIXELS = 262_144;

@@ -34,14 +34,17 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued (or last joined) more than CARD_IMAGE_EXPIRE_MS ago (never an open
 //   hold), then, only while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK
 //   stored rows from its cursor (a row no status_cards row names gets a tombstone due at once and is deleted), then
-//   walks at most CARD_IMAGE_CLAIM_WALK pending rows within their day by (enqueued_at, id) from the latest (a row whose
-//   id fails its projection deleted first, among the same rows; an open hold skipped): each is deleted (unreferenced:
-//   C0; past a stored bound, given up or a counter past its range: C1) or claimed with one of the Worker's tokens,
-//   until the round's claims, the tokens or the month's share (C2) run out; a token any owner holds
-//   (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. The rows after that point are untouched. The latest first, so a new
-//   card's image comes within a round while more images are pending than the rounds fetch, and a release or refund
-//   (due_at) never changes a row's rank; under such a backlog the oldest rows wait and expire instead
-//   (docs/mastodon-deviations.md, the card image entry).
+//   walks at most CARD_IMAGE_CLAIM_WALK pending rows within their day by (enqueued_at, id) from the latest. Among them,
+//   a row whose id fails its projection is deleted first unless its hold is open by its typed values; then a row with
+//   an open hold is skipped, a row past a stored bound is deleted (C1), a row not yet due (released or refunded before
+//   its hold end) is skipped, and each other is deleted (unreferenced: C0; given up or a counter past its range: C1) or
+//   claimed with one of the Worker's tokens, until the round's claims, the tokens or the month's share (C2, read at the
+//   claim) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. Apart from that delete, the
+//   rows after that point are untouched. The latest first, so a new card's image is claimed in the next round that has
+//   a claim, a token and share left, unless the CARD_IMAGE_CLAIM_WALK rows above it are all held or not yet due; a
+//   release or refund never changes a row's rank. Under a backlog the oldest rows wait and expire instead, and held
+//   rows filling the walk can let a row at the edge of its day expire, which takes more than about 21 claims granted
+//   within one hold while the cron grants at most 3 a round (docs/mastodon-deviations.md, the card image entry).
 // - A claim inserts its tombstone (media_orphans: token, id, due CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS after it), so a
 //   put that lands after the claim ends is deleted by reconciliation (mastodon/media.ts reconcileMedia); a stored
 //   record moves the token to the row and deletes the tombstone in one transaction.
