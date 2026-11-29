@@ -1872,13 +1872,29 @@ R38 in [visibility.md](visibility.md))
   `keywords_attributes` holding an `id`, as the keyword to update; and a JSON body's objects under indexes
   (`{"fields_attributes":{"1":{…},"0":{…}}}`) are read in index order, where Mastodon reads them in the order sent, as
   Kopje does a form's.
+- Mastodon 4.7.5 reads text sent as a file parameter through Paperclip's adapters (kt-paperclip 8.0.0, with
+  `Paperclip::DataUriAdapter` registered by `config/initializers/paperclip.rb:3`): a base64 data URI is taken as the
+  file, empty text assigns nothing, and other text raises `Paperclip::AdapterRegistry::NoHandlerError`. What Kopje
+  does with a thumbnail and a profile image is under `thumbnail` (below) and "Profile credentials". By route:
+  - `file` on `POST /api/v{1,2}/media`: a data URI is the upload; empty text answers 422 `Validation failed: File can't
+    be blank`; other text answers 500 `Error processing thumbnail for uploaded media`, as the controller rescues every
+    `Paperclip::Error` (`api/v1/media_controller.rb:13-21`, `api/v2/media_controller.rb:4-12`). Kopje takes a
+    multipart file only: any text answers 422 `Validation failed: File can't be blank`.
+  - `thumbnail` on that upload: a data URI is the thumbnail, empty text is none, other text answers 500, as for `file`.
+  - `thumbnail` on `PUT /api/v1/media/:id` and `media_attributes[][thumbnail]` on `PUT /api/v1/statuses/:id`: a data
+    URI is the thumbnail, empty text changes nothing, other text answers 400, as `NoHandlerError` reaches
+    `ErrorResponses` (`concerns/error_responses.rb:8`; `update_status_service.rb:54-60`).
+  - `avatar` and `header` on `PATCH /api/v1/accounts/update_credentials` and `/api/v1/profile`: a data URI is the image,
+    empty text changes nothing, other text answers 400 the same way.
 - Of repeated parts of a declared file parameter (`avatar`, `header`, `file`, `thumbnail`), text or file, the last is
-  the one read, as Rails assigns them; on `/api/v{1,2}/media` a file followed by a string answers 422
-  `File can't be blank`, where Mastodon answers 400. While video and audio uploads are active
+  the one read, as Rails assigns them; on `/api/v{1,2}/media` a file followed by text answers 422 `Validation failed:
+  File can't be blank`, where Mastodon reads the text as above. While video and audio uploads are active
   ([media-processor.md](media-processor.md)), a request whose first `file` part is video or audio answers 422
   `Validation failed: File was sent more than once` to any later `file` part, file or text, where Mastodon takes the
   last.
-- A query value of a declared file parameter is read only when the body has none (Rails lets the query win).
+- A query value of a declared file parameter is read only when the body has none; Rails lets the query win
+  (`request_parameters.merge(query_parameters)`, actionpack 8.1.3.1 `lib/action_dispatch/http/parameters.rb:57`), as
+  Kopje does for every other name.
 - An integer parameter (`limit`, `offset`, a mute's `duration`, a filter's `expires_in`, `poll[expires_in]`, oEmbed's
   `maxwidth` and `maxheight`) whose `to_i` is past 9,007,199,254,740,991 (2^53 − 1) is read as that, where Ruby reads
   any length: oEmbed's `width` and `height` show 9,007,199,254,740,991 for a larger `maxwidth` or `maxheight`, where
@@ -1935,7 +1951,8 @@ R38 in [visibility.md](visibility.md))
   video or audio attachment, which Kopje refuses for every input, a multipart file or a data URI, as an attached
   upload's thumbnail would need an edit-time Images run and an `Update`. A video's or audio file's thumbnail on upload
   and on `/api/v1/media/:id` is the "Media" section's. Any file part or non-empty text is a thumbnail; empty text or
-  JSON `null` is none on an image. Text that is not a data URI answers 422, where Mastodon answers 500. The check runs
+  JSON `null` is none on an image. Text that is not a data URI answers 422, where Mastodon answers 500 on an
+  upload and 400 on `/api/v1/media/:id` and an edit (above). The check runs
   before the file is processed on an upload, after the media is found on `/api/v1/media/:id` (as Mastodon: media that
   is not the caller's unattached media answers 404 first), and on an edit after the status is found and before
   `media_ids` are looked up, for any entry with an `id` (Mastodon reads only entries for the post's media).
