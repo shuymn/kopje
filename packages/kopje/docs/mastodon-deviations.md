@@ -1206,6 +1206,17 @@ A pull request that fixes a gap removes the exceptions that cite it.
   controller rescues only `Addressable::URI::InvalidURIError`. Such a `q` names no peer, so Kopje answers it as it
   answers a host Addressable refuses. `test/param-blank.test.ts` ("answers the peer search null for a blank q only").
   Accepted, 2026-11-18.
+- Every local status shows the app it was posted through, as Mastodon does at its default `show_application`; Kopje
+  has no such setting. The app is shown within Kopje's presentation bounds (threat-model.md RES-3, the presented
+  status), judged on the stored value as decoded: a name past them shows `application: null`, and a website past
+  them or not an http(s) URL with a host shows `website: null`. These can hide a value registration accepted (a
+  website of 2,000 characters that are not ASCII, say).
+- An app website holding any of C0 controls (U+0000–U+001F), the space, DEL (U+007F), C1 controls (U+0080–U+009F), the
+  other whitespace JavaScript's `\s` matches (Unicode spaces, line terminators, U+FEFF), and `"` `'` `<` `>` `\` `^`
+  `` ` `` `{` `|` `}` is refused at registration (`Website is invalid`) and not shown on a status (`website: null`):
+  these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
+  surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
+  (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
 
 ### OAuth
 
@@ -2137,17 +2148,6 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   (Mastodon answers 404 for an immediate repeat), and a key whose status was deleted posts anew (Mastodon answers 404
   within the hour), as does one whose scheduled status's parameters cannot be read (above), which gives the key up to
   the new post.
-- Every local status shows the app it was posted through, as Mastodon does at its default `show_application`; Kopje
-  has no such setting. The app is shown within Kopje's presentation bounds (threat-model.md RES-3, the presented
-  status), judged on the stored value as decoded: a name past them shows `application: null`, and a website past
-  them or not an http(s) URL with a host shows `website: null`. These can hide a value registration accepted (a
-  website of 2,000 characters that are not ASCII, say).
-- An app website holding any of C0 controls (U+0000–U+001F), the space, DEL (U+007F), C1 controls (U+0080–U+009F), the
-  other whitespace JavaScript's `\s` matches (Unicode spaces, line terminators, U+FEFF), and `"` `'` `<` `>` `\` `^`
-  `` ` `` `{` `|` `}` is refused at registration (`Website is invalid`) and not shown on a status (`website: null`):
-  these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
-  surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
-  (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
 - Kopje removes an app no user has authorized only when a registration finds 500 such apps stored and evicts it (a Store
   restored with more loses at most 500 a registration, which answers 429 until fewer than 500 remain: threat-model.md
   RES-6). Mastodon removes an app only when its owner deletes it and bounds registration by its throttle alone
