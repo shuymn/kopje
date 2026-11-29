@@ -47,7 +47,8 @@ import { statusCursor } from "./windows";
 // and of any generation until the cron sweeps past ones, not polls (25 votes of 100 choices fill it), and its cursors
 // apply outside its LIMIT: the vote window does not bring in a poll behind the viewer's newest LIBRARY_SOURCE_LIMIT
 // vote rows, whatever the cursors, though a status another window brings in is eligible through a current-generation
-// vote. An eligible candidate past MAX_SEARCH_OFFSET (mastodon/search.ts) is beyond the pages a client may request.
+// vote. A page starts at an offset of at most MAX_SEARCH_OFFSET (mastodon/search.ts), so an eligible candidate past
+// that offset and the page's limit is beyond the pages a client may request.
 //
 // Work is bounded (RES-3, RES-7). Each source reads at most LIBRARY_SOURCE_LIMIT rows through an index whose order is
 // the returned status id (the vote window: the vote's), so a query matches at most 6 x LIBRARY_SOURCE_LIMIT

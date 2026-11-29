@@ -3832,8 +3832,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   Question (no `totalItems`). `poll_votes` is read, besides the policy module, in `polls.ts`, and in `status-rows.ts`
   only for the viewer's own votes of the current generation (`currentVotesSql`, the join `presentPolls` in
   `poll-presenter.ts`, the count and the search fragments share), and through `polls.ts`'s `ownVotedPollsSql` and
-  `ownVotedSql`, which a status search reads for the viewer's own votes only and which return status ids only: the first
-  takes as candidates the polls of the viewer's newest vote rows of every generation, the second makes a candidate
+  `ownVotedSql`, which a status search reads for the viewer's own votes only, the first returning status ids and the
+  second whether a vote exists: the first takes as candidates the polls of the viewer's newest vote rows of every
+  generation, the second makes a candidate
   eligible only by a vote of its poll's current generation, the poll not removed (`test-node/policy-boundary.test.ts`,
   R27). A remote vote passes the same rule (Mastodon checks none). _Enforced (main):_ `test/polls.test.ts` ("shows a
   poll only to whoever may see its status", "refuses a voter who blocks the author (R27)", "hides the counts … from
@@ -6008,8 +6009,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   (`src/domain/search.ts`, `searchAccountIds` in `src/domain/accounts.ts`); `test/search.test.ts` ("filters before
   LIMIT"), `test/search-edge.test.ts` (rows read stay flat as favourites, bookmarks, accounts and tagged statuses grow
   fourfold, pending follows included, and with every library window full as votes and silent mentions grow fourfold;
-  `max_id` reaches past each window; an exact address outside every window is found; "walks an account's originals and
-  the viewer's newest votes by their indexes, and probes by key"), `test/search-plans.test.ts` (the library windows'
+  `max_id` reaches past the boost, favourite and bookmark windows; an exact address outside every window is found;
+  "walks an account's originals and the viewer's newest votes by their indexes, and probes by key"),
+  `test/search-plans.test.ts` (the library windows'
   pins beside their baseline statements). A search resolution of a URL of this instance reads the instance's domain,
   then one status by its key (and that row again for the boost check) or one account by its address index
   (`localSearchTarget` in `src/domain/remote-statuses.ts`).
