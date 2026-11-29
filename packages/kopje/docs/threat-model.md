@@ -3831,12 +3831,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   votes are shown; `hide_totals` hides each choice's count from everyone until the poll ends, in the API and in the
   Question (no `totalItems`). `poll_votes` is read, besides the policy module, in `polls.ts`, and in `status-rows.ts`
   only for the viewer's own votes of the current generation (`currentVotesSql`, the join `presentPolls` in
-  `poll-presenter.ts`, the count and the search fragments share), and through `polls.ts`'s `ownVotedSql` and
-  `ownVotedPollsSql`, which let a status search find polls the viewer voted in, returning status ids
-  only (`test-node/policy-boundary.test.ts`, R27). A remote vote passes the same rule (Mastodon checks none). _Enforced
-  (main):_ `test/polls.test.ts` ("shows a poll only to whoever may see its status", "refuses a voter who blocks the
-  author (R27)", "hides the counts … from everyone"), `test/polls-federation.test.ts` ("is refused from an account the
-  author blocks (R27)").
+  `poll-presenter.ts`, the count and the search fragments share), and through `polls.ts`'s `ownVotedPollsSql` and
+  `ownVotedSql`, which a status search reads for the viewer's own votes only and which return status ids only: the first
+  takes as candidates the polls of the viewer's newest vote rows of every generation, the second makes a candidate
+  eligible only by a vote of its poll's current generation, the poll not removed (`test-node/policy-boundary.test.ts`,
+  R27). A remote vote passes the same rule (Mastodon checks none). _Enforced (main):_ `test/polls.test.ts` ("shows a
+  poll only to whoever may see its status", "refuses a voter who blocks the author (R27)", "hides the counts … from
+  everyone"), `test/polls-federation.test.ts` ("is refused from an account the author blocks (R27)").
   Public pages: _Enforced (main):_ the status page, the feeds (profile tabs, hashtag page) and the embed show a post's
   poll as the presenter shows it to an anonymous viewer: each choice's share only when every choice's count is shown,
   so none while `hide_totals` holds, and never a vote form. `src/web/view/poll.ts`; `test/web-status-content.test.ts`
@@ -5996,20 +5997,22 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   its reply predicate are tested inside its `LIMIT` on `statuses_public`, so on an instance whose public rows are mostly
   remote a `local=true` or `only_media` page may walk them all.
   _Enforced (main)_ for search: statuses pass `listableSql` before `LIMIT`, each library source reads at most 2,500 rows
-  through an index ordered by the status id it returns (cursors applied inside it), a status search reads at most 2,500
-  originals of the author (the viewer's own without `account_id`) through `statuses_account_originals`, the viewer's
-  library windows and newest 2,500 vote rows (`poll_votes_account`, in its rowid order), and probes each candidate by
-  key (at most six seeks), hashtags come from at most 500 entries per library source plus the newest 2,000 public
-  statuses, and an account search matches the exact address (always), at most 1,000 username-prefix candidates, the
-  5,000 newest accounts and the local ones, or with `following` the exact address and up to 5,000 accepted follows
-  through a partial index (pending follows are never read) (`src/domain/search.ts`, `searchAccountIds` in
-  `src/domain/accounts.ts`); `test/search.test.ts` ("filters before LIMIT"), `test/search-edge.test.ts` (rows read stay
-  flat as favourites, bookmarks, accounts and tagged statuses grow fourfold, pending follows included, and with every
-  library window full as votes and silent mentions grow fourfold; `max_id` reaches past each window; an exact address
-  outside every window is found; "walks an account's originals and the viewer's newest votes by their indexes, and
-  probes by key"), `test/search-plans.test.ts` (the library windows' pins beside their baseline statements). A search
-  resolution of a URL of this instance reads the instance's domain, then one status by its key (and that row again for
-  the boost check) or one account by its address index (`localSearchTarget` in `src/domain/remote-statuses.ts`).
+  through an index ordered by the status id it returns, a status search reads at most 2,500 originals of the author (the
+  viewer's own without `account_id`) through `statuses_account_originals`, the viewer's library windows and newest 2,500
+  vote rows (`poll_votes_account`, in its rowid order), each window applying `max_id` and `min_id` inside its `LIMIT`
+  except the vote window, which applies them outside it, and judges each candidate by at most six added key seeks (the
+  eligibility probes); a search of the viewer's own account reads its originals window alone, hashtags come from at most
+  500 entries per library source plus the newest 2,000 public statuses, and an account search matches the exact address
+  (always), at most 1,000 username-prefix candidates, the 5,000 newest accounts and the local ones, or with `following`
+  the exact address and up to 5,000 accepted follows through a partial index (pending follows are never read)
+  (`src/domain/search.ts`, `searchAccountIds` in `src/domain/accounts.ts`); `test/search.test.ts` ("filters before
+  LIMIT"), `test/search-edge.test.ts` (rows read stay flat as favourites, bookmarks, accounts and tagged statuses grow
+  fourfold, pending follows included, and with every library window full as votes and silent mentions grow fourfold;
+  `max_id` reaches past each window; an exact address outside every window is found; "walks an account's originals and
+  the viewer's newest votes by their indexes, and probes by key"), `test/search-plans.test.ts` (the library windows'
+  pins beside their baseline statements). A search resolution of a URL of this instance reads the instance's domain,
+  then one status by its key (and that row again for the boost check) or one account by its address index
+  (`localSearchTarget` in `src/domain/remote-statuses.ts`).
   _Enforced (main):_ the peers list seeks each next domain on the (domain, username) index, so it reads rows by domain
   returned, not by account known; the public block list reads the suspend blocks in chunks of 500 from the partial index
   `instance_domain_blocks_public` (migration `0049_instance_bounds`), so its rows read are the admitted blocks and at

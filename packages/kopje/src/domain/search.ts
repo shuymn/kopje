@@ -40,17 +40,20 @@ import { statusCursor } from "./windows";
 // window, say), or, with account_id, it is public and its account indexable. A search of the viewer's own account
 // reads the author window alone, with no condition.
 //
-// Limits. A status outside every window of a request is not found, so a client paging by the ids it receives can stop
-// before one: a window filled with candidates that are not eligible (newer silent mentions; with account_id, the
-// account's newer posts) returns none of them. The vote window's LIMIT counts vote rows, one per choice and of any
-// generation until the cron sweeps past ones, not polls (25 votes of 100 choices fill it), and its cursors apply
-// outside its LIMIT, so a poll behind the viewer's newest LIBRARY_SOURCE_LIMIT vote rows is a candidate of no request.
-// An eligible candidate past MAX_SEARCH_OFFSET (mastodon/search.ts) is beyond the pages a client may request.
+// Limits. A status outside every window of a request is not found. A window counts its rows whatever their
+// eligibility, so one filled with candidates that are not eligible (newer silent mentions, whether or not their text
+// matches; with account_id, the account's newer posts) returns none of them, and a client paging by the ids it
+// receives can pass an older eligible entry of that window. The vote window's LIMIT counts vote rows, one per choice
+// and of any generation until the cron sweeps past ones, not polls (25 votes of 100 choices fill it), and its cursors
+// apply outside its LIMIT: the vote window does not bring in a poll behind the viewer's newest LIBRARY_SOURCE_LIMIT
+// vote rows, whatever the cursors, though a status another window brings in is eligible through a current-generation
+// vote. An eligible candidate past MAX_SEARCH_OFFSET (mastodon/search.ts) is beyond the pages a client may request.
 //
 // Work is bounded (RES-3, RES-7). Each source reads at most LIBRARY_SOURCE_LIMIT rows through an index whose order is
-// the returned status id (the vote window: the vote's), with max_id and min_id applied inside the source (the vote
-// window: outside its LIMIT), so a query matches at most 6 x LIBRARY_SOURCE_LIMIT candidates, each judged by at most
-// six key seeks, and a client paging with max_id reaches every older entry of every source but the vote window.
+// the returned status id (the vote window: the vote's), so a query matches at most 6 x LIBRARY_SOURCE_LIMIT
+// candidates, each judged by at most six key seeks (libraryProbes). The five windows ordered by status id apply max_id
+// and min_id inside their LIMIT, so a request with a cursor reads each of them from that cursor; the vote window
+// applies them outside its LIMIT.
 //
 // Hashtag search is recent autocomplete, not a catalogue of every tag. Tags are taken only from statuses the viewer may
 // see, inside two windows: the newest HASHTAG_LIBRARY_LIMIT entries of each library source the viewer writes (own

@@ -346,10 +346,12 @@ A pull request that fixes a gap removes the exceptions that cite it.
   returns the viewer's own posts and the same interactions, never the public statuses of indexable accounts. Its
   candidates are the viewer's newest 2,500 originals and the same windows of interactions and votes, so the same limits
   apply: statuses the viewer is only addressed in (silent mentions) take places in the mention window without being
-  results, so when 2,500 newer ones match, a client that pages by the ids it receives can stop before an older status
-  the viewer is mentioned in. The vote window counts vote rows, one per choice, including votes of a poll's earlier
-  generations until the cron removes them, so 25 votes in polls of 100 choices fill it, and a poll behind the viewer's
-  newest 2,500 vote rows is not found by any request, whatever its `max_id` and `min_id`.
+  results, whether or not their text matches, so when 2,500 newer ones fill it, a client that pages by the ids it
+  receives can pass an older status the viewer is mentioned in. The vote window counts vote rows, one per choice,
+  including votes of a poll's earlier generations until the cron removes them, so 25 votes in polls of 100 choices
+  fill it. It does not bring in a poll behind the viewer's newest 2,500 vote rows, whatever the request's `max_id` and
+  `min_id`; such a status is still found when another window brings it in, since a vote in the poll's current
+  generation makes it eligible.
 - An attribution domain (`attribution_domains[]`) whose written form passes 1,020 UTF-8 bytes is refused as not a valid
   domain name. As in Mastodon, a label of 64 or more characters as written is refused, even of characters IDNA ignores
   (U+00AD), so only a host padded in many labels is that long; Mastodon accepts such a host up to about 128 labels of
