@@ -553,17 +553,22 @@ A pull request that fixes a gap removes the exceptions that cite it.
 
 (the `Account` and credential account entities)
 
-- A local account's fields (in the `Account`, `source.fields` and the actor's attachments) are, among its first 4
-  stored entries, those that are a name and a value of strings within 255 code points each, in their order; a stored
-  value past 16 KiB of JSON, or one that is not a JSON array, shows none. Mastodon presents every stored field.
-  Kopje's own writer stores at most 4 within those limits, so only a converted or imported row can differ.
+- A local account's fields (in the `Account`, `source.fields` and the actor's attachments) are, among its first 4 stored
+  entries, those that are a name and a value of strings within 255 code points each, in their order; a stored value past
+  16 KiB of JSON, or one that is not a JSON array, shows none. Mastodon strips each stored name and value and cuts it at
+  255 characters, and leaves out only an entry it cannot read (`account/field.rb:16-20,67-73`, `account.rb:391-397`),
+  where Kopje leaves out an entry past 255 rather than cut it. Kopje's own writer stores at most 4 within those limits,
+  so only a converted or imported row can differ.
 - A remote account shows at most its first 16 fields, within 32 KiB of names and values as presented, each name cut at
   255 UTF-16 code units and each value at 4,096 before it is sanitized (`remoteAttachmentSql` in
   `src/domain/account-columns.ts`); Mastodon keeps 50 and cuts each at 2,047 characters. Each name and value is
   stripped as Ruby's `strip` strips it, as Mastodon's `Account::Field` does, but after Kopje's cut where Mastodon
   strips first, so a name or value whose leading whitespace pushes its text past the cut keeps less of it.
-- `noindex` is `false` for every local account, Mastodon's default: no setting stores it, and the profile and status
-  pages do not ask search engines to skip them. A remote account shows none, as in Mastodon.
+- `noindex` is `false` for every local account, Mastodon's default: Kopje has no `noindex` setting, so no page leaves an
+  account out of search engines (the robots meta each page sends: Public pages, below). In Mastodon it is a preference
+  of the web settings, which the API only reads (`update_credentials` takes `indexable`, not `noindex`:
+  `credentials_controller.rb:26-41`, `settings/privacy_controller.rb:21-23`). A remote account shows none, as in
+  Mastodon. Accepted, 2026-11-14.
 - `roles` of a local account is the OAuth admin's Owner role (`id`, `name` and `color`) while that account is
   available, otherwise `[]`: Kopje has no other role to highlight. A remote account shows none, as in Mastodon.
 - `uri` is `''` for an imported actor id whose JSON passes 2,048 bytes; ingestion stores none.
@@ -654,8 +659,11 @@ A pull request that fixes a gap removes the exceptions that cite it.
   verification with the stored key fails (`signature_verification.rb:59-61`), and `possibly_stale?` chooses a full
   refresh or one of the key alone, which leaves `movedTo` as it was (`signature_verification.rb:123-127`,
   `process_account_service.rb:103`); Kopje stores every fresh document it fetches, its `movedTo` included, unless a
-  newer store superseded it (below). A local account never has one: Kopje sends no `Move`. Followers move only on a
-  verified `Move` whose target lists the source.
+  newer store superseded it (below). Followers move only on a verified `Move` whose target lists the source.
+- A local account cannot move away: Kopje sends no `Move`, and a local account's aliases cannot be set, so a `Move` to
+  it is ignored unless a converted row lists the source among them (ID-4 in [threat-model.md](threat-model.md)).
+  Mastodon's migration and aliases are pages of its web settings (`config/routes/settings.rb:64-72`), absent from its
+  API, and building them is new work beyond the API surface Kopje serves. Accepted, 2026-11-14.
 - An account that has moved cannot be followed: the follow API answers 403 `This action is not allowed`, also to change
   the options of an existing follow, after the 404 of an unavailable account, as Mastodon's `FollowService` does
   (`follow_service.rb:23-24,57`), and `/authorize_interaction` shows the follow refused. A move counts when `moved`
@@ -713,33 +721,39 @@ A pull request that fixes a gap removes the exceptions that cite it.
   An embedded actor Kopje cannot read applies nothing, as Mastodon drops it. An `Update(Person)` that carries an LD
   signature is read as received (Reading inbound activities, below): an embedded actor whose `inbox` is `[null]` is
   read, where Mastodon's reading makes it `[]` and drops the update. Accepted, 2026-11-16.
-- The account `moved` nests is a bounded projection, not the full account: its identity, counts, flags, display
-  settings and images, `note`, `avatar_description` and `header_description` `''` and `fields` `[]`, the display name
-  cut at 100 code points, URLs and `uri` read as unset past 512 bytes, and only the emojis its display name references
-  within 2,048 bytes of JSON; it never shows a `moved` of its own, as in Mastodon. A target whose domain passes 253
-  bytes, or an id that names no account, shows no `moved`. Mastodon's web client stores a nested account as the
-  target's own entity (`actions/importer/index.js:39-40`, which `reducers/accounts.ts` replaces), so it shows the target
-  with an empty bio, no image descriptions and no fields until it fetches the target again, and each later import of
-  the source does so again.
+- The account `moved` nests is a bounded projection, not the full account: its identity, counts, flags, display settings
+  and images, `note`, `avatar_description` and `header_description` `''` and `fields` `[]`, the display name cut at 100
+  code points, URLs and `uri` read as unset past 512 bytes, and only the emojis its display name references within 2,048
+  bytes of JSON; it never shows a `moved` of its own, as in Mastodon. A target whose domain passes 253 bytes, or an id
+  that names no account, shows no `moved`. A client that caches a nested account by its id shows the target as the
+  projection until it fetches the target again: Mastodon's web client, for example, stores it as the target's own entity
+  (`actions/importer/index.js:39-40`, which `reducers/accounts.ts` replaces), so it shows the target with an empty bio,
+  no image descriptions and no fields, and each later import of the source does so again. The projection bounds a nested
+  account within RES-3's answer budgets at `MOVED_ACCOUNT_MAXIMA` (`test/presented-maxima.ts`), far below a whole
+  account's (`CONSERVATIVE_JSON.account`), where Mastodon nests the full account (`account_serializer.rb:14`). Accepted,
+  2026-11-29.
 - A remote account's `followers_count`, `following_count` and `statuses_count` are the `totalItems` of its followers,
   following and outbox collections, as `ProcessAccountService#set_fetchable_attributes!` sets them
   (`process_account_service.rb:162-164`), but read by the background collection sync that each stored actor document
   asks for (`src/federation/collections.ts`, which also fetches the destination of an unknown `movedTo`, above), not
-  while the document is stored: an account shows 0 until its first
-  sync, and an account stored by an earlier release shows 0 until its document is stored again. Mastodon also moves
-  the counts by its own deliveries between refreshes (`status.rb:480-493`, `follow.rb:62-70`); Kopje recounts local
-  accounts only, so a remote account keeps the reported counts until the next refresh. A collection that may be read
-  later (a timeout, a 5xx, the round's budget) is read again in a later round, where Mastodon keeps the count; one on
-  another origin than the actor's is not read. A count is taken from a JSON number only, its integer part, a negative
-  one as 0 (`AccountStat` shows `max(value, 0)`); one past 2^53−1 is not taken, where Mastodon's `bigint` column takes
-  up to 2^63−1 (and a larger value raises, unverified). A document past the network part's caps (threat-model.md
-  RES-6, `NETWORK_CAPS`) is unreadable, as Mastodon reads a collection it cannot fetch: no count, and a following or
-  followers collection past them hides the network. Mastodon also refreshes a remote account in the background a week
-  after its last fetch, up to six hours later, when a `Create` or `Update` of it arrives (`account.rb:69-70,258-261`;
-  `create.rb:5`); Kopje refreshes only when it stores the actor's document, and before storing a status it fetched by a
-  stale account (below), an account with an invalidated handle included. Mastodon signs the count fetches as
-  `Account.representative` (`json_ld_helper.rb:232-235`); Kopje signs them as its other collection fetches (DATA-7: a
-  local follower's key, else the instance actor's).
+  while the document is stored: an account shows 0 until its first sync, and an account stored by an earlier release
+  shows 0 until its document is stored again. Mastodon also moves the counts by its own deliveries between refreshes
+  (`status.rb:480-493`, `follow.rb:62-70`); Kopje recounts local accounts only, so a remote account keeps the reported
+  counts until the next refresh. A collection that may be read later (a timeout, a 5xx, the round's budget) is read
+  again in a later round, where Mastodon keeps the count. One on another origin than the actor's is not read, so it
+  gives no count, and a following or followers collection on another origin hides the network (`hide_collections`
+  `true`), where Mastodon fetches a collection on any host (`process_account_service.rb:502-514`); Kopje reads an
+  account's collections only on its actor's origin (Remote collections, below; RES-6). A count is taken from a JSON
+  number only, its integer part, a negative one as 0 (`AccountStat` shows `max(value, 0)`); one past 2^53−1 is not
+  taken, where Mastodon's `bigint` column takes up to 2^63−1 (and a larger value raises, unverified). A document past
+  the network part's caps (threat-model.md RES-6, `NETWORK_CAPS`) is unreadable, as Mastodon reads a collection it
+  cannot fetch: no count, and a following or followers collection past them hides the network.
+- Mastodon refreshes a remote account in the background a week after its last fetch, up to six hours later, when a
+  `Create` or `Update` of it arrives (`account.rb:69-70,258-261`; `create.rb:5`); Kopje refreshes only when it stores
+  the actor's document, and before storing a status it fetched by a stale account (below), an account with an
+  invalidated handle included. Mastodon signs the count fetches as `Account.representative`
+  (`json_ld_helper.rb:232-235`); Kopje signs them as its other collection fetches (DATA-7: a local follower's key, else
+  the instance actor's).
 - Before storing a status it fetched by another account than the activity's sender (the original of a boost, a quoted
   status), Kopje refetches that account when its document was stored at least a day ago, as
   `FetchRemoteStatusService#account_from_uri` refetches a `possibly_stale?` account
@@ -750,9 +764,12 @@ A pull request that fixes a gap removes the exceptions that cite it.
   or 410 has no new status stored, as in Mastodon, and a 410 at its URI deletes it (above); a 404 or 410 that arrives
   after another request's failed refetch of the same account is not applied. Where any other failure would make Mastodon
   store nothing or retry the job, Kopje stores the status under the stored account and tries that account again only a
-  day later. A sender's own statuses are stored under the sender, as fresh as its key (24 hours, ID-1). The pinned
-  statuses a collection sync fetches use the stored account however long ago the sync was asked for, where Mastodon
-  checks the account when it fetches them. Search always fetches the account.
+  day later; a fetch never attempted (the request's budget or deadline) counts the same. A transient failure does not
+  cost the status, one refetch per account a day bounds the fetches spent on an author that cannot be fetched, and the
+  stored key's trust is not extended (ID-1; `applyRefresh` in `src/domain/remote-actors.ts`). Accepted, 2026-11-29. A
+  sender's own statuses are stored under the sender, as fresh as its key (24 hours, ID-1). The pinned statuses a
+  collection sync fetches use the stored account however long ago the sync was asked for, where Mastodon checks the
+  account when it fetches them. Search always fetches the account.
 - `source.follow_requests_count` counts, among the account's newest 120 pending follow requests, those of available
   accounts (R1 in `docs/visibility.md`), at most 40, as the first page of `GET /api/v1/follow_requests` lists them.
   Mastodon 4.7.5 counts up to 40 requests of accounts that are neither suspended (`suspended_at`) nor pending deletion
@@ -771,16 +788,25 @@ A pull request that fixes a gap removes the exceptions that cite it.
 
 - A remote account's `avatar` and `header` are Kopje's cached copy on the instance's own origin (`/media/r/…`) once the
   cron has fetched it, and the remote URL until then or when no copy can be made, where Mastodon shows its own copy or
-  `missing.png`; while a domain block with `reject_media` rules the account's stored domain, both are the default
-  images, as Mastodon's (Media, below). A copy is the remote file's own bytes with their metadata stripped, never
-  converted, cropped or resized. Only JPEG, PNG, GIF and WebP below 2 MiB are cached (Mastodon takes 8 MB), from https
-  URLs, at most 16,777,216 pixels and with no rotation or mirroring in their metadata; anything else (AVIF, HEIC, SVG)
-  keeps its remote URL. `avatar_static` and `header_static` are a still remuxed from the cached file, within 2 MiB: an
-  animated GIF's or WebP's first frame (the WebP frame without its background colour) and an APNG's default image, the
-  cached file itself when it is still or no still can be made; Mastodon makes a still for a GIF or an image it converts.
-  Without a cached copy they equal the remote URLs. The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` (default
-  4 GiB), and a profile image is kept while its account shows it. A suspended account's copies are deleted, where
-  Mastodon keeps them private.
+  `missing.png`. While the remote URL is shown, the remote host sees the viewer's address, for good when the cache
+  refuses the image (an accepted risk in [threat-model.md](threat-model.md)). While a domain block with `reject_media`
+  rules the account's stored domain, both are the default images, as Mastodon's (Media, below). A copy is the remote
+  file's own bytes with their metadata stripped, never converted, cropped or resized, since the cache keeps only bytes
+  it verified (MEDIA-6). Only JPEG, PNG, GIF and WebP below 2 MiB are cached (Mastodon takes 8 MB), from https URLs, at
+  most 16,777,216 pixels (Mastodon's figures: Profile credentials) and with no rotation or mirroring in their metadata;
+  anything else (AVIF, HEIC, SVG) keeps its remote URL. `avatar_static` and `header_static` are a still remuxed from the
+  cached file, within 2 MiB: an animated GIF's or WebP's first frame (the WebP frame without its background colour) and
+  an APNG's default image, the cached file itself when it is still or no still can be made; Mastodon makes a still for a
+  GIF or an image it converts. Without a cached copy they equal the remote URLs. Accepted, 2026-11-29.
+- A cached profile image has no expiry by age, but the cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` (default 4
+  GiB): when they near the cap, the oldest stored files are deleted, attachments first, then thumbnails, headers,
+  avatars and emoji (`RECLAIM_ORDER` in `src/domain/remote-media.ts`), and the account shows the remote URL again until
+  its next store queues the image again. The cap bounds the cache's storage (MEDIA-7 in
+  [threat-model.md](threat-model.md)). Accepted, 2026-11-29.
+- A suspended account's copies are deleted, where Mastodon keeps them and shows its default image
+  (`suspend_account_service.rb:66-68`, which makes only the account's attachments private;
+  `account_serializer.rb:81-99`). The cache keeps a profile image only for an available account (R1 in
+  [visibility.md](visibility.md)), and an unsuspended account's images return with its next store. Accepted, 2026-11-29.
 - A remote account's `avatar`, `header`, `avatar_description` and `header_description` are read from its actor's
   `icon` and `image` as Mastodon 4.7 reads them (`process_account_service.rb:354-379`: the first value; an embedded
   `Image`'s `url` and its `summary` else its `name`; any other object's `href` and no description), but a description
@@ -848,20 +874,28 @@ A pull request that fixes a gap removes the exceptions that cite it.
   non-empty string other than a false value is true) and fails the document on `null` and on an empty string, which
   casts to `nil`.
 - Remote accounts' fields are checked in the same 5-minute round, after local accounts, not after Mastodon's random
-  0–599 s delay; at most one claim per account per 5 minutes. Only the first 4 shown fields whose value is a link are
-  tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a candidate only when the actor's
-  `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's `property_values`), and its original
-  value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with double-quoted, distinct attributes separated by
-  HTML whitespace, text and `<span>`s of text only, no character reference but `&amp;`, whose href (at most 1,016 bytes
-  of printable ASCII, none of ``"<>\^`{|}``) equals its text and passes the local rule above
-  (`test/field-verification.test.ts` lists what Mastodon accepts beyond this).
+  0–599 s delay. A round claims one account in all, local accounts first, so at most 288 accounts a day are checked,
+  local and remote together; a remote check pending for a day expires, its links unverified until the account's next
+  store. Mastodon checks every account it processes (`process_account_service.rb:96,336-338`). Only the first 4 shown
+  fields whose value is a link are tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a
+  candidate only when the actor's `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's
+  `property_values`), and its original value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with
+  double-quoted, distinct attributes separated by HTML whitespace, text and `<span>`s of text only, no character
+  reference but `&amp;`, whose href (at most 1,016 bytes of printable ASCII, none of ``"<>\^`{|}``) equals its text and
+  passes the local accounts' rule (Profile credentials) (`test/field-verification.test.ts` lists what Mastodon accepts
+  beyond this).
 - A remote verified time is kept while the href and the link back stay, where Mastodon re-verifies at every processing
   of the account (so a revoked rel=me goes unnoticed until the href or the profile URL changes); an unverified link is
-  checked again at a store at most once a day; a pending check expires after a day; accounts stored before the
-  upgrade are checked at their next store. For an account that is not suspended, Mastodon's `only_key` refresh (a key
-  refetch) replaces its fields, dropping their times, and schedules no check; Kopje has no such refresh, every store
-  of the document arms its links as above. A suspended account's document updates its inboxes only, in Kopje and in
-  Mastodon alike, so its fields and their times stay as they were.
+  checked again at a store at most once a day; a pending check expires after a day; accounts stored before the upgrade
+  are checked at their next store. Checking again at every store would arm more checks than the one account a round
+  serves, and Mastodon keeps a local account's time the same way while the value stays (`account.rb:399-411`). For an
+  account that is not suspended, Mastodon's `only_key` refresh (a key refetch) replaces its fields, dropping their
+  times, and schedules no check; Kopje has no such refresh, every store of the document arms its links as above.
+- A suspended account's document updates its inbox and shared inbox only, so that moderation's `Reject`s reach a current
+  inbox (R38 in [visibility.md](visibility.md)). Mastodon also updates its outbox, followers and following URLs, `url`,
+  actor type and `published`, and its key too when the remote server itself suspended it
+  (`process_account_service.rb:213-233`). Neither updates the fields, so their verified times stay as they were.
+  Accepted, 2026-11-29.
 - The link back is the stored, WHATWG-serialized profile URL when it is on the actor id's host (else the actor id), and
   is compared with rel=me hrefs lowercasing ASCII only, where Mastodon compares the document's raw string with Ruby's
   Unicode `downcase`; so Kopje's verified set is not a strict subset of Mastodon's (a profile URL written
