@@ -15,9 +15,31 @@ import { remoteAccount } from "./status-helpers";
 // An id naming no stored account, which only an import stores.
 export const DANGLING = "999999999999999999";
 
-// The domain of a target the presenter does not show (movedTargetShownSql: past DOMAIN_BYTES), and one just within it.
+// The domain of a target the presenter does not show (movedTargetShownSql: past DOMAIN_BYTES).
 export const OVERLONG_DOMAIN = `${"d".repeat(DOMAIN_BYTES - 4)}.test`;
-export const FITTING_DOMAIN = `${"d".repeat(DOMAIN_BYTES - 5)}.test`;
+
+// `count` remote accounts on `domain`, ids from `base` in insertion order, each named `username` and its number padded
+// to six digits, its search text that name @ `domain`.
+export function seedNumberedAccounts(
+  store: StoreStub,
+  base: string,
+  count: number,
+  username: string,
+  domain: string,
+): Promise<unknown> {
+  return sql(
+    store,
+    `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
+		INSERT INTO accounts (id, uri, username, domain, search_text)
+		SELECT CAST(CAST(?1 AS INTEGER) + i AS TEXT), 'https://' || ?4 || '/users/' || ?3 || i, ?3 || printf('%06d', i),
+			?4, ?3 || printf('%06d', i) || '@' || ?4
+		FROM n`,
+    base,
+    count,
+    username,
+    domain,
+  );
+}
 
 export function moveTo(store: StoreStub, source: string, target: string | null): Promise<unknown> {
   return sql(store, "UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", target, source);

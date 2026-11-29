@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { ACCOUNT_PREFIX_LIMIT, ACCOUNT_RECENT_LIMIT } from "../src/domain/accounts";
 import { seedAccount, sql } from "./api-helpers";
+import { seedFollow } from "./federation-helpers";
 import { mastodonActor, serveWebFinger } from "./inbox-helpers";
-import { ALICE, setup, type Setup } from "./inbox-status-helpers";
-import { DANGLING, moveTo, purge, SHOWN_TARGETS, targetOf, UNSHOWN_TARGETS } from "./moved-lists";
+import { ACCOUNT_SEARCHES, type Acct, ALICE, setup, type Setup } from "./inbox-status-helpers";
+import { DANGLING, moveTo, purge, seedNumberedAccounts, SHOWN_TARGETS, targetOf, UNSHOWN_TARGETS } from "./moved-lists";
 
 // Account search's own results leave out an account that has moved (Account::Search's moved_to_account_id IS NULL,
 // app/models/concerns/account/search.rb:61,84,102 in Mastodon v4.7.5), read as the presenter reads a move
@@ -12,23 +13,27 @@ import { DANGLING, moveTo, purge, SHOWN_TARGETS, targetOf, UNSHOWN_TARGETS } fro
 // parseAddress reads one (AccountSearchService#exact_match). Search resolution (resolve=true, a URL) answers a moved
 // account (findableBySql, R14). Both forms: GET /api/v1/accounts/search and GET /api/v2/search?type=accounts.
 
-type Found = { id: string; acct: string };
+const [V2, V1] = ACCOUNT_SEARCHES;
 
-// The accts each form answers, which must agree, for the query `q` and the extra parameters.
+// The accts each form answers, v1 first, which must agree, for the query `q` and the extra parameters.
 async function both(t: Setup, q: string, extra = ""): Promise<string[]> {
-  const query = `q=${encodeURIComponent(q)}${extra}`;
-  const v1 = await t.api<Found[]>(`/api/v1/accounts/search?${query}`);
-  const v2 = await t.api<{ accounts: Found[] }>(`/api/v2/search?${query}&type=accounts`);
-  expect([v1.status, v2.status]).toEqual([200, 200]);
-  const accts = v1.body.map((account) => account.acct);
-  expect(v2.body.accounts.map((account) => account.acct)).toEqual(accts);
-  return accts;
+  const params = `q=${encodeURIComponent(q)}${extra}`;
+  const answers: string[][] = [];
+  const statuses: number[] = [];
+  for (const search of [V1, V2]) {
+    const { status, body } = await t.api(search.path(params));
+    statuses.push(status);
+    answers.push(status === 200 ? search.accounts(body).map((account) => account.acct) : []);
+  }
+  expect(statuses).toEqual([200, 200]);
+  expect(answers[1]).toEqual(answers[0]);
+  return answers[0]!;
 }
 
 async function v1(t: Setup, q: string, extra = ""): Promise<string[]> {
-  const { status, body } = await t.api<Found[]>(`/api/v1/accounts/search?q=${encodeURIComponent(q)}${extra}`);
+  const { status, body } = await t.api(V1.path(`q=${encodeURIComponent(q)}${extra}`));
   expect(status).toBe(200);
-  return body.map((account) => account.acct);
+  return V1.accounts(body).map((account) => account.acct);
 }
 
 // Bob on remote.example, and the target he moves to.
@@ -48,12 +53,7 @@ describe("account search and moved accounts", () => {
       followersCount: 3,
     });
     const target = await seedAccount(t.store, { username: "target", domain: "to.example" });
-    await sql(
-      t.store,
-      "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')",
-      ALICE,
-      other,
-    );
+    await seedFollow(t.store, ALICE, other);
     const queries = ["bob", "bo", "bob@remote.example"];
     // The guarded branch runs: each finds the account before it moves.
     for (const q of queries) {
@@ -95,12 +95,7 @@ describe("account search and moved accounts", () => {
     const { t, bob, target } = await bobWorld();
     await moveTo(t.store, bob, target);
     expect(await both(t, "bob@remote.example", "&following=true")).toEqual([]);
-    await sql(
-      t.store,
-      "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')",
-      ALICE,
-      bob,
-    );
+    await seedFollow(t.store, ALICE, bob);
     expect(await both(t, "bob@remote.example", "&following=true")).toEqual(["bob@remote.example"]);
   });
 
@@ -167,20 +162,8 @@ describe("account search and moved accounts", () => {
     const build = async (fillers: number, newer: number) => {
       const t = await setup();
       const target = await seedAccount(t.store, { username: "target", domain: "to.example" });
-      const insert = (from: string, count: number, username: string) =>
-        sql(
-          t.store,
-          `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
-					INSERT INTO accounts (id, uri, username, domain, search_text)
-					SELECT CAST(CAST(?1 AS INTEGER) + i AS TEXT), 'https://fill.test/users/' || ?3 || i, ?3 || printf('%06d', i),
-						'fill.test', ?3 || printf('%06d', i) || '@fill.test'
-					FROM n`,
-          from,
-          count,
-          username,
-        );
       if (fillers > 0) {
-        await insert("800000000000000000", fillers, "xqa");
+        await seedNumberedAccounts(t.store, "800000000000000000", fillers, "xqa", "fill.test");
         await sql(
           t.store,
           "UPDATE accounts SET moved_to_account_id = ? WHERE id >= '800000000000000000' AND id < '800000000001000000'",
@@ -189,7 +172,7 @@ describe("account search and moved accounts", () => {
       }
       const e = await seedAccount(t.store, { username: "xqz", domain: "e.test" });
       if (newer > 0) {
-        await insert("900000000000000000", newer, "n");
+        await seedNumberedAccounts(t.store, "900000000000000000", newer, "n", "fill.test");
       }
       const counts = await sql<{ moved: number; newer: number }>(
         t.store,
@@ -230,7 +213,7 @@ describe("search resolution and moved accounts", () => {
       serveWebFinger(t.web, "acct:alias@alternate.example", "acct:alias@canonical.example", a.uri);
     }
     // A stored through its own address.
-    const stored = await t.api<{ accounts: Found[] }>(
+    const stored = await t.api<{ accounts: Acct[] }>(
       `/api/v2/search?q=${encodeURIComponent("alias@canonical.example")}&resolve=true&type=accounts`,
     );
     expect(stored.body.accounts.map((account) => account.acct)).toEqual(["alias@canonical.example"]);
@@ -299,7 +282,7 @@ describe("search resolution and moved accounts", () => {
 
   it("answers a moved account by its uri", async () => {
     const { t, a } = await resolveWorld(true);
-    const { status, body } = await t.api<{ accounts: (Found & { moved?: { acct: string } })[] }>(
+    const { status, body } = await t.api<{ accounts: (Acct & { moved?: { acct: string } })[] }>(
       `/api/v2/search?q=${encodeURIComponent(a.uri)}&resolve=true`,
     );
     expect(status).toBe(200);

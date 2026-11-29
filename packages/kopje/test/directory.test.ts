@@ -187,27 +187,34 @@ describe("the profile directory", () => {
   it("leaves out a moved account for every order, all and local, anonymous and signed in, whatever its target", async () => {
     const { h, dan } = await directoryWorld();
     const { alice, carol } = h.users;
+    // For each order and credential, the page of all accounts and the local page.
     const reads = async () => {
-      const all: string[][] = [];
+      const pairs: { all: string[]; local: string[] }[] = [];
       for (const order of ["active", "new"]) {
         for (const token of [undefined, alice.token]) {
-          all.push(await listed(h, `?order=${order}`, token), await listed(h, `?order=${order}&local=true`, token));
+          pairs.push({
+            all: await listed(h, `?order=${order}`, token),
+            local: await listed(h, `?order=${order}&local=true`, token),
+          });
         }
       }
-      return all;
+      return pairs;
     };
     // The guarded branch runs: dan is listed in every read of all accounts before the move.
     const before = await reads();
-    expect(before.filter((_, i) => i % 2 === 0).every((page) => page.includes("dan@one.example"))).toBe(true);
+    expect(before.every(({ all }) => all.includes("dan@one.example"))).toBe(true);
     for (const [n, kind] of [...SHOWN_TARGETS, ...UNSHOWN_TARGETS].entries()) {
       await moveTo(h.store, dan, await targetOf(h.store, kind, carol.id, n));
       const after = await reads();
-      expect(after.flat().includes("dan@one.example"), kind).toBe(false);
+      expect(
+        after.some(({ all, local }) => [...all, ...local].includes("dan@one.example")),
+        kind,
+      ).toBe(false);
       // The local pages, the control, are as they were.
       expect(
-        after.filter((_, i) => i % 2 === 1),
+        after.map(({ local }) => local),
         kind,
-      ).toEqual(before.filter((_, i) => i % 2 === 1));
+      ).toEqual(before.map(({ local }) => local));
     }
   });
 

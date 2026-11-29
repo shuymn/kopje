@@ -10,12 +10,12 @@ import {
   suggestions,
   SUGGESTIONS_KEPT,
 } from "../src/domain/suggestions";
-import { DOMAIN_BYTES } from "../src/platform/identity-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { answer, maximalAccounts } from "./budget-helpers";
 import { migratedStore } from "./helpers";
+import { OVERLONG_DOMAIN } from "./moved-lists";
 import { type GrownRead, grownReads, measuredRead, observedSql, watchedCursor } from "./read-helpers";
 import { community, follow } from "./status-helpers";
 import { numbers, remoteAccountsSql, SUGGESTION_BASE } from "./suggestion-fixtures";
@@ -205,7 +205,7 @@ describe("a candidate's move (RES-7)", () => {
   // candidate moved; a moved candidate is left out.
   it("is one key lookup of its target, with statistics older than the moves", async () => {
     // Ten accounts the presenter does not show as a move's target (a domain past DOMAIN_BYTES), followed by nobody.
-    const unshown = `${"d".repeat(DOMAIN_BYTES - 4)}.test`;
+    const unshown = OVERLONG_DOMAIN;
     const stub = await store((run) => {
       graph(0, 1, 50)(run);
       run(remoteAccountsSql(1_000, 10, { domain: unshown }));
@@ -378,7 +378,7 @@ describe("suggestions read rows within their windows (RES-7)", () => {
 				SELECT ?1, CAST(${BASE} + ${sources} + i AS TEXT), '2026-01-01T00:00:00.000Z' FROM n`,
         VIEWER,
       );
-      run(remoteAccountsSql(sources + SUGGESTION_EDGES, 1, { domain: `${"d".repeat(DOMAIN_BYTES - 4)}.test` }));
+      run(remoteAccountsSql(sources + SUGGESTION_EDGES, 1, { domain: OVERLONG_DOMAIN }));
       run(
         `UPDATE accounts SET moved_to_account_id = CAST(${BASE} + ${sources + SUGGESTION_EDGES} AS TEXT)
 				WHERE CAST(id AS INTEGER) >= ${BASE} + ${sources} AND CAST(id AS INTEGER) < ${BASE} + ${sources + SUGGESTION_EDGES}`,

@@ -149,17 +149,13 @@ import { BUILD, freshStore, testKernel } from "../helpers";
 export const UPGRADE_BUDGET_MS = 40_000;
 
 // The directory indexes 0126_directory_unmoved rebuilds, each with the WHERE that reads every row it holds.
+const DIRECTORY_ALL = "discoverable = 1 AND moved_to_account_id IS NULL";
+const DIRECTORY_LOCAL = `${DIRECTORY_ALL} AND domain IS NULL`;
 const DIRECTORY_INDEXES = [
-  { name: "accounts_directory_active", where: "discoverable = 1 AND moved_to_account_id IS NULL" },
-  {
-    name: "accounts_directory_local_active",
-    where: "discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
-  },
-  { name: "accounts_directory_new", where: "discoverable = 1 AND moved_to_account_id IS NULL" },
-  {
-    name: "accounts_directory_local_new",
-    where: "discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
-  },
+  { name: "accounts_directory_active", where: DIRECTORY_ALL },
+  { name: "accounts_directory_local_active", where: DIRECTORY_LOCAL },
+  { name: "accounts_directory_new", where: DIRECTORY_ALL },
+  { name: "accounts_directory_local_new", where: DIRECTORY_LOCAL },
 ];
 
 // The share of the local quotes whose quoting status is withdrawn (SHAPE.localQuotes): the slowest of 0, 0.5 and 1
@@ -280,6 +276,9 @@ it("applies the migration to the benchmark store within the budget", async () =>
   const revocations = Math.round(SHAPE.revocations * scale);
   const familyJobs = Math.min(Math.round(SHAPE.familyJobs * scale), accounts - SHAPE.local);
   const hasTagKeys = at > MIGRATIONS.findIndex((m) => m.name === "0057_trends");
+  // Whether the starting schema has the directory (0021_directory) and moves (0060_account_moves) to seed.
+  const seededDirectory = at > MIGRATIONS.findIndex((m) => m.name === "0021_directory");
+  const seededMoves = at > MIGRATIONS.findIndex((m) => m.name === "0060_account_moves");
   const tagRows = Math.min(Math.round(SHAPE.tagRows * scale), statuses);
   const skewedRows = Math.min(Math.round(SHAPE.skewedRows * scale), Math.max(statuses - tagRows, 0));
   const skewedFeatures = Math.max(
@@ -334,13 +333,13 @@ it("applies the migration to the benchmark store within the budget", async () =>
     );
     // The profile directory's accounts, which 0126_directory_unmoved reindexes: every local account and three in four
     // remote ones discoverable, and one in 100 remote ones moved to the next account.
-    if (at > MIGRATIONS.findIndex((migration) => migration.name === "0021_directory")) {
+    if (seededDirectory) {
       run(
         `UPDATE accounts SET discoverable = 1
 				WHERE domain IS NULL OR (CAST(id AS INTEGER) - 100000000000000000) % 4 <> 0`,
       );
     }
-    if (at > MIGRATIONS.findIndex((migration) => migration.name === "0060_account_moves")) {
+    if (seededMoves) {
       run(
         `UPDATE accounts SET moved_to_account_id = CAST(CAST(id AS INTEGER) + 1 AS TEXT)
 				WHERE domain IS NOT NULL AND (CAST(id AS INTEGER) - 100000000000000000) % 100 = 1
@@ -1512,8 +1511,6 @@ it("applies the migration to the benchmark store within the budget", async () =>
   // The directory's accounts were there to reindex, and each rebuilt index holds the discoverable accounts that have not
   // moved (the local ones for the two local indexes). A range from before 0021 or 0060 seeds none or no move.
   if (applied.includes("0126_directory_unmoved")) {
-    const seededDirectory = at > MIGRATIONS.findIndex((migration) => migration.name === "0021_directory");
-    const seededMoves = at > MIGRATIONS.findIndex((migration) => migration.name === "0060_account_moves");
     let all = 0;
     for (let i = 0; i < accounts; i++) {
       const local = i < SHAPE.local;

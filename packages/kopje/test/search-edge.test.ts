@@ -16,7 +16,7 @@ import { MAX_TREND_REVIEWS } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { OVERLONG_DOMAIN } from "./moved-lists";
+import { OVERLONG_DOMAIN, seedNumberedAccounts } from "./moved-lists";
 import { type PlannedStatement, plannedSql, scansOf, staleStatistics, watchedCursor } from "./read-helpers";
 import {
   fillerStatuses,
@@ -381,19 +381,6 @@ describe("account search's move term reads one key seek a candidate (RES-7)", ()
       "INSERT INTO accounts (id, uri, username, domain) VALUES ('400000000000000000', 'https://t.test/users/t', 't', ?)",
       moves === "overlong" ? OVERLONG_DOMAIN : "t.test",
     );
-    const insert = (base: string, count: number, username: string, domain: string) =>
-      sql(
-        h.store,
-        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
-				INSERT INTO accounts (id, uri, username, domain, search_text)
-				SELECT CAST(CAST(?1 AS INTEGER) + i AS TEXT), 'https://' || ?4 || '/users/' || ?3 || i, ?3 || printf('%06d', i),
-					?4, ?3 || printf('%06d', i) || '@' || ?4
-				FROM n`,
-        base,
-        count,
-        username,
-        domain,
-      );
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -403,8 +390,8 @@ describe("account search's move term reads one key seek a candidate (RES-7)", ()
 			FROM n`,
       NAMED,
     );
-    await insert("500000000000000000", PREFIXED, "mvp", "p.test");
-    await insert("600000000000000000", NEWEST, "zr", "mv.test");
+    await seedNumberedAccounts(h.store, "500000000000000000", PREFIXED, "mvp", "p.test");
+    await seedNumberedAccounts(h.store, "600000000000000000", NEWEST, "zr", "mv.test");
     if (moves !== "none") {
       await sql(
         h.store,

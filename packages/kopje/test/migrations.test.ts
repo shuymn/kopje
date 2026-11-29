@@ -16419,20 +16419,21 @@ describe("0126_directory_unmoved", () => {
 					('100000000000000004', 'https://remote.test/users/d', 'd', 'remote.test', 0)`,
       );
       sql.exec("UPDATE accounts SET moved_to_account_id = '100000000000000001' WHERE id = '100000000000000002'");
-      // The rows an index holds, read through it with its own WHERE (INDEXED BY refuses a read the index cannot serve).
-      const held = (index: string) =>
+      // The rows an index holds, read through it with its own WHERE (INDEXED BY refuses a read the index cannot serve):
+      // `unmovedOnly` after the upgrade, whose indexes name moved_to_account_id IS NULL.
+      const held = (index: string, unmovedOnly: boolean) =>
         sql
           .exec<{ id: string }>(
             `SELECT id FROM accounts INDEXED BY ${index} WHERE discoverable = 1
 						${index.startsWith("accounts_directory_local") ? "AND domain IS NULL" : ""}
 						${index.endsWith("_new") ? "AND id > ''" : "AND (last_status_id IS NULL OR last_status_id IS NOT NULL)"}
-						${sqlOf(sql, index).includes("moved_to_account_id") ? "AND moved_to_account_id IS NULL" : ""}
+						${unmovedOnly ? "AND moved_to_account_id IS NULL" : ""}
 						ORDER BY id`,
           )
           .toArray()
           .map((row) => row.id);
       // Before: 0021's indexes, the moved account among the remote ones.
-      expect(INDEXES.map((index) => [index, held(index)])).toEqual([
+      expect(INDEXES.map((index) => [index, held(index, false)])).toEqual([
         ["accounts_directory_active", ["100000000000000001", "100000000000000002", "100000000000000003"]],
         ["accounts_directory_local_active", ["100000000000000001"]],
         ["accounts_directory_new", ["100000000000000001", "100000000000000002", "100000000000000003"]],
@@ -16458,7 +16459,7 @@ describe("0126_directory_unmoved", () => {
         ],
       ]);
       // After: the moved account in none; the others as before.
-      expect(INDEXES.map((index) => [index, held(index)])).toEqual([
+      expect(INDEXES.map((index) => [index, held(index, true)])).toEqual([
         ["accounts_directory_active", ["100000000000000001", "100000000000000003"]],
         ["accounts_directory_local_active", ["100000000000000001"]],
         ["accounts_directory_new", ["100000000000000001", "100000000000000003"]],
@@ -16467,7 +16468,7 @@ describe("0126_directory_unmoved", () => {
       // The index follows a move set or cleared after the upgrade.
       sql.exec("UPDATE accounts SET moved_to_account_id = NULL WHERE id = '100000000000000002'");
       sql.exec("UPDATE accounts SET moved_to_account_id = '100000000000000001' WHERE id = '100000000000000003'");
-      expect(held("accounts_directory_new")).toEqual(["100000000000000001", "100000000000000002"]);
+      expect(held("accounts_directory_new", true)).toEqual(["100000000000000001", "100000000000000002"]);
     });
   });
 });

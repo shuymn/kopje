@@ -3454,37 +3454,28 @@ describe("the profile directory reads a window, however many accounts the instan
     return (accounts.status === "ok" ? accounts.value : []).map((account) => account.id);
   };
 
+  // Not vacuous: the signed-in page is the shown accounts in front, the newest first.
+  const front = JSON.stringify(
+    Array.from({ length: FRONT }, (_, i) => String(880000000000000000n + BigInt(FRONT - 1 - i))),
+  );
+  const reads = inputs.map(({ name, input }): GrownRead => ({
+    name,
+    operation: directory,
+    input,
+    shows: (output) => (name === "active" ? JSON.stringify(listed(output)) === front : listed(output).length > 0),
+  }));
+  // The discoverable accounts that have moved.
+  const moved = async (stub: StoreStub) =>
+    (await runInDurableObject(stub, (_i, state) => state.storage.sql.exec<{ n: number }>(MOVED_SQL).one())).n;
+
   it("reads the same rows with 20 or 2,000 accounts of each kind behind the page", async () => {
-    // Not vacuous: the signed-in page is the shown accounts in front, the newest first.
-    const front = JSON.stringify(
-      Array.from({ length: FRONT }, (_, i) => String(880000000000000000n + BigInt(FRONT - 1 - i))),
-    );
-    const reads = inputs.map(({ name, input }): GrownRead => ({
-      name,
-      operation: directory,
-      input,
-      shows: (output) => (name === "active" ? JSON.stringify(listed(output)) === front : listed(output).length > 0),
-    }));
     const [few, many] = [await store(20), await store(2000)];
-    const moved = async (stub: StoreStub) =>
-      (await runInDurableObject(stub, (_i, state) => state.storage.sql.exec<{ n: number }>(MOVED_SQL).one())).n;
     expect([await moved(few), await moved(many)]).toEqual([20, 2000]);
     expect(await grownReads(few, many, reads, { allowance: ALLOWANCE, same: listed })).toEqual([]);
   }, 120_000);
 
   it("reads as without them, however many moved accounts are in front", async () => {
-    const front = JSON.stringify(
-      Array.from({ length: FRONT }, (_, i) => String(880000000000000000n + BigInt(FRONT - 1 - i))),
-    );
-    const reads = inputs.map(({ name, input }): GrownRead => ({
-      name,
-      operation: directory,
-      input,
-      shows: (output) => (name === "active" ? JSON.stringify(listed(output)) === front : listed(output).length > 0),
-    }));
     const [none, many] = [await store(20), await store(20, 3, MOVED_IN_FRONT)];
-    const moved = async (stub: StoreStub) =>
-      (await runInDurableObject(stub, (_i, state) => state.storage.sql.exec<{ n: number }>(MOVED_SQL).one())).n;
     expect([await moved(none), await moved(many)]).toEqual([20, 20 + MOVED_IN_FRONT]);
     expect(await grownReads(none, many, reads, { allowance: ALLOWANCE, same: listed })).toEqual([]);
   }, 120_000);
