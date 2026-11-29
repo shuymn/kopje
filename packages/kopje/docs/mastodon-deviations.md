@@ -2163,7 +2163,7 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   `category`.
 - A remote emoji's `url` is Kopje's cached copy on the instance's own origin (`/media/r/…`) once the cron has fetched
   it, kept per (domain, url), the domain being the account's whose object named it; `static_url` is a still remuxed
-  from it, or the cached file itself when it is still or no still fits 256 KiB. Mastodon serves its own copy and a
+  from it, or the cached file itself when it is still or no still can be made. Mastodon serves its own copy and a
   static PNG it generates. Only PNG, GIF and WebP below 256 KiB from https URLs are cached; anything else, an emoji not
   fetched yet and one whose fetch failed keep the remote URL, where Mastodon does not save an emoji whose image fails.
   While a domain block with `reject_media` rules the account's stored domain, none is listed, as Mastodon's.
@@ -2185,10 +2185,17 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   itself, in 5,617 bytes uncached. As a moved-to account, 4 of them show uncached. Once each has a cached pair on
   `https://kopje.test` with a 43-character token, 8 show with a WebP file and still, and 9 with a static PNG (one URL
   for both).
-- Edit history (`StatusEdit`) keeps each version's remote URLs, and lists none under a block with `reject_media`.
-- A cached emoji is deleted 90 days after the last snapshot that names it was stored, and once a domain block covers
-  its domain or rejects its media, each when the cron's validity walk reaches it (500 slots a round); Mastodon keeps an
-  emoji until its domain is purged.
+- Edit history (`StatusEdit`) shows each version's stored snapshot with its remote URLs, without reading the cache, and
+  lists none under a block with `reject_media`. Mastodon 4.7.5 looks each version's shortcodes up in its current emoji
+  table and serves its own copies (`status_edit.rb:76-83`, `custom_emoji_serializer.rb:13-19`). The remote URLs are an
+  accepted risk ([threat-model.md](threat-model.md), "Accepted risks", "edit history included"). Accepted, 2026-11-29.
+- A cached emoji is deleted 90 days after the last snapshot that names it was stored (`EMOJI_UNSEEN_MS` in
+  `src/domain/remote-media.ts`), and once a domain block covers its domain or rejects its media, each when the cron's
+  validity walk reaches it (500 slots a round). Mastodon 4.7.5 deletes a remote emoji by no time: only on a domain's
+  purge, a `suspend` block, `reject_media` or `tootctl emoji purge` (`purge_domain_service.rb:24-26`,
+  `block_domain_service.rb:32-36`, `clear_domain_media_service.rb:31-35`, `lib/mastodon/cli/emoji.rb:121-130`). After
+  the 90 days an emoji shows its remote URL until a newly stored snapshot names it again. The cache is bounded and
+  disposable (MEDIA-7). Accepted, 2026-11-29.
 
 ### Media
 
