@@ -3088,15 +3088,18 @@ in [threat-model.md](threat-model.md))
   proof; Mastodon's `forwardable?` checks only that a `signature` is present, so it forwards an unverified LD signature
   and never an FEP-8b32 proof alone.
 - The body goes as received, serialized once in the Store (`JSON.stringify`), byte for byte to every inbox; Mastodon
-  sends its processed document (`Oj.dump(@json)`, compacted JSON-LD after `patch_for_forwarding!`), without the
-  `signature` unless it is safe to forward.
+  sends its processed document (`JSON.generate(@json)`, compacted JSON-LD after `patch_for_forwarding!`). A status's
+  `Delete` whose signature Mastodon drops as unsafe to forward is not forwarded at all, as `forwardable?` needs one
+  (`forwarder.rb:10-12`, `delete.rb:51`); only a stamp's `Delete` goes on without it (`delete.rb:61`).
 - Each local booster or quoter forwards it to its own reach, signed with its own key: its followers' inboxes (shared,
   else personal) and the inboxes that received its boost or quoting status, or may still (receipts, earlier rows in any
   state). Mastodon signs once, for everyone, with the replied-to local account's key when there is one, else the first
   sharer's (reboosters before quoters), sends to the followers of every local booster and quoter and of the replied-to
   account, less the author's own inbox, and reads no receipts; both leave out the inboxes of a host marked unavailable
   (Kopje writes their rows given up, "Unavailable delivery hosts"). So a server may get one POST per local booster or
-  quoter, and the deleting author's server may get it back.
+  quoter, and the deleting author's server may get it back. Each owner's forward is its own delivery in its own lanes,
+  so no server learns of another owner's boost or quote from it (NET-2, VIS-3 in [threat-model.md](threat-model.md)).
+  Accepted, 2026-11-29.
 - A quote in any state forwards, as in Mastodon (`forwarder.rb:30-32` reads every quote), but a direct or limited
   quoting status forwards only to the inboxes it was delivered to (its receipts), never its author's followers, who
   may not see it, nor an inbox whose delivery of it is still in flight or never succeeded; Mastodon sends a direct
@@ -3106,10 +3109,19 @@ in [threat-model.md](threat-model.md))
 - At most 16 owners forward (the boosters first by account id, then the owners of the quotes read by account id),
   through at most 64 quoting statuses across all owners (the first by status id, one owner may hold them all; a policy
   cap, logged when passed), and nothing is forwarded for a body over 65,536 bytes as serialized or holding a number
-  JSON cannot carry; Mastodon has no such caps.
+  JSON cannot carry; Mastodon has no such caps. The caps bound the owners, references and body bytes one inbound
+  `Delete` may record (RES-4, RES-6; `MAX_FORWARD_OWNERS` in `src/domain/inbox.ts`). Accepted, 2026-11-29.
 - A boost forwards only when it is kept and neither direct nor limited (a converted direct boost is one Kopje kept from
-  legacy data; Mastodon's kept scope counts it, and sends to the booster's followers): neither a reply to a local
-  account nor an `Update` is forwarded, nor are a quoting status's poll voters reached.
+  legacy data; Mastodon's kept scope counts it, and sends to the booster's followers), since its booster's followers
+  may not see it. Accepted, 2026-11-29.
+- Kopje forwards no reply's `Create` or `Delete` to the followers of the local account it replies to, and no remote
+  status's `Update` through local boosts or quotes. Mastodon forwards the first (`forward_for_reply`,
+  `activity/create.rb:84,491-495`; its `Forwarder` adds the replied-to account's followers to a `Delete`'s,
+  `forwarder.rb:46-62`) and the second (`forward_activity!`, `process_status_update_service.rb:70,473-475`).
+  Forwarding these needs an author's proof over any body, and ID-1 admits only the closed `Delete` profiles. So a
+  server that holds a status only through a local boost or quote keeps its old text after an edit, and one that
+  follows only the replied-to local account never receives the reply: a local Note lists no `replies` to fetch it from
+  (`noteOf` in `src/domain/activities.ts`). Accepted, 2026-11-14.
 - A status's `Delete` another server relays (its HTTP signer is not its actor) is applied, and forwarded, as the
   author's own only when it carries the author's proof, verified (an RsaSignature2017 signature or an FEP-8b32 proof),
   and only to a public or unlisted original Kopje holds as that author's, on the author's origin (ID-1). Mastodon
@@ -3179,8 +3191,9 @@ Mastodon booster or quoter keeps the signature when it forwards it (`safe_for_fo
   in the spelling URL serializing gives it, with no fragment, nor an absolute IRI to jsonld) is deleted with its
   `Delete` unsigned and addressed as the status was, and the reason is logged (`kopje.delivery.delete_unsigned`);
   Mastodon's ids are always its own URLs. Accepted, 2026-11-13.
-- The `Undo(Announce)` of a public or unlisted boost is unsigned; Mastodon signs it through the same path. No receiver
-  forwards an `Undo`. Accepted, 2026-11-13.
+- The `Undo(Announce)` of a public or unlisted boost is unsigned; Mastodon signs it through the same path. Mastodon
+  forwards no `Undo`: it forwards only a `Delete`, a reply's `Create` and an `Update` (`activity/delete.rb:51,61`,
+  `activity/create.rb:491-495`, `process_status_update_service.rb:473-475`). Accepted, 2026-11-13.
 - The signed body goes unchanged to every target, a silent recipient's own copy included, and an inbox that is a
   target of the neutral copy and of one or more personal copies gets the same bytes once for each; Mastodon delivers
   one copy per inbox. Each is applied once. Accepted, 2026-11-13.
