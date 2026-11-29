@@ -1277,15 +1277,27 @@ A pull request that fixes a gap removes the exceptions that cite it.
   cursor, which Mastodon does not serve, send `noindex, follow`. The handoff pages, which Mastodon does not serve,
   send `noindex`. Every other page, 404 and 410 sends what Mastodon's answer at the same URL sends
   ([web-pages.md](web-pages.md), "Robots"). Accepted, 2026-11-16.
-- `/tags/:name` (Mastodon's `TagsController#show`) is an HTML page of the hashtag's local public statuses, newest first,
-  whatever the request's `Accept`: Mastodon also serves an ActivityPub collection and an RSS feed of them there, and its
-  HTML is the web app. Any spelling of a name serves the page of its normalized name, which the page names as canonical,
-  without a redirect. A hashtag with no statuses Kopje shows is an empty page, since Kopje keeps no table of hashtags
-  (Mastodon answers 404 for a hashtag it has no usable record of); a name past the bound above answers 404.
+- `/tags/:name` (Mastodon's `TagsController#show`) is an HTML page, whatever the request's `Accept`. Mastodon 4.7.5
+  also answers JSON there with an `OrderedCollection` of its `id` and `type` only, listing no statuses
+  (`tags_controller.rb:30-33,55-60`), and an RSS feed (below). Any spelling of a name serves the page of its normalized
+  name, which the page names as canonical, without a redirect. A hashtag with no statuses Kopje shows is an empty page,
+  since Kopje keeps no table of hashtags (Mastodon answers 404 for a hashtag it has no usable record of); a name past
+  the bound of a hashtag name ("Hashtags", below) answers 404.
+- `/tags/:name` lists the hashtag's local public statuses only, newest first (VIS-4). Mastodon's HTML there is its web
+  app, which lists the hashtag's remote statuses too, its default `local_topic_feed_access` and
+  `remote_topic_feed_access` both `public` (`config/settings.yml:17-18`). The page shows an anonymous visitor what this
+  instance's own accounts published, and leaves remote posts to their own servers' pages. Accepted, 2026-11-29.
+- Kopje serves no RSS: Mastodon 4.7.5 serves `/@user.rss`, `/@user/tagged/:tag.rss` and `/tags/:name.rss`
+  (`accounts_controller.rb:25-31,84-90`, `tags_controller.rb:26-28`). A feed is an output format of its own, outside
+  the API and federation surfaces Kopje follows. Accepted, 2026-11-14.
 - `/@user/:id` shows the status with its ancestors an anonymous visitor may see (of the 40 nearest, as the API's
   anonymous context reads them) and its direct replies, oldest first, 20 a page, paged by status id ("Earlier
-  replies" by `max_id`, "Later replies" by `min_id`); a reply's own replies are on its page. Mastodon's web app shows
-  the whole context at once, its descendants as a tree.
+  replies" by `max_id`, "Later replies" by `min_id`); a reply's own replies are on its page. The ancestors take at
+  most half of what the page's byte budget leaves after the list's first item, so the farthest that do not fit are
+  left out (`src/domain/web-pages/status.ts`). Mastodon's web app shows the context at once, its descendants as a
+  tree; for an anonymous visitor it reads at most 40 ancestors and 60 descendants, 20 levels deep
+  (`statuses/contexts_controller.rb:17-19,28-32`). A page is read within `WEB_PAGE_BYTES`, which keeps it and its
+  rendering within the isolate's memory (`src/domain/web-pages/budget.ts`). Accepted, 2026-11-29.
 - `/@user/:id/reblogs`, `/favourites` and `/quotes` (routes of Mastodon's single-page app) are HTML pages of the
   status: who boosted it, who favourited it and its quotes, as `GET /api/v1/statuses/:id/reblogged_by`,
   `/favourited_by` and `/quotes` list them to an anonymous client, newest first, paged both ways by those endpoints'
@@ -1676,7 +1688,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `GET /api/v1/tags/:id` and the writes on one hashtag count every public status of the 7 days. The lists count at
   most the hashtag's newest public entries of the 7 days, taken before the rule above: 20 in v2 search hashtags,
   `followed_tags` and `featured_tags/suggestions`, 200 in the trends lists (MD-5). Newer public boosts and statuses of
-  unavailable authors take those places, so a list can count fewer than the single hashtag does.
+  unavailable authors take those places, so a list can count fewer than the single hashtag does. The cap bounds a
+  list's reads, as a page holds up to 200 hashtags (RES-7); [threat-model.md](threat-model.md), "Accepted risks",
+  holds the risk and when to revisit it. Accepted, 2026-11-29.
 - `featured_tags/suggestions` reads the newest 1,000 of the account's statuses of the last year, as Mastodon 4.7.5
   does, but a deleted status whose removal is still pending keeps its place among them and counts no hashtag, so it
   can read fewer than the newest 1,000 statuses Mastodon reads, which leave deleted ones out. The year starts at the
@@ -1690,6 +1704,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   still pages by the follows it read. v2 search leaves out only names past the bound, before its page, and shows a
   malformed name decoded (U+FFFD for a stray byte), identified by its stored bytes, so it pages by offset with no
   repeat or gap.
+- A `Tag` entity's `name` is the normalized name. Mastodon 4.7.5's is the hashtag's `display_name`, the spelling it
+  first stored (`CamelCase` kept; `tag_serializer.rb:19-21`, `tag.rb:80-82`). A status's `tags[].name` is the
+  normalized name in both (`ShallowTagSerializer`). Kopje keeps no table of hashtags, so it has no stored spelling to
+  show. Accepted, 2026-11-29.
+- An account follows at most 100 hashtags (`MAX_FOLLOWED_TAGS` in `src/domain/tags.ts`); one more answers 422
+  `Validation failed: You have reached the maximum number of followed hashtags`. Mastodon 4.7.5 bounds only the rate
+  of follows (`TagFollow`'s `rate_limit`, `tag_follow.rb:23`). Home reads a window of each followed hashtag's public
+  statuses on every page, which the cap bounds (RES-7, VIS-20). Accepted, 2026-11-29.
 
 ### Admin account actions
 
