@@ -15,7 +15,6 @@ import { codecFailure, encodeBounded, encodeRgba, type ImageCodec, imagesCodec, 
 import { fileKey } from "../platform/media-files";
 import { PACKAGE_VERSION } from "../platform/package-version";
 import { storeRpc } from "../platform/store-client";
-import { StoreUnavailableError, WRITE_REFUSALS } from "../platform/store-errors";
 import {
   CARD_DECODE_PIXELS,
   CARD_IMAGE_BODY_LIMIT,
@@ -39,33 +38,24 @@ import {
 } from "./web-page";
 
 // Card images, the Worker's part (domain/card-images.ts; Mastodon's PreviewCard image with its vips processing,
-// app/models/preview_card.rb, remotable_attachment :image, LIMIT, and lib/paperclip/vips_lazy_thumbnail.rb, v4.7.5),
-// the third caller of the web-page sink (NET-3). The cron runs one round per tick, outside the env's maintenance, on its
-// own (jobs/scheduled.ts scheduledCardImages). A round (cardImagesRound):
+// app/models/preview_card.rb and lib/paperclip/vips_lazy_thumbnail.rb, v4.5.11), the third caller of the web-page
+// sink (NET-3). The cron runs one round per tick, outside the env's maintenance, on its own (jobs/scheduled.ts
+// scheduledCardImages). A round (cardImagesRound):
 //   1. claims (claimCardImages) at every share, so the Store's expiry and image GC run at 0 too, with fresh file
 //      tokens only while IMAGES_CARD_MONTHLY_TRANSFORMS is above 0 and no call a round gave up is still running;
 //   2. runs its claims one at a time, each within CARD_IMAGE_CLAIM_MS and the fetches' window CARD_IMAGE_FETCHES_MS;
 //   3. releases the claims it did not start, one by one (unattempted), within the round's end, and starts none after a
 //      claim that stops the round (I10, I11, a lost or budget claim) or while a given-up call runs.
-// The GET is sent when the sink calls the fetch of the WebPageDeps the round builds (web-page.ts hop), after the hop's
-// policy reads and DNS check. A claim whose GET was sent and that ends unattempted is spent, not recorded: it keeps its
-// attempt and is claimed again after its hold, and after CARD_IMAGE_MAX_ATTEMPTS such claims C1 deletes its row
-// (Mastodon's LinkCrawlWorker retries none). Refunded instead (released unattempted, its attempt given back): a claim
-// stopped before its GET, and after it one stopped by what is not the image's doing, a 9422 (I11), the month's share
-// (I9) or the Store's refusal for maintenance (I2 on a redirect hop, I16).
 // One claim (runClaim):
 //   I0   a source the sink refuses (webPageUrlRefusal) is no image, before any network step;
 //   I1   the sink failing (blocked, refused, redirects, network, a timeout before the claim's deadline, a status other
 //        than 200) is no image; Mastodon accepts any 2xx (declared);
-//   I2   the shared budget, a timeout at the deadline or a policy RPC error leaves the claim unattempted: before the
-//        first hop's fetch, refunded; after it (the response or body awaited, a redirect hop), spent, unless the
-//        policy RPC was refused for maintenance;
+//   I2   the shared budget, a timeout at the deadline or a policy RPC error leaves the claim unattempted;
 //   I3   a body of CARD_IMAGE_BODY_LIMIT bytes or more, refused while it is read, is no image;
 //   then the steps of processCardImage below, then
 //   I16  the env's maintenance, admission #3 refused, or the deadline passed before the put: unattempted, nothing put;
-//        after the GET, so spent, unless the Store refused it for maintenance (refunded);
-//   I17  the put failing or given up: unattempted (spent), its tombstone kept (the write may still land, and
-//        reconciliation deletes it); given up, it stops the round;
+//   I17  the put failing or given up: unattempted, its tombstone kept (the write may still land, and reconciliation
+//        deletes it); given up, it stops the round;
 //   I18  a record whose fence was lost: the object goes through its tombstone;
 //   I19  stored: files/<token>/full in the media bucket, the row stored and the tombstone deleted in one transaction.
 // A GET: the User-Agent Kopje/<version> (+https://<domain>/) Bot and nothing else, at most 3 redirects, a final 200
@@ -83,13 +73,11 @@ import {
 //   I7   a GIF past CARD_GIF_MATRIX_LIMIT or another image past CARD_IMAGE_MATRIX_LIMIT pixels is no image;
 //   I8   a target edge past CARD_IMAGE_EDGE_MAX is no image;
 //   I9   admission #2 (startCardImage, which charges one transformation) before the WebP output: lost, or unattempted
-//        past the share (after the GET, refunded);
+//        past the share;
 //   I10  a guard that gives up on either output, its read or the WebP output's info() leaves the claim unattempted
-//        (after the GET, spent; what was charged stays charged) and stops the round (the call may still hold its
-//        memory);
-//   I11  error 9422 from the preflight, the WebP output or its info() leaves the claim unattempted (after the GET,
-//        refunded); from the RGBA output the image is kept without a blurhash; either way the round stops, whatever
-//        else failed;
+//        (what was charged stays charged) and stops the round (the call may still hold its memory);
+//   I11  error 9422 from the preflight, the WebP output or its info() leaves the claim unattempted; from the RGBA
+//        output the image is kept without a blurhash; either way the round stops, whatever else failed;
 //   I12  another Images error, or a WebP output encodeChecked refuses, is no image;
 //   I13  a WebP output past CARD_IMAGE_OUTPUT_LIMIT bytes, refused while it is read, is no image;
 //   I14  a WebP output whose header size differs from info()'s, or is past CARD_IMAGE_EDGE_MAX or CARD_DECODE_PIXELS,
@@ -287,8 +275,6 @@ export type CardImagesRound = {
   stored: number;
   none: number;
   unattempted: number;
-  // Claims whose GET was sent and that then ended unattempted for a reason of their own: not recorded (see the head).
-  spent: number;
   released: number;
   lost: number;
   // Whether the round stopped starting claims (I10, I11, a lost or budget claim, or a given-up call running).
@@ -309,23 +295,7 @@ function bounded<T>(work: () => Promise<T>, end: number, now: () => number): Pro
   return withinKept(running, work, end, now);
 }
 
-// `refund`: an unattempted outcome whose cause is not the claim's (a 9422, the share, a maintenance refusal), released
-// with its attempt given back even after its GET.
-type ClaimResult = {
-  outcome: CardImageOutcome | "lost" | "spent";
-  stop: boolean;
-  step: string;
-  host?: string | null;
-  refund?: boolean;
-};
-
-// A claim's state the Worker tracks itself: whether its GET was sent (the sink's fetch called, synchronously before
-// any await on the network; a redirect leaves it set), and whether one of its Store calls was refused for maintenance.
-type ClaimTrack = { sent: boolean; maintenance: boolean };
-
-// Whether `error` is the Store refusing a write for maintenance (a hold, a dump, an import, an upgrade).
-const maintenanceRefusal = (error: unknown) =>
-  error instanceof StoreUnavailableError && WRITE_REFUSALS.has(error.reason);
+type ClaimResult = { outcome: CardImageOutcome | "lost"; stop: boolean; step: string; host?: string | null };
 
 // One round (above). Returns what it did, for the logs and tests.
 export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<CardImagesRound> {
@@ -341,7 +311,6 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
     stored: 0,
     none: 0,
     unattempted: 0,
-    spent: 0,
     released: 0,
     lost: 0,
     stopped: running.size > 0,
@@ -373,54 +342,30 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
   const userAgent = `Kopje/${PACKAGE_VERSION} (+https://${claimed.domain}/) Bot`;
   const budget = { subrequests: CARD_IMAGE_SUBREQUESTS, storeCalls: CARD_IMAGE_STORE_CALLS, deadline: fetchesEnd };
   const fence = (claim: CardImageClaim) => ({ id: claim.id, claim: claim.claim, token: claim.token });
-  // An admission (#1 or #3): the env's maintenance first, then the Store's write under the fence, within `until`. The
-  // Store's refusal for maintenance is marked on `track` (the env's is fixed for the invocation, so admission #1 has
-  // refused it already).
-  const admitted = async (claim: CardImageClaim, until: number, track: ClaimTrack): Promise<boolean> => {
+  // An admission (#1 or #3): the env's maintenance first, then the Store's write under the fence, within `until`.
+  const admitted = async (claim: CardImageClaim, until: number): Promise<boolean> => {
     if (envInMaintenance(env)) {
       return false;
     }
     try {
       return (await inTime(() => rpc((s) => s.admitCardImage(build, fence(claim))), until, deps.now)).held;
-    } catch (error) {
-      track.maintenance ||= maintenanceRefusal(error);
+    } catch {
       return false;
     }
   };
 
-  const attemptClaim = async (claim: CardImageClaim, until: number, track: ClaimTrack): Promise<ClaimResult> => {
+  const runClaim = async (claim: CardImageClaim, until: number): Promise<ClaimResult> => {
     if (webPageUrlRefusal(claim.sourceUrl) !== null) {
       return { outcome: { kind: "none" }, stop: false, step: "url" };
     }
-    const admission = admittedHops(async (host) => {
-      try {
-        return await rpc((s) => s.webHopRefused(build, { host }));
-      } catch (error) {
-        track.maintenance ||= maintenanceRefusal(error);
-        throw error;
-      }
-    }, dns);
-    const web: WebPageDeps = {
-      fetch: (input, init) => {
-        track.sent = true;
-        return deps.loader.fetch(input, init);
-      },
-      ...admission.web,
-      userAgent,
-      now: deps.now,
-    };
+    const admission = admittedHops((host) => rpc((s) => s.webHopRefused(build, { host })), dns);
+    const web: WebPageDeps = { fetch: deps.loader.fetch, ...admission.web, userAgent, now: deps.now };
     const fetched = await get(claim.sourceUrl, web, { budget, deadline: until, maxBytes: CARD_IMAGE_BODY_LIMIT - 1 });
     if (!fetched.ok) {
       const failure: WebPageFailure = fetched;
       const later =
         admission.failed() || failure.kind === "budget" || (failure.kind === "timeout" && deps.now() >= until);
-      return {
-        outcome: { kind: later ? "unattempted" : "none" },
-        stop: false,
-        step: failure.kind,
-        host: failure.host,
-        refund: track.maintenance,
-      };
+      return { outcome: { kind: later ? "unattempted" : "none" }, stop: false, step: failure.kind, host: failure.host };
     }
     const host = new URL(fetched.finalUrl).hostname;
     const processed = await processCardImage(
@@ -428,7 +373,7 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
       { bytes: fetched.bytes },
       {
         guard: (work) => bounded(work, until, deps.now),
-        admit: () => admitted(claim, until, track),
+        admit: () => admitted(claim, until),
         start: async () => {
           if (envInMaintenance(env)) {
             return "lost";
@@ -462,20 +407,12 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
         stop: processed.stop || processed.reason === "budget",
         step: processed.reason,
         host,
-        // I9 and I11: the share and a 9422 are the account's, not the image's.
-        refund: processed.reason !== "deadline",
       };
     }
     // I16: nothing is put once the env or the Store refuses a write, or the deadline has passed. `processed.stop`
     // (I11, I15) stops the round whatever happens after it.
-    if (!(await admitted(claim, until, track))) {
-      return {
-        outcome: { kind: "unattempted" },
-        stop: processed.stop,
-        step: "admission",
-        host,
-        refund: track.maintenance,
-      };
+    if (!(await admitted(claim, until))) {
+      return { outcome: { kind: "unattempted" }, stop: processed.stop, step: "admission", host };
     }
     try {
       await bounded(
@@ -500,16 +437,6 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
     };
   };
 
-  // One claim, then the spent rule: an unattempted outcome after the GET was sent, unless it is to be refunded, is not
-  // recorded, so the claim keeps its attempt.
-  const runClaim = async (claim: CardImageClaim, until: number): Promise<ClaimResult> => {
-    const track: ClaimTrack = { sent: false, maintenance: false };
-    const result = await attemptClaim(claim, until, track);
-    const unattempted =
-      result.outcome !== "lost" && result.outcome !== "spent" && result.outcome.kind === "unattempted";
-    return unattempted && track.sent && result.refund !== true ? { ...result, outcome: "spent" } : result;
-  };
-
   const record = (claim: CardImageClaim, outcome: CardImageOutcome) =>
     inTime(() => rpc((s) => s.recordCardImage(build, { ...fence(claim), outcome, now: deps.now() })), end, deps.now);
 
@@ -528,11 +455,6 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
       }
       if (result.outcome === "lost") {
         round.lost++;
-        continue;
-      }
-      // Not recorded: the claim keeps its attempt and is claimed again after its hold, as a lost one is.
-      if (result.outcome === "spent") {
-        round.spent++;
         continue;
       }
       const recorded = await record(claim, result.outcome);

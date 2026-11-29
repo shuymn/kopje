@@ -539,20 +539,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
   ([setup.md](setup.md)). Accepted, 2026-11-14. They are fetched by a round of the 5-minute cron, at most 3 a round, one
   at a time; the month's starts are capped by `IMAGES_CARD_MONTHLY_TRANSFORMS` (attempts, not stored images: each image
   charges one before its WebP and one before the RGBA its blurhash is computed from, which Images may bill as one
-  transformation; a start whose output is refused still counts). Once the month's share is used up no image is fetched,
-  and the newest are fetched when the next month starts; an image still waiting 24 hours after it was first queued (a
-  later card naming the same image joins it) is dropped as the rounds reach it, its card keeping `image` null. The
-  round fetches the most recently due image first, an image already waiting counting as due again when a new card
-  names it (its 24 hours still counted from its first queueing). While more images are due than the rounds fetch,
-  older images wait behind newer ones, so under such a backlog the images no new card names are the ones dropped: an
-  image near the end of its day when newer ones become due can be dropped where fetching oldest first would have
-  fetched it late, and a link whose image is dropped this way cannot trend. A recently shared image can still be lost:
-  when a new card names it in its last minutes, when more images become due at once than the rounds fetch within their
-  day, when a new card names it while it is being fetched and that fetch fails, or after two interrupted fetches. An
-  attempt counts unless it is given back: an image whose fetch was sent but whose processing then stalled, failed or ran
-  out of time is tried once more, then dropped; one stopped before its fetch was sent, or after it by Images'
-  account-wide quota (9422), the month's share or the Store's maintenance, gets its attempt back. Mastodon downloads a
-  card's image within the card's own fetch and does not retry it. Accepted, 2026-11-29.
+  transformation; a start whose output is refused still counts). Once the month's share is used up no image is fetched;
+  an image still waiting 24 hours after it was first queued (a later card naming the same image joins it) is dropped
+  as the rounds reach it, its card keeping `image` null, and newer ones
+  are fetched when the next month starts.
 - The image is read below 8 MiB (as Mastodon), of JPEG, PNG, GIF or WebP by its signature (AVIF is refused), within
   16,777,216 pixels, 921,600 for a GIF (Mastodon's figures: Profile credentials, above), and within 65,535 pixels on
   each edge of its output (of the source itself when it is stored unresized, at 230,400 pixels or fewer, below), then
