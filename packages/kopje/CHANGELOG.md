@@ -69,13 +69,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   unfetched a day after it was queued is dropped as before, but now the oldest are the ones dropped. A link already
   near its day when newer ones arrive can be dropped where it was fetched late before. A link dropped this way gets
   another status's card of the same URL when one fetched within 14 days qualifies.
-- The card image round fetches the images that cards needed most recently first. An image ranks by when it was queued,
-  or last named by a new card before it was first tried, and a retry keeps its rank. While no more images are pending
-  than a round fetches, a new card gets its image within a round unless the fetch fails. While more are pending, older
-  images wait behind newer ones. A pending image is now dropped a day after the last new card that named it before it
-  was first tried, not a day after it was first queued, so under a backlog the images no card has needed for longest
-  are the ones dropped. A pending image row whose stored values are past their bounds (only a hand-crafted import
-  holds one) is dropped instead of stopping every image round.
+- The card image round fetches the images that cards needed most recently first. An image ranks by when it was queued
+  or last named by a new card, and a retry keeps its rank. A new card's image is claimed in the next round that has a
+  fetch and the month's share left (read at the claim), unless the 64 images queued after it are all being fetched or,
+  their fetch given back, waiting out their claim's 5-minute hold. While more images are pending than the rounds
+  fetch, older images wait behind newer ones. A pending image is now dropped a day after the last new card that
+  named it, not a day after it was first queued, so under a backlog the images no card has needed for longest are the
+  ones dropped. A pending image row whose stored values are past their bounds (written outside the Store's own
+  writers) is dropped instead of stopping every image round, once no claim of it is held.
 - A follow accepted through `POST /api/v1/follow_requests/:id/authorize`, by unlocking the account, or by a remote
   account's `Accept` now counts from its acceptance, as Mastodon's does: the `for_not_followers` notification policy
   applies its choice (filter or drop) to a follower accepted less than three days ago even when the request is older,
