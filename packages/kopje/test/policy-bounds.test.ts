@@ -10,10 +10,18 @@ import {
   type AdminAccountList,
   listAdminAccounts,
 } from "../src/domain/admin-accounts";
-import { CAPTURE_BOOST_SCAN, canView, deleteAudience, visibleSql, type Visibility } from "../src/domain/audience";
+import {
+  CAPTURE_BOOST_SCAN,
+  canView,
+  deleteAudience,
+  listedForSql,
+  SUSPEND_BLOCKS_SQL,
+  visibleSql,
+  type Visibility,
+} from "../src/domain/audience";
 import { backfillConversations } from "../src/domain/conversation-rows";
 import { listConversations } from "../src/domain/conversations";
-import { directory, DIRECTORY_WINDOW } from "../src/domain/directory";
+import { directory, DIRECTORY_MAX_LIMIT, DIRECTORY_WINDOW, MAX_DIRECTORY_OFFSET } from "../src/domain/directory";
 import { accountEndorsements, listEndorsements } from "../src/domain/endorsements";
 import { accountFeaturedTags, FEATURED_COUNT_WINDOW, listFeaturedTags } from "../src/domain/featured-tags";
 import {
@@ -108,7 +116,7 @@ import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { PolicyModel } from "./policy-model";
 import { accountId, REMOTE_DOMAINS, statusId, statusUri, type World, worldArb, writeWorld } from "./policy-world";
-import { type GrownRead, grownReads, rowsRead, watchedCursor } from "./read-helpers";
+import { type GrownRead, grownReads, plannedRun, rowsRead, watchedCursor } from "./read-helpers";
 
 // The bounds harness (docs/visibility.md, "The oracle and the bounds harness"): each read endpoint that takes a viewer
 // runs over a generated world twice, once alone and once with many unrelated rows, and must read about the same number
@@ -3319,20 +3327,25 @@ describe("a request's last status costs a read nothing else (RES-7)", () => {
 });
 
 // The profile directory adds a dimension: the accounts the instance knows. A page reads a window of the partial index of
-// discoverable accounts by its order, from the start, and judges each entry by key (R12: the viewer's blocks, mutes and
-// domain blocks, and the entry's blocks of the viewer), so it reads the same rows whether the instance knows 20 or 2,000
-// accounts of each kind it never lists first: accounts that are not discoverable (with the newest statuses), and
-// discoverable ones with older statuses and older ids, available or not, that the viewer blocks, mutes or domain-blocks,
-// that block the viewer, or that nothing hides. In front of them, 10 discoverable accounts the viewer is shown and 3 it
-// is not, newer by status and by id. A last case grows the hidden accounts in front instead: the page reads its window
-// and no further, so it shows nothing past it.
+// discoverable accounts that have not moved by its order, from the start, and judges each entry by key (R12: the
+// viewer's blocks, mutes and domain blocks, and the entry's blocks of the viewer), so it reads the same rows whether the
+// instance knows 20 or 2,000 accounts of each kind it never lists first: accounts that are not discoverable (with the
+// newest statuses), and discoverable ones with older statuses and older ids, available or not, that the viewer blocks,
+// mutes or domain-blocks, that block the viewer, that have moved, or that nothing hides. In front of them, 10
+// discoverable accounts the viewer is shown and 3 it is not, newer by status and by id. A case grows the hidden accounts
+// in front instead: the page reads its window and no further, so it shows nothing past it. Another puts more moved
+// accounts in front than the largest window holds: they are no entries (0126_directory_unmoved), so the page reads as
+// without them.
 describe("the profile directory reads a window, however many accounts the instance knows (RES-7)", () => {
   const VIEWER_ID = "890000000000000000";
   const DIRECTORY_TOKEN = "directory-token";
   const FRONT = 10;
-  const KINDS = ["undiscoverable", "listed", "blocked", "muted", "blocking", "domain", "suspended"] as const;
+  const KINDS = ["undiscoverable", "listed", "blocked", "muted", "blocking", "domain", "suspended", "moved"] as const;
+  // More moved accounts in front than the largest window holds.
+  const MOVED_IN_FRONT = DIRECTORY_WINDOW * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) + 1;
+  const MOVED_SQL = "SELECT count(*) AS n FROM accounts WHERE discoverable = 1 AND moved_to_account_id IS NOT NULL";
 
-  async function store(grown: number, hiddenInFront = 3): Promise<StoreStub> {
+  async function store(grown: number, hiddenInFront = 3, movedInFront = 0): Promise<StoreStub> {
     const stub = await migratedStore();
     await runInDurableObject(stub, (_instance, state) => {
       const sql = state.storage.sql;
@@ -3377,6 +3390,13 @@ describe("the profile directory reads a window, however many accounts the instan
           sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, id);
         }
       }
+      // Moved remote accounts in front of everything, the newest by status and by id.
+      for (let i = 0; i < movedInFront; i++) {
+        const id = String(885000000000000000n + BigInt(i));
+        account(id, `moved${i}`, "moved.example", 1);
+        sql.exec("UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", VIEWER_ID, id);
+        status(String(875000000000000000n + BigInt(i)), id);
+      }
       // The grown accounts, older by status and by id; those that are not discoverable post the newest statuses.
       KINDS.forEach((kind, k) => {
         for (let i = 0; i < grown; i++) {
@@ -3391,7 +3411,10 @@ describe("the profile directory reads a window, however many accounts the instan
             String((kind === "undiscoverable" ? 990000000000000000n : 400000000000000000n) + BigInt(k * 100_000 + i)),
             id,
           );
-          if (kind === "blocked") {
+          if (kind === "moved") {
+            // A move names a stored account (here the viewer), on a remote row only (the 0060 triggers).
+            sql.exec("UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", VIEWER_ID, id);
+          } else if (kind === "blocked") {
             sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, id);
           } else if (kind === "muted") {
             sql.exec("INSERT INTO mutes (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, id);
@@ -3431,19 +3454,30 @@ describe("the profile directory reads a window, however many accounts the instan
     return (accounts.status === "ok" ? accounts.value : []).map((account) => account.id);
   };
 
+  // Not vacuous: the signed-in page is the shown accounts in front, the newest first.
+  const front = JSON.stringify(
+    Array.from({ length: FRONT }, (_, i) => String(880000000000000000n + BigInt(FRONT - 1 - i))),
+  );
+  const reads = inputs.map(({ name, input }): GrownRead => ({
+    name,
+    operation: directory,
+    input,
+    shows: (output) => (name === "active" ? JSON.stringify(listed(output)) === front : listed(output).length > 0),
+  }));
+  // The discoverable accounts that have moved.
+  const moved = async (stub: StoreStub) =>
+    (await runInDurableObject(stub, (_i, state) => state.storage.sql.exec<{ n: number }>(MOVED_SQL).one())).n;
+
   it("reads the same rows with 20 or 2,000 accounts of each kind behind the page", async () => {
-    // Not vacuous: the signed-in page is the shown accounts in front, the newest first.
-    const front = JSON.stringify(
-      Array.from({ length: FRONT }, (_, i) => String(880000000000000000n + BigInt(FRONT - 1 - i))),
-    );
-    const reads = inputs.map(({ name, input }): GrownRead => ({
-      name,
-      operation: directory,
-      input,
-      shows: (output) => (name === "active" ? JSON.stringify(listed(output)) === front : listed(output).length > 0),
-    }));
     const [few, many] = [await store(20), await store(2000)];
+    expect([await moved(few), await moved(many)]).toEqual([20, 2000]);
     expect(await grownReads(few, many, reads, { allowance: ALLOWANCE, same: listed })).toEqual([]);
+  }, 120_000);
+
+  it("reads as without them, however many moved accounts are in front", async () => {
+    const [none, many] = [await store(20), await store(20, 3, MOVED_IN_FRONT)];
+    expect([await moved(none), await moved(many)]).toEqual([20, 20 + MOVED_IN_FRONT]);
+    expect(await grownReads(none, many, reads, { allowance: ALLOWANCE, same: listed })).toEqual([]);
   }, 120_000);
 
   it("reads its window and no further, however many hidden accounts are in front", async () => {
@@ -3465,6 +3499,205 @@ describe("the profile directory reads a window, however many accounts the instan
       [],
     );
   }, 120_000);
+});
+
+// The directory's ceiling (RES-7): at MAX_DIRECTORY_OFFSET and DIRECTORY_MAX_LIMIT a page reads at most a window of
+// DIRECTORY_WINDOW × (offset + limit) = 960 entries of its index and judges each by R12's key seeks, for each order and
+// both `local` values. The Store holds more qualifying entries than that (discoverable, unmoved, shown to the viewer),
+// hidden ones among them (every third blocked by the viewer), and moved accounts that are no entries; statistics are
+// taken before it grows. The ceiling is set apart from the statement under test, from the fixture and R12 alone: a window
+// entry is one row read (its index entry), and judging it costs what R12 reads of an entry of its kind (local or remote,
+// blocked or not) evaluated alone, less its suspend-block guard, which the statement evaluates once. The page reads the
+// window in order until offset + limit entries are listed, so its ceiling is the guard plus, for each entry up to then,
+// those rows for its kind; every key seek its plan names is one of R12's own.
+describe("the profile directory at its maximum offset and limit (RES-7)", () => {
+  const VIEWER_ID = "890000000000000000";
+  const TOKEN = "directory-ceiling-token";
+  const WINDOW = DIRECTORY_WINDOW * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT);
+
+  type Kind = "local" | "remote" | "local blocked" | "remote blocked";
+  const KINDS: readonly Kind[] = ["local", "remote", "local blocked", "remote blocked"];
+
+  // `kind`: every entry of that kind, no move; else local and remote in turn, every third blocked, every fifth remote
+  // one moved.
+  async function ceilingStore(entries: number, kind?: Kind): Promise<StoreStub> {
+    const stub = await migratedStore();
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT INTO accounts (id, uri, username, discoverable) VALUES (?, 'https://kopje.test/ap/users/viewer', 'viewer', 1)",
+        VIEWER_ID,
+      );
+      sql.exec(
+        "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, 'v@example.com', X'00', X'00', 'test')",
+        VIEWER_ID,
+      );
+      sql.exec(
+        "INSERT INTO oauth_clients (id, secret, name, redirect_uris, scopes) VALUES ('dc', 'secret', 'dc', 'urn:ietf:wg:oauth:2.0:oob', 'read')",
+      );
+      sql.exec(
+        "INSERT INTO oauth_tokens (token_hash, kind, client_id, account_id, scopes) VALUES (?, 'access', 'dc', ?, 'read')",
+        TOKEN,
+        VIEWER_ID,
+      );
+      sql.exec("ANALYZE");
+    });
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      // Each with a status in id order.
+      const local = kind === undefined ? "i % 2 = 0" : kind.startsWith("local") ? "1" : "0";
+      sql.exec(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
+				INSERT INTO accounts (id, uri, username, domain, discoverable)
+				SELECT CAST(300000000000000000 + i AS TEXT), 'https://' || CASE WHEN ${local} THEN 'kopje.test/ap' ELSE 'r.example' END
+					|| '/users/u' || i, 'u' || i, CASE WHEN ${local} THEN NULL ELSE 'r.example' END, 1 FROM n`,
+        entries,
+      );
+      sql.exec(
+        `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey)
+				SELECT id, id || '@example.com', X'00', X'00', 'test' FROM accounts WHERE domain IS NULL AND id <> ?1`,
+        VIEWER_ID,
+      );
+      sql.exec(
+        `INSERT INTO statuses (id, uri, account_id, visibility, published_at)
+				SELECT CAST(CAST(id AS INTEGER) + 100000000000000000 AS TEXT), 'https://kopje.test/o/' || id, id, 'public',
+					'2026-10-01T00:00:00.000Z' FROM accounts WHERE id <> ?1`,
+        VIEWER_ID,
+      );
+      const blocked =
+        kind === undefined ? "CAST(substr(id, 13) AS INTEGER) % 3 = 0" : kind.endsWith("blocked") ? "1" : "0";
+      sql.exec(
+        `INSERT INTO blocks (account_id, target_account_id) SELECT ?1, id FROM accounts WHERE id <> ?1 AND ${blocked}`,
+        VIEWER_ID,
+      );
+      if (kind === undefined) {
+        sql.exec(
+          `UPDATE accounts SET moved_to_account_id = ?1
+					WHERE domain IS NOT NULL AND CAST(substr(id, 13) AS INTEGER) % 5 = 1`,
+          VIEWER_ID,
+        );
+      }
+    });
+    return stub;
+  }
+
+  const WINDOW_SQL = /FROM \(SELECT id, last_status_id FROM accounts INDEXED BY accounts_directory_/;
+  const credential = { tokenHash: TOKEN, scope: "read", now: NOW } as const;
+  const page = async (stub: StoreStub, order: "active" | "new", local: boolean, offset: number, limit: number) => {
+    const input = { credential, now: NOW, order, local, offset, limit, present: PRESENT };
+    const { result, plans } = await plannedRun({ store: stub }, WINDOW_SQL, directory, input);
+    expect(plans).toHaveLength(1);
+    const [statement] = plans;
+    // The window's own entries: the production statement's inner read, as it binds them.
+    const inner = /FROM (\(SELECT id, last_status_id FROM accounts INDEXED BY .*? LIMIT \?1\)) w/s.exec(
+      statement!.query,
+    )?.[1];
+    // Each entry's kind, in the window's order (the production statement's order of w): the fixture's rows, not the
+    // rule's reading of them.
+    const kinds = await runInDurableObject(stub, (_i, state) =>
+      state.storage.sql
+        .exec<{ kind: Kind }>(
+          `SELECT CASE WHEN a.domain IS NULL THEN 'local' ELSE 'remote' END
+						|| CASE WHEN b.target_account_id IS NULL THEN '' ELSE ' blocked' END AS kind
+					FROM ${inner} w JOIN accounts a ON a.id = w.id
+					LEFT JOIN blocks b ON b.account_id = ?2 AND b.target_account_id = w.id
+					ORDER BY ${order === "active" ? "w.last_status_id DESC, w.id DESC" : "w.id DESC"}`,
+          statement!.params[0]!,
+          VIEWER_ID,
+        )
+        .toArray()
+        .map((row) => row.kind),
+    );
+    return { listed: shown(result), rows: statement!.rows, plan: statement!.plan, entries: kinds.length, kinds };
+  };
+
+  it("reads at most 960 entries of its index, each within its kind's cost, for each order and local", async () => {
+    const [few, many] = [await ceilingStore(4 * WINDOW), await ceilingStore(8 * WINDOW)];
+    const qualifying = (stub: StoreStub, local: boolean) =>
+      runInDurableObject(
+        stub,
+        (_i, state) =>
+          state.storage.sql
+            .exec<{ n: number }>(
+              `SELECT count(*) AS n FROM accounts WHERE discoverable = 1 AND moved_to_account_id IS NULL
+						AND ${local ? "domain IS NULL" : "1"} AND id NOT IN (SELECT target_account_id FROM blocks)`,
+            )
+            .one().n,
+      );
+    for (const local of [false, true]) {
+      expect(await qualifying(few, local)).toBeGreaterThan(WINDOW);
+      expect(await qualifying(many, local)).toBeGreaterThan(await qualifying(few, local));
+    }
+    // R12 alone, for one entry of each kind: the rows it reads, the rows of its suspend-block guard, and its plan.
+    const LISTED = `SELECT ${listedForSql("?1", "?2", "?3")} AS listed`;
+    const r12 = async (kind: Kind) =>
+      runInDurableObject(await ceilingStore(1, kind), (_i, state) => {
+        const sql = state.storage.sql;
+        const entry = sql.exec<{ id: string }>("SELECT id FROM accounts WHERE id <> ?", VIEWER_ID).one().id;
+        const read = (query: string, ...params: SqlStorageValue[]) => {
+          const cursor = sql.exec(query, ...params);
+          cursor.toArray();
+          return cursor.rowsRead;
+        };
+        const plan = sql
+          .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${LISTED}`, entry, VIEWER_ID, NOW)
+          .toArray()
+          .map((row) => row.detail);
+        return { rows: read(LISTED, entry, VIEWER_ID, NOW), guard: read(`SELECT ${SUSPEND_BLOCKS_SQL}`), plan };
+      });
+    const judged: Partial<Record<Kind, number>> = {};
+    let guard = 0;
+    let seeks: string[] = [];
+    for (const kind of KINDS) {
+      const alone = await r12(kind);
+      judged[kind] = alone.rows - alone.guard;
+      guard = Math.max(guard, alone.guard);
+      seeks = alone.plan.filter((line) => line.startsWith("SEARCH "));
+    }
+    // A window entry: its index entry (the order's columns, last_status_id and id, are the index's).
+    const ENTRY_ROWS = 1;
+    // The page's ceiling: the guard, then each entry in the window's order, its index entry and R12's rows for its kind,
+    // up to the one that completes offset + limit listed entries (a blocked one is the only kind R12 hides here).
+    const ceilingOf = (kinds: readonly Kind[]) => {
+      let rows = guard;
+      let listed = 0;
+      for (const kind of kinds) {
+        if (listed === MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) {
+          break;
+        }
+        rows += ENTRY_ROWS + judged[kind]!;
+        listed += kind.endsWith("blocked") ? 0 : 1;
+      }
+      return rows;
+    };
+    // Nothing is read whole but the window (its index, and w), the availability rule's CTE rows (pv, pk, ps, constant
+    // rows) and its probe of the suspend blocks (instance_domain_blocks_suspend: the active suspend blocks only).
+    const bounded =
+      /^SCAN (w|pv|pk|ps|CONSTANT ROW|main\.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_suspend|accounts USING INDEX accounts_directory_\w+)$/;
+    const figures: Record<string, unknown> = {};
+    for (const order of ["active", "new"] as const) {
+      for (const local of [false, true]) {
+        const index = `accounts_directory_${local ? "local_" : ""}${order}`;
+        const top = await page(few, order, local, MAX_DIRECTORY_OFFSET, DIRECTORY_MAX_LIMIT);
+        const grown = await page(many, order, local, MAX_DIRECTORY_OFFSET, DIRECTORY_MAX_LIMIT);
+        expect([top.entries, grown.entries]).toEqual([WINDOW, WINDOW]);
+        expect([top.listed, grown.listed]).toEqual([DIRECTORY_MAX_LIMIT, DIRECTORY_MAX_LIMIT]);
+        // The full window within the ceiling, and flat past it.
+        const ceiling = ceilingOf(top.kinds);
+        expect(top.rows).toBeLessThanOrEqual(ceiling + ALLOWANCE);
+        expect(Math.abs(grown.rows - top.rows)).toBeLessThanOrEqual(ALLOWANCE);
+        // The plan with statistics taken before the growth: the order's index, from its start, each entry judged by
+        // R12's seeks and no other.
+        expect(top.plan.filter((line) => /^(SCAN|SEARCH) accounts\b/.test(line))).toEqual([
+          `SCAN accounts USING INDEX ${index}`,
+        ]);
+        expect(top.plan.filter((line) => line.startsWith("SEARCH "))).toEqual(seeks);
+        expect(top.plan.filter((line) => line.startsWith("SCAN ") && !bounded.test(line))).toEqual([]);
+        figures[`${order}${local ? " local" : ""}`] = { rows: top.rows, ceiling };
+      }
+    }
+    console.log(JSON.stringify({ event: "directory-ceiling", window: WINDOW, judged, guard, figures }));
+  }, 300_000);
 });
 
 describe("a report reads its statuses by key, however long the account's history (RES-7)", () => {

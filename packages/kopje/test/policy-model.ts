@@ -316,8 +316,21 @@ export class PolicyModel {
   }
 
   // R14: the viewer finds x by account search or search resolution: available, and not on a domain the viewer blocks.
+  // Search resolution reads no move: it answers a moved account.
   findableBy(x: number, viewer: Viewer): boolean {
     return this.available(x) && !this.domainBlocks(viewer, x);
+  }
+
+  // R14 for account search's own results (accountSearchListedSql): findable, and not moved unless the query is x's
+  // exact address (`exact`).
+  searchListed(x: number, viewer: Viewer, exact: boolean): boolean {
+    return this.findableBy(x, viewer) && (exact || !this.moved(x));
+  }
+
+  // R12's directory entries (the partial indexes of 0126_directory_unmoved): discoverable (`discoverable`) and with no
+  // stored move, whatever its target. A world's move always names a target the presenter shows, so that is `moved`.
+  directoryEntry(x: number, discoverable: (x: number) => boolean): boolean {
+    return discoverable(x) && !this.moved(x);
   }
 
   // R17: the author may mention x: available, and the author blocks neither it nor its domain.

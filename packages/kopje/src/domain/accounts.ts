@@ -41,6 +41,7 @@ import {
 import { adminAccountIdOnce } from "./admin-authority";
 import { admit, type Admitted, admittedPage, ANSWER_BYTES, ARRAY_ANSWER_BYTES, jsonBytes } from "./answer-budget";
 import {
+  accountSearchListedSql,
   activeMuteJoinSql,
   availableJoinedSql,
   availableSql,
@@ -1466,8 +1467,9 @@ export type SearchInput = {
 
 // Local and known remote accounts whose search_text contains every term (in any of its variants). An exact username
 // ranks first, then local accounts. Only accounts the viewer may find are listed (findableBySql, R14): not suspended,
-// and not on a domain the viewer blocks. One answer within ANSWER_BYTES (RES-3): an offset endpoint, so a cut answer
-// holds fewer accounts and a client advancing by the number received continues after them.
+// and not on a domain the viewer blocks; and an account that has moved only when the query is its exact address
+// (accountSearchListedSql). One answer within ANSWER_BYTES (RES-3): an offset endpoint, so a cut answer holds fewer
+// accounts and a client advancing by the number received continues after them.
 export const searchAccounts = userReadOperation<SearchInput, Account[]>(
   (db, input, viewer) =>
     presentAccountsWithin(
@@ -1479,8 +1481,9 @@ export const searchAccounts = userReadOperation<SearchInput, Account[]>(
     ).items,
 );
 
-// The accounts' ids: the account resolve=true found, when the viewer may find it (findableBySql, R14) and, with
-// `following`, follows it (accepted; AccountSearchService#exact_match), then the search's own, within the limit.
+// The accounts' ids: the account resolve=true found, when the viewer may find it (findableBySql, R14, a moved one
+// included, as ResolveAccountService returns one) and, with `following`, follows it (accepted;
+// AccountSearchService#exact_match), then the search's own, within the limit.
 export function searchAccountIds(db: Db, input: SearchInput, viewerId: string): string[] {
   const found = findAccountIds(db, input, viewerId);
   const resolved = input.resolvedAccountId;
@@ -1505,7 +1508,9 @@ export function searchAccountIds(db: Db, input: SearchInput, viewerId: string): 
 // instance learned of most recently. With following, the sources are the exact address among accepted follows and up
 // to ACCOUNT_RECENT_LIMIT accepted follows (a partial index holds accepted follows only, so pending ones are never
 // read). An exact address is always found. Trade-off: a remote account known for long is found by its address or its
-// username prefix, not by a word of its display name.
+// username prefix, not by a word of its display name. Every residual term, the move term of accountSearchListedSql
+// included (one key seek of a candidate's move target), is judged outside the candidate windows, so moved accounts are
+// counted in them and take no place in a page.
 export const ACCOUNT_PREFIX_LIMIT = 1000;
 export const ACCOUNT_RECENT_LIMIT = 5000;
 
@@ -1516,26 +1521,30 @@ const PREFIX_END = "\u{10FFFF}";
 function findAccountIds(db: Db, input: SearchInput, viewerId: string): string[] {
   // An address is read with the shared parser, so a Unicode domain finds the account stored under its punycode.
   const address = parseAddress(input.query);
-  const query = (address === null ? input.query : `${address.username}@${address.domain}`)
-    .replace(/^@/, "")
-    .replace(new RegExp(`@${escapeRegExp(input.localDomain)}$`, "i"), "");
+  const localSuffix = new RegExp(`@${escapeRegExp(input.localDomain)}$`, "i");
+  const addressed = (address === null ? input.query : `${address.username}@${address.domain}`).replace(/^@/, "");
+  const query = addressed.replace(localSuffix, "");
+  // The query's exact remote address, which a moved account is still listed by (accountSearchListedSql): only what the
+  // shared parser reads as one (so a query with a second @ or a space never is), off the local host (stripping the
+  // local suffix changed nothing), as its normalized domain and lowercased username; else NULL for both.
+  const exactAddress =
+    address === null || query !== addressed ? [null, null] : [address.domain, address.username.toLowerCase()];
   const terms = queryTerms(query);
   if (terms.length === 0) {
     return [];
   }
   const where = terms.map((variants) => `(${variants.map(() => "instr(a.search_text, ?) > 0").join(" OR ")})`);
-  const [user = "", exactDomain] = query.toLowerCase().split("@");
-  const exactUsername = user;
+  const [candidateUsername = "", candidateDomain] = query.toLowerCase().split("@");
   const prefix = (terms[0]?.[0] ?? "").replace(/^@/, "").split("@")[0] ?? "";
   // The exact address: "user" is any account with that username, "user@domain" that one remote account. Only a
   // username addressRow would match names one: any other (an invalidated handle's '! <id>') is bound as NULL, which
   // equals nothing.
-  const exactUser = isRemoteUsername(user) ? user : null;
+  const exactUser = isRemoteUsername(candidateUsername) ? candidateUsername : null;
   const exact =
-    exactDomain === undefined
+    candidateDomain === undefined
       ? "SELECT id FROM accounts INDEXED BY accounts_username WHERE lower(username) = ?"
       : "SELECT id FROM accounts INDEXED BY accounts_domain_username WHERE domain = ? AND lower(username) = ?";
-  const exactParams: SqlStorageValue[] = exactDomain === undefined ? [exactUser] : [exactDomain, exactUser];
+  const exactParams: SqlStorageValue[] = candidateDomain === undefined ? [exactUser] : [candidateDomain, exactUser];
   const candidates = input.following
     ? `SELECT target_account_id AS id FROM (SELECT target_account_id FROM follows INDEXED BY follows_accepted
 				WHERE account_id = ? AND state = 'accepted' LIMIT ${ACCOUNT_RECENT_LIMIT})
@@ -1556,14 +1565,15 @@ function findAccountIds(db: Db, input: SearchInput, viewerId: string): string[] 
     .all<{ id: string }>(
       `WITH candidates(id) AS (${candidates})
 			SELECT a.id FROM candidates c CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = c.id
-			WHERE ${findableBySql("a.id", "?")} AND ${where.join(" AND ")}
+			WHERE ${accountSearchListedSql("a", "?", "?", "?")} AND ${where.join(" AND ")}
 			ORDER BY lower(a.username) = ? DESC, a.domain IS NULL DESC,
 				${presentedCountSql("a.followers_count")} DESC, a.id
 			LIMIT ? OFFSET ?`,
       ...candidateParams,
       viewerId,
+      ...exactAddress,
       ...terms.flat(),
-      exactUsername,
+      candidateUsername,
       input.limit,
       input.offset,
     )

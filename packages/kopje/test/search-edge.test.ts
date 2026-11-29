@@ -16,6 +16,7 @@ import { MAX_TREND_REVIEWS } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { OVERLONG_DOMAIN, seedNumberedAccounts } from "./moved-lists";
 import { type PlannedStatement, plannedSql, scansOf, staleStatistics, watchedCursor } from "./read-helpers";
 import {
   fillerStatuses,
@@ -354,6 +355,185 @@ describe("verification review", () => {
     }
     expect((await search("needle", "&type=hashtags")).hashtags.map((t) => t.name)).toEqual(before);
   }, 60_000);
+});
+
+// Account search's move term (accountSearchListedSql, #1874) is judged outside the candidate windows, each candidate
+// whose move is set adding one key seek of its target. Each window is crossed: ACCOUNT_PREFIX_LIMIT + 100 accounts
+// named the query, each on a domain of its own (the exact window, the oldest, and so also the head of the prefix
+// window), ACCOUNT_PREFIX_LIMIT + 100 whose username starts with it (the prefix window's rest), then
+// ACCOUNT_RECENT_LIMIT + 100 that match it otherwise (the newest window, apart from the others), all moved, to a stored
+// target (left out) or to one past DOMAIN_BYTES (listed, so the page fills); with following=true, accepted follows of
+// all of them, more than the follows window holds, the named ones past it in its order (by target id).
+// The candidates are counted through the production statement's own candidate query, and the statement's plan is taken
+// with statistics from before the accounts were added.
+describe("account search's move term reads one key seek a candidate (RES-7)", () => {
+  type Moves = "none" | "shown" | "overlong";
+  const NAMED = ACCOUNT_PREFIX_LIMIT + 100;
+  const PREFIXED = ACCOUNT_PREFIX_LIMIT + 100;
+  const NEWEST = ACCOUNT_RECENT_LIMIT + 100;
+
+  async function measure(moves: Moves, following: boolean) {
+    const { h } = await fixture();
+    await sql(h.store, "ANALYZE");
+    // The target first, so it is in neither window.
+    await sql(
+      h.store,
+      "INSERT INTO accounts (id, uri, username, domain) VALUES ('400000000000000000', 'https://t.test/users/t', 't', ?)",
+      moves === "overlong" ? OVERLONG_DOMAIN : "t.test",
+    );
+    await sql(
+      h.store,
+      `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
+			INSERT INTO accounts (id, uri, username, domain, search_text)
+			SELECT CAST(700000000000000000 + i AS TEXT), 'https://n' || i || '.x.test/users/mv', 'mv', 'n' || i || '.x.test',
+				'mv@n' || i || '.x.test'
+			FROM n`,
+      NAMED,
+    );
+    await seedNumberedAccounts(h.store, "500000000000000000", PREFIXED, "mvp", "p.test");
+    await seedNumberedAccounts(h.store, "600000000000000000", NEWEST, "zr", "mv.test");
+    if (moves !== "none") {
+      await sql(
+        h.store,
+        "UPDATE accounts SET moved_to_account_id = '400000000000000000' WHERE domain IN ('p.test', 'mv.test') OR domain LIKE '%.x.test'",
+      );
+    }
+    if (following) {
+      await sql(
+        h.store,
+        `INSERT INTO follows (account_id, target_account_id, state)
+				SELECT ?, id, 'accepted' FROM accounts WHERE domain IN ('p.test', 'mv.test') OR domain LIKE '%.x.test'`,
+        h.users.alice.id,
+      );
+    }
+    const [population] = await sql<{
+      named: number;
+      prefixed: number;
+      newest: number;
+      moved: number;
+      follows: number;
+    }>(
+      h.store,
+      `SELECT (SELECT count(*) FROM accounts WHERE username = 'mv') AS named,
+				(SELECT count(*) FROM accounts WHERE domain = 'p.test') AS prefixed,
+				(SELECT count(*) FROM accounts WHERE domain = 'mv.test') AS newest,
+				(SELECT count(*) FROM accounts WHERE moved_to_account_id IS NOT NULL) AS moved,
+				(SELECT count(*) FROM follows WHERE account_id = ? AND state = 'accepted') AS follows`,
+      h.users.alice.id,
+    );
+    const tokenHash = await sha256Hex(h.users.alice.token);
+    return runInDurableObject(h.store, (_instance, state) => {
+      const plans: PlannedStatement[] = [];
+      const result = search.run(plannedSql(state.storage.sql, /WITH candidates\(id\)/, plans), {
+        credential: { tokenHash, scope: "read:search", now: NOW },
+        query: "mv",
+        types: ["accounts"],
+        limit: 40,
+        offset: 0,
+        following,
+        localDomain: "kopje.test",
+        present: { origin: "https://kopje.test" },
+      }) as Authorized<Results>;
+      expect(plans).toHaveLength(1);
+      if (result.status !== "ok") {
+        throw new Error(result.status);
+      }
+      const [statement] = plans;
+      // The candidates, by the statement's own CTE and the parameters it binds.
+      const cte = /^WITH candidates\(id\) AS \((.*)\)\s+SELECT a\.id FROM candidates c/s.exec(statement!.query)![1]!;
+      const bound = statement!.params.slice(0, cte.split("?").length - 1);
+      const candidates = state.storage.sql
+        .exec<{ n: number }>(`WITH candidates(id) AS (${cte}) SELECT count(*) AS n FROM candidates`, ...bound)
+        .one().n;
+      // Each arm of the candidate query alone, with its own parameters: the windows overlap, so the union's count
+      // alone would not show one cut short.
+      let used = 0;
+      const arms = cte.split(/\s+UNION\s+/).map((arm) => {
+        const params = bound.slice(used, used + arm.split("?").length - 1);
+        used += params.length;
+        return state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM (${arm})`, ...params).one().n;
+      });
+      expect(used).toBe(bound.length);
+      return {
+        population,
+        candidates,
+        arms,
+        rows: statement!.rows,
+        plan: statement!.plan,
+        found: result.value.accounts.length,
+      };
+    });
+  }
+
+  for (const following of [false, true]) {
+    it(`reads one seek a candidate more, following=${following}`, async () => {
+      const none = await measure("none", following);
+      const shown = await measure("shown", following);
+      const far = await measure("overlong", following);
+      const all = NAMED + PREFIXED + NEWEST;
+      const follows = following ? all : 0;
+      expect([none.population, shown.population, far.population]).toEqual([
+        { named: NAMED, prefixed: PREFIXED, newest: NEWEST, moved: 0, follows },
+        { named: NAMED, prefixed: PREFIXED, newest: NEWEST, moved: all, follows },
+        { named: NAMED, prefixed: PREFIXED, newest: NEWEST, moved: all, follows },
+      ]);
+      // Each window at its cap: the local accounts, the exact window (the prefix window's head, so the same accounts)
+      // and the newest window, or the follows window and the exact window past it.
+      const locals = 3;
+      const candidates = following
+        ? ACCOUNT_RECENT_LIMIT + ACCOUNT_PREFIX_LIMIT
+        : locals + ACCOUNT_PREFIX_LIMIT + ACCOUNT_RECENT_LIMIT;
+      expect([none.candidates, shown.candidates, far.candidates]).toEqual([candidates, candidates, candidates]);
+      // And each arm at its own cap: the follows window and the exact window among the follows, or the local accounts,
+      // the exact window, the prefix window and the newest window.
+      const arms = following
+        ? [ACCOUNT_RECENT_LIMIT, ACCOUNT_PREFIX_LIMIT]
+        : [locals, ACCOUNT_PREFIX_LIMIT, ACCOUNT_PREFIX_LIMIT, ACCOUNT_RECENT_LIMIT];
+      expect([none.arms, shown.arms, far.arms]).toEqual([arms, arms, arms]);
+      // Left out when the target is shown; listed, the page full, when it is not.
+      expect([none.found, shown.found, far.found]).toEqual([40, 0, 40]);
+      // Each moved candidate's target sought by key: an index entry and its row at most.
+      for (const moved of [shown, far]) {
+        expect(moved.rows - none.rows).toBeGreaterThan(0);
+        expect(moved.rows - none.rows).toBeLessThanOrEqual(2 * candidates + 10);
+      }
+      // Every read of the candidates' tables, with statistics from before the growth: each window through its index
+      // (the newest accounts newest first, the scan the plan audit lists for it), each candidate and its move's
+      // target by key.
+      const reads = following
+        ? [
+            "SEARCH follows USING COVERING INDEX follows_accepted (account_id=?)",
+            "SEARCH accounts USING INDEX accounts_username (<expr>=?)",
+            "SCAN e",
+            "SEARCH f USING COVERING INDEX follows_accepted (account_id=? AND target_account_id=?)",
+            "SEARCH a USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+            "SEARCH pmt USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+          ]
+        : [
+            "SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
+            "SEARCH accounts USING INDEX accounts_username (<expr>=?)",
+            "SEARCH accounts USING INDEX accounts_username (<expr>>? AND <expr><?)",
+            "SCAN accounts",
+            "SEARCH a USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+            "SEARCH pmt USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+          ];
+      for (const { plan } of [none, shown, far]) {
+        expect(
+          plan.filter((line) => /^(SCAN|SEARCH) (local_accounts|accounts|follows|a|e|f|pmt)\b/.test(line)),
+        ).toEqual(reads);
+      }
+      console.log(
+        JSON.stringify({
+          event: "account-search-moved",
+          following,
+          candidates,
+          none: none.rows,
+          shown: shown.rows,
+          far: far.rows,
+        }),
+      );
+    }, 120_000);
+  }
 });
 
 // `operation` over `h`'s Store with `input` and alice's credential of `scope`, its results, and the plan and rows read

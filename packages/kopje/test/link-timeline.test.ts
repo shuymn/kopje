@@ -7,6 +7,7 @@ import { type ApiHarness, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { type Answer, answer, bigStatus } from "./budget-helpers";
 import { migratedStore } from "./helpers";
+import { DANGLING, moveTo, OVERLONG_DOMAIN, overlongTarget, purge, SHOWN_TARGETS, targetOf } from "./moved-lists";
 import { plannedRun } from "./read-helpers";
 import { block, community, domainBlock, mute } from "./status-helpers";
 import {
@@ -190,6 +191,17 @@ describe("GET /api/v1/timelines/link", () => {
       hidden[0]!,
     );
     await linkPosts(h.store, hidden, LINK, NOW - DAY + 60_000, { seq: 1 });
+    // Posts among the hidden ones by authors whose move names no account the presenter shows (an id naming no row, a
+    // target past DOMAIN_BYTES): no move, so they are shown, and the cursors follow them (#1874).
+    const restoredBy = await authors(h.store, 6, 740_000_000_000_000_000n);
+    const far = await overlongTarget(h.store);
+    for (const [i, id] of restoredBy.entries()) {
+      await moveTo(h.store, id, i % 2 === 0 ? DANGLING : far);
+    }
+    const restored: string[] = [];
+    for (const [i, id] of restoredBy.entries()) {
+      restored.push(...(await linkPosts(h.store, [id], LINK, NOW - DAY + 60_000 + 80 * i, { seq: 3 })));
+    }
     const [newest] = await posts(h, 1, { seq: 2, at: NOW - DAY + 120_000 });
     const walk = async (first: string, rel: "next" | "prev") => {
       const seen: string[] = [];
@@ -208,16 +220,49 @@ describe("GET /api/v1/timelines/link", () => {
       }
       return { seen, pages };
     };
+    const expected = [newest!, ...restored.toReversed(), oldest!];
     const down = await walk(route("&limit=2"), "next");
-    expect(down.seen).toEqual([newest!, oldest!]);
+    expect(down.seen).toEqual(expected);
     // Each page's window is readWindow(2) = 40 candidates: the 500 hidden posts take about 13 pages.
     expect(down.pages).toBeGreaterThan(12);
     const up = await walk(route("&limit=2&min_id=0"), "prev");
-    expect(up.seen).toEqual([oldest!, newest!]);
+    // Each post once; a page lists its posts newest first, so pages of two run [r0, oldest], [r2, r1], ...
+    expect(up.seen.toSorted()).toEqual(expected.toSorted());
+    expect(up.seen.at(-1)).toBe(newest);
     // The Store's pages, walked by the ends each returns: empty windows the rule rejects whole are cut, and each
     // bounds exactly what it consumed.
-    expect(await storePageProblems(h, [newest!, oldest!], 2)).toEqual([]);
+    expect(await storePageProblems(h, expected, 2)).toEqual([]);
   }, 60_000);
+
+  // An author's move as the presenter reads it (linkFeedAuthorSql, movedRowSql): a stored target it shows (suspended
+  // or deleting too) hides the author's posts; an id naming no row, a target past DOMAIN_BYTES, a target's purge and a
+  // move being resolved do not.
+  it("hides the posts of an author whose move names a shown target, and shows them otherwise", async () => {
+    const h = await community(["alice"]);
+    await trending(h);
+    const [writer] = await authors(h.store, 1, 760_000_000_000_000_000n);
+    const [post] = await linkPosts(h.store, [writer!], LINK, NOW - DAY);
+    const shown = async () => ids(await answer(h, route()));
+    expect(await shown()).toEqual([post]);
+    for (const [n, kind] of SHOWN_TARGETS.entries()) {
+      await moveTo(h.store, writer!, await targetOf(h.store, kind, h.users.alice.id, n));
+      expect([kind, await shown()]).toEqual([kind, []]);
+    }
+    await moveTo(h.store, writer!, DANGLING);
+    expect(await shown()).toEqual([post]);
+    await moveTo(h.store, writer!, await overlongTarget(h.store));
+    expect(await shown()).toEqual([post]);
+    const deleting = await targetOf(h.store, "deleting", h.users.alice.id, 9);
+    await moveTo(h.store, writer!, deleting);
+    expect(await shown()).toEqual([]);
+    await purge(h.store, deleting);
+    expect(await sql(h.store, "SELECT moved_to_account_id FROM accounts WHERE id = ?", writer!)).toEqual([
+      { moved_to_account_id: null },
+    ]);
+    expect(await shown()).toEqual([post]);
+    await sql(h.store, "UPDATE accounts SET move_pending = 1 WHERE id = ?", writer!);
+    expect(await shown()).toEqual([post]);
+  });
 
   it("hides what R8 hides from a viewer: blocks either way, mutes, a domain block", async () => {
     const h = await community(["alice"]);
@@ -324,7 +369,7 @@ describe("GET /api/v1/timelines/link", () => {
 });
 
 // The link timeline's ceiling: the rows its own reads take before presentation (the token, the trends setting, the
-// gate, the window and the rule over it): 3,256 measured below, with some margin (docs/threat-model.md RES-7 quotes
+// gate, the window and the rule over it): 3,257 measured below, with some margin (docs/threat-model.md RES-7 quotes
 // it). Presentation is the presenter's, shared with every status list and bounded there (RES-3, RES-7).
 const LINK_TIMELINE_CEILING = 3_500;
 
@@ -339,7 +384,13 @@ const WIDE = `https://${HOST}/x`;
 // suspend blocks that cover none of them (so each availability walks both keys); the window's `shown` newest public
 // copies by discoverable authors, below them `rejected` by non-discoverable ones, and `older` older public copies;
 // `unlisted` unlisted copies newer than all of them. Statistics are taken before the data grew.
-async function timelineStore(shape: { shown: number; rejected: number; older: number; unlisted: number }) {
+async function timelineStore(shape: {
+  shown: number;
+  rejected: number;
+  older: number;
+  unlisted: number;
+  moves?: "shown" | "overlong";
+}) {
   const store = await migratedStore();
   await sql(store, "ANALYZE");
   await runInDurableObject(store, (_instance, state) => {
@@ -351,6 +402,18 @@ async function timelineStore(shape: { shown: number; rejected: number; older: nu
 			SELECT CAST(500000000000000000 + i AS TEXT), 'https://h.i.j.k.l.m.n' || i || '.example/users/u' || i, 'u' || i,
 				'a.b.c.d.e.f.g' || i || '.example', CASE WHEN i < 500 THEN 1 ELSE 0 END FROM n`,
     );
+    // `moves`: every discoverable author moved, to a stored target the presenter shows (on a short domain) or to one past
+    // DOMAIN_BYTES, each sought by key per candidate (movedRowSql).
+    if (shape.moves !== undefined) {
+      s.exec(
+        "INSERT INTO accounts (id, uri, username, domain) VALUES ('500000000000001000', 'https://t.example/users/t', 't', ?)",
+        shape.moves === "shown" ? "t.example" : OVERLONG_DOMAIN,
+      );
+      s.exec(
+        `UPDATE accounts SET moved_to_account_id = '500000000000001000'
+				WHERE id >= '500000000000000000' AND id < '500000000000000500'`,
+      );
+    }
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
 			INSERT INTO instance_domain_blocks (domain, severity, created_at, updated_at)
@@ -453,12 +516,18 @@ describe("the link timeline’s reads (RES-7)", () => {
       const total = statements.reduce((sum, statement) => sum + statement.rows, 0);
       const window = own.find((statement) => /status_cards c INDEXED BY/.test(statement.query));
       const gate = own.find((statement) => /FROM trend_links t WHERE/.test(statement.query));
+      const [counted] = await sql<{ n: number }>(
+        store,
+        "SELECT count(*) AS n FROM accounts WHERE discoverable = 1 AND moved_to_account_id IS NOT NULL",
+      );
       return {
         rows,
         total,
+        moved: counted?.n ?? 0,
         items: page.value.items.length,
         cut: page.value.cut === true,
         window: window?.plan.join(" | ") ?? "",
+        rule: statements[rule]!.plan,
         gate: gate?.plan.join(" | ") ?? "",
       };
     };
@@ -467,21 +536,52 @@ describe("the link timeline’s reads (RES-7)", () => {
     const few = await read({ shown: 120, rejected: 0, older: 0, unlisted: 0 });
     const many = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000 });
     const rejected = await read({ shown: 0, rejected: 120, older: 10_000, unlisted: 10_000 });
+    // The window's authors all moved: to a shown target (the window rejected whole), and to one past DOMAIN_BYTES (each
+    // candidate's target sought, its post shown).
+    const movedShown = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, moves: "shown" });
+    const movedFar = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, moves: "overlong" });
     console.log(
       JSON.stringify({
         event: "link-timeline-cost",
-        own: { few: few.rows, many: many.rows, rejected: rejected.rows },
+        own: {
+          few: few.rows,
+          many: many.rows,
+          rejected: rejected.rows,
+          movedShown: movedShown.rows,
+          movedFar: movedFar.rows,
+        },
         total: { few: few.total, many: many.total, rejected: rejected.total },
       }),
     );
     expect([few.items, many.items, rejected.items, rejected.cut]).toEqual([40, 40, 0, true]);
+    expect([movedShown.items, movedShown.cut, movedFar.items]).toEqual([0, true, 40]);
+    expect([movedShown.moved, movedFar.moved, many.moved]).toEqual([500, 500, 0]);
+    // Each candidate of the window reads its author's target by key, no more.
+    expect(movedFar.rows).toBeGreaterThan(many.rows);
+    expect(movedFar.rows - many.rows).toBeLessThanOrEqual(2 * 120 + 10);
     expect(Math.abs(many.rows - few.rows)).toBeLessThanOrEqual(10);
     expect(Math.abs(many.total - few.total)).toBeLessThanOrEqual(10);
-    for (const variant of [few, many, rejected]) {
+    for (const variant of [few, many, rejected, movedShown, movedFar]) {
       expect(variant.rows).toBeLessThanOrEqual(LINK_TIMELINE_CEILING);
       expect(variant.window).toMatch(
         /SEARCH c USING (?:COVERING )?INDEX status_cards_public_link \(final_url=\? AND status_id>\? AND status_id<\?\)/,
       );
+      // The rule over the window: the author by key (linkFeedAuthorSql), its move's target by key (movedRowSql), and
+      // nothing read whole but the window's ids (c), the availability rule's CTE rows and its probe of the suspend
+      // blocks.
+      expect(variant.rule.filter((line) => /^SEARCH (da|pmt)\b/.test(line))).toEqual([
+        expect.stringMatching(/^SEARCH da (?:EXISTS )?USING INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/),
+        "SEARCH pmt USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+      ]);
+      expect(
+        variant.rule.filter(
+          (line) =>
+            line.startsWith("SCAN ") &&
+            !/^SCAN (c VIRTUAL TABLE INDEX \d+:|pv|pk|ps|CONSTANT ROW|main\.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_suspend)$/.test(
+              line,
+            ),
+        ),
+      ).toEqual([]);
       expect(variant.gate).toMatch(/SEARCH t USING PRIMARY KEY \(url=\?\)/);
       expect(variant.gate).toMatch(/SEARCH pn USING PRIMARY KEY \(domain=\?\)/);
     }

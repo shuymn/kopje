@@ -199,16 +199,17 @@ describe("plan audit", () => {
     new Map<string, Recorded>([[sql, { samples, production: true, measured: true, sites: ["src/domain/x.ts:1 r"] }]]);
 
   // A bound value decides whether a partial index serves a statement (accounts_directory_active is the discoverable
-  // accounts'), so each sample of its parameters is planned and their violations united.
+  // accounts' that have not moved), so each sample of its parameters is planned and their violations united.
   it("plans each sample of a statement's parameters", async () => {
-    const query = `SELECT id FROM accounts WHERE discoverable = ? AND last_status_id > ? ORDER BY last_status_id LIMIT 1`;
+    const query = `SELECT id FROM accounts WHERE discoverable = ? AND moved_to_account_id IS NULL AND last_status_id > ?
+			ORDER BY last_status_id LIMIT 1`;
     const store = await migratedStore();
     const plans = await runInDurableObject(store, (_instance, state) => {
       singletonStatistics(state.storage.sql);
       return [details(state.storage.sql, query, 1, "0"), details(state.storage.sql, query, 0, "0")];
     });
     expect(plans).toEqual([
-      ["SEARCH accounts USING COVERING INDEX accounts_directory_active (last_status_id>?)"],
+      ["SEARCH accounts USING INDEX accounts_directory_active (last_status_id>?)"],
       ["SCAN accounts", "USE TEMP B-TREE FOR ORDER BY"],
     ]);
     expect(await failuresOf(recorded(query, [1, "0"]))).toEqual([]);

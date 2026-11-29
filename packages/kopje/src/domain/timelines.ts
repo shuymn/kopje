@@ -8,6 +8,7 @@ import {
   blocksSql,
   DISTRIBUTABLE_SQL,
   filteredForSql,
+  linkFeedAuthorSql,
   listEligibleSql,
   NOT_A_REPLY_TO_OTHERS,
   REACHES_FOLLOWERS_SQL,
@@ -809,9 +810,8 @@ export type LinkTimelineInput = { url: string | null; page: PageQuery; present: 
 
 // What the link timeline shows of a link's public copies beyond the list rule (Mastodon's LinkFeed): a public
 // original (publicConditions, local and remote alike; the live checks: an import's reblog_of_id is linked after its
-// rows) by a discoverable author who has not moved (Account.discoverable).
-const LINK_FEED_SQL = `${publicConditions(false, false, false)} AND EXISTS (SELECT 1 FROM accounts da
-	WHERE da.id = s.account_id AND da.discoverable = 1 AND da.moved_to_account_id IS NULL)`;
+// rows) by a discoverable author who has not moved (linkFeedAuthorSql).
+const LINK_FEED_SQL = `${publicConditions(false, false, false)} AND ${linkFeedAuthorSql("s")}`;
 
 // GET /api/v1/timelines/link (Api::V1::Timelines::LinkController): null (404) while trends are off (MD-5), or when the
 // link `url` has no timeline now (listedTrendLinkSql); else the statuses holding a public copy of it (Mastodon's

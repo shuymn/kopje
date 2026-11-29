@@ -10,12 +10,12 @@ import {
   suggestions,
   SUGGESTIONS_KEPT,
 } from "../src/domain/suggestions";
-import { DOMAIN_BYTES } from "../src/platform/identity-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { answer, maximalAccounts } from "./budget-helpers";
 import { migratedStore } from "./helpers";
+import { OVERLONG_DOMAIN } from "./moved-lists";
 import { type GrownRead, grownReads, measuredRead, observedSql, watchedCursor } from "./read-helpers";
 import { community, follow } from "./status-helpers";
 import { numbers, remoteAccountsSql, SUGGESTION_BASE } from "./suggestion-fixtures";
@@ -180,7 +180,11 @@ describe("suggestions read their windows as ranges (RES-7)", () => {
     const fresh = await store(graph(0, 3, 5));
     await sql(fresh, "ANALYZE");
     expectRanges((await plan(fresh)).plan);
-    // Statistics of a small Store, then one source grows to 100,001 follows without them being taken again.
+    // Statistics of a small Store, then one source grows to 100,001 follows without them being taken again. Each edge
+    // of its window reads its candidate's row by key, a candidate that is not discoverable included: the directory's
+    // partial indexes, rebuilt by 0126_directory_unmoved over the accounts that have not moved, cannot serve R39's
+    // candidate predicate (it names no moved_to_account_id IS NULL), where 0021's index of the discoverable accounts
+    // dropped such a candidate at the index. So the window adds at most three rows an edge, whatever the source's size.
     const stale = await store(graph(0, 3, 5));
     await sql(stale, "ANALYZE");
     expect((await sql(stale, "SELECT stat FROM sqlite_stat1 WHERE idx = 'follows_following'")).length).toBe(1);
@@ -191,7 +195,7 @@ describe("suggestions read their windows as ranges (RES-7)", () => {
     });
     const grown = await plan(stale);
     expectRanges(grown.plan);
-    expect(grown.rows).toBeLessThanOrEqual((await plan(fresh)).rows + 2 * SUGGESTION_EDGES_PER_SOURCE + ALLOWANCE);
+    expect(grown.rows).toBeLessThanOrEqual((await plan(fresh)).rows + 3 * SUGGESTION_EDGES_PER_SOURCE + ALLOWANCE);
   }, 120_000);
 });
 
@@ -201,7 +205,7 @@ describe("a candidate's move (RES-7)", () => {
   // candidate moved; a moved candidate is left out.
   it("is one key lookup of its target, with statistics older than the moves", async () => {
     // Ten accounts the presenter does not show as a move's target (a domain past DOMAIN_BYTES), followed by nobody.
-    const unshown = `${"d".repeat(DOMAIN_BYTES - 4)}.test`;
+    const unshown = OVERLONG_DOMAIN;
     const stub = await store((run) => {
       graph(0, 1, 50)(run);
       run(remoteAccountsSql(1_000, 10, { domain: unshown }));
@@ -240,7 +244,8 @@ describe("a candidate's move (RES-7)", () => {
       // The grouped stage, from its edges to its own result: the edge, the candidate, its target, the follow and the
       // dismissal.
       expect(reads.slice(reads.indexOf("g"), reads.indexOf("grouped"))).toEqual(["g", "a", "pmt", "pf", "pr"]);
-      // By its key, through the primary key or the discoverable accounts' partial index (accounts_directory_new).
+      // By its key, through the primary key (the directory's partial indexes hold unmoved accounts only, 0126, which
+      // the candidate term does not name, so none serves it).
       expect(details.filter((detail) => /^(SEARCH|SCAN) a\b/.test(detail))).toEqual([
         expect.stringMatching(/^SEARCH a USING INDEX \S+ \(id=\?\)$/),
       ]);
@@ -373,7 +378,7 @@ describe("suggestions read rows within their windows (RES-7)", () => {
 				SELECT ?1, CAST(${BASE} + ${sources} + i AS TEXT), '2026-01-01T00:00:00.000Z' FROM n`,
         VIEWER,
       );
-      run(remoteAccountsSql(sources + SUGGESTION_EDGES, 1, { domain: `${"d".repeat(DOMAIN_BYTES - 4)}.test` }));
+      run(remoteAccountsSql(sources + SUGGESTION_EDGES, 1, { domain: OVERLONG_DOMAIN }));
       run(
         `UPDATE accounts SET moved_to_account_id = CAST(${BASE} + ${sources + SUGGESTION_EDGES} AS TEXT)
 				WHERE CAST(id AS INTEGER) >= ${BASE} + ${sources} AND CAST(id AS INTEGER) < ${BASE} + ${sources + SUGGESTION_EDGES}`,

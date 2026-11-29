@@ -16392,3 +16392,87 @@ describe("0125_account_move_pending", () => {
     });
   });
 });
+
+describe("0126_directory_unmoved", () => {
+  const NAME = "0126_directory_unmoved";
+  const at = NAMES.indexOf(NAME);
+  const INDEXES = [
+    "accounts_directory_active",
+    "accounts_directory_local_active",
+    "accounts_directory_new",
+    "accounts_directory_local_new",
+  ];
+
+  it("recreates the directory's four indexes with 0021's columns over the accounts that have not moved", async () => {
+    expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
+    const store = freshStore();
+    await runInDurableObject(store, async (_instance, state) => {
+      const sql = state.storage.sql;
+      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      // A local and a remote account, each discoverable; then one moved, one discoverable with no move, one not
+      // discoverable; the remote one moved to the local one.
+      sql.exec(
+        `INSERT INTO accounts (id, uri, username, domain, discoverable) VALUES
+					('100000000000000001', 'https://kopje.test/ap/users/a', 'a', NULL, 1),
+					('100000000000000002', 'https://remote.test/users/b', 'b', 'remote.test', 1),
+					('100000000000000003', 'https://remote.test/users/c', 'c', 'remote.test', 1),
+					('100000000000000004', 'https://remote.test/users/d', 'd', 'remote.test', 0)`,
+      );
+      sql.exec("UPDATE accounts SET moved_to_account_id = '100000000000000001' WHERE id = '100000000000000002'");
+      // The rows an index holds, read through it with its own WHERE (INDEXED BY refuses a read the index cannot serve):
+      // `unmovedOnly` after the upgrade, whose indexes name moved_to_account_id IS NULL.
+      const held = (index: string, unmovedOnly: boolean) =>
+        sql
+          .exec<{ id: string }>(
+            `SELECT id FROM accounts INDEXED BY ${index} WHERE discoverable = 1
+						${index.startsWith("accounts_directory_local") ? "AND domain IS NULL" : ""}
+						${index.endsWith("_new") ? "AND id > ''" : "AND (last_status_id IS NULL OR last_status_id IS NOT NULL)"}
+						${unmovedOnly ? "AND moved_to_account_id IS NULL" : ""}
+						ORDER BY id`,
+          )
+          .toArray()
+          .map((row) => row.id);
+      // Before: 0021's indexes, the moved account among the remote ones.
+      expect(INDEXES.map((index) => [index, held(index, false)])).toEqual([
+        ["accounts_directory_active", ["100000000000000001", "100000000000000002", "100000000000000003"]],
+        ["accounts_directory_local_active", ["100000000000000001"]],
+        ["accounts_directory_new", ["100000000000000001", "100000000000000002", "100000000000000003"]],
+        ["accounts_directory_local_new", ["100000000000000001"]],
+      ]);
+      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      expect(INDEXES.map((index) => [index, sqlOf(sql, index)])).toEqual([
+        [
+          "accounts_directory_active",
+          "CREATE INDEX accounts_directory_active ON accounts (last_status_id, id)\n  WHERE discoverable = 1 AND moved_to_account_id IS NULL",
+        ],
+        [
+          "accounts_directory_local_active",
+          "CREATE INDEX accounts_directory_local_active ON accounts (last_status_id, id)\n  WHERE discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
+        ],
+        [
+          "accounts_directory_new",
+          "CREATE INDEX accounts_directory_new ON accounts (id) WHERE discoverable = 1 AND moved_to_account_id IS NULL",
+        ],
+        [
+          "accounts_directory_local_new",
+          "CREATE INDEX accounts_directory_local_new ON accounts (id)\n  WHERE discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
+        ],
+      ]);
+      // After: the moved account in none; the others as before.
+      expect(INDEXES.map((index) => [index, held(index, true)])).toEqual([
+        ["accounts_directory_active", ["100000000000000001", "100000000000000003"]],
+        ["accounts_directory_local_active", ["100000000000000001"]],
+        ["accounts_directory_new", ["100000000000000001", "100000000000000003"]],
+        ["accounts_directory_local_new", ["100000000000000001"]],
+      ]);
+      // The index follows a move set or cleared after the upgrade.
+      sql.exec("UPDATE accounts SET moved_to_account_id = NULL WHERE id = '100000000000000002'");
+      sql.exec("UPDATE accounts SET moved_to_account_id = '100000000000000001' WHERE id = '100000000000000003'");
+      expect(held("accounts_directory_new", true)).toEqual(["100000000000000001", "100000000000000002"]);
+    });
+  });
+});
+
+function sqlOf(sql: SqlStorage, index: string): string {
+  return sql.exec<{ sql: string }>("SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?", index).one().sql;
+}

@@ -123,6 +123,7 @@ import m0122 from "../../migrations/0122_remote_media_stills.sql";
 import m0123 from "../../migrations/0123_media_thumbnails.sql";
 import m0124 from "../../migrations/0124_reject_media_blocks.sql";
 import m0125 from "../../migrations/0125_account_move_pending.sql";
+import m0126 from "../../migrations/0126_directory_unmoved.sql";
 
 // Store migrations in apply order. Append only: an applied file is recorded by name and checksum and must
 // never change. Each file runs in its own transaction, must finish well under 30 seconds, and must be pure SQL with no
@@ -254,4 +255,5 @@ export const MIGRATIONS: readonly { name: string; sql: string; foreignKeys?: "un
   { name: "0123_media_thumbnails", sql: m0123 },
   { name: "0124_reject_media_blocks", sql: m0124, foreignKeys: "unchanged" },
   { name: "0125_account_move_pending", sql: m0125, foreignKeys: "unchanged" },
+  { name: "0126_directory_unmoved", sql: m0126 },
 ];

@@ -643,7 +643,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "the trending statuses page (found by the audit)",
     sites: ["src/domain/trends.ts#trendingStatuses"],
     status: "observed",
-    ids: ["38ef2079b0de598f"],
+    ids: ["acbb161483d8e231"],
   },
   {
     group: 7,

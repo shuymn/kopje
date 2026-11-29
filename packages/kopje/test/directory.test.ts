@@ -6,11 +6,12 @@ import { harness, NOW } from "./app-helpers";
 import { fixtureKeyGen, LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-helpers";
 import { BUILD, completeSetup, migratedStore } from "./helpers";
 import { mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
+import { moveTo, purge, SHOWN_TARGETS, targetOf, UNSHOWN_TARGETS } from "./moved-lists";
 import { scopedToken } from "./read-helpers";
 import { act, block, community, domainBlock, getJson, mute, remoteAccount, seedStatus } from "./status-helpers";
 
-// GET /api/v1/directory (Mastodon 4.5's Api::V1::DirectoriesController): the discoverable accounts, by order, local or
-// all, paged by offset and limit, less what R12 hides from the viewer (docs/visibility.md).
+// GET /api/v1/directory (Mastodon 4.5's Api::V1::DirectoriesController): the discoverable accounts that have not moved,
+// by order, local or all, paged by offset and limit, less what R12 hides from the viewer (docs/visibility.md).
 
 type Listed = { id: string; acct: string; last_status_at: string | null };
 
@@ -179,6 +180,113 @@ describe("the profile directory", () => {
       "bob",
       "alice",
     ]);
+  });
+
+  // Account.discoverable's moved term (moved_to_account_id IS NULL), served by the partial indexes of
+  // 0126_directory_unmoved: any stored move leaves the account out, whatever the presenter shows of its target.
+  it("leaves out a moved account for every order, all and local, anonymous and signed in, whatever its target", async () => {
+    const { h, dan } = await directoryWorld();
+    const { alice, carol } = h.users;
+    // For each order and credential, the page of all accounts and the local page.
+    const reads = async () => {
+      const pairs: { all: string[]; local: string[] }[] = [];
+      for (const order of ["active", "new"]) {
+        for (const token of [undefined, alice.token]) {
+          pairs.push({
+            all: await listed(h, `?order=${order}`, token),
+            local: await listed(h, `?order=${order}&local=true`, token),
+          });
+        }
+      }
+      return pairs;
+    };
+    // The guarded branch runs: dan is listed in every read of all accounts before the move.
+    const before = await reads();
+    expect(before.every(({ all }) => all.includes("dan@one.example"))).toBe(true);
+    for (const [n, kind] of [...SHOWN_TARGETS, ...UNSHOWN_TARGETS].entries()) {
+      await moveTo(h.store, dan, await targetOf(h.store, kind, carol.id, n));
+      const after = await reads();
+      expect(
+        after.some(({ all, local }) => [...all, ...local].includes("dan@one.example")),
+        kind,
+      ).toBe(false);
+      // The local pages, the control, are as they were.
+      expect(
+        after.map(({ local }) => local),
+        kind,
+      ).toEqual(before.map(({ local }) => local));
+    }
+  });
+
+  it("lists a moved account again once its target's purge clears the move, and one whose move is being resolved", async () => {
+    const { h, dan } = await directoryWorld();
+    const target = await targetOf(h.store, "deleting", h.users.carol.id, 0);
+    await moveTo(h.store, dan, target);
+    expect(await listed(h, "?order=new")).not.toContain("dan@one.example");
+    await purge(h.store, target);
+    expect(await sql(h.store, "SELECT moved_to_account_id FROM accounts WHERE id = ?", dan)).toEqual([
+      { moved_to_account_id: null },
+    ]);
+    expect(await listed(h, "?order=new")).toContain("dan@one.example");
+    // accounts.move_pending is no move.
+    await sql(h.store, "UPDATE accounts SET move_pending = 1 WHERE id = ?", dan);
+    expect(await listed(h, "?order=new")).toContain("dan@one.example");
+    expect(await listed(h, "?order=active")).toContain("dan@one.example");
+  });
+
+  // Moved accounts take no place in a page's window: four in front of the world at limit=2 (a window of four entries)
+  // leave the next eligible accounts on the first page, and 2 × (offset + limit) in front leave the next page reachable.
+  it("keeps moved accounts out of the window, however many are in front", async () => {
+    const { h } = await directoryWorld();
+    const target = await remoteAccount(h.store, "target", "to.example");
+    let made = 0;
+    const front = async (count: number) => {
+      for (let i = 0; i < count; i++) {
+        const id = await remoteAccount(h.store, `m${made++}`, "moved.example");
+        await discoverable(h.store, id);
+        await moveTo(h.store, id, target);
+      }
+    };
+    await front(4);
+    expect(await listed(h, "?order=new&limit=2")).toEqual(["erin@two.example", "dan@one.example"]);
+    await front(2 * (2 + 2) - 4);
+    expect(
+      (await sql<{ n: number }>(h.store, "SELECT count(*) AS n FROM accounts WHERE moved_to_account_id IS NOT NULL"))[0]
+        ?.n,
+    ).toBe(8);
+    expect(await listed(h, "?order=new&limit=2&offset=2")).toEqual(["carol", "bob"]);
+    expect(await listed(h, "?order=new&limit=2&offset=4")).toEqual(["alice"]);
+  });
+
+  // R12's raw cap (docs/mastodon-deviations.md, Profile directory): with the moved accounts out of the index, a window
+  // the viewer's own blocks fill answers short or empty, where moved accounts padded it before 0126. Mastodon answers
+  // alice [e1, e2] at offset 0. The anonymous viewer blocks nothing, so the h accounts are listed to it.
+  it("comes back empty where the viewer's blocks fill a window that moved accounts no longer pad", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    const target = await remoteAccount(h.store, "target", "to.example");
+    const add = async (name: string) => {
+      const id = await remoteAccount(h.store, name, "list.example");
+      await discoverable(h.store, id);
+      return id;
+    };
+    // Oldest first, so order=new reads [m1..m4, h1..h4, e1, e2].
+    const [e2, e1] = [await add("e2"), await add("e1")];
+    for (const name of ["h4", "h3", "h2", "h1"]) {
+      await block(h.store, alice.id, await add(name));
+    }
+    for (const name of ["m4", "m3", "m2", "m1"]) {
+      await moveTo(h.store, await add(name), target);
+    }
+    expect([e1, e2]).toHaveLength(2);
+    const page = (query: string, token?: string) => listed(h, `?order=new&${query}`, token);
+    expect(await page("limit=2", alice.token)).toEqual([]);
+    expect(await page("limit=2&offset=2", alice.token)).toEqual([]);
+    expect(await page("limit=2&offset=4", alice.token)).toEqual([]);
+    expect(await page("limit=4", alice.token)).toEqual(["e1@list.example", "e2@list.example"]);
+    expect(await page("limit=2")).toEqual(["h1@list.example", "h2@list.example"]);
+    // The anonymous viewer: h1 and h2 first, then h3 and h4, then e1 and e2 at offset 4.
+    expect(await page("limit=2&offset=4")).toEqual(["e1@list.example", "e2@list.example"]);
   });
 
   it("needs no token, caches only an anonymous answer, and refuses a bad token", async () => {

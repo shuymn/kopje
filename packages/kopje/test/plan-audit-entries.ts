@@ -70,7 +70,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       "c is remoteAttachmentSql's subquery over one account's attachment, at most MAX_REMOTE_FIELDS entries (src/domain/account-columns.ts)",
   },
   {
-    id: "e10b8e82e5f2de07",
+    id: "21fddb0a18b1ec6c",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -81,7 +81,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "822ecfa15f846d25",
+    id: "3bfbc37230a0059e",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -92,7 +92,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "458288c71711a582",
+    id: "88796c3d23842743",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -103,7 +103,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "958406ea29be0392",
+    id: "ee901feb9b1dd000",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -114,7 +114,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
       'the account search\'s candidates (findAccountIds, src/domain/accounts.ts): the newest accounts are read newest first up to ACCOUNT_RECENT_LIMIT (5,000), and every local account is one: local accounts are operator-sized (docs/threat-model.md, "Deployment assumptions")',
   },
   {
-    id: "dca34460d029d2e2",
+    id: "303fa3c6285c14a4",
     scans: [
       "accounts: SCAN accounts",
       "local_accounts: SCAN local_accounts USING COVERING INDEX sqlite_autoindex_local_accounts_1",
@@ -406,7 +406,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 6",
   },
   {
-    id: "38ef2079b0de598f",
+    id: "acbb161483d8e231",
     scans: [
       "follows: SCAN fo USING COVERING INDEX follows_accepted",
       "quotes: SCAN e_tq",
@@ -639,36 +639,36 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     issue: "#1468 group 8",
   },
   {
-    id: "cacc6c5c1e413ee6",
+    id: "78b14a58d59133e7",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_new"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
     reason:
-      "the directory's window: a partial index of the discoverable accounts in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:30-33, the LIMIT ?1 at :58 bound at :61; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:550, and an offset past 400 answers nothing, directory.ts:51)",
+      "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
-    id: "56fbdb284ae24ea9",
+    id: "d1273673cc0baafc",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_local_active"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
     reason:
-      "the directory's window: a partial index of the discoverable accounts in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:30-33, the LIMIT ?1 at :58 bound at :61; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:550, and an offset past 400 answers nothing, directory.ts:51)",
+      "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
-    id: "c8b5781765c9dc40",
+    id: "fbff69f8e95723f8",
     scans: ["accounts: SCAN accounts USING INDEX accounts_directory_local_new"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
     reason:
-      "the directory's window: a partial index of the discoverable accounts in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:30-33, the LIMIT ?1 at :58 bound at :61; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:550, and an offset past 400 answers nothing, directory.ts:51)",
+      "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
-    id: "ee420686f7bc1093",
-    scans: ["accounts: SCAN accounts USING COVERING INDEX accounts_directory_active"],
+    id: "4c4debb04d83d076",
+    scans: ["accounts: SCAN accounts USING INDEX accounts_directory_active"],
     site: "src/domain/directory.ts#<anonymous> in directory < src/domain/auth.ts#<anonymous> in optionalUserReadOperation",
     disposition: "deliberate",
     reason:
-      "the directory's window: a partial index of the discoverable accounts in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:30-33, the LIMIT ?1 at :58 bound at :61; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:550, and an offset past 400 answers nothing, directory.ts:51)",
+      "the directory's window: a partial index of the discoverable accounts that have not moved (migration 0126_directory_unmoved) in the page's order, read to at most DIRECTORY_WINDOW * (offset + limit) entries, so at most 2 * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) = 960 (src/domain/directory.ts:33-36, the LIMIT ?1 at :67 bound at :70; the limit is capped at 80 where the request is read, src/mastodon/accounts.ts:685, and an offset past 400 answers nothing, directory.ts:60)",
   },
   {
     id: "746f7acbaf051934",
@@ -1607,7 +1607,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     reason: "the trend lists hold at most 250 rows each (trend_tags_cap, trend_statuses_cap, migration 0057_trends)",
   },
   {
-    id: "d62c900e0fa17a4a",
+    id: "8a5e1f03c7fe9e8c",
     scans: [
       "follows: SCAN fo USING COVERING INDEX follows_accepted",
       "quotes: SCAN s_tq",
@@ -1620,7 +1620,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     reason: "trend rounds read the bounded trend pools (src/domain/trends.ts)",
   },
   {
-    id: "70444f3748ae14d2",
+    id: "c51b04f4dfe33f8b",
     scans: [
       "follows: SCAN fo USING COVERING INDEX follows_accepted",
       "quotes: SCAN s_tq",

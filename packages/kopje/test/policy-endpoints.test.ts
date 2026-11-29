@@ -319,6 +319,7 @@ describe("the status read endpoints agree with the model of their rules", () => 
     expect([...shown].toSorted()).toEqual(
       [
         "account search",
+        "account search in a moved world",
         "account statuses",
         "account statuses with exclude_direct",
         "bookmarks",
@@ -326,6 +327,7 @@ describe("the status read endpoints agree with the model of their rules", () => 
         "conversation without its last status",
         "conversations",
         "directory",
+        "directory in a moved world",
         "endorsements",
         "favourited_by",
         "featured tag suggestion history",
@@ -352,6 +354,7 @@ describe("the status read endpoints agree with the model of their rules", () => 
         "profile tagged",
         "public",
         "reblogged_by",
+        "resolve a moved account",
         "resolve account",
         "resolve status",
         "status",
@@ -451,6 +454,89 @@ describe("the status read endpoints agree with the model of their rules", () => 
         .map((move) => ({ id: accountId(move.from), moved_to_account_id: accountId(move.to) }))
         .toSorted((a, b) => (a.id < b.id ? -1 : 1)),
     );
+    expect(problems).toEqual([]);
+  }, 120_000);
+
+  // A fixed case in which a remote account some local viewer's directory page lists and account search finds has
+  // moved, so the moved branch of the directory, the search and search resolution runs whatever the generator drew:
+  // the directory and the search leave it out, and its uri still resolves to it (R14 has no move term).
+  it("leaves a moved account out of the directory and the search, and still resolves it, as the model does", async () => {
+    const pageOf = (m: PolicyModel, c: Case, viewer: number) =>
+      c.world.accounts
+        .flatMap((_, x) => (m.directoryEntry(x, (y) => c.discoverable[y] === 1) ? [x] : []))
+        .toSorted((a, b) => b - a)
+        .slice(0, DIRECTORY_WINDOW * 40)
+        .filter((x) => m.listedFor(x, viewer))
+        .slice(0, 40);
+    const found = firstBaseline((c) => {
+      const m = new PolicyModel(c.world);
+      for (const [viewer, account] of c.world.accounts.entries()) {
+        if (!account.local || account.suspended) continue;
+        const x = pageOf(m, c, viewer).find(
+          (y) => c.world.accounts[y]?.local === false && m.searchListed(y, viewer, false),
+        );
+        if (x !== undefined) return { c, viewer, x };
+      }
+      return undefined;
+    });
+    expect(found).toBeDefined();
+    const { c, viewer, x } = found!;
+    const moved: Case = { ...c, world: { ...c.world, moves: [{ from: x, to: 0 }] } };
+    const m = new PolicyModel(moved.world);
+    expect(pageOf(m, moved, viewer)).not.toContain(x);
+    expect(m.searchListed(x, viewer, false)).toBe(false);
+    expect(m.findableBy(x, viewer)).toBe(true);
+    const reads = (sql: SqlStorage, k: Case) => {
+      writeCase(sql, k);
+      const now = Date.parse(k.world.now);
+      const credential = { tokenHash: tokenOf(viewer), scope: "read", now } as const;
+      const ids = (accounts: Account[]) => accounts.map((account) => account.id);
+      const run = <T>(operation: StoreOperation<never, unknown>, input: unknown, what: string) =>
+        ok<T>(operation.run(sql, input as never), what);
+      const resolve = {
+        credential,
+        query: k.world.accounts[x]!.uri,
+        resolved: { kind: "none", last: null },
+        now,
+        origin: "https://kopje.test",
+        present: PRESENT,
+      };
+      const query = { credential, query: "account", types: ["accounts"], limit: 40, offset: 0, following: false };
+      return {
+        directory: ids(
+          run<Account[]>(
+            directory,
+            { credential, now, order: "new", local: false, offset: 0, limit: 40, present: PRESENT },
+            "directory",
+          ),
+        ),
+        searched: ids(
+          run<{ accounts: Account[] }>(search, { ...query, localDomain: "kopje.test", present: PRESENT }, "search")
+            .accounts,
+        ),
+        resolved: ids(run<{ accounts: Account[] }>(resolveSearch, resolve, "resolve").accounts),
+      };
+    };
+    const { before, after, problems, stored } = await runInDurableObject(store, (_instance, state) => {
+      const before = reads(state.storage.sql, c);
+      const after = reads(state.storage.sql, moved);
+      return {
+        before,
+        after,
+        problems: check(state.storage.sql, moved),
+        stored: state.storage.sql
+          .exec("SELECT id, moved_to_account_id FROM accounts WHERE moved_to_account_id IS NOT NULL")
+          .toArray(),
+      };
+    });
+    const id = accountId(x);
+    expect(before.directory).toContain(id);
+    expect(before.searched).toContain(id);
+    expect(before.resolved).toEqual([id]);
+    expect(after.directory).not.toContain(id);
+    expect(after.searched).not.toContain(id);
+    expect(after.resolved).toEqual([id]);
+    expect(stored).toEqual([{ id, moved_to_account_id: accountId(0) }]);
     expect(problems).toEqual([]);
   }, 120_000);
 
@@ -1249,7 +1335,8 @@ function check(sql: SqlStorage, c: Case): string[] {
       status("status search", viewer, value, (s) => m.listable(s, viewer));
     }
 
-    // Account search (every account's search text matches): exactly the accounts the viewer may find (R14).
+    // Account search (every account's search text matches, and the query is no account's exact address): exactly the
+    // accounts the viewer may find among its results (R14), a moved one left out.
     const searched = ok<{ accounts: Account[] }>(
       run(search, {
         ...user,
@@ -1264,19 +1351,22 @@ function check(sql: SqlStorage, c: Case): string[] {
       "account search",
     ).accounts.map((account) => {
       shown.add("account search");
+      if (world.moves.length > 0) {
+        shown.add("account search in a moved world");
+      }
       return accountIndex.get(account.id) ?? -1;
     });
-    const findable = world.accounts.flatMap((_, x) => (m.findableBy(x, viewer) ? [x] : []));
+    const findable = world.accounts.flatMap((_, x) => (m.searchListed(x, viewer, false) ? [x] : []));
     if (JSON.stringify([...searched].toSorted((a, b) => a - b)) !== JSON.stringify(findable)) {
       problems.push(
         `account search ${nameOf(viewer)}: finds [${searched.map(nameOf).join(" ")}], the model [${findable.map(nameOf).join(" ")}]`,
       );
     }
 
-    // The profile directory, every order, all or local accounts, page by page from each offset: of the discoverable
-    // accounts in the order's sequence (the newest public, unlisted or private status, accounts without one last, then
-    // the newest account; or the newest account), each page reads a window of twice offset plus limit and lists the
-    // accounts R12 lists to the viewer there, from the offset.
+    // The profile directory, every order, all or local accounts, page by page from each offset: of the directory's
+    // entries (discoverable, not moved) in the order's sequence (the newest public, unlisted or private status,
+    // accounts without one last, then the newest account; or the newest account), each page reads a window of twice
+    // offset plus limit and lists the accounts R12 lists to the viewer there, from the offset.
     const lastStatus = (x: number) =>
       world.statuses.reduce(
         (last, status, s) => (status.author === x && !["direct", "limited"].includes(status.visibility) ? s : last),
@@ -1285,7 +1375,9 @@ function check(sql: SqlStorage, c: Case): string[] {
     for (const order of ["active", "new"] as const) {
       for (const local of [false, true]) {
         const sequence = world.accounts
-          .flatMap((account, x) => (c.discoverable[x] === 1 && (!local || account.local) ? [x] : []))
+          .flatMap((account, x) =>
+            m.directoryEntry(x, (y) => c.discoverable[y] === 1) && (!local || account.local) ? [x] : [],
+          )
           .toSorted((a, b) => (order === "active" ? lastStatus(b) - lastStatus(a) : 0) || b - a);
         const modelPage = (offset: number, limit: number) =>
           sequence
@@ -1307,6 +1399,9 @@ function check(sql: SqlStorage, c: Case): string[] {
           const actual = read(offset, limit);
           if (actual.length > 0) {
             shown.add("directory");
+            if (world.moves.length > 0) {
+              shown.add("directory in a moved world");
+            }
           }
           const expected = modelPage(offset, limit);
           if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -1342,8 +1437,8 @@ function check(sql: SqlStorage, c: Case): string[] {
     }
 
     // Search resolution of what is stored, by its uri (storeResolved's fallback: an account after no answer, a status
-    // after a 404): an account exactly when account search finds it (R14), a status exactly when the single-status
-    // read shows it (R3) and the viewer does not block its author's domain, and never a boost.
+    // after a 404): an account exactly when the viewer may find it (R14), a moved one included, a status exactly when
+    // the single-status read shows it (R3) and the viewer does not block its author's domain, and never a boost.
     const resolve = (query: string, last: number | null) =>
       ok<{ accounts: Account[]; statuses: Status[] }>(
         run(resolveSearch, {
@@ -1361,8 +1456,11 @@ function check(sql: SqlStorage, c: Case): string[] {
       const ids = answered.accounts.map((found) => accountIndex.get(found.id) ?? -1);
       if (ids.length > 0) {
         shown.add("resolve account");
+        if (m.moved(x)) {
+          shown.add("resolve a moved account");
+        }
       }
-      if (answered.statuses.length > 0 || JSON.stringify(ids) !== JSON.stringify(searched.includes(x) ? [x] : [])) {
+      if (answered.statuses.length > 0 || JSON.stringify(ids) !== JSON.stringify(m.findableBy(x, viewer) ? [x] : [])) {
         problems.push(`resolve ${nameOf(viewer)}: ${account.name} answers [${ids.map(nameOf).join(" ")}]`);
       }
     });

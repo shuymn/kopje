@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { Db } from "../src/db/sql";
 import { getAccount, getAccounts, relationships } from "../src/domain/accounts";
 import {
+  accountSearchListedSql,
   annualReportCountedSql,
   availableLocalSql,
   availableSql,
@@ -33,6 +34,7 @@ import {
   listedForSql,
   mayFeatureSql,
   mentionableBySql,
+  movedRowSql,
   notifiedSql,
   quotePolicySql,
   quoteReads,
@@ -289,6 +291,77 @@ describe("the policy fragments agree with the model of their rules", () => {
     ));
 
   it("findableBySql (R14)", () => viewerAccountPairs(findableBySql, (m, x, viewer) => m.findableBy(x, viewer)));
+
+  // R14 for account search's own results, read as a value (so 0 and 1 only, never NULL), over every (viewer, x) and
+  // three bindings of the exact pair: x's own address (lowercased username, its domain: an exact address only for a
+  // remote x, as findAccountIds binds NULL off the local host), the next account's, and NULL.
+  const searchListed = (world: World, db: Db) => {
+    const named = namer(world);
+    const pair = (column: (r: string) => string) =>
+      `CASE k.kind WHEN 'own' THEN ${column("a")} WHEN 'other' THEN ${column("o")} END`;
+    return db
+      .all<{ v: string | null; x: string; k: string; p: number | null }>(
+        `SELECT v.id AS v, a.id AS x, k.kind AS k,
+					${accountSearchListedSql(
+            "a",
+            "v.id",
+            pair((r) => `${r}.domain`),
+            pair((r) => `lower(${r}.username)`),
+          )} AS p
+				FROM ${VIEWERS} v CROSS JOIN accounts a
+					CROSS JOIN (SELECT 'own' AS kind UNION ALL SELECT 'other' UNION ALL SELECT 'none') k
+					LEFT JOIN accounts o ON o.id = (SELECT n.id FROM accounts n WHERE n.id > a.id ORDER BY n.id LIMIT 1)`,
+      )
+      .map((row) => `${named(row.v, row.x)} ${row.k} ${String(row.p)}`);
+  };
+  const searchListedModel = (m: PolicyModel) =>
+    viewers(m.world).flatMap((viewer) =>
+      accounts(m.world).flatMap((x) =>
+        (["own", "other", "none"] as const).map((k) => {
+          const exact = k === "own" && m.world.accounts[x]?.local === false;
+          return `${name(m.world, viewer)} ${name(m.world, x)} ${k} ${m.searchListed(x, viewer, exact) ? 1 : 0}`;
+        }),
+      ),
+    );
+
+  it("accountSearchListedSql (R14's results)", () => agree((db, world) => searchListed(world, db), searchListedModel));
+
+  // movedRowSql, read as a value, over every account.
+  const movedRows = (world: World, db: Db) => {
+    const named = namer(world);
+    return db
+      .all<{ x: string; p: number | null }>(`SELECT a.id AS x, ${movedRowSql("a")} AS p FROM accounts a`)
+      .map((row) => `${named(row.x)} ${String(row.p)}`);
+  };
+  const movedRowsModel = (m: PolicyModel) => accounts(m.world).map((x) => `${name(m.world, x)} ${m.moved(x) ? 1 : 0}`);
+
+  it("movedRowSql", () => agree((db, world) => movedRows(world, db), movedRowsModel));
+
+  // A fixed world in which a remote account account search finds for some viewer has moved, so the moved branch of
+  // both fragments runs whatever the generator drew: it is left out unless its own address is the query.
+  it("accountSearchListedSql and movedRowSql over a world whose findable account has moved", async () => {
+    const base: World = { ...fc.sample(worldArb, { seed: 1561, numRuns: 1 })[0]!, moves: [], pending: [] };
+    const unmoved = new PolicyModel(base);
+    const from = base.accounts.findIndex(
+      (account, x) => !account.local && base.accounts.some((_, viewer) => unmoved.findableBy(x, viewer)),
+    );
+    expect(from).toBeGreaterThan(-1);
+    const world: World = { ...base, moves: [{ from, to: 0 }] };
+    const { listed, moved } = await runInDurableObject(store, (_instance, state) => {
+      writeWorld(state.storage.sql, world);
+      const db = new Db(state.storage.sql);
+      return { listed: searchListed(world, db), moved: movedRows(world, db) };
+    });
+    const m = new PolicyModel(world);
+    expect(listed.toSorted()).toEqual(searchListedModel(m).toSorted());
+    expect(moved.toSorted()).toEqual(movedRowsModel(m).toSorted());
+    expect(moved).toContain(`${name(world, from)} 1`);
+    // The move changes the answers of the other and NULL bindings, not of its own address.
+    const before = searchListedModel(unmoved);
+    const changed = before.filter((key) => !listed.includes(key));
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed.every((key) => key.includes(` ${name(world, from)} `) && !key.includes(" own "))).toBe(true);
+  });
 
   // Every (viewer, status) pair a status predicate accepts at the world's time: of every viewer, or of the list rules'.
   function viewerStatusPairs(
