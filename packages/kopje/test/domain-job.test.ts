@@ -548,14 +548,30 @@ describe("an individual suspension of an account with a restored key", () => {
   });
 
   // M2: a key past DNS_NAME_UTF8_BYTES keeps main's verdict, covered, with no block at all, so the unsuspend converts
-  // it; at the bound it lifts.
+  // it and its follows are severed; at the bound it lifts and the follow stays. The presented account is not suspended
+  // either way: with no suspend block the presenters' guard reads no walk (guardedSql).
   it("converts a key one byte past DNS_NAME_UTF8_BYTES with no block, and lifts one at it", async () => {
     const past = await suspended({ domain: hex("0".repeat(DNS_NAME_UTF8_BYTES + 1)) });
-    expect(await unsuspend(past.w, past.r)).toMatchObject({ status: 200 });
+    expect(await unsuspend(past.w, past.r)).toMatchObject({ status: 200, body: { suspended: false } });
+    await drain(past.store);
     expect(await state(past.store, past.r)).toEqual({ suspended: 1, source: "domain" });
+    expect(await past.pending()).toBe(0);
     const at = await suspended({ domain: hex("0".repeat(DNS_NAME_UTF8_BYTES)) });
-    expect(await unsuspend(at.w, at.r)).toMatchObject({ status: 200 });
+    expect(await unsuspend(at.w, at.r)).toMatchObject({ status: 200, body: { suspended: false } });
+    await drain(at.store);
     expect(await state(at.store, at.r)).toEqual({ suspended: 0, source: null });
+    expect(await at.pending()).toBe(1);
+  });
+
+  // M1: an actor id with an empty host keys the walk by '', which no block names, so with no block the unsuspend lifts
+  // the suspension and the follow stays.
+  it("lifts an account whose actor id has an empty host, and the follow stays", async () => {
+    const { w, store, r, pending } = await suspended({ uri: hex("https://") });
+    expect(await unsuspend(w, r)).toMatchObject({ status: 200, body: { suspended: false } });
+    expect((await jobs(store)).filter((job) => job.mode === "domain")).toEqual([]);
+    await drain(store);
+    expect(await state(store, r)).toEqual({ suspended: 0, source: null });
+    expect(await pending()).toBe(1);
   });
 });
 

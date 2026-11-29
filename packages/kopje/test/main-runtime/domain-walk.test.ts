@@ -12,16 +12,16 @@ import {
 import { DNS_NAME_UTF8_BYTES } from "../../src/platform/domain-name";
 import {
   blockSetsArbitrary,
+  checkUriHost,
+  EMPTY_HOST_URIS,
   checkKey,
-  fromHex,
-  grouped,
   keyArbitrary,
   type KeySeen,
-  MAIN_URI_HOST,
   tally,
   toHex,
   uriArbitrary,
-  uriHostOf,
+  type UriHostRow,
+  uriHostStatement,
   walkStatements,
 } from "../domain-walk-reference";
 import { migratedStore } from "../helpers";
@@ -65,24 +65,15 @@ describe("the domain-block walk on the previous runtime", () => {
 
   it("reads an actor id's host by its bytes, as main did on valid UTF-8", async () => {
     const store = await migratedStore();
-    const uri = "CAST(unhex(?1) AS TEXT)";
-    const statement = `SELECT hex(${uriHostSql(uri)}) AS host, hex(${MAIN_URI_HOST(uri)}) AS main,
-			hex(substr(${uri}, 3)) AS third`;
-    const ids = fc.sample(uriArbitrary(BOUND), { numRuns: 2_000, seed: 1875 });
+    const statement = uriHostStatement(uriHostSql);
+    const ids = [...EMPTY_HOST_URIS, ...fc.sample(uriArbitrary(BOUND), { numRuns: 2_000, seed: 1875 })];
     const rows = await runInDurableObject(store, (_instance, state) =>
-      ids.map((bytes) =>
-        state.storage.sql.exec<{ host: string; main: string; third: string }>(statement, toHex(bytes)).one(),
-      ),
+      ids.map((bytes) => state.storage.sql.exec<UriHostRow>(statement, toHex(bytes)).one()),
     );
-    let valid = 0;
-    ids.forEach((bytes, n) => {
-      const row = rows[n]!;
-      expect(row.host, toHex(bytes)).toBe(toHex(uriHostOf(bytes, fromHex(row.third))));
-      if (grouped(bytes)) {
-        expect(row.host, toHex(bytes)).toBe(row.main);
-        valid++;
-      }
-    });
+    expect(rows.slice(0, EMPTY_HOST_URIS.length).map((row) => [row.host, row.hostNull])).toEqual(
+      EMPTY_HOST_URIS.map(() => ["", 0]),
+    );
+    const valid = ids.filter((bytes, n) => checkUriHost(bytes, rows[n]!)).length;
     expect(valid).toBeGreaterThan(0);
     expect(valid).toBeLessThan(ids.length);
   });

@@ -351,6 +351,45 @@ export function uriHostOf(uri: Uint8Array, thirdOn: Uint8Array): Uint8Array {
   return host.subarray(0, trimmed);
 }
 
+// Actor ids whose host is empty: none at all, too short for a third character, `://` alone, a NUL right after it, and
+// a NUL before it. The host is '' there, never NULL, as main's cut gives (SQLite's substr of an empty BLOB is NULL).
+export const EMPTY_HOST_URIS: readonly Uint8Array[] = [
+  [],
+  bytesOf("ab"),
+  bytesOf("https://"),
+  [...bytesOf("https://"), 0x00, ...bytesOf("a.b/u")],
+  [...bytesOf("ab.cd"), 0x00, ...bytesOf("://evil.example/u")],
+].map((bytes) => Uint8Array.from(bytes));
+
+// The statement checkUriHost reads an actor id `?1` (hex) with: the host and main's, each as hex and whether it is
+// NULL (hex() reads NULL as ''), and the id's third character on (uriHostOf).
+export const uriHostStatement = (uriHost: (uri: string) => string): string => {
+  const uri = "CAST(unhex(?1) AS TEXT)";
+  return `SELECT hex(${uriHost(uri)}) AS host, (${uriHost(uri)}) IS NULL AS hostNull, hex(${MAIN_URI_HOST(uri)}) AS main,
+		(${MAIN_URI_HOST(uri)}) IS NULL AS mainNull, hex(substr(${uri}, 3)) AS third`;
+};
+
+export type UriHostRow = { host: string; hostNull: number; main: string; mainNull: number; third: string };
+
+// A row of uriHostStatement against the reference: a host that is never NULL, uriHostOf's bytes, and main's host where
+// the id is valid UTF-8. Whether it was valid UTF-8.
+export function checkUriHost(bytes: Uint8Array, row: UriHostRow): boolean {
+  const at = toHex(bytes);
+  if (row.hostNull !== 0 || row.mainNull !== 0) {
+    throw new Error(`${at}: a NULL host (ours ${row.hostNull}, main's ${row.mainNull})`);
+  }
+  if (row.host !== toHex(uriHostOf(bytes, fromHex(row.third)))) {
+    throw new Error(`${at}: host ${row.host}, the reference ${toHex(uriHostOf(bytes, fromHex(row.third)))}`);
+  }
+  if (!grouped(bytes)) {
+    return false;
+  }
+  if (row.host !== row.main) {
+    throw new Error(`${at}: host ${row.host}, main's ${row.main}`);
+  }
+  return true;
+}
+
 // Actor ids of any bytes: a scheme (sometimes with NUL or stray bytes), mostly `://`, a host from keyArbitrary, an
 // optional port and path; and random bytes.
 export function uriArbitrary(bound: Bound): fc.Arbitrary<Uint8Array> {

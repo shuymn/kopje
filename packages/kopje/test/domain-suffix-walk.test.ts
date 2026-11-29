@@ -16,19 +16,20 @@ import { actorDomainBlocked } from "../src/domain/instance-domain-blocks";
 import { DNS_NAME_UTF8_BYTES } from "../src/platform/domain-name";
 import {
   blockSetsArbitrary,
+  checkUriHost,
+  EMPTY_HOST_URIS,
   checkKey,
   fromHex,
-  grouped,
   keyArbitrary,
   type KeySeen,
   literalRows,
-  MAIN_URI_HOST,
   mainWalkRowsSql,
   rowsOf,
   tally,
   toHex,
   uriArbitrary,
-  uriHostOf,
+  type UriHostRow,
+  uriHostStatement,
   walkRowsSql,
   walkStatements,
   type WalkRow,
@@ -522,7 +523,7 @@ describe("the walk over a key's bytes", () => {
 describe("the walk's guarded terms", () => {
   // C4: the anchor runs only on a key within DNS_NAME_UTF8_BYTES of more than MAX_BLOCK_LABELS - 1 dots, and the dot
   // count only within the bound: each replaced by a term that throws (json of a malformed text), a key past the bound
-  // still answers covered, a key of seven dots still answers under the throwing anchor, and the keys that reach each
+  // still answers covered, a key of MAX_BLOCK_LABELS - 1 dots still answers under the throwing anchor, and the keys that reach each
   // term throw.
   it("counts no dot and computes no anchor past the bound, and no anchor on a key of fewer dots", async () => {
     const store = await migratedStore();
@@ -546,7 +547,7 @@ describe("the walk's guarded terms", () => {
         }
       };
       return {
-        anchorless: [run(anchorless, past), run(anchorless, "b.c.d.e.f.g.h"), run(anchorless, "z.a.b.c.d.e.f.g.h")],
+        anchorless: [run(anchorless, past), run(anchorless, "a.b.c.d.e.f.g.h"), run(anchorless, "z.a.b.c.d.e.f.g.h")],
         pastRows: rowsOf(sql.exec<RowOf>(walkRowsSql(anchorless), past).toArray()),
         dotless: [run(dotless, past), run(dotless, "g.h")],
       };
@@ -562,30 +563,23 @@ describe("the actor host the walk keys an account by", () => {
   // its whole host; on valid UTF-8 it is main's host, byte for byte.
   it("reads an actor id's host by its bytes, as main did on valid UTF-8", async () => {
     const store = await migratedStore();
-    const uri = "CAST(unhex(?1) AS TEXT)";
-    const statement = `SELECT hex(${uriHostSql(uri)}) AS host, hex(${MAIN_URI_HOST(uri)}) AS main,
-			hex(substr(${uri}, 3)) AS third`;
+    const statement = uriHostStatement(uriHostSql);
     const ids = [
       Uint8Array.from([...asText("https://"), 0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.hhh/u")]),
+      ...EMPTY_HOST_URIS,
       ...fc.sample(uriArbitrary(BOUND), { numRuns: 2_000, seed: 1875 }),
     ];
     const rows = await runInDurableObject(store, (_instance, state) =>
-      ids.map((bytes) =>
-        state.storage.sql.exec<{ host: string; main: string; third: string }>(statement, toHex(bytes)).one(),
-      ),
+      ids.map((bytes) => state.storage.sql.exec<UriHostRow>(statement, toHex(bytes)).one()),
     );
     // The amendment's witness: main's cut lost the host's last two letters.
     expect(rows[0]!.host).toBe(toHex(Uint8Array.from([0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.hhh")])));
     expect(rows[0]!.main).toBe(toHex(Uint8Array.from([0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.h")])));
-    let valid = 0;
-    ids.forEach((bytes, n) => {
-      const row = rows[n]!;
-      expect(row.host, toHex(bytes)).toBe(toHex(uriHostOf(bytes, fromHex(row.third))));
-      if (grouped(bytes)) {
-        expect(row.host, toHex(bytes)).toBe(row.main);
-        valid++;
-      }
-    });
+    // An empty host is '', not NULL.
+    expect(rows.slice(1, 1 + EMPTY_HOST_URIS.length).map((row) => [row.host, row.hostNull])).toEqual(
+      EMPTY_HOST_URIS.map(() => ["", 0]),
+    );
+    const valid = ids.filter((bytes, n) => checkUriHost(bytes, rows[n]!)).length;
     expect(valid).toBeGreaterThan(0);
     expect(valid).toBeLessThan(ids.length);
   });

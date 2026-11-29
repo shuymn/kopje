@@ -229,7 +229,8 @@ export function mutesSql(owner: string, x: string, now: string, notifications = 
 // it and substr does not, so character positions would cut the host short. The part after `://` starts past the
 // characters length counts in the bytes up to it, which end at a character boundary on any bytes, and stops at a NUL
 // as substr does (an id without `://` keeps substr's start at its third character); the host is its bytes before the
-// first `/` or `:`. On valid UTF-8 it is the host character positions give, byte for byte. It keys the domain-block
+// first `/` or `:`, cut from the part with a `/` appended, since substr of an empty BLOB is NULL where an empty host
+// is ''. On valid UTF-8 it is the host character positions give, byte for byte. It keys the domain-block
 // walk (accountKeysSql) and the recipient hosts of a delivery's provenance (RECIPIENT_COLUMNS), which the send-time
 // check walks (deliveries.ts sendRefused).
 export function uriHostSql(uri: string): string {
@@ -237,7 +238,7 @@ export function uriHostSql(uri: string): string {
   const rest = `(CASE WHEN ${scheme} THEN substr(${uri}, length(CAST(substr(CAST(${uri} AS BLOB), 1, ${scheme} + 2) AS TEXT)) + 1)
 		ELSE substr(${uri}, 3) END)`;
   const end = (delimiter: string, hex: string) => `instr(CAST(${rest} || '${delimiter}' AS BLOB), x'${hex}')`;
-  return `rtrim(lower(substr(CAST(${rest} AS BLOB), 1, min(${end("/", "2F")}, ${end(":", "3A")}) - 1)), '.')`;
+  return `rtrim(lower(substr(CAST(${rest} || '/' AS BLOB), 1, min(${end("/", "2F")}, ${end(":", "3A")}) - 1)), '.')`;
 }
 
 // The host of an actor id as uriHostSql reads it, by character positions, for inDomainSql's comparison with an

@@ -4,16 +4,16 @@ import { describe, expect, it } from "vitest";
 import { createKopjeDatabase } from "../cli/lib/cutover/kopje-db.js";
 import {
   blockSetsArbitrary,
+  checkUriHost,
+  EMPTY_HOST_URIS,
   checkKey,
-  fromHex,
-  grouped,
   keyArbitrary,
   type KeySeen,
-  MAIN_URI_HOST,
   tally,
   toHex,
   uriArbitrary,
-  uriHostOf,
+  type UriHostRow,
+  uriHostStatement,
   walkStatements,
   type WalkDb,
 } from "../test/domain-walk-reference.js";
@@ -67,16 +67,16 @@ describe("the domain-block walk on Node's SQLite", () => {
   // M1: the actor host the walk keys an account by is cut by bytes, and on valid UTF-8 equals main's character cut.
   it("reads an actor id's host by its bytes, as main did on valid UTF-8", () => {
     const db = createKopjeDatabase();
-    const uri = "CAST(unhex(?1) AS TEXT)";
-    const statement = db.prepare(`SELECT hex(${builders.uriHostSql(uri)}) AS host, hex(${MAIN_URI_HOST(uri)}) AS main,
-			hex(substr(${uri}, 3)) AS third`);
+    const statement = db.prepare(uriHostStatement(builders.uriHostSql));
+    const read = (bytes: Uint8Array) => statement.get(toHex(bytes)) as UriHostRow;
+    expect(EMPTY_HOST_URIS.map((bytes) => [read(bytes).host, read(bytes).hostNull])).toEqual(
+      EMPTY_HOST_URIS.map(() => ["", 0]),
+    );
+    EMPTY_HOST_URIS.forEach((bytes) => checkUriHost(bytes, read(bytes)));
     let [valid, malformed] = [0, 0];
     fc.assert(
       fc.property(uriArbitrary(BOUND), (bytes) => {
-        const row = statement.get(toHex(bytes)) as { host: string; main: string; third: string };
-        expect(row.host, toHex(bytes)).toBe(toHex(uriHostOf(bytes, fromHex(row.third))));
-        if (grouped(bytes)) {
-          expect(row.host, toHex(bytes)).toBe(row.main);
+        if (checkUriHost(bytes, read(bytes))) {
           valid++;
         } else {
           malformed++;
