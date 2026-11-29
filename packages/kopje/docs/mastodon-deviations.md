@@ -2201,6 +2201,13 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 
 (the `MediaAttachment` entity)
 
+- A local status image is JPEG, PNG, GIF, WebP or AVIF by its signature, at most 33,177,600 pixels
+  (`IMAGE_MATRIX_LIMIT`), and is served as PNG for a PNG and WebP for the rest, within 3,840 pixels on its long edge
+  (`FULL_EDGE`, `src/platform/images.ts`). An avatar or header is JPEG, PNG, GIF or WebP (an AVIF is refused), served
+  the same way; its sizing is under "Profile credentials". Mastodon 4.7.5 keeps a JPEG, PNG or WebP as it is, makes a
+  GIF a video, converts HEIC, HEIF and AVIF to JPEG, and fits a status image within 8,294,400 pixels
+  (`media_attachment.rb:64-65,75-97,323-329`). Images' output is PNG or WebP only, the formats whose metadata it
+  discards (MEDIA-3). Accepted, 2026-11-29.
 - A local upload is an image, or, while the media processor accepts uploads ([media-processor.md](media-processor.md)),
   a video or audio file, which is always re-encoded (Mastodon passes an H.264 and AAC MP4 through): video to an H.264
   and AAC MP4 of at most 1080p at 60 fps, 720p at 30 fps past 120 s and 480p at 30 fps past 300 s, audio to MP3; a
@@ -2276,7 +2283,9 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   100,000); its dimension is left out. `duration` is given as the bullet above says. Accepted, 2026-11-29.
 - A remote attachment's `blurhash` is the value it was sent with when it is base83 with at most 5 by 5 components and
   the length they give, as Mastodon's `supported_blurhash?`; Kopje checks the whole string, where Mastodon's character
-  check is line-anchored and keeps a valid first line followed by anything. Mastodon reassigns it, none included, on
+  check is line-anchored (`media_attachment_parser.rb:51-59`): it passes when any one line is base83, and
+  `Blurhash.components` checks only the whole string's length (blurhash 0.1.8), so Mastodon can keep a value of the
+  right length that holds a line break and other characters on its other lines. Mastodon reassigns it, none included, on
   each accepted explicit `Update` (an Update whose version is missing or not newer may refresh only a poll, which
   leaves it as it was); an attachment stored by an earlier release shows null until its next accepted explicit
   `Update`.
@@ -2296,13 +2305,30 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   aside) counts as none. A video's preview is never the video file, which a client would fetch whole as an image, and in
   a status or its history never `null`, which Mastodon for Android takes as an invalid attachment and drops; edit
   history applies the same to versions recorded before, and the public pages show such a video without a poster.
-  `remote_url` and `preview_remote_url` stay the remote URLs, as in Mastodon. An attachment is cached only when it
-  arrived within `MEDIA_CACHE_RETENTION_DAYS` (default 14; 0 keeps every one), and its copy is deleted once stored
-  longer, as Mastodon's media cache retention deletes its copies. Images (JPEG, PNG, GIF, WebP and AVIF) below 16 MiB,
-  at most 16,777,216 pixels, are cached with their metadata stripped, an animated one with a still below 2 MiB; video
-  and audio (MP4, M4A, WebM, MP3, FLAC and WAV) below 40 MiB with a declared length are cached as served; icons below 2
-  MiB. Ogg, HEIC and HEIF, QuickTime and anything past a cap keep the remote URL (Mastodon takes 16 MB images and 99 MB
-  video). The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` with the other remote media.
+  `remote_url` and `preview_remote_url` stay the remote URLs, as in Mastodon.
+- A remote attachment is cached only when it arrived within `MEDIA_CACHE_RETENTION_DAYS` (default 14; 0 keeps every
+  one), and its copy is deleted once stored longer and not fetched again: the attachment then shows its remote URL.
+  Mastodon 4.7.5's `media_cache_retention_period` is unset by default, so nothing is deleted
+  (`vacuum/media_attachments_vacuum.rb:10-13,47-49`), and an attachment whose file it no longer holds is shown through
+  its media proxy, which downloads the file again on request (`media_attachment_serializer.rb:16-38`,
+  `media_proxy_controller.rb:17-23,39-44`). The cache is bounded and disposable (MEDIA-7), and the remote URL is the
+  fallback ([threat-model.md](threat-model.md), "Accepted risks"). Accepted, 2026-11-29.
+- Images (JPEG, PNG, GIF, WebP and AVIF) below 16 MiB, at most 16,777,216 pixels (`REMOTE_IMAGE_MATRIX_LIMIT`; Mastodon
+  allows 33,177,600, and 921,600 for a GIF, `attachmentable.rb:8-9,52-63`), are cached with their metadata stripped:
+  an image between Kopje's limit and Mastodon's is stored there and keeps its remote URL here, and a GIF from 921,600
+  to 16,777,216 pixels is cached here where Mastodon refuses it. An animated image is cached with a still below 2 MiB,
+  or the cached file itself as its `preview_url` when no still can be made. Video and audio (MP4, M4A, WebM, MP3, FLAC
+  and WAV) below 40 MiB with a declared length are cached as served; icons below 2 MiB. These keep the remote URL
+  (Mastodon takes 16 MB images and 99 MB video): Ogg, HEIC and HEIF, QuickTime, Matroska other than WebM, an MP4 whose
+  `moov` box is not within its first 1 MiB (not faststart), an image whose metadata rotates or mirrors it, an AVIF
+  with Exif or XMP items or an image sequence, and anything past a cap (`src/platform/remote-media-bytes.ts`). The
+  Worker decodes no remote image (NET-3), so it caches only what it can check and strip by its bytes. The cache's
+  bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` with the other remote media. Accepted, 2026-11-29.
+- A remote attachment's `meta` is built only from the `width`, `height` and `focalPoint` its sender declared, never
+  from the cached file, so it is null when none is declared and never holds `small` or a video's duration and frame
+  rate (`mediaMeta` in `src/domain/remote-statuses.ts`). Mastodon 4.7.5 ignores the declared dimensions and reads
+  `meta` from the file it downloads (`media_attachment.rb:384-410`, `activity/create.rb:317-324`). The Worker decodes
+  no remote file (NET-3). Accepted, 2026-11-29.
 - A domain block with `reject_media` caches nothing of the accounts it rules (their profile images and attachments)
   or of the emoji named for its domains. Its rule is the longest matching block, so a nearer block without
   `reject_media` keeps its subdomains cached and shown, also when the parent gains the flag after it; Mastodon's
@@ -2316,7 +2342,10 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   15 s, served stale 30 s more and up to 86,400 s on an error, for the anonymous API; 300 s for the instance API;
   60 s for the public pages; 180 s for the embed.
 - Edit history shows each version's attachments as recorded then, its URLs and `blurhash` included, never a cached copy,
-  and withheld as above under a block with `reject_media`; Mastodon shows the current attachment's for every version. A
+  and withheld as above under a block with `reject_media`; Mastodon shows the current attachment's for every version
+  (`status_edit.rb:27-31,85-96`). A version is the JSON recorded with the edit, and a cached file belongs to a current
+  attachment row only; the remote URLs are an accepted risk ([threat-model.md](threat-model.md), "Accepted risks",
+  "every attachment of the edit history"). Accepted, 2026-11-29. A
   version recorded by an earlier release, or converted from an earlier installation, shows `remote_url`,
   `preview_remote_url` and `blurhash` null, except that a withheld converted entry names its stored file as its
   `remote_url` unless that file is on the instance (`snapshotMedia` in `src/domain/statuses.ts`); the current
