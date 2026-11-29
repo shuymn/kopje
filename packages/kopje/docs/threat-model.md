@@ -4517,9 +4517,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `src/platform/stored-bounds.ts`, by key through `sqlite_autoindex_oauth_clients_1`), and presents them as decoded: a
   name of at most 60 code points within 240 bytes and 362 JSON bytes, else `application: null`; a website that is
   well-formed, holds none of the characters that end or split an HTML attribute or a URL (listed in
-  [mastodon-deviations.md](mastodon-deviations.md), Posting), is within 2,000 bytes and parses as an http(s) URL with a
-  host, shown as stored, else `website: null`; registration refuses the same websites after trimming surrounding
-  whitespace (`isAppWebsite` in `src/platform/stored-bounds.ts`; `test/statuses.test.ts` ("application"),
+  [mastodon-deviations.md](mastodon-deviations.md), "Instance and apps"), is within 2,000 bytes and parses as an
+  http(s) URL with a host, shown as stored, else `website: null`; registration refuses the same websites after trimming
+  surrounding whitespace (`isAppWebsite` in `src/platform/stored-bounds.ts`; `test/statuses.test.ts` ("application"),
   `test/status-bounds.test.ts` ("status applications")). Each per-status cap reads at most its own number of rows, each
   status once, through an index that holds only the rows it shows: media_attachments_status (shown attachments),
   status_mentions_shown (mentions that are not silent, migration `0047_status_mentions_shown`) and status_tags.

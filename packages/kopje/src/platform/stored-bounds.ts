@@ -1264,7 +1264,7 @@ const WEBSITE_EXCLUDED = /[\u0000-\u0020\u007f-\u009f"'<>\\^`{|}]|\s/u;
 // its JSON is its UTF-8 bytes and the quotes) with no excluded character, within APP_WEBSITE_LIMIT UTF-8 bytes and
 // APP_WEBSITE_JSON_BYTES as JSON, and an http(s) URL with a host by the WHATWG parser. Mastodon's UrlValidator
 // (Addressable::URI.parse, an http(s) scheme and a host) may accept some of the excluded characters
-// (docs/mastodon-deviations.md, Posting).
+// (docs/mastodon-deviations.md, "Instance and apps").
 export function isAppWebsite(text: string): boolean {
   if (text.length > APP_WEBSITE_LIMIT || !text.isWellFormed() || WEBSITE_EXCLUDED.test(text)) {
     return false;
