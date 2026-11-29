@@ -1267,8 +1267,8 @@ describe("a local member's reads at their caps, on statistics from before the gr
         ),
       );
       expect(answer.output).toEqual([
-        { kind: "answered", reason: "feature-accepted" },
-        { kind: "answered", reason: "feature-accepted" },
+        { kind: "answered", reason: "feature-accepted", jobsPending: false },
+        { kind: "answered", reason: "feature-accepted", jobsPending: false },
       ]);
       // A listing's read of the local rows, and a complete read's deletion of the collections it does not list, which
       // walks the two holding alice's rows and deletes none of them.
