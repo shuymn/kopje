@@ -472,13 +472,14 @@ export const answerFollowRequest = userWriteOperation<
     return { status: answered };
   }
   if (decision === "authorize") {
-    notify(db, { recipientId: viewerId, type: "follow", fromId: requesterId, statusId: null, newFollower: true, now });
+    notify(db, { recipientId: viewerId, type: "follow", fromId: requesterId, statusId: null, now });
   }
   return relationshipResult(db, viewerId, requesterId, now);
 });
 
 // The answer to one pending follow of `viewerId` by `requesterId`, as POST /api/v1/follow_requests/:id/authorize and
-// /reject run it, and as the unlock job (unlock-accepts.ts) authorizes each request.
+// /reject run it, and as the unlock job (unlock-accepts.ts) authorizes each request. An authorized follow takes the
+// acceptance as its time, as Mastodon creates the Follow then (follow_request.rb:33-45); it keeps its id and position.
 export function answerPendingFollow(
   db: Db,
   viewerId: string,
@@ -497,7 +498,11 @@ export function answerPendingFollow(
     return "not_found";
   }
   if (decision === "authorize") {
-    db.run("UPDATE follows SET state = 'accepted' WHERE id = CAST(? AS INTEGER)", request.id);
+    db.run(
+      "UPDATE follows SET state = 'accepted', created_at = ?2 WHERE id = CAST(?1 AS INTEGER)",
+      request.id,
+      new Date(now).toISOString(),
+    );
   } else {
     // A rejected remote Follow is recorded as retracted (retractFollow), so a redelivery of it does not ask again
     // (ID-7); a Misskey pair id is not recorded, and its redelivery asks again (the pair limit). If it

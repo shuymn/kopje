@@ -286,7 +286,9 @@ describe("the instance_* measures", () => {
     expect((await only(w, instance("instance_follows", D))).total).toBe("6");
   });
 
-  it("instance_follows: date a local account's request by the request when the remote Accept comes later", async () => {
+  // C5: a remote Accept dates the follow, as Mastodon's accept_follow! creates the Follow then (accept.rb:27-34,
+  // instance_follows_measure.rb:41). C6, a regression guard: an Accept of an accepted follow changes nothing.
+  it("instance_follows: date a local account's request by the remote Accept's day, which a redelivery keeps", async () => {
     const w = await world();
     const base = await remoteAccountsOn(w, 1, D);
     const remote = String(base + 1).padStart(18, "0");
@@ -307,27 +309,32 @@ describe("the instance_* measures", () => {
     expect((await only(w, instance("instance_follows", D, {}, range))).total).toBe("0");
     // Day B: the inbox Accept, as the Worker hands it to the Store once verified.
     const [actor] = await sql<{ uri: string }>(w.h.store, "SELECT uri FROM accounts WHERE id = ?", remote);
-    const accepted = await storeReceive(
-      w.h.store,
-      actor!.uri,
-      {
-        type: "Accept",
-        id: `${actor!.uri}#accepts/1`,
-        object: { id: row!.uri, type: "Follow", actor: null, object: null },
-      },
-      Date.parse(dayA) + 2 * DAY_MS,
-    );
-    expect(accepted).toMatchObject({ applied: true });
-    expect(await sql(w.h.store, "SELECT state, created_at FROM follows WHERE uri = ?", row!.uri)).toEqual([
-      { state: "accepted", created_at: row!.created_at },
-    ]);
+    const accept = (at: number) =>
+      storeReceive(
+        w.h.store,
+        actor!.uri,
+        {
+          type: "Accept",
+          id: `${actor!.uri}#accepts/1`,
+          object: { id: row!.uri, type: "Follow", actor: null, object: null },
+        },
+        at,
+      );
+    const acceptedAt = Date.parse(dayA) + 2 * DAY_MS;
+    expect(await accept(acceptedAt)).toMatchObject({ applied: true, reason: "follow-accepted" });
+    const accepted = [{ state: "accepted", created_at: new Date(acceptedAt).toISOString() }];
+    expect(await sql(w.h.store, "SELECT state, created_at FROM follows WHERE uri = ?", row!.uri)).toEqual(accepted);
     expect(await only(w, instance("instance_follows", D, {}, range))).toMatchObject({
       total: "1",
-      data: [point(day(0), "1"), point(day(1), "0"), point(day(2), "0")],
+      data: [point(day(0), "0"), point(day(1), "0"), point(day(2), "1")],
     });
+    // The same Accept a day later: a duplicate, and the follow keeps its acceptance's time.
+    expect(await accept(acceptedAt + DAY_MS)).toMatchObject({ applied: false, reason: "duplicate" });
+    expect(await sql(w.h.store, "SELECT state, created_at FROM follows WHERE uri = ?", row!.uri)).toEqual(accepted);
   });
 
-  it("instance_followers: date an accepted request by the request (Kopje keeps its created_at)", async () => {
+  // C7: the authorization dates the follow (instance_followers_measure.rb:41, follow_request.rb:33-45).
+  it("instance_followers: date a request authorized through the API by the authorization", async () => {
     const w = await world();
     await sql(w.h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", w.alice.id);
     await followersOn(w, w.alice.id, 1, D, "pending");
@@ -338,6 +345,7 @@ describe("the instance_* measures", () => {
     );
     const range = { start_at: "2026-10-01", end_at: "2026-10-02" };
     expect((await only(w, instance("instance_followers", D, {}, range))).total).toBe("0");
+    w.h.now.mockReturnValue(Date.parse("2026-10-02T09:00:00.000Z"));
     const authorized = await w.h.request(
       `/api/v1/follow_requests/${request!.id}/authorize`,
       bearer(w.alice.token, { method: "POST" }),
@@ -345,7 +353,7 @@ describe("the instance_* measures", () => {
     expect(authorized.status).toBe(200);
     expect(await only(w, instance("instance_followers", D, {}, range))).toMatchObject({
       total: "1",
-      data: [point("2026-10-01", "1"), point("2026-10-02", "0")],
+      data: [point("2026-10-01", "0"), point("2026-10-02", "1")],
     });
   });
 

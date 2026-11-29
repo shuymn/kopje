@@ -34,6 +34,7 @@ import {
 } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { BUILD, migratedStore, deferred, drainDeliveries } from "./helpers";
+import { storeReceive } from "./inbox-store-helpers";
 import { newClient, VAPID } from "./push-helpers";
 import { observedSql } from "./read-helpers";
 import { byText } from "./sort";
@@ -856,16 +857,37 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
     const stale = await remoteAccount(h.store, "stale", "stale.example");
     const requested = await remoteAccount(h.store, "requested", "requested.example");
     const distant = await remoteAccount(h.store, "distant", "distant.example");
+    // C8: a request older than the cutoff whose Accept arrived after it is a recent follow, as Mastodon's Follow is
+    // created at the Accept (accept.rb:27-34, account_reach_finder.rb:34-40).
+    const accepting = await remoteAccount(h.store, "accepting", "accepting.example");
+    const acceptingFollow = "https://kopje.test/follows/accepting";
     await sql(
       h.store,
-      `INSERT INTO follows (account_id, target_account_id, state, created_at) VALUES
-				(?1, ?2, 'accepted', ?5), (?1, ?3, 'accepted', '2020-01-01T00:00:00.000Z'), (?1, ?4, 'pending', ?5)`,
+      `INSERT INTO follows (account_id, target_account_id, state, uri, created_at) VALUES
+				(?1, ?2, 'accepted', NULL, ?5), (?1, ?3, 'accepted', NULL, '2020-01-01T00:00:00.000Z'),
+				(?1, ?4, 'pending', NULL, ?5), (?1, ?6, 'pending', ?7, ?8)`,
       alice.id,
       followed,
       stale,
       requested,
       new Date(NOW - 60_000).toISOString(),
+      accepting,
+      acceptingFollow,
+      new Date(NOW - RECENT_MS - 24 * 60 * 60 * 1000).toISOString(),
     );
+    const [acceptingActor] = await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", accepting);
+    expect(
+      await storeReceive(
+        h.store,
+        acceptingActor!.uri,
+        {
+          type: "Accept",
+          id: `${acceptingActor!.uri}#accepts/1`,
+          object: { id: acceptingFollow, type: "Follow", actor: null, object: null },
+        },
+        NOW - 60 * 60 * 1000,
+      ),
+    ).toMatchObject({ applied: true, reason: "follow-accepted" });
     await post(h, alice, { status: "@dan@dm.example just you", visibility: "direct" });
     // A direct message older than the cutoff reaches no one (its id is a snowflake of its time, as a status's is).
     const old = ((BigInt(NOW - RECENT_MS - 60_000) << 16n) | 1n).toString();
@@ -891,13 +913,14 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
     expect(await drain(h.store)).toEqual([]);
     await settle(h.store);
     const reach = [
+      "https://accepting.example/inbox",
       "https://dm.example/inbox",
       "https://fans.example/inbox",
       "https://followed.example/inbox",
       "https://requested.example/inbox",
     ];
     const suspension = await drain(h.store);
-    expect(suspension.map((sent) => [sent.type, sent.inbox, sent.suspended])).toEqual(
+    expect(suspension.map((sent) => [sent.type, sent.inbox, sent.suspended]).toSorted(byText)).toEqual(
       reach.map((inbox) => ["Update", inbox, true]),
     );
     expect(suspension[0]!.object).not.toHaveProperty("name");
@@ -905,7 +928,7 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
     expect((await unsuspend(h, admin, alice.id)).status).toBe(200);
     await settle(h.store);
     const restoration = await drain(h.store);
-    expect(restoration.map((sent) => [sent.type, sent.inbox, sent.suspended])).toEqual(
+    expect(restoration.map((sent) => [sent.type, sent.inbox, sent.suspended]).toSorted(byText)).toEqual(
       reach.map((inbox) => ["Update", inbox, false]),
     );
     expect(restoration[0]!.object).toMatchObject({ preferredUsername: "alice", name: "" });

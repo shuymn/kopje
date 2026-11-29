@@ -23,9 +23,10 @@ import { reservationOf } from "./remote-media";
 // - instance_follows: local accounts' accepted follows of the domain's accounts, by follows.created_at.
 // - instance_followers: the domain's accounts' accepted follows of local accounts, by follows.created_at. Every stored
 //   follow has a local side, so both follow measures count what Mastodon's Follow rows of a local account count. A
-//   follow that began as a request keeps the request's time (inbox.ts, accounts.ts authorize), so both series date
-//   it by the request, where Mastodon creates the Follow at acceptance (follow_request.rb:34); the totals count the
-//   stored accepted edges.
+//   follow that began as a request takes its acceptance's time (account-actions.ts answerPendingFollow, inbox.ts
+//   accept), when Mastodon creates the Follow (follow_request.rb:33-45); one accepted before 0.10.0 keeps the
+//   request's (docs/mastodon-deviations.md, "Admin measures and retention"). The totals count the stored accepted
+//   edges.
 // - instance_reports: the reports whose target is on the domain, by reports.created_at.
 // - instance_media_attachments: the bytes Kopje's cache (remote-media.ts, MEDIA-7) holds for the domain's accounts'
 //   attachments, by the attachment row's created_at: each stored attachment file and thumbnail slot's object charge,

@@ -383,6 +383,8 @@ describe("Undo, Accept and Reject (Mastodon and Misskey)", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await ourFollow(t, bob);
+    // An id-less row, as a migration leaves one, requested long before: the Accept dates it (accept.rb:27-34).
+    await sql(t.store, "UPDATE follows SET created_at = '2026-01-01T00:00:00.000Z' WHERE target_account_id = ?", bobId);
     const mastodonAccept = {
       "@context": AS,
       id: `${bob.uri}#accepts/follows/77`,
@@ -391,7 +393,9 @@ describe("Undo, Accept and Reject (Mastodon and Misskey)", () => {
       object: { id: `${LOCAL}/some-follow`, type: "Follow", actor: ALICE_URI, object: bob.uri },
     };
     expect(await t.post(bob, mastodonAccept)).toBe(202);
-    expect((await follows(t.store)).find((f) => f.target_account_id === bobId)?.state).toBe("accepted");
+    expect(await sql(t.store, "SELECT state, created_at FROM follows WHERE target_account_id = ?", bobId)).toEqual([
+      { state: "accepted", created_at: new Date(NOW).toISOString() },
+    ]);
     expect(await counts(t.store, ALICE)).toEqual({ followers_count: 0, following_count: 1 });
 
     const neko = await misskeyActor(t.web, "9abcdefghi", "neko");

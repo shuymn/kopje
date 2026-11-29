@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
+import type { InboundActivity } from "../src/domain/inbox";
 import { suspendLocal, unsuspendLocal } from "../src/domain/suspension";
 import { NEXT_REQUEST, UNLOCK_ACCEPTS_PER_ROUND, unlockAcceptStep } from "../src/domain/unlock-accepts";
 import { jobsRound } from "../src/jobs/queue";
@@ -10,10 +11,14 @@ import { bearer, json, sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import { LEGACY } from "./federation-helpers";
 import { BUILD, migratedStore, runStoreJobs, deferred } from "./helpers";
+import { storeReceive } from "./inbox-store-helpers";
 import { ACCESS, dumpViaRpc, importViaRpc, setAccess } from "./ops-helpers";
 import { QueueSim } from "./queue-sim";
 import { community, domainBlock, follow, getJson, post, remoteAccount, type User } from "./status-helpers";
 import { csrfOf, postForm, signIn } from "./web-helpers";
+
+const DAY = 24 * 60 * 60 * 1000;
+const iso = (at: number) => new Date(at).toISOString();
 
 // Unlocking an account accepts its pending follow requests in rounds (domain/unlock-accepts.ts), each request through
 // the single authorize path, at most UNLOCK_ACCEPTS_PER_ROUND per round; relocking stops it; unavailable and blocked
@@ -69,8 +74,8 @@ async function cursor(store: StoreStub, accountId: string): Promise<string | nul
   return row?.c ?? null;
 }
 
-function round(store: StoreStub) {
-  return runStoreJobs(store, BUILD, { now: NOW });
+function round(store: StoreStub, now = NOW) {
+  return runStoreJobs(store, BUILD, { now });
 }
 
 describe("unlock acceptance", () => {
@@ -233,6 +238,48 @@ describe("unlock acceptance", () => {
     ]);
   });
 
+  // C4: the job's acceptance is the follow's time (update_account_service.rb:25-28 authorizes each request, and
+  // follow_request.rb:33-45 creates the Follow then), so for_not_followers counts the follower from the job's step.
+  it("dates each accepted follow by the job's step, which for_not_followers counts from", async () => {
+    const h = await setup();
+    const { alice } = h.users;
+    const [requester] = await remoteRequests(h.store, alice.id, ["one.example"], 1);
+    await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", iso(NOW - 4 * DAY), requester!);
+    await sql(
+      h.store,
+      "INSERT INTO notification_policies (account_id, for_not_followers) VALUES (?, 'filter')",
+      alice.id,
+    );
+    expect((await patch(h, alice, { locked: false })).status).toBe(200);
+    const accepted = NOW + 60 * 60 * 1000;
+    expect(await round(h.store, accepted)).toMatchObject({ pending: false });
+    expect(await sql(h.store, "SELECT state, created_at FROM follows WHERE account_id = ?", requester!)).toEqual([
+      { state: "accepted", created_at: iso(accepted) },
+    ]);
+    const actor = (await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", requester!))[0]!.uri;
+    // A favourite of each of two statuses: within three days of the step, then once the follow is four days old.
+    const favourited = async (at: number) => {
+      const status = await post(h, alice, { status: `at ${at}` });
+      expect(
+        await storeReceive(
+          h.store,
+          actor,
+          { id: `https://one.example/likes/${at}`, type: "Like", object: status.uri } as InboundActivity,
+          at,
+        ),
+      ).toMatchObject({ applied: true });
+      return sql(
+        h.store,
+        "SELECT filtered FROM notifications WHERE account_id = ? AND type = 'favourite' AND status_id = ?",
+        alice.id,
+        status.id,
+      );
+    };
+    expect(await favourited(accepted + 60 * 60 * 1000)).toEqual([{ filtered: 1 }]);
+    await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", iso(NOW - 4 * DAY), requester!);
+    expect(await favourited(accepted + 2 * 60 * 60 * 1000)).toEqual([{ filtered: 0 }]);
+  });
+
   it("starts no job when nothing is pending, and leaves an unlocked account alone", async () => {
     const h = await setup();
     const { alice } = h.users;
@@ -318,6 +365,8 @@ describe("an authorization that throws (RES-5)", () => {
     const h = await setup();
     const { alice } = h.users;
     const [first, ...rest] = await remoteRequests(h.store, alice.id, ["one.example"], 3);
+    const requestedAt = iso(NOW - 4 * DAY);
+    await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", requestedAt, first!);
     // Its authorization accepts the follow, then fails at the deletion of its follow_request notification.
     await sql(
       h.store,
@@ -338,10 +387,10 @@ describe("an authorization that throws (RES-5)", () => {
     // The cursor passed it (the job is done), it stays pending, and the requests after it were accepted.
     expect(await cursor(h.store, alice.id)).toBeNull();
     expect(await states(h.store, alice.id)).toEqual({ accepted: 2, pending: 1 });
-    expect(await sql(h.store, "SELECT state FROM follows WHERE account_id = ?", first!)).toEqual([
-      { state: "pending" },
+    // Its writes were rolled back, the follow's time with them: still requested, no Accept recorded.
+    expect(await sql(h.store, "SELECT state, created_at FROM follows WHERE account_id = ?", first!)).toEqual([
+      { state: "pending", created_at: requestedAt },
     ]);
-    // Its writes were rolled back: still requested, no Accept recorded.
     expect(await requested()).toEqual([{ 1: 1 }]);
     expect(await accepts(h.store, first!)).toBe(0);
     for (const requester of rest) {

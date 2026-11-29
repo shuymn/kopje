@@ -1,6 +1,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { Db } from "../src/db/sql";
+import { answerPendingFollow } from "../src/domain/account-actions";
 import {
   ARCHETYPE_SQL,
   annualReport,
@@ -389,7 +391,7 @@ describe("the sources", () => {
     expect(counts).toEqual({ statuses: 6, standalone: 2, replies: 1, reblogs: 1, polls: 1 });
   });
 
-  it("counts the year's statuses of every visibility, boosts included, and the followers whose request is in it", async () => {
+  it("counts the year's statuses of every visibility, boosts included, and the followers whose stored time is in it", async () => {
     const w = await world();
     const parent = idIn(YEAR, 1);
     await posts(w, [
@@ -410,6 +412,30 @@ describe("the sources", () => {
     });
     await generated(w);
     expect(await reportRows(w)).toMatchObject([{ statuses: 4, followers: 2 }]);
+  });
+
+  // C9: TimeSeries counts a follow in the year it was accepted (time_series.rb:22-23), when Mastodon creates the
+  // Follow (follow_request.rb:33-45): a request of the year before, authorized in the report's year, counts.
+  it("counts a follower requested the year before and authorized in the report's year", async () => {
+    const w = await world();
+    await sql(
+      w.h.store,
+      "INSERT INTO follows (account_id, target_account_id, state, created_at) VALUES (?, ?, 'pending', ?)",
+      w.bob,
+      w.alice,
+      "2025-12-30T00:00:00.000Z",
+    );
+    const answered = await runInDurableObject(w.h.store, (_instance, state) =>
+      state.storage.transactionSync(() =>
+        answerPendingFollow(new Db(state.storage.sql), w.alice, w.bob, "authorize", Date.UTC(YEAR, 0, 2)),
+      ),
+    );
+    expect(answered).toBe("ok");
+    expect(await sql(w.h.store, "SELECT state, created_at FROM follows WHERE account_id = ?", w.bob)).toEqual([
+      { state: "accepted", created_at: "2026-01-02T00:00:00.000Z" },
+    ]);
+    await generated(w);
+    expect(await reportRows(w)).toMatchObject([{ followers: 1 }]);
   });
 
   it("picks the top status among counted public or unlisted originals with a count, by boosts, ties to the lowest id", async () => {
