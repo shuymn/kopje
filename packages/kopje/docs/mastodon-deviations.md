@@ -3209,6 +3209,12 @@ which serves the instance actor's for `Account.representative`, empty)
 - A request whose `Accept` prefers HTML or names no JSON type answers 406; Mastodon serves the collection whatever the
   `Accept`.
 - No `Cache-Control` is sent; Mastodon lets the collection be cached for three minutes and a page for one.
+- A page lists the same public and unlisted statuses to every reader, signed or not (`getOutbox` in
+  `src/domain/local-notes.ts`; VIS-4, [visibility.md](visibility.md) R4). Mastodon 4.7.5 reads a page through
+  `AccountStatusesFilter` for the signer (`outboxes_controller.rb:56-65`): it also lists private statuses to a signed
+  follower and statuses that mention the signer, and nothing to a signer the account blocks, who here reads what an
+  anonymous fetch reads (`account_statuses_filter.rb:34-59,123-125`). Kopje serves no status to a remote account as a
+  viewer outside the inbox, so no page depends on who signs. Accepted, 2026-11-29.
 
 ### Notifications
 
