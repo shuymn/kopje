@@ -20,4 +20,4 @@ jobs:
   validate:
     permissions:
       contents: read
-    uses: shuymn/github-actions/.github/workflows/renovate.yml@d0aab17cda92d63b130fa1df724d85dcc5f35557 # main
+    uses: shuymn/github-actions/.github/workflows/renovate.yml@e879e361295b825169325cb61a73911db8dc28a6 # main
