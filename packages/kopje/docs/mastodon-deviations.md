@@ -276,19 +276,21 @@ A pull request that fixes a gap removes the exceptions that cite it.
 (`PATCH /api/v1/accounts/update_credentials`, `GET`, `PATCH` and `PUT /api/v1/profile`, the settings page)
 
 - `avatar` and `header` are multipart files; on the API routes they may also be a base64 data URI
-  (`data:<type>;base64,…`) in a JSON, urlencoded, multipart text or query value, decoded as Paperclip decodes it. Any
-  other non-empty text value answers 400 (Paperclip has no handler for it); an empty value reads as absent. Each image
+  (`data:<type>;base64,…`) in a JSON, urlencoded, multipart text or query value; any other non-empty text value answers
+  400, and an empty value reads as absent (Mastodon's handling of each, by route: Request parameters, below). Each image
   must be under 8 MB (8,388,608 bytes is refused) and JPEG, PNG, GIF or WebP by its signature, whatever type a data URI
   declares; AVIF is refused. The multipart body may be 17,858,560 bytes (two files and their part headers beside the
   text). A urlencoded or multipart form's text and the query share 1 MiB in UTF-8 bytes; a JSON body has its own 1 MiB,
-  beside which (as beside any other body type) the query is bounded by Workers' 16 KB URL limit. An otherwise
-  parseable request past its bound answers 413 (within the raw body limit, a form whose parameter shapes conflict
-  answers 400 before the text is counted), so a data
-  URI's image is at most about 786,000 bytes, where Mastodon takes one under 8 MB; a larger image is sent as a
-  multipart file.
-- An image past 33,177,600 pixels answers 422, an error of `avatar` or `header` (Mastodon keeps the account unchanged
-  and answers 200). A GIF has no separate limit of 921,600 pixels, which in Mastodon bounds its own conversion of a
-  GIF.
+  beside which (as beside any other body type) the query is bounded by Workers' 16 KB URL limit. An otherwise parseable
+  request past its bound answers 413 (within the raw body limit, a form whose parameter shapes conflict answers 400
+  before the text is counted), so a data URI's image is at most about 786,000 bytes, where Mastodon takes one under 8
+  MB; a larger image is sent as a multipart file.
+- Mastodon refuses an image past 33,177,600 pixels, and a GIF past 921,600, before it processes the file, for profile
+  images, card images, custom emoji and media alike (`Attachmentable`, `attachmentable.rb:8-9,52-63`); the other
+  sections compare Kopje's pixel limits with these figures. A profile image past 33,177,600 pixels answers 422 here, an
+  error of `avatar` or `header`, where Mastodon keeps the account unchanged and answers 200
+  (`update_account_service.rb:18-21`). Kopje has no separate limit for a GIF, so a GIF between the two figures is stored
+  here and refused by Mastodon.
 - An avatar is cropped to 400×400 around its centre and a smaller one enlarged, as Mastodon's, a GIF too: a 600×300
   GIF is 400×400 here and 200×200 in Mastodon, whose GIF path never enlarges. A header past 750,000 pixels is scaled
   down into a square whose side is the long edge of Mastodon's box, so an Exif-rotated image is boxed the same way;
@@ -306,7 +308,6 @@ A pull request that fixes a gap removes the exceptions that cite it.
   makes animated output only as GIF or WebP.
 - Images uploaded before still renditions were made keep `avatar_static` and `header_static` equal to the image until
   they are replaced, unless `kopje-admin media-rebuild` makes their missing files, which sets an animated one's still.
-- The `preview_url` of an animated upload (status media included) is a still.
 - `indexable` decides whether a status text search with `account_id` reaches the account's public statuses outside the
   viewer's own posts and interactions, as Mastodon's public index does; the interactions are those of Mastodon's
   `searchable_by` (kept boosts, favourites, bookmarks, active mentions, and votes in the poll's current generation). A
@@ -370,6 +371,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
   domains cover, stay pending.
 - While a media rebuild holds its lease, a profile edit answers 503, since replacing an image dooms the upload behind
   it.
+- A profile edit with an image is made through the media upload's pipeline, so it answers 429 as an upload does when the
+  account's or the instance's monthly budget of Images transformations is used up, and 503 when Images' own quota is
+  (`storeProfileImage` in `src/mastodon/media.ts`). Mastodon processes profile images itself and has no such state. The
+  budgets bound what the operator is billed (RES-6 in [threat-model.md](threat-model.md)).
 - Field verification (`fields[].verified_at`, local accounts only) runs in the 5-minute cron's round after a save,
   not at once as Mastodon queues it, one account per round, and checks of an account are at least 5 minutes apart: a
   save during a check waits for its end. A check that ran and did not verify a value is retried only after the next
@@ -382,19 +387,25 @@ A pull request that fixes a gap removes the exceptions that cite it.
   and no dot segment (Mastodon's `verifiable?` also accepts other ports, percent-encoded paths, IPv6 literals and
   more: `test/field-verification.test.ts` lists them). Redirects and the HEAD probe use the default port only; literal
   IPs, local and single-label names, and hosts the instance's domain policy refuses are never contacted.
-- Only a 200 `text/html` or `application/xhtml+xml` page whose Content-Encoding is absent, `identity`, `gzip` or `br`
-  is read, exactly its first 1 MiB after decoding (Mastodon reads to the end of the chunk that crosses 1 MiB), decoded
-  by its BOM, its Content-Type charset, a meta prescan, then UTF-8. No rel=me is found after a `<select>` or `<math>`
-  start tag, after an `<svg>` that holds anything but plain shapes (`<path>`, `<g>`, `<rect>` and the like) and a text
-  `<title>` or `<desc>`, or that is not closed by its own `</svg>`, after a `<noscript>` that holds anything but text
-  and plainly written images, links, iframes, styles and simple elements (a comment, an unlisted tag, a rel=me link, an
-  unfinished tag, NUL, or more than 4,096 characters), inside a `<template>` or after a template that held one, held a
-  table-structure element (`<col>`, `<tr>`, `<td>` and the like) or was not closed by its own `</template>`, or at or
-  after an `<a>` or `<link>` whose rel passes 2,048 characters, and none in a page with `<frameset`
+- The page is read through the web-page sink (NET-3 in [threat-model.md](threat-model.md)), whose rules field
+  verification and link previews share: a redirect chain of at most 3 redirects within 10 seconds in all, where Mastodon
+  gives each response 30 seconds and each read 10 (`request.rb:15,86`); only a 200 `text/html` or
+  `application/xhtml+xml` page whose Content-Encoding is absent, `identity`, `gzip` or `br`, exactly its first 1 MiB
+  after decoding (Mastodon reads to the end of the chunk that crosses 1 MiB); decoded by its BOM, its Content-Type
+  charset, a meta prescan, then UTF-8 (`src/platform/html-charset.ts`). No rel=me is found after a `<select>` or
+  `<math>` start tag, after an `<svg>` that holds anything but plain shapes (`<path>`, `<g>`, `<rect>` and the like) and
+  a text `<title>` or `<desc>`, or that is not closed by its own `</svg>`, after a `<noscript>` that holds anything but
+  text and plainly written images, links, iframes, styles and simple elements (a comment, an unlisted tag, a rel=me
+  link, an unfinished tag, NUL, or more than 4,096 characters), inside a `<template>` or after a template that held one,
+  held a table-structure element (`<col>`, `<tr>`, `<td>` and the like) or was not closed by its own `</template>`, or
+  at or after an `<a>` or `<link>` whose rel passes 2,048 characters, and none in a page with `<frameset`
   (`src/platform/html-scan.ts` states the rules); a page with such markup before its rel=me links does not verify where
   Mastodon's does. The first rel=me is not HEADed when its href is relative or passes 2,048 characters, or when a rel=me
   came after a `<table>` start tag, where a link misplaced in the table can come first in Mastodon's reading: such a
-  page verifies only by a link back among its rel=me hrefs.
+  page verifies only by a link back among its rel=me hrefs. Only the first 32 rel=me `<a>` and `<link>` elements the
+  scan keeps are compared with the link back (`SCAN_LIMITS.relMe` in `src/platform/html-scan.ts`), where Mastodon
+  compares every one (`verify_link_service.rb:29-31`), so a matching link past them does not verify the page, though the
+  first can still verify it by redirecting to the link back. The scan's caps bound what a page costs to read (RES-2).
 - Converted or imported fields past 16 KiB of JSON or 4 entries are never verified.
 
 ### Link previews
@@ -404,9 +415,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `embed_url` is always `''` (a privacy choice: it names a third-party media URL, which Mastodon's web client never
   reads).
 - `authors[].account` is always null, where Mastodon shows the account a page's `fediverse:creator` names when that
-  account's attribution domains cover the page's host. An Account in every status's card would take the status lists
-  past their answer budgets (RES-3), and Kopje stores neither the handle nor remote accounts' attribution domains.
-  Clients lose only the card's link to the author's profile. Accepted, 2026-10-23.
+  account's attribution domains cover the page's host, or when the publisher of the page's host (its
+  `PreviewCardProvider`) is trendable (`fetch_link_card_service.rb:163-168`). An Account in every status's card would
+  take the status lists past their answer budgets (RES-3), and Kopje stores neither the handle nor remote accounts'
+  attribution domains. Clients lose only the card's link to the author's profile. Accepted, 2026-10-23.
 - `missing_attribution` is `true` only for the local account a page's `fediverse:creator` names directly: by its
   username alone or with the instance's domain (in any ASCII case, with one trailing `/`). A creator naming the
   instance by another spelling (the Unicode form of its domain, an explicit port) or by an alias domain names no
@@ -423,16 +435,18 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - A remote status's link is its first `Link` attachment (an `attachment` with a non-blank `href`) whose `href` is an
   `http(s)` URL with an authority (`https://`), as Mastodon 4.7 reads FEP-8967: one of another scheme, without an
   authority (`https:b.example`) or with an empty one that ends the `href` or precedes a query or fragment
-  (`https://?x`), whatever its length, or one that does not parse is skipped; one with an empty authority before a
-  path (`https:///b`) is taken and gives no card; one whose `href` is not a string is skipped, where Mastodon fails the
+  (`https://?x`), whatever its length, or one that does not parse is skipped; one with an empty authority before a path
+  (`https:///b`) is taken and gives no card; one whose `href` is not a string is skipped, where Mastodon fails the
   activity. A `Link` naming a mentioned account's URL or the instance is taken, as Mastodon takes it. Only without one
-  is the link the first of its first 16 anchors that is not a hashtag's (`rel` holding `tag`), a microformats one
-  (`class` holding `u-url` or `h-card`), a mentioned account's URL, relative, of another scheme or the instance's own
-  (by host and non-default port); anchors inside the elements the sanitizer drops whole are not seen. A local status's
-  is the first `http(s)` link of its text that is not the instance's. That link is final: when it is
-  `http`, has a port, names an IP literal or a local name, passes 2,048 characters, holds a character outside printable
-  ASCII or one of ``"<>\^`{|}``, or does not parse, there is no card (Mastodon fetches `http` links and other ports).
-  Hosts the domain policy refuses are never contacted, after any redirect either.
+  is the link taken from the anchors: those with no `href`, a hashtag's (`rel` holding `tag`) and a microformats one
+  (`class` holding `u-url` or `h-card`) are passed over uncounted, and of the first 16 others the link is the first that
+  is not a mentioned account's URL, relative, of another scheme or the instance's own (by host and non-default port);
+  anchors inside the elements the sanitizer drops whole are not seen. Mastodon reads every anchor
+  (`fetch_link_card_service.rb:79-106`); the 16 bound what a status's capture keeps (`CARD_CANDIDATES` in
+  `src/domain/link-cards.ts`). A local status's is the first `http(s)` link of its text that is not the instance's. That
+  link is final: when it is `http`, has a port, names an IP literal or a local name, passes 2,048 characters, holds a
+  character outside printable ASCII or one of ``"<>\^`{|}``, or does not parse, there is no card (Mastodon fetches
+  `http` links and other ports). Hosts the domain policy refuses are never contacted, after any redirect either.
 - The mention test starts from the anchor, so it sees every mention a converted or imported status keeps: a local
   account by its username, a remote one by its actor id or by its stored url, compared in its stored spelling as
   Mastodon compares it. Of the remote accounts that store one url, it reads the first 200 in the order of their rows,
@@ -442,16 +456,19 @@ A pull request that fixes a gap removes the exceptions that cite it.
   such rows count toward the 200 too. Accepted, 2026-11-17.
 - Fetched by a round of the 5-minute cron, at most 6 a round (3 at a time), the most recently due first, not within a
   minute as Mastodon queues them. While more links are due than the rounds fetch, older links wait behind newer ones,
-  and a link still unfetched a day after it was queued is dropped. It gets another status's card of the same URL when
-  one fetched within 14 days qualifies (one of the URL's 8 newest copies, its image usable). So under a backlog the
-  oldest links are the ones dropped: a link near the end of its day when newer ones become due can be dropped where
-  fetching oldest first would have fetched it late. Mastodon queues a job for every eligible link. Accepted,
-  2026-11-29. A claim the round could not run (its budget, its deadline, a policy read that failed) is tried again; one
-  that never finished is retried once, then dropped.
-- Read through the web-page sink (NET-3): `Accept-Language: en, *;q=0.5`, exactly the first 1 MiB of a 200
-  `text/html` or `application/xhtml+xml` page (Mastodon reads to the end of the chunk that crosses it). The scan keeps
-  at most 128 metas and 4 JSON-LD scripts of 32,768 characters each, values of at most 2,048 characters, and the first
-  HTML `<title>` anywhere (Mastodon reads head's). No canonical URL.
+  and a link still unfetched a day after it was queued (when the status was stored, or when an edit reset its card) is
+  dropped. It gets another status's card of the same URL when one fetched within 14 days qualifies (one of the URL's 8
+  newest copies, its image usable). So under a backlog the oldest links are the ones dropped: a link near the end of its
+  day when newer ones become due can be dropped where fetching oldest first would have fetched it late. Mastodon queues
+  a job for every eligible link. Accepted, 2026-11-29. A claim the round could not run (its budget, its deadline, a
+  policy read that failed) is tried again; one that never finished is retried once, then dropped.
+- Read through the web-page sink, as field verification reads a page (its rules: Profile credentials, above), with
+  `Accept-Language: en, *;q=0.5`, where Mastodon sends its configured default locale, for which Kopje has no setting,
+  and asks for and reads `text/html` only (`fetch_link_card_service.rb:48-55`). Mastodon decodes the page by a
+  detector's guess when it is above 60% confident, before the header's charset (`link_details_extractor.rb:286-306`), so
+  a page that is not UTF-8 and declares no charset can show a garbled title here where Mastodon's guess reads it. The
+  scan keeps at most 128 metas and 4 JSON-LD scripts of 32,768 characters each, values of at most 2,048 characters, and
+  the first HTML `<title>` anywhere (Mastodon reads head's). No canonical URL is read (MD-5).
 - oEmbed, as Mastodon tries it before OpenGraph, in at most two GET chains a claim (up to eight HTTP GETs, each chain
   at most 3 redirects): a page then the endpoint it declares, or a host's cached endpoint then the page for OpenGraph
   only. Mastodon fetches the cached endpoint again after it fails (a reused service object); Kopje never fetches a
@@ -466,11 +483,15 @@ A pull request that fixes a gap removes the exceptions that cite it.
   JavaScript's `JSON.parse` (Mastodon: Ruby's), within 10,000 values and 32 levels (past them, OpenGraph); a `version`
   of the number `1` passes as `1.0` does (`JSON.parse` cannot tell them apart). The User-Agent is the cards' own, with
   " Bot".
-- A `type` that is not a string, and a `title`, `author_name` or `provider_name` that is not one, are no card and `''`
-  where Rails would cast them; an oEmbed card with a blank title falls back to OpenGraph, where Mastodon saves it. A
-  `twitter:player` page with a blank title is no card, where Mastodon saves one with its html.
-- `width` and `height` (oEmbed's top-level ones, OpenGraph's `twitter:player:width` and `:height`) are a JSON integer
-  or a string of one to five digits within 0 to 65,535, else 0, where Rails casts more forms and has no ceiling.
+- An oEmbed `type` that is blank to Rails (null, `false`, `[]`, `{}`) falls back to OpenGraph, as in Mastodon
+  (`fetch_oembed_service.rb:102-104`); any other `type` that is not a string is no card, where Rails reads the integers
+  0 to 3 as types (`preview_card.rb:57`). A `title` that is not a string is blank, so the card falls back to OpenGraph,
+  and an `author_name` or `provider_name` that is not a string is `''`, where Rails would cast them. An oEmbed card with
+  a blank title falls back to OpenGraph, where Mastodon saves it. A `twitter:player` page with a blank title is no card,
+  where Mastodon saves one with its html.
+- `width` and `height` (oEmbed's top-level ones, OpenGraph's `twitter:player:width` and `:height`) are a JSON integer or
+  a string of one to five digits within 0 to 65,535, else 0, where Rails casts more forms, and a value past
+  2,147,483,647, which its 4-byte columns cannot hold, fails the job, so no card (`db/schema.rb`, `preview_cards`).
 - A video's `html` is Kopje's fixed template, the twitter:player iframe as Mastodon's serializer sanitizes it
   (`allowfullscreen`, `scrolling` and `frameborder` forced, the sandbox added, a width or height omitted when the
   iframe has none or one past the same rule), from the src alone: an oEmbed `html` must hold exactly one iframe and no
@@ -478,17 +499,22 @@ A pull request that fixes a gap removes the exceptions that cite it.
   a player's, must be an absolute `http(s)` URL of at most 512 bytes (and 512 once `&` is escaped) without a refused
   character. A video without such an iframe is a `link` card with the same fields.
 - A card's image (`og:image`, an oEmbed `link` or `video` card's `thumbnail_url`, a `photo` card's `url`) is fetched
-  only from an `https` URL that passes the same URL rules as the link (Mastodon fetches `http` too), with a final
-  `200` only (Mastodon reads any `2xx`); `image_description` is `og:image:alt` (`''` for oEmbed), shown with or without
-  an image. Images are off by default and fetched by a round of the 5-minute cron, at most 3 a round, one at a time;
-  the month's starts are capped by `IMAGES_CARD_MONTHLY_TRANSFORMS` (attempts, not stored images: each image charges
-  one before its WebP and one before the RGBA its blurhash is computed from, which Images may bill as one
-  transformation; a start whose output is refused still counts).
+  only from an `https` URL that passes the same URL rules as the link (Mastodon fetches `http` too), with a final `200`
+  only (Mastodon reads any `2xx`); `image_description` is `og:image:alt` (`''` for oEmbed), shown with or without an
+  image. Images are off by default: each costs Images transformations billed to the operator, and a card image is served
+  only as Images output (MEDIA-3), so every card's `image` is null until `IMAGES_CARD_MONTHLY_TRANSFORMS` is set
+  ([setup.md](setup.md)). Accepted, 2026-11-14. They are fetched by a round of the 5-minute cron, at most 3 a round, one
+  at a time; the month's starts are capped by `IMAGES_CARD_MONTHLY_TRANSFORMS` (attempts, not stored images: each image
+  charges one before its WebP and one before the RGBA its blurhash is computed from, which Images may bill as one
+  transformation; a start whose output is refused still counts). Once the month's share is used up no image is fetched;
+  an image still waiting 24 hours after its card was recorded is dropped, its card keeping `image` null, and newer ones
+  are fetched when the next month starts.
 - The image is read below 8 MiB (as Mastodon), of JPEG, PNG, GIF or WebP by its signature (AVIF is refused), within
-  16,777,216 pixels (921,600 for a GIF; Mastodon allows 33,177,600) and 65,535 pixels an edge, then re-encoded once by
-  Images to a still WebP without any metadata, ICC profile included, of at most 512 KiB (a larger output is no image).
-  Mastodon keeps a small image that is not a GIF as fetched, resizes a larger one in its own format keeping the ICC
-  profile, and turns a GIF into JPEG.
+  16,777,216 pixels, 921,600 for a GIF (Mastodon's figures: Profile credentials, above), and within 65,535 pixels on
+  each edge of its output (of the source itself when it is stored unresized, at 230,400 pixels or fewer, below), then
+  re-encoded once by Images to a still WebP without any metadata, ICC profile included, of at most 512 KiB (a larger
+  output is no image). Mastodon keeps a small image that is not a GIF as fetched, resizes a larger one in its own format
+  keeping the ICC profile, and turns a GIF into JPEG.
 - An image of more than 230,400 pixels is resized to fit a square of `floor(sqrt(230400 × L / S))` for its long edge L
   and short edge S, its aspect kept: Images turns the image by its Exif orientation before it resizes, and a square
   bounds the long edge either way. Mastodon rounds each edge, so Kopje's long edge is at most one pixel shorter
@@ -503,15 +529,19 @@ A pull request that fixes a gap removes the exceptions that cite it.
   card names it. A card copied from another status whose image failed is fetched again (Mastodon's `missing_image?`).
 - The endpoint cache holds at most 2,048 hosts (a new host past them is not cached), for 24 hours from when the page
   declared it; a failed cached endpoint does not renew it.
-- JSON-LD shapes Mastodon fails on or reads oddly (an `@type` that is an array, a number in the root array, a string
-  author read as a substring) are skipped; a language-tagged `headline` or `description` is read as its `@value`, as
-  Mastodon does, and a value that is not a string, such an `@value` included, reads as absent; times are read as ISO
-  8601 only, an offset past 23 hours or 59 minutes refused. The texts' second decoding follows HTMLEntities (a numeric
-  reference to its code point, a double-escaped NUL then removed), but keeps a reference to a surrogate or past
-  U+10FFFF as written, where Mastodon raises, and reads names by the HTML5 table. The texts are cut to their bounds,
-  Kopje's own (Mastodon bounds only the url): a title of 512 JSON-escaped UTF-8 bytes, a description of 1,024, an
-  author or provider name of 512 each; an author or provider URL past 1,024 bytes or with a refused character is
-  dropped (`''`).
+- JSON-LD shapes Mastodon fails on or reads oddly (an array or a number as an item of the root array, which raises, and
+  a string author, read as a substring) are skipped, and an object whose `@type` is an array is passed over, as in
+  Mastodon (`link_details_extractor.rb:64-71,103-108`); a language-tagged `headline` or `description` is read as its
+  `@value`, as Mastodon does, and a value that is not a string, such an `@value` included, reads as absent; times are
+  read as ISO 8601 only, an offset past 23 hours or 59 minutes refused. The texts' second decoding follows HTMLEntities
+  (a numeric reference to its code point, a double-escaped NUL then removed), but keeps a reference to a surrogate or
+  past U+10FFFF as written, where Mastodon raises, and reads names by the HTML5 table. The texts are cut to their
+  bounds, Kopje's own (Mastodon bounds only the url): a title of 512 JSON-escaped UTF-8 bytes, a description of 1,024,
+  an author or provider name of 512 each, and `image_description` (`og:image:alt`) of 256
+  (`CARD_IMAGE_DESCRIPTION_JSON_BYTES`); an author or provider URL past 1,024 bytes or with a refused character is
+  dropped (`''`), and a JSON-LD author `url` is kept only when it is an absolute `http(s)` URL, else `''`, where
+  Mastodon stores the value as written (`link_details_extractor.rb:69-71,199-201`). The bounds keep a status with its
+  card within the answer budgets (RES-3).
 - A failure attaches nothing, where Mastodon may attach an older card of a redirect's or canonical URL.
 - Each status keeps its own copy: a status that links a URL another status fetched within 14 days copies that card
   without a request, but a later fetch does not update earlier copies, and an edit that keeps the URL fetches it again
