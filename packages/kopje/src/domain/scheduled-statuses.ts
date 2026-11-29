@@ -79,7 +79,7 @@ export const PUBLISH_ROUND = 25;
 // request chose, or the author's default when it chose none, resolved when the post is scheduled (as Mastodon's
 // controller resolves it), by name as the serializer shows it. Ids are strings, and so is a poll's expires_in, as a
 // form sends it.
-export type ScheduledParams = {
+type ScheduledParams = {
   text: string;
   poll: ScheduledPoll | null;
   media_ids: string[] | null;
