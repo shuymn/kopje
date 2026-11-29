@@ -542,16 +542,20 @@ A pull request that fixes a gap removes the exceptions that cite it.
   transformation; a start whose output is refused still counts). The share is read when an image is claimed: once it is
   used up no image is claimed, and the newest are fetched first when the next month starts. The image a card needed most
   recently is fetched first: an image ranks by when it was queued or last named by a new card (a later card naming the
-  same image joins it, and the image is still claimed at most once a 5-minute hold), and a retry keeps its rank; a fetch
-  given back before it was tried waits two holds from its claim, so the round at its hold's end skips it. While more
-  images are pending than the rounds fetch, older images wait behind newer ones, and an image still waiting 24 hours
-  after the last card that named it is dropped, its card keeping `image` null (the day ran from when the image was first
-  queued before this release). So under a backlog the images no card has needed for longest are the ones dropped: an
-  image near the end of its day when newer ones keep coming can be dropped where fetching oldest first would have
-  fetched it late, and a link whose image is dropped this way cannot trend. A round reads the 64 newest pending images
-  and skips those being fetched, so they can let an image at the end of its day be dropped only with more than about 21
-  claims granted within one hold, while the cron grants at most 3 a round. Mastodon downloads a card's image within the
-  card's own fetch. Accepted, 2026-11-29.
+  same image joins it, and the image is still claimed at most once a 5-minute hold), and a retry keeps its rank;
+  Mastodon downloads a card's image within the card's own fetch. The order is accepted, 2026-11-29. A claim the round
+  did not start is released due at once, as before. A claim that started and is given back for a reason that is not the
+  image's (a policy read, a budget, a deadline, Images' quota, a storage put) waits past its hold 5 minutes doubled for
+  each earlier claim of the image, at most 256 holds, so an image given back at every claim is claimed at most 9 times
+  in 24 hours. While more images are pending than the rounds fetch, older images wait behind newer ones, and an image
+  still waiting 24 hours after the last card that named it is dropped, its card keeping `image` null (the day ran from
+  when the image was first queued before this release). So under a backlog the images no card has needed for longest are
+  the ones dropped: an image near the end of its day when newer ones keep coming can be dropped where fetching oldest
+  first would have fetched it late, and a link whose image is dropped this way cannot trend. A round reads the 64 newest
+  pending images and skips those being fetched or waiting, so they can let an image at the end of its day be dropped
+  only with more than about 21 claims granted within one hold, while the cron grants at most 3 a round, or with images
+  that keep being given back. Newer images given back at every claim can delay an older one by a bounded number of
+  rounds (two groups of 3 hold it back for 4 rounds) where fetching oldest first would have fetched it sooner.
 - The image is read below 8 MiB (as Mastodon), of JPEG, PNG, GIF or WebP by its signature (AVIF is refused), within
   16,777,216 pixels, 921,600 for a GIF (Mastodon's figures: Profile credentials, above), and within 65,535 pixels on
   each edge of its output (of the source itself when it is stored unresized, at 230,400 pixels or fewer, below), then

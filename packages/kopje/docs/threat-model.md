@@ -4613,11 +4613,15 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   images
   (`card_images`, migration `0070_card_images`): one row per image URL a card names; a record writes one row, an insert
   or the join of the pending row it names (its `enqueued_at` moved to now, its hold, due time and attempts kept); a
-  pending row is dropped a day after the last card that named it (at most 500 a claim, never an open hold), when no card
-  names it, past a stored bound, or after 2 claims never finished (whose attempt was not given back); a stored row no
-  card names is collected by the claim's GC, at most 64 a claim from a cursor, each given a tombstone due at once, and
-  only while fewer than 100 tombstones are due (the reconciliation's batch), so the GC never holds the due backlog past
-  163 of its own and never delays an upload's tombstone by more than its
+  pending row is dropped a day after the last card that named it (at most 500 a claim, never one whose hold is open by
+  its typed values), when no card names it, past a stored bound, or after 2 claims never finished (whose attempt was not
+  given back); after a lost claim and a refunded one the row reads as an open hold (an attempt left, a due time ahead)
+  until the refund's wait ends, and the refunded claim's fence stays open until the next claim: main has both for one
+  tick and the wait (at most 256 holds) lengthens them, while only the claim's own Worker holds that fence and records
+  once, a late put is reconciled through the claim's tombstone, and the expiry's protection ends with the wait; a stored
+  row no card names is collected by the claim's GC, at most 64 a claim from a cursor, each given a tombstone due at
+  once, and only while fewer than 100 tombstones are due (the reconciliation's batch), so the GC never holds the due
+  backlog past 163 of its own and never delays an upload's tombstone by more than its
   pause (`src/domain/card-images.ts`; `test/card-images.test.ts` ("expires a pending image a day after the last card
   that names it", "collects at most CARD_IMAGE_GC_WALK unreferenced stored
   rows a claim", "pauses while CARD_IMAGE_GC_BACKLOG tombstones are due", "reads at most CARD_IMAGE_GC_WALK stored rows
@@ -5179,10 +5183,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   and the delete of the walked rows whose id fails its projection (before any is claimed, a row whose hold is open by
   its typed values kept) take one tail, a backward range of `card_images_expiry` without a sort, the delete re-reading
   at most 64 index entries only when such a row is seen. Of the walked rows, one whose hold is open by its typed values
-  is skipped and never dropped, then one past a stored bound is dropped before any update, then one not yet due (its
-  attempt given back, due a hold after its hold's end, so the round at its hold's end skips it) is skipped, so no stored
-  row stops a claim; held rows fill the 64 only with more than about 21 claims granted within one hold, while the cron
-  grants 3 a round. Each claim runs alone within 16 seconds (3 ×
+  is skipped and never dropped, then one past a stored bound is dropped before any update, then one whose due time is
+  ahead (a refunded claim's wait: `CARD_IMAGE_HOLD_MS` doubled for each earlier claim, at most 256 holds, past its hold
+  end) is skipped; a claim the round did not start is released due at once. So no stored row stops a claim within the 64
+  the walk reads and the expiry's 500: held or waiting rows fill the 64 only with more than about 21 claims granted
+  within one hold (the cron grants 3 a round) or with rows refunded at every claim, each claimed at most 9 times in 24
+  hours. Each claim runs alone within 16 seconds (3 ×
   16 within the fetches' 50), every Store call and binding call and every output read under its deadline: one GET of
   at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free preflight
   `info()`, the WebP output, its `info()`, and the RGBA output of the same input and transformation for the blurhash),
@@ -5209,9 +5215,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   CARD_IMAGE_CLAIM_WALK pending rows within their day from the latest", "deletes a walked row whose id fails its
   projection among the same rows the walk read", "drops a pending row past a stored bound before any update", "drops 64
   rows whose due time is past its stored rule", "keeps a row whose key is past its stored rule while its hold is open",
-  "keeps a refunded row's rank: a row queued after it comes first", "caps an unattempted record's due time"),
+  "keeps a refunded row's rank: a row queued after it comes first", "caps an unattempted record's due time", "releases
+  an unstarted claim due at once", "waits a refunded claim", "expires past malformed due times"),
   `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer malformed pending row", "fetches a
-  fresh image despite three re-shares", "stores a recovered image a fresh card joins just before its day ends", "9422
+  fresh image despite three re-shares", "gives an older healthy image a slot despite two cohorts", "lets an unstarted
+  healthy image run in the next round", "stores an unstarted image on the last tick of its day", "stores a recovered
+  image a fresh card joins just before its day ends", "9422
   leaves the claim unattempted", "9422 from the RGBA output keeps the
   image without a blurhash", "stores an image without a blurhash, and stops the round, when the share runs out between
   its outputs", "an RGBA output given up keeps its slot", "cancels an RGBA read given up", "a stalled

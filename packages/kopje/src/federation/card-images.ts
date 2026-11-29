@@ -44,8 +44,8 @@ import {
 //   1. claims (claimCardImages) at every share, so the Store's expiry and image GC run at 0 too, with fresh file
 //      tokens only while IMAGES_CARD_MONTHLY_TRANSFORMS is above 0 and no call a round gave up is still running;
 //   2. runs its claims one at a time, each within CARD_IMAGE_CLAIM_MS and the fetches' window CARD_IMAGE_FETCHES_MS;
-//   3. releases the claims it did not start, one by one (unattempted), within the round's end, and starts none after a
-//      claim that stops the round (I10, I11, a lost or budget claim) or while a given-up call runs.
+//   3. releases the claims it did not start, one by one (released: due at once), within the round's end, and starts
+//      none after a claim that stops the round (I10, I11, a lost or budget claim) or while a given-up call runs.
 // One claim (runClaim):
 //   I0   a source the sink refuses (webPageUrlRefusal) is no image, before any network step;
 //   I1   the sink failing (blocked, refused, redirects, network, a timeout before the claim's deadline, a status other
