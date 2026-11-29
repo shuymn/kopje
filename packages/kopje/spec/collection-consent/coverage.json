@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "1721f151a87664b4d3b84b38a9d68c4b328de797",
+  "confirmed": "19156ea8cea0de3e7683cd851fef562b6ca0a5e5",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,7 +12,7 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "8c746e7ddad7fad9fc090388d5dbdc9cff2a872a"
+      "blob": "b51bf583487ce88895558e7105f3a80c7805c48e"
     },
     {
       "path": "src/federation/inbound.ts",
@@ -24,7 +24,7 @@
       "path": "src/domain/inbound-feature-requests.ts",
       "functions": ["answerFeatureRequest"],
       "spec": "CollectionConsentKopje.tla Decide (K1) and ApplyFetch (K1b): the availability gate, the existing-collection path for a collection stored since the fetch, and the outdated mark when the instrument stores one",
-      "blob": "7ecbaaecc3d11e3db43743ac2fc08947b09e5a02"
+      "blob": "c35668da9b268bebf6931c12191edcb7f104046d"
     },
     {
       "path": "src/domain/feature-answers.ts",
