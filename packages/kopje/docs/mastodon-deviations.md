@@ -1749,11 +1749,27 @@ R38 in [visibility.md](visibility.md))
 - A `suspend` block deletes no content of the accounts it covers: they are unavailable while it lasts, and their
   statuses and profiles show again once it is lifted. Mastodon's `BlockDomainService#suspend_accounts!` runs
   `DeleteAccountService`, which keeps only the statuses its unresolved reports name, discarded in Mastodon 4.7.5
-  (`deleted_at` set, for its moderators alone).
+  (`deleted_at` set, for its moderators alone; `block_domain_service.rb:44-49`). The rows are kept so that the block
+  stays reversible: the files cached of the accounts it covers are deleted as the cron's validity walk reaches them
+  (`slotEligibleSql` in `src/domain/remote-media.ts`), their texts and profiles stay hidden, and a status whose
+  origin's `Delete` never arrived shows again once the block is lifted. Accepted, 2026-11-14.
+- A suspended account, local or remote, is not purged after 30 days: it stays stored and unavailable until it is
+  unsuspended. Mastodon 4.7.5 deletes a suspended account's data 30 days after the suspension
+  (`account_deletion_request.rb:13`, `scheduler/suspended_user_cleanup_scheduler.rb:32-35`), or at once through
+  `DELETE /api/v1/admin/accounts/:id`, which Kopje withholds (MD-2). Accepted, 2026-11-14.
 - A child `noop` block exempts the accounts of its subdomains from a parent's `suspend`; Mastodon suspends
   `Account.by_domain_and_subdomains` of the suspending block.
-- Severing writes no `severed_relationships` notification (Mastodon's `block_domain_service.rb` writes them).
-- Severity `silence` is refused with 422 on create and update.
+- Severing writes no `severed_relationships` notification, neither for an instance domain block nor for a user's own
+  domain block, so the members lose their follows with the domain unnotified. Mastodon 4.7.5 writes one for each
+  (`block_domain_service.rb:52-64`, `after_block_domain_from_account_service.rb:60-65`). Kopje stores no severance
+  events, and at this scale the admin who blocks a domain can tell the members. Accepted, 2026-11-14.
+- Severity `silence` is refused with 422 on create and update: Kopje has no silencing, and refusing is safer than
+  accepting a block without effect. `silence` is Mastodon's default severity (`domain_block.rb:14,24`), so a create
+  that sends no `severity` is refused too. Accepted, 2026-11-14.
+- A block's domain of more than 8 labels (`MAX_BLOCK_LABELS`) and a comment longer than 1,000 characters
+  (`MAX_BLOCK_COMMENT`) answer 422, which bound the live rule's suffix walk and a page of blocks; Mastodon 4.7.5 bounds
+  only a domain's length and labels (`domain_validator.rb:4-7,29`) and no comment ([visibility.md](visibility.md),
+  "Instance domain blocks"). Accepted, 2026-11-29.
 - A host is ruled and claimed without every trailing dot: the block of `blocked.example` covers an actor, an inbox or a
   fetch on `blocked.example..`, and an actor whose id is there claims `<username>@blocked.example`, stored once
   WebFinger confirms it (`hostDomain` in `src/platform/domain-name.ts`, `uriHostSql` in `src/domain/audience.ts`; R38 in
@@ -1764,9 +1780,17 @@ R38 in [visibility.md](visibility.md))
   `DomainBlock.rule_for` matches the host's `domain_variants`, whose `split('.')` drops every trailing empty label
   (`domain_block.rb:68-75`, `domain_normalizable.rb:21-24`). Kopje keeps one key for every check, in the Worker and in
   SQL, and the handle on the domain without its dots. Accepted, 2026-11-17.
-- A suspended actor's `Update` is not applied, as no profile of an unavailable account is refreshed; Mastodon's
-  `process_collection_service.rb` applies it.
-- Unsuspension does not fetch the account again; Mastodon's `unsuspend_account_service.rb` refetches it.
+- An individually suspended actor's `Update` of a status is ignored, so an edit it makes during the suspension stays
+  unapplied after it. Mastodon 4.7.5 admits a suspended actor's `Update` (`process_activity_service.rb:87-93`) and
+  applies it to a status it holds (`activity/update.rb:29-43`). Neither refreshes such an actor's profile: Mastodon
+  updates its addresses (inbox, shared inbox, outbox, followers, following, `url`) and not its profile
+  (`process_account_service.rb:213-217,222-233`), and Kopje only its inbox and shared inbox, from its fetched document
+  (`refreshRouting` in `src/domain/remote-actors.ts`), so its `Reject`s reach a current inbox. The suspension holds the
+  actor's content as it was ([visibility.md](visibility.md), R38). Accepted, 2026-11-29.
+- Unsuspension does not fetch the account again: it is one Store transaction, which fetches nothing
+  (`unsuspendRemote` in `src/domain/remote-suspension.ts`). Mastodon refetches the actor alone
+  (`unsuspend_account_service.rb:23-37`), to learn of a suspension or deletion at its origin; Kopje applies a
+  suspended actor's `Delete` of itself while it is suspended, so its deletion is not missed. Accepted, 2026-11-29.
 - Nothing but retractions is sent to an unavailable account (VIS-30's send-time check); a `Follow` of a local
   account's, a local account's `Accept` of the account's follow, or a local account's `Reject` of the account's
   request, that the check drops is held and sent once the account is available again (visibility.md, "Held
