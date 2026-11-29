@@ -200,18 +200,14 @@ function librarySources(sources: readonly Source[], limit: string, cursor: (colu
 
 // Whether the viewer (?1) holds the status `s` in one of INTERACTIONS (with its probeWhere), or voted in its poll's
 // current generation: each a key seek.
-function libraryProbes(s: string): string[] {
+function libraryProbes(): string[] {
   return [
     ...INTERACTIONS.map(({ table, status, where, probe, probeWhere }) => {
-      const conditions = [
-        `${status} = ${s}.id`,
-        "account_id = ?1",
-        ...[where, probeWhere].filter((c) => c !== undefined),
-      ];
+      const conditions = [`${status} = s.id`, "account_id = ?1", ...[where, probeWhere].filter((c) => c !== undefined)];
       const index = probe === undefined ? "" : ` INDEXED BY ${probe}`;
       return `EXISTS (SELECT 1 FROM ${table}${index} WHERE ${conditions.join(" AND ")})`;
     }),
-    ownVotedSql(`${s}.id`, "?1"),
+    ownVotedSql("s.id", "?1"),
   ];
 }
 
@@ -232,43 +228,40 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
   const minId = minCursor === null ? null : p.add(minCursor);
   const cursor = (column: string) =>
     `${maxId === null ? "" : `AND ${column} < ${maxId}`} ${minId === null ? "" : `AND ${column} > ${minId}`}`;
-  // `author`'s window of originals, the viewer's windows of INTERACTIONS and the polls of the viewer's newest votes
-  // (see above). Two CTEs: the Store's SQLite allows five terms per compound SELECT. The conditions are judged outside
-  // the candidates.
-  const libraryCandidates = (author: string) =>
-    `${sourceWindow(ORIGINALS, author, limit, cursor)}
+  const accountId = input.accountId === undefined ? undefined : resolveAccountId(db, input.accountId);
+  if (accountId === null) {
+    return [];
+  }
+  const author = accountId === undefined ? "?1" : p.add(accountId);
+  let candidates = sourceWindow(ORIGINALS, author, limit, cursor);
+  let libraryCte = "";
+  const scope: string[] = [];
+  // An explicit search of the viewer's own account uses only the originals window and still applies listableSql.
+  if (accountId !== viewerId) {
+    // `author`'s window of originals, the viewer's windows of INTERACTIONS and the polls of the viewer's newest votes
+    // (see above). Two CTEs: the Store's SQLite allows five terms per compound SELECT. The conditions are judged outside
+    // the candidates.
+    libraryCte = `library(id) AS (${librarySources(INTERACTIONS, limit, cursor)}),\n\t\t`;
+    candidates += `
 			UNION SELECT id FROM library
 			UNION SELECT id FROM (${ownVotedPollsSql("?1", limit)}) WHERE 1 ${cursor("id")}`;
-  let candidates: string;
-  let library: string | null = librarySources(INTERACTIONS, limit, cursor);
-  const scoped: string[] = [];
-  if (input.accountId === undefined) {
-    // The viewer's library: their own statuses, and those a probe finds.
-    candidates = libraryCandidates("?1");
-    scoped.push(`(${["s.account_id = ?1", ...libraryProbes("s")].join("\n\t\t\tOR ")})`);
-  } else {
-    const accountId = resolveAccountId(db, input.accountId);
-    if (accountId === null) {
-      return [];
-    }
-    const author = p.add(accountId);
-    if (accountId === viewerId) {
-      // The viewer's own statuses: every one is theirs to search, and listableSql still decides.
-      candidates = sourceWindow(ORIGINALS, author, limit, cursor);
-      library = null;
+    const eligible = libraryProbes();
+    if (accountId === undefined) {
+      // The viewer's library: their own statuses, and those a probe finds.
+      eligible.unshift("s.account_id = ?1");
     } else {
       // Another account's statuses the viewer may search (see above).
+      scope.push(`s.account_id = ${author}`);
       const indexable =
         db.first<{ indexable: number }>(
           `SELECT 1 AS indexable FROM accounts INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE id = ? AND indexable = 1`,
           accountId,
         ) !== undefined;
-      candidates = libraryCandidates(author);
-      scoped.push(
-        `s.account_id = ${author}`,
-        `(${[...(indexable ? ["s.visibility = 'public'"] : []), ...libraryProbes("s")].join("\n\t\t\tOR ")})`,
-      );
+      if (indexable) {
+        eligible.unshift("s.visibility = 'public'");
+      }
     }
+    scope.push(`(${eligible.join("\n\t\t\tOR ")})`);
   }
   const matches = (variants: string[]) =>
     `(${variants.map((variant) => `instr(s.search_text, ${p.add(variant)}) > 0`).join(" OR ")})`;
@@ -277,14 +270,14 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
     "s.search_text IS NOT NULL",
     ...include.map(matches),
     ...exclude.map((variants) => `NOT ${matches(variants)}`),
-    ...scoped,
+    ...scope,
   ];
   return read
     .select(
       db,
       "listable",
       {
-        with: `WITH ${library === null ? "" : `library(id) AS (${library}),\n\t\t`}candidates(id) AS (${candidates})`,
+        with: `WITH ${libraryCte}candidates(id) AS (${candidates})`,
         // The candidates outside, each status looked up by id (as searchHashtags' visible statuses below).
         from: "candidates c CROSS JOIN",
         join: `INDEXED BY ${STATUSES_ID_INDEX} ON s.id = c.id`,

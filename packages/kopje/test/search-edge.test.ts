@@ -62,24 +62,30 @@ describe("library cursors reach past each source window", () => {
   }
 });
 
+async function bobFillerSearch(count: number) {
+  const { h, statusIds } = await fixture();
+  const { bob, carol } = h.users;
+  const base = 300000000000000000n;
+  await fillerStatuses(h, bob.id, count, base);
+  const id = (i: number) => String(base + BigInt(i));
+  const ids = (extra?: string) => statusIds("filler", extra, carol.token);
+  return { h, id, ids };
+}
+
 // The vote window of a search without account_id (#1888): its cursors apply outside its LIMIT, which counts the
 // viewer's newest vote rows, and a vote names a candidate that any rule may make eligible.
 describe("the library's vote window", () => {
   // bob's `count` public statuses matching "filler", the oldest first, each with a poll; carol is the viewer.
   async function voting(count: number) {
-    const { h, search } = await fixture();
+    const { h, id, ids } = await bobFillerSearch(count);
     const { bob, carol } = h.users;
-    await fillerStatuses(h, bob.id, count, 300000000000000000n);
     await sql(
       h.store,
       `INSERT INTO polls (status_id, options, tallies, multiple) SELECT id, '["a","b"]', '[0,0]', 1 FROM statuses WHERE account_id = ?`,
       bob.id,
     );
-    const id = (i: number) => String(300000000000000000n + BigInt(i));
-    const vote = (i: number, voter = carol.id, choice = 0) =>
-      sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, ?)", id(i), voter, choice);
-    const ids = async (extra = "") =>
-      (await search("filler", `&type=statuses${extra}`, carol.token)).statuses.map((s) => s.id);
+    const vote = (i: number, voter = carol.id) =>
+      sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, ?)", id(i), voter, 0);
     return { h, id, vote, ids };
   }
 
@@ -173,17 +179,13 @@ describe("the library's vote window", () => {
 describe("account_id candidates reach past the account's window", () => {
   // `count` public statuses by bob matching "filler", the oldest first; carol is the viewer.
   async function scoped(count: number) {
-    const { h, search } = await fixture();
+    const { h, id, ids } = await bobFillerSearch(count);
     const { bob, carol } = h.users;
-    await fillerStatuses(h, bob.id, count, 300000000000000000n);
-    const id = (i: number) => String(300000000000000000n + BigInt(i));
     const poll = async (i: number) => {
       await sql(h.store, `INSERT INTO polls (status_id, options, tallies) VALUES (?, '["a","b"]', '[0,0]')`, id(i));
       await sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, 0)", id(i), carol.id);
     };
-    const ids = async (extra = "") =>
-      (await search("filler", `&type=statuses&account_id=${bob.id}${extra}`, carol.token)).statuses.map((s) => s.id);
-    return { h, id, poll, ids };
+    return { h, id, poll, ids: (extra = "") => ids(`&account_id=${bob.id}${extra}`) };
   }
 
   it("returns the one status the viewer favourited or voted in, past the account's newest 2,500 (P6.5)", async () => {
@@ -238,6 +240,17 @@ describe("account_id candidates reach past the account's window", () => {
     expect(await ids(below)).toEqual([id(0)]);
   }, 60_000);
 });
+
+// The candidates the statement takes, counted by the statement's own CTEs and parameters.
+async function countCandidates(h: SearchHarness, { query, params }: PlannedStatement) {
+  const counted = await sql<{ n: number }>(
+    h.store,
+    `${query.slice(0, query.indexOf("SELECT s.id AS id FROM candidates"))}
+				SELECT count(*) AS n FROM candidates WHERE 1 ${params.map((_, i) => `OR ?${i + 1} IS NULL`).join(" ")}`,
+    ...params,
+  );
+  return counted[0]!.n;
+}
 
 // Runs the search operation over a SqlStorage that counts the rows each statement reads.
 async function rowsRead(
@@ -361,18 +374,13 @@ describe("search work is bounded (RES-7)", () => {
       following: false,
     });
     expect(plans).toHaveLength(1);
-    const { query, params, rows } = plans[0]!;
-    const counted = await sql<{ n: number }>(
-      h.store,
-      `${query.slice(0, query.indexOf("SELECT s.id AS id FROM candidates"))}
-				SELECT count(*) AS n FROM candidates WHERE 1 ${params.map((_, i) => `OR ?${i + 1} IS NULL`).join(" ")}`,
-      ...params,
-    );
+    const statement = plans[0]!;
+    const candidates = await countCandidates(h, statement);
     return {
       ids: value.statuses.map((s) => s.id),
       voted: voted.id,
-      rows,
-      candidates: counted[0]!.n,
+      rows: statement.rows,
+      candidates,
       total: await rowsRead(h, alice.token, { query: "deep", types: ["statuses"] }),
     };
   }
@@ -980,15 +988,9 @@ describe("ranking queries with stale statistics (RES-7)", () => {
         ...extra,
       });
       expect(plans).toHaveLength(1);
-      const { query, params, plan, rows } = plans[0]!;
-      // The candidates the statement takes, counted by the statement's own CTEs and parameters.
-      const counted = await sql<{ n: number }>(
-        h.store,
-        `${query.slice(0, query.indexOf("SELECT s.id AS id FROM candidates"))}
-					SELECT count(*) AS n FROM candidates WHERE 1 ${params.map((_, i) => `OR ?${i + 1} IS NULL`).join(" ")}`,
-        ...params,
-      );
-      return { ids: value.statuses.map((s) => s.id), plan, rows, candidates: counted[0]!.n };
+      const statement = plans[0]!;
+      const candidates = await countCandidates(h, statement);
+      return { ids: value.statuses.map((s) => s.id), plan: statement.plan, rows: statement.rows, candidates };
     };
     // With account_id of bob's, and without (#1888: alice's own originals for bob's).
     const both = async () => [
