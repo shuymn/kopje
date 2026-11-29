@@ -755,15 +755,15 @@ against their own instance. TLS is assumed between all parties.
   (`statuses.remote_version`, kept as the remote wrote it whether or not the change wrote history, and compared
   unclamped), so a reordered or repeated one changes no content whenever it arrives; one whose version equals the
   stored one, or names none for a status never edited (no `edited_at`), still refreshes the status's poll (counts, end,
-  voters) and its quote policy, records a changed stamp of the same quote, and has a kept pending or accepted quote of
-  the same quoted status verified again by the job rounds (`refreshQuote` in `src/domain/quotes.ts`; Mastodon's
+  voters) and its quote policy, records a changed stamp of the same quote, and lets the job rounds verify again a kept
+  pending or accepted quote of the same remote quoted status, work already under way continuing as it is
+  (`refreshQuote` in `src/domain/quotes.ts`; Mastodon's
   counterpart is `handle_implicit_update!`, `process_status_update_service.rb:73-83`); an older one, or one that names
   none for an edited status, changes nothing (Mastodon's `process_status_update_service.rb:32-34`), so
   a peer's cached copy from before an edit rolls nothing back; an `Update` dated more than 5 minutes ahead
-  of the Store's clock when the Store applies it (a spooled delivery when it is replayed) is ignored (no change,
-  history or notification) and answered 202, so its sender does not retry it, and a sender whose clock runs more than
-  5 minutes ahead has its edits ignored unless one is applied once the Store's clock is within 5 minutes of it
-  (mastodon-deviations.md, "Retractions and edits of remote statuses"); a status whose
+  of the Worker's clock when the delivery is processed (on replay, the replay's time) is ignored (no change, history
+  or notification) and answered 202, which Mastodon's delivery worker takes as delivered (mastodon-deviations.md,
+  "Retractions and edits of remote statuses"); a status whose
   `Delete` was recorded takes no `Update`. A status Kopje fetches again that it stores under the document's id, by its
   author (search, `/authorize_interaction`, a signed-in poll read, a pin sync, which fetches every status its account's
   featured collection lists on the account's origin, stored or not, and a replies walk, which fetches every node it
