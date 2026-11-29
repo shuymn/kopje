@@ -5199,7 +5199,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   read"), `test/card-image-rounds.test.ts` ("9422 leaves the claim unattempted", "9422 from the RGBA output keeps the
   image without a blurhash", "stores an image without a blurhash, and stops the round, when the share runs out between
   its outputs", "an RGBA output given up keeps its slot", "cancels an RGBA read given up", "a stalled
-  put is unattempted", "starts nothing further once the Store enters maintenance at %s", "derives its budgets, windows
+  put is spent", "starts nothing further once the Store enters maintenance at %s", "derives its budgets, windows
   and the daily claims")).
   The cron invocation (`src/worker.ts`) runs its tasks in parallel `waitUntil`s that share one invocation. The bounded
   contributors, a subtotal and not a bound of the invocation: field links at most 20 requests and 40 DNS lookups, 40
