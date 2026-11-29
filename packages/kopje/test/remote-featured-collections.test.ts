@@ -633,7 +633,7 @@ describe("amplification", () => {
     await held.reached;
     clock.now = (day + 1) * DAY_MS + 100;
     held.release();
-    expect(await round).toBe(false);
+    expect((await round).pending).toBe(false);
     expect(await quota(t, ownerId)).toEqual({ day, used: OWNER_CHECKS_PER_DAY });
     expect(await items(t)).toMatchObject([{ state: ACCEPTED }]);
 

@@ -87,17 +87,24 @@ async function checkOutcome(check: ItemCheck, loader: DocumentLoader): Promise<I
   return authorizes(document, check) ? "match" : "mismatch";
 }
 
-// One round: the claims, their fetches and their outcomes. Returns whether another check is due now.
-export async function checkCollectionItems(env: Env, deps: InboxDeps): Promise<boolean> {
+// One round: the claims, their fetches and their outcomes. pending: another check is due now; delivers: the
+// completion recorded deliveries (a matched item's Add), which the jobs round rings for. `progress.delivers` is set as
+// the completion commits, as syncCollectionsRound sets it, though no later call of the round can throw: a completion
+// whose answer is lost after its commit leaves its deliveries to the delivery cron.
+export async function checkCollectionItems(
+  env: Env,
+  deps: InboxDeps,
+  progress: { delivers: boolean } = { delivers: false },
+): Promise<{ pending: boolean; delivers: boolean }> {
   const build = deps.build(env);
   const store = () => deps.store(env);
   const domain = await callStore(() => store().instanceDomain(build));
   if (domain === null) {
-    return false;
+    return { pending: false, delivers: false };
   }
   const claimed = await callStore(() => store().claimItemChecks(build, { now: deps.now() }));
   if (claimed.checks.length === 0) {
-    return claimed.pending;
+    return { pending: claimed.pending, delivers: false };
   }
   const config = readConfig(env);
   const state: FederationState = { resolvedUsername: null, source: null, storeError: null, ticket: null };
@@ -123,6 +130,7 @@ export async function checkCollectionItems(env: Env, deps: InboxDeps): Promise<b
   if (state.storeError !== null) {
     throw state.storeError;
   }
-  const due = await callStore(() => store().completeItemChecks(build, { now: deps.now(), results }));
-  return claimed.pending || due;
+  const ended = await callStore(() => store().completeItemChecks(build, { now: deps.now(), results }));
+  progress.delivers ||= ended.delivers;
+  return { pending: claimed.pending || ended.pending, delivers: progress.delivers };
 }

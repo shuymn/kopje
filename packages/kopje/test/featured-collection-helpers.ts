@@ -187,8 +187,8 @@ export async function syncAll(t: Setup, loader: Loader = t.web.loader, now = NOW
 }
 
 // One job round's checks at `now`; whether another is due.
-export function checkRound(t: Setup, now = NOW, loader: Loader = t.web.loader): Promise<boolean> {
-  return checkCollectionItems(t.env, { ...inboxDeps(() => t.store, loader), now: () => now });
+export async function checkRound(t: Setup, now = NOW, loader: Loader = t.web.loader): Promise<boolean> {
+  return (await checkCollectionItems(t.env, { ...inboxDeps(() => t.store, loader), now: () => now })).pending;
 }
 
 // The earliest queued check's due time, or null when none is queued.

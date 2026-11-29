@@ -3,6 +3,7 @@ import type { Db } from "../db/sql";
 import { COLLECTION_CHECK_ATTEMPTS, COLLECTION_ITEM_STATES } from "../platform/stored-bounds";
 import { recordItemAdd } from "./collection-documents";
 import { type CollectionOwner, collectionOwnerSql, localCollectionUri } from "./collection-presenter";
+import { outboundMark, outboundSince } from "./deliveries";
 import { writeOperation } from "./operation";
 
 // Checks of remote members' feature authorizations (#1589's D22, Mastodon 4.7.5's ActivityPub::VerifyFeaturedItemService):
@@ -193,9 +194,12 @@ const CLAIMED = `WHERE id = ?1 AND check_token = ?2 AND state = ${COLLECTION_ITE
 
 // A round's outcomes (see the module's header), each applied only under its claim's token to a pending item; a local
 // collection's item that matches has its Add sent, and one whose authorization is gone is revoked. Returns whether an
-// item is due now.
-export const completeItemChecks = writeOperation<{ now: number; results: ItemCheckResult[] }, boolean>(
+// item is due now (pending), and whether the round recorded deliveries (delivers: a matched item's Add), for the jobs
+// round's doorbell.
+type ItemChecksEnded = { pending: boolean; delivers: boolean };
+export const completeItemChecks = writeOperation<{ now: number; results: ItemCheckResult[] }, ItemChecksEnded>(
   (db, { now, results }) => {
+    const mark = outboundMark(db);
     const at = new Date(now).toISOString();
     for (const { item, token, outcome } of results) {
       const row = db.first<{
@@ -284,6 +288,6 @@ export const completeItemChecks = writeOperation<{ now: number; results: ItemChe
         );
       }
     }
-    return checksDue(db, now);
+    return { pending: checksDue(db, now), delivers: outboundSince(db, mark) };
   },
 );

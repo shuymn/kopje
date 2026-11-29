@@ -708,6 +708,50 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
   });
 });
 
+describe("the delivery ring of an item check (D23)", () => {
+  // An Accept that follows a deletion of another of the member's authorizations queues a check of its result
+  // (collection-checks.ts). A check that matches accepts the item and records its Add, which the jobs round rings the
+  // deliveries for after the Worker's families; one that mismatches or fails transiently records nothing and rings for
+  // none. The collection syncs are cleared so that no other family records anything. Fails if the check family's
+  // deliveries wait for the delivery cron.
+  for (const outcome of ["match", "mismatch", "transient"] as const) {
+    it(`${outcome === "match" ? "rings" : "rings for none"} at a check that ends in a ${outcome}`, async () => {
+      const w = await world();
+      const { id, uri, item } = await featuring(w);
+      expect(await deleted(w, authorizationOf(w.member, 1), uri)).toBe(202);
+      const b = authorizationOf(w.member, 2);
+      if (outcome === "transient") {
+        w.t.web.fail(b, 503);
+      } else {
+        serve(w, b, outcome === "match" ? uri : `${uri}-other`);
+      }
+      expect(await w.t.post(w.member, answer(w.member, "Accept", item.activity_uri!, b))).toBe(202);
+      expect(await itemOf(w, id)).toMatchObject({ state: PENDING, candidate_approval_uri: b, check_due_at: NOW });
+      await sql(w.t.store, "DELETE FROM collection_syncs");
+      w.t.queue.pending.length = 0;
+      const env = { ...w.t.env, MAINTENANCE: "off" } as unknown as Env;
+      await jobsRound(
+        env,
+        inboxDeps(() => w.t.store, w.t.web.loader),
+      );
+      expect(w.t.web.fetched.filter((url) => url === b)).toEqual([b]);
+      const after = await itemOf(w, id);
+      expect(after.check_token).toBeNull();
+      const kinds = w.t.queue.pending.map((m) => (m.body as { kind: string }).kind);
+      if (outcome === "match") {
+        expect(after).toMatchObject({ state: ACCEPTED, approval_uri: b });
+        expect(await itemActivities(w.t, item.id)).toEqual(["Add"]);
+        expect(kinds).toContain("deliver");
+      } else {
+        expect(after).toMatchObject({ state: PENDING, approval_uri: null });
+        expect(after.check_due_at).toEqual(outcome === "transient" ? expect.any(Number) : null);
+        expect(await itemActivities(w.t, item.id)).toEqual([]);
+        expect(kinds).not.toContain("deliver");
+      }
+    });
+  }
+});
+
 describe("the request an answer names (D23)", () => {
   // collection_items_activity is not unique: an import can give items of any collection the activity_uri of Kopje's
   // request. The lookup reads at most two rows holding the id however many hold it (a witness growing under the same

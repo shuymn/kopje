@@ -173,10 +173,7 @@ const STORE_FAMILIES: Families = STORE_JOB_FAMILIES.map(({ family, run }) => ({
 // The Worker's families, whose rounds await network work.
 const WORKER_FAMILIES: Families = [
   { family: "collections", run: syncCollectionsRound },
-  {
-    family: "collection_checks",
-    run: async (env, deps) => ({ pending: await checkCollectionItems(env, deps), delivers: false }),
-  },
+  { family: "collection_checks", run: checkCollectionItems },
   { family: "quotes", run: async (env, deps) => ({ pending: await verifyQuotes(env, deps), delivers: false }) },
   { family: "replies", run: async (env, deps) => ({ pending: await walkReplies(env, deps), delivers: false }) },
 ];
@@ -211,8 +208,8 @@ async function runFamilies(families: Families, env: Env, deps: InboxDeps): Promi
 // durable in the Store, so the round is only nudged: one family's failure is logged and stops no other; the Store
 // refusing (maintenance, a retryable or reset error) ends the round with nothing counted (cron resumes it). The
 // deliveries the Store calls recorded are rung before the network work, those the Worker's families recorded (a
-// collection read's answers) after it, and one jobs message asks for the next round while any family has work left
-// (RES-5).
+// collection read's answers, an item check's Add) after it, and one jobs message asks for the next round while any
+// family has work left (RES-5).
 export async function jobsRound(env: Env, deps: InboxDeps): Promise<void> {
   const store = await runFamilies(STORE_FAMILIES, env, deps);
   if (store.delivers) {
