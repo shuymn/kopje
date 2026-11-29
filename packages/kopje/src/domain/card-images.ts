@@ -472,14 +472,16 @@ export const recordCardImage = writeOperation<
   }
   if (outcome.kind === "unattempted") {
     // Started and refunded: the attempt given back, due cardImageBackoffMs(claim) past the claim's hold end, so a row
-    // that keeps being refunded takes geometrically fewer rounds, but never later than a hold before its day ends
-    // (nor before its hold end): the wait never skips its last chance. Capped at the safe integer.
+    // that keeps being refunded takes geometrically fewer rounds, but never later than a hold before its day ends, or
+    // the record's own time when that is later (the refund closes the claim): the wait never skips its last chance.
+    // Capped at the safe integer.
     db.run(
       `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ?2,
-			CASE WHEN typeof(enqueued_at) = 'integer' THEN max(due_at, enqueued_at + ${CARD_IMAGE_EXPIRE_MS - CARD_IMAGE_HOLD_MS})
+			CASE WHEN typeof(enqueued_at) = 'integer' THEN max(?3, enqueued_at + ${CARD_IMAGE_EXPIRE_MS - CARD_IMAGE_HOLD_MS})
 				ELSE due_at + ?2 END, ${SAFE_INTEGER_MAX}) WHERE id = ?1`,
       id,
       cardImageBackoffMs(claim),
+      now,
     );
     return { held: true };
   }
