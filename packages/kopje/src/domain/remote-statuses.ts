@@ -1297,11 +1297,12 @@ function localSearchTarget(db: Db, query: string, now: number): StoredResolution
   return original ? { kind: "status", id, quotesDue: false } : none;
 }
 
-// Stores what was resolved (storeResolved), then answers with it only if the viewer may see it (VIS-1): an account only
-// if account search would find it (findableBySql, R14), a status by the rule of a single status (canView, R3, as
-// Mastodon's ResolveURLService authorizes show?), unless the viewer blocks its author's domain, and a remote collection
-// when R45 shows it (CollectionPolicy#show?). A private object a server answered the instance actor with is stored with
-// its audience and shown to nobody else.
+// Stores what was resolved (storeResolved), then answers with it only if the viewer may see it (VIS-1): an account
+// while it is available and not on a domain the viewer blocks (findableBySql, R14), a moved one included, which
+// account search's own results leave out unless queried by its exact address; a status by the rule of a single status
+// (canView, R3, as Mastodon's ResolveURLService authorizes show?), unless the viewer blocks its author's domain, and a
+// remote collection when R45 shows it (CollectionPolicy#show?). A private object a server answered the instance actor
+// with is stored with its audience and shown to nobody else.
 export const resolveSearch = userWriteOperation.atStoreTime("storeNow")<ResolveInput, ResolveResult>((
   db,
   input,

@@ -1291,12 +1291,17 @@ Search (`/api/v2/search`, `/api/v1/accounts/search`):
   Mastodon lists it first at offset 0 only. So with outranking matches (`bob@remote.example.other` with more followers,
   for `q=bob@remote.example&limit=1`) Kopje lists moved `bob@remote.example` on a later page, once across the pages.
   With `resolve=true`, the resolved account is first at offset 0 and the later pages are cut from the search's own
-  results, as Mastodon's are: a moved account resolved by its own address, behind one outranking match, is answered at
-  offset 0 (resolved) and again at offset 1 (its rank), where Mastodon answers it at offset 0 and nothing at offset 1
-  (`test/account-search-moved.test.ts`). The exact address is what the shared address parser reads (`user@domain`,
-  `@user@domain`, `acct:user@domain`, its domain normalized, so a Unicode spelling finds the punycode one); a query with
-  a second `@` or a space is none. Resolution (`resolve=true`, a URL) answers a moved account, as Mastodon's does.
-  Reason: one ranked sequence cut by `LIMIT` and `OFFSET` skips no account. Accepted, 2026-11-29.
+  results, as Mastodon's are (`account_search_service.rb:199-231`), so a client advancing by the number received can
+  skip an account. For example, `q=alias@alternate.example&resolve=true&limit=1`, whose WebFinger names moved
+  `alias@canonical.example` (A), with unmoved B and C matching after it: offsets 0, 1 and 2 answer `[A]`, `[C]` and
+  `[]`, B never, as Mastodon v4.7.5 answers; while A was unmoved, they answered `[A]`, `[B]`, `[C]`. And a moved account
+  resolved by its own address, behind one outranking match, is answered at offset 0 (resolved) and again at offset 1
+  (its rank), where Mastodon answers it at offset 0 and nothing at offset 1 (`test/account-search-moved.test.ts`). The
+  skip is the one exception to the continuation rule of [engineering.md](engineering.md) ("Queries"). The exact address
+  is what the shared address parser reads (`user@domain`, `@user@domain`, `acct:user@domain`, its domain normalized, so
+  a Unicode spelling finds the punycode one); a query with a second `@` or a space is none. Resolution (`resolve=true`,
+  a URL) answers a moved account, as Mastodon's does. Reason: without `resolve=true`, one ranked sequence cut by `LIMIT`
+  and `OFFSET` skips no account. Accepted, 2026-11-29.
 - `resolve=true` is ignored while the instance does not accept writes (the env's `MAINTENANCE=readonly`, the Store's
   readonly maintenance, an unpublished import): nothing is fetched, and the search answers from local data as without
   it. Mastodon has no such state and resolves whenever it is asked; Kopje could not store what it fetched then, and a

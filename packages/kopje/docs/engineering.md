@@ -120,7 +120,10 @@ Mastodon, decided as [mastodon-deviations.md](mastodon-deviations.md) says.
   RES-7).
 - **A page may hold fewer rows than its limit only when its continuation is derived from the rows it consumed**, so no
   row is skipped (for example, an answer cut by its byte budget links on from the last row it consumed). A row is never
-  dropped after the page's own `LIMIT`/`OFFSET` without the continuation moving past it.
+  dropped after the page's own `LIMIT`/`OFFSET` without the continuation moving past it. One exception follows
+  Mastodon: account search with `resolve=true` puts the resolved account first at offset 0 and cuts every later page
+  from the search's own results, so the account behind it on the first page can be skipped
+  ([mastodon-deviations.md](mastodon-deviations.md), Search).
 - **A range on an optional cursor is a direct range** ([visibility.md](visibility.md), "Read bounds";
   `test-node/range-predicates.test.ts`).
 - **workerd refuses `LIKE` and `GLOB` patterns over 50 bytes**; a pattern is kept within that.
