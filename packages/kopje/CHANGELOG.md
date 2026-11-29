@@ -16,7 +16,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   the point-in-time restore described in [docs/upgrade.md](docs/upgrade.md). Migration `0126_directory_unmoved`
   rebuilds the profile directory's four partial indexes of `accounts` under their names and columns, over the
   discoverable accounts that have not moved: one pass over `accounts` for each, and, as it drops indexes, the upgrade
-  checks every reference of the Store. It rewrites no row and changes no trigger.
+  checks every reference of the Store. It rewrites no row and changes no trigger. On the representative store defined
+  in `test/bench/migration-cost.ts` it took 14,430–14,857 ms (median 14,454 ms) in three runs of the migration bench
+  workflow on a GitHub-hosted runner, in workerd's local Durable Object SQLite, including the Store-wide foreign-key
+  check.
 - `wrangler.jsonc`: no change.
 
 ### Added
