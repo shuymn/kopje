@@ -21,6 +21,7 @@ import {
 } from "../src/domain/timelines";
 import type { Paging } from "../src/domain/web-pages/paging";
 import { webProfilePage } from "../src/domain/web-pages/profile";
+import { readWindow } from "../src/domain/windows";
 import type { StoreStub } from "../src/platform/store-client";
 import type { StoreOperation } from "../src/platform/store-kernel";
 import { NOW } from "./app-helpers";
@@ -600,21 +601,30 @@ describe("filtered reads read a candidate window, however long the hidden range 
   // C9: with the hidden accounts' keys at MAX_BLOCK_LABELS labels or at 40, distinct and under the same matching
   // suffixes, every read reads the same rows and answers the same page: the walk reads a key from its last
   // MAX_BLOCK_LABELS labels (audience.ts ruledSql). The short keys' budget above does not apply to them: a longer key's
-  // walk reads more rows than a deletion's seek.
+  // walk reads more rows than a deletion's seek. Each read stays within the deletion world's rows plus, for each
+  // candidate of its window (readWindow), one availability evaluation of a hidden account: its seeks (UNAVAILABLE's
+  // three), its two keys' rows and their walks of at most MAX_BLOCK_LABELS - 1 rows each, and the matching block each
+  // key's walk reads.
   it("reads the same rows when the hidden accounts' keys have MAX_BLOCK_LABELS labels or 40", async () => {
+    const deleting = await world(20_000);
     const eight = await world(20_000, 0, 0, "domain", MAX_BLOCK_LABELS);
     const forty = await world(20_000, 0, 0, "domain", 40);
+    const [SEEKS, KEYS] = [3, 2];
     const differ: string[] = [];
     for (const r of READS) {
       const input = r.input(PAGE) as never;
-      const [eightRows, fortyRows] = [
+      const [deletingRows, eightRows, fortyRows] = [
+        await rowsRead({ store: deleting }, r.operation, input),
         await rowsRead({ store: eight }, r.operation, input),
         await rowsRead({ store: forty }, r.operation, input),
       ];
+      const evaluations = readWindow(PAGE.limit);
+      const bound =
+        deletingRows + evaluations * (SEEKS + KEYS * (1 + (MAX_BLOCK_LABELS - 1))) + evaluations * KEYS + ALLOWANCE;
       const [eightPage, fortyPage] = [await read(eight, r, PAGE), await read(forty, r, PAGE)];
       expect([r.name, eightPage.items.length, eightPage.cut]).toEqual([r.name, 0, true]);
-      if (eightRows !== fortyRows || JSON.stringify(eightPage) !== JSON.stringify(fortyPage)) {
-        differ.push(`${r.name}: ${eightRows} against ${fortyRows}`);
+      if (eightRows !== fortyRows || JSON.stringify(eightPage) !== JSON.stringify(fortyPage) || eightRows > bound) {
+        differ.push(`${r.name}: ${eightRows} against ${fortyRows}, within ${bound}`);
       }
     }
     expect(differ).toEqual([]);
