@@ -2335,7 +2335,16 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 - Keywords are matched on at most 10,000 UTF-16 code units of each status's searchable text, and the statuses of one
   answer, its quoted statuses included, share 400,000: short texts are matched whole and long ones up to one level, so
   a keyword deep in a long status of a very large answer may be missed where Mastodon matches it. Filter statuses
-  always match.
+  always match. So a status's text past 10,000 code units (its media descriptions come last) is never matched,
+  whatever the answer's size, and an answer of up to 40 statuses, its quoted statuses and boosted originals counted,
+  is otherwise matched whole (`MAX_FILTER_TEXT` and `MAX_FILTER_REQUEST_TEXT` in `src/domain/filters.ts`). The caps
+  bound a request's matching (RES-1, RES-7; VIS-18). Accepted, 2026-11-29.
+- An account holds at most 50 filters, a filter 20 keywords and 200 statuses (`MAX_FILTERS`, `MAX_FILTER_KEYWORDS` and
+  `MAX_FILTER_STATUSES` in `src/domain/filters.ts`); one more answers 422 (`Validation failed: You have reached the
+  maximum number of filters`, `... of keywords for this filter`, `... of statuses for this filter`). Mastodon 4.7.5
+  bounds only a title's 256 characters and a keyword's 512 (`custom_filter.rb:33,46`,
+  `custom_filter_keyword.rb:20-22`). The caps bound the matching every presentation does (RES-1, RES-7). Accepted,
+  2026-11-29.
 - The level is computed from the length Kopje stores when it writes a status. A status stored before that measure
   (an upgrade, a cutover, an import) or whose text an import holds as another type counts at an upper bound of its
   text (its bytes, markup and entities included, or 10,000), so an answer of such statuses may be cut, and a keyword
