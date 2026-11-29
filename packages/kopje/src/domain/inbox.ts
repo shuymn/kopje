@@ -3895,8 +3895,8 @@ function removeFeatured(
       return retryLater("retraction-cap");
     }
     hideRow(db, local, now);
-    requestCollectionSync(db, actor.id, now);
-    return applied("item-hidden");
+    // The read that reconciles the hidden row: rung for once due.
+    return applied("item-hidden", requestCollectionSync(db, actor.id, now));
   }
   if (removeFeaturedItem(db, owned.id, uri)) {
     return applied("item-removed");

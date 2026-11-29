@@ -46,6 +46,7 @@ import {
   type Setup,
 } from "./inbox-status-helpers";
 import { storeReceive } from "./inbox-store-helpers";
+import { jobsRung } from "./move-helpers";
 import { contexts } from "./quote-helpers";
 import { type PlannedStatement, plannedSql, watchedCursor } from "./read-helpers";
 
@@ -1438,12 +1439,14 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: REVOKED }]);
 
     // The owner's Remove of the item alice's row is listed as: the row hidden, not deleted, the item retracted, and one
-    // sync of the owner requested.
+    // sync of the owner requested, which the request rings the jobs queue for.
     await sql(w.t.store, "DELETE FROM collection_syncs");
+    w.t.queue.pending.length = 0;
     const removed = localItem(w.owner, ALICE_URI, a);
     expect(await w.t.post(w.owner, itemActivity(w, "Remove", { ...removed, id: served.id }))).toBe(202);
     const ownerId = (await sql<{ id: string }>(w.t.store, "SELECT id FROM accounts WHERE uri = ?", w.owner.uri))[0]!.id;
     expect(await sql(w.t.store, "SELECT account_id FROM collection_syncs")).toEqual([{ account_id: ownerId }]);
+    expect(jobsRung(w.t.queue)).toBe(true);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: REVOKED, uri: null }]);
     expect(
       await sql(
