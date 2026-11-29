@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { Db } from "../src/db/sql";
+import { MAX_BLOCK_LABELS } from "../src/domain/audience";
 import { MODERATION_ROUND_ROWS } from "../src/domain/moderation-bounds";
 import { writeOperation } from "../src/domain/operation";
 import { upsertRemoteActor } from "../src/domain/remote-actors";
@@ -14,6 +15,7 @@ import {
 } from "../src/domain/remote-suspension";
 import { requestInboundJobs } from "../src/federation/inbox";
 import { handleQueue, runScheduledJobs } from "../src/jobs/queue";
+import { DNS_NAME_UTF8_BYTES } from "../src/platform/domain-name";
 import type { StoreStub } from "../src/platform/store-client";
 import { bearer, form, seedFollows, settle, sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
@@ -456,6 +458,107 @@ describe("an individual suspension and a block on one account", () => {
   });
 });
 
+// R-exact (docs/visibility.md "The label bound") on keys only a restored dump holds, through the real unsuspend, mark
+// and clear rounds: an account is covered only by a block equal to one of its keys' literal suffixes, whatever bytes
+// its key holds, and its actor host is read by bytes (audience.ts uriHostSql).
+describe("an individual suspension of an account with a restored key", () => {
+  // A stray continuation byte after a lead byte and a dot: C2 2E 80 2E, then a.b.c.d.e.f.g.h.
+  const STRAY = "C22E802E";
+  const TAIL = "a.b.c.d.e.f.g.h";
+  const hex = (text: string) =>
+    [...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  // r on D, individually suspended, with `keys` written in place of its stored domain or actor id; alice's pending
+  // follow of r.
+  async function suspended(keys: { domain?: string; uri?: string }) {
+    const w = await world();
+    const store = w.h.store;
+    const r = await remoteAccount(store, "r", D);
+    await follow(w.h, w.alice, r);
+    expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
+    await settle(store);
+    if (keys.domain !== undefined) {
+      await sql(store, "UPDATE accounts SET domain = CAST(unhex(?) AS TEXT) WHERE id = ?", keys.domain, r);
+    }
+    if (keys.uri !== undefined) {
+      await sql(store, "UPDATE accounts SET uri = CAST(unhex(?) AS TEXT) WHERE id = ?", keys.uri, r);
+    }
+    const pending = () =>
+      count(store, "SELECT 1 FROM follows WHERE account_id = ? AND target_account_id = ?", w.alice.id, r);
+    expect(await pending()).toBe(1);
+    return { w, store, r, pending };
+  }
+
+  const state = async (store: StoreStub, r: string) =>
+    (
+      await sql<{ suspended: number; source: string | null }>(
+        store,
+        "SELECT suspended_at IS NOT NULL AS suspended, suspension_source AS source FROM accounts WHERE id = ?",
+        r,
+      )
+    )[0];
+
+  // C12, P8: no block names a literal suffix of the key, so the unsuspend lifts the suspension and severs nothing.
+  it("lifts it with no block, and the follow stays", async () => {
+    const { w, store, r, pending } = await suspended({ domain: STRAY + hex(TAIL) });
+    expect(await unsuspend(w, r)).toMatchObject({ status: 200, body: { suspended: false } });
+    expect((await jobs(store)).filter((job) => job.mode === "domain")).toEqual([]);
+    await drain(store);
+    expect(await state(store, r)).toEqual({ suspended: 0, source: null });
+    expect(await pending()).toBe(1);
+  });
+
+  // C12: a block on the key's eight-label tail covers it (main's walk missed it), so the unsuspend converts it and the
+  // follow is severed; after the block is removed, the clear round clears its mark.
+  it("converts it under a block on its literal tail, and the clear round clears the mark once the block is gone", async () => {
+    const { w, store, r, pending } = await suspended({ domain: STRAY + hex(TAIL) });
+    const block = await blockDomain(store, TAIL);
+    await drain(store);
+    expect(await unsuspend(w, r)).toMatchObject({ status: 200, body: { suspended: true } });
+    await drain(store);
+    expect(await state(store, r)).toEqual({ suspended: 1, source: "domain" });
+    expect(await pending()).toBe(0);
+    await unblockDomain(store, block.id);
+    await drain(store);
+    expect(await state(store, r)).toEqual({ suspended: 0, source: null });
+  });
+
+  // M1: the actor host keeps its last bytes after a stray run, so a block on the tail main's character cut projected
+  // (a.b.c.d.e.f.g.h of …g.hhh) does not cover the account, and one on its real tail does.
+  it("reads the actor host by bytes: a block on the projected tail lifts, one on the real tail converts", async () => {
+    const uri = hex("https://") + STRAY + hex(`${TAIL}hh/u`);
+    const projected = await suspended({ uri });
+    await blockDomain(projected.store, TAIL);
+    await drain(projected.store);
+    expect(await unsuspend(projected.w, projected.r)).toMatchObject({ status: 200, body: { suspended: false } });
+    await drain(projected.store);
+    expect(await state(projected.store, projected.r)).toEqual({ suspended: 0, source: null });
+    expect(await projected.pending()).toBe(1);
+
+    const real = await suspended({ uri });
+    const block = await blockDomain(real.store, `${TAIL}hh`);
+    await drain(real.store);
+    expect(await unsuspend(real.w, real.r)).toMatchObject({ status: 200, body: { suspended: true } });
+    await drain(real.store);
+    expect(await state(real.store, real.r)).toEqual({ suspended: 1, source: "domain" });
+    expect(await real.pending()).toBe(0);
+    await unblockDomain(real.store, block.id);
+    await drain(real.store);
+    expect(await state(real.store, real.r)).toEqual({ suspended: 0, source: null });
+  });
+
+  // M2: a key past DNS_NAME_UTF8_BYTES keeps main's verdict, covered, with no block at all, so the unsuspend converts
+  // it; at the bound it lifts.
+  it("converts a key one byte past DNS_NAME_UTF8_BYTES with no block, and lifts one at it", async () => {
+    const past = await suspended({ domain: hex("0".repeat(DNS_NAME_UTF8_BYTES + 1)) });
+    expect(await unsuspend(past.w, past.r)).toMatchObject({ status: 200 });
+    expect(await state(past.store, past.r)).toEqual({ suspended: 1, source: "domain" });
+    const at = await suspended({ domain: hex("0".repeat(DNS_NAME_UTF8_BYTES)) });
+    expect(await unsuspend(at.w, at.r)).toMatchObject({ status: 200 });
+    expect(await state(at.store, at.r)).toEqual({ suspended: 0, source: null });
+  });
+});
+
 describe("the conversion mode", () => {
   // r is suspended with its job held before its follows phase; d is blocked and its job run to its end (it skips r,
   // individually suspended). r has a pending request to locked carol, and alice and bob follow r.
@@ -769,38 +872,69 @@ describe("bounds of the rounds (growth: reads others control)", () => {
     );
   }
 
-  it("a marking round reads a bounded window however many accounts or marks there are", async () => {
+  // 3 windows of accounts covered only every 7th, and as many already-marked stale accounts, run to the job's end:
+  // the most rows a round read, the rows of every round, the rounds, the accounts marked and the stale marks left.
+  // With `labels`, each account's domain and actor host are distinct keys of that many labels, under d.example or
+  // e.example; otherwise both are d.example or e.example.
+  async function marking(labels?: number) {
     const w = await world();
     const store = w.h.store;
-    // 3 windows of accounts covered only every 7th, and as many already-marked stale accounts.
+    const prefix = (name: string) =>
+      labels === undefined ? "" : `${Array.from({ length: labels - 2 }, (_, k) => `${name}${k}`).join(".")}.`;
     await sql(
       store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 			INSERT INTO accounts (id, uri, username, domain, created_at, suspended_at, suspension_source)
-			SELECT printf('%018d', CAST(?2 AS INTEGER) + i), 'https://' || CASE WHEN i % 7 = 0 THEN 'd.example' ELSE 'e.example' END || '/u/' || i,
-				'u' || i, CASE WHEN i % 7 = 0 THEN 'd.example' ELSE 'e.example' END, ?3,
+			SELECT printf('%018d', CAST(?2 AS INTEGER) + i), 'https://' || ?5 || CASE WHEN i % 7 = 0 THEN 'd.example' ELSE 'e.example' END || '/u/' || i,
+				'u' || i, ?4 || CASE WHEN i % 7 = 0 THEN 'd.example' ELSE 'e.example' END, ?3,
 				CASE WHEN i % 3 = 0 AND i % 7 <> 0 THEN ?3 END, CASE WHEN i % 3 = 0 AND i % 7 <> 0 THEN 'domain' END FROM n`,
       3 * MARK_WINDOW,
       BASE,
       new Date(NOW).toISOString(),
+      prefix("k"),
+      prefix("h"),
     );
     await blockDomain(store, D);
     let maxRead = 0;
-    let n = 0;
+    const reads: number[] = [];
     for (let ran = await measured(store); ran !== null; ran = await measured(store)) {
       expect(ran.written).toBeLessThanOrEqual(MODERATION_ROUND_ROWS);
       maxRead = Math.max(maxRead, ran.read);
-      n++;
+      reads.push(ran.read);
     }
+    return {
+      maxRead,
+      reads,
+      marked: await count(store, "SELECT 1 FROM accounts WHERE suspension_source = 'domain'"),
+      stale: await count(
+        store,
+        "SELECT 1 FROM accounts WHERE domain GLOB '*e.example' AND suspended_at IS NOT NULL AND id >= ?",
+        String(BASE),
+      ),
+    };
+  }
+
+  it("a marking round reads a bounded window however many accounts or marks there are", async () => {
+    const { maxRead, reads, marked, stale } = await marking();
     // A clearing round reads its window of suspended accounts, a marking round its window of accounts (twice: the
     // window's end, then the matches), each with the blocks a predicate seeks per account.
     expect(maxRead).toBeLessThan(40 * Math.max(CLEAR_ROUND, MARK_WINDOW));
-    expect(n).toBeGreaterThan(3);
-    expect(await marked(store)).toBe(Math.ceil((3 * MARK_WINDOW) / 7));
-    expect(await count(store, "SELECT 1 FROM accounts WHERE domain = 'e.example' AND suspended_at IS NOT NULL")).toBe(
-      0,
-    );
+    expect(reads.length).toBeGreaterThan(3);
+    expect(marked).toBe(Math.ceil((3 * MARK_WINDOW) / 7));
+    expect(stale).toBe(0);
   });
+
+  // M3, C9: with distinct keys of MAX_BLOCK_LABELS labels or of 40 under the same matching suffix, every round reads
+  // the same rows and the job reaches the same answer, within the same bound: the walk reads a key from its last
+  // MAX_BLOCK_LABELS labels (audience.ts ruledSql).
+  it("reads the same rows with keys of MAX_BLOCK_LABELS labels or of 40", async () => {
+    const eight = await marking(MAX_BLOCK_LABELS);
+    const forty = await marking(40);
+    expect(eight.marked).toBe(Math.ceil((3 * MARK_WINDOW) / 7));
+    expect(eight.stale).toBe(0);
+    expect(forty).toEqual(eight);
+    expect(eight.maxRead).toBeLessThan(40 * Math.max(CLEAR_ROUND, MARK_WINDOW));
+  }, 120_000);
 
   // r on d with `followers` of LOCALS local accounts following it (the same accounts either way, so the marking
   // window reads the same); the most rows a round read, and the rounds, until the job ended.
