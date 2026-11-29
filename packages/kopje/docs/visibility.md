@@ -713,9 +713,10 @@ kept statuses. Its top status is chosen among those that are public or unlisted 
 favourite; the report stores its id, and the presenter shows it (`by_reblogs`, and the status in `statuses`) only when
 `viewableStatusIds` admits it for the owner (R3): a top status deleted or withdrawn since, or an imported row naming a
 status the owner may not see, leaves `by_reblogs` null and `statuses` empty (VIS-12). The followers count takes every
-accepted follow of the owner whose request was made in the year, whoever the follower is, as Mastodon's
-`passive_relationships` does; it is a number and names nobody. The top hashtag is a name of the owner's own counted
-statuses, presented through the hashtag bound (`listedTagName`).
+accepted follow of the owner dated in the year, whoever the follower is, as Mastodon's `passive_relationships` does: a
+follow is dated by its acceptance (by its request when it was accepted before Kopje 0.10.0); it is a number and names
+nobody. The top hashtag is a name of the owner's own counted statuses, presented through the hashtag bound
+(`listedTagName`).
 
 ### Collections (R45)
 

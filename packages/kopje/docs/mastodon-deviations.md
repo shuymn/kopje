@@ -1097,8 +1097,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
   unordered. The top hashtag is counted by its normalized name, ties by name; a name the hashtag bound leaves out (only
   an imported one can be) is passed over among the 32 most used, and none is shown when all 32 are left out. Accepted,
   2026-11-15.
-- A follow accepted before Kopje 0.10.0 counts in the year its request was made, since no acceptance time was stored
-  for it; Mastodon counts the year it was accepted, as Kopje does for a follow accepted since. Accepted, 2026-11-15.
+- A follow accepted before Kopje 0.10.0, or converted from legacy wildebeest, counts in the year its request was made,
+  since no acceptance time was stored for it (a dump keeps the stored time); Mastodon counts the year it was accepted,
+  as Kopje does for a follow accepted since. Accepted, 2026-11-15.
 - `index` lists at most 40 pending reports, newest year first, and the top statuses within the answer budget; Mastodon
   lists every pending report, unordered. Accepted, 2026-11-15.
 - The campaign runs from December 10 to 31 (UTC) by the Store's clock, and is switched off with
@@ -2194,10 +2195,10 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   (dates whose UTC instants give no day answer the total and `data` `[]`). Mastodon sets no bound on the walk. Of the
   range, Mastodon 4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and answers for
   those two years; Kopje refuses a range past 366 days, so it answers no range the clamp would move.
-- `instance_follows` and `instance_followers` date a request accepted before Kopje 0.10.0 by the request, since no
-  acceptance time was stored for it; Mastodon dates it by its acceptance, when it creates the follow
-  (`follow_request.rb:33-45`), as Kopje does for a request accepted since. The totals are the same. Accepted,
-  2026-11-29.
+- `instance_follows` and `instance_followers` date a request accepted before Kopje 0.10.0, or converted from legacy
+  wildebeest, by the request, since no acceptance time was stored for it (a dump keeps the stored time); Mastodon dates
+  it by its acceptance, when it creates the follow (`follow_request.rb:33-45`), as Kopje does for a request accepted
+  since. The totals are the same. Accepted, 2026-11-29.
 - Each request reads the Store; Mastodon caches each measure for 5 minutes.
 
 ### Custom emoji
