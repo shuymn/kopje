@@ -1136,6 +1136,25 @@ A pull request that fixes a gap removes the exceptions that cite it.
   cursor, which Mastodon does not serve, send `noindex, follow`. The handoff pages, which Mastodon does not serve,
   send `noindex`. Every other page, 404 and 410 sends what Mastodon's answer at the same URL sends
   ([web-pages.md](web-pages.md), "Robots"). Accepted, 2026-11-16.
+- `/tags/:name` (Mastodon's `TagsController#show`) is an HTML page of the hashtag's local public statuses, newest first,
+  whatever the request's `Accept`: Mastodon also serves an ActivityPub collection and an RSS feed of them there, and its
+  HTML is the web app. Any spelling of a name serves the page of its normalized name, which the page names as canonical,
+  without a redirect. A hashtag with no statuses Kopje shows is an empty page, since Kopje keeps no table of hashtags
+  (Mastodon answers 404 for a hashtag it has no usable record of); a name past the bound above answers 404.
+- `/@user/:id` shows the status with its ancestors an anonymous visitor may see (of the 40 nearest, as the API's
+  anonymous context reads them) and its direct replies, oldest first, 20 a page, paged by status id ("Earlier
+  replies" by `max_id`, "Later replies" by `min_id`); a reply's own replies are on its page. Mastodon's web app shows
+  the whole context at once, its descendants as a tree.
+- `/@user/:id/reblogs`, `/favourites` and `/quotes` (routes of Mastodon's single-page app) are HTML pages of the
+  status: who boosted it, who favourited it and its quotes, as `GET /api/v1/statuses/:id/reblogged_by`,
+  `/favourited_by` and `/quotes` list them to an anonymous client, newest first, paged both ways by those endpoints'
+  cursors (40 accounts or 20 quotes a page). Mastodon's quotes endpoint asks for a token, but an app token without a
+  user reads the same anonymous scope, which the page shows without one.
+- `/@user/featured` (the Featured tab of Mastodon's web app, which serves its single-page app there) is an HTML page of
+  a local account's featured hashtags and the accounts it endorses, as `GET /api/v1/accounts/:id/featured_tags` and
+  `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
+  the page its `url` names, the account's posts with it, and has no link when that page does not serve its stored name.
+  The tab shows at most ten hashtags, the first by id, though an import may hold more.
 
 ### Instance and apps
 
@@ -1468,25 +1487,6 @@ A pull request that fixes a gap removes the exceptions that cite it.
   still pages by the follows it read. v2 search leaves out only names past the bound, before its page, and shows a
   malformed name decoded (U+FFFD for a stray byte), identified by its stored bytes, so it pages by offset with no
   repeat or gap.
-- `/tags/:name` (Mastodon's `TagsController#show`) is an HTML page of the hashtag's local public statuses, newest first,
-  whatever the request's `Accept`: Mastodon also serves an ActivityPub collection and an RSS feed of them there, and its
-  HTML is the web app. Any spelling of a name serves the page of its normalized name, which the page names as canonical,
-  without a redirect. A hashtag with no statuses Kopje shows is an empty page, since Kopje keeps no table of hashtags
-  (Mastodon answers 404 for a hashtag it has no usable record of); a name past the bound above answers 404.
-- `/@user/:id` shows the status with its ancestors an anonymous visitor may see (of the 40 nearest, as the API's
-  anonymous context reads them) and its direct replies, oldest first, 20 a page, paged by status id ("Earlier
-  replies" by `max_id`, "Later replies" by `min_id`); a reply's own replies are on its page. Mastodon's web app shows
-  the whole context at once, its descendants as a tree.
-- `/@user/:id/reblogs`, `/favourites` and `/quotes` (routes of Mastodon's single-page app) are HTML pages of the
-  status: who boosted it, who favourited it and its quotes, as `GET /api/v1/statuses/:id/reblogged_by`,
-  `/favourited_by` and `/quotes` list them to an anonymous client, newest first, paged both ways by those endpoints'
-  cursors (40 accounts or 20 quotes a page). Mastodon's quotes endpoint asks for a token, but an app token without a
-  user reads the same anonymous scope, which the page shows without one.
-- `/@user/featured` (the Featured tab of Mastodon's web app, which serves its single-page app there) is an HTML page of
-  a local account's featured hashtags and the accounts it endorses, as `GET /api/v1/accounts/:id/featured_tags` and
-  `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
-  the page its `url` names, the account's posts with it, and has no link when that page does not serve its stored name.
-  The tab shows at most ten hashtags, the first by id, though an import may hold more.
 
 ### Admin account actions
 
