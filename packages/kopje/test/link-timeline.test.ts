@@ -383,13 +383,15 @@ const WIDE = `https://${HOST}/x`;
 // domain blocks; authors on their own eight-label domains with actor ids on other eight-label hosts, under 100 active
 // suspend blocks that cover none of them (so each availability walks both keys); the window's `shown` newest public
 // copies by discoverable authors, below them `rejected` by non-discoverable ones, and `older` older public copies;
-// `unlisted` unlisted copies newer than all of them. Statistics are taken before the data grew.
+// `unlisted` unlisted copies newer than all of them. Statistics are taken before the data grew. With `forty`, the
+// authors' domains and hosts have 40 labels, which the walk reads from their last eight (audience.ts ruledSql).
 async function timelineStore(shape: {
   shown: number;
   rejected: number;
   older: number;
   unlisted: number;
   moves?: "shown" | "overlong";
+  forty?: boolean;
 }) {
   const store = await migratedStore();
   await sql(store, "ANALYZE");
@@ -399,8 +401,9 @@ async function timelineStore(shape: {
     s.exec(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
 			INSERT INTO accounts (id, uri, username, domain, discoverable)
-			SELECT CAST(500000000000000000 + i AS TEXT), 'https://h.i.j.k.l.m.n' || i || '.example/users/u' || i, 'u' || i,
-				'a.b.c.d.e.f.g' || i || '.example', CASE WHEN i < 500 THEN 1 ELSE 0 END FROM n`,
+			SELECT CAST(500000000000000000 + i AS TEXT), 'https://' || ?1 || 'h.i.j.k.l.m.n' || i || '.example/users/u' || i,
+				'u' || i, ?1 || 'a.b.c.d.e.f.g' || i || '.example', CASE WHEN i < 500 THEN 1 ELSE 0 END FROM n`,
+      shape.forty === true ? "z.".repeat(32) : "",
     );
     // `moves`: every discoverable author moved, to a stored target the presenter shows (on a short domain) or to one past
     // DOMAIN_BYTES, each sought by key per candidate (movedRowSql).
@@ -540,6 +543,8 @@ describe("the link timeline’s reads (RES-7)", () => {
     // candidate's target sought, its post shown).
     const movedShown = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, moves: "shown" });
     const movedFar = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, moves: "overlong" });
+    // The authors' keys at 40 labels read what they read at eight.
+    const forty = await read({ shown: 120, rejected: 0, older: 10_000, unlisted: 10_000, forty: true });
     console.log(
       JSON.stringify({
         event: "link-timeline-cost",
@@ -549,6 +554,7 @@ describe("the link timeline’s reads (RES-7)", () => {
           rejected: rejected.rows,
           movedShown: movedShown.rows,
           movedFar: movedFar.rows,
+          forty: forty.rows,
         },
         total: { few: few.total, many: many.total, rejected: rejected.total },
       }),
@@ -561,7 +567,8 @@ describe("the link timeline’s reads (RES-7)", () => {
     expect(movedFar.rows - many.rows).toBeLessThanOrEqual(2 * 120 + 10);
     expect(Math.abs(many.rows - few.rows)).toBeLessThanOrEqual(10);
     expect(Math.abs(many.total - few.total)).toBeLessThanOrEqual(10);
-    for (const variant of [few, many, rejected, movedShown, movedFar]) {
+    expect([forty.items, forty.rows]).toEqual([40, many.rows]);
+    for (const variant of [few, many, rejected, movedShown, movedFar, forty]) {
       expect(variant.rows).toBeLessThanOrEqual(LINK_TIMELINE_CEILING);
       expect(variant.window).toMatch(
         /SEARCH c USING (?:COVERING )?INDEX status_cards_public_link \(final_url=\? AND status_id>\? AND status_id<\?\)/,

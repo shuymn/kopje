@@ -1853,7 +1853,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   sent to the earlier receivers of what it withdraws); its requests to local accounts are kept, unlisted and
   unanswerable while it is unavailable, as Mastodon keeps `FollowRequest`s; local follows of it are kept.
   An instance domain block of severity `suspend` (R38) covers a host by its longest matching block (a child `noop`
-  exempts its subdomains), with at most `MAX_BLOCK_LABELS` (8) labels per stored block; a covered account (by its stored
+  exempts its subdomains), with at most `MAX_BLOCK_LABELS` (8) labels per stored block, judged by bytes: a key's rule is
+  the nearest block equal, byte for byte, to one of its literal-dot suffixes of 2 to 8 labels before its first NUL (the
+  key itself for its longest when it has at most 7 dots), walked in at most 7 rows from that longest suffix, so a
+  restored key that is not valid UTF-8 is judged by the same rule ([visibility.md](visibility.md), "The label bound");
+  a covered account (by its stored
   domain or its actor host) is unavailable from the block's commit, read live; nothing is fetched from a covered host
   (advisory: the writes refuse to store a covered account or its statuses, and refresh no covered row). A host is
   compared by one key on every path: lowercase, punycode, without the port and without every trailing dot, in the
@@ -2682,7 +2686,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `to` that reaches followers (a pin's `Add` or `Remove`) does not move; a forward's row without provenance does not
   move (`personalFallback` and `forwardFallback` in `src/domain/deliveries.ts`; `test/deliveries.test.ts` ("the
   shared-inbox fallback by the row's provenance")). Each candidate is sought by id, and the candidates' read is at most
-  37,332 rows with every input at its cap, each candidate's availability walked to its end and the provenance naming one
+  5,204 rows with every input at its cap (keys of the most dots within `DNS_NAME_UTF8_BYTES`, of 8 labels or of 40 read
+  alike, each walked in at most `MAX_BLOCK_LABELS - 1` rows), each candidate's availability walked to its end and the
+  provenance naming one
   account 16 times, which the read admits (RES-7; "reads the provenance's candidates by key, flat as other rows grow").
   Targets pass NET-3; a non-public activity is never sent to a redirect target. Claims
   serialize each lane; the POST timeout (30 s) is shorter than the lease (60 s), and completion requires the current
@@ -3629,8 +3635,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     by its actor host", "retires in the validity walk every cached file of a domain whose rule came to reject media",
     "decides by the nearest block", "seeks the reject_media rule by domain for each slot the validity walk reads,
     however many blocks, after ANALYZE and growth", "reads no block for the rule's walk while no block has
-    reject_media, after ANALYZE and growth"), `test/domain-suffix-walk.test.ts` ("finds the rule the walk as it stood
-    finds", "rejects a key past the bound in the cache and not in the presenters, with or without a flagged block").
+    reject_media, after ANALYZE and growth"), `test/domain-suffix-walk.test.ts` ("walks the literal suffixes of any
+    key's bytes and answers their rule", "rejects a key past the bound in the cache and not in the presenters, with or
+    without a flagged block").
     A purge retires every slot of its account before anything else, writing nothing else of the account while a slot
     remains, and deletes the account only after the last. A slot never outlives the row it names: an attachment an
     edit drops has its slots retired before its row goes, the removal of a status retires its attachments' slots
@@ -6005,7 +6012,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   id, so the work follows the instance's own receive volume (ids carry publication time, or receipt time where a cutover
   kept them); a list's history reads at most 20 entries of that range per hashtag (200 for the trends lists), each
   status sought by id, so a page's history is flat in a hashtag's volume: about 21 rows per entry in the dearest world
-  (suspend blocks, available authors on eight-label domains), and a whole authenticated page at most 90,000 rows for 200
+  (suspend blocks, available authors on eight-label domains, the most a walk reads: a longer key is walked from its last
+  eight labels, and 40-label authors read the same), and a whole authenticated page at most 90,000 rows for 200
   `followed_tags` (imported follows; the follow cap bounds only the follow), 115,000 for 40 v2 search hashtags with
   every window full and no two sharing a candidate (4,000), 9,000 for 10 suggestions from 1,000 own statuses of one
   hashtag each (`test/tag-history-bounds.test.ts`; _Gap:_ suggestions read every hashtag row of the newest 1,000 own
@@ -6113,9 +6121,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   most 100 hashtag rows of each and 8,000 in all, cut raw before any rule (materialized), returns at most 1,600 hashtag
   groups (each takes 5 of the 8,000 rows), keeps the first 400 whose names are well-formed and in their own normalized
   form, and scores at most 400 + 250 statuses; measured at saturation (100 active suspend blocks, every author on its
-  own eight-label domain with its actor id on another eight-label host, 4,000 distinct authors or 40 authors of 100
+  own eight-label domain with its actor id on another eight-label host (the most a walk reads; 40-label keys read the
+  same on a reduced fixture), 4,000 distinct authors or 40 authors of 100
   statuses, every candidate quoting another, each review table at 10,000, and a status of 10,000 rejected hashtag rows)
-  and its link part at saturation (below) it reads 1,199,008 rows with distinct authors and 563,348 with repeated ones
+  and its link part at saturation (below) it reads 1,179,344 rows with distinct authors and 559,348 with repeated ones
   (its writes' reads included), the same with 10,000 or 1,000,000 older statuses and 0 or 100,000 hidden ones in the
   window (`test/trends-cost.test.ts`, ceiling 1,250,000). The link part reads the window's public copies and at most
   4,000 public boosts of them since yesterday 00:00 UTC, 100 of each original, cut raw before any rule (ids and URLs
@@ -6123,7 +6132,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   8,000 contributions) and keeps the first 400 with a qualifying copy, each chosen among the link's 8 newest public
   copies; at saturation every window status is a copy, 1,600 groups reach 5 accounts, each link's copies make the
   check read up to 8 copies (the window's, which fail at the image, then older originals' whose authors' domain was
-  suspended after their cards were recorded, on nine-label domains, each failing at the end of its availability walk,
+  suspended after their cards were recorded, on nine-label domains (walked from their last eight), each failing at the
+  end of its availability walk,
   then the qualifying one), the copies of each candidate and stored link then read again to choose the one it shows (the
   first whose texts present as decoded; a link with none is excluded before the pools), all 250 trend rows are stored
   and listed, every host has 127 labels (126 suffixes walked per review lookup) and the link and publisher review tables
@@ -6143,11 +6153,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   languages' maps, the scored rows, one link's copies being judged, the writes' JSON and the same 8 MB);
   `test/trend-links-round.test.ts` ("the Store’s memory while the round scores links"). The round keeps only each
   shown copy's language, the copies' rows dropped once the choice is made.
-  `GET /api/v1/trends/tags` reads 68,062 rows for 20 hashtags with 201 or 10,000 public statuses each, half of
+  `GET /api/v1/trends/tags` reads 64,108 rows for 20 hashtags with 201 or 10,000 public statuses each, half of
   them by unavailable authors, on the same kind of accounts and full review tables (`test/trends-maxima.test.ts`).
   `GET /api/v1/trends/links` reads 772,980 rows for a page of 20 links at their history caps (200 public copies of
   the 7 days each, 20 public boosts of each copy), and the same past them, over a full trend table (250 listed links,
-  each allowance walking 126 suffixes) with every author and booster available, on its own eight-label domain under
+  each allowance walking 126 suffixes) with every author and booster available, on its own eight-label domain (the most
+  a walk reads; 40-label keys read the same on a reduced fixture) under
   100 active suspend blocks that cover none, so every availability walks both keys to the end (643,540 with half of
   them deleted; `test/trends-maxima.test.ts`, ceiling 800,000). `GET /api/v1/timelines/link` reads 3,137 rows before
   presentation (the token, the trends setting, the gate, the window and the rule over it) for a page of 40 from a
@@ -6155,7 +6166,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   the rule rejects whole, and 3,257 when every author of the window has moved (the target sought by key for each
   candidate: one the presenter shows rejects the window whole, one past `DOMAIN_BYTES` lets its posts through), for a
   viewer with blocks, mutes and domain blocks, a link whose allowance walks 126
-  suffixes among 10,000 publisher reviews, and authors on eight-label domains under 100 active suspend blocks
+  suffixes among 10,000 publisher reviews, and authors on eight-label domains under 100 active suspend blocks (the same
+  with authors' keys of 40 labels)
   (`test/link-timeline.test.ts`, ceiling 3,500). The figure excludes presentation, which is bounded as for the other
   timelines. Each plan is of the production statement as it runs, with statistics taken before the data grew. Review
   lookups are key

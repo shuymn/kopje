@@ -33,6 +33,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Changed
 
+- A restored account whose stored domain or actor id is not valid UTF-8, which only a hand-crafted dump holds, is
+  judged by an instance domain block by its bytes: by the nearest block equal to one of its key's suffixes cut at dot
+  bytes, its actor id's host cut at its delimiters' bytes. Earlier, stray continuation bytes shifted the walk and the
+  host's cut, so such an account's coverage, media rejection or unsuspension may now differ, in either direction.
 - `POST` and `PUT /api/v1/statuses` no longer read a scalar `media_ids` (`media_ids=<id>` or `"media_ids": "<id>"`) as a
   list of one. As in Mastodon, the scalar is read as not sent: a new status is posted without media, and an edit removes
   its media if the status it leaves is valid: an edit that would leave no text, no media and no quote answers 422
@@ -64,6 +68,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- An instance domain block's rule reads at most seven suffixes of a host or an account's key, however many labels it
+  has: the walk starts at the key's last eight labels, the most a block can name, where it stepped through every label
+  of a long key, up to 1,012 rows per key. A remote server could choose such a name for itself and make every read
+  that judges its accounts' availability (timelines, notifications, suggestions, trends, deliveries), its media, its
+  inbox or its fetches read rows in proportion to its length. Verdicts do not change for any key a writer stores.
 - The profile directory (`GET /api/v1/directory`) and account search (`GET /api/v1/accounts/search`, and
   `GET /api/v2/search` for accounts) leave out accounts that have moved, as Mastodon does. The directory leaves out any
   account whose move is stored, and moved accounts no longer take a place on its pages, so a page that moved accounts

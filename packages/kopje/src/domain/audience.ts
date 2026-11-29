@@ -128,7 +128,8 @@ export function mentionStatusSql(id: string): string {
 // any other account (INDEXED BY keeps the plan from reading the account's row instead). Domain
 // coverage costs one constant seek per emitted predicate while the instance has no suspend block (guardedSql), so the
 // rule then reads no row of an available account but its local_accounts row; otherwise it also reads the account's
-// row by its key and seeks at most 4 × (MAX_BLOCK_LABELS - 1) blocks (coveredSql). An unknown id is available.
+// row by its key and seeks at most 4 × (MAX_BLOCK_LABELS - 1) blocks over walks of at most MAX_BLOCK_LABELS - 1 rows
+// a key (coveredSql). An unknown id is available.
 // `covered`, when given, is a column holding guardedAccountCoveredSql(x) of a row the statement already read
 // (statusReads' `hoisted`): the coverage is then resolved there, ahead of the statement's other walks (workerd's cursor
 // rule, docs/engineering.md "Queries"), and still evaluated here, where this term is.
@@ -223,8 +224,27 @@ export function mutesSql(owner: string, x: string, now: string, notifications = 
 }
 
 // The host of an actor id as hostDomain (platform/domain-name.ts) reads it, in SQL: scheme, path and port dropped,
-// lowercased, without its trailing dots. Stored ids are URL hrefs, so an IDN host is already punycode.
-function uriHostSql(uri: string): string {
+// lowercased, without its trailing dots. Stored ids are URL hrefs, so an IDN host is already punycode. Its delimiters
+// are found by bytes: on a restored id holding a stray continuation run, instr counts the run with the character before
+// it and substr does not, so character positions would cut the host short. The part after `://` starts past the
+// characters length counts in the bytes up to it, which end at a character boundary on any bytes, and stops at a NUL
+// as substr does (an id without `://` keeps substr's start at its third character); the host is its bytes before the
+// first `/` or `:`, cut from the part with a `/` appended, since substr of an empty BLOB is NULL where an empty host
+// is ''. On valid UTF-8 it is the host character positions give, byte for byte. It keys the domain-block
+// walk (accountKeysSql) and the recipient hosts of a delivery's provenance (RECIPIENT_COLUMNS), which the send-time
+// check walks (deliveries.ts sendRefused).
+export function uriHostSql(uri: string): string {
+  const scheme = `instr(CAST(${uri} AS BLOB), x'3A2F2F')`;
+  const rest = `(CASE WHEN ${scheme} THEN ${afterBytesSql(uri, `${scheme} + 2`)}
+		ELSE substr(${uri}, 3) END)`;
+  const end = (delimiter: string, hex: string) => `instr(CAST(${rest} || '${delimiter}' AS BLOB), x'${hex}')`;
+  return `rtrim(lower(substr(CAST(${rest} || '/' AS BLOB), 1, min(${end("/", "2F")}, ${end(":", "3A")}) - 1)), '.')`;
+}
+
+// The host of an actor id by character positions, main's cut, for inDomainSql's comparison with an account's own
+// domain blocks, which is not a walk key: on a restored id with a stray continuation run it can differ from uriHostSql's
+// byte cut.
+function uriTextHostSql(uri: string): string {
   const rest = `substr(${uri}, instr(${uri}, '://') + 3)`;
   const hostPort = `substr(${rest}, 1, instr(${rest} || '/', '/') - 1)`;
   return `rtrim(lower(substr(${hostPort}, 1, instr(${hostPort} || ':', ':') - 1)), '.')`;
@@ -236,7 +256,7 @@ function uriHostSql(uri: string): string {
 // the server it lives on. Exactly, without subdomains (Mastodon's AccountDomainBlock). Only the account's side is
 // normalized, so a stored domain is compared as it is and found through its index.
 export function inDomainSql(a: string, domain: string): string {
-  return `(${a}.domain IS NOT NULL AND ${domain} IN (rtrim(${a}.domain, '.'), ${uriHostSql(`${a}.uri`)}))`;
+  return `(${a}.domain IS NOT NULL AND ${domain} IN (rtrim(${a}.domain, '.'), ${uriTextHostSql(`${a}.uri`)}))`;
 }
 
 // ---- Instance domain blocks (R38, VIS-30; migration 0046_instance_domain_blocks)
@@ -268,17 +288,24 @@ export const REJECT_MEDIA_BLOCKS_SQL = `EXISTS (SELECT 1 FROM main.instance_doma
 // platform/domain-name.ts), satisfies `rule`, a condition on its block `pr`. The rule that matches a domain is the
 // block on the domain itself or on its nearest parent, the longest match (Mastodon's DomainBlock.rule_for,
 // app/models/domain_block.rb:68), so a nearer block that does not satisfy `rule` exempts its subdomain tree from a
-// parent's that does (a child noop from a parent's suspend; one without reject_media from a parent's). Each key's
-// suffixes are walked from the longest, and the walk stops at the first one a block names (the nearest), so the rule
-// is that block's; only suffixes of 2 to MAX_BLOCK_LABELS labels are sought, at most two unique seeks each (the walk's
-// and the match's; CROSS JOIN and INDEXED BY keep each a seek by domain for each suffix, whatever the statistics say
-// of the blocks: a rule no partial index serves was otherwise planned as a scan of the blocks). No stored bound limits
-// an account's domain or its actor id's host, so a key past DNS_NAME_UTF8_BYTES (1,012) bytes, which no server's name
-// has in either form (platform/domain-name.ts: RFC 1035 §2.3.4), is never walked, and `unnamed` says what its rule is:
-// "ruled" takes it to satisfy `rule` (a suspend covers it; the cache rejects its media), "unruled" to satisfy none
-// (presentedMediaRejectedSql). A key within them has at most a dot per byte, so its walk is at most
-// DNS_NAME_UTF8_BYTES rows. The keys and the walk are CTEs, whose expressions do not add to the depth of the expression
-// that holds this one (SQLite limits it to 100 in workerd).
+// parent's that does (a child noop from a parent's suspend; one without reject_media from a parent's). By bytes
+// (R-exact, docs/visibility.md "The label bound"): a key's rule is that of the nearest block equal, byte for byte, to
+// one of its literal-dot suffixes of 2 to MAX_BLOCK_LABELS labels before its first NUL, the key itself standing for
+// its longest when it has at most MAX_BLOCK_LABELS - 1 dots. A block holds at most MAX_BLOCK_LABELS - 1 dot bytes (0046's CHECK
+// counts at least as many), so it can equal no other suffix. The walk starts at that longest suffix: the key, or its
+// last MAX_BLOCK_LABELS labels (anchorSql), and drops a label a row (afterFirstDotSql) down to two labels, so it is at
+// most MAX_BLOCK_LABELS - 1 rows whatever the key's length; it stops at the first suffix a block names (the nearest),
+// at most two unique seeks each (the walk's and the match's; CROSS JOIN and INDEXED BY keep each a seek by domain for
+// each suffix, whatever the statistics say of the blocks: a rule no partial index serves was otherwise planned as a
+// scan of the blocks). Each term counts bytes (literalDotsSql, afterFirstDotSql, anchorSql), so a restored key that is
+// not valid UTF-8 is judged by the same rule; on valid UTF-8 each equals the character form. No stored bound limits an
+// account's domain or its actor id's host, so a key past DNS_NAME_UTF8_BYTES (1,012) bytes, which no server's name has
+// in either form (platform/domain-name.ts: RFC 1035 §2.3.4), is never walked, nor its dots counted or its anchor
+// computed (CASE evaluates lazily), and `unnamed` says what its rule is: "ruled" takes it to satisfy `rule` (a suspend
+// covers it; the cache rejects its media), "unruled" to satisfy none (presentedMediaRejectedSql). The keys and the walk
+// are CTEs, whose expressions do not add to the depth of the expression that holds this one (SQLite limits it to 100
+// in workerd); the anchor is computed in the walk's first row rather than in a CTE of its own, which would add a
+// cursor per walk to statements that hold five (docs/engineering.md "Queries").
 function ruledSql(keys: string, rule: string, copied = false, unnamed: "ruled" | "unruled" = "ruled"): string {
   const sought = `BETWEEN 1 AND ${MAX_BLOCK_LABELS - 1}`;
   // A key past the bound enters the walk as one row of no domain and -1 dots, which the walk does not step from and
@@ -289,10 +316,12 @@ function ruledSql(keys: string, rule: string, copied = false, unnamed: "ruled" |
   // requires the match was planned as a scan of the blocks' domain index under singleton statistics.
   const unnamedRuled = unnamed === "ruled" ? "ps.dots < 0 OR " : "";
   const join = unnamed === "ruled" ? "LEFT JOIN" : "CROSS JOIN";
+  const dots = literalDotsSql("d");
   return `EXISTS (WITH RECURSIVE pk(d) ${as} (${keys}),
-			ps(d, dots) ${as} (SELECT CASE WHEN ${named} THEN d END,
-					CASE WHEN ${named} THEN length(d) - length(replace(d, '.', '')) ELSE -1 END FROM pk
-				UNION ALL SELECT substr(d, instr(d, '.') + 1), dots - 1 FROM ps WHERE dots > 1
+			ps(d, dots) ${as} (SELECT CASE WHEN (${named}) IS NOT TRUE THEN NULL WHEN ${dots} <= ${MAX_BLOCK_LABELS - 1} THEN d
+						ELSE ${anchorSql("d")} END,
+					CASE WHEN ${named} THEN min(${dots}, ${MAX_BLOCK_LABELS - 1}) ELSE -1 END FROM pk
+				UNION ALL SELECT ${afterFirstDotSql("d")}, dots - 1 FROM ps WHERE dots > 1
 					AND NOT EXISTS (SELECT 1 FROM main.instance_domain_blocks pn INDEXED BY ${INSTANCE_DOMAIN_BLOCKS_DOMAIN_INDEX}
 						WHERE ps.dots ${sought} AND pn.domain = ps.d))
 		SELECT 1 FROM ps ${join} main.instance_domain_blocks pr INDEXED BY ${INSTANCE_DOMAIN_BLOCKS_DOMAIN_INDEX}
@@ -303,6 +332,39 @@ function ruledSql(keys: string, rule: string, copied = false, unnamed: "ruled" |
 // Whether the key `d` is within DNS_NAME_UTF8_BYTES bytes, so ruledSql walks it (a NULL key is not).
 function namedKeySql(d: string): string {
   return `length(CAST(${d} AS BLOB)) <= ${DNS_NAME_UTF8_BYTES}`;
+}
+
+// The dot bytes of the TEXT `d` before its first NUL: doubling each dot adds one counted character whatever bytes
+// surround it, where removing one can fuse a lead byte with a stray continuation run and count less.
+export function literalDotsSql(d: string): string {
+  return `(length(replace(${d}, '.', '..')) - length(${d}))`;
+}
+
+// The TEXT `text` after its first `end` bytes, up to its first NUL: substr skips the characters length counts in those
+// bytes, which end at a character boundary on any bytes when they end at an ASCII byte, where instr counts a stray
+// continuation run with the character before it.
+function afterBytesSql(text: string, end: string): string {
+  return `substr(${text}, length(CAST(substr(CAST(${text} AS BLOB), 1, ${end}) AS TEXT)) + 1)`;
+}
+
+// The TEXT `d` after its first dot byte (afterBytesSql; a dot is never a continuation byte).
+function afterFirstDotSql(d: string): string {
+  return afterBytesSql(d, `instr(CAST(${d} AS BLOB), x'2E')`);
+}
+
+// The last MAX_BLOCK_LABELS labels of the TEXT `d`, of more than MAX_BLOCK_LABELS - 1 dots, before its first NUL, as
+// their bytes. SQLite has no instr from the right, so the labels are a JSON array of strings (json_quote copies every
+// byte but `"`, `\` and controls, which it escapes without a dot, so each dot of its output is a label boundary), the
+// last MAX_BLOCK_LABELS of them are measured in bytes from the end (->> decodes each to its own bytes), and the cut is
+// made on the prefix as a BLOB. The sum is balanced to keep the expression shallow.
+export function anchorSql(d: string): string {
+  const prefix = `CAST(substr(${d}, 1, length(${d})) AS TEXT)`;
+  const labels = `('[' || replace(json_quote(${prefix}), '.', '","') || ']')`;
+  const sum = (from: number, to: number): string =>
+    from === to
+      ? `octet_length(${labels} ->> '$[#-${from}]')`
+      : `(${sum(from, Math.floor((from + to) / 2))} + ${sum(Math.floor((from + to) / 2) + 1, to)})`;
+  return `CAST(substr(CAST(${prefix} AS BLOB), -(${sum(1, MAX_BLOCK_LABELS)} + ${MAX_BLOCK_LABELS - 1})) AS TEXT)`;
 }
 
 // Whether an instance domain block covers one of `keys` (ruledSql): the rule of one is a suspend.
@@ -327,8 +389,8 @@ function mediaRejectedSql(keys: string): string {
 // of its stored domain has reject_media (Mastodon's DomainBlock.reject_media?(account.domain)), the same walk as
 // domainMediaRejectedSql's under the same guard, except that a key past DNS_NAME_UTF8_BYTES is unruled, as the
 // presenters showed it before the rule was read, independent of unrelated blocks. Never for a local account. One seek
-// of the guard's index on an instance without a block with reject_media, else at most 2 × (MAX_BLOCK_LABELS - 1)
-// block seeks.
+// of the guard's index on an instance without a block with reject_media, else a walk of at most MAX_BLOCK_LABELS - 1
+// rows and at most 2 × (MAX_BLOCK_LABELS - 1) block seeks.
 export function presentedMediaRejectedSql(x: string): string {
   return guardedSql(
     ruledSql(`SELECT rtrim(${x}.domain, '.') WHERE ${x}.domain IS NOT NULL`, "pr.reject_media = 1", false, "unruled"),
@@ -341,8 +403,8 @@ export function hostCoveredSql(host: string): string {
   return coveredSql(`SELECT ${host}`);
 }
 
-// The keys inDomainSql compares of the remote account row `a`, from `from` (which names `a`): its stored domain and
-// its actor id's host, once each. None for a local account.
+// The keys ruledSql walks of the remote account row `a`, from `from` (which names `a`): its stored domain and its actor
+// id's host by bytes (uriHostSql), once each. None for a local account.
 function accountKeysSql(a: string, from: string): string {
   return `SELECT DISTINCT CASE pv.n WHEN 1 THEN rtrim(${a}.domain, '.') ELSE ${uriHostSql(`${a}.uri`)} END
 		FROM ${from} (SELECT 1 AS n UNION ALL SELECT 2) pv WHERE ${a}.domain IS NOT NULL`;
@@ -377,8 +439,8 @@ export function domainMediaRejectedSql(a: string): string {
   return mediaRejectedSql(`SELECT rtrim(${a}.domain, '.') WHERE ${a}.domain IS NOT NULL`);
 }
 
-// The same rule, by the stored domain only, for the account `x`: its row read once by its key, then at most
-// 2 × (MAX_BLOCK_LABELS - 1) block seeks. An unknown or local account's media is not rejected.
+// The same rule, by the stored domain only, for the account `x`: its row read once by its key, then a walk of at most
+// MAX_BLOCK_LABELS - 1 rows and at most 2 × (MAX_BLOCK_LABELS - 1) block seeks. An unknown or local account's media is not rejected.
 export function accountMediaRejectedSql(x: string): string {
   return mediaRejectedSql(`SELECT rtrim(pm.domain, '.') FROM main.accounts pm INDEXED BY ${ACCOUNTS_ID_INDEX}
 		WHERE pm.id = ${x} AND pm.domain IS NOT NULL`);

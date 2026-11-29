@@ -10,16 +10,16 @@ import { singletonStatistics } from "./plan-audit-store";
 import { observedSql, type PlannedStatement, plannedSql } from "./read-helpers";
 import { normalized } from "./sql-text";
 
-// RES-7 witness of the library windows pinned to the index each walks (#1564, D7: LIBRARY in src/domain/search.ts):
-// the status search of the viewer's library, the status search of the viewer's own account_id (the author window
-// alone), and the hashtag search's library windows. Each production statement names every pin its windows take; with
-// the pins taken out it is main's audited statement (by its identity, origin/main 2ab78dd60), and run beside it with
-// the same parameters it returns the same rows and reads no more, under the plan audit's singleton statistics and
-// after ANALYZE, taken once every population exists. The viewer's own key (its statuses, boosts, favourites, bookmarks
-// and mentions) grows in a world small enough that it dominates the statistics, and so do the same rows of the
-// accounts on either side of it; each is counted by its own predicate and asserted to grow. Import-shaped rows: one
-// status in several sources at once, a silent mention (a recipient the API does not show), and search text with NUL;
-// ids are unique, so the order has no ties.
+// RES-7 witness of the library windows pinned to the index each walks (#1564, D7: LIBRARY in src/domain/search.ts): the
+// status search of the viewer's library, the status search of the viewer's own account_id (the author window alone),
+// and the hashtag search's library windows. Each production statement names every pin its windows take; with the pins
+// taken out it is main's audited statement (by its identity: origin/main 2ab78dd60's, with the domain-block walk and
+// actor host as #1875 reads them), and run beside it with the same parameters it returns the same rows and reads no
+// more, under the plan audit's singleton statistics and after ANALYZE, taken once every population exists. The viewer's
+// own key (its statuses, boosts, favourites, bookmarks and mentions) grows in a world small enough that it dominates
+// the statistics, and so do the same rows of the accounts on either side of it; each is counted by its own predicate
+// and asserted to grow. Import-shaped rows: one status in several sources at once, a silent mention (a recipient the
+// API does not show), and search text with NUL; ids are unique, so the order has no ties.
 
 const PINNED = {
   own: " INDEXED BY statuses_account_originals",
@@ -31,17 +31,17 @@ const PINNED = {
 // Each flow: main's statement identity, the pins its windows take, and its request.
 const FLOWS = {
   library: {
-    main: "dd53b3f60380a2ba",
+    main: "088946e175122ef5",
     pins: [PINNED.own, PINNED.favourites, PINNED.bookmarks, PINNED.mentions],
     request: { query: "needle", types: ["statuses"] as SearchType[] },
   },
   self: {
-    main: "d8cad5513e49a3e5",
+    main: "ed5877756c3ed399",
     pins: [PINNED.own],
     request: { query: "needle", types: ["statuses"] as SearchType[], accountId: VIEWER },
   },
   hashtags: {
-    main: "29d9fa4322758555",
+    main: "127cfb017ba958c5",
     pins: [PINNED.own, PINNED.favourites, PINNED.bookmarks],
     request: { query: "nee", types: ["hashtags"] as SearchType[] },
   },

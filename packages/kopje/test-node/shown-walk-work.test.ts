@@ -11,7 +11,8 @@ import { nodeStorage, rolledBack, transaction, type World, witnessDatabase, witn
 
 // The cursor-rule rewrite's statements (docs/engineering.md "Queries") walk no more domain suffixes than main's: in
 // every world of test/main-runtime/witness-world.ts, each flow walks no more than main's flow does, counted by the
-// calls of a counting instr() (instr-counter.ts), which a walk makes at every label it steps.
+// calls of a counting instr() (instr-counter.ts `walks`), which a walk makes at every label it steps and at the host
+// it reads from an actor id.
 // The worlds and flows run on Node's SQLite (3.54.1) (witness-store.ts); main's side runs the same flow with main's
 // literal text in place of each statement the rewrite changed (test/main-runtime/recorded.json, whose provenance
 // witness-recording.test.ts checks), bound to the same parameters, or to the leading ones main's statement takes where
@@ -102,7 +103,7 @@ function swapping(
 // built.
 function walks(world: World): Record<string, { main: number; mine: number }> {
   const db = witnessDatabase();
-  const counter = countingInstr(db);
+  const counter = countingInstr(db, { walks: true });
   const transact = transaction(db);
   const context = transact(() => buildWorld(nodeStorage(db), world));
   const counted: Record<string, { main: number; mine: number }> = {};

@@ -11,6 +11,7 @@ import {
 } from "../src/domain/audience";
 import { TARGET_CHUNK_BYTES } from "../src/domain/deliveries";
 import { NOW } from "./app-helpers";
+import { MAIN_URI_HOST } from "./domain-walk-reference";
 import { migratedStore } from "./helpers";
 import {
   type Baseline,
@@ -48,13 +49,15 @@ const LOW_POLL = "500000000000000100";
 const HIGH_POLL = "700000000000000100";
 const PAGE = 10;
 
-// main's statements, as test text: the host of an actor URI, the policy a content activity's followers and addressed
-// accounts pass (domain/audience.ts leavesOutSql), and each reader around an inbox projection.
+// main's statements, as test text: the host of an actor URI (by bytes, as audience.ts uriHostSql cuts the walk's key;
+// by characters, main's cut, as inDomainSql still compares it), the policy a content activity's followers and addressed accounts pass (domain/audience.ts
+// leavesOutSql), and each reader around an inbox projection.
 const host = (t: string) =>
-  `rtrim(lower(substr(substr(substr(${t}.uri, instr(${t}.uri, '://') + 3), 1, instr(substr(${t}.uri, instr(${t}.uri, '://') + 3) || '/', '/') - 1), 1, instr(substr(substr(${t}.uri, instr(${t}.uri, '://') + 3), 1, instr(substr(${t}.uri, instr(${t}.uri, '://') + 3) || '/', '/') - 1) || ':', ':') - 1)), '.')`;
-const UNAVAILABLE = `NOT (NOT EXISTS (SELECT 1 FROM main.local_accounts pl WHERE pl.account_id = a.id AND pl.suspended_at IS NOT NULL UNION ALL SELECT 1 FROM main.accounts pa INDEXED BY accounts_deleted WHERE pa.id = a.id AND pa.deleted_at IS NOT NULL UNION ALL SELECT 1 FROM main.accounts ps INDEXED BY accounts_suspended WHERE ps.id = a.id AND (ps.suspended_at IS NOT NULL AND ps.suspension_source = 'account')) AND NOT (CASE WHEN EXISTS (SELECT 1 FROM main.instance_domain_blocks INDEXED BY instance_domain_blocks_suspend WHERE severity = 'suspend') THEN EXISTS (WITH RECURSIVE pk(d) AS (SELECT DISTINCT CASE pv.n WHEN 1 THEN rtrim(pc.domain, '.') ELSE ${host("pc")} END FROM main.accounts pc INDEXED BY sqlite_autoindex_accounts_1 CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2) pv WHERE pc.domain IS NOT NULL AND pc.id = a.id), ps(d, dots) AS (SELECT CASE WHEN length(CAST(d AS BLOB)) <= 1012 THEN d END, CASE WHEN length(CAST(d AS BLOB)) <= 1012 THEN length(d) - length(replace(d, '.', '')) ELSE -1 END FROM pk UNION ALL SELECT substr(d, instr(d, '.') + 1), dots - 1 FROM ps WHERE dots > 1 AND NOT EXISTS (SELECT 1 FROM main.instance_domain_blocks pn INDEXED BY sqlite_autoindex_instance_domain_blocks_1 WHERE ps.dots BETWEEN 1 AND 7 AND pn.domain = ps.d)) SELECT 1 FROM ps LEFT JOIN main.instance_domain_blocks pr INDEXED BY sqlite_autoindex_instance_domain_blocks_1 ON ps.dots BETWEEN 1 AND 7 AND pr.domain = ps.d WHERE ps.dots < 0 OR (pr.domain IS NOT NULL AND pr.severity = 'suspend')) ELSE 0 END))`;
+  `rtrim(lower(substr(CAST((CASE WHEN instr(CAST(${t}.uri AS BLOB), x'3A2F2F') THEN substr(${t}.uri, length(CAST(substr(CAST(${t}.uri AS BLOB), 1, instr(CAST(${t}.uri AS BLOB), x'3A2F2F') + 2) AS TEXT)) + 1) ELSE substr(${t}.uri, 3) END) || '/' AS BLOB), 1, min(instr(CAST((CASE WHEN instr(CAST(${t}.uri AS BLOB), x'3A2F2F') THEN substr(${t}.uri, length(CAST(substr(CAST(${t}.uri AS BLOB), 1, instr(CAST(${t}.uri AS BLOB), x'3A2F2F') + 2) AS TEXT)) + 1) ELSE substr(${t}.uri, 3) END) || '/' AS BLOB), x'2F'), instr(CAST((CASE WHEN instr(CAST(${t}.uri AS BLOB), x'3A2F2F') THEN substr(${t}.uri, length(CAST(substr(CAST(${t}.uri AS BLOB), 1, instr(CAST(${t}.uri AS BLOB), x'3A2F2F') + 2) AS TEXT)) + 1) ELSE substr(${t}.uri, 3) END) || ':' AS BLOB), x'3A')) - 1)), '.')`;
+const textHost = (t: string) => MAIN_URI_HOST(`${t}.uri`);
+const UNAVAILABLE = `NOT (NOT EXISTS (SELECT 1 FROM main.local_accounts pl WHERE pl.account_id = a.id AND pl.suspended_at IS NOT NULL UNION ALL SELECT 1 FROM main.accounts pa INDEXED BY accounts_deleted WHERE pa.id = a.id AND pa.deleted_at IS NOT NULL UNION ALL SELECT 1 FROM main.accounts ps INDEXED BY accounts_suspended WHERE ps.id = a.id AND (ps.suspended_at IS NOT NULL AND ps.suspension_source = 'account')) AND NOT (CASE WHEN EXISTS (SELECT 1 FROM main.instance_domain_blocks INDEXED BY instance_domain_blocks_suspend WHERE severity = 'suspend') THEN EXISTS (WITH RECURSIVE pk(d) AS (SELECT DISTINCT CASE pv.n WHEN 1 THEN rtrim(pc.domain, '.') ELSE ${host("pc")} END FROM main.accounts pc INDEXED BY sqlite_autoindex_accounts_1 CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2) pv WHERE pc.domain IS NOT NULL AND pc.id = a.id), ps(d, dots) AS (SELECT CASE WHEN (length(CAST(d AS BLOB)) <= 1012) IS NOT TRUE THEN NULL WHEN (length(replace(d, '.', '..')) - length(d)) <= 7 THEN d ELSE CAST(substr(CAST(CAST(substr(d, 1, length(d)) AS TEXT) AS BLOB), -((((octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-1]') + octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-2]')) + (octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-3]') + octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-4]'))) + ((octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-5]') + octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-6]')) + (octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-7]') + octet_length(('[' || replace(json_quote(CAST(substr(d, 1, length(d)) AS TEXT)), '.', '","') || ']') ->> '$[#-8]')))) + 7)) AS TEXT) END, CASE WHEN length(CAST(d AS BLOB)) <= 1012 THEN min((length(replace(d, '.', '..')) - length(d)), 7) ELSE -1 END FROM pk UNION ALL SELECT substr(d, length(CAST(substr(CAST(d AS BLOB), 1, instr(CAST(d AS BLOB), x'2E')) AS TEXT)) + 1), dots - 1 FROM ps WHERE dots > 1 AND NOT EXISTS (SELECT 1 FROM main.instance_domain_blocks pn INDEXED BY sqlite_autoindex_instance_domain_blocks_1 WHERE ps.dots BETWEEN 1 AND 7 AND pn.domain = ps.d)) SELECT 1 FROM ps LEFT JOIN main.instance_domain_blocks pr INDEXED BY sqlite_autoindex_instance_domain_blocks_1 ON ps.dots BETWEEN 1 AND 7 AND pr.domain = ps.d WHERE ps.dots < 0 OR (pr.domain IS NOT NULL AND pr.severity = 'suspend')) ELSE 0 END))`;
 const domainBlocked = (p: string) =>
-  `EXISTS (SELECT 1 FROM main.accounts pda INDEXED BY sqlite_autoindex_accounts_1 CROSS JOIN main.domain_blocks pdb ON pdb.account_id = ${p} AND (pda.domain IS NOT NULL AND pdb.domain IN (rtrim(pda.domain, '.'), ${host("pda")})) WHERE pda.id = a.id)`;
+  `EXISTS (SELECT 1 FROM main.accounts pda INDEXED BY sqlite_autoindex_accounts_1 CROSS JOIN main.domain_blocks pdb ON pdb.account_id = ${p} AND (pda.domain IS NOT NULL AND pdb.domain IN (rtrim(pda.domain, '.'), ${textHost("pda")})) WHERE pda.id = a.id)`;
 const FOLLOWER = `(${UNAVAILABLE} OR ${domainBlocked("?1")})`;
 const ADDRESSED = `(${UNAVAILABLE} OR (EXISTS (SELECT 1 FROM main.blocks pb WHERE pb.account_id = ?2 AND pb.target_account_id = a.id) OR ${domainBlocked("?2")}))`;
 const V = "COALESCE(NULLIF(a.shared_inbox_url, ''), a.inbox_url)";
@@ -112,16 +115,16 @@ const stagedOf = (main: string, mine: string): Baseline => ({
 });
 
 const ID = {
-  followersContent: "f51569b711149874",
-  followersOther: "e9a28896ae9fc306",
-  votersContent: "5b649a02c2ddf9a6",
-  votersOther: "6f94fcb19360f667",
-  votersRetraction: "7266d4c488291999",
-  stagedVotersContent: "48af031dc6a8aaf7",
+  followersContent: "198487528f4d9e64",
+  followersOther: "79d886990b7a86dd",
+  votersContent: "17edc10852b11cdf",
+  votersOther: "df384d87820ddbbd",
+  votersRetraction: "87b8504a1ef73618",
+  stagedVotersContent: "10fb0ca27ac981ce",
   stagedVotersOther: "789d75a33beca975",
   stagedVotersRetraction: "5e19eace6ac0b55d",
-  stagedFollowersContent: "aaac84da8cf75ac5",
-  stagedFollowersContentAfter: "847a7fff8cbf2c8d",
+  stagedFollowersContent: "9875012521de1e6e",
+  stagedFollowersContentAfter: "1d2b73f05edc38c7",
   stagedFollowersOther: "94636244834f3fb4",
   stagedFollowersOtherAfter: "88aec372a63b8a2b",
 } as const;

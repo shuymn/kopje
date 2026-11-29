@@ -7,7 +7,7 @@ import {
   statusReach,
   undoFollowActivity,
 } from "../src/domain/activities";
-import { availableSql, reachQuoters, recipientsFor } from "../src/domain/audience";
+import { availableSql, MAX_BLOCK_LABELS, reachQuoters, recipientsFor } from "../src/domain/audience";
 import {
   completeDelivery,
   type DeliveryOutcome,
@@ -804,9 +804,9 @@ describe("outbound reach with stale statistics (RES-7)", () => {
 // The rows availableSql (audience.ts) reads of one remote candidate with every branch at its cap: the
 // accounts_suspended entry and row of an account a domain block's job marked, which availability passes (2; one it
 // makes unavailable ends the rule there, with fewer); and, while a suspend block exists, its coverage: its row by key
-// and the selectors of its two keys (3), then the walk of both keys, one row to start and one per dot. A key is walked
-// only within DNS_NAME_UTF8_BYTES bytes and ends in a non-dot, so it has at most DNS_NAME_UTF8_BYTES - 1 dots.
-const EP_AVAILABLE_CEILING = 2 + 3 + 1 + 2 * (DNS_NAME_UTF8_BYTES - 1);
+// and the selectors of its two keys (3), then the walk of both keys, one row to start and at most MAX_BLOCK_LABELS - 1
+// a key: a key of more dots is walked from its last MAX_BLOCK_LABELS labels (audience.ts ruledSql).
+const EP_AVAILABLE_CEILING = 2 + 3 + 1 + 2 * (MAX_BLOCK_LABELS - 1);
 // The values the audience check reads for one entry of the provenance: it walks the activity's audience accounts, at
 // most FALLBACK_AUDIENCE_MAX of them however many are stored, up to the entry's, reading the one at each place before
 // it: at most FALLBACK_AUDIENCE_MAX - 1, for the account at the last place. The provenance may name an id more than
@@ -1240,14 +1240,17 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
   // PROVENANCE_MAX accounts, or its last one PROVENANCE_MAX times (the ceiling: the audience check reads the most for
   // each); behind 1,000 other ids, as only an import stores, they are past the accounts the check reads, so none is a
   // candidate and the row gives up. After ANALYZE, other activities' rows and chunks and other accounts grow; the
-  // statement reads the same rows, by key.
+  // statement reads the same rows, by key. The candidates' keys are of the most dots within DNS_NAME_UTF8_BYTES, or of
+  // MAX_BLOCK_LABELS or 40 labels, which their walks read alike.
   it.each([
-    ["distinct, at the audience's end", "distinct", "retry"],
-    ["one repeated, the audience's last", "repeated", "retry"],
-    ["distinct, behind 1,000 other ids of a longer audience", "long", "gave_up"],
+    ["distinct, at the audience's end", "distinct", "retry", "dots"],
+    ["one repeated, the audience's last", "repeated", "retry", "dots"],
+    ["one repeated, the audience's last, keys of MAX_BLOCK_LABELS labels", "repeated", "retry", "eight"],
+    ["one repeated, the audience's last, keys of 40 labels", "repeated", "retry", "forty"],
+    ["distinct, behind 1,000 other ids of a longer audience", "long", "gave_up", "dots"],
   ] as const)(
     "reads the provenance's candidates by key, flat as other rows grow: %s (RES-7)",
-    async (_name, kind, status) => {
+    async (_name, kind, status, keys) => {
       expect(FALLBACK_AUDIENCE_MAX).toBe(1 + MAX_REPORT_STATUSES);
       const h = await community(["alice"]);
       const audience = 1 + MAX_REPORT_STATUSES;
@@ -1269,11 +1272,16 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       const stored = kind === "long" ? [...absent(1000), ...ids] : ids;
       // Every branch of each candidate's availability (availableSql) at its cap: a suspend block of none of their keys,
       // so each coverage walk runs to its end; two distinct keys of each candidate (its stored domain and its actor
-      // id's host), each of DNS_NAME_UTF8_BYTES bytes with a dot at every byte but its last, the longest walk; each
-      // candidate marked by a domain block's job, an accounts_suspended entry availability reads and passes; and the
-      // deleting and the instance-suspended accounts' indexes holding other accounts.
+      // id's host), each of DNS_NAME_UTF8_BYTES bytes with a dot at every byte but its last, or of MAX_BLOCK_LABELS or
+      // 40 labels, each walked through MAX_BLOCK_LABELS - 1 suffixes; each candidate marked by a domain block's job, an
+      // accounts_suspended entry availability reads and passes; and the deleting and the instance-suspended accounts'
+      // indexes holding other accounts.
       await blockDomain(h.store, "unrelated.example");
-      const key = (last: string) => `${".".repeat(DNS_NAME_UTF8_BYTES - 1)}${last}`;
+      const labels = { eight: MAX_BLOCK_LABELS, forty: 40 };
+      const key = (last: string) =>
+        keys === "dots"
+          ? `${".".repeat(DNS_NAME_UTF8_BYTES - 1)}${last}`
+          : [...Array.from({ length: labels[keys] - 1 }, (_, i) => `l${i}`), last].join(".");
       await sql(
         h.store,
         `UPDATE accounts SET domain = ?1, uri = 'https://' || ?2 || '/users/' || username, suspended_at = ?3,
@@ -1394,7 +1402,7 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       }
       expect(after.plans[0]!.rows).toBe(before.plans[0]!.rows);
       const rows = before.plans[0]!.rows;
-      expect(EP_CANDIDATES_CEILING).toBe(37_332); // The figure docs/threat-model.md (NET-2) states.
+      expect(EP_CANDIDATES_CEILING).toBe(5_204); // The figure docs/threat-model.md (NET-2) states.
       expect(rows).toBeLessThanOrEqual(EP_CANDIDATES_CEILING);
       if (kind === "long") {
         // Each entry reads the first FALLBACK_AUDIENCE_MAX values, none of them a candidate, and no account.
@@ -1406,7 +1414,7 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
         expect(rows).toBe(
           EP_CANDIDATES_CEILING - (kind === "distinct" ? (PROVENANCE_MAX * (PROVENANCE_MAX - 1)) / 2 : 0),
         );
-        expect(rows).toBeGreaterThan(PROVENANCE_MAX * (audience + TARGET_CHUNK_SIZE + 2 * (DNS_NAME_UTF8_BYTES - 1)));
+        expect(rows).toBeGreaterThan(PROVENANCE_MAX * (audience + TARGET_CHUNK_SIZE + 2 * (MAX_BLOCK_LABELS - 1)));
       }
     },
     120_000,

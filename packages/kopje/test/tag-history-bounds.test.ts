@@ -9,6 +9,7 @@ import { featuredTagSuggestions, followedTags, LISTED_HISTORY_ROWS, MAX_FOLLOWED
 import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { lengthenKeys } from "./domain-block-helpers";
 import { plannedRun, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { act, community, getJson, type User } from "./status-helpers";
 
@@ -265,6 +266,23 @@ describe("the history reads of the lists (RES-7)", () => {
       expect(measured.beyond).toBe(measured.full);
       expect(measured.perUse).toBeLessThanOrEqual(25);
     }
+  }, 120_000);
+
+  // C9, a reduced fixture of the followed list's read at its history cap: with every author's domain and actor host 32
+  // labels longer (40 for the eight-label ones), under the same active suspend blocks, it reads the same rows; the
+  // full-size maxima stay at eight labels.
+  it("reads the same rows per use when the authors' keys have 40 labels", async () => {
+    const h = await community(["alice"]);
+    await adversarial(h, "mixed");
+    await act(h, h.users.alice, "/api/v1/tags/tag000/follow");
+    await tagUses(h, ["tag000"], LISTED_HISTORY_ROWS, { from: NOW + HOUR, prefix: "https://w.example/" });
+    const read = async () =>
+      rowsRead(h, followedTags, { credential: await credential(h.users.alice), page: { limit: 40 }, present: PRESENT });
+    const eight = await read();
+    await lengthenKeys(h.store);
+    const forty = await read();
+    console.log(JSON.stringify({ event: "tag-history-long-keys", eight, forty }));
+    expect(forty).toBe(eight);
   }, 120_000);
 
   it(`reads within its ceiling for ${FOLLOWED_PAGE} imported follows, the same past the cap`, async () => {

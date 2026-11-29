@@ -62,7 +62,8 @@ describe("domain coverage in a result column (R38)", () => {
     expect(walked(2, [])).toEqual(none);
     expect(walked(12, [])).toEqual(none);
     expect(walked(12, [["far.example", "noop"]])).toEqual(none);
-    // The positive control: a suspend block elsewhere makes every account walk its host, deeper ones longer.
+    // The positive control: a suspend block elsewhere makes every account walk its host, deeper ones longer up to
+    // MAX_BLOCK_LABELS labels.
     const shallow = walked(2, [["elsewhere.example", "suspend"]]);
     const deep = walked(12, [["elsewhere.example", "suspend"]]);
     expect(shallow.joined).toBeGreaterThanOrEqual(ACCOUNTS);

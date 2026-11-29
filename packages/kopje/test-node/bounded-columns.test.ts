@@ -741,6 +741,13 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
   "src/domain/audience.ts interpolation mentionsSender('ps')": { count: 2, reason: PREDICATE },
   "src/domain/audience.ts interpolation r": { count: 1, reason: PREDICATE },
   "src/domain/audience.ts interpolation uriHostSql('a.uri')": { count: 3, reason: PREDICATE },
+  // ruledSql's walk inside its EXISTS: a key's suffixes (accounts.domain or an actor id's host within
+  // DNS_NAME_UTF8_BYTES, its anchor and its step) and their dot counts, compared with the blocks' domains.
+  "src/domain/audience.ts interpolation named": { count: 2, reason: PREDICATE },
+  "src/domain/audience.ts interpolation dots": { count: 2, reason: PREDICATE },
+  "src/domain/audience.ts interpolation MAX_BLOCK_LABELS - 1": { count: 2, reason: PREDICATE },
+  'src/domain/audience.ts interpolation anchorSql("d")': { count: 1, reason: PREDICATE },
+  'src/domain/audience.ts interpolation afterFirstDotSql("d")': { count: 1, reason: PREDICATE },
   "src/domain/conversation-rows.ts interpolation s": { count: 1, reason: PREDICATE },
   "src/domain/timelines.ts interpolation FOLLOWED_STREAM": { count: 2, reason: WINDOW },
   "src/domain/timelines.ts interpolation OWN": { count: 1, reason: WINDOW },

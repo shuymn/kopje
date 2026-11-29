@@ -549,7 +549,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "a remote report's mention probe, remoteReportableSql (found by the audit)",
     sites: ["src/domain/audience.ts#remoteReportStatusIds"],
     status: "observed",
-    ids: ["31dde5cdf5785684"],
+    ids: ["44ec8721ec9e98b1"],
   },
   {
     group: 6,
@@ -643,14 +643,14 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "the trending statuses page (found by the audit)",
     sites: ["src/domain/trends.ts#trendingStatuses"],
     status: "observed",
-    ids: ["acbb161483d8e231"],
+    ids: ["f8b0eb0e7266a432"],
   },
   {
     group: 7,
     statement: "an announcement's mentions (found by the audit)",
     sites: ["src/domain/announcements.ts#resolveMentions"],
     status: "observed",
-    ids: ["0d17e63234debf2b"],
+    ids: ["917a6f8c87983610"],
   },
   {
     group: 7,
@@ -704,7 +704,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "personalFallback's candidates (found by the audit)",
     sites: ["src/domain/deliveries.ts#personalFallback"],
     status: "observed",
-    ids: ["0b29b51f1d1d3bf9"],
+    ids: ["fac5ed182fa2e601"],
   },
   {
     group: 8,
@@ -771,7 +771,7 @@ export const ROWS_1468: readonly Row1468[] = [
     statement: "a remote report's mention probe, remoteReportableSql, its follower variant (found by the audit)",
     sites: ["src/domain/audience.ts#remoteReportStatusIds"],
     status: "observed",
-    ids: ["1807b174c1308ec9"],
+    ids: ["ec84df4737840207"],
   },
   {
     group: 9,
