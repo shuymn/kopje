@@ -1368,14 +1368,18 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - Every local status shows the app it was posted through, as Mastodon does at its default `show_application`; Kopje
   has no such setting. The app is shown within Kopje's presentation bounds (threat-model.md RES-3, the presented
   status), judged on the stored value as decoded: a name past them shows `application: null`, and a website past
-  them or not an http(s) URL with a host shows `website: null`. These can hide a value registration accepted (a
-  website of 2,000 characters that are not ASCII, say).
+  them or not an http(s) URL with a host shows `website: null`. Registration applies the same bounds
+  (`isAppWebsite` in `src/platform/stored-bounds.ts`), so these hide only a value an earlier build, a restore or an
+  import stored.
 - An app website holding any of C0 controls (U+0000–U+001F), the space, DEL (U+007F), C1 controls (U+0080–U+009F), the
   other whitespace JavaScript's `\s` matches (Unicode spaces, line terminators, U+FEFF), and `"` `'` `<` `>` `\` `^`
   `` ` `` `{` `|` `}` is refused at registration (`Website is invalid`) and not shown on a status (`website: null`):
   these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
   surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
   (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
+- An app website longer than 2,000 UTF-8 bytes is refused at registration too (`Website is invalid`); Mastodon 4.7.5
+  counts 2,000 characters (`application_extension.rb:8,17`), so it accepts a longer one that is not ASCII. The bound
+  in bytes is the one a status's presentation reads (RES-3). Accepted, 2026-11-29.
 
 ### Translation
 
@@ -2364,8 +2368,10 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 
 - A form's empty `media_ids[]=` reads as no media, the same as JSON `[]` (which removes an edit's media); Mastodon
   answers 422 `Media 0 not found or already attached to another post` for the form's.
-- Media a scheduled status holds cannot be attached by another post (422, not found); Mastodon attaches it, and the
-  scheduled post is then lost when it is published.
+- Media a scheduled status holds cannot be attached by another post (422, not found). Mastodon 4.7.5's `POST`
+  attaches it (`post_status_service.rb:205` reads only `status_id`), and the scheduled post is then lost when it is
+  published; its `PUT` leaves such media out, as Kopje does (`update_status_service.rb:74`). Refusing keeps the
+  scheduled post whole. Accepted, 2026-11-29.
 - `GET /api/v1/scheduled_statuses` answers within 8 MiB: a page cut there holds fewer scheduled statuses and its
   `Link` continues after the last one shown. A page that leaves out scheduled statuses whose parameters cannot be read
   (below) holds fewer, or none, and its `Link` is that of the scheduled statuses it read, those included: `next` from
@@ -2387,9 +2393,12 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 - A `scheduled_at` of white space alone (a space, U+0085, U+FEFF) answers 422 `Record invalid`, an empty one reads
   as absent. Mastodon's `String#to_datetime` (`PostStatusService`) reads a value blank to Rails (a space, U+0085) as
   absent, so the status is posted at once, and refuses U+FEFF. Accepted, 2026-11-18.
-- Text length (a blank text's length after its warning becomes the text, in the Store; on an edit after the media ids,
-  as Mastodon), the poll, `scheduled_at` and the visibility are checked before the media ids and `allowed_mentions`;
-  Mastodon checks the media first.
+- Both check the number of media first (`composition` in `src/mastodon/statuses.ts`; Mastodon's `POST` after reading
+  `scheduled_at` and the visibility, `post_status_service.rb:82-92`). Kopje then checks the text length (a blank text's
+  length after its warning becomes the text, in the Store; on an edit after the media ids, as Mastodon), the poll,
+  `scheduled_at` and the visibility before it looks the media ids up and checks `allowed_mentions`; Mastodon 4.7.5
+  looks the media ids up next (`post_status_service.rb:197-212`, `update_status_service.rb:69-83`) and checks the text
+  and the poll as it saves the status. A request with several of these errors may be answered another of them.
 - A scheduled post whose text is blank and whose content warning is not, and which quotes nothing, is scheduled with the
   warning as its text, no warning and `sensitive` true, as an immediate post is written, and is published so. Mastodon
   keeps the blank text and drops the warning from the stored parameters (`PostStatusService#scheduled_options`), so its
