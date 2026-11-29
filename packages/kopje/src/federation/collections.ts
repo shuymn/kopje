@@ -529,9 +529,9 @@ async function refetchDocument(
 // One round: up to COLLECTION_SYNCS_PER_ROUND syncs, each claimed, its phase run and handed back. pending: another
 // waits, or a purge a document part started (refetchDocument) or a removal a pin fetch started (completePinFetches)
 // has a batch left; delivers: a read recorded deliveries (completeCollectionRead), which the jobs round rings for.
-// `progress.delivers` is set as each such read commits, and `progress.pending` as each purge or removal is started,
-// so a later call of the round that throws loses none of them (queue.ts runFamilies reads them at the family's error
-// boundary). A Store refusal (maintenance) surfaces as
+// `progress.delivers` is set as each such read commits, `progress.pending` as each purge or removal is started, and
+// the latest answer that a sync is due is copied to it when a later call throws, so the round loses none of them
+// (queue.ts runFamilies reads them at the family's error boundary). A Store refusal (maintenance) surfaces as
 // StoreUnavailableError for the caller; a claimed sync whose round died is claimed again after its lease.
 export async function syncCollectionsRound(
   env: Env,
@@ -548,72 +548,84 @@ export async function syncCollectionsRound(
   const config = readConfig(env);
   const settle = goneSettler(store, build, deps.now);
   let pending = false;
-  for (let round = 0; round < COLLECTION_SYNCS_PER_ROUND; round++) {
-    const sync = await callStore<CollectionSync | "more" | null>(() =>
-      store().claimCollectionSync(build, { now: deps.now() }),
-    );
-    if (sync === null) {
-      return { pending: progress.pending, delivers: progress.delivers };
-    }
-    if (sync === "more") {
-      // The claim spent its allowance dropping syncs; more are due.
-      pending = true;
-      continue;
-    }
-    pending = sync.pending;
-    const state: FederationState = { resolvedUsername: null, source: null, storeError: null, ticket: null };
-    const federation = {
-      domain,
-      build,
-      store,
-      kek: config.ok ? userKek(config.config) : "",
-      now: deps.now,
-      keygen: deps.keygen,
-      loader: deps.loader,
-    };
-    const budget = requestBudget(Date.now());
-    const loaders = createRemoteLoaders(federation, state, sync.signer, budget);
-    const round = { origin, accountUri: sync.accountUri, generation: sync.generation, token: sync.token };
-    if (sync.phase === "document") {
-      const { document, jobsPending } = await refetchDocument(sync, loaders, domain, settle);
-      if (state.storeError !== null) {
-        throw state.storeError;
-      }
-      progress.pending ||= jobsPending;
-      pending = await callStore(() =>
-        store().completeDocumentRefresh(build, { ...round, now: deps.now(), revision: sync.state.revision, document }),
+  try {
+    for (let round = 0; round < COLLECTION_SYNCS_PER_ROUND; round++) {
+      const sync = await callStore<CollectionSync | "more" | null>(() =>
+        store().claimCollectionSync(build, { now: deps.now() }),
       );
-    } else if (sync.phase === "read") {
-      const read = await readCollections(sync, {
-        document: loaders.document,
-        network: loaders.capped(NETWORK_CAPS),
-        collections: loaders.capped(COLLECTIONS_CAPS),
-        moved: sync.movedTo === null ? null : () => createRemoteLoaders(federation, state, null, budget),
-        instanceDomain: domain,
-      });
-      if (state.storeError !== null) {
-        throw state.storeError;
+      if (sync === null) {
+        return { pending: progress.pending, delivers: progress.delivers };
       }
-      const ended = await callStore(() =>
-        store().completeCollectionRead(build, {
-          ...round,
-          now: deps.now(),
-          ...read,
-          movedTo: sync.movedTo,
-          sourceRevision: sync.sourceRevision,
-        }),
-      );
-      pending = ended.pending;
-      progress.delivers ||= ended.delivers;
-    } else {
-      const fetched = await fetchPending(sync.uris, loaders.document);
-      if (state.storeError !== null) {
-        throw state.storeError;
+      if (sync === "more") {
+        // The claim spent its allowance dropping syncs; more are due.
+        pending = true;
+        continue;
       }
-      const ended = await callStore(() => store().completePinFetches(build, { ...round, now: deps.now(), fetched }));
-      pending = ended.pending;
-      progress.pending ||= ended.jobsPending;
+      pending = sync.pending;
+      const state: FederationState = { resolvedUsername: null, source: null, storeError: null, ticket: null };
+      const federation = {
+        domain,
+        build,
+        store,
+        kek: config.ok ? userKek(config.config) : "",
+        now: deps.now,
+        keygen: deps.keygen,
+        loader: deps.loader,
+      };
+      const budget = requestBudget(Date.now());
+      const loaders = createRemoteLoaders(federation, state, sync.signer, budget);
+      const round = { origin, accountUri: sync.accountUri, generation: sync.generation, token: sync.token };
+      if (sync.phase === "document") {
+        const { document, jobsPending } = await refetchDocument(sync, loaders, domain, settle);
+        if (state.storeError !== null) {
+          throw state.storeError;
+        }
+        progress.pending ||= jobsPending;
+        pending = await callStore(() =>
+          store().completeDocumentRefresh(build, {
+            ...round,
+            now: deps.now(),
+            revision: sync.state.revision,
+            document,
+          }),
+        );
+      } else if (sync.phase === "read") {
+        const read = await readCollections(sync, {
+          document: loaders.document,
+          network: loaders.capped(NETWORK_CAPS),
+          collections: loaders.capped(COLLECTIONS_CAPS),
+          moved: sync.movedTo === null ? null : () => createRemoteLoaders(federation, state, null, budget),
+          instanceDomain: domain,
+        });
+        if (state.storeError !== null) {
+          throw state.storeError;
+        }
+        const ended = await callStore(() =>
+          store().completeCollectionRead(build, {
+            ...round,
+            now: deps.now(),
+            ...read,
+            movedTo: sync.movedTo,
+            sourceRevision: sync.sourceRevision,
+          }),
+        );
+        pending = ended.pending;
+        progress.delivers ||= ended.delivers;
+      } else {
+        const fetched = await fetchPending(sync.uris, loaders.document);
+        if (state.storeError !== null) {
+          throw state.storeError;
+        }
+        const ended = await callStore(() => store().completePinFetches(build, { ...round, now: deps.now(), fetched }));
+        pending = ended.pending;
+        progress.pending ||= ended.jobsPending;
+      }
     }
+  } catch (error) {
+    // A completion's answer that work is due (a sync it asked for, such as a Move destination's) committed before the
+    // call that threw: kept for the family's error boundary, as the successful returns report it.
+    progress.pending ||= pending;
+    throw error;
   }
   return { pending: pending || progress.pending, delivers: progress.delivers };
 }

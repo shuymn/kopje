@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { requestCollectionSync } from "../src/domain/collection-requests";
@@ -18,6 +18,8 @@ import {
 } from "../src/domain/remote-collections";
 import { syncCollections } from "../src/federation/collections";
 import { REQUEST_MAX_FETCHES } from "../src/federation/loader";
+import { jobsRound } from "../src/jobs/queue";
+import type { StoreStub } from "../src/platform/store-client";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -104,6 +106,54 @@ describe("the move part", () => {
     const webfinger = t.web.fetched.slice(from).findIndex((url) => url.includes("webfinger?resource=acct%3Adest"));
     expect(t.web.keyIds[from + webfinger]).toBe("unsigned");
     expect(signed(`${bob.uri}/collections/featured`)).toEqual([`${LOCAL}/ap/users/alice#main-key`]);
+  });
+
+  // The read that stores the destination asks for its sync, due at once, in the transaction it commits; the round's
+  // next claim then throws an ordinary error. The family keeps that answer at its error boundary (queue.ts
+  // FamilyProgress.pending), so the jobs round asks for the round that runs the destination's sync. Fails if it waits
+  // for cron.
+  it("keeps the destination's due sync when the round's next claim throws", async () => {
+    const t = await setup();
+    const { bob } = await pendingBob(t);
+    t.queue.pending.length = 0;
+    let read = false;
+    let thrown = false;
+    const store = new Proxy(t.store, {
+      get(target, key) {
+        if (key === "claimCollectionSync" && read && !thrown) {
+          thrown = true;
+          return () => Promise.reject(new Error("test: the claim fails"));
+        }
+        if (key === "completeCollectionRead") {
+          return async (build: string, input: Parameters<StoreStub["completeCollectionRead"]>[1]) => {
+            const answer = await target.completeCollectionRead(build, input);
+            read = answer.pending;
+            return answer;
+          };
+        }
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await jobsRound(
+        { ...t.env, MAINTENANCE: "off" } as unknown as Env,
+        inboxDeps(() => store, t.web.loader),
+      );
+      expect(errors.mock.calls.map(([entry]) => (entry as { family?: string }).family)).toContain("collections");
+    } finally {
+      errors.mockRestore();
+    }
+    expect(thrown).toBe(true);
+    expect(await moveState(t, bob.uri)).toMatchObject({ moved: DEST, pending: 0 });
+    expect(
+      await sql(
+        t.store,
+        "SELECT 1 FROM collection_syncs s JOIN accounts a ON a.id = s.account_id WHERE a.uri = ?",
+        DEST,
+      ),
+    ).toHaveLength(1);
+    expect(t.queue.pending.map((m) => m.body)).toEqual([{ kind: "inbound-jobs" }]);
   });
 
   // fetch_remote_actor_service.rb:33: a destination that has moved too is not stored, and its own destination is not
