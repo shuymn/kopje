@@ -1297,11 +1297,12 @@ Search (`/api/v2/search`, `/api/v1/accounts/search`):
   `[]`, B never, as Mastodon v4.7.5 answers; while A was unmoved, they answered `[A]`, `[B]`, `[C]`. And a moved account
   resolved by its own address, behind one outranking match, is answered at offset 0 (resolved) and again at offset 1
   (its rank), where Mastodon answers it at offset 0 and nothing at offset 1 (`test/account-search-moved.test.ts`). The
-  skip is the one exception to the continuation rule of [engineering.md](engineering.md) ("Queries"). The exact address
-  is what the shared address parser reads (`user@domain`, `@user@domain`, `acct:user@domain`, its domain normalized, so
-  a Unicode spelling finds the punycode one); a query with a second `@` or a space is none. Resolution (`resolve=true`,
-  a URL) answers a moved account, as Mastodon's does. Reason: without `resolve=true`, one ranked sequence cut by `LIMIT`
-  and `OFFSET` skips no account. Accepted, 2026-11-29.
+  skip is one of the exceptions to the continuation rule of [engineering.md](engineering.md) ("Queries"), beside the
+  directory window's short and empty pages (Profile directory, above). The exact address is what the shared address
+  parser reads (`user@domain`, `@user@domain`, `acct:user@domain`, its domain normalized, so a Unicode spelling finds
+  the punycode one); a query with a second `@` or a space is none. Resolution (`resolve=true`, a URL) answers a moved
+  account, as Mastodon's does. Reason: without `resolve=true`, one ranked sequence cut by `LIMIT` and `OFFSET` skips no
+  account. Accepted, 2026-11-29.
 - `resolve=true` is ignored while the instance does not accept writes (the env's `MAINTENANCE=readonly`, the Store's
   readonly maintenance, an unpublished import): nothing is fetched, and the search answers from local data as without
   it. Mastodon has no such state and resolves whenever it is asked; Kopje could not store what it fetched then, and a
