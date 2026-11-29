@@ -745,7 +745,11 @@ describe("the delivery ring of an item check (D23)", () => {
         expect(kinds).toContain("deliver");
       } else {
         expect(after).toMatchObject({ state: PENDING, approval_uri: null });
-        expect(after.check_due_at).toEqual(outcome === "transient" ? expect.any(Number) : null);
+        if (outcome === "transient") {
+          expect(after.check_due_at).toBeGreaterThan(NOW);
+        } else {
+          expect(after.check_due_at).toBeNull();
+        }
         expect(await itemActivities(w.t, item.id)).toEqual([]);
         expect(kinds).not.toContain("deliver");
       }

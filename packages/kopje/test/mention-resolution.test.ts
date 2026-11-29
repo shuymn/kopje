@@ -774,6 +774,23 @@ describe("the jobs round for a mentioned account's collection sync", () => {
     expect(jobsRung(w.h.queue)).toBe(true);
   });
 
+  // An account whose savepoint fails at its sync's write is stored with nothing of it (isolated): no sync waits, and
+  // nothing rings. The post itself is written, the address left as text.
+  it("rings for none when the account's savepoint fails at its sync's write", async () => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    await sql(
+      w.t.store,
+      "CREATE TRIGGER test_sync_fails AFTER INSERT ON collection_syncs BEGIN SELECT RAISE(ABORT, 'test: fails'); END",
+    );
+    const status = await posted(w.post({ status: "hi @bob@mastodon.example" }));
+    expect(status.mentions).toEqual([]);
+    expect(w.t.web.fetched).toContain(bob.uri);
+    expect(await accountCount(w.t.store, bob.uri)).toBe(0);
+    expect(await syncsOf(w)).toEqual([]);
+    expect(jobsRung(w.h.queue)).toBe(false);
+  });
+
   it("rings for a post refused after the account is stored", async () => {
     const w = await mentionWorld();
     const bob = await plainActor(w.t.web, "bob");
