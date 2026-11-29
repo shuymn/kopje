@@ -21,7 +21,7 @@ import {
 } from "../src/domain/timelines";
 import type { Paging } from "../src/domain/web-pages/paging";
 import { webProfilePage } from "../src/domain/web-pages/profile";
-import { readWindow } from "../src/domain/windows";
+import { readWindow, streamWindow } from "../src/domain/windows";
 import type { StoreStub } from "../src/platform/store-client";
 import type { StoreOperation } from "../src/platform/store-kernel";
 import { NOW } from "./app-helpers";
@@ -295,6 +295,13 @@ async function world(
         prefix("k"),
         prefix("h"),
       );
+      // FRIEND, the booster of GHOST's statuses, on keys as long, under no block: its walks reach every suffix.
+      sql.exec(
+        "UPDATE accounts SET domain = ?2 || domain, uri = 'https://' || ?3 || 'friend.example/users/friend' WHERE id = ?1",
+        FRIEND,
+        prefix("k"),
+        prefix("h"),
+      );
       each(
         hidden,
         GONE_ACCOUNT,
@@ -361,7 +368,16 @@ type Read = {
   // The item's id as the expected list names it, and whether the read pages by min_id too.
   key?: (item: { id: string }) => string;
   minId?: boolean;
+  // The availability evaluations a page makes at most (availableSql): its window's candidates (readWindow, or
+  // streamWindow per merged stream), each by the accounts it is judged by, and the accounts the read itself names.
+  evaluations: number;
 };
+
+// The accounts a candidate is judged by: a status by its author and, for a boost, its original's author; a
+// notification by its sender and its status's; an account by itself.
+const [BY_STATUS, BY_NOTIFICATION, BY_ACCOUNT] = [2, 1 + 2, 1];
+const WINDOW = readWindow(PAGE.limit);
+const STREAM = streamWindow(PAGE.limit);
 
 const range = (base: bigint, count: number) => Array.from({ length: count }, (_, i) => id(base, count - 1 - i));
 const friendStatuses = (newer: number) => [...range(FRIEND_NEWER, newer), ...range(FRIEND_OLDER, OLDER)];
@@ -375,6 +391,8 @@ const READS: Read[] = [
     input: (page) => ({ credential, page, present: PRESENT }),
     expected: friendStatuses,
     minId: true,
+    // FRIEND's stream, the viewer's own and FRIEND's mentions of the viewer, and FRIEND judged by each author rule.
+    evaluations: 3 * STREAM * BY_STATUS + 2,
   },
   {
     name: "list",
@@ -382,6 +400,8 @@ const READS: Read[] = [
     input: (page) => ({ credential, id: LIST, page, present: PRESENT }),
     expected: friendStatuses,
     minId: true,
+    // FRIEND's stream, and FRIEND judged by the author rule.
+    evaluations: STREAM * BY_STATUS + 1,
   },
   {
     name: "public",
@@ -389,6 +409,7 @@ const READS: Read[] = [
     input: (page) => ({ credential, now: NOW, page, local: false, remote: false, onlyMedia: false, present: PRESENT }),
     expected: (newer) => byId([...friendStatuses(newer), ...range(LOCAL_NEWER, newer), ...range(LOCAL_OLDER, OLDER)]),
     minId: true,
+    evaluations: WINDOW * BY_STATUS,
   },
   {
     name: "hashtag",
@@ -408,6 +429,7 @@ const READS: Read[] = [
     }),
     expected: friendStatuses,
     minId: true,
+    evaluations: WINDOW * BY_STATUS,
   },
   {
     name: "account statuses",
@@ -426,6 +448,8 @@ const READS: Read[] = [
     }),
     expected: friendStatuses,
     minId: true,
+    // And FRIEND, the account read.
+    evaluations: WINDOW * BY_STATUS + 1,
   },
   {
     name: "bookmarks",
@@ -433,6 +457,7 @@ const READS: Read[] = [
     input: (page) => ({ credential, page, present: PRESENT }),
     expected: friendStatuses,
     minId: true,
+    evaluations: WINDOW * BY_STATUS,
   },
   {
     name: "favourites",
@@ -440,6 +465,7 @@ const READS: Read[] = [
     input: (page) => ({ credential, page, present: PRESENT }),
     expected: friendStatuses,
     minId: true,
+    evaluations: WINDOW * BY_STATUS,
   },
   {
     name: "notifications",
@@ -448,6 +474,7 @@ const READS: Read[] = [
     expected: friendStatuses,
     key: (item) => (item as unknown as { status: { id: string } }).status.id,
     minId: true,
+    evaluations: WINDOW * BY_NOTIFICATION,
   },
   {
     name: "followers",
@@ -456,6 +483,8 @@ const READS: Read[] = [
     // The viewer follows FRIEND first, below every other follower.
     expected: (newer) => [...visibleAccounts(newer), VIEWER],
     minId: true,
+    // And FRIEND, the account read.
+    evaluations: WINDOW * BY_ACCOUNT + 1,
   },
   {
     name: "follow requests",
@@ -463,6 +492,7 @@ const READS: Read[] = [
     input: (page) => ({ credential, page, present: PRESENT }),
     expected: visibleAccounts,
     minId: true,
+    evaluations: WINDOW * BY_ACCOUNT,
   },
   {
     name: "notification requests",
@@ -471,6 +501,7 @@ const READS: Read[] = [
     expected: visibleAccounts,
     key: (item) => (item as unknown as { account: { id: string } }).account.id,
     minId: true,
+    evaluations: WINDOW * BY_ACCOUNT,
   },
   {
     name: "list members",
@@ -478,6 +509,7 @@ const READS: Read[] = [
     input: (page) => ({ credential, id: MEMBERS, page, present: PRESENT }),
     expected: visibleAccounts,
     minId: true,
+    evaluations: WINDOW * BY_ACCOUNT,
   },
   {
     name: "endorsements",
@@ -485,6 +517,7 @@ const READS: Read[] = [
     input: (page) => ({ credential, page, present: PRESENT }),
     expected: visibleAccounts,
     minId: true,
+    evaluations: WINDOW * BY_ACCOUNT,
   },
   {
     name: "following",
@@ -492,6 +525,8 @@ const READS: Read[] = [
     input: (page) => ({ credential, now: NOW, account: FRIEND, direction: "following", page, present: PRESENT }),
     expected: visibleAccounts,
     minId: true,
+    // And FRIEND, the account read.
+    evaluations: WINDOW * BY_ACCOUNT + 1,
   },
   {
     name: "reblogged_by",
@@ -499,6 +534,8 @@ const READS: Read[] = [
     input: (page) => ({ credential, now: NOW, id: id(FRIEND_OLDER, 1), kind: "reblogged_by", page, present: PRESENT }),
     expected: visibleAccounts,
     minId: true,
+    // And the status's author.
+    evaluations: WINDOW * BY_ACCOUNT + BY_STATUS,
   },
   {
     name: "favourited_by",
@@ -507,6 +544,8 @@ const READS: Read[] = [
     // The viewer favourited it first.
     expected: (newer) => [...visibleAccounts(newer), VIEWER],
     minId: true,
+    // And the status's author.
+    evaluations: WINDOW * BY_ACCOUNT + BY_STATUS,
   },
 ];
 
@@ -601,10 +640,10 @@ describe("filtered reads read a candidate window, however long the hidden range 
   // C9: with the hidden accounts' keys at MAX_BLOCK_LABELS labels or at 40, distinct and under the same matching
   // suffixes, every read reads the same rows and answers the same page: the walk reads a key from its last
   // MAX_BLOCK_LABELS labels (audience.ts ruledSql). The short keys' budget above does not apply to them: a longer key's
-  // walk reads more rows than a deletion's seek. Each read stays within the deletion world's rows plus, for each
-  // candidate of its window (readWindow), one availability evaluation of a hidden account: its seeks (UNAVAILABLE's
-  // three), its two keys' rows and their walks of at most MAX_BLOCK_LABELS - 1 rows each, and the matching block each
-  // key's walk reads.
+  // walk reads more rows than a deletion's seek. FRIEND's keys are as long, under no block. Each read stays within the
+  // deletion world's rows plus, for each availability evaluation it makes (Read's evaluations), the evaluation's seeks
+  // (UNAVAILABLE's three), its two keys' rows and their walks of at most MAX_BLOCK_LABELS - 1 rows each, and the
+  // matching block each key's walk reads.
   it("reads the same rows when the hidden accounts' keys have MAX_BLOCK_LABELS labels or 40", async () => {
     const deleting = await world(20_000);
     const eight = await world(20_000, 0, 0, "domain", MAX_BLOCK_LABELS);
@@ -618,12 +657,16 @@ describe("filtered reads read a candidate window, however long the hidden range 
         await rowsRead({ store: eight }, r.operation, input),
         await rowsRead({ store: forty }, r.operation, input),
       ];
-      const evaluations = readWindow(PAGE.limit);
+      const evaluations = r.evaluations;
       const bound =
         deletingRows + evaluations * (SEEKS + KEYS * (1 + (MAX_BLOCK_LABELS - 1))) + evaluations * KEYS + ALLOWANCE;
       const [eightPage, fortyPage] = [await read(eight, r, PAGE), await read(forty, r, PAGE)];
       expect([r.name, eightPage.items.length, eightPage.cut]).toEqual([r.name, 0, true]);
-      if (eightRows !== fortyRows || JSON.stringify(eightPage) !== JSON.stringify(fortyPage) || eightRows > bound) {
+      if (
+        eightRows !== fortyRows ||
+        JSON.stringify(eightPage) !== JSON.stringify(fortyPage) ||
+        Math.max(eightRows, fortyRows) > bound
+      ) {
         differ.push(`${r.name}: ${eightRows} against ${fortyRows}, within ${bound}`);
       }
     }
@@ -808,6 +851,7 @@ describe("paging moves through empty windows (RES-7)", () => {
       operation: notificationGroupAccounts,
       input: (page) => ({ credential, groupKey: GROUP, page, present: PRESENT }),
       expected: visibleAccounts,
+      evaluations: WINDOW * BY_ACCOUNT,
     };
     const older = await walk(store, r, "older");
     expect(older.seen).toEqual(visibleAccounts(5));
