@@ -260,16 +260,27 @@ A pull request that fixes a gap removes the exceptions that cite it.
   a WebSocket only: a request that is not an upgrade answers 404, so Server-Sent Events are not served. The one
   exception is `/api/v1/streaming/health`, which answers 200 `OK` as Mastodon's streaming server does. The token is read
   from the `Authorization` header or `Sec-WebSocket-Protocol`, never from the `access_token` query parameter
-  (`src/mastodon/streaming.ts`). Mastodon's streaming server serves SSE and reads the query token too. From v4.5.11 to
-  v4.7.5 it changed how it parses the request URL and how it ends an SSE heartbeat, and nothing a WebSocket client sees.
-  No surveyed client uses SSE, and a token in a URL would reach the platform's invocation logs wherever they are enabled
-  without query-string redaction; the shipped configuration records neither (DATA-5 in
-  [threat-model.md](threat-model.md)). Accepted, 2026-11-15.
+  (`src/mastodon/streaming.ts`; the other API routes: Access tokens, below). Mastodon's streaming server serves SSE and
+  reads the query token too. From v4.5.11 to v4.7.5 it changed how it parses the request URL and how it ends an SSE
+  heartbeat, and nothing a WebSocket client sees. No surveyed client uses SSE, and a token in a URL would reach the
+  platform's invocation logs wherever they are enabled without query-string redaction; the shipped configuration records
+  neither (DATA-5 in [threat-model.md](threat-model.md)). Accepted, 2026-11-15.
 - **MD-9: Annual reports have no share page.** An annual report's `share_url` is always null, and Kopje serves no
   `/@:username/wrapstodon/:year/:share_key` page. No notification carries an `annual_report`: Mastodon 4.7.5 writes
   none, and Kopje has none from earlier versions. Accepted, 2026-11-15.
 
 ## Differences the checks cannot see
+
+### Access tokens
+
+(every API route; streaming's own rule is MD-8)
+
+- A token is read from the `Authorization` header only (`bearerToken` in `src/mastodon/access.ts`), never from the
+  `access_token` or `bearer_token` parameter. Mastodon also reads both parameters, Doorkeeper's default
+  `access_token_methods`, which its configuration leaves as they are (`config/initializers/doorkeeper.rb:131`, a
+  comment; Doorkeeper 5.9.9 `lib/doorkeeper/config.rb:609-615`). A token in a URL would reach the platform's invocation
+  logs wherever they are enabled without query-string redaction, as for MD-8 (DATA-5 in
+  [threat-model.md](threat-model.md)). Accepted, 2026-11-29.
 
 ### Profile credentials
 
@@ -953,9 +964,11 @@ A pull request that fixes a gap removes the exceptions that cite it.
   actor's stored collections, so it ignores this one. Both targets name the actor's own featured hashtags. Accepted,
   2026-11-18.
 
-- A remote account keeps at most 20 pins and 10 featured hashtags: an `Add` past either is ignored, with or without
-  an `id`. Mastodon 4.7.5 limits only a local account's (`status_pin_validator.rb:10`, `featured_tag.rb:77`) and
-  stores every pin and featured hashtag a remote account's `Add` brings. Accepted, 2026-11-18.
+- A remote account keeps at most 20 pins and 10 featured hashtags: an `Add` past either is ignored, with or without an
+  `id`. Mastodon 4.7.5 limits only a local account's (`status_pin_validator.rb:10`, `featured_tag.rb:77`) and stores
+  every pin and featured hashtag a remote account's `Add` brings. With the sync's window of 20 (above), the cap keeps
+  the pinned read of a remote profile within `MAX_REMOTE_PINS` rows, read by key (RES-4 in
+  [threat-model.md](threat-model.md)). Accepted, 2026-11-18; the reason, 2026-11-29.
 
 ### Followers synchronisation
 
@@ -1205,11 +1218,15 @@ A pull request that fixes a gap removes the exceptions that cite it.
 
 - Mastodon allows `LOCAL_DOMAIN`, `WEB_DOMAIN` and `ALTERNATE_DOMAINS` as hosts and exempts exactly `/health`; on any
   other host Rails' `HostAuthorization` (Rails 8.0.4.1) answers 403, with an empty body in production. It judges the
-  `Host` header and the last `X-Forwarded-Host`, case-insensitively and with any port. A CORS preflight is answered
-  by `Rack::Cors` before it, and the streaming server is not covered. Kopje judges the request URL's host, which is
-  the domain only (no alternate domains), from setup on: a GET or HEAD on another host moves to the same path and
-  query on the domain (301), any other method answers 421 Misdirected Request, and a port other than 443 is another
-  host. Besides `/health`, it answers the admin API, media URLs and `/` on any host, and streaming is covered.
+  `Host` header and the last `X-Forwarded-Host`, case-insensitively and with any port. A CORS preflight is answered by
+  `Rack::Cors` before it, and the streaming server is not covered. Kopje judges the request URL's host, which is the
+  domain only (no alternate domains), from setup on: a GET or HEAD on another host moves to the same path and query on
+  the domain (301), any other method answers 421 Misdirected Request, and a port other than 443 is another host. Besides
+  `/health`, it answers on any host the admin API, media URLs, the media proxy's 404, `/`, a request no route serves
+  (its 404) and the static assets, and it answers some requests before it judges the host (the maintenance and
+  configuration 503s, a CORS preflight, `/oauth/authorize`'s own checks, an inbox POST's 413 and 415); WEB-6 in
+  [threat-model.md](threat-model.md) holds the full list. Streaming is covered. Nothing is served, accepted or issued on
+  another host (WEB-6).
 
 ### API answer headers
 
@@ -1288,21 +1305,25 @@ A pull request that fixes a gap removes the exceptions that cite it.
   identifier (RFC 6749 §2.2).
 - A registration's `scopes` that is empty once trimmed (a space) takes the default, `read`; Mastodon takes the default
   for an absent one only (`Api::V1::AppsController#app_scopes_or_default`). Accepted, 2026-11-18.
-- `usage.users.active_month`, and NodeInfo's `activeMonth` and `activeHalfyear`, count the available local accounts with
-  an authenticated API or web request on one of the last 29 and 169 UTC days, today included. Each account's day is
-  recorded at most once a day, after the response, and a request made while a dump holds the Store may go unrecorded.
-  Mastodon 4.7.5 counts logins over the same days, suspended users included.
+- `usage.users.active_month`, and NodeInfo's `activeMonth` and `activeHalfyear`, count the available local accounts
+  active on one of the last 29 and 169 UTC days, today included. An account is active on a UTC day with a successful
+  authenticated API request (an answer below 400) or a signed-in `GET /settings` of it, recorded after the response, at
+  most once per account and day (`noteActivity` in `src/domain/instance-activity.ts`); a request made while a dump holds
+  the Store may go unrecorded. The instance activity and the admin measure `active_users` read the same record (below,
+  and Admin measures and retention). Mastodon 4.7.5 counts logins over the same days, suspended users included.
 - `stats.domain_count` of `/api/v1/instance` is the count of distinct remote account domains the 5-minute cron last
-  kept (Mastodon keeps it in a cache as well: `Rails.cache.fetch('distinct_domain_count')`), at most 10 minutes old;
-  past that, counted on request. A request counts it itself, and keeps nothing, whenever no kept count is that fresh:
-  before the cron's first run on a new or upgraded Store, after an import begins or a reset ends (both clear it, and
-  it is never dumped), and while the cron's refresh is skipped (a dump in progress, the env's `MAINTENANCE`).
-  `/api/v2/instance` presents no domain count and reads none. `user_count` and `status_count` are counted per request.
+  kept, at most 10 minutes old, and past that it is counted on request (Mastodon keeps it in a cache as well:
+  `Rails.cache.fetch('distinct_domain_count')`, `instance_presenter.rb:65-67`). Kopje counts the domains of remote
+  accounts only; Mastodon counts its `instances` view, which also holds the domains of its domain blocks and allows that
+  have no account (`db/views/instances_v01.sql`). A request counts it itself, and keeps nothing, whenever no kept count
+  is that fresh: before the cron's first run on a new or upgraded Store, after an import begins or a reset ends (both
+  clear it, and it is never dumped), and while the cron's refresh is skipped (a dump in progress, the env's
+  `MAINTENANCE`). `/api/v2/instance` presents no domain count and reads none. `user_count` and `status_count` are
+  counted per request.
 - `GET /api/v1/instance/activity` counts from the upgrade that added it (migration `0072_activity_tracking`): earlier
-  weeks read 0, and an import, a restore or a cutover conversion counts nothing (a restore keeps the counts it
-  carries). A login is a UTC day with a successful authenticated API request or a signed-in `GET /settings` of the
-  account, recorded after the response, and the setup's first login; Mastodon records one at most every rolling 24
-  hours of a signed-in user's requests, at each sign-in and at the new user's preparation.
+  weeks read 0, and an import, a restore or a cutover conversion counts nothing (a restore keeps the counts it carries).
+  A login is a day of the record `usage.users.active_month` reads (above), and the setup's first login; Mastodon records
+  one at most every rolling 24 hours of a signed-in user's requests, at each sign-in and at the new user's preparation.
 - The activity answer is kept for the UTC day it was made (or until `activity_api_enabled` changes, or an import is
   verified or published); Mastodon keeps its answer 24 hours from the first request.
 - The activity's weeks are Mastodon 4.7.5's, 7 UTC days each. Its logins are exact distinct accounts (Mastodon's are
@@ -1316,6 +1337,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `languages` is `["en"]`, the web UI's language.
 - The reading preferences, `reading:autoplay:gifs` included, are Mastodon's defaults; no setting stores them.
 - `contact_username` and `contact_email` can each be removed alone (Mastodon's admin form requires both).
+- With no privacy policy set, `GET /api/v1/instance/privacy_policy` answers 404 and `configuration.urls.privacy_policy`
+  is null. Mastodon serves its built-in template and always names the URL (`privacy_policy.rb:9-17`,
+  `instance_serializer.rb:65`). The template describes Mastodon's handling of data, not Kopje's. Accepted, 2026-11-29.
 - The operator's documents (the privacy policy, the terms of service, the extended description) are HTML, sanitized by
   `sanitizeDocumentHtml` (`src/security/html.ts`) in `/api/v1/instance/*` and on their pages alike. Their headings are
   kept only as h2 to h4, without attributes (h1 becomes h2, h5 and h6 become h4), and a link that is not an absolute
@@ -1366,15 +1390,20 @@ A pull request that fixes a gap removes the exceptions that cite it.
   space, so U+00A0, U+3000 or U+FEFF between two values separates them; Doorkeeper splits each at ASCII white space
   only (Ruby's `String#split`: `OAuth::Scopes.from_string`, its redirect URI validator), where such a string names an
   unknown scope or an invalid URI. Accepted, 2026-11-18.
+- Every authorization shows the consent page, and `force_login` is not read: a code is issued only on the user's
+  consent, posted from that page. Mastodon answers at once, without the page, when the client is confidential and holds
+  a matching token of the user and `force_login` is not true (`oauth/authorizations_controller.rb:20-22`; Doorkeeper
+  5.9.9 `authorizations_controller.rb:39-47,85-99`), and always for its own web app (`skip_authorization`,
+  `config/initializers/doorkeeper.rb:175-177`). Accepted, 2026-11-29.
 - `response_mode` `query`, `fragment` and `form_post` are accepted and every answer goes in the query, as Mastodon's
   rendered consent form answers them: the form carries no mode. A decision posted directly with `fragment` or
   `form_post` is also answered in the query, where Doorkeeper would honour the mode, as Mastodon does when it skips the
-  consent page (Kopje never skips it). A blank mode (Rails' `blank?`) reads as `query`; any other value answers
+  consent page (above). A blank mode (Rails' `blank?`) reads as `query`; any other value answers
   `unsupported_response_mode`. The metadata's `response_modes_supported` lists `query` only; Mastodon's lists `query`,
   `fragment` and `form_post` (`app/presenters/oauth_metadata_presenter.rb`, the modes Doorkeeper 5.8.2 registers in
   `lib/doorkeeper/grant_flow.rb`).
 - `lang` has no effect: the consent page is English only.
-- Tokens are read from the `Authorization` header only, never from the `access_token` or `bearer_token` parameters.
+- A token is read from the `Authorization` header only, on these routes as on every API route (Access tokens, above).
   Introspection reads its parameters from the body only: a `token`, `client_id` or `client_secret` in the query is
   absent (a query Rack refuses still answers 400).
 - `token/info` `resource_owner_id` is the account id, a string (Mastodon: the integer user id).
@@ -1382,9 +1411,21 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - Introspection ignores `token_type_hint`: Kopje has no refresh tokens, and every token is looked up as an access
   token. Doorkeeper with `token_type_hint=refresh_token` looks up refresh tokens and answers an access token inactive.
 - Introspection with a bearer token: a revoked target of the same client answers 401 `invalid_token`, because Kopje
-  deletes revoked tokens (Mastodon: `active: false`). A suspended or stale-epoch caller is refused with
-  `invalid_token`, and an authorization code presented as the caller is `invalid_token` where Doorkeeper finds no
-  caller (400). `invalid_client` carries Kopje's Basic challenge and text, as at `/oauth/token`.
+  deletes a revoked token at once. Mastodon answers `active: false` until its daily `Vacuum::AccessTokensVacuum` deletes
+  the row, then the same 401 (`vacuum/access_tokens_vacuum.rb:11-14`, `config/sidekiq.yml:31-34`; Doorkeeper 5.9.9
+  `lib/doorkeeper/config.rb:450-459`, whose default introspection rule refuses a bearer caller once the target is
+  gone). A row the Store no longer holds is no credential, and a revoked token is deleted at once (AUTH-1 in
+  [threat-model.md](threat-model.md)). A suspended or stale-epoch caller is refused with `invalid_token`, and an
+  authorization code presented as the caller is `invalid_token` where Doorkeeper finds no caller (400). `invalid_client`
+  carries Kopje's Basic challenge and text, as at `/oauth/token` (below).
+- A failed client authentication at `/oauth/token` answers 401 `invalid_client` in both. Kopje's text is its own and its
+  challenge `WWW-Authenticate: Basic` (RFC 6749 §5.2); Doorkeeper's text is its locale's and its challenge `Bearer`
+  (`config/locales/doorkeeper.en.yml:85`; Doorkeeper 5.9.9 `lib/doorkeeper/oauth/error_response.rb:51-57,71-77,97-99`).
+  Accepted, 2026-11-29.
+- `/oauth/revoke` follows RFC 7009: a failed client authentication answers 401 `invalid_client`, a token of another
+  client 200 `{}` without revoking it, and a missing `token` 400 `invalid_request`. Doorkeeper answers the first two 403
+  `unauthorized_client` and the third 200 `{}` (Doorkeeper 5.9.9
+  `app/controllers/doorkeeper/tokens_controller.rb:5,18-33,67-77,100-110`). Accepted, 2026-11-29.
 
 ### Expired and revoked tokens on routes that need none
 
@@ -1422,11 +1463,16 @@ A pull request that fixes a gap removes the exceptions that cite it.
   page for the account or status. Kopje's GET fetches nothing: it shows a form prefilled with `uri` (or `acct`), and
   the look-up is a POST, which sends a signed-out browser to sign in and back to the form. What it finds is shown on
   the page with a Follow button (for a status, its author's), and replies, favourites and boosts stay in clients.
-- A status is shown only when an anonymous viewer may see it; Mastodon shows one the signed-in user may see.
+- A status is shown only when an anonymous viewer may see it, since the page shows nothing the instance actor's own
+  access fetched (`src/domain/interaction.ts`). Mastodon also resolves the URL with no viewer, so a private or direct
+  status is not found there either, but then hides a public status whose author blocks the signed-in account or its
+  domain, which Kopje shows (`authorize_interactions_controller.rb:24-33`, `resolve_url_service.rb:9-11,29`,
+  `status_policy.rb:4-14`). Accepted, 2026-11-29.
 - A URL whose fetch resolves nothing shows the stored account it names after a server error or no answer, and never a
   stored post, as Mastodon's `ResolveURLService` without a viewer (`authorize_interactions_controller.rb:33`).
-- `uri` is used only when it is an http(s) URL or an address of at most 2,048 UTF-8 bytes; anything else leaves the
-  form empty.
+- `uri` is used only when it is an http(s) URL or an address, within 2,048 UTF-8 bytes either way and holding no
+  whitespace or control character (`interactionTarget` in `src/domain/web-session.ts`); anything else leaves the form
+  empty.
 - Following or opening a post from the viewer's own server (a profile's Follow, a status's "Open on your server"):
   Mastodon's web client asks the named server, from the browser, for its WebFinger answer (by handle, by URL, or
   `https://<server>` for a server name) and opens the FEP-3b86 intent of the action (`Follow`, `Announce`, `Like`;
@@ -1436,7 +1482,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
   paste into that server's search, for a server whose template is another path. The server is accepted only as a bounded
   DNS name.
 - The status page's embed code is offered in a dialog with a copy button (Mastodon's web client: the post's menu,
-  "Embed"); the code is the oEmbed `html`, the same as Mastodon's.
+  "Embed"); the code is the oEmbed `html`, which Mastodon's web client offers too. Kopje's `html` has no logo `svg` and
+  reads "View on Kopje" where Mastodon's reads "View on Mastodon" (`oembed_serializer.rb:74-85`, `embedHtml` in
+  `src/mastodon/oembed.ts`): the embed names the software that serves it. Accepted, 2026-11-29.
 
 ### WebFinger
 
@@ -1964,11 +2012,15 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   writer produces answers 422 `measure instance_media_attachments: stored values not readable; the total is not known`,
   with or without dates. A Store imported from a dump counts 0 until the cache fills again; after a point-in-time
   restore the total follows the ledger as `kopje.remote_media.usage` does, until its validation.
-- An absent, null or empty `domain` counts 0. Mastodon's totals (`Account.where(domain: params[:domain])`) count the
-  local accounts, and their follows, statuses, reports and media, for an absent or null one, and nothing for an empty
-  one (`domain = ''`). A `domain` is trimmed of JavaScript's white space and normalized as a domain block's (lowercase,
-  punycode); Mastodon reads it as sent (`Account.where(domain: params[:domain])`), so a domain written in capitals or in
-  Unicode counts no account there.
+- An absent, null or empty `domain` counts 0, since the request names no server. Mastodon's totals
+  (`Account.where(domain: params[:domain])`) count the local accounts, and their follows, statuses, reports and media,
+  for an absent or null one while `include_subdomains` is not true, and nothing for an empty one (`domain = ''`); with
+  `include_subdomains` the `Instance.by_domain_and_subdomains` subquery replaces the domain, and it leaves out the local
+  `NULL` domain (`instance_accounts_measure.rb:20-24`, `instance.rb:30`). Accepted, 2026-11-29.
+- A `domain` is trimmed of JavaScript's white space and normalized as a domain block's (a trailing `/`, then a trailing
+  `.`, dropped, the host lowercase and in punycode: `blockedDomain` in `src/platform/domain-name.ts`); Mastodon reads it
+  as sent (`Account.where(domain: params[:domain])`), so a domain written in capitals or in Unicode counts no account
+  there.
 - `include_subdomains` is read as Rails casts a boolean: empty, `0`, `f`, `F`, `false`, `FALSE`, `off` and `OFF` are
   false; Mastodon takes any value sent as true, `"false"` included. The series counts the domain itself only, as
   Mastodon 4.7.5 does.
@@ -2003,13 +2055,16 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   1581-12-21. The axis, `total` and the series are not affected.
 - A measure past the bounds of its walk or its request ([docs/visibility.md](visibility.md), the admin measures) answers
   422 and no count, never an undercount; pending requests, accounts being deleted, and for `instance_media_attachments`
-  accounts without a cached file and cached files of other kinds count toward the walk's. So does a stored time that is
-  not the ISO form Kopje writes (an import's), where the answer needs it: always for `new_users`, `opened_reports` and
-  `resolved_reports` with dates, and for an `instance_*` measure only when its series has a point (dates whose UTC
-  instants give no day answer the total and `data` `[]`). Mastodon sets no bound on the walk. Of the range, Mastodon
-  4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and answers for those two years;
-  Kopje refuses a range past 366 days, so it answers no range the clamp would move.
-- `instance_follows` and `instance_followers` date an accepted request by the request; Mastodon by its acceptance.
+  accounts without a cached file and cached files of other kinds count toward the walk's. A stored time that is not the
+  ISO form Kopje writes (an import's) answers 422 too, where the answer needs it: always for `new_users`,
+  `opened_reports` and `resolved_reports` with dates, and for an `instance_*` measure only when its series has a point
+  (dates whose UTC instants give no day answer the total and `data` `[]`). Mastodon sets no bound on the walk. Of the
+  range, Mastodon 4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and answers for
+  those two years; Kopje refuses a range past 366 days, so it answers no range the clamp would move.
+- `instance_follows` and `instance_followers` date an accepted request by the request; Mastodon by its acceptance, when
+  it creates the follow (`follow_request.rb:34-35`). Kopje keeps one row from the request to its acceptance and stores
+  no acceptance time, so the daily series puts the follow on the request's day; the totals are the same. Accepted,
+  2026-11-29.
 - Each request reads the Store; Mastodon caches each measure for 5 minutes.
 
 ### Custom emoji
@@ -2332,6 +2387,8 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   `featured` collection again; Mastodon's `FetchFeaturedCollectionService` then removes the pins the collection no
   longer lists, at a time Kopje does not choose. Mastodon itself never holds more than `StatusPinValidator::PIN_LIMIT`
   pins of a local account. Accepted, 2026-11-11.
+- A remote account keeps at most 20 pins, where Mastodon stores every one; the sync's window and the cap on `Add`, with
+  their reason, are under Remote collections (above).
 
 ### Removing a favourite or bookmark
 
@@ -2961,9 +3018,10 @@ in [threat-model.md](threat-model.md))
 (`DELETE /api/v1/statuses/:id`; Mastodon's `RemoveStatusService` and `ActivityPub::DeleteSerializer`; VIS-3 in
 `docs/threat-model.md`)
 
-- The `Delete` of a public or unlisted status is LD-signed (RsaSignature2017) by its author and addressed to Public
-  alone, as Mastodon signs it (`always_sign`, `Status#sign?`) and addresses it; its context defines `atomUri`, so a
-  Mastodon booster or quoter keeps the signature when it forwards it (`safe_for_forwarding?`). This matches Mastodon.
+The `Delete` of a public or unlisted status is LD-signed (RsaSignature2017) by its author and addressed to Public
+alone, as Mastodon signs it (`always_sign`, `Status#sign?`) and addresses it; its context defines `atomUri`, so a
+Mastodon booster or quoter keeps the signature when it forwards it (`safe_for_forwarding?`).
+
 - The `Delete` of a private, direct or limited status is unsigned, as in Mastodon, but addressed as the status was:
   a private one `to` its author's followers with its named mentions in `cc`, a direct or limited one `to` its named
   mentions with no `cc`; Mastodon's `DeleteSerializer` addresses every `Delete` to Public. A receiver applies either by
@@ -2993,13 +3051,22 @@ which serves the instance actor's for `Account.representative`, empty)
   `Accept`.
 - No `Cache-Control` is sent; Mastodon lets the collection be cached for three minutes and a page for one.
 
+### Notifications
+
+(every notification type; R15 in [visibility.md](visibility.md))
+
+- Kopje writes, lists and pushes no notification of any type from an account that blocks its recipient (`shownSql` in
+  `src/domain/audience.ts`). Mastodon's `NotifyService::DropCondition#drop?` checks only the recipient's own blocks and
+  mutes (`notify_service.rb:107-119`). An account that blocks the viewer hides everything of itself from them (VIS-1 in
+  [threat-model.md](threat-model.md); R15). Accepted, 2026-11-29.
+
 ### Follow requests from an account that blocks the local one
 
 (`/api/v1/follow_requests`; the request an inbound `Block` keeps, or a `Follow` that arrives after its sender's `Block`)
 
-- The request is kept, listed, and may be authorized or rejected, as in Mastodon, but no notification of it is shown
-  while its sender blocks the account: Kopje's notification rule leaves out a notification from an account that blocks
-  its recipient (`shownSql`), so the kept request's `follow_request` notification is hidden and a later `Follow` writes
-  none, where Mastodon's `NotifyService::DropCondition#drop?` checks only the recipient's own blocks and mutes; and
-  authorizing such a request writes no `follow` either, where Mastodon's controller queues one
-  (`follow_requests_controller.rb:16`).
+The request is kept, listed, and may be authorized or rejected, as in Mastodon.
+
+- No notification of the request is shown while its sender blocks the account (Notifications, above): the kept
+  request's `follow_request` notification is hidden and a later `Follow` writes none, and authorizing such a request
+  writes no `follow` either, where Mastodon's controller queues one (`follow_requests_controller.rb:16`). Accepted,
+  2026-11-29.
