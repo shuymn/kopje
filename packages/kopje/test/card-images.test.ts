@@ -165,6 +165,7 @@ const FIELDS = {
 
 // The walk's statement, matched without its range term.
 const WALK = /^SELECT .* FROM card_images INDEXED BY card_images_expiry WHERE due_at IS NOT NULL/s;
+const FALLBACK = /^SELECT .* FROM card_images INDEXED BY card_images_due WHERE due_at IS NOT NULL/s;
 
 const claim = (w: CardWorld, tokens: string[], share = 1000) =>
   w.op(claimCardImages, { now: w.clock.t, storeNow: w.clock.t, tokens, share });
@@ -629,11 +630,12 @@ describe("the claim (claimCardImages)", () => {
   });
 
   it(
-    "walks at most CARD_IMAGE_CLAIM_WALK pending rows within their day from the latest, deleting each one dropped, the earliest left",
+    "walks at most CARD_IMAGE_CLAIM_WALK pending rows within their day from the latest, deleting each one dropped, then as many due rows behind them",
     { timeout: 120_000 },
     async () => {
       const w = await cardWorld();
-      // Unreferenced pending rows enqueued NOW - i: each walked one is deleted (C0, progress), the earliest left.
+      // Unreferenced pending rows enqueued NOW - i: each walked one is deleted (C0, progress), and the window holding
+      // none to claim, the earliest by the due rows' fallback.
       await sql(
         w.h.store,
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -654,11 +656,11 @@ describe("the claim (claimCardImages)", () => {
         },
         grow: () => grownImages(w),
       });
-      // The 64 latest deleted, the earliest kept; the next claim deletes it with 63 grown rows of one rank, by id.
-      expect(before.result).toMatchObject({ dropped: CARD_IMAGE_CLAIM_WALK, claims: [] });
-      expect(before.earliest).toMatchObject({ enqueued_at: NOW - CARD_IMAGE_CLAIM_WALK - 1, attempts: 0 });
-      expect(after.result).toMatchObject({ dropped: CARD_IMAGE_CLAIM_WALK, claims: [] });
-      expect(after.earliest).toBeUndefined();
+      // The 64 latest deleted by the window, the earliest by the fallback; then 64 grown rows by the window and 64 more
+      // by the fallback.
+      expect(before.result).toMatchObject({ dropped: CARD_IMAGE_CLAIM_WALK + 1, claims: [] });
+      expect(before.earliest).toBeUndefined();
+      expect(after.result).toMatchObject({ dropped: 2 * CARD_IMAGE_CLAIM_WALK, claims: [] });
       for (const { plans } of [before, after]) {
         expect(plans).toHaveLength(1);
         const [{ plan, rows }] = plans as [PlannedStatement];
@@ -669,7 +671,7 @@ describe("the claim (claimCardImages)", () => {
         expect(rows).toBe(CARD_IMAGE_CLAIM_WALK);
       }
       const grown = await sql(w.h.store, "SELECT count(*) AS n FROM card_images WHERE id GLOB '5*'");
-      expect(grown).toEqual([{ n: 5_000 - (CARD_IMAGE_CLAIM_WALK - 1) }]);
+      expect(grown).toEqual([{ n: 5_000 - 2 * CARD_IMAGE_CLAIM_WALK }]);
 
       // Fewer rows within the day than the walk takes, and more past it than the expiry deletes: the walk reads none
       // of those past their day.
@@ -690,6 +692,65 @@ describe("the claim (claimCardImages)", () => {
       expect(result).toMatchObject({ expired: CARD_IMAGE_EXPIRE_BATCH, dropped: 10, claims: [] });
       // The ten rows and the index entry that ends the range.
       expect(plans.map(({ rows }) => rows)).toEqual([10 + 1]);
+    },
+  );
+
+  it("claims a due image behind 64 newer images refunded at every claim", { timeout: 120_000 }, async () => {
+    const w = await cardWorld();
+    const [healthy] = await seedPending(w, 1, CARD_IMAGE_CLAIM_WALK + 1);
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2, due_at = ?2 WHERE id = ?1", healthy!, NOW - 200);
+    let stored = -1;
+    for (let k = 0; stored < 0 && k < CARD_IMAGE_EXPIRE_MS / CARD_IMAGE_HOLD_MS; k++) {
+      w.clock.t = NOW + k * CARD_IMAGE_HOLD_MS;
+      const round = await claim(w, [token(3 * k + 1), token(3 * k + 2), token(3 * k + 3)]);
+      for (const c of round.claims) {
+        const outcome =
+          c.id === healthy
+            ? { kind: "stored" as const, width: 1, height: 1, blurhash: null }
+            : { kind: "unattempted" as const };
+        await w.op(recordCardImage, { ...c, outcome, now: w.clock.t });
+        stored = c.id === healthy ? k : stored;
+      }
+    }
+    // The newer rows take every slot while any of them is due; once all 64 wait out their refunds (round 131 here),
+    // the fallback claims it, within its day.
+    expect(stored).toBeGreaterThanOrEqual(0);
+    expect(NOW + stored * CARD_IMAGE_HOLD_MS).toBeLessThan(NOW - 200 + CARD_IMAGE_EXPIRE_MS);
+  });
+
+  it(
+    "falls back to the due rows by due time behind a window of 64 waiting rows, by card_images_due forward without a sort",
+    { timeout: 120_000 },
+    async () => {
+      const w = await cardWorld();
+      const [healthy, ...waiting] = await seedPending(w, 1, CARD_IMAGE_CLAIM_WALK + 1);
+      // The 64 newer rows each waiting out a refund; the healthy one older and due.
+      await ranked(w, [healthy!, ...waiting], [NOW - 1000, ...waiting.map((_, k) => NOW - k)]);
+      await dueImages(w, [healthy!, ...waiting], [NOW - 20_000, ...waiting.map(() => NOW + CARD_IMAGE_HOLD_MS)]);
+      const { before, after } = await staleStatistics(w.h, {
+        capture: async (phase) =>
+          plannedRun(w.h, FALLBACK, claimCardImages, {
+            now: NOW,
+            storeNow: NOW,
+            tokens: [token(phase === "before" ? 1 : 2)],
+            share: 1000,
+          }),
+        grow: () => grownImages(w),
+      });
+      // The healthy row claimed through the fallback; after growth (it held), 64 unreferenced due rows dropped.
+      expect(before.result.claims.map((c) => c.id)).toEqual([healthy]);
+      expect(after.result).toMatchObject({ dropped: CARD_IMAGE_CLAIM_WALK, claims: [] });
+      for (const { plans } of [before, after]) {
+        expect(plans).toHaveLength(1);
+        const [{ plan, rows }] = plans as [PlannedStatement];
+        expect(plan[0]).toMatch(
+          /^SEARCH card_images USING (COVERING )?INDEX card_images_due \((due_at>\? AND )?due_at<\?\)$/,
+        );
+        expect(plan.join(" | ")).not.toMatch(/TEMP B-TREE/);
+        expect(scansOf(plan, ["card_images"])).toEqual([]);
+        expect(rows).toBeLessThanOrEqual(CARD_IMAGE_CLAIM_WALK);
+      }
+      expect(after.plans[0]!.rows).toBe(CARD_IMAGE_CLAIM_WALK);
     },
   );
 
@@ -856,7 +917,7 @@ describe("the claim (claimCardImages)", () => {
     expect(await imageRow(v, rows[0]!)).toMatchObject({ width: 4, height: 3, stored_at: NOW, due_at: null });
   });
 
-  it("drops 64 rows whose due time is past its stored rule, so the next claim takes the healthy row behind them", async () => {
+  it("drops 64 rows whose due time is past its stored rule, and the due rows' fallback takes the healthy row behind them", async () => {
     const w = await cardWorld();
     const [healthy, ...bad] = await seedPending(w, 1, CARD_IMAGE_CLAIM_WALK + 1);
     const edge = NOW - CARD_IMAGE_EXPIRE_MS + 1;
@@ -865,8 +926,9 @@ describe("the claim (claimCardImages)", () => {
     await bypassingBounds(w, "card_images_bounds_update", () =>
       sql(w.h.store, "UPDATE card_images SET due_at = 'invalid' WHERE id <> ?", healthy!),
     );
-    expect(await claim(w, [token(1)])).toMatchObject({ dropped: bad.length, claims: [] });
-    expect((await claim(w, [token(2)])).claims.map((c) => c.id)).toEqual([healthy]);
+    const result = await claim(w, [token(1)]);
+    expect(result).toMatchObject({ dropped: bad.length });
+    expect(result.claims.map((c) => c.id)).toEqual([healthy]);
   });
 
   it("keeps a row whose key is past its stored rule while its hold is open, and deletes one not held", async () => {
@@ -1141,10 +1203,28 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
     }
   });
 
+  it("cuts a refund's wait to a hold before the row's day ends, never before its hold end", async () => {
+    const w = await cardWorld();
+    const fence = await claimed(w);
+    // A day ending two holds and a second after the claim: the wait (one hold past the hold end) is cut to a hold
+    // before it.
+    const at = (end: number) => sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1", end - CARD_IMAGE_EXPIRE_MS);
+    await at(NOW + 2 * CARD_IMAGE_HOLD_MS + 1000);
+    await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 5 });
+    expect((await w.images())[0]).toMatchObject({ due_at: NOW + CARD_IMAGE_HOLD_MS + 1000, attempts: 0 });
+    // A day ending within the hold: due at the hold end, not before it.
+    w.clock.t = NOW + CARD_IMAGE_HOLD_MS + 1000;
+    const [again] = (await claim(w, [token(2)])).claims;
+    await at(w.clock.t + 60_000);
+    await w.op(recordCardImage, { ...again!, outcome: { kind: "unattempted" }, now: w.clock.t });
+    expect((await w.images())[0]).toMatchObject({ due_at: w.clock.t + CARD_IMAGE_HOLD_MS, attempts: 0 });
+  });
+
   it("caps an unattempted record's due time at the safe integer", async () => {
     const w = await cardWorld();
     const fence = await claimed(w);
-    await sql(w.h.store, "UPDATE card_images SET due_at = ?1", SAFE_INTEGER_MAX - 1);
+    // Its day ending past the safe integer too, so neither the wait nor the day's end bounds it first.
+    await sql(w.h.store, "UPDATE card_images SET due_at = ?1, enqueued_at = ?1", SAFE_INTEGER_MAX - 1);
     expect(await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 5 })).toEqual({
       held: true,
     });

@@ -3,6 +3,7 @@ import { iso } from "../platform/iso-time";
 import { FILE_TOKEN } from "../platform/media-files";
 import {
   blurhashPastBoundSql,
+  CARD_IMAGE_DUE_INDEX,
   CARD_IMAGE_EXPIRY_INDEX,
   CARD_IMAGE_LINK_INDEX,
   CARD_IMAGE_MAX_ATTEMPTS,
@@ -205,6 +206,13 @@ const WALKED = `${ID_SQL} AS id, CASE WHEN NOT (${cardUrlPastSql("source_url", f
 const WALK_SQL = `FROM card_images INDEXED BY ${CARD_IMAGE_EXPIRY_INDEX} WHERE due_at IS NOT NULL AND enqueued_at >= ?1
 	ORDER BY enqueued_at DESC, card_images.id DESC LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
 
+// The fallback's rows, when the ranked walk read a full window and found none it could claim (every row held, waiting
+// or dropped): the due ones by (due_at, id), the order main walks, at most CARD_IMAGE_CLAIM_WALK, a forward range of
+// card_images_due without a sort (?2: now; ?1 unused, so it binds as the walk does). Held and waiting rows are not in
+// the range, so it reads none the window skipped; one past its day is dropped, as the expiry would.
+const DUE_SQL = `FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at IS NOT NULL AND due_at <= ?2
+	AND ?1 IS NOT NULL ORDER BY due_at, card_images.id LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
+
 // Whether no status_cards row names the image ?1: one seek of the link index.
 const UNREFERENCED = `NOT EXISTS (SELECT 1 FROM status_cards INDEXED BY ${CARD_IMAGE_LINK_INDEX} WHERE image_id = ?1)`;
 
@@ -251,8 +259,10 @@ function collect(db: Db, storeNow: number): number | null {
 
 // See the module's head. `tokens`: the Worker's fresh file tokens, one per claim it may start (at most
 // CARD_IMAGE_ROUND_CLAIMS are used); `share`: IMAGES_CARD_MONTHLY_TRANSFORMS. At most CARD_IMAGE_EXPIRE_BATCH +
-// 2 × CARD_IMAGE_GC_WALK + CARD_IMAGE_CLAIM_WALK + CARD_IMAGE_ROUND_CLAIMS rows written, and the cursor. The
-// tombstones (media_orphans) are read and written at the Store's time `storeNow`, as the media sweep's.
+// 2 × CARD_IMAGE_GC_WALK + 2 × CARD_IMAGE_CLAIM_WALK (the window and the fallback) + CARD_IMAGE_ROUND_CLAIMS rows
+// written (759), and the cursor; at most 2 × CARD_IMAGE_CLAIM_WALK pending rows read, each re-read at most once by
+// the delete of the rows whose id fails its projection. The tombstones (media_orphans) are read and written at the
+// Store's time `storeNow`, as the media sweep's.
 export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   { now: number; storeNow: number; tokens: readonly string[]; share: number },
   CardImageClaims
@@ -288,54 +298,51 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   if (claimable === 0) {
     return out;
   }
-  const walk = db.all<Walked>(
-    `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
-		${cardImagePastBoundSql("card_images")} AS past ${WALK_SQL}`,
-    cutoff,
-    now,
-  );
-  // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same walk, before the
-  // loop changes any of its rows, unless it is an open hold.
-  if (walk.some((row) => row.id === null && row.held !== 1)) {
-    db.run(
-      `DELETE FROM card_images WHERE id IN (SELECT id ${WALK_SQL}) AND ${ID_SQL} IS NULL AND NOT ${OPEN_HOLD_SQL}`,
-      cutoff,
-      now,
-    );
-  }
+  // `select`: the rows' projections over `rows` (the window's or the fallback's).
+  const read = (select: string, rows: string): Walked[] => {
+    const walked = db.all<Walked>(select, cutoff, now);
+    // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same rows, before the
+    // loop changes any of them, unless it is an open hold.
+    if (walked.some((row) => row.id === null && row.held !== 1)) {
+      db.run(
+        `DELETE FROM card_images WHERE id IN (SELECT id ${rows}) AND ${ID_SQL} IS NULL AND NOT ${OPEN_HOLD_SQL}`,
+        cutoff,
+        now,
+      );
+    }
+    return walked;
+  };
   let next = 0;
-  for (const row of walk) {
+  // One row: false once the round's claims or the tokens are used up.
+  const consider = (row: Walked): boolean => {
     const { id, held, due, past, url, attempts, claim, enqueued } = row;
     // Deleted above, or an open hold: skipped, without a write, keeping its rank.
     if (id === null || held === 1) {
-      continue;
+      return true;
     }
     const drop = () => {
       out.dropped++;
       db.run("DELETE FROM card_images WHERE id = ?1", id);
+      return true;
     };
     // C1: a stored value past its bound (a due time that is not an integer included), dropped by key before any update
     // could abort the claim on it.
     if (past === 1) {
-      drop();
-      continue;
+      return drop();
     }
     // Not due yet (a refunded claim's wait, by due_at): skipped, keeping its rank.
     if (due !== 1) {
-      continue;
+      return true;
     }
-    // C1: a counter past its range or given up (the walk reads no row past its day); C0: unreferenced.
-    if (url === null || attempts === null || claim === null || enqueued === null) {
-      drop();
-      continue;
+    // C1: a counter past its range, given up, or past its day (only the fallback reads one); C0: unreferenced.
+    if (url === null || attempts === null || claim === null || enqueued === null || enqueued < cutoff) {
+      return drop();
     }
     if (attempts >= CARD_IMAGE_MAX_ATTEMPTS || claim + 1 > SAFE_INTEGER_MAX) {
-      drop();
-      continue;
+      return drop();
     }
     if (db.first(`SELECT 1 AS x WHERE ${UNREFERENCED}`, id) !== undefined) {
-      drop();
-      continue;
+      return drop();
     }
     const token = given[next++];
     // C3: a token that is not a server token, or that any owner holds, claims nothing; the row stays due.
@@ -344,10 +351,7 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
       !FILE_TOKEN.test(token) ||
       db.first(`SELECT 1 AS x WHERE ${MEDIA_TOKEN_FREE_SQL}`, token) === undefined
     ) {
-      if (next >= given.length) {
-        break;
-      }
-      continue;
+      return next < given.length;
     }
     const claimed = db.first<{ claim: number }>(
       `UPDATE card_images SET claim = claim + 1, attempts = attempts + 1, due_at = ?2 WHERE id = ?1
@@ -362,9 +366,20 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
       iso(storeNow + CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS),
     );
     out.claims.push({ id, claim: claimed, token, sourceUrl: url });
-    if (out.claims.length >= claimable || next >= given.length) {
-      break;
-    }
+    return out.claims.length < claimable && next < given.length;
+  };
+  const walk = read(
+    `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
+		${cardImagePastBoundSql("card_images")} AS past ${WALK_SQL}`,
+    WALK_SQL,
+  );
+  if (walk.every(consider) && walk.length === CARD_IMAGE_CLAIM_WALK && next === 0) {
+    // E2: a full window with no row to claim; the due rows behind it, as main walks them.
+    read(
+      `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
+		${cardImagePastBoundSql("card_images")} AS past ${DUE_SQL}`,
+      DUE_SQL,
+    ).every(consider);
   }
   return out;
 });
@@ -452,10 +467,13 @@ export const recordCardImage = writeOperation<
     return { held: true };
   }
   if (outcome.kind === "unattempted") {
-    // Started and refunded: the attempt given back, due cardImageBackoffMs(claim) past the claim's hold end (capped at
-    // the safe integer), so a row that keeps being refunded takes geometrically fewer rounds.
+    // Started and refunded: the attempt given back, due cardImageBackoffMs(claim) past the claim's hold end, so a row
+    // that keeps being refunded takes geometrically fewer rounds, but never later than a hold before its day ends
+    // (nor before its hold end): the wait never skips its last chance. Capped at the safe integer.
     db.run(
-      `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ?2, ${SAFE_INTEGER_MAX}) WHERE id = ?1`,
+      `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ?2,
+			CASE WHEN typeof(enqueued_at) = 'integer' THEN max(due_at, enqueued_at + ${CARD_IMAGE_EXPIRE_MS - CARD_IMAGE_HOLD_MS})
+				ELSE due_at + ?2 END, ${SAFE_INTEGER_MAX}) WHERE id = ?1`,
       id,
       cardImageBackoffMs(claim),
     );

@@ -580,6 +580,25 @@ describe("the card image round", () => {
     }
   });
 
+  it("retries an image refunded once on the last tick of its day, with no backlog", async () => {
+    const w = await cardWorld(SHARE);
+    const [healthy] = await withImages(w);
+    // Its day ends a minute after the next tick: the refund's wait is cut to its hold end.
+    await sql(
+      w.h.store,
+      "UPDATE card_images SET due_at = ?1, enqueued_at = ?1",
+      NOW - CARD_IMAGE_EXPIRE_MS + TICK + 60_000,
+    );
+    const refuse = wrapped(w.h.store, "webHopRefused", () => Promise.reject(new Error("one transient policy failure")));
+    expect(await w.imageRound({ store: () => refuse })).toMatchObject({ claimed: 1, unattempted: 1 });
+    w.clock.t = NOW + TICK;
+    expect(await w.imageRound()).toMatchObject({ stored: 1 });
+    expect(await presentedImage(w, healthy!)).toMatch(STORED_IMAGE);
+    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
+      await env.MEDIA.delete(`files/${row.token}/full`);
+    }
+  });
+
   it("stores older healthy images despite a newer malformed pending row", async () => {
     const w = await cardWorld(SHARE);
     await withImages(w, CARD_IMAGE_ROUND_CLAIMS + 1);

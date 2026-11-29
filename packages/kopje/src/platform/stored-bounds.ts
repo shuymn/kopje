@@ -1957,6 +1957,7 @@ export const CARD_IMAGE_URL_BYTES =
 export const CARD_IMAGE_MAX_ATTEMPTS = 2;
 
 // The partial indexes of card_images and status_cards' image link (domain/card-images.ts names them in INDEXED BY).
+export const CARD_IMAGE_DUE_INDEX = "card_images_due";
 export const CARD_IMAGE_EXPIRY_INDEX = "card_images_expiry";
 export const CARD_IMAGE_STORED_INDEX = "card_images_stored";
 export const CARD_IMAGE_PENDING_INDEX = "card_images_pending";
