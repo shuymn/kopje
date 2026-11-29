@@ -235,14 +235,15 @@ export function mutesSql(owner: string, x: string, now: string, notifications = 
 // check walks (deliveries.ts sendRefused).
 export function uriHostSql(uri: string): string {
   const scheme = `instr(CAST(${uri} AS BLOB), x'3A2F2F')`;
-  const rest = `(CASE WHEN ${scheme} THEN substr(${uri}, length(CAST(substr(CAST(${uri} AS BLOB), 1, ${scheme} + 2) AS TEXT)) + 1)
+  const rest = `(CASE WHEN ${scheme} THEN ${afterBytesSql(uri, `${scheme} + 2`)}
 		ELSE substr(${uri}, 3) END)`;
   const end = (delimiter: string, hex: string) => `instr(CAST(${rest} || '${delimiter}' AS BLOB), x'${hex}')`;
   return `rtrim(lower(substr(CAST(${rest} || '/' AS BLOB), 1, min(${end("/", "2F")}, ${end(":", "3A")}) - 1)), '.')`;
 }
 
-// The host of an actor id as uriHostSql reads it, by character positions, for inDomainSql's comparison with an
-// account's own domain blocks, which is not a walk key.
+// The host of an actor id by character positions, main's cut, for inDomainSql's comparison with an account's own
+// domain blocks, which is not a walk key: on a restored id with a stray continuation run it can differ from uriHostSql's
+// byte cut.
 function uriTextHostSql(uri: string): string {
   const rest = `substr(${uri}, instr(${uri}, '://') + 3)`;
   const hostPort = `substr(${rest}, 1, instr(${rest} || '/', '/') - 1)`;
@@ -339,11 +340,16 @@ export function literalDotsSql(d: string): string {
   return `(length(replace(${d}, '.', '..')) - length(${d}))`;
 }
 
-// The TEXT `d` after its first dot byte, up to its first NUL: substr skips the characters length counts in the bytes up
-// to that dot, which end at a character boundary on any bytes (a dot is never a continuation byte), where instr counts
-// a stray continuation run with the character before it.
+// The TEXT `text` after its first `end` bytes, up to its first NUL: substr skips the characters length counts in those
+// bytes, which end at a character boundary on any bytes when they end at an ASCII byte, where instr counts a stray
+// continuation run with the character before it.
+function afterBytesSql(text: string, end: string): string {
+  return `substr(${text}, length(CAST(substr(CAST(${text} AS BLOB), 1, ${end}) AS TEXT)) + 1)`;
+}
+
+// The TEXT `d` after its first dot byte (afterBytesSql; a dot is never a continuation byte).
 function afterFirstDotSql(d: string): string {
-  return `substr(${d}, length(CAST(substr(CAST(${d} AS BLOB), 1, instr(CAST(${d} AS BLOB), x'2E')) AS TEXT)) + 1)`;
+  return afterBytesSql(d, `instr(CAST(${d} AS BLOB), x'2E')`);
 }
 
 // The last MAX_BLOCK_LABELS labels of the TEXT `d`, of more than MAX_BLOCK_LABELS - 1 dots, before its first NUL, as
@@ -397,8 +403,8 @@ export function hostCoveredSql(host: string): string {
   return coveredSql(`SELECT ${host}`);
 }
 
-// The keys inDomainSql compares of the remote account row `a`, from `from` (which names `a`): its stored domain and
-// its actor id's host, once each. None for a local account.
+// The keys ruledSql walks of the remote account row `a`, from `from` (which names `a`): its stored domain and its actor
+// id's host by bytes (uriHostSql), once each. None for a local account.
 function accountKeysSql(a: string, from: string): string {
   return `SELECT DISTINCT CASE pv.n WHEN 1 THEN rtrim(${a}.domain, '.') ELSE ${uriHostSql(`${a}.uri`)} END
 		FROM ${from} (SELECT 1 AS n UNION ALL SELECT 2) pv WHERE ${a}.domain IS NOT NULL`;
