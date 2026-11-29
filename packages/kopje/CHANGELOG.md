@@ -51,7 +51,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   viewer may see but never interacted with fill the account's window, a request can return only an older status the
   viewer interacted with, and paging by its id passes a public status between them that a client reached before by
   paging through those newer posts. A status the request finds can also lie past the offset of 10,000 a client may
-  request. A search of the viewer's own account, a search without `account_id`, and URL resolution are unchanged
+  request. A search of the viewer's own account and URL resolution are unchanged
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Profile credentials).
+- In a status text search without `account_id` (`GET /api/v2/search?type=statuses`), a vote in a poll's current
+  generation now makes a status eligible, and a silent mention (the viewer is only addressed) alone no longer does, as
+  in Mastodon's `searchable_by`. The polls of the viewer's newest 2,500 vote rows are added to the candidates
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Profile credentials).
 - An account's `created_at` is midnight UTC of its creation day, and a local account's actor publishes that midnight as
   `published`, as Mastodon does. The admin API's own `created_at` stays exact.

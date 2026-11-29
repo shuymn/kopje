@@ -62,22 +62,130 @@ describe("library cursors reach past each source window", () => {
   }
 });
 
+async function bobFillerSearch(count: number) {
+  const { h, statusIds } = await fixture();
+  const { bob, carol } = h.users;
+  const base = 300000000000000000n;
+  await fillerStatuses(h, bob.id, count, base);
+  const id = (i: number) => String(base + BigInt(i));
+  const ids = (extra?: string) => statusIds("filler", extra, carol.token);
+  return { h, id, ids };
+}
+
+// The vote window of a search without account_id (#1888): its cursors apply outside its LIMIT, which counts the
+// viewer's newest vote rows, and a vote names a candidate that any rule may make eligible.
+describe("the library's vote window", () => {
+  // bob's `count` public statuses matching "filler", the oldest first, each with a poll; carol is the viewer.
+  async function voting(count: number) {
+    const { h, id, ids } = await bobFillerSearch(count);
+    const { bob, carol } = h.users;
+    await sql(
+      h.store,
+      `INSERT INTO polls (status_id, options, tallies, multiple) SELECT id, '["a","b"]', '[0,0]', 1 FROM statuses WHERE account_id = ?`,
+      bob.id,
+    );
+    const vote = (i: number, voter = carol.id) =>
+      sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, ?)", id(i), voter, 0);
+    return { h, id, vote, ids };
+  }
+
+  it("applies max_id and min_id to the polls of the viewer's votes", async () => {
+    const { id, vote, ids } = await voting(3);
+    for (const i of [0, 1, 2]) {
+      await vote(i);
+    }
+    expect(await ids(`&max_id=${id(1)}`)).toEqual([id(0)]);
+    expect(await ids(`&min_id=${id(1)}`)).toEqual([id(2)]);
+    expect(await ids(`&max_id=${BigInt(id(0)) - 1n}`)).toEqual([]);
+    // The control: without a cursor, all three.
+    expect(await ids()).toEqual([id(2), id(1), id(0)]);
+  });
+
+  // The window counts vote rows, one per choice: LIBRARY_SOURCE_LIMIT / 2 polls of two choices fill it.
+  it("takes the viewer's newest vote rows before max_id and min_id apply", async () => {
+    const polls = LIBRARY_SOURCE_LIMIT / 2;
+    const { h, id, vote, ids } = await voting(polls + 1);
+    const { carol } = h.users;
+    await vote(0);
+    await sql(
+      h.store,
+      `INSERT INTO poll_votes (poll_id, account_id, choice) SELECT p.status_id, ?, c.choice FROM polls p
+				CROSS JOIN (SELECT 0 AS choice UNION ALL SELECT 1) c WHERE p.status_id > ? ORDER BY p.status_id, c.choice`,
+      carol.id,
+      id(0),
+    );
+    const around = `&max_id=${id(1)}&min_id=${BigInt(id(0)) - 1n}`;
+    expect(await ids(around)).toEqual([]);
+    expect(await ids(`&max_id=${id(1)}`)).toEqual([]);
+    // The control: with one newer vote row gone, the oldest is within the window and found.
+    await sql(h.store, "DELETE FROM poll_votes WHERE poll_id = ? AND account_id = ? AND choice = 1", id(1), carol.id);
+    expect(await ids(around)).toEqual([id(0)]);
+  }, 60_000);
+
+  // min_id too applies outside the LIMIT: the newest status's vote, cast first, is behind LIBRARY_SOURCE_LIMIT newer
+  // vote rows on older polls, so a min_id just below it, which leaves all those polls out, still finds nothing.
+  it("takes the viewer's newest vote rows before min_id applies", async () => {
+    const polls = LIBRARY_SOURCE_LIMIT / 2;
+    const { h, id, vote, ids } = await voting(polls + 1);
+    const { carol } = h.users;
+    await vote(polls);
+    await sql(
+      h.store,
+      `INSERT INTO poll_votes (poll_id, account_id, choice) SELECT p.status_id, ?, c.choice FROM polls p
+				CROSS JOIN (SELECT 0 AS choice UNION ALL SELECT 1) c WHERE p.status_id < ? ORDER BY p.status_id, c.choice`,
+      carol.id,
+      id(polls),
+    );
+    const above = `&min_id=${BigInt(id(polls)) - 1n}`;
+    expect(await ids(above)).toEqual([]);
+    // The control: with one newer vote row gone, the newest status is within the window and found.
+    await sql(h.store, "DELETE FROM poll_votes WHERE poll_id = ? AND account_id = ? AND choice = 1", id(0), carol.id);
+    expect(await ids(above)).toEqual([id(polls)]);
+  }, 60_000);
+
+  // A vote of a past generation, or in a removed poll, names a candidate that a favourite past its own window makes
+  // eligible, as searchable_by holds it; another account's vote names none of the viewer's.
+  it("finds a status through an old vote when a favourite past its window makes it eligible", async () => {
+    const { h, id, vote, ids } = await voting(1);
+    const { alice, carol } = h.users;
+    await sql(h.store, "INSERT INTO favourites (account_id, status_id) VALUES (?, ?)", carol.id, id(0));
+    // LIBRARY_SOURCE_LIMIT newer favourites of carol's, of alice's statuses that do not match.
+    await fillerStatuses(h, alice.id, LIBRARY_SOURCE_LIMIT, 400000000000000000n);
+    await sql(h.store, "UPDATE statuses SET search_text = 'other' WHERE account_id = ?", alice.id);
+    await sql(
+      h.store,
+      "INSERT INTO favourites (account_id, status_id) SELECT ?, id FROM statuses WHERE account_id = ? ORDER BY id",
+      carol.id,
+      alice.id,
+    );
+    expect(await ids()).toEqual([]);
+    // Another account's vote: not carol's candidate.
+    await vote(0, alice.id);
+    expect(await ids()).toEqual([]);
+    // carol's vote of a past generation, then in a removed poll.
+    await vote(0);
+    await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", id(0));
+    expect(await ids()).toEqual([id(0)]);
+    await sql(h.store, "UPDATE polls SET generation = 0, removed = 1 WHERE status_id = ?", id(0));
+    expect(await ids()).toEqual([id(0)]);
+    // The control: without the favourite, neither vote makes it eligible.
+    await sql(h.store, "DELETE FROM favourites WHERE account_id = ? AND status_id = ?", carol.id, id(0));
+    expect(await ids()).toEqual([]);
+  }, 60_000);
+});
+
 // A status search with account_id of another account (#1564, D7): a status the viewer's own interactions nominate is a
 // candidate though it is past the account's newest originals, and the vote window's cursors apply outside its LIMIT.
 describe("account_id candidates reach past the account's window", () => {
   // `count` public statuses by bob matching "filler", the oldest first; carol is the viewer.
   async function scoped(count: number) {
-    const { h, search } = await fixture();
+    const { h, id, ids } = await bobFillerSearch(count);
     const { bob, carol } = h.users;
-    await fillerStatuses(h, bob.id, count, 300000000000000000n);
-    const id = (i: number) => String(300000000000000000n + BigInt(i));
     const poll = async (i: number) => {
       await sql(h.store, `INSERT INTO polls (status_id, options, tallies) VALUES (?, '["a","b"]', '[0,0]')`, id(i));
       await sql(h.store, "INSERT INTO poll_votes (poll_id, account_id, choice) VALUES (?, ?, 0)", id(i), carol.id);
     };
-    const ids = async (extra = "") =>
-      (await search("filler", `&type=statuses&account_id=${bob.id}${extra}`, carol.token)).statuses.map((s) => s.id);
-    return { h, id, poll, ids };
+    return { h, id, poll, ids: (extra = "") => ids(`&account_id=${bob.id}${extra}`) };
   }
 
   it("returns the one status the viewer favourited or voted in, past the account's newest 2,500 (P6.5)", async () => {
@@ -132,6 +240,17 @@ describe("account_id candidates reach past the account's window", () => {
     expect(await ids(below)).toEqual([id(0)]);
   }, 60_000);
 });
+
+// The candidates the statement takes, counted by the statement's own CTEs and parameters.
+async function countCandidates(h: SearchHarness, { query, params }: PlannedStatement) {
+  const counted = await sql<{ n: number }>(
+    h.store,
+    `${query.slice(0, query.indexOf("SELECT s.id AS id FROM candidates"))}
+				SELECT count(*) AS n FROM candidates WHERE 1 ${params.map((_, i) => `OR ?${i + 1} IS NULL`).join(" ")}`,
+    ...params,
+  );
+  return counted[0]!.n;
+}
 
 // Runs the search operation over a SqlStorage that counts the rows each statement reads.
 async function rowsRead(
@@ -204,6 +323,81 @@ describe("search work is bounded (RES-7)", () => {
     );
     return rowsRead(h, h.users.alice.token, { query: "nobody", types: ["accounts"] });
   }
+
+  // Every window of alice's library at its cap (her originals; her boosts, favourites, bookmarks and active mentions of
+  // bob's statuses), then `size` newer statuses of bob's that do not match, each with a poll she voted in (two choices)
+  // and a silent mention of her, and the newest, the one match, a poll she voted in alone (#1888). It measures the
+  // rows read and the candidate count.
+  async function saturated(size: number) {
+    const { h } = await fixture();
+    const { alice, bob } = h.users;
+    const full = LIBRARY_SOURCE_LIMIT + 100;
+    const range = (base: bigint, count: number) =>
+      `SELECT id, uri, published_at FROM statuses WHERE account_id = '${bob.id}'
+				AND CAST(id AS INTEGER) BETWEEN ${base} AND ${base + BigInt(count) - 1n} ORDER BY id`;
+    await fillerStatuses(h, alice.id, full, 200000000000000000n);
+    await fillerStatuses(h, bob.id, full, 300000000000000000n);
+    const saved = range(300000000000000000n, full);
+    for (const table of ["favourites", "bookmarks"]) {
+      await sql(h.store, `INSERT INTO ${table} (account_id, status_id) SELECT ?, id FROM (${saved})`, alice.id);
+    }
+    await sql(h.store, `INSERT INTO status_mentions (status_id, account_id) SELECT id, ? FROM (${saved})`, alice.id);
+    await sql(
+      h.store,
+      `INSERT INTO statuses (id, uri, account_id, reblog_of_id, visibility, published_at)
+				SELECT CAST(CAST(id AS INTEGER) + 500000000000000000 AS TEXT), uri || '/boost', ?, id, 'public', published_at
+				FROM (${saved})`,
+      alice.id,
+    );
+    await fillerStatuses(h, bob.id, size, 400000000000000000n);
+    const grown = range(400000000000000000n, size);
+    await sql(
+      h.store,
+      `INSERT INTO status_mentions (status_id, account_id, silent) SELECT id, ?, 1 FROM (${grown})`,
+      alice.id,
+    );
+    await sql(
+      h.store,
+      `INSERT INTO polls (status_id, options, tallies, multiple) SELECT id, '["a","b"]', '[0,0]', 1 FROM (${grown})`,
+    );
+    await sql(
+      h.store,
+      `INSERT INTO poll_votes (poll_id, account_id, choice) SELECT g.id, ?, c.choice FROM (${grown}) g
+				CROSS JOIN (SELECT 0 AS choice UNION ALL SELECT 1) c ORDER BY g.id, c.choice`,
+      alice.id,
+    );
+    const voted = await post(h, bob, { status: "deep voted", poll: { options: ["a", "b"], expires_in: 3600 } });
+    expect((await act(h, alice, `/api/v1/polls/${voted.id}/votes`, { choices: [0] })).status).toBe(200);
+    const { value, plans } = await planned(h, /^WITH library\(id\)/, {
+      query: "deep",
+      types: ["statuses"],
+      following: false,
+    });
+    expect(plans).toHaveLength(1);
+    const statement = plans[0]!;
+    const candidates = await countCandidates(h, statement);
+    return {
+      ids: value.statuses.map((s) => s.id),
+      voted: voted.id,
+      rows: statement.rows,
+      candidates,
+      total: await rowsRead(h, alice.token, { query: "deep", types: ["statuses"] }),
+    };
+  }
+
+  it("reads about as many rows with every library window full, for four times as many votes and silent mentions", async () => {
+    const small = await saturated(3000);
+    const large = await saturated(12000);
+    for (const run of [small, large]) {
+      // The one match, found through the vote alone.
+      expect(run.ids).toEqual([run.voted]);
+      // Her originals, bob's newest 2,500 she saved, the newest 2,500 silent mentions, and the polls of the newest
+      // 2,500 vote rows (the voted status's and those of 1,250 of the silent mentions): each window at its cap.
+      expect(run.candidates).toBe(3 * LIBRARY_SOURCE_LIMIT + 1);
+    }
+    expect(large.rows).toBe(small.rows);
+    expect(large.total).toBeLessThan(small.total * 1.5);
+  }, 120_000);
 
   it("reads about as many rows for four times as many known accounts", async () => {
     const small = await accounts(6000);
@@ -725,7 +919,7 @@ describe("ranking queries with stale statistics (RES-7)", () => {
     await post(h, alice, { status: "needle mine" });
     const boosted = await post(h, bob, { status: "needle boosted" });
     await act(h, alice, `/api/v1/statuses/${boosted.id}/reblog`);
-    const run = () => planned(h, /^WITH candidates/, { query: "needle", types: ["statuses"], following: false });
+    const run = () => planned(h, /^WITH library\(id\)/, { query: "needle", types: ["statuses"], following: false });
     const { before, after } = await staleStatistics(h, {
       settle: () => fillerStatuses(h, bob.id, 2000, 300000000000000000n),
       capture: () => run(),
@@ -742,8 +936,9 @@ describe("ranking queries with stale statistics (RES-7)", () => {
     expect(rows).toBe(before.plans[0]!.rows);
   }, 60_000);
 
-  // The account_id statement (#1564, D7): every window starts at its cap, and older rows grow under each window's own
-  // key after ANALYZE (bob's originals; alice's boosts, favourites, bookmarks, mentions and votes). Each window still
+  // The library statement with account_id (#1564, D7) and without (#1888): every window starts at its cap, and older
+  // rows grow under each window's own key after ANALYZE (bob's originals; alice's originals, boosts, favourites,
+  // bookmarks, mentions and votes). Each window still
   // walks its index newest first and stops at its LIMIT, so the candidates and the rows read stay the same; each
   // candidate's interactions are probed by key.
   it("walks an account's originals and the viewer's newest votes by their indexes, and probes by key", async () => {
@@ -766,6 +961,7 @@ describe("ranking queries with stale statistics (RES-7)", () => {
         alice.id,
       );
     };
+    await fillerStatuses(h, alice.id, full, 500000000000000000n);
     await fillerStatuses(h, bob.id, full, 600000000000000000n);
     await fillerStatuses(h, carol.id, full, 700000000000000000n);
     await library(700000000000000000n, full);
@@ -783,30 +979,30 @@ describe("ranking queries with stale statistics (RES-7)", () => {
       bob.id,
     );
     const maxId = "900000000000000000";
-    const run = async (extra: { maxId?: string }) => {
+    const run = async (extra: { maxId?: string; accountId?: string }) => {
       const { value, plans } = await planned(h, /^WITH library\(id\)/, {
         query: "filler",
         types: ["statuses"],
         following: false,
-        accountId: bob.id,
         limit: 40,
         ...extra,
       });
       expect(plans).toHaveLength(1);
-      const { query, params, plan, rows } = plans[0]!;
-      // The candidates the statement takes, counted by the statement's own CTEs and parameters.
-      const counted = await sql<{ n: number }>(
-        h.store,
-        `${query.slice(0, query.indexOf("SELECT s.id AS id FROM candidates"))}
-					SELECT count(*) AS n FROM candidates WHERE 1 ${params.map((_, i) => `OR ?${i + 1} IS NULL`).join(" ")}`,
-        ...params,
-      );
-      return { ids: value.statuses.map((s) => s.id), plan, rows, candidates: counted[0]!.n };
+      const statement = plans[0]!;
+      const candidates = await countCandidates(h, statement);
+      return { ids: value.statuses.map((s) => s.id), plan: statement.plan, rows: statement.rows, candidates };
     };
-    const both = async () => [await run({}), await run({ maxId })];
+    // With account_id of bob's, and without (#1888: alice's own originals for bob's).
+    const both = async () => [
+      await run({ accountId: bob.id }),
+      await run({ accountId: bob.id, maxId }),
+      await run({}),
+      await run({ maxId }),
+    ];
     const { before, after } = await staleStatistics(h, {
       capture: both,
       grow: async () => {
+        await fillerStatuses(h, alice.id, older, 100000000000000000n);
         await fillerStatuses(h, bob.id, older, 200000000000000000n);
         await fillerStatuses(h, carol.id, older, 300000000000000000n);
         await library(300000000000000000n, older);
@@ -824,6 +1020,7 @@ describe("ranking queries with stale statistics (RES-7)", () => {
     const grown = await sql(
       h.store,
       `SELECT (SELECT count(*) FROM statuses WHERE account_id = ?1 AND reblog_of_id IS NULL) AS originals,
+				(SELECT count(*) FROM statuses WHERE account_id = ?2 AND reblog_of_id IS NULL) AS own,
 				(SELECT count(*) FROM statuses WHERE account_id = ?2 AND reblog_of_id IS NOT NULL) AS boosts,
 				(SELECT count(*) FROM favourites WHERE account_id = ?2) AS favourites,
 				(SELECT count(*) FROM bookmarks WHERE account_id = ?2) AS bookmarks,
@@ -834,15 +1031,26 @@ describe("ranking queries with stale statistics (RES-7)", () => {
     );
     const total = full + older;
     expect(grown).toEqual([
-      { originals: total, boosts: total, favourites: total, bookmarks: total, mentions: total, votes: total },
+      {
+        originals: total,
+        own: total,
+        boosts: total,
+        favourites: total,
+        bookmarks: total,
+        mentions: total,
+        votes: total,
+      },
     ]);
     for (const [i, { ids, plan, rows, candidates }] of after.entries()) {
-      // bob's statuses alice voted in, the newest 40.
+      // With account_id, bob's statuses alice voted in, the newest 40; without, the newest 40 of carol's alice saved.
       expect(ids).toHaveLength(40);
       expect(ids).toEqual(before[i]!.ids);
-      // bob's newest 2,500 (the polls of alice's newest votes among them) and carol's newest 2,500 alice saved.
-      expect([before[i]!.candidates, candidates]).toEqual([2 * LIBRARY_SOURCE_LIMIT, 2 * LIBRARY_SOURCE_LIMIT]);
-      const author = i === 0 ? "(account_id=?)" : "(account_id=? AND id<?)";
+      // bob's newest 2,500 (the polls of alice's newest votes among them) and carol's newest 2,500 alice saved; without
+      // account_id, alice's own newest 2,500 as well.
+      const windows = (i < 2 ? 2 : 3) * LIBRARY_SOURCE_LIMIT;
+      expect([before[i]!.candidates, candidates]).toEqual([windows, windows]);
+      const cursored = i % 2 === 1;
+      const author = cursored ? "(account_id=? AND id<?)" : "(account_id=?)";
       const authorWindow = plan.filter((detail) =>
         /^SEARCH statuses USING (COVERING )?INDEX statuses_account_originals /.test(detail),
       );
@@ -855,7 +1063,7 @@ describe("ranking queries with stale statistics (RES-7)", () => {
       expect(plan[votes + 1]).not.toMatch(/TEMP B-TREE FOR .*ORDER BY/);
       // Each library window by its index and its own range, newest first: below max_id when one is given (the kept
       // boosts' range also holds reblog_of_id IS NOT NULL, a range above NULL).
-      const below = (column: string) => (i === 0 ? "" : ` AND ${column}<?`);
+      const below = (column: string) => (cursored ? ` AND ${column}<?` : "");
       for (const [table, index, range] of [
         ["statuses", "statuses_account_reblogs_kept", `(account_id=? AND reblog_of_id>?${below("reblog_of_id")})`],
         ["favourites", "favourites_account_status", `(account_id=?${below("status_id")})`],
@@ -877,6 +1085,7 @@ describe("ranking queries with stale statistics (RES-7)", () => {
       expect(
         scansOf(plan, ["s", "statuses", "favourites", "bookmarks", "status_mentions", "poll_votes", "p", "v"]),
       ).toEqual([]);
+      expect(plan.filter((detail) => /AUTOMATIC|BLOOM FILTER/.test(detail))).toEqual([]);
       // The same rows read as before the growth: no window walks the older rows.
       expect(rows).toBe(before[i]!.rows);
     }

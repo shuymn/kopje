@@ -568,7 +568,7 @@ const COLLECTION =
   "with addressing: one string, never an object, at most the stored document's bytes";
 
 const LIBRARY_ID =
-  "a library source's status id column (LIBRARY in search.ts: id, reblog_of_id or status_id), an 18-digit id";
+  "a library source's status id column (ORIGINALS and INTERACTIONS in search.ts: id, reblog_of_id or status_id), an 18-digit id";
 
 const ALLOWED: Record<string, { count: number; reason: string }> = {
   'src/domain/search.ts interpolation status === "id" ? "id" : `${status} AS id`': { count: 1, reason: LIBRARY_ID },

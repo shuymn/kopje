@@ -6,12 +6,18 @@ import { Db } from "../src/db/sql";
 import { upsertRemoteActor } from "../src/domain/remote-actors";
 import { HASHTAG_PUBLIC_WINDOW, LIBRARY_SOURCE_LIMIT } from "../src/domain/search";
 import { remoteActorInput } from "../src/federation/remote-actor";
-import { bearer, login, sql } from "./api-helpers";
+import { type ApiHarness, bearer, login, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { tagHistoryOf } from "./read-helpers";
 import { fillerStatuses, searchFixture as fixture } from "./search-helpers";
-import { act, block, follow, mute, post, remoteAccount, seedStatus } from "./status-helpers";
+import { act, block, follow, mute, post, remoteAccount, seedStatus, type User } from "./status-helpers";
 import { ORIGIN } from "./web-helpers";
+
+const descending = (ids: string[]) => ids.toSorted().toReversed();
+
+async function voteInPoll(h: ApiHarness, voter: User, id: string) {
+  expect((await act(h, voter, `/api/v1/polls/${id}/votes`, { choices: [0] })).status).toBe(200);
+}
 
 describe("GET /api/v2/search", () => {
   it("refuses unauthenticated search and tokens without read:search", async () => {
@@ -330,6 +336,60 @@ describe("GET /api/v2/search", () => {
     expect(await accounts.json()).toEqual([]);
   });
 
+  // Mastodon's searchable_by (search_concern.rb, v4.7.5): the local accounts that voted in the status's poll, and those
+  // actively mentioned in it (Status#active_mentions) (#1888).
+  it("finds the statuses the viewer voted in and is actively mentioned in, never one only silently addressed to them", async () => {
+    const { h, statusIds } = await fixture();
+    const { alice, bob, carol } = h.users;
+    const poll = { options: ["a", "b"], expires_in: 3600 };
+    const voted = await post(h, bob, { status: "ballot voted", poll });
+    const reset = await post(h, bob, { status: "ballot reset", poll });
+    const removed = await post(h, bob, { status: "ballot removed", poll });
+    const others = await post(h, bob, { status: "ballot others", poll });
+    for (const { id } of [voted, reset, removed, others]) {
+      await voteInPoll(h, carol, id);
+    }
+    // carol's vote of a past generation; alice's vote of the current one in the same poll.
+    for (const { id } of [reset, others]) {
+      await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", id);
+    }
+    await voteInPoll(h, alice, others.id);
+    // A removed poll that keeps carol's generation (an edit sets removed and bumps the generation together).
+    await sql(h.store, "UPDATE polls SET removed = 1 WHERE status_id = ?", removed.id);
+    const mentioned = await post(h, bob, { status: "@carol ballot mentioned" });
+    const silent = (content: string) =>
+      seedStatus(h.store, {
+        accountId: bob.id,
+        visibility: "public",
+        content: `<p>${content}</p>`,
+        mentions: [{ accountId: carol.id, silent: true }],
+      });
+    const addressed = await silent("ballot addressed");
+    const saved = await silent("ballot addressed saved");
+    await act(h, carol, `/api/v1/statuses/${saved}/favourite`);
+    expect(await statusIds("ballot", "", carol.token)).toEqual(descending([voted.id, mentioned.id, saved]));
+    // The guarded branches ran: every status left out matches, and carol may see it.
+    for (const id of [reset.id, removed.id, others.id, addressed]) {
+      expect(await statusIds("ballot", "", bob.token)).toContain(id);
+      expect((await h.request(`/api/v1/statuses/${id}`, bearer(carol.token))).status).toBe(200);
+    }
+  });
+
+  it("drops a private status found through the viewer's vote once they may no longer see it (VIS-1)", async () => {
+    const { h, statusIds } = await fixture();
+    const { bob, carol } = h.users;
+    await follow(h, carol, bob.id);
+    const voted = await post(h, bob, {
+      status: "ballot private",
+      visibility: "private",
+      poll: { options: ["a", "b"], expires_in: 3600 },
+    });
+    await voteInPoll(h, carol, voted.id);
+    expect(await statusIds("ballot", "", carol.token)).toEqual([voted.id]);
+    await act(h, carol, `/api/v1/accounts/${bob.id}/unfollow`);
+    expect(await statusIds("ballot", "", carol.token)).toEqual([]);
+  });
+
   it("matches a bounded window of the library", async () => {
     expect(LIBRARY_SOURCE_LIMIT).toBeLessThanOrEqual(2500);
     expect(HASHTAG_PUBLIC_WINDOW).toBeLessThanOrEqual(2000);
@@ -347,8 +407,6 @@ describe("GET /api/v2/search", () => {
 // statuses when it is indexable (PublicStatusesIndex) and the statuses whose searchable_by holds the viewer
 // (search_concern.rb: kept boosts, favourites, bookmarks, active mentions, votes), each still under listableSql.
 describe("GET /api/v2/search with account_id", () => {
-  const descending = (ids: string[]) => ids.toSorted().toReversed();
-
   it("returns only the account's statuses the viewer interacted with while it is not indexable (P6.1)", async () => {
     const { h, statusIds } = await fixture();
     const { bob, carol } = h.users;
@@ -379,7 +437,7 @@ describe("GET /api/v2/search with account_id", () => {
     const voted = await post(h, bob, { status: "scoped voted", poll });
     const reset = await post(h, bob, { status: "scoped reset", poll });
     for (const id of [voted.id, reset.id]) {
-      expect((await act(h, carol, `/api/v1/polls/${id}/votes`, { choices: [0] })).status).toBe(200);
+      await voteInPoll(h, carol, id);
     }
     // The poll reset after carol's vote: her vote is of a past generation.
     await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", reset.id);
@@ -399,9 +457,9 @@ describe("GET /api/v2/search with account_id", () => {
     await sql(h.store, "UPDATE accounts SET indexable = 0 WHERE id = ?", bob.id);
     expect(await scoped()).toEqual(found);
     // The guarded branches ran: every status left out matches and is one carol may see, and bob finds them all.
-    // Without account_id, the library holds both the other author's favourite and the status carol is only addressed
-    // in (P6.7: silent mentions are a source there).
-    expect(await statusIds("scoped", "", carol.token)).toEqual(expect.arrayContaining([elsewhere.id, addressed]));
+    // Without account_id, the library is the same interactions with any author: the other author's favourite as well,
+    // and still not the status carol is only addressed in (#1888).
+    expect(await statusIds("scoped", "", carol.token)).toEqual(descending([...found, elsewhere.id]));
     for (const id of [withdrawn.id, addressed, reset.id, control.id, unsaved.id]) {
       expect(await statusIds("scoped", `&account_id=${bob.id}`, bob.token)).toContain(id);
       expect((await h.request(`/api/v1/statuses/${id}`, bearer(carol.token))).status).toBe(200);
@@ -531,7 +589,7 @@ describe("GET /api/v2/search with account_id", () => {
     // Nothing names it: not a candidate.
     expect(await scoped()).toEqual([]);
     // A vote of a past generation names it; it is eligible as public and indexable.
-    expect((await act(h, carol, `/api/v1/polls/${target.id}/votes`, { choices: [0] })).status).toBe(200);
+    await voteInPoll(h, carol, target.id);
     await sql(h.store, "UPDATE polls SET generation = generation + 1 WHERE status_id = ?", target.id);
     expect(await scoped()).toEqual([target.id]);
     await sql(h.store, "UPDATE accounts SET indexable = 0 WHERE id = ?", bob.id);
