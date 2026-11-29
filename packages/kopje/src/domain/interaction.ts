@@ -91,10 +91,12 @@ export const resolveInteraction = userWriteOperation.atStoreTime("storeNow")<Res
     fetched.kind === "none" && input.resolved.kind === "local" ? localTarget(db, input.query, present) : fetched;
   const notFound: InteractionResult = { target: { kind: "not_found" }, jobsPending: false };
   switch (stored.kind) {
-    // A collection is stored as search stores it (storeResolved); there is nothing to interact with.
     case "none":
-    case "collection":
       return notFound;
+    // A collection is stored as search stores it (storeResolved); there is nothing to interact with, but the checks
+    // of the items it queued are the job rounds'.
+    case "collection":
+      return { ...notFound, jobsPending: stored.jobsPending === true };
     case "account": {
       const { id } = stored;
       const available = id !== undefined && db.first(`SELECT 1 AS ok WHERE ${availableSql("?1")}`, id) !== undefined;

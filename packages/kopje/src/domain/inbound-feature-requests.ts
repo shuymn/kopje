@@ -47,10 +47,12 @@ import { isRetracted } from "./retractions";
 
 export type FeatureRequestActivity = { id: string; object: string; instrument: string };
 
+// jobsPending: the instrument this stored queued checks of its remote members' items, due now (collection-checks.ts),
+// which only the job rounds run.
 export type FeatureRequestAnswer =
   | { kind: "need"; uri: string }
   | { kind: "ignored"; reason: string }
-  | { kind: "answered"; reason: string };
+  | { kind: "answered"; reason: string; jobsPending: boolean };
 
 type Row = { id: string; state: number; activity_uri: string | null };
 
@@ -76,6 +78,8 @@ export function answerFeatureRequest(
   if (!storableUrl(activity.id, COLLECTION_URI_BYTES)) {
     return { kind: "ignored", reason: "unstorable-id" };
   }
+  let checksQueued = false;
+  const answered = (reason: string): FeatureRequestAnswer => ({ kind: "answered", reason, jobsPending: checksQueued });
   let collection = ownCollectionByUri(db, owner.id, activity.instrument);
   if (collection === undefined) {
     if (!sameOrigin(activity.instrument, owner.uri)) {
@@ -96,8 +100,9 @@ export function answerFeatureRequest(
         return { kind: "ignored", reason: "unknown-instrument" };
       }
       answerRequest(db, "Reject", member, owner, activity.id, allocateLocalId(db, now), null, now);
-      return { kind: "answered", reason: "feature-collections-full" };
+      return answered("feature-collections-full");
     }
+    checksQueued = applied.queued;
     collection = { id: applied.collection, uri: activity.instrument };
   }
   const row = db.first<Row>(
@@ -111,7 +116,7 @@ export function answerFeatureRequest(
     const position = consented ? takeSlot(db, collection.id) : null;
     if (position === null) {
       answerRequest(db, "Reject", member, owner, activity.id, allocateLocalId(db, now), null, now);
-      return { kind: "answered", reason: consented ? "feature-full" : "feature-refused" };
+      return answered(consented ? "feature-full" : "feature-refused");
     }
     const at = new Date(now).toISOString();
     const item = insertWithFreshId(
@@ -135,15 +140,15 @@ export function answerFeatureRequest(
     );
     notifyAdded(db, owner.id, member.id, item, now);
     accept(db, member, owner, activity.id, item, now);
-    return { kind: "answered", reason: "feature-accepted" };
+    return answered("feature-accepted");
   }
   if (row.state !== COLLECTION_ITEM_STATES.accepted) {
     answerRequest(db, "Reject", member, owner, activity.id, row.id, null, now);
-    return { kind: "answered", reason: "feature-retired" };
+    return answered("feature-retired");
   }
   if (row.activity_uri === activity.id) {
     accept(db, member, owner, activity.id, row.id, now);
-    return { kind: "answered", reason: "feature-repeated" };
+    return answered("feature-repeated");
   }
   db.run(
     `UPDATE collection_items INDEXED BY ${COLLECTION_ITEMS_ID_INDEX} SET activity_uri = ?2, uri = NULL, updated_at = ?3
@@ -153,7 +158,7 @@ export function answerFeatureRequest(
     new Date(now).toISOString(),
   );
   accept(db, member, owner, activity.id, row.id, now);
-  return { kind: "answered", reason: "feature-reaccepted" };
+  return answered("feature-reaccepted");
 }
 
 // The Accept of `request` granting the row's authorization.

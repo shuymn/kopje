@@ -880,7 +880,8 @@ const accept: Handler<"Accept"> = (db, actor, activity, { now }) => {
   const requested = named === undefined ? ourFeatureRequest(db, actor, activity.object.id) : undefined;
   if (requested !== undefined) {
     const outcome = acceptFeatureRequest(db, actor, requested, activity.result ?? null, now);
-    return outcome === null ? ignored("feature-unchanged") : applied(`feature-${outcome}`);
+    // A check of the result is queued due now (feature-requests.ts), which only the job rounds run.
+    return outcome === null ? ignored("feature-unchanged") : applied(`feature-${outcome}`, outcome === "check");
   }
   const edge = named ?? ourFollowByPair(db, actor, activity.object);
   if (edge === null || edge === "not-target") {
@@ -3805,10 +3806,16 @@ function addFeatured(
       return ignored("not-embedded");
     }
     markCollectionsChanged(db, actor.id);
-    const { collection } = applyFeaturedCollection(db, actor, object.featuredCollection, input.origin, input.now, {
-      kind: "push",
-    });
-    return collection === null ? ignored("not-applied") : applied("collection-added");
+    const { collection, queued } = applyFeaturedCollection(
+      db,
+      actor,
+      object.featuredCollection,
+      input.origin,
+      input.now,
+      { kind: "push" },
+    );
+    // Its items' checks, queued due now, are the job rounds'.
+    return collection === null ? ignored("not-applied") : applied("collection-added", queued);
   }
   const owned = ownCollectionByUri(db, actor.id, activity.target);
   if (owned === undefined) {
@@ -3822,9 +3829,8 @@ function addFeatured(
     const local = applyLocalFeaturedItem(db, actor, owned, object.featuredItem, input.now);
     return local === null ? ignored("not-applied") : applied(`item-${local}`);
   }
-  return applyFeaturedItem(db, actor, owned, object.featuredItem, input.origin, input.now) === null
-    ? ignored("not-applied")
-    : applied("item-added");
+  const queued = applyFeaturedItem(db, actor, owned, object.featuredItem, input.origin, input.now);
+  return queued === null ? ignored("not-applied") : applied("item-added", queued);
 }
 
 const remove: Handler<"Remove"> = (db, actor, activity, { now }) => {
@@ -3914,8 +3920,10 @@ function removeFeatured(
 // that a sync's read under way does not hold (markCollectionsChanged).
 const updateCollection: Handler<"UpdateCollection"> = (db, actor, activity, input) => {
   markCollectionsChanged(db, actor.id);
-  const { collection } = applyFeaturedCollection(db, actor, activity.object, input.origin, input.now, { kind: "push" });
-  return collection === null ? ignored("not-applied") : applied("collection-updated");
+  const { collection, queued } = applyFeaturedCollection(db, actor, activity.object, input.origin, input.now, {
+    kind: "push",
+  });
+  return collection === null ? ignored("not-applied") : applied("collection-updated", queued);
 };
 
 // ActivityPub::Activity::FeatureRequest: the decision and its answer (inbound-feature-requests.ts). The instrument the
@@ -3935,7 +3943,7 @@ const featureRequest: Handler<"FeatureRequest"> = (db, actor, activity, input) =
     case "ignored":
       return ignored(answer.reason);
     case "answered":
-      return applied(answer.reason);
+      return applied(answer.reason, answer.jobsPending);
   }
 };
 

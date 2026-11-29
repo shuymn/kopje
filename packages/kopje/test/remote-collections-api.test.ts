@@ -21,6 +21,7 @@ import {
 } from "./featured-collection-helpers";
 import { mastodonActor } from "./inbox-helpers";
 import { ALICE, ALICE_URI, AS, OTHER, type Setup, setup } from "./inbox-status-helpers";
+import { jobsRung } from "./move-helpers";
 
 // 5-T8: remote accounts' collections (#1589's PR 5) through the Mastodon API: presented as stored, R45 showing only
 // their accepted members; a local account listed in one is left out of its in_collections (its membership is #1589's
@@ -158,11 +159,14 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     const entry = item(owner, member);
     const fetched = collection(owner, [entry]);
     t.web.serve(fetched.id, { "@context": AS, ...fetched });
+    t.queue.pending.length = 0;
     const found = await search(t, fetched.id);
     expect(found.collections.map((c) => [c.uri, c.account_id, c.items])).toEqual([[fetched.id, ownerId, []]]);
-    // Applied as its owner's: its item queued for its check, no sync requested.
+    // Applied as its owner's: its item queued for its check, no sync requested, and a jobs round asked to run the
+    // check, due now.
     expect(await items(t, fetched.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
     expect(await sql(t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
+    expect(jobsRung(t.queue)).toBe(true);
 
     // Its page, whose alternate names it.
     const other = collection(owner, []);
@@ -173,7 +177,10 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
       `<html><head><link rel="alternate" type="application/activity+json" href="${other.id}"></head></html>`,
       "text/html",
     );
+    t.queue.pending.length = 0;
     expect((await search(t, page, "&type=collections")).collections.map((c) => c.uri)).toEqual([other.id]);
+    // No item queued, no round asked.
+    expect(jobsRung(t.queue)).toBe(false);
 
     // A stored collection reached through a page is answered as stored, its fetched document not applied.
     const renamed = `${page}-renamed`;

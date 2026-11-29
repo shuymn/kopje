@@ -1060,8 +1060,9 @@ export type ResolveResult = {
 };
 
 // What a resolution stored, by id: the account, status or remote collection the query names, or nothing. jobsPending:
-// the status has a quote whose verification is due, or the store of the account or status's author left a collection
-// sync waiting (StoredActor). Either asks the Worker for a job round.
+// the status has a quote whose verification is due, the store of the account or status's author left a collection
+// sync waiting (StoredActor), or the collection's items were queued for their checks, due now. Each asks the Worker
+// for a job round.
 export type StoredResolution = (
   | { kind: "account" | "status"; id: string | undefined }
   | { kind: "collection"; id: string }
@@ -1179,13 +1180,14 @@ function storeResolution(
         return { kind: "none" };
       }
       let id = ownCollectionByUri(db, owner.id, collection.id)?.id ?? null;
+      let queued = false;
       if (id === null) {
-        id = applyFeaturedCollection(db, owner, collection, origin, now, { kind: "push" }).collection;
+        ({ collection: id, queued } = applyFeaturedCollection(db, owner, collection, origin, now, { kind: "push" }));
         if (id !== null) {
           markCollectionsChanged(db, owner.id);
         }
       }
-      return id === null ? { kind: "none" } : { kind: "collection", id };
+      return id === null ? { kind: "none" } : { kind: "collection", id, jobsPending: queued };
     }
     case "local":
       return storedStatus(db, query, null, now) ?? storedAccount(db, query) ?? { kind: "none" };
@@ -1342,7 +1344,12 @@ export const resolveSearch = userWriteOperation.atStoreTime("storeNow")<ResolveI
       return { ...status(stored.id), jobsPending: stored.jobsPending === true };
     case "collection": {
       const shown = shownCollection(db, stored.id, accountId, input.present.origin);
-      return { accounts: [], statuses: [], collections: shown === null ? [] : [shown] };
+      return {
+        accounts: [],
+        statuses: [],
+        collections: shown === null ? [] : [shown],
+        jobsPending: stored.jobsPending === true,
+      };
     }
     case "none":
       return { accounts: [], statuses: [], collections: [] };

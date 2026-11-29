@@ -9,6 +9,7 @@ import { csrfToken } from "../src/web/session";
 import { STRINGS } from "../src/web/strings";
 import { apiHarness, seedAccount, sql } from "./api-helpers";
 import { countingStore, NOW, seedInstanceKey } from "./app-helpers";
+import { collection, item } from "./featured-collection-helpers";
 import { fixtureKeyGen, LEGACY_EMPTY_KEK } from "./federation-helpers";
 import { BUILD } from "./helpers";
 import { MASTODON, mastodonActor, RemoteWeb } from "./inbox-helpers";
@@ -1011,6 +1012,28 @@ describe("POST /authorize_interaction (look-up)", () => {
     const note = servedNote(t);
     expect((await lookUp(t, browser, note.id)).html).toContain("the note");
     expect(await sql(t.store, "SELECT 1 FROM collection_syncs")).toHaveLength(1);
+    expect(t.jobs).toHaveBeenCalledTimes(1);
+  });
+
+  // A collection of a stored owner is stored as search stores it, its remote members' items queued for their checks,
+  // due now, which the job rounds run: the look-up asks for one at once. One that queues none asks for none.
+  it("asks for a jobs round at once for a collection whose items it queues for their checks", async () => {
+    const t = await world();
+    const browser = await signIn(t);
+    const carol = await mastodonActor(t.web, "carol");
+    for (const actor of [t.bob, carol]) {
+      t.web.serve(actor.uri, withoutCollections(actor.document));
+      expect((await lookUp(t, browser, actor.uri)).response.status).toBe(200);
+    }
+    expect(t.jobs).not.toHaveBeenCalled();
+    const empty = collection(t.bob, []);
+    t.web.serve(empty.id, { "@context": AS, ...empty });
+    expect((await lookUp(t, browser, empty.id)).html).toContain(STRINGS.interact.notFound);
+    expect(t.jobs).not.toHaveBeenCalled();
+    const listed = collection(t.bob, [item(t.bob, carol)]);
+    t.web.serve(listed.id, { "@context": AS, ...listed });
+    expect((await lookUp(t, browser, listed.id)).html).toContain(STRINGS.interact.notFound);
+    expect(await sql(t.store, "SELECT check_due_at FROM collection_items")).toEqual([{ check_due_at: NOW }]);
     expect(t.jobs).toHaveBeenCalledTimes(1);
   });
 

@@ -755,6 +755,31 @@ describe("the delivery ring of an item check (D23)", () => {
       }
     });
   }
+
+  // The check the Accept queues is due now, and only a jobs round runs it: the Accept rings the jobs queue once. One
+  // that accepts at once queues no check and rings for none. Fails if the Accept's check waits for the cron.
+  it("rings the jobs queue at an Accept that queues a check, and not at one that queues none", async () => {
+    const jobs = (w: World) =>
+      w.t.queue.pending.filter((m) => (m.body as { kind: string }).kind === "inbound-jobs").map((m) => m.body);
+    const w = await world();
+    const { id, uri, item } = await featuring(w);
+    expect(await deleted(w, authorizationOf(w.member, 1), uri)).toBe(202);
+    const b = authorizationOf(w.member, 2);
+    w.t.queue.pending.length = 0;
+    expect(await w.t.post(w.member, answer(w.member, "Accept", item.activity_uri!, b))).toBe(202);
+    expect(await itemOf(w, id)).toMatchObject({ state: PENDING, candidate_approval_uri: b, check_due_at: NOW });
+    expect(jobs(w)).toEqual([{ kind: "inbound-jobs" }]);
+
+    const control = await world();
+    const accepted = await featuring(control);
+    control.t.queue.pending.length = 0;
+    const a = authorizationOf(control.member, 1);
+    expect(await control.t.post(control.member, answer(control.member, "Accept", accepted.item.activity_uri!, a))).toBe(
+      202,
+    );
+    expect(await itemOf(control, accepted.id)).toMatchObject({ state: ACCEPTED, check_due_at: null });
+    expect(jobs(control)).toEqual([]);
+  });
 });
 
 describe("the request an answer names (D23)", () => {
@@ -1068,7 +1093,10 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     await syncAll(w.t);
     serveListing(w.t.web, w.owner, w.listed);
     const from = w.t.web.fetched.length;
+    w.t.queue.pending.length = 0;
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
+    // The remote member's check is due now, and only a jobs round runs it.
+    expect(jobsRung(w.t.queue)).toBe(true);
     expect(w.t.web.fetched.slice(from).filter((url) => url === w.listed.id)).toHaveLength(1);
     expect(w.t.web.fetched).not.toContain(entry.featureAuthorization);
     expect(await sql(w.t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
@@ -1080,6 +1108,11 @@ describe("a remote owner's feature request for a local account (D24)", () => {
       { account_id: expect.any(String), state: PENDING, check_due_at: NOW },
       { account_id: ALICE, state: ACCEPTED, check_due_at: null },
     ]);
+    // Another request of the collection Kopje now holds queues no check, and asks for no jobs round.
+    w.t.queue.pending.length = 0;
+    expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
+    expect(await localRows(w.t, ALICE)).toMatchObject([{ state: ACCEPTED }]);
+    expect(jobsRung(w.t.queue)).toBe(false);
   });
 
   // Fails if a fetched instrument is applied over the collection Kopje came to store while it was fetched (the stored
