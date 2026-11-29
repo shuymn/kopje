@@ -231,6 +231,37 @@ describe("the link from a card to its image (recordCard)", () => {
     }
   });
 
+  it("moves a pending image a fresh card joins at each edge a claim still takes", async () => {
+    const at = NOW + 1000;
+    const edges: [string, (w: CardWorld, id: string) => Promise<unknown>][] = [
+      // Enqueued exactly CARD_IMAGE_EXPIRE_MS before the join: not yet expired (the expiry takes an older one).
+      [
+        "the last moment of its day",
+        (w, id) =>
+          sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, at - CARD_IMAGE_EXPIRE_MS),
+      ],
+      // One attempt spent, its hold ended unrecorded.
+      [
+        "one attempt left",
+        (w, id) => sql(w.h.store, "UPDATE card_images SET claim = 1, attempts = 1 WHERE id = ?", id),
+      ],
+      // A claim number whose next one is SAFE_INTEGER_MAX.
+      [
+        "the claim number before the last",
+        (w, id) => sql(w.h.store, "UPDATE card_images SET claim = ?2 WHERE id = ?1", id, SAFE_INTEGER_MAX - 1),
+      ],
+    ];
+    for (const [name, setup] of edges) {
+      const w = await cardWorld();
+      const { card } = await carded(w);
+      const image = card.image_id!;
+      await setup(w, image);
+      w.clock.t = at;
+      expect((await carded(w, "https://site.example/b")).card.image_id, name).toBe(image);
+      expect(await imageRow(w, image), name).toMatchObject({ due_at: at });
+    }
+  });
+
   it("reuses a stored image within CARD_FRESH_MS of stored_at, and fetches a new one after (kept while referenced)", async () => {
     const w = await cardWorld();
     const first = await carded(w);
