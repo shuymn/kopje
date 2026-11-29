@@ -133,8 +133,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   without a token, with a token the Store does not hold, or with a token of any account but the OAuth admin (an app
   token included), after the 403 `Your login is currently disabled` of a suspended owner's token, as Mastodon 4.7.5's
   `Admin::PermissionsConcern` does, before any lookup or the body is judged. Only then is the OAuth admin's token
-  judged: one that has expired, or was issued before the account's last suspension, is still held and answers 401, and
-  a current one that does not grant the route's scope answers 403 `This action is outside the authorized scopes`
+  judged: one that has expired, or was issued before the account's last suspension, is still held and answers 401, and a
+  current one that does not grant the route's scope answers 403 `This action is outside the authorized scopes`
   (`adminGate` in `src/domain/auth.ts`). A token of the OAuth admin that was revoked, or swept once expired, is deleted,
   so it answers `Forbidden` where Mastodon, whose Doorkeeper 5.9.9 finds such a token's owner until its vacuum, answers 401. The OAuth admin's role holds `manage_reports`, `manage_users`, `manage_federation` and `view_dashboard`
   (`ADMIN_PERMISSIONS` in `src/domain/auth.ts`). Once it passes that gate, it is answered as follows.
@@ -665,14 +665,16 @@ A pull request that fixes a gap removes the exceptions that cite it.
   compact (`as:foo`) or non-http value names none, as Mastodon finds no account for it; so do an `@id` object, a nested
   array and an array whose first value is not a string or an object, on which Mastodon fails, and a value with
   surrounding whitespace, which Mastodon does not verify. Kopje looks the URI up as the URL parser normalizes it (the
-  scheme and host lowercased), where Mastodon looks up the spelling it was given. A move an earlier release stored from
-  Fedify's reading of the same document (which resolved relative and empty values against the actor's id, read `@id` and
-  nested arrays, applied the document's context, and kept the fragment) is recomputed only when the account's document
-  is next stored: such a move can then clear, and a `movedTo` with a fragment or under a context that renames the member
-  can then resolve. When a verified `Move` stores a remote target's fetched document, it does so before it moves the
-  followers, so the target's own `movedTo` is read the same way, and decides whether the followers move (R21 in
-  `docs/visibility.md`): a relative one no longer stops them, and one with a fragment naming a stored account now does.
-  A `movedTo` naming an account Kopje does not know is fetched one hop after the document is stored, by the account's
+  scheme and host lowercased), where Mastodon looks up the spelling it was given. Kopje reads the member itself, not
+  through Fedify, so a value Fedify cannot decode does not refuse the actor's document. Accepted, 2026-11-28.
+- A move an earlier release stored from Fedify's reading of the same document (which resolved relative and empty values
+  against the actor's id, read `@id` and nested arrays, applied the document's context, and kept the fragment) is
+  recomputed only when the account's document is next stored: such a move can then clear, and a `movedTo` with a
+  fragment or under a context that renames the member can then resolve. When a verified `Move` stores a remote target's
+  fetched document, it does so before it moves the followers, so the target's own `movedTo` is read the same way, and
+  decides whether the followers move (R21 in `docs/visibility.md`): a relative one no longer stops them, and one with a
+  fragment naming a stored account now does.
+- A `movedTo` naming an account Kopje does not know is fetched one hop after the document is stored, by the account's
   background collection sync (`src/federation/collections.ts`, the move part), where Mastodon fetches it while it
   processes the account (`process_account_service.rb:516-519`): until a round runs, `moved` is absent. Only an `https:`
   id on a public host, with no fragment and not on this instance, is fetched. The fetch is signed as the instance actor,
@@ -681,12 +683,17 @@ A pull request that fixes a gap removes the exceptions that cite it.
   (Rails' `present?`, `fetch_remote_actor_service.rb:33`) and WebFinger confirms its handle; a destination that cannot
   be fetched for now is loaded once per read claim until the read is given up, and one refused or gone leaves `moved`
   absent until the source's document is stored again. An account stored by an earlier release resolves its destination
-  only when its document is next stored. Mastodon processes a `Move` once per source account for 7 days (`move.rb:38`),
-  Kopje once per activity id while its job is kept (30 days). Mastodon refreshes an account on a signature only after
-  verification with the stored key fails (`signature_verification.rb:59-61`), and `possibly_stale?` chooses a full
-  refresh or one of the key alone, which leaves `movedTo` as it was (`signature_verification.rb:123-127`,
-  `process_account_service.rb:103`); Kopje stores every fresh document it fetches, its `movedTo` included, unless a
-  newer store superseded it (below). Followers move only on a verified `Move` whose target lists the source.
+  only when its document is next stored. The sync's read claims bound the requests one stored document leads to (RES-6
+  in [threat-model.md](threat-model.md)). Accepted, 2026-11-28.
+- Mastodon processes a `Move` once per source account for 7 days (`move.rb:38`), Kopje once per activity id while its
+  job is kept (30 days): the job is keyed by the `Move`'s id, so a replay continues it and never moves a follow made
+  after it (`move` in `src/domain/inbox.ts`). Accepted, 2026-10-21.
+- Mastodon refreshes an account on a signature only after verification with the stored key fails
+  (`signature_verification.rb:59-61`), and `possibly_stale?` chooses a full refresh or one of the key alone, which
+  leaves `movedTo` as it was (`signature_verification.rb:123-127`, `process_account_service.rb:103`); Kopje stores every
+  fresh document it fetches, its `movedTo` included, unless a newer store superseded it (below). A stored move is the
+  account's own claim and moves no follower: followers move only on a verified `Move` whose target lists the source
+  (ID-4 in [threat-model.md](threat-model.md)). Accepted, 2026-10-21.
 - A local account cannot move away: Kopje sends no `Move`, and a local account's aliases cannot be set, so a `Move` to
   it is ignored unless a converted row lists the source among them (ID-4 in [threat-model.md](threat-model.md)).
   Mastodon's migration and aliases are pages of its web settings (`config/routes/settings.rb:64-72`), absent from its
@@ -761,7 +768,7 @@ A pull request that fixes a gap removes the exceptions that cite it.
   2026-11-29.
 - A remote account's `followers_count`, `following_count` and `statuses_count` are the `totalItems` of its followers,
   following and outbox collections, as `ProcessAccountService#set_fetchable_attributes!` sets them
-  (`process_account_service.rb:162-164`), but read by the background collection sync that each stored actor document
+  (`process_account_service.rb:289-291`), but read by the background collection sync that each stored actor document
   asks for (`src/federation/collections.ts`, which also fetches the destination of an unknown `movedTo`, above), not
   while the document is stored: an account shows 0 until its first sync, and an account stored by an earlier release
   shows 0 until its document is stored again. Mastodon also moves the counts by its own deliveries between refreshes
@@ -775,12 +782,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   taken, where Mastodon's `bigint` column takes up to 2^63−1 (and a larger value raises, unverified). A document past
   the network part's caps (threat-model.md RES-6, `NETWORK_CAPS`) is unreadable, as Mastodon reads a collection it
   cannot fetch: no count, and a following or followers collection past them hides the network.
-- Mastodon refreshes a remote account in the background a week after its last fetch, up to six hours later, when a
-  `Create` or `Update` of it arrives (`account.rb:69-70,258-261`; `create.rb:5`); Kopje refreshes only when it stores
-  the actor's document, and before storing a status it fetched by a stale account (below), an account with an
-  invalidated handle included. Mastodon signs the count fetches as `Account.representative`
-  (`json_ld_helper.rb:232-235`); Kopje signs them as its other collection fetches (DATA-7: a local follower's key, else
-  the instance actor's).
+- When a `Create` or `Update` from a remote account arrives a week or more after the account's last full refresh, or
+  while its handle is invalidated, Mastodon refreshes the account in the background, after a random delay of up to six
+  hours (`account.rb:69-70,288-310`; `create.rb:8`, `update.rb:8`); Kopje refreshes only when it stores the actor's
+  document, and before storing a status it fetched by a stale account (below), an account with an invalidated handle
+  included.
+- Mastodon signs the count fetches as `Account.representative` (`json_ld_helper.rb:273-278`); Kopje signs them as its
+  other collection fetches, by a local follower's key, else the instance actor's, as DATA-7 in
+  [threat-model.md](threat-model.md) has a fetch on a remote account's behalf signed.
 - Before storing a status it fetched by another account than the activity's sender (the original of a boost, a quoted
   status), Kopje refetches that account when its document was stored at least a day ago, as
   `FetchRemoteStatusService#account_from_uri` refetches a `possibly_stale?` account
@@ -790,13 +799,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   invalidated handle is refetched whenever it was last fetched (`possibly_stale?`). An account whose refetch answers 404
   or 410 has no new status stored, as in Mastodon, and a 410 at its URI deletes it (above); a 404 or 410 that arrives
   after another request's failed refetch of the same account is not applied. Where any other failure would make Mastodon
-  store nothing or retry the job, Kopje stores the status under the stored account and tries that account again only a
-  day later; a fetch never attempted (the request's budget or deadline) counts the same. A transient failure does not
-  cost the status, one refetch per account a day bounds the fetches spent on an author that cannot be fetched, and the
-  stored key's trust is not extended (ID-1; `applyRefresh` in `src/domain/remote-actors.ts`). Accepted, 2026-11-29. A
-  sender's own statuses are stored under the sender, as fresh as its key (24 hours, ID-1). The pinned statuses a
-  collection sync fetches use the stored account however long ago the sync was asked for, where Mastodon checks the
-  account when it fetches them. Search always fetches the account.
+  store nothing or retry the job, Kopje stores the status under the stored account and stamps it fetched, so the next
+  status by it refetches it only a day later (one with an invalidated handle, at once, above; a request that had already
+  decided to refetch it still fetches); a fetch never attempted (the request's budget or deadline) counts the same. A
+  transient failure does not cost the status, the stamp spaces the fetches spent on an author that cannot be fetched,
+  and the stored key's trust is not extended (ID-1; `applyRefresh` in `src/domain/remote-actors.ts`). Accepted,
+  2026-11-29. A sender's own statuses are stored under the sender, as fresh as its key (24 hours, ID-1). The pinned
+  statuses a collection sync fetches use the stored account however long ago the sync was asked for, where Mastodon
+  checks the account when it fetches them. Search always fetches the account.
 - `source.follow_requests_count` counts, among the account's newest 120 pending follow requests, those of available
   accounts (R1 in `docs/visibility.md`), at most 40, as the first page of `GET /api/v1/follow_requests` lists them.
   Mastodon 4.7.5 counts up to 40 requests of accounts that are neither suspended (`suspended_at`) nor pending deletion
@@ -903,7 +913,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - Remote accounts' fields are checked in the same 5-minute round, after local accounts, not after Mastodon's random
   0–599 s delay. A round claims one account in all, local accounts first, so at most 288 accounts a day are checked,
   local and remote together; a remote check pending for a day expires, its links unverified until the account's next
-  store. Mastodon checks every account it processes (`process_account_service.rb:96,336-338`). Only the first 4 shown
+  store. Mastodon checks at every full processing of an account that is not suspended and holds a verifiable field
+  not yet verified (`process_account_service.rb:92-97,336-338`, `account/field.rb:35-55`). Only the first 4 shown
   fields whose value is a link are tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a
   candidate only when the actor's `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's
   `property_values`), and its original value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with
@@ -911,18 +922,20 @@ A pull request that fixes a gap removes the exceptions that cite it.
   reference but `&amp;`, whose href (at most 1,016 bytes of printable ASCII, none of ``"<>\^`{|}``) equals its text and
   passes the local accounts' rule (Profile credentials) (`test/field-verification.test.ts` lists what Mastodon accepts
   beyond this).
-- A remote verified time is kept while the href and the link back stay, where Mastodon re-verifies at every processing
-  of the account (so a revoked rel=me goes unnoticed until the href or the profile URL changes); an unverified link is
-  checked again at a store at most once a day; a pending check expires after a day; accounts stored before the upgrade
-  are checked at their next store. Checking again at every store would arm more checks than the one account a round
-  serves, and Mastodon keeps a local account's time the same way while the value stays (`account.rb:399-411`). For an
-  account that is not suspended, Mastodon's `only_key` refresh (a key refetch) replaces its fields, dropping their
-  times, and schedules no check; Kopje has no such refresh, every store of the document arms its links as above.
-- A suspended account's document updates its inbox and shared inbox only, so that moderation's `Reject`s reach a current
-  inbox (R38 in [visibility.md](visibility.md)). Mastodon also updates its outbox, followers and following URLs, `url`,
-  actor type and `published`, and its key too when the remote server itself suspended it
-  (`process_account_service.rb:213-233`). Neither updates the fields, so their verified times stay as they were.
-  Accepted, 2026-11-29.
+- A remote verified time is kept while the href and the link back stay, where Mastodon re-verifies at every full
+  processing of an account that is not suspended (so a revoked rel=me goes unnoticed until the href or the profile URL
+  changes); an unverified link is checked again at a store at most once a day; a pending check expires after a day;
+  accounts stored before the upgrade are checked at their next store. Checking again at every store would arm more
+  checks than the one account a round serves, and Mastodon keeps a local account's time the same way while the value
+  stays (`account.rb:399-411`). For an account that is not suspended, Mastodon's `only_key` refresh (a key refetch)
+  replaces its fields, dropping their times, and schedules no check; Kopje has no such refresh, every store of the
+  document arms its links as above.
+- An individually suspended account's document, when no `suspend` block covers the account, updates its inbox and shared
+  inbox only, so that moderation's `Reject`s reach a current inbox (R38 in [visibility.md](visibility.md)). Mastodon
+  also updates its outbox, followers and following URLs, `url`, `uri`, actor type, `published` and
+  `feature_approval_policy`, its key too unless the instance itself suspended it, and lifts a suspension the remote
+  server made once the document no longer says `suspended` (`process_account_service.rb:213-233,296-305`). Neither
+  updates the fields, so their verified times stay as they were. Accepted, 2026-11-29.
 - The link back is the stored, WHATWG-serialized profile URL when it is on the actor id's host (else the actor id), and
   is compared with rel=me hrefs lowercasing ASCII only, where Mastodon compares the document's raw string with Ruby's
   Unicode `downcase`; so Kopje's verified set is not a strict subset of Mastodon's (a profile URL written
@@ -981,9 +994,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
   2026-11-18.
 
 - A remote account keeps at most 20 pins and 10 featured hashtags: an `Add` past either is ignored, with or without an
-  `id`. Mastodon 4.7.5 limits only a local account's (`status_pin_validator.rb:10`, `featured_tag.rb:77`) and stores
-  every pin and featured hashtag a remote account's `Add` brings. With the sync's window of 20 (above), the cap keeps
-  the pinned read of a remote profile within `MAX_REMOTE_PINS` rows, read by key (RES-4 in
+  `id`. Mastodon 4.7.5 limits the number only for a local account (`status_pin_validator.rb:10`, `featured_tag.rb:77`)
+  and sets none on the pins and featured hashtags a remote account's `Add` brings. With the sync's window of 20 (above),
+  the cap keeps the pinned read of a remote profile within `MAX_REMOTE_PINS` rows, read by key (RES-4 in
   [threat-model.md](threat-model.md)). Accepted, 2026-11-18; the reason, 2026-11-29.
 
 ### Followers synchronisation
