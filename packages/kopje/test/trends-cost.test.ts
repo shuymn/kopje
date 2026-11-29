@@ -12,6 +12,7 @@ import {
 } from "../src/domain/trends";
 import type { StoreStub } from "../src/platform/store-client";
 import { sql } from "./api-helpers";
+import { lengthenKeys } from "./domain-block-helpers";
 import { BUILD, migratedStore } from "./helpers";
 import { explainPlan, watchedCursor } from "./read-helpers";
 import { AT, DAY, HOUR, TODAY } from "./trend-helpers";
@@ -289,6 +290,21 @@ describe("rows-read accounting", () => {
     expect(read).toEqual({ total: expect.any(Number), statements: 1 });
     expect(read.total).toBeGreaterThanOrEqual(250);
   });
+});
+
+describe("the round with longer keys (C9)", () => {
+  // A reduced fixture of the saturated round (no statuses outside its windows): with every author's domain and actor
+  // host 32 labels longer (40 for the eight-label ones), under the same active suspend blocks, the round reads the same
+  // rows; the full-size maxima stay at eight labels.
+  it("reads the same rows when its authors' keys have 40 labels", async () => {
+    const store = await migratedStore();
+    await saturate(store, { older: 0, hidden: 0, repeated: false });
+    const eight = await roundRowsRead(store);
+    await lengthenKeys(store);
+    const forty = await roundRowsRead(store);
+    console.log(JSON.stringify({ event: "trends-round-long-keys", eight: eight.read, forty: forty.read }));
+    expect(forty.read).toBe(eight.read);
+  }, 120_000);
 });
 
 describe("the round at saturation (RES-6, RES-7)", () => {

@@ -63,3 +63,17 @@ export async function unblockDomain(store: StoreStub, id: string): Promise<void>
   );
   expect(deleted?.id).toBe(id);
 }
+
+// Prefixes every remote account's stored domain and actor id's host with `labels` labels, its suffixes kept: an
+// eight-label key gets 40 when `labels` is 32. A block's walk reads such a key from its last MAX_BLOCK_LABELS labels
+// (audience.ts ruledSql), so a read that judges the accounts reads the same rows before and after.
+export async function lengthenKeys(store: StoreStub, labels = 32): Promise<void> {
+  await runInDurableObject(store, (_instance, state) => {
+    state.storage.sql.exec(
+      `UPDATE accounts SET domain = ?1 || domain, uri = 'https://' || ?2 || substr(uri, 9)
+			WHERE domain IS NOT NULL AND substr(uri, 1, 8) = 'https://'`,
+      "z.".repeat(labels),
+      "y.".repeat(labels),
+    );
+  });
+}

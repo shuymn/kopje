@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { listFollowRequests, listFollows, type Page, type PageQuery } from "../src/domain/accounts";
+import { MAX_BLOCK_LABELS } from "../src/domain/audience";
 import { listEndorsements } from "../src/domain/endorsements";
 import { listAccounts } from "../src/domain/lists";
 import { getOutbox } from "../src/domain/local-notes";
@@ -91,9 +92,16 @@ const LOCAL_NEWER = 895000000000000000n;
 // What hides the availability rows: the deletion of their accounts, or an instance domain block (R38) by either key
 // of each: GHOST is stored on ghost.example but its actor id lives on free.example, and GONE_i alternate between a
 // stored domain on gone.example and an actor id on social.gone.example, with free.example as their other key.
+// With `labels`, the hidden accounts' two keys are distinct names of that many labels or more, under the same suffixes.
 type HiddenBy = "deleting" | "domain";
 
-async function world(hidden: number, newer = 0, privates = 0, by: HiddenBy = "deleting"): Promise<StoreStub> {
+async function world(
+  hidden: number,
+  newer = 0,
+  privates = 0,
+  by: HiddenBy = "deleting",
+  labels?: number,
+): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
     const sql = state.storage.sql;
@@ -278,13 +286,22 @@ async function world(hidden: number, newer = 0, privates = 0, by: HiddenBy = "de
     if (by === "deleting") {
       accounts(GONE_ACCOUNT, hidden, "gone.example", true);
     } else {
-      sql.exec("UPDATE accounts SET uri = 'https://free.example/users/ghost' WHERE id = ?", GHOST);
+      const prefix = (name: string) =>
+        labels === undefined ? "" : `${Array.from({ length: labels - 2 }, (_, k) => `${name}${k}`).join(".")}.`;
+      sql.exec(
+        "UPDATE accounts SET domain = ?2 || domain, uri = 'https://' || ?3 || 'free.example/users/ghost' WHERE id = ?1",
+        GHOST,
+        prefix("k"),
+        prefix("h"),
+      );
       each(
         hidden,
         GONE_ACCOUNT,
         `INSERT INTO accounts (id, uri, username, domain)
-				SELECT CAST(?2 + i AS TEXT), 'https://' || iif(i % 2 = 0, 'free.example', 'social.gone.example') || '/users/a' ||
-					(?2 + i), 'a' || (?2 + i), iif(i % 2 = 0, 'gone.example', 'free.example') FROM n WHERE ?1 > 0`,
+				SELECT CAST(?2 + i AS TEXT), 'https://' || ?4 || iif(i % 2 = 0, 'free.example', 'social.gone.example') ||
+					'/users/a' || (?2 + i), 'a' || (?2 + i), ?3 || iif(i % 2 = 0, 'gone.example', 'free.example') FROM n WHERE ?1 > 0`,
+        prefix("k"),
+        prefix("h"),
       );
       for (const domain of ["gone.example", "ghost.example"]) {
         sql.exec(
@@ -578,6 +595,29 @@ describe("filtered reads read a candidate window, however long the hidden range 
     }
     expect(grown).toEqual([]);
     expect(over).toEqual([]);
+  }, 300_000);
+
+  // C9: with the hidden accounts' keys at MAX_BLOCK_LABELS labels or at 40, distinct and under the same matching
+  // suffixes, every read reads the same rows and answers the same page: the walk reads a key from its last
+  // MAX_BLOCK_LABELS labels (audience.ts ruledSql). The short keys' budget above does not apply to them: a longer key's
+  // walk reads more rows than a deletion's seek.
+  it("reads the same rows when the hidden accounts' keys have MAX_BLOCK_LABELS labels or 40", async () => {
+    const eight = await world(20_000, 0, 0, "domain", MAX_BLOCK_LABELS);
+    const forty = await world(20_000, 0, 0, "domain", 40);
+    const differ: string[] = [];
+    for (const r of READS) {
+      const input = r.input(PAGE) as never;
+      const [eightRows, fortyRows] = [
+        await rowsRead({ store: eight }, r.operation, input),
+        await rowsRead({ store: forty }, r.operation, input),
+      ];
+      const [eightPage, fortyPage] = [await read(eight, r, PAGE), await read(forty, r, PAGE)];
+      expect([r.name, eightPage.items.length, eightPage.cut]).toEqual([r.name, 0, true]);
+      if (eightRows !== fortyRows || JSON.stringify(eightPage) !== JSON.stringify(fortyPage)) {
+        differ.push(`${r.name}: ${eightRows} against ${fortyRows}`);
+      }
+    }
+    expect(differ).toEqual([]);
   }, 300_000);
 
   // The grouped list's walk reads at most GROUP_WALK notifications, shown or hidden: it is compared beyond that.

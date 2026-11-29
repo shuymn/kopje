@@ -30,6 +30,7 @@ import {
   TREND_TAG_NAME_LENGTH,
 } from "../src/platform/stored-bounds";
 import { sql } from "./api-helpers";
+import { lengthenKeys } from "./domain-block-helpers";
 import { LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-helpers";
 import { BUILD, migratedStore } from "./helpers";
 import { ACCESS, accessAdminStore } from "./ops-helpers";
@@ -336,6 +337,36 @@ describe("the hashtag list’s reads (RES-7)", () => {
     expect(many.plans.list).toMatch(/SEARCH r USING PRIMARY KEY \(name=\?\)/);
     expect(many.plans.history).toMatch(/SEARCH t USING COVERING INDEX status_tags_public \(name=\? AND status_id>\?\)/);
     expect(many.plans.history).not.toMatch(/SCAN s\b|SCAN t\b/);
+  }, 300_000);
+});
+
+describe("the trend lists with longer keys (C9)", () => {
+  // Reduced fixtures of the two lists' reads (at their history caps, none past them): with every account's domain and
+  // actor host 32 labels longer (40 for the eight-label ones), under the same active suspend blocks, each list reads
+  // the same rows and answers the same page; the full-size maxima stay at eight labels.
+  it("reads the same rows when the authors' keys have 40 labels", async () => {
+    const tagsInput = { credential: null, offset: 0, limit: 20, now: AT, present: { origin: ORIGIN } };
+    const linksInput = { credential: null, offset: 0, limit: 20, language: "en", now: AT, present: { origin: ORIGIN } };
+    const tags = await tagListStore(TREND_HISTORY_ROWS + 1);
+    const links = await linkListStore(10, 2, false);
+    const measure = async () => ({
+      tags: await rowsRead({ store: tags }, trendingTags, tagsInput),
+      links: await rowsRead({ store: links }, trendingLinks, linksInput),
+      pages: await runInDurableObject(tags, (_instance, state) => trendingTags.run(state.storage.sql, tagsInput)),
+    });
+    const eight = await measure();
+    await lengthenKeys(tags);
+    await lengthenKeys(links);
+    const forty = await measure();
+    console.log(
+      JSON.stringify({
+        event: "trends-lists-long-keys",
+        eight: [eight.tags, eight.links],
+        forty: [forty.tags, forty.links],
+      }),
+    );
+    expect([forty.tags, forty.links]).toEqual([eight.tags, eight.links]);
+    expect(JSON.stringify(forty.pages)).toBe(JSON.stringify(eight.pages));
   }, 300_000);
 });
 

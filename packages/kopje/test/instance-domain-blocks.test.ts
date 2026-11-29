@@ -178,16 +178,20 @@ describe("precedence: the longest matching block rules (Mastodon DomainBlock.rul
 });
 
 describe("the predicate's cost (availableSql)", () => {
-  // Rows read by one statement judging `count` remote accounts, a tenth of them on blocked.example.
-  async function judged(count: number, blocks: [string, "suspend" | "noop"][]) {
+  // Rows read by one statement judging `count` remote accounts, a tenth of them on blocked.example. With `long`, each
+  // account's domain and actor host are distinct keys of 40 labels, under the same last two.
+  async function judged(count: number, blocks: [string, "suspend" | "noop"][], long = false) {
     const h = await community([]);
+    const prefix = (name: string) => (long ? `${Array.from({ length: 38 }, () => name).join(".")}.` : "");
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 			INSERT INTO accounts (id, uri, username, domain)
-			SELECT CAST(500000000000000000 + i AS TEXT), 'https://' || iif(i % 10 = 0, 'blocked', 'd' || (i % 10)) ||
-				'.example/users/u' || i, 'u' || i, iif(i % 10 = 0, 'blocked', 'd' || (i % 10)) || '.example' FROM n`,
+			SELECT CAST(500000000000000000 + i AS TEXT), 'https://' || ?3 || iif(i % 10 = 0, 'blocked', 'd' || (i % 10)) ||
+				'.example/users/u' || i, 'u' || i, ?2 || iif(i % 10 = 0, 'blocked', 'd' || (i % 10)) || '.example' FROM n`,
       count,
+      prefix("k"),
+      prefix("h"),
     );
     for (const [domain, severity] of blocks) {
       await blockDomain(h.store, domain, severity);
@@ -211,8 +215,26 @@ describe("the predicate's cost (availableSql)", () => {
     const blocked = await judged(1_000, [["blocked.example", "suspend"]]);
     const blockedFewer = await judged(100, [["blocked.example", "suspend"]]);
     expect([blocked.available, blockedFewer.available]).toEqual([900, 90]);
-    // Per account: its row, the walk of its two-label domain, and its seeks: measured at 6 rows.
-    expect(blocked.read - blockedFewer.read).toBeLessThanOrEqual(900 * 8);
+    // Per account, itemised: its row (the statement's scan), its row by key for its coverage, its keys' three rows (the
+    // two selectors and the distinct keys), and the walk of each key, at most MAX_BLOCK_LABELS - 1 rows (a key of more
+    // labels starts at its last MAX_BLOCK_LABELS, audience.ts ruledSql); and for a covered account the stopping
+    // block's two seeks. Pinned by the walks that run to their end: two-label keys, one walk row, domain and host
+    // the same key; and distinct keys of 40 labels, each walked through every suffix it has of 2 to MAX_BLOCK_LABELS
+    // labels.
+    const perAccount = (walkRows: number) => 1 + 1 + 3 + walkRows;
+    const ceiling = 900 * perAccount(2 * (MAX_BLOCK_LABELS - 1)) + 90 * 2;
+    const open = await judged(1_000, [["other.example", "suspend"]], true);
+    const openFewer = await judged(100, [["other.example", "suspend"]], true);
+    expect(open.read - openFewer.read).toBe(900 * perAccount(2 * (MAX_BLOCK_LABELS - 1)));
+    const shortOpen = await judged(1_000, [["other.example", "suspend"]]);
+    const shortOpenFewer = await judged(100, [["other.example", "suspend"]]);
+    expect(shortOpen.read - shortOpenFewer.read).toBe(900 * perAccount(1));
+    // A tenth of the accounts covered, at their keys' last suffix: within the ceiling, with keys of two labels or 40.
+    const long = await judged(1_000, [["blocked.example", "suspend"]], true);
+    const longFewer = await judged(100, [["blocked.example", "suspend"]], true);
+    expect([long.available, longFewer.available]).toEqual([900, 90]);
+    expect(blocked.read - blockedFewer.read).toBeLessThanOrEqual(ceiling);
+    expect(long.read - longFewer.read).toBeLessThanOrEqual(ceiling);
   });
 });
 
