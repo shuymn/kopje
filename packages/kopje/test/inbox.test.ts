@@ -393,9 +393,8 @@ describe("Undo, Accept and Reject (Mastodon and Misskey)", () => {
       object: { id: `${LOCAL}/some-follow`, type: "Follow", actor: ALICE_URI, object: bob.uri },
     };
     expect(await t.post(bob, mastodonAccept)).toBe(202);
-    expect((await follows(t.store)).find((f) => f.target_account_id === bobId)?.state).toBe("accepted");
-    expect(await sql(t.store, "SELECT created_at FROM follows WHERE target_account_id = ?", bobId)).toEqual([
-      { created_at: new Date(NOW).toISOString() },
+    expect(await sql(t.store, "SELECT state, created_at FROM follows WHERE target_account_id = ?", bobId)).toEqual([
+      { state: "accepted", created_at: new Date(NOW).toISOString() },
     ]);
     expect(await counts(t.store, ALICE)).toEqual({ followers_count: 0, following_count: 1 });
 

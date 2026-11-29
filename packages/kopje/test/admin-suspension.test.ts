@@ -857,25 +857,22 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
     const stale = await remoteAccount(h.store, "stale", "stale.example");
     const requested = await remoteAccount(h.store, "requested", "requested.example");
     const distant = await remoteAccount(h.store, "distant", "distant.example");
+    // C8: a request older than the cutoff whose Accept arrived after it is a recent follow, as Mastodon's Follow is
+    // created at the Accept (accept.rb:27-34, account_reach_finder.rb:34-40).
+    const accepting = await remoteAccount(h.store, "accepting", "accepting.example");
+    const acceptingFollow = "https://kopje.test/follows/accepting";
     await sql(
       h.store,
-      `INSERT INTO follows (account_id, target_account_id, state, created_at) VALUES
-				(?1, ?2, 'accepted', ?5), (?1, ?3, 'accepted', '2020-01-01T00:00:00.000Z'), (?1, ?4, 'pending', ?5)`,
+      `INSERT INTO follows (account_id, target_account_id, state, uri, created_at) VALUES
+				(?1, ?2, 'accepted', NULL, ?5), (?1, ?3, 'accepted', NULL, '2020-01-01T00:00:00.000Z'),
+				(?1, ?4, 'pending', NULL, ?5), (?1, ?6, 'pending', ?7, ?8)`,
       alice.id,
       followed,
       stale,
       requested,
       new Date(NOW - 60_000).toISOString(),
-    );
-    // C8: a request older than the cutoff whose Accept arrived after it is a recent follow, as Mastodon's Follow is
-    // created at the Accept (accept.rb:27-34, account_reach_finder.rb:34-40).
-    const accepting = await remoteAccount(h.store, "accepting", "accepting.example");
-    await sql(
-      h.store,
-      "INSERT INTO follows (account_id, target_account_id, state, uri, created_at) VALUES (?, ?, 'pending', ?, ?)",
-      alice.id,
       accepting,
-      "https://kopje.test/follows/accepting",
+      acceptingFollow,
       new Date(NOW - RECENT_MS - 24 * 60 * 60 * 1000).toISOString(),
     );
     const [acceptingActor] = await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", accepting);
@@ -886,7 +883,7 @@ describe("the reach of both Updates (AccountReachFinder)", () => {
         {
           type: "Accept",
           id: `${acceptingActor!.uri}#accepts/1`,
-          object: { id: "https://kopje.test/follows/accepting", type: "Follow", actor: null, object: null },
+          object: { id: acceptingFollow, type: "Follow", actor: null, object: null },
         },
         NOW - 60 * 60 * 1000,
       ),

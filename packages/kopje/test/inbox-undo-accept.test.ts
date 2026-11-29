@@ -108,10 +108,11 @@ const undoAccept = (t: T, accept: string, object: unknown, extra: Json = {}, act
     }),
   );
 
-const edge = (t: T) =>
-  sql<{ state: string; uri: string | null }>(
+// alice's follow of r; `timed` adds its time.
+const edge = (t: T, timed = false) =>
+  sql<{ state: string; uri: string | null; created_at?: string }>(
     t.store,
-    "SELECT state, uri FROM follows WHERE account_id = ? AND target_account_id = ?",
+    `SELECT state, uri${timed ? ", created_at" : ""} FROM follows WHERE account_id = ? AND target_account_id = ?`,
     t.w.alice.id,
     t.r,
   );
@@ -171,7 +172,8 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     const retractions = await sql(t.store, "SELECT * FROM inbound_retractions");
 
     expect(await undoAccept(t, accept, follow)).toMatchObject({ applied: true, reason: "follow-unaccepted" });
-    expect(await edge(t)).toEqual([{ state: "pending", uri: follow }]);
+    // The request keeps the first acceptance's time (Mastodon's revoke_request! dates a new request by the Undo).
+    expect(await edge(t, true)).toEqual([{ state: "pending", uri: follow, created_at: new Date(NOW).toISOString() }]);
     expect(await relationship()).toMatchObject({ following: false, requested: true, endorsed: false });
     expect([await seen(), await following()]).toEqual([404, 0]);
     // Home and the list read r's statuses from the accepted follow and the list membership, both gone: neither shows
@@ -181,17 +183,15 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     expect(await sql(t.store, "SELECT * FROM list_accounts")).toEqual([]);
     expect(await sql(t.store, "SELECT * FROM inbound_retractions")).toEqual(retractions);
 
-    // The request keeps the first acceptance's time (Mastodon's revoke_request! dates a new request by the Undo).
-    expect(await createdAt(t)).toBe(new Date(NOW).toISOString());
-
     // The same Accept a day later accepts it again, as Mastodon's authorize! of the request does, and dates it then.
     const again = NOW + 24 * 60 * 60 * 1000;
     expect(await deliver(t.store, t.rUri, acceptOf(t, accept, follow), again)).toMatchObject({
       applied: true,
       reason: "follow-accepted",
     });
-    expect(await edge(t)).toEqual([{ state: "accepted", uri: follow }]);
-    expect(await createdAt(t)).toBe(new Date(again).toISOString());
+    expect(await edge(t, true)).toEqual([
+      { state: "accepted", uri: follow, created_at: new Date(again).toISOString() },
+    ]);
     expect([await seen(), await following()]).toEqual([200, 1]);
     // Delivered once more without an Undo between, it is a duplicate, and the time stays.
     expect(await deliver(t.store, t.rUri, acceptOf(t, accept, follow), again + 60_000)).toMatchObject({

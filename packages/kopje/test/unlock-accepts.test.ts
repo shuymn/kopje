@@ -74,8 +74,8 @@ async function cursor(store: StoreStub, accountId: string): Promise<string | nul
   return row?.c ?? null;
 }
 
-function round(store: StoreStub) {
-  return runStoreJobs(store, BUILD, { now: NOW });
+function round(store: StoreStub, now = NOW) {
+  return runStoreJobs(store, BUILD, { now });
 }
 
 describe("unlock acceptance", () => {
@@ -252,7 +252,7 @@ describe("unlock acceptance", () => {
     );
     expect((await patch(h, alice, { locked: false })).status).toBe(200);
     const accepted = NOW + 60 * 60 * 1000;
-    expect(await runStoreJobs(h.store, BUILD, { now: accepted })).toMatchObject({ pending: false });
+    expect(await round(h.store, accepted)).toMatchObject({ pending: false });
     expect(await sql(h.store, "SELECT state, created_at FROM follows WHERE account_id = ?", requester!)).toEqual([
       { state: "accepted", created_at: iso(accepted) },
     ]);
