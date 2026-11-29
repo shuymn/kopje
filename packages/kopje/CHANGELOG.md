@@ -71,16 +71,18 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   another status's card of the same URL when one fetched within 14 days qualifies.
 - The card image round fetches the images that cards needed most recently first. An image ranks by when it was queued or
   last named by a new card, and a retry keeps its rank. A due image is fetched in a round that has a fetch and the
-  month's share left (read at the claim) once the newer due images ahead of it have theirs, unless an earlier claim
-  stopped the round. A claim the round did not start is due again at once, as before; a fetch given back for a reason
+  month's share left (read at the claim), unless an earlier claim stopped the round, once the due images among the 64
+  newest pending have theirs; when none of those 64 can be fetched, the round fetches the due images by due time, as
+  before. A claim the round did not start is due again at once, as before; a fetch started and given back for a reason
   that is not the image's (a policy read, a budget, a deadline, Images' quota, a storage put) now waits past its
-  5-minute hold another hold, doubled at each further claim of the image up to 256 holds, so an image given back at
-  every claim is fetched at most 9 times in 24 hours. While more images are pending than the rounds fetch, older images
-  wait behind newer ones, and newer images given back at every claim can hold an older one back for a few rounds where
-  fetching oldest first would have fetched it sooner. A pending image is now dropped a day after the last new card that
-  named it, not a day after it was first queued, so under a backlog the images no card has needed for longest are the
-  ones dropped. A pending image row whose stored values are past their bounds (written outside the Store's own writers)
-  is dropped instead of stopping every image round, once no claim of it is held.
+  5-minute hold another hold, doubled at each further claim of the image up to 256 holds but never past a hold before
+  the image's day ends, so an image whose every fetch is started and given back is fetched at most 9 times in about 22
+  hours, then once more before its day ends. While more images are pending than the rounds fetch, older images wait
+  behind newer ones, and newer images given back at every fetch can hold an older one back for a bounded number of
+  rounds where fetching oldest first would have fetched it sooner. A pending image is now dropped a day after the last
+  new card that named it, not a day after it was first queued, so under a backlog the images no card has needed for
+  longest are the ones dropped. A pending image row whose stored values are past their bounds (written outside the
+  Store's own writers) is dropped instead of stopping every image round, once no claim of it is held.
 - A follow accepted through `POST /api/v1/follow_requests/:id/authorize`, by unlocking the account, or by a remote
   account's `Accept` now counts from its acceptance, as Mastodon's does: the `for_not_followers` notification policy
   applies its choice (filter or drop) to a follower accepted less than three days ago even when the request is older,
