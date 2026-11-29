@@ -23,6 +23,7 @@ import {
   splitDomain,
   webfinger,
 } from "./mention-helpers";
+import { jobsRung, withoutCollections } from "./move-helpers";
 
 // Posting, scheduling and editing resolve the unknown `@user@host` addresses of their text before the write (#1558,
 // domain/mention-addresses.ts, federation/resolve.ts createAddressResolver), as Mastodon 4.7.5's ProcessMentionsService
@@ -734,5 +735,95 @@ describe("the Store's write of the resolved accounts (6.4)", () => {
     expect(await accountCount(w.t.store, bob.uri)).toBe(1);
     expect(await accountCount(w.t.store, carol.uri)).toBe(0);
     expect(await sql(w.t.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 1 }]);
+  });
+});
+
+// A resolved account whose store asks for its collection sync (StoredActor.syncWaiting) rings the jobs queue from the
+// write's answer, whatever the write answers once the account is stored: a post, a scheduled post, an edit, and a post
+// refused afterwards (allowed_mentions, which keeps the account stored). An account naming no collection rings for
+// none. Fails if the write's stores of mentioned accounts leave their syncs to the next cron.
+describe("the jobs round for a mentioned account's collection sync", () => {
+  const syncsOf = (w: MentionWorld) =>
+    sql<{ uri: string }>(
+      w.t.store,
+      "SELECT a.uri FROM collection_syncs s JOIN accounts a ON a.id = s.account_id ORDER BY a.uri",
+    );
+
+  it.each([
+    ["rings for an account naming its collections", true],
+    ["rings for none otherwise", false],
+  ])("a post %s", async (_name, listed) => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    if (!listed) {
+      w.t.web.serve(bob.uri, withoutCollections(bob.document));
+    }
+    await posted(w.post({ status: "hi @bob@mastodon.example" }));
+    expect(await accountCount(w.t.store, bob.uri)).toBe(1);
+    expect(await syncsOf(w)).toEqual(listed ? [{ uri: bob.uri }] : []);
+    expect(jobsRung(w.h.queue)).toBe(listed);
+  });
+
+  // The first account's store rings; the second is stored and asks for its sync all the same.
+  it("stores every mentioned account after the first rings", async () => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    const carol = await plainActor(w.t.web, "carol");
+    await posted(w.post({ status: "@bob@mastodon.example @carol@mastodon.example" }));
+    expect(await syncsOf(w)).toEqual([{ uri: bob.uri }, { uri: carol.uri }]);
+    expect(jobsRung(w.h.queue)).toBe(true);
+  });
+
+  // An account whose savepoint fails at its sync's write is stored with nothing of it (isolated): no sync waits, and
+  // nothing rings. The post itself is written, the address left as text.
+  it("rings for none when the account's savepoint fails at its sync's write", async () => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    await sql(
+      w.t.store,
+      "CREATE TRIGGER test_sync_fails AFTER INSERT ON collection_syncs BEGIN SELECT RAISE(ABORT, 'test: fails'); END",
+    );
+    const status = await posted(w.post({ status: "hi @bob@mastodon.example" }));
+    expect(status.mentions).toEqual([]);
+    expect(w.t.web.fetched).toContain(bob.uri);
+    expect(await accountCount(w.t.store, bob.uri)).toBe(0);
+    expect(await syncsOf(w)).toEqual([]);
+    expect(jobsRung(w.h.queue)).toBe(false);
+  });
+
+  it("rings for a post refused after the account is stored", async () => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    expect((await w.post({ status: "@bob@mastodon.example", allowed_mentions: [] })).status).toBe(422);
+    expect(await sql(w.t.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 0 }]);
+    expect(await syncsOf(w)).toEqual([{ uri: bob.uri }]);
+    expect(jobsRung(w.h.queue)).toBe(true);
+  });
+
+  it("rings for a scheduled post", async () => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    const scheduled = await w.post({ status: "@bob@mastodon.example", scheduled_at: at(NOW + 10 * MINUTE) });
+    expect(scheduled.status).toBe(200);
+    expect(await sql(w.t.store, "SELECT count(*) AS n FROM scheduled_statuses")).toEqual([{ n: 1 }]);
+    expect(await syncsOf(w)).toEqual([{ uri: bob.uri }]);
+    expect(jobsRung(w.h.queue)).toBe(true);
+  });
+
+  it.each([
+    ["rings for an account naming its collections", true],
+    ["rings for none otherwise", false],
+  ])("an edit %s", async (_name, listed) => {
+    const w = await mentionWorld();
+    const bob = await plainActor(w.t.web, "bob");
+    if (!listed) {
+      w.t.web.serve(bob.uri, withoutCollections(bob.document));
+    }
+    const own = await posted(w.post({ status: "first" }));
+    w.h.queue.pending.length = 0;
+    expect((await w.edit(own.id, { status: "now @bob@mastodon.example" })).status).toBe(200);
+    expect(await accountCount(w.t.store, bob.uri)).toBe(1);
+    expect(await syncsOf(w)).toEqual(listed ? [{ uri: bob.uri }] : []);
+    expect(jobsRung(w.h.queue)).toBe(listed);
   });
 });

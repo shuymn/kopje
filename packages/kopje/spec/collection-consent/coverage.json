@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "ad803862de38d8574002537975e15e33a0f4ae63",
+  "confirmed": "19156ea8cea0de3e7683cd851fef562b6ca0a5e5",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,7 +12,7 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "2f513734b2034e95ce2a778636639c845241b469"
+      "blob": "b51bf583487ce88895558e7105f3a80c7805c48e"
     },
     {
       "path": "src/federation/inbound.ts",
@@ -24,7 +24,7 @@
       "path": "src/domain/inbound-feature-requests.ts",
       "functions": ["answerFeatureRequest"],
       "spec": "CollectionConsentKopje.tla Decide (K1) and ApplyFetch (K1b): the availability gate, the existing-collection path for a collection stored since the fetch, and the outdated mark when the instrument stores one",
-      "blob": "7ecbaaecc3d11e3db43743ac2fc08947b09e5a02"
+      "blob": "c35668da9b268bebf6931c12191edcb7f104046d"
     },
     {
       "path": "src/domain/feature-answers.ts",
@@ -63,13 +63,13 @@
       "path": "src/federation/collections.ts",
       "functions": ["syncCollections"],
       "spec": "CollectionConsent.tla KFetch, KFetch1 and KFetch2: a read's page GETs",
-      "blob": "be927d06eaaf0ce8544757baa21e3ba077cf30aa"
+      "blob": "001fcd1e2a076d95ee770d156c85b6bd9085c04e"
     },
     {
       "path": "src/domain/collections.ts",
       "functions": ["severCollections", "pruneCollectionItems"],
       "spec": "CollectionConsentKopje.tla Block (K8, an ordinary Block with the row's Delete), Cleanup (K10) and Evict; MemberGone (K9) is model-only",
-      "blob": "598e402c207fd0d3db3e1a1c1452951c668a9a0a"
+      "blob": "5ae96e09254ea7d72b4f198e20e1b67cd2975219"
     },
     {
       "path": "src/domain/collection-documents.ts",

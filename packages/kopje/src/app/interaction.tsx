@@ -161,8 +161,8 @@ export function interactionRoutes(deps: InteractionDeps): Hono<WebEnv> {
     if (result.status !== "ok") {
       return toLogin(c, target, result.status);
     }
-    // The stored status's quote is verified by the job rounds (federation/quotes.ts), and a pending move resolved by the
-    // account's collection sync, as after search resolution.
+    // The stored status's quote is verified by the job rounds (federation/quotes.ts), and the collection sync a stored
+    // account asked for (a pending move's included) is run by them, as after search resolution.
     if (result.value.jobsPending) {
       requestJobsSoon(c, deps);
     }

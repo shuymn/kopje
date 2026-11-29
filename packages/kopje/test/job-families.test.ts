@@ -8,12 +8,15 @@ import { handleQueue, jobsRound, STORE_JOB_FAMILIES } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
 import { bearer, json, sql } from "./api-helpers";
 import { countingStore, harness, heldStore, inboxDeps, NOW } from "./app-helpers";
+import { syncsFor } from "./featured-collection-helpers";
 import { fixtureKeyGen, LEGACY } from "./federation-helpers";
 import { completeSetup, migratedStore, deferred } from "./helpers";
 import { mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
-import { ALICE, create, followed, mastodonNote, remove, setup, statusRow } from "./inbox-status-helpers";
+import { ALICE, create, followed, mastodonNote, OTHER, remove, setup, statusRow } from "./inbox-status-helpers";
 import { failItem } from "./job-item-helpers";
+import { withoutCollections } from "./move-helpers";
 import { QueueSim } from "./queue-sim";
+import { quoting, serveStamp } from "./quote-helpers";
 import { act, world } from "./remote-suspension-helpers";
 import { reply, serveNote, startWalk, storedOf, storedRoot, withReplies } from "./reply-walk-helpers";
 import { remoteAccount } from "./status-helpers";
@@ -723,6 +726,173 @@ describe("the replies family (RES-5)", () => {
     expect(await sql(t.store, syncs)).not.toEqual(before);
     expect(await sql(t.store, claimedQuotes)).toHaveLength(QUOTE_ROUND);
     expect(await storedOf(t.store, [answer.id])).toEqual([]);
+  }, 60_000);
+});
+
+// The quote verifications and the reply walks run after the collection syncs in a round, so the sync a store of an
+// author of theirs asks for (a new author, or a stale one refetched) is due only for a later round: the family reports
+// work left, and the round sends the jobs message, though its own work is done. An author naming no collection asks
+// for none. Fails if the family drops what its stores asked for (the sync waits for cron).
+describe("a collection sync a later family's store of an author asks for", () => {
+  const cases = (["quotes", "replies"] as const).flatMap((family) =>
+    (["new", "stale"] as const).flatMap((author) => [true, false].map((listed) => [family, author, listed] as const)),
+  );
+
+  // bob, followed, and the work of `family` that stores carol, an author on another server (new, or stored and stale),
+  // whose document names its collections (listed) or none; carol's collection syncs; whether the work is done.
+  async function authorWork(family: "quotes" | "replies", author: "new" | "stale", listed: boolean) {
+    const t = await setup();
+    // bob names no collection: a walk's refresh of its root may refetch him (the Store's clock is the real one).
+    const bob = await mastodonActor(t.web, "bob");
+    t.web.serve(bob.uri, withoutCollections(bob.document));
+    await followed(t, bob);
+    const carol = await mastodonActor(t.web, "carol", { origin: OTHER, key: 2 });
+    if (!listed) {
+      t.web.serve(carol.uri, withoutCollections(carol.document));
+    }
+    if (author === "stale") {
+      await followed(t, carol);
+      await sql(t.store, "UPDATE accounts SET fetched_at = '2000-01-01T00:00:00.000Z' WHERE uri = ?", carol.uri);
+    }
+    let done: () => Promise<boolean>;
+    if (family === "quotes") {
+      const target = serveNote(t.web, mastodonNote(carol));
+      const stamp = `${carol.uri}/quote_authorizations/1`;
+      const quote = quoting(bob, target.id, stamp);
+      serveStamp(t.web, stamp, carol, quote.id, target.id);
+      expect(await t.post(bob, create(bob, quote))).toBe(202);
+      done = async () =>
+        (
+          await sql(
+            t.store,
+            "SELECT 1 FROM quotes q JOIN statuses s ON s.id = q.status_id WHERE s.uri = ? AND q.state = 'accepted'",
+            quote.id,
+          )
+        ).length === 1;
+    } else {
+      const note = mastodonNote(bob);
+      const answer = reply(t.web, carol, note.id);
+      serveNote(t.web, withReplies(t.web, note, [], [answer.id]));
+      const root = await storedRoot(t, bob, note);
+      // Started at the Store's time (the real clock here), not NOW: a walk older than a day is dropped at its claim.
+      await startWalk(t.store, root, Date.now());
+      done = async () =>
+        (await storedOf(t.store, [answer.id])).length === 1 &&
+        (await sql(t.store, "SELECT 1 FROM reply_walks WHERE status_id = ? AND finished_at IS NOT NULL", root))
+          .length === 1;
+    }
+    await sql(t.store, "DELETE FROM collection_syncs");
+    t.queue.pending.length = 0;
+    const syncs = () => syncsFor(t, carol.uri);
+    return { t, carol, done, syncs };
+  }
+
+  it.each(cases)(
+    "%s, a %s author, listed: %s",
+    async (family, author, listed) => {
+      const { t, carol, done, syncs } = await authorWork(family, author, listed);
+      const from = t.web.fetched.length;
+      await jobsRound(
+        jobsEnv(t.env, t.queue),
+        inboxDeps(() => t.store, t.web.loader),
+      );
+      expect(await done()).toBe(true);
+      expect(t.web.fetched.slice(from)).toContain(carol.uri);
+      expect(await syncs()).toHaveLength(listed ? 1 : 0);
+      expect(kinds(t.queue, JOBS.kind)).toEqual(listed ? [JOBS] : []);
+    },
+    60_000,
+  );
+
+  // The family's next Store call throws an ordinary error after the call that stored the author committed: the sync
+  // that store asked for is kept at the family's error boundary (FamilyProgress.pending), as its deliveries are.
+  it.each([
+    ["quotes", "quoteWork"],
+    ["replies", "releaseReplyWalk"],
+  ] as const)(
+    "%s: keeps the sync an author's store asked for when the next call, %s, throws",
+    async (family, failing) => {
+      const { t, syncs } = await authorWork(family, "new", true);
+      let stored = false;
+      const store = new Proxy(t.store, {
+        get(target, key) {
+          if (key === failing && stored) {
+            return () => Promise.reject(new Error("test: the call fails"));
+          }
+          if (key === "completeQuote" || key === "completeReplyStep") {
+            return async (...args: unknown[]) => {
+              const answer = await (key === "completeQuote"
+                ? target.completeQuote(args[0] as string, args[1] as Parameters<StoreStub["completeQuote"]>[1])
+                : target.completeReplyStep(
+                    args[0] as string,
+                    args[1] as Parameters<StoreStub["completeReplyStep"]>[1],
+                  ));
+              stored ||= (await syncs()).length === 1;
+              return answer;
+            };
+          }
+          return Reflect.get(target, key) as unknown;
+        },
+      });
+      const failures = await failuresOf(() =>
+        jobsRound(
+          jobsEnv(t.env, t.queue),
+          inboxDeps(() => store, t.web.loader),
+        ),
+      );
+      expect(failures).toEqual([expect.objectContaining({ family })]);
+      expect(await syncs()).toHaveLength(1);
+      expect(kinds(t.queue, JOBS.kind)).toEqual([JOBS]);
+    },
+    60_000,
+  );
+
+  // A later stage of the same quote's work whose author answers 410 is settled (its deletion started, actor-gone.ts)
+  // after an earlier stage's store left a sync waiting. The later stage is the Store's next work as a concurrent change
+  // could make it: the author stage of dan, stored, whose URI answers 410. Fails if the earlier stage's pending work
+  // skips the settlement.
+  it("settles a 410 author after an earlier stage left a sync waiting", async () => {
+    const { t, syncs } = await authorWork("quotes", "new", true);
+    const dan = await mastodonActor(t.web, "dan", { origin: OTHER, key: 3 });
+    await followed(t, dan);
+    t.web.fail(dan.uri, 410);
+    await sql(
+      t.store,
+      "DELETE FROM collection_syncs WHERE account_id = (SELECT id FROM accounts WHERE uri = ?)",
+      dan.uri,
+    );
+    let waiting = false;
+    let retargeted = false;
+    const store = new Proxy(t.store, {
+      get(target, key) {
+        if (key === "completeQuote") {
+          return async (build: string, input: Parameters<StoreStub["completeQuote"]>[1]) => {
+            const answer = await target.completeQuote(build, input);
+            waiting ||= answer.syncWaiting === true;
+            return answer;
+          };
+        }
+        if (key === "quoteWork") {
+          return async (build: string, input: Parameters<StoreStub["quoteWork"]>[1]) => {
+            const work = await target.quoteWork(build, input);
+            if (!waiting || retargeted || work === null) {
+              return work;
+            }
+            retargeted = true;
+            const { state } = await target.actorState(build, { uri: dan.uri });
+            return { ...work, stage: "author", fetch: dan.uri, authorState: state };
+          };
+        }
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    await jobsRound(
+      jobsEnv(t.env, t.queue),
+      inboxDeps(() => store, t.web.loader),
+    );
+    expect(retargeted).toBe(true);
+    expect(await syncs()).toHaveLength(1);
+    expect(await sql(t.store, "SELECT 1 FROM inbound_jobs WHERE kind = 'purge' AND key = ?", dan.uri)).toHaveLength(1);
   }, 60_000);
 });
 

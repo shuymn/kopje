@@ -97,6 +97,7 @@ import {
 import {
   optionalUserReadOperation,
   type UserContext,
+  type UserViewer,
   userMediaDeleteOperation,
   userReadOperation,
   userWriteOperation,
@@ -134,6 +135,7 @@ import {
   revocableQuote,
   revokeQuoteRow,
 } from "./quotes";
+import { type Doorbell, withDoorbell } from "./remote-actors";
 import { type Refresh, refreshDue, runningRefresh } from "./reply-walk-reads";
 import { normalizeSearchText } from "./search-text";
 import { editMediaSql, MAX_STATUS_MENTION_ROWS, MAX_STATUS_TAGS, pollOptionsSql, statusUriSql } from "./status-bounds";
@@ -568,7 +570,7 @@ export function convertedPost<T extends Pick<PostInput, "text" | "spoilerText" |
 // `storeNow`: the Store's time, at which the media are judged live (media.ts liveMediaSql). `resolved`: the accounts
 // the request resolved for the text's unknown addresses (mention-addresses.ts), stored after the media check and before
 // the mentions are counted, so allowed_mentions and the direct quote check judge them, and kept when a later check
-// refuses the post, as Mastodon keeps them.
+// refuses the post, as Mastodon keeps them; `doorbell` is rung when their stores leave a collection sync waiting.
 export function preparePost(
   db: Db,
   accountId: string,
@@ -576,6 +578,7 @@ export function preparePost(
   scheduledId: string | null,
   storeNow: number,
   resolved: readonly ResolvedAddress[] = [],
+  doorbell: Doorbell = { syncWaiting: false },
 ): Prepared {
   // Checked as writePost stores them, so text of only U+0000 is blank, as an edit's is.
   if (exceedsRawLength(storedText(input.text), storedText(input.spoilerText))) {
@@ -592,7 +595,8 @@ export function preparePost(
   if (!Array.isArray(media)) {
     return media;
   }
-  storeMentioned(db, text, resolved, new URL(author.uri).origin, storeNow);
+  // Stored whatever the doorbell holds.
+  storeMentioned(db, text, resolved, new URL(author.uri).origin, storeNow, doorbell);
   // A stored actor may have taken another handle or domain, so the status replied to and the status quoted, whose
   // judgments read their authors' accounts (canView, R36), are judged again on the accounts as now stored and answered
   // as they are above.
@@ -914,9 +918,10 @@ export function postNow(
   applicationId: string | null,
   storeNow: number,
   resolved: readonly ResolvedAddress[],
+  doorbell: Doorbell,
 ): CreateStatusResult {
   const { accountId } = viewer;
-  const prepared = preparePost(db, accountId, input, null, storeNow, resolved);
+  const prepared = preparePost(db, accountId, input, null, storeNow, resolved, doorbell);
   if (!isPrepared(prepared)) {
     return refusedPost(db, prepared, presentFor(input.present, accountId));
   }
@@ -1145,10 +1150,20 @@ export const editTarget = userReadOperation<{ id: string }, "ok" | "not_found">(
 // added by an edit is linked in the text but adds no recipient, notification or delivery, so neither the status nor
 // its history reaches anyone who could not see the original. Public and unlisted statuses follow Mastodon: a new
 // mention is a mention and is notified. Either way, a mention removed by an edit stays as a silent mention.
+// The stores of the accounts the edit mentions ring for a jobs round (withDoorbell), an edit refused after them
+// included.
 export const editStatus = userWriteOperation.atStoreTime("storeNow")<
   EditStatusInput & { storeNow: number },
-  Acted<Status>
->((db, input, { accountId }, viewer) => {
+  Acted<Status> & { jobsPending?: true }
+>(withDoorbell(edited));
+
+function edited(
+  doorbell: Doorbell,
+  db: Db,
+  input: EditStatusInput & { storeNow: number },
+  { accountId }: UserViewer,
+  viewer: UserContext,
+): Acted<Status> {
   const options = { ...input.present, viewer };
   const checked = checkedEdit(db, accountId, input, input.storeNow);
   if ("status" in checked) {
@@ -1207,7 +1222,7 @@ export const editStatus = userWriteOperation.atStoreTime("storeNow")<
     return { status: "invalid", error: "Validation failed: This status has been edited too many times" };
   }
   const author = localAuthor(db, accountId);
-  storeMentioned(db, text, input.resolved ?? [], new URL(author.uri).origin, input.storeNow);
+  storeMentioned(db, text, input.resolved ?? [], new URL(author.uri).origin, input.storeNow, doorbell);
   const quotedId = quote?.quotedStatusId ?? null;
   const composed = compose(db, text, author, quotedId === null ? null : quoteLink(db, quotedId));
   if (exceedsStatusBounds(composed.content, spoilerText)) {
@@ -1279,7 +1294,7 @@ export const editStatus = userWriteOperation.atStoreTime("storeNow")<
     recordOutbound(db, accountId, updateActivity(facts, editId), input.now);
   }
   return status();
-});
+}
 
 // The pair an edit writes, or its refusal (too long, or blank), with the status's quote: an edit keeps it (Mastodon
 // takes no quoted_status_id on an edit), and its RE: line while the quoted status is there.

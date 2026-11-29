@@ -336,6 +336,11 @@ export const createStatus: ApiHandler = withParams(async (c, deps, p) => {
   const result = authorized(
     await storeCall(c, deps, (s, b) => s.postStatus(b, { ...input, scheduledAt, resolved, scheduleNow: requestNow })),
   );
+  // The collection sync a mentioned account's store asked for, refused or scheduled posts' included, is the job
+  // rounds' (federation/collections.ts).
+  if (result.jobsPending === true) {
+    requestJobsSoon(c, deps);
+  }
   switch (result.status) {
     case "ok":
     case "scheduled":
@@ -418,7 +423,12 @@ export const editStatus: ApiHandler = withParams(async (c, deps, p) => {
       present: present(c),
     }),
   );
-  return viewedResponse(c, authorized(result));
+  const edited = authorized(result);
+  // As after a post.
+  if (edited.jobsPending === true) {
+    requestJobsSoon(c, deps);
+  }
+  return viewedResponse(c, edited);
 });
 
 // PUT and PATCH /api/v1/statuses/:id/interaction_policy (Statuses::InteractionPoliciesController#update). The policy

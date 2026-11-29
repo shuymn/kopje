@@ -142,6 +142,10 @@ export async function handleQueue(batch: MessageBatch, env: Env, queueDeps: Queu
 
 type FamilyRound = { pending: boolean; delivers: boolean };
 
+// What a Worker family's committed Store calls recorded so far, which runFamilies reads also when a later call of the
+// family throws: delivers, deliveries; pending, work for a later round (a collection sync, a purge, a removal).
+type FamilyProgress = { delivers: boolean; pending: boolean };
+
 // The Store's families of job rounds, in a jobs round's order, each its own Store call (RES-5).
 export const STORE_JOB_FAMILIES: readonly {
   family: string;
@@ -156,11 +160,9 @@ export const STORE_JOB_FAMILIES: readonly {
   { family: "unlock_accepts", run: (store, build, input) => store.runUnlockAccepts(build, input) },
 ];
 
-// progress: what a Worker family's committed Store calls recorded so far, which runFamilies reads also when a later
-// call of the family throws.
 type Families = readonly {
   family: string;
-  run: (env: Env, deps: InboxDeps, progress: { delivers: boolean }) => Promise<FamilyRound>;
+  run: (env: Env, deps: InboxDeps, progress: FamilyProgress) => Promise<FamilyRound>;
 }[];
 
 // The Store's families as the round calls them. Each call takes a fresh stub, so a failed call leaves none behind for
@@ -173,27 +175,32 @@ const STORE_FAMILIES: Families = STORE_JOB_FAMILIES.map(({ family, run }) => ({
 // The Worker's families, whose rounds await network work.
 const WORKER_FAMILIES: Families = [
   { family: "collections", run: syncCollectionsRound },
+  { family: "collection_checks", run: checkCollectionItems },
   {
-    family: "collection_checks",
-    run: async (env, deps) => ({ pending: await checkCollectionItems(env, deps), delivers: false }),
+    family: "quotes",
+    run: async (env, deps, progress) => ({ pending: await verifyQuotes(env, deps, progress), delivers: false }),
   },
-  { family: "quotes", run: async (env, deps) => ({ pending: await verifyQuotes(env, deps), delivers: false }) },
-  { family: "replies", run: async (env, deps) => ({ pending: await walkReplies(env, deps), delivers: false }) },
+  {
+    family: "replies",
+    run: async (env, deps, progress) => ({ pending: await walkReplies(env, deps, progress), delivers: false }),
+  },
 ];
 
 // Runs each family in turn, each its own error boundary; refused: the Store refused a call, which ends the round.
-// delivers: a family recorded deliveries, also one that threw after a call of it that recorded some had committed.
+// delivers and pending: a family recorded deliveries or work for a later round, also one that threw after a call of it
+// that recorded them had committed (FamilyProgress); a refusal still ends the round with nothing counted.
 async function runFamilies(families: Families, env: Env, deps: InboxDeps): Promise<FamilyRound & { refused: boolean }> {
   let pending = false;
   let delivers = false;
   for (const { family, run } of families) {
-    const progress = { delivers: false };
+    const progress: FamilyProgress = { delivers: false, pending: false };
     try {
       const result = await run(env, deps, progress);
       pending = pending || result.pending;
       delivers = delivers || result.delivers;
     } catch (error) {
       delivers = delivers || progress.delivers;
+      pending = pending || progress.pending;
       if (error instanceof StoreUnavailableError) {
         return { pending: false, delivers, refused: true };
       }
@@ -211,8 +218,8 @@ async function runFamilies(families: Families, env: Env, deps: InboxDeps): Promi
 // durable in the Store, so the round is only nudged: one family's failure is logged and stops no other; the Store
 // refusing (maintenance, a retryable or reset error) ends the round with nothing counted (cron resumes it). The
 // deliveries the Store calls recorded are rung before the network work, those the Worker's families recorded (a
-// collection read's answers) after it, and one jobs message asks for the next round while any family has work left
-// (RES-5).
+// collection read's answers, an item check's Add) after it, and one jobs message asks for the next round while any
+// family has work left (RES-5).
 export async function jobsRound(env: Env, deps: InboxDeps): Promise<void> {
   const store = await runFamilies(STORE_FAMILIES, env, deps);
   if (store.delivers) {

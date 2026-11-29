@@ -2,6 +2,7 @@ import { PUBLISH_ROUND } from "../domain/scheduled-statuses";
 import { type CardImagesDeps, cardImagesRound } from "../federation/card-images";
 import { ringDoorbell } from "../federation/delivery";
 import { type FieldLinksDeps, fieldLinksRound } from "../federation/field-links";
+import { requestInboundJobs } from "../federation/inbox";
 import { type LinkCardsDeps, linkCardsRound } from "../federation/link-cards";
 import { type RemoteMediaDeps, remoteMediaRound } from "../federation/remote-media";
 import { reconcileMedia, sweepMedia, type SweepDeps } from "../mastodon/media";
@@ -81,10 +82,14 @@ export async function handleScheduled(env: Env, deps: ScheduledDeps): Promise<vo
     () => callStore(() => store().pruneActivity(deps.build(env))),
     "kopje.scheduled.activity_prune_failed",
   );
-  await cronStep(
-    () => callStore(() => store().pruneCollectionItems(deps.build(env), { now: deps.now() })),
-    "kopje.scheduled.collection_prune_failed",
-  );
+  // The read a pruned row asks for is rung for after the cleanup commits: the jobs round the cron runs beside this one
+  // may have found no sync due before it.
+  await cronStep(async () => {
+    const pruned = await callStore(() => store().pruneCollectionItems(deps.build(env), { now: deps.now() }));
+    if (pruned.syncDue) {
+      await requestInboundJobs(env.QUEUE);
+    }
+  }, "kopje.scheduled.collection_prune_failed");
   await cronStep(
     () => callStore(() => store().refreshDomainCount(deps.build(env))),
     "kopje.scheduled.domain_count_failed",

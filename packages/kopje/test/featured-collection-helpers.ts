@@ -175,6 +175,10 @@ export async function requestSync(t: Setup, accountId: string): Promise<void> {
   );
 }
 
+export function syncsFor(t: Setup, uri: string) {
+  return sql(t.store, "SELECT 1 FROM collection_syncs s JOIN accounts a ON a.id = s.account_id WHERE a.uri = ?", uri);
+}
+
 type Loader = Parameters<typeof inboxDeps>[1];
 
 // Job rounds' syncs until none waits.
@@ -187,8 +191,13 @@ export async function syncAll(t: Setup, loader: Loader = t.web.loader, now = NOW
 }
 
 // One job round's checks at `now`; whether another is due.
-export function checkRound(t: Setup, now = NOW, loader: Loader = t.web.loader): Promise<boolean> {
-  return checkCollectionItems(t.env, { ...inboxDeps(() => t.store, loader), now: () => now });
+export async function checkRound(
+  t: Setup,
+  now: number | (() => number) = NOW,
+  loader: Loader = t.web.loader,
+): Promise<boolean> {
+  const clock = typeof now === "number" ? () => now : now;
+  return (await checkCollectionItems(t.env, { ...inboxDeps(() => t.store, loader), now: clock })).pending;
 }
 
 // The earliest queued check's due time, or null when none is queued.

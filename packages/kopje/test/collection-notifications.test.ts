@@ -624,7 +624,7 @@ describe("deletions with pushes waiting (2-T9)", () => {
       const seen = [];
       for (let n = 0; n < 4; n++) {
         const { answer, wrote } = await round();
-        expect(answer).toEqual({ deleted: wrote });
+        expect(answer).toEqual({ deleted: wrote, syncDue: false });
         expect(wrote).toBeLessThanOrEqual(RETIRED_ROWS_PER_ROUND);
         seen.push(await counts());
       }

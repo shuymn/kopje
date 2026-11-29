@@ -21,6 +21,8 @@ import {
 } from "../src/domain/remote-featured-collections";
 import { webfingerUrl } from "../src/domain/remote-statuses";
 import { COLLECTIONS_CAPS, FEATURED_COLLECTION_PAGES, syncCollections } from "../src/federation/collections";
+import { jobsRound } from "../src/jobs/queue";
+import { handleScheduled } from "../src/jobs/scheduled";
 import { MAX_STORED_COLLECTIONS, MAX_STORED_ITEMS } from "../src/platform/stored-bounds";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
@@ -51,6 +53,7 @@ import {
 import { BUILD } from "./helpers";
 import { LOCAL, type RemoteWeb, type TestActor } from "./inbox-helpers";
 import { accountId, ALICE, ALICE_URI, AS, nextId, OTHER, type Setup, setup } from "./inbox-status-helpers";
+import { jobsRung } from "./move-helpers";
 import { watchedCursor } from "./read-helpers";
 
 // The collections part of a remote account's sync (#1589's D21: domain/remote-collections.ts PART_COLLECTIONS,
@@ -805,11 +808,54 @@ describe("a local member's row and the reads of its owner's collections", () => 
     expect((await collectionRows(w.t)).map((row) => row.uri)).toEqual([w.listed.id]);
     const later = NOW + 120_000 + 86_400_000 + 1;
     // Its added_to_collection notification, the row and the read it asks for.
-    expect(await prune(w.t, later)).toEqual({ deleted: 3 });
+    expect(await prune(w.t, later)).toEqual({ deleted: 3, syncDue: true });
     expect(await localRows(w.t, ALICE)).toEqual([]);
     expect(await syncsOf(w.t)).toEqual([{ account_id: w.ownerId }]);
     await syncAll(w.t, w.t.web.loader, later);
     expect(await collectionRows(w.t)).toEqual([]);
+  });
+
+  // The cron runs the cleanup beside its jobs round (worker.ts), so the round may find no sync due before the cleanup
+  // commits the read it asks for: the cleanup rings the jobs queue itself once it commits. Here the jobs round runs to
+  // its end while the cleanup's call is held; a row younger than RETIRED_ITEM_TTL_MS asks for nothing and rings for
+  // none. Fails if the read waits for the next cron tick.
+  it.each([
+    ["rings for the read a cleaned-up row asks for", true],
+    ["rings for none when no row is cleaned up", false],
+  ])("the cron's cleanup %s", async (_name, old) => {
+    const w = await featuring();
+    await sql(
+      w.t.store,
+      "UPDATE collection_items SET state = 3, updated_at = ? WHERE id = ?",
+      new Date(NOW).toISOString(),
+      w.row,
+    );
+    await sql(w.t.store, "DELETE FROM collection_syncs");
+    const env = { ...w.t.env, MAINTENANCE: "off" } as unknown as Env;
+    let rounds = 0;
+    const held = new Proxy(w.t.store, {
+      get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (key !== "pruneCollectionItems" || typeof value !== "function") {
+          return value;
+        }
+        return async (...args: unknown[]) => {
+          await jobsRound(
+            env,
+            inboxDeps(() => w.t.store, w.t.web.loader),
+          );
+          rounds++;
+          w.t.queue.pending.length = 0;
+          return target.pruneCollectionItems(args[0] as string, args[1] as { now: number });
+        };
+      },
+    });
+    const later = NOW + (old ? 86_400_000 + 1000 : 1000);
+    await handleScheduled(env, { build: () => BUILD, now: () => later, store: () => held });
+    expect(rounds).toBe(1);
+    expect(await localRows(w.t, ALICE)).toHaveLength(old ? 0 : 1);
+    expect(await syncsOf(w.t)).toEqual(old ? [{ account_id: w.ownerId }] : []);
+    expect(jobsRung(w.t.queue)).toBe(old);
   });
 
   // RES-4 for the reclamation: a local member's retired row in a remote collection takes two writes of the round's
@@ -859,10 +905,10 @@ describe("a local member's row and the reads of its owner's collections", () => 
     const left = async () => (await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM collection_items"))[0]!.n;
     // The notifications, then 229 rows: the one write left is not enough for another.
     const rows = Math.floor((RETIRED_ROWS_PER_ROUND - 41) / 2);
-    expect(await prune(t, NOW)).toEqual({ deleted: 41 + 2 * rows });
+    expect(await prune(t, NOW)).toEqual({ deleted: 41 + 2 * rows, syncDue: true });
     expect(await left()).toBe(300 - rows);
     expect(await syncsOf(t)).toEqual([{ account_id: ownerId }]);
-    expect(await prune(t, NOW)).toEqual({ deleted: 2 * (300 - rows) });
+    expect(await prune(t, NOW)).toEqual({ deleted: 2 * (300 - rows), syncDue: true });
     expect(await left()).toBe(0);
   });
 
@@ -889,7 +935,7 @@ describe("a local member's row and the reads of its owner's collections", () => 
       `${OTHER}/users/unknown`,
       old,
     );
-    expect(await prune(t, NOW)).toEqual({ deleted: 1 });
+    expect(await prune(t, NOW)).toEqual({ deleted: 1, syncDue: false });
     expect(await syncsOf(t)).toEqual([]);
   });
 
@@ -1221,8 +1267,8 @@ describe("a local member's reads at their caps, on statistics from before the gr
         ),
       );
       expect(answer.output).toEqual([
-        { kind: "answered", reason: "feature-accepted" },
-        { kind: "answered", reason: "feature-accepted" },
+        { kind: "answered", reason: "feature-accepted", jobsPending: false },
+        { kind: "answered", reason: "feature-accepted", jobsPending: false },
       ]);
       // A listing's read of the local rows, and a complete read's deletion of the collections it does not list, which
       // walks the two holding alice's rows and deletes none of them.

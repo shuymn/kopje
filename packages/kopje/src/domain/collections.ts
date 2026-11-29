@@ -978,8 +978,10 @@ const RETIRED_WINDOW = `SELECT id FROM collection_items INDEXED BY collection_it
 // the collection's owner (requestCollectionSync: one pending per owner), which deletes the collection if it no longer
 // lists it and no local member's row is left (#1589's D21, threat-model.md ID-9: remote-featured-collections.ts
 // deleteUnlisted keeps it while one is); such a row takes two writes (the round's budget counts the request), so it is
-// deleted only while two are left. `deleted`: the rows written.
-export const pruneCollectionItems = writeOperation<{ now: number }, { deleted: number }>((db, { now }) => {
+// deleted only while two are left. `deleted`: the rows written; `syncDue`: a read it asked for is due, which the cron
+// rings the jobs queue for once this commits (jobs/scheduled.ts).
+type Pruned = { deleted: number; syncDue: boolean };
+export const pruneCollectionItems = writeOperation<{ now: number }, Pruned>((db, { now }) => {
   const budget = new RowBudget(db, RETIRED_ROWS_PER_ROUND);
   const cutoff = new Date(now - RETIRED_ITEM_TTL_MS).toISOString();
   const writes = [
@@ -1016,16 +1018,18 @@ export const pruneCollectionItems = writeOperation<{ now: number }, { deleted: n
           cutoff,
           budget.left(),
         );
+  let syncDue = false;
   for (const row of rows) {
     if (budget.left() < (row.owner === null ? 1 : 2)) {
       break;
     }
     db.run(`DELETE FROM collection_items INDEXED BY ${COLLECTION_ITEMS_ID_INDEX} WHERE id = ?`, row.id);
     if (row.owner !== null) {
-      requestCollectionSync(db, row.owner, now);
+      const due = requestCollectionSync(db, row.owner, now);
+      syncDue ||= due;
     }
   }
-  return { deleted: budget.spent() };
+  return { deleted: budget.spent(), syncDue };
 });
 
 // ---- Collections named by URL: reports, search, and a status's links and tags.

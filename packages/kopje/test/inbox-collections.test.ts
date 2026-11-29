@@ -25,6 +25,7 @@ import {
 } from "./featured-collection-helpers";
 import type { TestActor } from "./inbox-helpers";
 import { AS, nextId, OTHER, type Setup, setup } from "./inbox-status-helpers";
+import { jobsRung } from "./move-helpers";
 
 // Inbound activities of remote collections (#1589's D20, Mastodon 4.7.5's ActivityPub::Activity::Add, Remove, Update
 // and Delete#delete_feature_authorization!; domain/inbox.ts, domain/remote-featured-collections.ts): an owner's Add,
@@ -62,20 +63,33 @@ describe("an owner's Add and Remove without an id (D20)", () => {
     const member = await storedMember(t, "member", OTHER);
     const { listed } = await synced(t, owner, []);
     const added = collection(owner, []);
+    t.queue.pending.length = 0;
     for (let n = 0; n < 2; n++) {
       expect(await t.post(owner, addOrRemove("Add", owner, owner.featuredCollections, added))).toBe(202);
     }
     expect((await collectionRows(t)).map((row) => row.uri)).toEqual([listed.id, added.id].toSorted());
+    // An empty collection queues no check, and asks for no jobs round.
+    expect(jobsRung(t.queue)).toBe(false);
     const entry = item(owner, member);
-    for (let n = 0; n < 2; n++) {
-      expect(await t.post(owner, addOrRemove("Add", owner, added.id, entry))).toBe(202);
-    }
+    expect(await t.post(owner, addOrRemove("Add", owner, added.id, entry))).toBe(202);
+    expect(await items(t, added.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
+    // The item's check is due now, and only a jobs round runs it.
+    expect(jobsRung(t.queue)).toBe(true);
+    expect(await t.post(owner, addOrRemove("Add", owner, added.id, entry))).toBe(202);
     expect(await items(t, added.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
     for (let n = 0; n < 2; n++) {
       expect(await t.post(owner, addOrRemove("Remove", owner, added.id, entry.id))).toBe(202);
     }
     expect(await items(t, added.id)).toEqual([]);
-    expect(await t.post(owner, addOrRemove("Remove", owner, owner.featuredCollections, added.id))).toBe(202);
+    // A collection added with an item: its check is due now, and asks for a jobs round.
+    const filled = collection(owner, [item(owner, member)]);
+    t.queue.pending.length = 0;
+    expect(await t.post(owner, addOrRemove("Add", owner, owner.featuredCollections, filled))).toBe(202);
+    expect(await items(t, filled.id)).toMatchObject([{ state: PENDING, check_due_at: NOW }]);
+    expect(jobsRung(t.queue)).toBe(true);
+    for (const id of [added.id, filled.id]) {
+      expect(await t.post(owner, addOrRemove("Remove", owner, owner.featuredCollections, id))).toBe(202);
+    }
     expect((await collectionRows(t)).map((row) => row.uri)).toEqual([listed.id]);
 
     // An id-less Add of a Hashtag to the owner's featured or featuredTags collection features it too (ID-6, #1693).
@@ -195,7 +209,10 @@ describe("an owner's Update of a collection", () => {
     const renamed = { ...listed, name: "renamed", orderedItems: [entries[0], moved] };
     expect(await t.post(other, update(other, renamed))).toBe(202);
     expect((await collectionRows(t))[0]!.name).toBe(listed.name);
+    t.queue.pending.length = 0;
     expect(await t.post(owner, update(owner, renamed))).toBe(202);
+    // The changed item's check is due now, and only a jobs round runs it.
+    expect(jobsRung(t.queue)).toBe(true);
     expect((await collectionRows(t))[0]!.name).toBe("renamed");
     expect(await items(t)).toMatchObject([
       { uri: entries[0]!.id, state: ACCEPTED, check_due_at: null },
@@ -228,7 +245,9 @@ describe("an owner's Update of a collection", () => {
     // find_or_initialize_by), and no sync asked.
     const entry = item(owner, member);
     const fresh = collection(owner, [entry]);
+    t.queue.pending.length = 0;
     expect(await t.post(owner, update(owner, fresh))).toBe(202);
+    expect(jobsRung(t.queue)).toBe(true);
     expect(await uris()).toEqual([listed.id, fresh.id].toSorted());
     expect(await items(t, fresh.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
     expect(await syncs(t)).toEqual([]);

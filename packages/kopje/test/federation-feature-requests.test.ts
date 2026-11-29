@@ -46,6 +46,7 @@ import {
   type Setup,
 } from "./inbox-status-helpers";
 import { storeReceive } from "./inbox-store-helpers";
+import { jobsRung } from "./move-helpers";
 import { contexts } from "./quote-helpers";
 import { type PlannedStatement, plannedSql, watchedCursor } from "./read-helpers";
 
@@ -708,6 +709,79 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
   });
 });
 
+describe("the delivery ring of an item check (D23)", () => {
+  // An Accept that follows a deletion of another of the member's authorizations queues a check of its result
+  // (collection-checks.ts). A check that matches accepts the item and records its Add, which the jobs round rings the
+  // deliveries for after the Worker's families; one that mismatches or fails transiently records nothing and rings for
+  // none. The collection syncs are cleared so that no other family records anything. Fails if the check family's
+  // deliveries wait for the delivery cron.
+  for (const outcome of ["match", "mismatch", "transient"] as const) {
+    it(`${outcome === "match" ? "rings" : "rings for none"} at a check that ends in a ${outcome}`, async () => {
+      const w = await world();
+      const { id, uri, item } = await featuring(w);
+      expect(await deleted(w, authorizationOf(w.member, 1), uri)).toBe(202);
+      const b = authorizationOf(w.member, 2);
+      if (outcome === "transient") {
+        w.t.web.fail(b, 503);
+      } else {
+        serve(w, b, outcome === "match" ? uri : `${uri}-other`);
+      }
+      expect(await w.t.post(w.member, answer(w.member, "Accept", item.activity_uri!, b))).toBe(202);
+      expect(await itemOf(w, id)).toMatchObject({ state: PENDING, candidate_approval_uri: b, check_due_at: NOW });
+      await sql(w.t.store, "DELETE FROM collection_syncs");
+      w.t.queue.pending.length = 0;
+      const env = { ...w.t.env, MAINTENANCE: "off" } as unknown as Env;
+      await jobsRound(
+        env,
+        inboxDeps(() => w.t.store, w.t.web.loader),
+      );
+      expect(w.t.web.fetched.filter((url) => url === b)).toEqual([b]);
+      const after = await itemOf(w, id);
+      expect(after.check_token).toBeNull();
+      const kinds = w.t.queue.pending.map((m) => (m.body as { kind: string }).kind);
+      if (outcome === "match") {
+        expect(after).toMatchObject({ state: ACCEPTED, approval_uri: b });
+        expect(await itemActivities(w.t, item.id)).toEqual(["Add"]);
+        expect(kinds).toContain("deliver");
+      } else {
+        expect(after).toMatchObject({ state: PENDING, approval_uri: null });
+        if (outcome === "transient") {
+          expect(after.check_due_at).toBeGreaterThan(NOW);
+        } else {
+          expect(after.check_due_at).toBeNull();
+        }
+        expect(await itemActivities(w.t, item.id)).toEqual([]);
+        expect(kinds).not.toContain("deliver");
+      }
+    });
+  }
+
+  // The check the Accept queues is due now, and only a jobs round runs it: the Accept rings the jobs queue once. One
+  // that accepts at once queues no check and rings for none. Fails if the Accept's check waits for the cron.
+  it("rings the jobs queue at an Accept that queues a check, and not at one that queues none", async () => {
+    const jobs = (w: World) =>
+      w.t.queue.pending.filter((m) => (m.body as { kind: string }).kind === "inbound-jobs").map((m) => m.body);
+    const w = await world();
+    const { id, uri, item } = await featuring(w);
+    expect(await deleted(w, authorizationOf(w.member, 1), uri)).toBe(202);
+    const b = authorizationOf(w.member, 2);
+    w.t.queue.pending.length = 0;
+    expect(await w.t.post(w.member, answer(w.member, "Accept", item.activity_uri!, b))).toBe(202);
+    expect(await itemOf(w, id)).toMatchObject({ state: PENDING, candidate_approval_uri: b, check_due_at: NOW });
+    expect(jobs(w)).toEqual([{ kind: "inbound-jobs" }]);
+
+    const control = await world();
+    const accepted = await featuring(control);
+    control.t.queue.pending.length = 0;
+    const a = authorizationOf(control.member, 1);
+    expect(await control.t.post(control.member, answer(control.member, "Accept", accepted.item.activity_uri!, a))).toBe(
+      202,
+    );
+    expect(await itemOf(control, accepted.id)).toMatchObject({ state: ACCEPTED, check_due_at: null });
+    expect(jobs(control)).toEqual([]);
+  });
+});
+
 describe("the request an answer names (D23)", () => {
   // collection_items_activity is not unique: an import can give items of any collection the activity_uri of Kopje's
   // request. The lookup reads at most two rows holding the id however many hold it (a witness growing under the same
@@ -1019,7 +1093,10 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     await syncAll(w.t);
     serveListing(w.t.web, w.owner, w.listed);
     const from = w.t.web.fetched.length;
+    w.t.queue.pending.length = 0;
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
+    // The remote member's check is due now, and only a jobs round runs it.
+    expect(jobsRung(w.t.queue)).toBe(true);
     expect(w.t.web.fetched.slice(from).filter((url) => url === w.listed.id)).toHaveLength(1);
     expect(w.t.web.fetched).not.toContain(entry.featureAuthorization);
     expect(await sql(w.t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
@@ -1031,6 +1108,11 @@ describe("a remote owner's feature request for a local account (D24)", () => {
       { account_id: expect.any(String), state: PENDING, check_due_at: NOW },
       { account_id: ALICE, state: ACCEPTED, check_due_at: null },
     ]);
+    // Another request of the collection Kopje now holds queues no check, and asks for no jobs round.
+    w.t.queue.pending.length = 0;
+    expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
+    expect(await localRows(w.t, ALICE)).toMatchObject([{ state: ACCEPTED }]);
+    expect(jobsRung(w.t.queue)).toBe(false);
   });
 
   // Fails if a fetched instrument is applied over the collection Kopje came to store while it was fetched (the stored
@@ -1394,12 +1476,14 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: REVOKED }]);
 
     // The owner's Remove of the item alice's row is listed as: the row hidden, not deleted, the item retracted, and one
-    // sync of the owner requested.
+    // sync of the owner requested, which the request rings the jobs queue for.
     await sql(w.t.store, "DELETE FROM collection_syncs");
+    w.t.queue.pending.length = 0;
     const removed = localItem(w.owner, ALICE_URI, a);
     expect(await w.t.post(w.owner, itemActivity(w, "Remove", { ...removed, id: served.id }))).toBe(202);
     const ownerId = (await sql<{ id: string }>(w.t.store, "SELECT id FROM accounts WHERE uri = ?", w.owner.uri))[0]!.id;
     expect(await sql(w.t.store, "SELECT account_id FROM collection_syncs")).toEqual([{ account_id: ownerId }]);
+    expect(jobsRung(w.t.queue)).toBe(true);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: REVOKED, uri: null }]);
     expect(
       await sql(

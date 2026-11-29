@@ -113,6 +113,15 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   `focalPoint` term in its context, so other servers crop thumbnails around the focus. It also gives each attachment's
   `width`, `height` and `duration`, whatever its type, as Mastodon does. A dimension is given only as a whole number of
   pixels up to 100,000.
+- A remote account's collections are read as soon as Kopje stores an account that asks for them, where an idle
+  instance waited for the next cron round (up to five minutes): an account found by a resolving search or
+  `/authorize_interaction`, a status's author or a Move's target fetched by the inbox, an account a post, a scheduled
+  post or an edit mentions by its address (also when the post is then refused), the old holder of a handle another
+  account took, and an author the quote verifications or the reply walks store. So is an owner's collection when its
+  Remove of an item, or the cron's cleanup of a retired item, lists a local member. Likewise, a collection item's
+  authorization is checked as soon as the check is queued (by a member's `Accept`, an owner's `Add` or `Update`, a
+  feature request's collection, or a collection found by search or `/authorize_interaction`), and an item of a local
+  collection whose check matches has its `Add` sent at once instead of at the next delivery cron.
 
 ## [0.9.0] - 2026-11-28
 
