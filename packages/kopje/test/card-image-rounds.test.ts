@@ -411,9 +411,8 @@ describe("the card image round", () => {
       }
       return real();
     });
-    await w.imageRound({ store: () => store });
-    w.clock.t = NOW + TICK;
-    await w.imageRound();
+    // Stored in that round: the record moved only the rank, so the due row stayed due.
+    expect(await w.imageRound({ store: () => store })).toMatchObject({ stored: 1 });
     expect(await presentedImage(w, original!)).toMatch(STORED_IMAGE);
     const [row] = await w.images();
     await env.MEDIA.delete(`files/${row!.token}/full`);

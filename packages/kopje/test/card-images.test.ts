@@ -603,11 +603,15 @@ describe("the claim (claimCardImages)", () => {
     const target = ids[CARD_IMAGE_CLAIM_WALK]!;
     const others = ids.filter((id) => id !== target);
     // The others queued earlier in an order that is neither their id order nor its reverse (37 is coprime with 128,
-    // so every time is distinct; the offset keeps the lowest id out of the first), due the reverse of that order, and
-    // the target due before all of them.
+    // so every time is distinct; the offset keeps the lowest id out of the first), and every row due at one time, so
+    // an order by due time falls back to the ids, whose ends are not the expected claims.
     const ranks = others.map((_, k) => (k * 37 + 5) % others.length);
     await ranked(w, [target, ...others], [NOW, ...ranks.map((r) => NOW - 1 - r)]);
-    await dueImages(w, [target, ...others], [NOW - 1000, ...ranks.map((r) => NOW - others.length + r)]);
+    await dueImages(
+      w,
+      ids,
+      ids.map(() => NOW - 1000),
+    );
     const next = others
       .map((id, k) => ({ id, rank: ranks[k]! }))
       .toSorted((a, b) => a.rank - b.rank)
