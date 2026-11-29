@@ -445,9 +445,19 @@ describe("account search's move term reads one key seek a candidate (RES-7)", ()
       const candidates = state.storage.sql
         .exec<{ n: number }>(`WITH candidates(id) AS (${cte}) SELECT count(*) AS n FROM candidates`, ...bound)
         .one().n;
+      // Each arm of the candidate query alone, with its own parameters: the windows overlap, so the union's count
+      // alone would not show one cut short.
+      let used = 0;
+      const arms = cte.split(/\s+UNION\s+/).map((arm) => {
+        const params = bound.slice(used, used + arm.split("?").length - 1);
+        used += params.length;
+        return state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM (${arm})`, ...params).one().n;
+      });
+      expect(used).toBe(bound.length);
       return {
         population,
         candidates,
+        arms,
         rows: statement!.rows,
         plan: statement!.plan,
         found: result.value.accounts.length,
@@ -474,6 +484,12 @@ describe("account search's move term reads one key seek a candidate (RES-7)", ()
         ? ACCOUNT_RECENT_LIMIT + ACCOUNT_PREFIX_LIMIT
         : locals + ACCOUNT_PREFIX_LIMIT + ACCOUNT_RECENT_LIMIT;
       expect([none.candidates, shown.candidates, far.candidates]).toEqual([candidates, candidates, candidates]);
+      // And each arm at its own cap: the follows window and the exact window among the follows, or the local accounts,
+      // the exact window, the prefix window and the newest window.
+      const arms = following
+        ? [ACCOUNT_RECENT_LIMIT, ACCOUNT_PREFIX_LIMIT]
+        : [locals, ACCOUNT_PREFIX_LIMIT, ACCOUNT_PREFIX_LIMIT, ACCOUNT_RECENT_LIMIT];
+      expect([none.arms, shown.arms, far.arms]).toEqual([arms, arms, arms]);
       // Left out when the target is shown; listed, the page full, when it is not.
       expect([none.found, shown.found, far.found]).toEqual([40, 0, 40]);
       // Each moved candidate's target sought by key: an index entry and its row at most.

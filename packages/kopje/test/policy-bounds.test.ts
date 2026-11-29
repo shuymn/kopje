@@ -3592,14 +3592,16 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
     const inner = /FROM (\(SELECT id, last_status_id FROM accounts INDEXED BY .*? LIMIT \?1\)) w/s.exec(
       statement!.query,
     )?.[1];
-    // Each entry's kind, in the window's order: the fixture's rows, not the rule's reading of them.
+    // Each entry's kind, in the window's order (the production statement's order of w): the fixture's rows, not the
+    // rule's reading of them.
     const kinds = await runInDurableObject(stub, (_i, state) =>
       state.storage.sql
         .exec<{ kind: Kind }>(
           `SELECT CASE WHEN a.domain IS NULL THEN 'local' ELSE 'remote' END
 						|| CASE WHEN b.target_account_id IS NULL THEN '' ELSE ' blocked' END AS kind
 					FROM ${inner} w JOIN accounts a ON a.id = w.id
-					LEFT JOIN blocks b ON b.account_id = ?2 AND b.target_account_id = w.id`,
+					LEFT JOIN blocks b ON b.account_id = ?2 AND b.target_account_id = w.id
+					ORDER BY ${order === "active" ? "w.last_status_id DESC, w.id DESC" : "w.id DESC"}`,
           statement!.params[0]!,
           VIEWER_ID,
         )
