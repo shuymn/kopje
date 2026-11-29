@@ -114,6 +114,12 @@ behaviour change: check what Mastodon does first, and cap only within it or as a
 calling a difference deliberate is not a decision. To accept a departure, add an entry here with the reason, ending
 "Accepted, <date>.", and change the exceptions that cite the gap.
 
+Every entry on this page, with or without an id, gives its reason, or the id in [threat-model.md](threat-model.md) or
+[visibility.md](visibility.md) that holds it. An entry where Kopje drops, withholds or changes something Mastodon
+presents or federates also ends "Accepted, <date>.", the date of the decision; an entry written before this rule
+carries the date of the change that gave it its reason. An entry holds one difference, so that each carries its own
+reason and date, and a statement that Kopje matches Mastodon belongs in its section's lead-in, not in the list.
+
 A pull request that fixes a gap removes the exceptions that cite it.
 
 ## Departures
@@ -127,68 +133,121 @@ A pull request that fixes a gap removes the exceptions that cite it.
   `Forbidden` first, after a suspended owner's 403, as Mastodon 4.7.5's `Admin::PermissionsConcern` does, before the
   token's validity or scope, any lookup or the body is judged. A token of the OAuth admin that was revoked, or swept
   once expired, is deleted, so it answers `Forbidden` where Mastodon, whose Doorkeeper 5.9.9 finds such a token's owner
-  until its vacuum, answers 401. To the OAuth admin, domain allows, IP, email domain and canonical email blocks, link
-  publishers and admin tags answer 403 or 404, as Mastodon answers a role without the permission; dimensions and
-  retention answer `[]`, retention after its 400 for a missing `start_at` or `end_at` and 422 for an invalid date, as
-  Mastodon 4.7.5 does. Kopje has no sign-ups, recorded IPs or allowlist mode. Trends review through the Mastodon admin
-  API (approve, reject) answers 403; the Access admin reviews trends (`kopje-admin trends`). Accepted, 2026-10-16. Of
-  the measures (`POST /api/v1/admin/measures`), `interactions` (no count
-  of replies, boosts, follows, votes and favourites by day survives their undo), `tag_accounts`, `tag_uses` and
-  `tag_servers` (no hashtag history over an arbitrary range, and a hashtag's API id names no stored row) and
-  `instance_statuses` (a server's statuses stay stored while their deletion runs) answer 422
-  `measure <key> is not served` to the OAuth admin, the whole request; to the OAuth admin, Mastodon 4.7.5's 400 for a
-  missing `keys` or object and 422 for an invalid date come first. Accepted, 2026-10-22. Kopje does not offer silencing
-  or memorializing, admin operations of Mastodon (`silence` answers 422), and moderation that severs relationships
-  writes no `severed_relationships` notification, so an Account's `limited` and `memorial` and a notification's `event`
-  are never sent. Accepted, 2026-11-15.
-- **MD-3: Features not built yet answer as Mastodon with the feature off.** Translation and the admin domain allows list
-  answer empty or 404 until the feature is built; the backlog tracks them. Donation campaigns answer as with no campaign
-  source configured: `GET /api/v1/donation_campaigns` answers 204 to a signed-in user. E-mail subscriptions answer as
-  with the setting off: `POST /api/v1/accounts/:account_id/email_subscriptions` answers 404 (`Record not found` for an
-  id that names no local account, an empty body otherwise), and Account has no `email_subscriptions`. Accepted,
-  2026-10-20; donation campaigns and e-mail subscriptions, 2026-11-15.
-- **MD-4: Announcements differ in what they embed and when they change.** `statuses` is always `[]`: Mastodon embeds the
-  statuses the text links, each up to a whole quote, in a list with no paging; the links stay in `content`. At most 16
-  mentions (of available accounts, among the first 64 references, each the account that holds the handle when the
-  announcement is read, as Mastodon's `Announcement#mentions` resolves it) and 16 hashtags are listed; `content` links
-  every hashtag. A text whose rendering passes 64 KiB of JSON is refused when written, and one that passes it later (a
-  mentioned account's URL grew) is shown escaped with no link. A scheduled announcement is published by the 5-minute
-  cron within 5 minutes after `scheduled_at`, with `published_at` = `scheduled_at`. At most 16 are published or
-  scheduled and 1,000 kept. Reactions are grouped by name (Mastodon groups by name and emoji), and a Unicode reaction is
-  any fully qualified RGI emoji or its unqualified form, a superset of Mastodon's emoji map. Accepted, 2026-10-20.
+  until its vacuum, answers 401. The OAuth admin's role holds `manage_reports`, `manage_users`, `manage_federation` and
+  `view_dashboard` (`ADMIN_PERMISSIONS` in `src/domain/auth.ts`). Once it passes that gate with a current token granting
+  the route's scope, it is answered as follows.
+  - Domain allows: the list answers `[]`, a create 403 `This action is not allowed`, and `GET` or `DELETE` by id 404.
+    Mastodon serves them to a role with `manage_federation` (`domain_allows_controller.rb:19-47`,
+    `domain_allow_policy.rb`). Kopje has no allowlist mode, so no allow exists. Accepted, 2026-10-16; the list's answer,
+    2026-11-29.
+  - IP, email domain and canonical email blocks: the lists, the creates and the canonical email test answer 403
+    `This action is not allowed`, and a read, change or delete by id 404, as Mastodon answers a role without
+    `manage_blocks`, whose controllers find a record by id before the policy runs. Kopje has no sign-ups and records no
+    IPs. Accepted, 2026-10-16.
+  - Trend reviews through the API (the approval and rejection of hashtags, posts, links and publishers) and the link
+    publishers list answer 403 `This action is not allowed`, as Mastodon answers a role without `manage_taxonomies`
+    (`preview_card_provider_policy.rb`, `preview_card_policy.rb`, `tag_policy.rb`, `admin/status_policy.rb:20-22`):
+    trend reviews are the Access admin's (`kopje-admin trends`; AUTH-5 in [threat-model.md](threat-model.md)). Accepted,
+    2026-10-16; the reason, 2026-11-29.
+  - Admin tags answer 403 `This action is not allowed`, an unknown id included, where Mastodon finds the tag first and
+    answers 404 for an unknown id (`tags_controller.rb:11,42-44`). Kopje has no tags table (a hashtag's id is derived
+    from its name, `tagId` in `src/domain/tags.ts`) and stores no `usable`, `listable` or `display_name`, and whether a
+    hashtag may trend is the Access admin's review. Accepted, 2026-10-16; the reason, 2026-11-29.
+  - `DELETE /api/v1/admin/accounts/:id` answers 403 `This action is not allowed` for any id, where Mastodon answers 404
+    for an unknown id and then 403 to a role without `delete_user_data` (`accounts_controller.rb:13,69-74`,
+    `account_policy.rb:20-22`), the permission that deletes a temporarily suspended account's data before its 30 days
+    are up. The OAuth admin's role does not hold `delete_user_data`. Accepted, 2026-11-29.
+  - `POST /api/v1/admin/dimensions` answers `[]` and reads no body: Kopje computes no dimension. Some report Mastodon's
+    own software and storage (`software_versions`, `space_usage`) or its sign-ups (`sources`), which Kopje does not
+    have, and the others are not built. Mastodon serves nine keys and, past its gate and before its
+    `authorize :dashboard, :index?`, answers 400 for a key that takes an object sent without it and 422 for an
+    unreadable date (`dimensions_controller.rb:7-27`, `dimension.rb:4-21`). Accepted, 2026-10-16; the reason,
+    2026-11-29.
+  - `POST /api/v1/admin/retention` answers `[]`, after its 400 for a missing `start_at` or `end_at` and 422 for an
+    invalid date, as Mastodon 4.7.5 does: Kopje has no sign-ups to group into cohorts. Accepted, 2026-10-16.
+  - Of the measures (`POST /api/v1/admin/measures`), `interactions` (no count of replies, boosts, follows, votes and
+    favourites by day survives their undo), `tag_accounts`, `tag_uses` and `tag_servers` (a hashtag's API id names no
+    stored row, so the key's `id` cannot be resolved) and `instance_statuses` (Kopje keeps no count of a server's
+    statuses, and a walk capped at `MEASURE_ROWS` in `src/domain/admin-measures.ts` cannot count a busy server's) answer
+    422 `measure <key> is not served`, the whole request; Mastodon 4.7.5's 400 for a missing `keys` or object and 422
+    for an invalid date come first. Accepted, 2026-10-22; the reasons of the hashtag keys and `instance_statuses`,
+    2026-11-29.
+  - Kopje does not offer silencing or memorializing, admin operations of Mastodon (`silence` answers 422), and
+    moderation that severs relationships writes no `severed_relationships` notification, so an Account's `limited` and
+    `memorial` and a notification's `event` are never sent. Accepted, 2026-11-15.
+- **MD-3: Features Kopje does not offer answer as Mastodon with the feature off.** Donation campaigns answer as with no
+  campaign source configured, since Kopje has no setting for one: `GET /api/v1/donation_campaigns` answers 204 to a
+  signed-in user. E-mail subscriptions answer as with the setting off, since Kopje has no mailer:
+  `POST /api/v1/accounts/:account_id/email_subscriptions` answers 404 (`Record not found` for an id that names no local
+  account, an empty body otherwise), and Account has no `email_subscriptions`. Accepted, 2026-11-15; the reasons,
+  2026-11-29.
+- **MD-4: Announcements differ in what they embed and when they change.**
+  - `statuses` is always `[]`: Mastodon embeds the statuses the text links, each up to a whole quote, in a list with no
+    paging; the links stay in `content`. An unpaged list of whole statuses would be a collection with no bound (RES-3 in
+    [threat-model.md](threat-model.md)). Accepted, 2026-10-20; the reason, 2026-11-29.
+  - At most 16 mentions (of available accounts, among the first 64 references, each the account that holds the handle
+    when the announcement is read, as Mastodon's `Announcement#mentions` resolves it) and 16 hashtags are listed;
+    `content` links every hashtag. Mastodon lists every mention and hashtag the text holds (`announcement.rb:62-78`).
+    The caps keep an announcement's presentation within the answer bounds (RES-3). Accepted, 2026-10-20; the reason,
+    2026-11-29.
+  - A text must be 1 to 10,000 UTF-8 bytes with no NUL and not blank, or the write is refused; Mastodon validates only
+    that it is present (`announcement.rb:30`). A text whose rendering passes 64 KiB of JSON is refused when written, and
+    one that passes it later (a mentioned account's URL grew) is shown escaped with no link. Both bound what the list
+    reads and presents (RES-1, RES-2, RES-3). Accepted, 2026-10-20; the text's bound and the reason, 2026-11-29.
+  - A scheduled announcement is published by the 5-minute cron's round, within 5 minutes after `scheduled_at`, with
+    `published_at` = `scheduled_at`. Mastodon's scheduler looks 5 minutes ahead and queues the publication for
+    `scheduled_at` (`scheduled_statuses_scheduler.rb:26-34`), so Kopje's appears up to 5 minutes later. An announcement
+    taken down by its end time sends no `announcement.delete` in either. Accepted, 2026-10-20.
+  - At most 16 are published or scheduled and 1,000 kept; Mastodon sets no limit. The list holds every published one, so
+    the caps bound its read and the stored rows (RES-3, RES-4). Accepted, 2026-10-20; the reason, 2026-11-29.
+  - Reactions are grouped by name (Mastodon groups by name and emoji), and a Unicode reaction is any fully qualified RGI
+    emoji or its unqualified form, a superset of Mastodon's emoji map. Accepted, 2026-10-20.
 - **MD-5: Trends are worked out from Kopje's stored statuses.** Every 5 minutes Kopje counts again from the newest 4,000
   public originals with ids from yesterday 00:00 UTC on, classified by publication day (Mastodon counts on receipt); at
   most 100 hashtags per post and 8,000 in all are read, and the 400 hashtags with the most accounts today are scored.
-  Only the 400 posts of that window with the most boosts and favourites (counted up to 10,000,000) are scored. A post
-  published earlier but given a later id, or the reverse, is counted only within that window. The next scoring round
-  excludes deleted posts and unavailable authors; status lists apply R41 on every read. At most 200 allowed hashtags and
-  200 allowed posts are kept, with 50 of each awaiting review, and 3 posts per author; the lists end at the top 200
-  allowed now, and an offset of 200 or more answers `[]`. A trending hashtag's `history` follows the Hashtags rules
-  below (the trends lists' cap is 200), and a hashtag whose stored name is not in its own normalized form (an imported
-  one) never trends. Reviews are made by the Access admin, take effect at once and send no e-mail. While trends are off,
-  public lists are empty; the next cron round clears stored trends and leaves the Access admin lists empty too. Posts
-  are ordered by the `Accept-Language` language among ISO 639-1 codes (no user locale, chosen languages or `lang`).
-  `limit=0` answers `[]` without a Link, and a page cut by its byte budget continues after its last post. Links are
-  counted from the same window by publication day: its public originals with a public card, and at most 4,000 public
-  boosts of them from yesterday 00:00 UTC, at most 100 per post (boosts of older posts are not counted); the 400 links
-  with the most accounts today are scored. A link is its card's URL after redirects: no canonical URL is read, a final
-  URL the stored URL rule refuses leaves the card out of trends, and cards fetched before migration 0071, and copies
-  made from them within the 14-day reuse, never trend. A link trends while one of its 8 newest public cards is
-  appropriate for trends (Mastodon's `PreviewCard#appropriate_for_trends?`: an article link with a title, a description,
-  a provider name and an image, here a stored one, in a supported language, on a public original); the newest such card
-  whose title, description and provider name present as text is the one shown, and a link none of whose cards presents
-  is not listed; a link whose stored texts were imported malformed can take one of the 400 candidate places without
-  being shown. Its `history` counts at most its 200 newest public posts of the 7 days and 200 of their boosts (20 per
-  post), so it may undercount. The hashtags' list rules above (the caps, offsets, `limit=0`, reviews and e-mail) apply
-  to links too, and links are ordered by `Accept-Language`; a link's review is its own, else its publisher's by the
-  longest reviewed domain suffix (no `trendable_by_default`, as Mastodon). `GET /api/v1/timelines/link` answers for a
-  link listed and allowed now, as Mastodon's; while trends are off it answers 404 at once (Mastodon keeps serving it
-  until its trends are cleared), and the next round clears link trends. It shows the public posts whose card has the
-  link as its URL after redirects, each page read from a window of the link's public cards (an empty page cut at its
-  window links on, as Kopje's other timelines); `local` and `remote` are not read, since Mastodon reads them only to
-  require a user when a topic feed is not public. Its answer may be cached publicly only when no token was sent: as
-  Mastodon, any request with an `Authorization` header gets a private answer (WEB-7). Accepted, 2026-10-20; the link
-  rules, 2026-10-24.
+  The window keeps a round's reads flat (RES-7 in [threat-model.md](threat-model.md)): past 4,000 public originals in
+  two days the oldest go uncounted, which lowers yesterday's count and raises scores, an accepted risk there. The 400
+  posts of that window with the most boosts and favourites (counted up to 10,000,000) are the new candidates, and the
+  stored trending posts are scored again while they still qualify, as Mastodon's refresh scores its stored trends again
+  first (`trends/statuses.rb:45-61`). A post published earlier but given a later id, or the reverse, is counted only
+  within that window. The next scoring round excludes deleted posts and unavailable authors; status lists apply R41 on
+  every read. At most 200 allowed hashtags and 200 allowed posts are kept, with 50 of each not allowed (unreviewed
+  before rejected), and 3 posts per author; the lists end at the top 200 allowed now, and an offset of 200 or more
+  answers `[]`. A trending hashtag's `history` follows the Hashtags rules below (the trends lists' cap is 200), and a
+  hashtag whose stored name is not in its own normalized form (an imported one) never trends. Reviews are made by the
+  Access admin, take effect at once and send no e-mail. While trends are off, public lists are empty; the next cron
+  round clears stored trends and leaves the Access admin lists empty too. Posts are ordered by the `Accept-Language`
+  language among ISO 639-1 codes (no user locale, chosen languages or `lang`), and by `en` when the header names none,
+  where Mastodon falls back to its default locale, which the operator sets (`DEFAULT_LOCALE`; `localized.rb:10-21`,
+  `config/initializers/i18n.rb:104-108`): a client that sends no header gets English posts and links first. `limit=0`
+  answers `[]` without a Link, and a page cut by its byte budget continues after its last post. Links are counted from
+  the same window by publication day: its public originals with a public card, and at most 4,000 public boosts of them
+  from yesterday 00:00 UTC, at most 100 per post (boosts of older posts are not counted); the 400 links with the most
+  accounts today are scored. A link is its card's URL after redirects: no canonical URL is read, because a page's own
+  claim of its URL is unverified, and on Mastodon a page can name another page of its host as its canonical link or
+  `og:url` and take that page's card (`link_details_extractor.rb:183-185`, `fetch_link_card_service.rb:160`); URLs that
+  differ only in their writing (tracking parameters) are separate links. Accepted, 2026-11-14. A final URL the stored
+  URL rule refuses leaves the card out of trends, and cards fetched before migration 0071, and copies made from them
+  within the 14-day reuse, never trend. A link trends while one of its 8 newest public cards is appropriate for trends
+  (Mastodon's `PreviewCard#appropriate_for_trends?`: an article link with a title, a description, a provider name and an
+  image, here a stored one, in a supported language, on a public original); the newest such card whose title,
+  description and provider name present as text is the one shown, and a link none of whose cards presents is not listed;
+  a link whose stored texts were imported malformed can take one of the 400 candidate places without being shown. Its
+  `history` counts at most its 200 newest public posts of the 7 days and 200 of their boosts (20 per post), so it may
+  undercount. The hashtags' list rules above (the caps, offsets, `limit=0`, reviews and e-mail) apply to links too, and
+  links are ordered by `Accept-Language` as posts are. A link's review is its own, else its publisher's: the review of
+  the longest suffix of its domain, of two labels or more, that has one. Mastodon takes the longest stored publisher row
+  of any suffix, reviewed or not (`preview_card_provider.rb:38-40`), and stores an unreviewed row when it asks for a
+  review (`trends/links.rb:81-85`), so there an unreviewed subdomain's row hides its parent's approval. Neither reads
+  `trendable_by_default` for links. `GET /api/v1/timelines/link` answers for a link listed and allowed now, as
+  Mastodon's; while trends are off it answers 404 at once, and the next round clears link trends. Turning trends off
+  clears nothing in Mastodon, and its link timeline does not read the setting: it keeps answering while the link is a
+  stored, allowed trend (`timelines/link_controller.rb:20-22`). It shows the public posts whose card has the link as its
+  URL after redirects, each page read from a window of the link's public cards (an empty page cut at its window links
+  on, as Kopje's other timelines); `local` and `remote` are not read, since Mastodon reads them only to require a user
+  when a topic feed is not public. Its answer may be cached publicly only when no token was sent: as Mastodon, any
+  request with an `Authorization` header gets a private answer (WEB-7). Accepted, 2026-10-20; the link rules,
+  2026-10-24.
 - **MD-6: Media have no short link.** MediaAttachment `text_url` is always null. Mastodon shows it only for a local
   attachment with a shortcode, and has assigned no shortcode to new media since v3.5.0, so only its older local media
   show one; Kopje assigns none and serves no short link route. Accepted, 2026-10-22.
@@ -1217,6 +1276,16 @@ A pull request that fixes a gap removes the exceptions that cite it.
   these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
   surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
   (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
+
+### Translation
+
+(`POST /api/v1/statuses/:id/translate`, `GET /api/v1/instance/translation_languages`, the instance's
+`configuration.translation`)
+
+- Kopje has no translation service, so it answers as Mastodon does with none configured: `configuration.translation`'s
+  `enabled` is `false`, the translation languages are `{}`, and a translation answers a signed-in user 404 `Not Found`.
+  Mastodon translates through the DeepL or LibreTranslate service its operator configures
+  (`TranslationService.configured`). Accepted, 2026-10-20.
 
 ### OAuth
 

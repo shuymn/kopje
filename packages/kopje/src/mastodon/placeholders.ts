@@ -12,9 +12,9 @@ import {
 import { mastodonError, recordNotFound } from "./errors";
 
 // Features Kopje has no data for (translation, e-mail confirmation), answered as Mastodon answers when the feature has
-// nothing to show or is not configured, because clients call them and a missing route can stop a client (MD-3). Each is
-// replaced when its feature arrives with its own tables. The writes act on records that never exist, so they change
-// nothing.
+// nothing to show or is not configured, because clients call them and a missing route can stop a client (MD-1, MD-3,
+// docs/mastodon-deviations.md "Translation"). Each is replaced when its feature arrives with its own tables. The writes
+// act on records that never exist, so they change nothing.
 
 // Mastodon's not_found (ApplicationController#not_found, Api::BaseController#respond_with_error), as opposed to the
 // "Record not found" of an ActiveRecord::RecordNotFound.
