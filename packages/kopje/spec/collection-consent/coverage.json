@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "ac8eec9ff788bcd66daa334d096c854925846d90",
+  "confirmed": "d0f0965642b49708c875f5458e3234c58b321d33",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,7 +12,7 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "edcaeca1250e59cb07e4504b0ed9010f8e39a276"
+      "blob": "045c5ac01ce3532d448dfb00ed2c38cdce9fff98"
     },
     {
       "path": "src/federation/inbound.ts",
@@ -69,7 +69,7 @@
       "path": "src/domain/collections.ts",
       "functions": ["severCollections", "pruneCollectionItems"],
       "spec": "CollectionConsentKopje.tla Block (K8, an ordinary Block with the row's Delete), Cleanup (K10) and Evict; MemberGone (K9) is model-only",
-      "blob": "598e402c207fd0d3db3e1a1c1452951c668a9a0a"
+      "blob": "5ae96e09254ea7d72b4f198e20e1b67cd2975219"
     },
     {
       "path": "src/domain/collection-documents.ts",
