@@ -245,84 +245,6 @@ A pull request that fixes a gap removes the exceptions that cite it.
   WebP of its shape, where Mastodon flattens it to one frame. A still WebP of that shape is kept as a still, and
   output of another type or shape is made again as a still (above). An APNG is served as a still PNG, as Images
   makes animated output only as GIF or WebP.
-- A remote account's `avatar` and `header` are Kopje's cached copy on the instance's own origin (`/media/r/…`) once the
-  cron has fetched it, and the remote URL until then or when no copy can be made, where Mastodon shows its own copy or
-  `missing.png`; while a domain block with `reject_media` rules the account's stored domain, both are the default
-  images, as Mastodon's (Media, below). A copy is the remote file's own bytes with their metadata stripped, never
-  converted, cropped or resized. Only JPEG, PNG, GIF and WebP below 2 MiB are cached (Mastodon takes 8 MB), from https
-  URLs, at most 16,777,216 pixels and with no rotation or mirroring in their metadata; anything else (AVIF, HEIC, SVG)
-  keeps its remote URL. `avatar_static` and `header_static` are a still remuxed from the cached file, within 2 MiB: an
-  animated GIF's or WebP's first frame (the WebP frame without its background colour) and an APNG's default image, the
-  cached file itself when it is still or no still can be made; Mastodon makes a still for a GIF or an image it converts.
-  Without a cached copy they equal the remote URLs. The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` (default
-  4 GiB), and a profile image is kept while its account shows it. A suspended account's copies are deleted, where
-  Mastodon keeps them private.
-- A remote account's `avatar`, `header`, `avatar_description` and `header_description` are read from its actor's
-  `icon` and `image` as Mastodon 4.7 reads them (`process_account_service.rb:354-379`: the first value; an embedded
-  `Image`'s `url` and its `summary` else its `name`; any other object's `href` and no description), but a description
-  is cut at 150 code points, where Mastodon keeps 10,000 (`process_account_service.rb:368`). Every description Mastodon
-  writes is within 150, its limit for a local account, and an account is embedded in nearly every answer (a
-  conversation shows 14, a boosted quote 3), so 10,000 would put one conversation past the 8 MiB answer budget and a
-  timeline's heap past half the isolate's memory. An image given by reference rather than embedded is not fetched, so
-  the account has neither the image nor its description; Mastodon fetches it. A value Mastodon cannot read (a numeric
-  `@value`) is none, where Mastodon fails the document. Accepted, 2026-11-15.
-- A remote actor document is read as Mastodon 4.7 reads it, each member by its literal spelling, except that Fedify
-  parses the members Kopje reads from its object (`FEDIFY_MEMBERS` in `src/federation/remote-actor.ts`: the id, type,
-  username, inbox, name, bio, `movedTo`, `alsoKnownAs` and the keys) after JSON-LD expansion. Every other member, in any
-  spelling, is read by spelling or not at all, so none refuses the actor. Mastodon stores the account in two cases where
-  Kopje refuses the actor, because Fedify cannot decode a member it parses: a `publicKey` typed otherwise than a key,
-  and a member the inventory keeps whose name the document's own context maps to another member's IRI (`name` mapped to
-  `icon` and holding a `Document`). A name or bio given only as `nameMap` or `summaryMap` is not read, as Mastodon reads
-  only `name` and `summary`.
-- A remote actor's `manuallyApprovesFollowers`, `discoverable` and `indexable` are read by spelling as Mastodon 4.7.5
-  assigns them, `@json[name] || false` through ActiveModel's boolean cast (`process_account_service.rb:252-256`;
-  `test/fixtures/actor-booleans.json` holds its cast of each value), with two differences. An empty string, which the
-  cast makes nil, leaves the stored `locked` and `indexable` as they are (false for a new account), stores no
-  `discoverable` and stores the rest of the document, where Mastodon's `NOT NULL` `locked` and `indexable` refuse the
-  account's save and nothing of the document is stored. A float zero (`0.0`, `0e0`) is false, where Mastodon's Float
-  is true, as `JSON.parse` does not tell it from `0`. A remote account stored by an earlier release keeps the flags it
-  was read with until its actor document is stored again: when Kopje fetches it (a search, a mention, a key refresh),
-  when the actor delivers an `Update(Person)`, or when a status is fetched by an account whose document is 24 hours
-  old or more (`ACCOUNT_STALE_MS`). Accepted, 2026-11-17.
-- A remote account's profile URL is chosen from its actor's `url` as Mastodon 4.7.5 chooses it
-  (`process_account_service.rb:454-465`, `json_ld_helper.rb:46-61`): one candidate, kept only when it begins with
-  `http://` or `https://` and is on the actor id's host, whatever its scheme and port, and no later candidate once it is
-  refused; an account without one shows its actor id. Kopje compares hosts as the URL parser reads them, where Mastodon
-  compares Addressable's raw host ASCII case-insensitively, so a host spelled with a percent escape, in Unicode where
-  the id's is in punycode or the reverse, or with non-ASCII capitals is kept where Mastodon keeps none; a URL the URL
-  parser does not read (a port past 65535) or past 2,048 bytes once serialized is none, where Mastodon stores it; a kept
-  URL is stored as the URL parser serializes it. Where Mastodon raises and stores no account (a `url` that is a number
-  or `true`, a `Link` whose `href` is neither a string nor null, an array that reaches a value neither a `Link` nor a
-  string before the one it takes, a URL Addressable cannot parse), Kopje stores the account with no profile URL, or with
-  the URL parser's reading of the URL (a tab in the host, which it drops). `test/fixtures/profile-url/urls.json` holds
-  Mastodon's answer for each form. A stored profile URL Kopje does not show, which only an import holds (one that is not
-  http(s), where Mastodon's `url_for` gives none, or one past 2,048 bytes once serialized, where it gives the URL),
-  gives the actor id instead in mentions, announcements, notification fallbacks and the link-card mention test, as the
-  account shows it, and a link to that stored URL is an ordinary link; an actor id that is not http(s), or past 2,048
-  bytes as JSON writes it, shows a `/@username` page instead, as for a local account, where Mastodon shows the id.
-  Accepted, 2026-11-17.
-- A new remote account's `created_at` is its actor's `published` as Mastodon assigns it
-  (`process_account_service.rb:231`, ActiveRecord's time-zone-aware cast in UTC) on the forms `railsTime` in
-  `src/federation/json-shapes.ts` reads: a date, then optionally a time, its seconds and fraction, and a zone (`Z`,
-  `±HH`, `±HHMM` or `±HH:MM`), with a day past the month's end rolled over (`2021-02-29` is 1 March), `24:00` the next
-  midnight and second 60 the next minute, and a day 31 of a shorter month that the offset carries into the next day the
-  last day of the month before, as Ruby's `Time.new` stores it (`2020-04-31T23:59:60-00:01` is 31 March); the fraction
-  is cut to milliseconds, where Mastodon keeps microseconds. Any other value is none and the account is created at the
-  Store's time, a value past 128 characters included, where Mastodon fails the actor: its first save stores the row,
-  then the update every resolve runs (`process_account_service.rb:77,219`) writes nil into the `NOT NULL` column, so the
-  resolve answers 500 and leaves a row with no name or key. Accepted, 2026-11-17. Mastodon reads more forms and stores
-  their time where Kopje stores its own: day-first and named dates, compact and one-digit fields, signed, longer or `BC`
-  years, text after the date or time, week and ordinal dates (read against the current day), an hour alone, `infinity`,
-  zone names and offsets it ignores or reads otherwise, a zone after a date alone, a `.` with no digits or a fraction
-  after the minutes (ignored), other spacing, and a JSON number as it is (`test/fixtures/rails-time.json` lists each
-  form with Mastodon's value). A known account's `created_at` stays the first one Kopje stored and is never later than
-  the time it was stored, where Mastodon assigns `published` on every update, a future time included; so an update whose
-  `published` it cannot cast is applied here, where Mastodon writes nil into the `NOT NULL` column and drops the update.
-- A remote account's `show_featured`, `show_media` and `show_media_replies` change only when its actor's
-  `showFeatured`, `showMedia` or `showRepliesInMedia` is a JSON boolean, and keep their stored values otherwise, as
-  when the key is absent (`process_account_service.rb:258-260`). Mastodon casts any other value as a form value (a
-  non-empty string other than a false value is true) and fails the document on `null` and on an empty string, which
-  casts to `nil`.
 - Images uploaded before still renditions were made keep `avatar_static` and `header_static` equal to the image until
   they are replaced, unless `kopje-admin media-rebuild` makes their missing files, which sets an animated one's still.
 - The `preview_url` of an animated upload (status media included) is a still.
@@ -415,28 +337,6 @@ A pull request that fixes a gap removes the exceptions that cite it.
   came after a `<table>` start tag, where a link misplaced in the table can come first in Mastodon's reading: such a
   page verifies only by a link back among its rel=me hrefs.
 - Converted or imported fields past 16 KiB of JSON or 4 entries are never verified.
-- Remote accounts' fields are checked in the same 5-minute round, after local accounts, not after Mastodon's random
-  0–599 s delay; at most one claim per account per 5 minutes. Only the first 4 shown fields whose value is a link are
-  tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a candidate only when the actor's
-  `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's `property_values`), and its original
-  value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with double-quoted, distinct attributes separated by
-  HTML whitespace, text and `<span>`s of text only, no character reference but `&amp;`, whose href (at most 1,016 bytes
-  of printable ASCII, none of ``"<>\^`{|}``) equals its text and passes the local rule above
-  (`test/field-verification.test.ts` lists what Mastodon accepts beyond this).
-- A remote verified time is kept while the href and the link back stay, where Mastodon re-verifies at every processing
-  of the account (so a revoked rel=me goes unnoticed until the href or the profile URL changes); an unverified link is
-  checked again at a store at most once a day; a pending check expires after a day; accounts stored before the
-  upgrade are checked at their next store. For an account that is not suspended, Mastodon's `only_key` refresh (a key
-  refetch) replaces its fields, dropping their times, and schedules no check; Kopje has no such refresh, every store
-  of the document arms its links as above. A suspended account's document updates its inboxes only, in Kopje and in
-  Mastodon alike, so its fields and their times stay as they were.
-- The link back is the stored, WHATWG-serialized profile URL when it is on the actor id's host (else the actor id), and
-  is compared with rel=me hrefs lowercasing ASCII only, where Mastodon compares the document's raw string with Ruby's
-  Unicode `downcase`; so Kopje's verified set is not a strict subset of Mastodon's (a profile URL written
-  `https://actor.example` matches a backlink to `https://actor.example/`).
-- A verified remote value shows the shortened link Kopje writes for local text: 30 characters shown, where Mastodon
-  shows 31 when the hidden rest would be one character, and `rel="nofollow noopener noreferrer"` without
-  `translate="no"`.
 
 ### Link previews
 
@@ -779,6 +679,107 @@ A pull request that fixes a gap removes the exceptions that cite it.
     accounts reaches it.
 
   Accepted, 2026-11-15.
+
+- A remote account's `avatar` and `header` are Kopje's cached copy on the instance's own origin (`/media/r/…`) once the
+  cron has fetched it, and the remote URL until then or when no copy can be made, where Mastodon shows its own copy or
+  `missing.png`; while a domain block with `reject_media` rules the account's stored domain, both are the default
+  images, as Mastodon's (Media, below). A copy is the remote file's own bytes with their metadata stripped, never
+  converted, cropped or resized. Only JPEG, PNG, GIF and WebP below 2 MiB are cached (Mastodon takes 8 MB), from https
+  URLs, at most 16,777,216 pixels and with no rotation or mirroring in their metadata; anything else (AVIF, HEIC, SVG)
+  keeps its remote URL. `avatar_static` and `header_static` are a still remuxed from the cached file, within 2 MiB: an
+  animated GIF's or WebP's first frame (the WebP frame without its background colour) and an APNG's default image, the
+  cached file itself when it is still or no still can be made; Mastodon makes a still for a GIF or an image it converts.
+  Without a cached copy they equal the remote URLs. The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` (default
+  4 GiB), and a profile image is kept while its account shows it. A suspended account's copies are deleted, where
+  Mastodon keeps them private.
+- A remote account's `avatar`, `header`, `avatar_description` and `header_description` are read from its actor's
+  `icon` and `image` as Mastodon 4.7 reads them (`process_account_service.rb:354-379`: the first value; an embedded
+  `Image`'s `url` and its `summary` else its `name`; any other object's `href` and no description), but a description
+  is cut at 150 code points, where Mastodon keeps 10,000 (`process_account_service.rb:368`). Every description Mastodon
+  writes is within 150, its limit for a local account, and an account is embedded in nearly every answer (a
+  conversation shows 14, a boosted quote 3), so 10,000 would put one conversation past the 8 MiB answer budget and a
+  timeline's heap past half the isolate's memory. An image given by reference rather than embedded is not fetched, so
+  the account has neither the image nor its description; Mastodon fetches it. A value Mastodon cannot read (a numeric
+  `@value`) is none, where Mastodon fails the document. Accepted, 2026-11-15.
+- A remote actor document is read as Mastodon 4.7 reads it, each member by its literal spelling, except that Fedify
+  parses the members Kopje reads from its object (`FEDIFY_MEMBERS` in `src/federation/remote-actor.ts`: the id, type,
+  username, inbox, name, bio, `movedTo`, `alsoKnownAs` and the keys) after JSON-LD expansion. Every other member, in any
+  spelling, is read by spelling or not at all, so none refuses the actor. Mastodon stores the account in two cases where
+  Kopje refuses the actor, because Fedify cannot decode a member it parses: a `publicKey` typed otherwise than a key,
+  and a member the inventory keeps whose name the document's own context maps to another member's IRI (`name` mapped to
+  `icon` and holding a `Document`). A name or bio given only as `nameMap` or `summaryMap` is not read, as Mastodon reads
+  only `name` and `summary`.
+- A remote actor's `manuallyApprovesFollowers`, `discoverable` and `indexable` are read by spelling as Mastodon 4.7.5
+  assigns them, `@json[name] || false` through ActiveModel's boolean cast (`process_account_service.rb:252-256`;
+  `test/fixtures/actor-booleans.json` holds its cast of each value), with two differences. An empty string, which the
+  cast makes nil, leaves the stored `locked` and `indexable` as they are (false for a new account), stores no
+  `discoverable` and stores the rest of the document, where Mastodon's `NOT NULL` `locked` and `indexable` refuse the
+  account's save and nothing of the document is stored. A float zero (`0.0`, `0e0`) is false, where Mastodon's Float
+  is true, as `JSON.parse` does not tell it from `0`. A remote account stored by an earlier release keeps the flags it
+  was read with until its actor document is stored again: when Kopje fetches it (a search, a mention, a key refresh),
+  when the actor delivers an `Update(Person)`, or when a status is fetched by an account whose document is 24 hours
+  old or more (`ACCOUNT_STALE_MS`). Accepted, 2026-11-17.
+- A remote account's profile URL is chosen from its actor's `url` as Mastodon 4.7.5 chooses it
+  (`process_account_service.rb:454-465`, `json_ld_helper.rb:46-61`): one candidate, kept only when it begins with
+  `http://` or `https://` and is on the actor id's host, whatever its scheme and port, and no later candidate once it is
+  refused; an account without one shows its actor id. Kopje compares hosts as the URL parser reads them, where Mastodon
+  compares Addressable's raw host ASCII case-insensitively, so a host spelled with a percent escape, in Unicode where
+  the id's is in punycode or the reverse, or with non-ASCII capitals is kept where Mastodon keeps none; a URL the URL
+  parser does not read (a port past 65535) or past 2,048 bytes once serialized is none, where Mastodon stores it; a kept
+  URL is stored as the URL parser serializes it. Where Mastodon raises and stores no account (a `url` that is a number
+  or `true`, a `Link` whose `href` is neither a string nor null, an array that reaches a value neither a `Link` nor a
+  string before the one it takes, a URL Addressable cannot parse), Kopje stores the account with no profile URL, or with
+  the URL parser's reading of the URL (a tab in the host, which it drops). `test/fixtures/profile-url/urls.json` holds
+  Mastodon's answer for each form. A stored profile URL Kopje does not show, which only an import holds (one that is not
+  http(s), where Mastodon's `url_for` gives none, or one past 2,048 bytes once serialized, where it gives the URL),
+  gives the actor id instead in mentions, announcements, notification fallbacks and the link-card mention test, as the
+  account shows it, and a link to that stored URL is an ordinary link; an actor id that is not http(s), or past 2,048
+  bytes as JSON writes it, shows a `/@username` page instead, as for a local account, where Mastodon shows the id.
+  Accepted, 2026-11-17.
+- A new remote account's `created_at` is its actor's `published` as Mastodon assigns it
+  (`process_account_service.rb:231`, ActiveRecord's time-zone-aware cast in UTC) on the forms `railsTime` in
+  `src/federation/json-shapes.ts` reads: a date, then optionally a time, its seconds and fraction, and a zone (`Z`,
+  `±HH`, `±HHMM` or `±HH:MM`), with a day past the month's end rolled over (`2021-02-29` is 1 March), `24:00` the next
+  midnight and second 60 the next minute, and a day 31 of a shorter month that the offset carries into the next day the
+  last day of the month before, as Ruby's `Time.new` stores it (`2020-04-31T23:59:60-00:01` is 31 March); the fraction
+  is cut to milliseconds, where Mastodon keeps microseconds. Any other value is none and the account is created at the
+  Store's time, a value past 128 characters included, where Mastodon fails the actor: its first save stores the row,
+  then the update every resolve runs (`process_account_service.rb:77,219`) writes nil into the `NOT NULL` column, so the
+  resolve answers 500 and leaves a row with no name or key. Accepted, 2026-11-17. Mastodon reads more forms and stores
+  their time where Kopje stores its own: day-first and named dates, compact and one-digit fields, signed, longer or `BC`
+  years, text after the date or time, week and ordinal dates (read against the current day), an hour alone, `infinity`,
+  zone names and offsets it ignores or reads otherwise, a zone after a date alone, a `.` with no digits or a fraction
+  after the minutes (ignored), other spacing, and a JSON number as it is (`test/fixtures/rails-time.json` lists each
+  form with Mastodon's value). A known account's `created_at` stays the first one Kopje stored and is never later than
+  the time it was stored, where Mastodon assigns `published` on every update, a future time included; so an update whose
+  `published` it cannot cast is applied here, where Mastodon writes nil into the `NOT NULL` column and drops the update.
+- A remote account's `show_featured`, `show_media` and `show_media_replies` change only when its actor's
+  `showFeatured`, `showMedia` or `showRepliesInMedia` is a JSON boolean, and keep their stored values otherwise, as
+  when the key is absent (`process_account_service.rb:258-260`). Mastodon casts any other value as a form value (a
+  non-empty string other than a false value is true) and fails the document on `null` and on an empty string, which
+  casts to `nil`.
+- Remote accounts' fields are checked in the same 5-minute round, after local accounts, not after Mastodon's random
+  0–599 s delay; at most one claim per account per 5 minutes. Only the first 4 shown fields whose value is a link are
+  tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a candidate only when the actor's
+  `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's `property_values`), and its original
+  value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with double-quoted, distinct attributes separated by
+  HTML whitespace, text and `<span>`s of text only, no character reference but `&amp;`, whose href (at most 1,016 bytes
+  of printable ASCII, none of ``"<>\^`{|}``) equals its text and passes the local rule above
+  (`test/field-verification.test.ts` lists what Mastodon accepts beyond this).
+- A remote verified time is kept while the href and the link back stay, where Mastodon re-verifies at every processing
+  of the account (so a revoked rel=me goes unnoticed until the href or the profile URL changes); an unverified link is
+  checked again at a store at most once a day; a pending check expires after a day; accounts stored before the
+  upgrade are checked at their next store. For an account that is not suspended, Mastodon's `only_key` refresh (a key
+  refetch) replaces its fields, dropping their times, and schedules no check; Kopje has no such refresh, every store
+  of the document arms its links as above. A suspended account's document updates its inboxes only, in Kopje and in
+  Mastodon alike, so its fields and their times stay as they were.
+- The link back is the stored, WHATWG-serialized profile URL when it is on the actor id's host (else the actor id), and
+  is compared with rel=me hrefs lowercasing ASCII only, where Mastodon compares the document's raw string with Ruby's
+  Unicode `downcase`; so Kopje's verified set is not a strict subset of Mastodon's (a profile URL written
+  `https://actor.example` matches a backlink to `https://actor.example/`).
+- A verified remote value shows the shortened link Kopje writes for local text: 30 characters shown, where Mastodon
+  shows 31 when the hidden rest would be one character, and `rel="nofollow noopener noreferrer"` without
+  `translate="no"`.
 
 ### Remote collections
 
