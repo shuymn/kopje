@@ -285,10 +285,15 @@ async function walkTurn(turn: Turn, claim: ClaimedWalk): Promise<boolean> {
 
 // One job round (jobs/queue.ts): up to REPLY_WALKS_PER_ROUND walks, claimed one after another. Returns whether a walk
 // is due, or a deletion a gone author's 410 started has its purge a batch left, or a step started a status's removal or
-// left an author's collection sync waiting. A
+// left an author's collection sync waiting. Those three are set on `progress.pending` as the call that records them
+// commits, so a later call that throws loses none (queue.ts runFamilies reads it at the family's error boundary). A
 // Store refusal surfaces as StoreUnavailableError for the caller; a walk whose round died is claimed again after its
 // lease, its charges kept.
-export async function walkReplies(env: Env, deps: InboxDeps): Promise<boolean> {
+export async function walkReplies(
+  env: Env,
+  deps: InboxDeps,
+  progress: { pending: boolean } = { pending: false },
+): Promise<boolean> {
   const build = deps.build(env);
   const store = () => deps.store(env);
   const domain = await callStore(() => store().instanceDomain(build));
@@ -296,9 +301,6 @@ export async function walkReplies(env: Env, deps: InboxDeps): Promise<boolean> {
     return false;
   }
   const config = readConfig(env);
-  // Whether a deletion a 410 started (actor-gone.ts) left its purge a batch, or a step started a status's removal or
-  // left an author's collection sync waiting: the round asks for another.
-  let goneJobs = false;
   const settled = goneSettler(store, build, deps.now);
   const turn: Turn = {
     build,
@@ -316,20 +318,20 @@ export async function walkReplies(env: Env, deps: InboxDeps): Promise<boolean> {
     state: { resolvedUsername: null, source: null, storeError: null, ticket: null },
     settle: async (fetched, uri, revision) => {
       const gone = await settled(fetched, uri, revision);
-      goneJobs ||= gone.jobsPending;
+      progress.pending ||= gone.jobsPending;
       return gone;
     },
     jobsPending: () => {
-      goneJobs = true;
+      progress.pending = true;
     },
   };
   let pending = false;
   for (let w = 0; w < REPLY_WALKS_PER_ROUND; w++) {
     const claim = await callStore<ClaimedWalk | "more" | null>(() => store().claimReplyWalk(build));
     if (claim === null) {
-      return goneJobs;
+      return progress.pending;
     }
     pending = claim === "more" ? true : await walkTurn(turn, claim);
   }
-  return pending || goneJobs;
+  return pending || progress.pending;
 }

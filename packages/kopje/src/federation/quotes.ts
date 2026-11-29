@@ -156,7 +156,9 @@ type Rpc = <T>(call: (store: StoreStub) => Promise<T>) => Promise<T>;
 // work's rechecked fetch_as, a username, or null), so nothing one stage fetched answers another's fetch, and hands it
 // to the Store, which applies it only to the generation, stage and fetch address of the work it read. Returns whether
 // work is left due now: this quote's (unfinished), or another's (a quoted status it stored has a quote of its own, a
-// gone author's purge, the collection sync an author stage's store asked for), for a later round.
+// gone author's purge, the collection sync an author stage's store asked for), for a later round. The last two are set
+// on `run.progress.pending` as the call that records them commits, so a later call that throws loses neither (queue.ts
+// runFamilies reads it at the family's error boundary).
 async function verifyQuote(
   rpc: Rpc,
   build: string,
@@ -164,15 +166,14 @@ async function verifyQuote(
   statusId: string,
   loadersFor: (signer: string | null) => RemoteLoaders,
   now: () => number,
-  run: { generation: number; state: FederationState; settle: SettleGone },
+  run: { generation: number; state: FederationState; settle: SettleGone; progress: { pending: boolean } },
 ): Promise<boolean> {
-  // A gone author's purge, or an author's collection sync, that a stage left waiting.
-  let goneJobs = false;
+  const { progress } = run;
   // The quoted status, its author, the status again (now storable), the stamp, and the decision.
   for (let stage = 0; stage < QUOTE_STAGES; stage++) {
     const work = await rpc((s) => s.quoteWork(build, { statusId, now: now() }));
     if (work === null) {
-      return goneJobs;
+      return progress.pending;
     }
     // The first stage is the claimed work's: if the quote changed since the claim, its outcome is discarded.
     const generation = stage === 0 ? run.generation : work.generation;
@@ -206,7 +207,9 @@ async function verifyQuote(
     }
     // A stored author whose URI answered 410, under the revision read with the stage's work, before its fetch.
     if (gone !== undefined && work.fetch !== null) {
-      goneJobs ||= (await run.settle(gone, work.fetch, work.authorState.revision)).jobsPending;
+      // Settled whatever an earlier stage left pending.
+      const settled = await run.settle(gone, work.fetch, work.authorState.revision);
+      progress.pending ||= settled.jobsPending;
     }
     let result: QuoteVerified;
     try {
@@ -221,11 +224,11 @@ async function verifyQuote(
       await rpc((s) =>
         s.chargeQuote(build, { statusId, generation, stage: work.stage, fetch: work.fetch, now: now() }),
       );
-      return goneJobs;
+      return progress.pending;
     }
-    goneJobs ||= result.syncWaiting === true;
+    progress.pending ||= result.syncWaiting === true;
     if (!result.next) {
-      return goneJobs || !result.done || result.due;
+      return progress.pending || !result.done || result.due;
     }
   }
   return true;
@@ -234,8 +237,12 @@ async function verifyQuote(
 // One job round (jobs/queue.ts): up to QUOTE_ROUND quotes whose work is due, oldest first, claimed for the round, each
 // stage of each with a whole fetch budget of its own, so a heavy or failing quote starves no other. Returns whether
 // more work is due. A Store refusal surfaces as StoreUnavailableError for the caller; a claimed quote whose round died
-// is claimed again after its lease.
-export async function verifyQuotes(env: Env, deps: InboxDeps): Promise<boolean> {
+// is claimed again after its lease. `progress.pending`: work a committed call recorded for a later round (verifyQuote).
+export async function verifyQuotes(
+  env: Env,
+  deps: InboxDeps,
+  progress: { pending: boolean } = { pending: false },
+): Promise<boolean> {
   const build = deps.build(env);
   const store = () => deps.store(env);
   const domain = await callStore(() => store().instanceDomain(build));
@@ -268,6 +275,7 @@ export async function verifyQuotes(env: Env, deps: InboxDeps): Promise<boolean> 
       generation: claimed.generations[i]!,
       state,
       settle,
+      progress,
     });
     if (state.storeError !== null) {
       throw state.storeError;
