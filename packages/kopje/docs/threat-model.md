@@ -5180,9 +5180,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   its typed values kept) take one tail, a backward range of `card_images_expiry` without a sort, the delete re-reading
   at most 64 index entries only when such a row is seen. Of the walked rows, one whose hold is open by its typed values
   is skipped and never dropped, then one past a stored bound is dropped before any update, then one not yet due (its
-  attempt given back, its due time left at its hold's end) is skipped, so no stored row stops a claim; held rows fill
-  the 64 only with more than about 21 claims granted within one hold, while the cron grants 3 a round. Each claim runs
-  alone within 16 seconds (3 ×
+  attempt given back, due a hold after its hold's end, so the round at its hold's end skips it) is skipped, so no stored
+  row stops a claim; held rows fill the 64 only with more than about 21 claims granted within one hold, while the cron
+  grants 3 a round. Each claim runs alone within 16 seconds (3 ×
   16 within the fetches' 50), every Store call and binding call and every output read under its deadline: one GET of
   at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free preflight
   `info()`, the WebP output, its `info()`, and the RGBA output of the same input and transformation for the blurhash),
@@ -5207,12 +5207,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `test/card-image-process.test.ts` ("reads the RGBA within 4 × w × h bytes, refusing one more while it is
   read"), `test/card-images.test.ts` ("claims the CARD_IMAGE_ROUND_CLAIMS rows a card needed last", "walks at most
   CARD_IMAGE_CLAIM_WALK pending rows within their day from the latest", "deletes a walked row whose id fails its
-  projection among the same rows the walk read", "drops a pending row past a stored bound before any update", "drops
-  64 rows whose due time is past its stored rule", "keeps a row whose key is past its stored rule while its hold is
-  open", "keeps a refunded row's rank and its hold end"), `test/card-image-rounds.test.ts` ("stores older healthy
-  images despite a newer malformed pending row", "fetches a fresh image despite three re-shares", "stores a recovered
-  image a fresh card joins just before its day ends", "9422 leaves
-  the claim unattempted", "9422 from the RGBA output keeps the
+  projection among the same rows the walk read", "drops a pending row past a stored bound before any update", "drops 64
+  rows whose due time is past its stored rule", "keeps a row whose key is past its stored rule while its hold is open",
+  "keeps a refunded row's rank: a row queued after it comes first", "caps an unattempted record's due time"),
+  `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer malformed pending row", "fetches a
+  fresh image despite three re-shares", "stores a recovered image a fresh card joins just before its day ends", "9422
+  leaves the claim unattempted", "9422 from the RGBA output keeps the
   image without a blurhash", "stores an image without a blurhash, and stops the round, when the share runs out between
   its outputs", "an RGBA output given up keeps its slot", "cancels an RGBA read given up", "a stalled
   put is unattempted", "starts nothing further once the Store enters maintenance at %s", "derives its budgets, windows

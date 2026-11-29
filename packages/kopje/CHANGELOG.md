@@ -72,7 +72,7 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - The card image round fetches the images that cards needed most recently first. An image ranks by when it was queued
   or last named by a new card, and a retry keeps its rank. A new card's image is claimed in the next round that has a
   fetch and the month's share left (read at the claim), unless the 64 images queued after it are all being fetched or,
-  their fetch given back, waiting out their claim's 5-minute hold. While more images are pending than the rounds
+  their fetch given back, waiting two 5-minute holds from their claim. While more images are pending than the rounds
   fetch, older images wait behind newer ones. A pending image is now dropped a day after the last new card that
   named it, not a day after it was first queued, so under a backlog the images no card has needed for longest are the
   ones dropped. A pending image row whose stored values are past their bounds (written outside the Store's own
