@@ -18,7 +18,7 @@ import { readWindow } from "../src/domain/windows";
 import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { blockDomainIn } from "./domain-block-helpers";
+import { blockDomainIn, numberedLabels } from "./domain-block-helpers";
 import {
   localAccounts,
   type PlannedStatement,
@@ -194,7 +194,7 @@ async function credentialReads(depth: number): Promise<number> {
   let next = 0;
   // `n` new remote requesters of `target`, newest last, every one available: its domain of `depth` labels and its
   // actor id on another host of as many, so that both keys are walked.
-  const labels = Array.from({ length: depth - 2 }, (_, i) => `l${i + 1}`).join(".");
+  const labels = numberedLabels(depth);
   expect(`${labels}.r1.example`.split(".")).toHaveLength(depth);
   const requests = async (n: number, target: string) => {
     const base = String(400000000000000000n + BigInt(next));

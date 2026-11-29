@@ -74,10 +74,11 @@ export function answersOf(key: Uint8Array, blocks: readonly Block[], bound: Boun
   ];
 }
 
-// Whether every maximal run of continuation bytes (0x80-0xBF) of `bytes` directly follows a lead byte (0xC0-0xFF),
-// so SQLite's character functions count the same characters on both runtimes and no dot is inside a character.
-export function grouped(bytes: Uint8Array): boolean {
-  return bytes.every((byte, at) => {
+// Whether some maximal run of continuation bytes (0x80-0xBF) of `bytes` follows no lead byte (0xC0-0xFF), a stray run:
+// without one, SQLite's character functions count the same characters on both runtimes and no dot is inside a
+// character (which holds for valid UTF-8 and for some malformed bytes too).
+export function hasStrayRun(bytes: Uint8Array): boolean {
+  return !bytes.every((byte, at) => {
     if ((byte & 0xc0) !== 0x80) {
       return true;
     }
@@ -220,7 +221,7 @@ export function blockSetsArbitrary(
 export type WalkDb = { all: (sql: string, ...params: (string | number)[]) => Record<string, unknown>[] };
 
 // What one key's check saw, for the property's counts.
-export type KeySeen = { grouped: boolean; past: boolean; nul: boolean; dots: number; matched: number };
+export type KeySeen = { strayRun: boolean; past: boolean; nul: boolean; dots: number; matched: number };
 
 // The production statements a property compares with the reference, over the key bound as hex (?1).
 export type WalkStatements = { rows: string; covered: string; cached: string; presented: string };
@@ -293,7 +294,7 @@ export function checkKey(
   }
   const prefix = prefixOf(key);
   return {
-    grouped: grouped(prefix),
+    strayRun: hasStrayRun(prefix),
     past: expected[0]!.dots < 0,
     nul: prefix.length < key.length,
     dots: Array.from(prefix).filter((byte) => byte === DOT).length,
@@ -305,9 +306,9 @@ export function checkKey(
 export function tally(seen: readonly KeySeen[], bound: Bound): Record<string, number> {
   return {
     keys: seen.length,
-    grouped: seen.filter((s) => s.grouped).length,
-    ungrouped: seen.filter((s) => !s.grouped).length,
-    ungroupedAnchored: seen.filter((s) => !s.grouped && !s.past && s.dots > bound.labels - 1).length,
+    noStrayRun: seen.filter((s) => !s.strayRun).length,
+    strayRun: seen.filter((s) => s.strayRun).length,
+    strayRunAnchored: seen.filter((s) => s.strayRun && !s.past && s.dots > bound.labels - 1).length,
     anchored: seen.filter((s) => !s.past && s.dots > bound.labels - 1).length,
     past: seen.filter((s) => s.past).length,
     nul: seen.filter((s) => s.nul).length,
@@ -316,8 +317,9 @@ export function tally(seen: readonly KeySeen[], bound: Bound): Record<string, nu
   };
 }
 
-// The actor host as main read it from an actor id, by character positions (audience.ts uriTextHostSql's text, kept
-// here as main's): the reference uriHostSql equals on valid UTF-8.
+// The actor host as main cut it from an actor id, by character positions, kept here apart from production (audience.ts
+// uriTextHostSql still cuts inDomainSql's host this way): the byte cut uriHostSql makes of the walk's key equals it when
+// no stray continuation run is involved.
 export const MAIN_URI_HOST = (uri: string) => {
   const rest = `substr(${uri}, instr(${uri}, '://') + 3)`;
   const hostPort = `substr(${rest}, 1, instr(${rest} || '/', '/') - 1)`;
@@ -371,8 +373,8 @@ export const uriHostStatement = (uriHost: (uri: string) => string): string => {
 
 export type UriHostRow = { host: string; hostNull: number; main: string; mainNull: number; third: string };
 
-// A row of uriHostStatement against the reference: a host that is never NULL, uriHostOf's bytes, and main's host where
-// the id is valid UTF-8. Whether it was valid UTF-8.
+// A row of uriHostStatement against the reference: a host that is never NULL, uriHostOf's bytes, and main's character
+// cut where the id has no stray run. Whether it was compared with main's cut.
 export function checkUriHost(bytes: Uint8Array, row: UriHostRow): boolean {
   const at = toHex(bytes);
   if (row.hostNull !== 0 || row.mainNull !== 0) {
@@ -381,7 +383,7 @@ export function checkUriHost(bytes: Uint8Array, row: UriHostRow): boolean {
   if (row.host !== toHex(uriHostOf(bytes, fromHex(row.third)))) {
     throw new Error(`${at}: host ${row.host}, the reference ${toHex(uriHostOf(bytes, fromHex(row.third)))}`);
   }
-  if (!grouped(bytes)) {
+  if (hasStrayRun(bytes)) {
     return false;
   }
   if (row.host !== row.main) {

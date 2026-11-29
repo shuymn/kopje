@@ -13,7 +13,7 @@ import { MAX_ENDORSEMENTS_ANSWERED, NOT_FOLLOWING } from "../src/domain/endorsem
 import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, form, json, registerApp, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { blockDomainIn } from "./domain-block-helpers";
+import { blockDomainIn, numberedLabels } from "./domain-block-helpers";
 import { appToken, plannedRun, remoteAccounts, scansOf, scopedToken, staleStatistics } from "./read-helpers";
 import {
   act,
@@ -532,7 +532,7 @@ async function relationshipReads(depth: number): Promise<number> {
   const LOCALS = 10;
   const REMOTES = MAX_RELATIONSHIP_IDS - LOCALS;
   // `depth` labels; the actor id on another such host.
-  const prefix = Array.from({ length: depth - 2 }, (_, k) => `l${k + 1}`).join(".");
+  const prefix = numberedLabels(depth);
   const deep = (i: number, name: string) => `${prefix}.${name}${i}.example`;
   const remote = (i: number) => String(400000000000000000n + BigInt(i));
   const requested: string[] = [];

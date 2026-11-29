@@ -77,3 +77,8 @@ export async function lengthenKeys(store: StoreStub, labels = 32): Promise<void>
     );
   });
 }
+
+// The leading labels of a name of `depth` labels whose last two the caller gives: l1.l2.….l(depth - 2).
+export function numberedLabels(depth: number): string {
+  return Array.from({ length: depth - 2 }, (_, k) => `l${k + 1}`).join(".");
+}

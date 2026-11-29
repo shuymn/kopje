@@ -15,17 +15,12 @@ import {
 import { actorDomainBlocked } from "../src/domain/instance-domain-blocks";
 import { DNS_NAME_UTF8_BYTES } from "../src/platform/domain-name";
 import {
-  blockSetsArbitrary,
   checkUriHost,
   EMPTY_HOST_URIS,
-  checkKey,
   fromHex,
-  keyArbitrary,
-  type KeySeen,
   literalRows,
   mainWalkRowsSql,
   rowsOf,
-  tally,
   toHex,
   uriArbitrary,
   type UriHostRow,
@@ -34,6 +29,7 @@ import {
   walkStatements,
   type WalkRow,
 } from "./domain-walk-reference";
+import { walkExactness } from "./domain-walk-workerd";
 import { migratedStore } from "./helpers";
 
 // The suffix walk of a domain block's rule (audience.ts ruledSql), through hostCoveredSql. No stored bound limits an
@@ -160,7 +156,8 @@ describe("a domain block's suffix walk", () => {
   });
 
   // The gate (inbox.ts receive's actorDomainBlocked) on adversarial actors, by their host and as stored accounts:
-  // each answer within PATH_MS. Past the bound it is covered unwalked; at it, the walk of 506 labels.
+  // each answer within PATH_MS. Past the bound it is covered unwalked; at it, an input of 506 labels, whose walk starts
+  // at its last MAX_BLOCK_LABELS.
   const PATH_MS = 250;
   it.each([
     ["at the bound, of one-letter labels", `${"z.".repeat(505)}fe`, false],
@@ -447,34 +444,7 @@ describe("the walk over a key's bytes", () => {
   // rule answers as the reference over its bytes (test/domain-walk-reference.ts), under block sets drawn from the
   // reference rows, main's rows, the key, its bytes before a NUL and their tails. The same property runs on Node
   // (test-node/domain-walk-exactness.test.ts) and on the previous runtime (test/main-runtime/).
-  it("walks the literal suffixes of any key's bytes and answers their rule", async () => {
-    const store = await migratedStore();
-    const statements = walkStatements({ hostCoveredSql, hostMediaRejectedSql, presentedMediaRejectedSql });
-    const seen: KeySeen[] = [];
-    await fc.assert(
-      fc.asyncProperty(keyArbitrary(BOUND), fc.gen(), async (key, gen) => {
-        const result = await runInDurableObject(store, (_instance, state) =>
-          checkKey(
-            { all: (sql, ...params) => state.storage.sql.exec(sql, ...params).toArray() },
-            statements,
-            key,
-            (mainRows) => gen(blockSetsArbitrary, key, mainRows, BOUND),
-            BOUND,
-          ),
-        );
-        if ("mismatch" in result) {
-          expect.fail(result.mismatch);
-        }
-        seen.push(result);
-      }),
-      { numRuns: 300 },
-    );
-    const counts = tally(seen, BOUND);
-    console.log(JSON.stringify({ event: "domain_walk_exactness", runtime: "workerd", ...counts }));
-    expect(counts.ungroupedAnchored).toBeGreaterThan(0);
-    expect(counts.past).toBeGreaterThan(0);
-    expect(counts.matched).toBeGreaterThan(0);
-  }, 120_000);
+  it("walks the literal suffixes of any key's bytes and answers their rule", () => walkExactness("workerd"), 120_000);
 
   // Keys with a stray continuation run, whose characters SQLite counts differently from their bytes: a suspend block
   // with reject_media on their eight-label tail covers each and rejects its media in the cache and the presenters
@@ -572,15 +542,16 @@ describe("the actor host the walk keys an account by", () => {
     const rows = await runInDurableObject(store, (_instance, state) =>
       ids.map((bytes) => state.storage.sql.exec<UriHostRow>(statement, toHex(bytes)).one()),
     );
-    // The amendment's witness: main's cut lost the host's last two letters.
+    // An id with a stray continuation run before a.b.c.d.e.f.g.hhh: its host keeps all of a.b.c.d.e.f.g.hhh, where the
+    // character cut ends at a.b.c.d.e.f.g.h.
     expect(rows[0]!.host).toBe(toHex(Uint8Array.from([0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.hhh")])));
     expect(rows[0]!.main).toBe(toHex(Uint8Array.from([0xc2, 0x2e, 0x80, 0x2e, ...asText("a.b.c.d.e.f.g.h")])));
     // An empty host is '', not NULL.
     expect(rows.slice(1, 1 + EMPTY_HOST_URIS.length).map((row) => [row.host, row.hostNull])).toEqual(
       EMPTY_HOST_URIS.map(() => ["", 0]),
     );
-    const valid = ids.filter((bytes, n) => checkUriHost(bytes, rows[n]!)).length;
-    expect(valid).toBeGreaterThan(0);
-    expect(valid).toBeLessThan(ids.length);
+    const compared = ids.filter((bytes, n) => checkUriHost(bytes, rows[n]!)).length;
+    expect(compared).toBeGreaterThan(0);
+    expect(compared).toBeLessThan(ids.length);
   });
 });

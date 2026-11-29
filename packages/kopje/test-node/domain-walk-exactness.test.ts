@@ -57,7 +57,7 @@ describe("the domain-block walk on Node's SQLite", () => {
     const counts = tally(seen, BOUND);
     console.log(JSON.stringify({ event: "domain_walk_exactness", runtime: "node", ...counts }));
     // The generator reached each class the rule distinguishes.
-    expect(counts.ungroupedAnchored).toBeGreaterThan(0);
+    expect(counts.strayRunAnchored).toBeGreaterThan(0);
     expect(counts.past).toBeGreaterThan(0);
     expect(counts.nul).toBeGreaterThan(0);
     expect(counts.matched).toBeGreaterThan(0);
@@ -73,19 +73,19 @@ describe("the domain-block walk on Node's SQLite", () => {
       EMPTY_HOST_URIS.map(() => ["", 0]),
     );
     EMPTY_HOST_URIS.forEach((bytes) => checkUriHost(bytes, read(bytes)));
-    let [valid, malformed] = [0, 0];
+    let [compared, stray] = [0, 0];
     fc.assert(
       fc.property(uriArbitrary(BOUND), (bytes) => {
         if (checkUriHost(bytes, read(bytes))) {
-          valid++;
+          compared++;
         } else {
-          malformed++;
+          stray++;
         }
       }),
       { numRuns: 5_000 },
     );
-    console.log(JSON.stringify({ event: "uri_host_exactness", runtime: "node", grouped: valid, ungrouped: malformed }));
-    expect(Math.min(valid, malformed)).toBeGreaterThan(0);
+    console.log(JSON.stringify({ event: "uri_host_exactness", runtime: "node", compared, strayRun: stray }));
+    expect(Math.min(compared, stray)).toBeGreaterThan(0);
     db.close();
   });
 });
