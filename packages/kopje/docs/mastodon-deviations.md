@@ -1548,10 +1548,20 @@ A pull request that fixes a gap removes the exceptions that cite it.
   the punycode one); a query with a second `@` or a space is none. Resolution (`resolve=true`, a URL) answers a moved
   account, as Mastodon's does. Reason: without `resolve=true`, one ranked sequence cut by `LIMIT` and `OFFSET` skips no
   account. Accepted, 2026-11-29.
-- `resolve=true` is ignored while the instance does not accept writes (the env's `MAINTENANCE=readonly`, the Store's
-  readonly maintenance, an unpublished import): nothing is fetched, and the search answers from local data as without
-  it. Mastodon has no such state and resolves whenever it is asked; Kopje could not store what it fetched then, and a
-  remote server would see a fetch for nothing.
+- `resolve=true` is ignored while the instance does not accept writes: the env's `MAINTENANCE` is not `off`, or the
+  Store refuses writes for a reason in `WRITE_REFUSALS` (`src/platform/store-errors.ts`: its readonly maintenance, a
+  dump's freeze, an unpublished import, an upgrade in progress or one held after a failed phase). Nothing is fetched,
+  and the search answers from local data as without it. Mastodon has no such state and resolves whenever it is asked;
+  Kopje could not store what it fetched then, and a remote server would see a fetch for nothing. Accepted, 2026-11-29.
+- `/api/v2/search` finds a hashtag only in statuses the viewer may see among the newest 500 of each of the viewer's own
+  statuses, boosts, favourites and bookmarks and the newest 2,000 public originals the instance holds
+  (`HASHTAG_LIBRARY_LIMIT` and `HASHTAG_PUBLIC_WINDOW` in `src/domain/search.ts`), so a hashtag used only outside them
+  is not found, even by its exact name. Mastodon 4.7.5 matches every listable hashtag by prefix (`Tag.search_for`,
+  `tag.rb:69,135-145`). The windows bound the search's reads (RES-7). Accepted, 2026-11-29.
+- On both searches a `q` longer than 500 UTF-16 code units answers 400 `Search query is too long (maximum is 500
+  characters)`, and an `offset` past 10,000 answers empty lists (on `/api/v2/search` only with a `type`, since the
+  offset counts only then); Mastodon 4.7.5 bounds neither (`api/v2/search_controller.rb`). The bounds keep a request's
+  input and work bounded (RES-1, RES-3, RES-7). Accepted, 2026-11-29.
 - With `resolve=true`, a URL lookup whose answer is empty whatever it finds (a `type` with an `offset` past 0, or a
   `type` other than `accounts`, `statuses` and `collections`, `hashtags` included) fetches nothing; Mastodon 4.7.5
   fetches and stores the resource first (`search_service.rb:19-20`). A remote server would see a fetch whose result no
