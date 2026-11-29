@@ -1065,10 +1065,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
   authors the collection did not list, after its listed ones, as Mastodon's (`fetch_all_replies_service.rb:33-49`), each
   skipped as Mastodon skips a listed one (published within 5 minutes, or refreshed within 15). Mastodon fetches only
   those whose author has no local follower or a local follow newer than the reply's last update (`unsubscribed`,
-  `fetch_replies_concern.rb:27-33`); Kopje fetches them whoever follows their authors, since it keeps neither a follow's
-  acceptance time nor a status's update time. Kopje examines at most 200 of a node's stored public replies a refresh, in
-  id order from where the node's last examination ended, whichever refresh it was, so a node with more is covered over
-  several refreshes; Mastodon examines all of them each time. A refresh holds 200 statuses where Mastodon's takes up to
+  `fetch_replies_concern.rb:27-33`); Kopje fetches them whoever follows their authors, since it keeps no status's update
+  time. Kopje examines at most 200 of a node's stored public replies a refresh, in id order from where the node's last
+  examination ended, whichever refresh it was, so a node with more is covered over several refreshes; Mastodon examines
+  all of them each time. A refresh holds 200 statuses where Mastodon's takes up to
   1,000: what a refresh had no room for (a stored reply it could not admit, the rest of a collection it could not read)
   is done first at the thread's next refreshes, oldest first, a collection continuing where it stopped, so a reply may
   wait a few refreshes where Mastodon fetches it at once, and a thread wider than a refresh is covered over several.
@@ -1097,7 +1097,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   unordered. The top hashtag is counted by its normalized name, ties by name; a name the hashtag bound leaves out (only
   an imported one can be) is passed over among the 32 most used, and none is shown when all 32 are left out. Accepted,
   2026-11-15.
-- A follow counts in the year its request was made; Mastodon counts the year it was accepted. Accepted, 2026-11-15.
+- A follow accepted before Kopje 0.10.0 counts in the year its request was made, since no acceptance time was stored
+  for it; Mastodon counts the year it was accepted, as Kopje does for a follow accepted since. Accepted, 2026-11-15.
 - `index` lists at most 40 pending reports, newest year first, and the top statuses within the answer budget; Mastodon
   lists every pending report, unordered. Accepted, 2026-11-15.
 - The campaign runs from December 10 to 31 (UTC) by the Store's clock, and is switched off with
@@ -2193,9 +2194,9 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   (dates whose UTC instants give no day answer the total and `data` `[]`). Mastodon sets no bound on the walk. Of the
   range, Mastodon 4.7.5 clamps a `start_at` more than two years before `end_at` to two years before it and answers for
   those two years; Kopje refuses a range past 366 days, so it answers no range the clamp would move.
-- `instance_follows` and `instance_followers` date an accepted request by the request; Mastodon by its acceptance, when
-  it creates the follow (`follow_request.rb:34-35`). Kopje keeps one row from the request to its acceptance and stores
-  no acceptance time, so the daily series puts the follow on the request's day; the totals are the same. Accepted,
+- `instance_follows` and `instance_followers` date a request accepted before Kopje 0.10.0 by the request, since no
+  acceptance time was stored for it; Mastodon dates it by its acceptance, when it creates the follow
+  (`follow_request.rb:33-45`), as Kopje does for a request accepted since. The totals are the same. Accepted,
   2026-11-29.
 - Each request reads the Store; Mastodon caches each measure for 5 minutes.
 
@@ -3275,6 +3276,20 @@ which serves the instance actor's for `Account.representative`, empty)
   `src/domain/audience.ts`). Mastodon's `NotifyService::DropCondition#drop?` checks the direct block only in the
   recipient's direction (`notify_service.rb:114`). An account that blocks the viewer hides everything of
   itself from them (VIS-1 in [threat-model.md](threat-model.md); R15). Accepted, 2026-11-29.
+
+### Accepted follow requests
+
+(`POST /api/v1/follow_requests/:id/authorize`, the unlock of an account, and a remote `Accept` of a local account's
+`Follow`)
+
+The follow takes the acceptance as its time, as the `Follow` Mastodon creates then (`follow_request.rb:33-45`).
+
+- An accepted request keeps its request's place among the account's follows, ordered by id: in
+  `GET /api/v1/accounts/:id/followers` and `/following`, the public follow lists, the ActivityPub `followers` and
+  `following` collections, and the newest accepted follows `GET /api/v2/suggestions` reads. Mastodon creates a new
+  `Follow` with a new id, so it sorts as the newest. Kopje keeps the request's row, since a new one would end what the
+  row's deletion ends (the follower's list membership and endorsement, and the handshake replays of the pair) and move
+  the page cursors past it. Accepted, 2026-11-30.
 
 ### Follow requests from an account that blocks the local one
 

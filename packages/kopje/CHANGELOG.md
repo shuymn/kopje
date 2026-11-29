@@ -69,6 +69,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   unfetched a day after it was queued is dropped as before, but now the oldest are the ones dropped. A link already
   near its day when newer ones arrive can be dropped where it was fetched late before. A link dropped this way gets
   another status's card of the same URL when one fetched within 14 days qualifies.
+- A follow accepted through `POST /api/v1/follow_requests/:id/authorize`, by unlocking the account, or by a remote
+  account's `Accept` now counts from its acceptance, as Mastodon's does: the `for_not_followers` notification policy
+  filters notifications from a follower accepted less than three days ago even when the request is older, the admin
+  measures `instance_follows` and `instance_followers` and an annual report's followers date it by the acceptance, and
+  a suspension's Updates reach an account whose acceptance is recent. Follows accepted before this version keep their
+  request's time.
 
 ### Fixed
 
