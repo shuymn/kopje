@@ -527,6 +527,7 @@ describe("the link timeline’s reads (RES-7)", () => {
         items: page.value.items.length,
         cut: page.value.cut === true,
         window: window?.plan.join(" | ") ?? "",
+        rule: statements[rule]!.plan,
         gate: gate?.plan.join(" | ") ?? "",
       };
     };
@@ -565,6 +566,22 @@ describe("the link timeline’s reads (RES-7)", () => {
       expect(variant.window).toMatch(
         /SEARCH c USING (?:COVERING )?INDEX status_cards_public_link \(final_url=\? AND status_id>\? AND status_id<\?\)/,
       );
+      // The rule over the window: the author by key (linkFeedAuthorSql), its move's target by key (movedRowSql), and
+      // nothing read whole but the window's ids (c), the availability rule's CTE rows and its probe of the suspend
+      // blocks.
+      expect(variant.rule.filter((line) => /^SEARCH (da|pmt)\b/.test(line))).toEqual([
+        expect.stringMatching(/^SEARCH da (?:EXISTS )?USING INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/),
+        "SEARCH pmt USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+      ]);
+      expect(
+        variant.rule.filter(
+          (line) =>
+            line.startsWith("SCAN ") &&
+            !/^SCAN (c VIRTUAL TABLE INDEX \d+:|pv|pk|ps|CONSTANT ROW|main\.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_suspend)$/.test(
+              line,
+            ),
+        ),
+      ).toEqual([]);
       expect(variant.gate).toMatch(/SEARCH t USING PRIMARY KEY \(url=\?\)/);
       expect(variant.gate).toMatch(/SEARCH pn USING PRIMARY KEY \(domain=\?\)/);
     }

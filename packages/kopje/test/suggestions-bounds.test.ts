@@ -181,9 +181,10 @@ describe("suggestions read their windows as ranges (RES-7)", () => {
     await sql(fresh, "ANALYZE");
     expectRanges((await plan(fresh)).plan);
     // Statistics of a small Store, then one source grows to 100,001 follows without them being taken again. Each edge
-    // of its window reads its candidate's row by key (a candidate that is not discoverable included: no index of the
-    // discoverable accounts alone serves the term since 0126_directory_unmoved), so the window adds at most three rows
-    // an edge, whatever the source's size.
+    // of its window reads its candidate's row by key, a candidate that is not discoverable included: the directory's
+    // partial indexes, rebuilt by 0126_directory_unmoved over the accounts that have not moved, cannot serve R39's
+    // candidate predicate (it names no moved_to_account_id IS NULL), where 0021's index of the discoverable accounts
+    // dropped such a candidate at the index. So the window adds at most three rows an edge, whatever the source's size.
     const stale = await store(graph(0, 3, 5));
     await sql(stale, "ANALYZE");
     expect((await sql(stale, "SELECT stat FROM sqlite_stat1 WHERE idx = 'follows_following'")).length).toBe(1);

@@ -253,7 +253,7 @@ describe("the profile directory", () => {
 
   // R12's raw cap (docs/mastodon-deviations.md, Profile directory): with the moved accounts out of the index, a window
   // the viewer's own blocks fill answers short or empty, where moved accounts padded it before 0126. Mastodon answers
-  // [e1, e2] at offset 0.
+  // alice [e1, e2] at offset 0. The anonymous viewer blocks nothing, so the h accounts are listed to it.
   it("comes back empty where the viewer's blocks fill a window that moved accounts no longer pad", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -278,7 +278,7 @@ describe("the profile directory", () => {
     expect(await page("limit=2&offset=4", alice.token)).toEqual([]);
     expect(await page("limit=4", alice.token)).toEqual(["e1@list.example", "e2@list.example"]);
     expect(await page("limit=2")).toEqual(["h1@list.example", "h2@list.example"]);
-    // Without the blocks, the anonymous viewer's first page of the eligible accounts after h is [e1, e2].
+    // The anonymous viewer: h1 and h2 first, then h3 and h4, then e1 and e2 at offset 4.
     expect(await page("limit=2&offset=4")).toEqual(["e1@list.example", "e2@list.example"]);
   });
 
