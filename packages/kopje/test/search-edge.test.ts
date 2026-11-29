@@ -116,6 +116,27 @@ describe("the library's vote window", () => {
     expect(await ids(around)).toEqual([id(0)]);
   }, 60_000);
 
+  // min_id too applies outside the LIMIT: the newest status's vote, cast first, is behind LIBRARY_SOURCE_LIMIT newer
+  // vote rows on older polls, so a min_id just below it, which leaves all those polls out, still finds nothing.
+  it("takes the viewer's newest vote rows before min_id applies", async () => {
+    const polls = LIBRARY_SOURCE_LIMIT / 2;
+    const { h, id, vote, ids } = await voting(polls + 1);
+    const { carol } = h.users;
+    await vote(polls);
+    await sql(
+      h.store,
+      `INSERT INTO poll_votes (poll_id, account_id, choice) SELECT p.status_id, ?, c.choice FROM polls p
+				CROSS JOIN (SELECT 0 AS choice UNION ALL SELECT 1) c WHERE p.status_id < ? ORDER BY p.status_id, c.choice`,
+      carol.id,
+      id(polls),
+    );
+    const above = `&min_id=${BigInt(id(polls)) - 1n}`;
+    expect(await ids(above)).toEqual([]);
+    // The control: with one newer vote row gone, the newest status is within the window and found.
+    await sql(h.store, "DELETE FROM poll_votes WHERE poll_id = ? AND account_id = ? AND choice = 1", id(0), carol.id);
+    expect(await ids(above)).toEqual([id(polls)]);
+  }, 60_000);
+
   // A vote of a past generation, or in a removed poll, names a candidate that a favourite past its own window makes
   // eligible, as searchable_by holds it; another account's vote names none of the viewer's.
   it("finds a status through an old vote when a favourite past its window makes it eligible", async () => {
@@ -291,8 +312,9 @@ describe("search work is bounded (RES-7)", () => {
   }
 
   // Every window of alice's library at its cap (her originals; her boosts, favourites, bookmarks and active mentions of
-  // bob's statuses), then `size` newer statuses of bob's, each with a poll she voted in (two choices) and a silent
-  // mention of her, and the newest a poll she voted in alone (#1888).
+  // bob's statuses), then `size` newer statuses of bob's that do not match, each with a poll she voted in (two choices)
+  // and a silent mention of her, and the newest, the one match, a poll she voted in alone (#1888). It measures the
+  // rows read and the candidate count.
   async function saturated(size: number) {
     const { h } = await fixture();
     const { alice, bob } = h.users;
@@ -359,7 +381,7 @@ describe("search work is bounded (RES-7)", () => {
     const small = await saturated(3000);
     const large = await saturated(12000);
     for (const run of [small, large]) {
-      // Found through the vote alone; the silent mentions are candidates but not results.
+      // The one match, found through the vote alone.
       expect(run.ids).toEqual([run.voted]);
       // Her originals, bob's newest 2,500 she saved, the newest 2,500 silent mentions, and the polls of the newest
       // 2,500 vote rows (the voted status's and those of 1,250 of the silent mentions): each window at its cap.

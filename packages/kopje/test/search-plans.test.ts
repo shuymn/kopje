@@ -17,7 +17,8 @@ import { normalized } from "./sql-text";
 // with the same parameters it returns the same rows and reads no more, under the plan audit's singleton statistics and
 // after ANALYZE, taken once every population exists. The baselines of the own-account and hashtag flows are main's
 // (origin/main 2ab78dd60's, with the domain-block walk and actor host as #1875 reads them); the library flow's is its
-// statement since #1888 (the vote window and the probes) without its window pins, the vote window's included. The
+// statement since #1888 (the vote window and the probes) without the pins on the viewer's originals, favourites,
+// bookmarks, mentions and votes windows (PINNED); the kept boosts' window keeps its pin in both, as on main. The
 // viewer's own key (its statuses, boosts, favourites, bookmarks, mentions and votes) grows in a world small enough that
 // it dominates the statistics, and so do the same rows of the accounts on either side of it; each is counted by its
 // own predicate and asserted to grow. Import-shaped rows: one status in several sources at once, a silent mention (a
