@@ -1729,6 +1729,12 @@ A pull request that fixes a gap removes the exceptions that cite it.
   Mastodon, while Kopje's is hidden only while the suspension lasts; a target suspended at the action and unsuspended
   before that worker runs is notified in Mastodon, never in Kopje.
 - A warning's `appeal` is always `null`: there are no disputes, through which Mastodon files appeals.
+- Kopje serves no `/disputes/strikes/:id` page, which Mastodon 4.7.5's web client links from a `moderation_warning`
+  notification (`moderation_warning.tsx:76`); the warning's text is in the notification itself. Without disputes there
+  is nothing to appeal on such a page. Accepted, 2026-11-29.
+- `type` `disable`, `sensitive` and `silence` answer 422 `Validation failed: Type is not included in the list`, as a
+  type outside the list does, where Mastodon performs them (`admin/account_action.rb:4-10,57-68`). Kopje has none of
+  the three, and refusing is safer than accepting an action without effect. Accepted, 2026-11-14.
 - A warning's `status_ids` is `null` when the named report's stored `status_ids` are not a list of at most 100 18-digit
   ids (only a restored report can hold that); the action still succeeds.
 - Mastodon keeps a strike for `suspend`, for a remote target and with the notification off; Kopje keeps none of them.
