@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "19156ea8cea0de3e7683cd851fef562b6ca0a5e5",
+  "confirmed": "f2292491e8f08a2f95f73095078a036c005943ae",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,7 +12,7 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "b51bf583487ce88895558e7105f3a80c7805c48e"
+      "blob": "71362992e4c239a8d63ad74cbb2ec7cfc46366c0"
     },
     {
       "path": "src/federation/inbound.ts",
@@ -118,7 +118,7 @@
       "path": "src/domain/audience.ts",
       "functions": ["collectionItemShownSql", "inCollectionsSql", "availableSql"],
       "spec": "CollectionConsentKopje.tla Shown, MemberDetail, InCollections and LAvail (R45 and L's availability)",
-      "blob": "0ae2e1a642141144a1798779730a877531761e1d"
+      "blob": "04d62817733bfddaf78d5f21d9a4ce02a0e14e14"
     },
     {
       "path": "src/federation/featured-collections.ts",
