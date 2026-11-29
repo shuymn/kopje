@@ -67,7 +67,7 @@ function localTarget(db: Db, query: string, present: Present): StoredResolution 
   const status = statusTarget(query, domain);
   if (status !== null) {
     const row = targetStatus(db, status);
-    return row === undefined ? none : { kind: "status", id: row.id, quotesDue: false };
+    return row === undefined ? none : { kind: "status", id: row.id };
   }
   const profile = /^\/(@[^/]+)\/?$/.exec(url.pathname);
   if (profile === null) {
@@ -101,7 +101,7 @@ export const resolveInteraction = userWriteOperation.atStoreTime("storeNow")<Res
       const account = available ? presentAccountById(db, id, present) : undefined;
       return account === undefined
         ? notFound
-        : { target: { kind: "account", account }, jobsPending: stored.syncWaiting === true };
+        : { target: { kind: "account", account }, jobsPending: stored.jobsPending === true };
     }
     case "status": {
       const visible = stored.id === undefined ? null : viewableStatusId(db, null, stored.id);
@@ -112,7 +112,7 @@ export const resolveInteraction = userWriteOperation.atStoreTime("storeNow")<Res
           : presentStatus(db, visible, { ...input.present, page: true, viewer: contextOf(null, input.now) });
       return {
         target: status === null ? { kind: "not_found" } : { kind: "status", status },
-        jobsPending: stored.quotesDue || stored.syncWaiting === true,
+        jobsPending: stored.jobsPending === true,
       };
     }
   }

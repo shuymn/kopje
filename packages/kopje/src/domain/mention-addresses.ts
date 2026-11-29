@@ -8,7 +8,13 @@ import { instanceDomainOf } from "./instance-domain";
 import { ticketFor } from "./instance-domain-blocks";
 import { isolated } from "./job-attempts";
 import { readOperation } from "./operation";
-import { type DocumentRevision, type RemoteActorInput, upsertRemoteActor, webfingerUrl } from "./remote-actors";
+import {
+  type DocumentRevision,
+  type Doorbell,
+  type RemoteActorInput,
+  upsertRemoteActor,
+  webfingerUrl,
+} from "./remote-actors";
 import { mentionKey, parseStatusText } from "./status-text";
 
 // Unknown mention addresses of a local post, a scheduled post or an edit (#1558), resolved before the write as
@@ -147,19 +153,18 @@ export function isOwnAccount(key: string, actor: RemoteActorInput): boolean {
 // the address (the holder is mentioned, never invalidated by this path), else upsertRemoteActor under the revision read
 // before the fetch (ID-1; a superseded, covered or refused document stores nothing, a frozen row takes only its routing
 // refresh). Composing then seeks every reference by its key (statuses.ts resolveMentions) and finds whatever row holds
-// the address, under mentionableBySql (R17). `origin`: the author's (ID-5). Returns whether a store whose savepoint
-// committed left a collection sync waiting (StoredActor.syncWaiting), for the caller's jobs round; every account is
-// stored either way.
+// the address, under mentionableBySql (R17). `origin`: the author's (ID-5). `doorbell` is rung when a store whose
+// savepoint committed left a collection sync waiting (StoredActor.syncWaiting); every account is stored either way.
 export function storeMentioned(
   db: Db,
   text: string,
   resolved: readonly ResolvedAddress[],
   origin: string,
   now: number,
-): boolean {
-  let syncWaiting = false;
+  doorbell: Doorbell,
+): void {
   if (resolved.length === 0) {
-    return syncWaiting;
+    return;
   }
   // The keys of the references the text makes, as composing seeks them.
   const keys = new Set(parseStatusText(text).mentions.map(mentionKey));
@@ -178,7 +183,6 @@ export function storeMentioned(
       );
       return holder === undefined ? upsertRemoteActor(db, actor, origin, now, revision) : undefined;
     });
-    syncWaiting ||= stored.ok && typeof stored.value === "object" && stored.value.syncWaiting;
+    doorbell.syncWaiting ||= stored.ok && typeof stored.value === "object" && stored.value.syncWaiting;
   }
-  return syncWaiting;
 }

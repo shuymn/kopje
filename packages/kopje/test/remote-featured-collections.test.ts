@@ -10,7 +10,6 @@ import {
   ITEM_CHECKS_PER_ROUND,
   OWNER_CHECKS_PER_DAY,
 } from "../src/domain/collection-checks";
-import { checkCollectionItems } from "../src/federation/collection-checks";
 import { REQUEST_MAX_BYTES, REQUEST_MAX_FETCHES } from "../src/federation/loader";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
@@ -629,11 +628,11 @@ describe("amplification", () => {
     );
     const clock = { now: (day + 1) * DAY_MS - 100 };
     const held = t.web.hold(entry.featureAuthorization);
-    const round = checkCollectionItems(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => clock.now });
+    const round = checkRound(t, () => clock.now);
     await held.reached;
     clock.now = (day + 1) * DAY_MS + 100;
     held.release();
-    expect((await round).pending).toBe(false);
+    expect(await round).toBe(false);
     expect(await quota(t, ownerId)).toEqual({ day, used: OWNER_CHECKS_PER_DAY });
     expect(await items(t)).toMatchObject([{ state: ACCEPTED }]);
 

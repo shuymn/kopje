@@ -8,21 +8,11 @@ import { handleQueue, jobsRound, STORE_JOB_FAMILIES } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
 import { bearer, json, sql } from "./api-helpers";
 import { countingStore, harness, heldStore, inboxDeps, NOW } from "./app-helpers";
+import { syncsFor } from "./featured-collection-helpers";
 import { fixtureKeyGen, LEGACY } from "./federation-helpers";
 import { completeSetup, migratedStore, deferred } from "./helpers";
 import { mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
-import {
-  ALICE,
-  AS,
-  create,
-  followed,
-  mastodonNote,
-  OTHER,
-  remove,
-  type Setup,
-  setup,
-  statusRow,
-} from "./inbox-status-helpers";
+import { ALICE, create, followed, mastodonNote, OTHER, remove, setup, statusRow } from "./inbox-status-helpers";
 import { failItem } from "./job-item-helpers";
 import { withoutCollections } from "./move-helpers";
 import { QueueSim } from "./queue-sim";
@@ -744,7 +734,6 @@ describe("the replies family (RES-5)", () => {
 // work left, and the round sends the jobs message, though its own work is done. An author naming no collection asks
 // for none. Fails if the family drops what its stores asked for (the sync waits for cron).
 describe("a collection sync a later family's store of an author asks for", () => {
-  const env = (t: Setup) => ({ ...t.env, MAINTENANCE: "off" }) as unknown as Env;
   const cases = (["quotes", "replies"] as const).flatMap((family) =>
     (["new", "stale"] as const).flatMap((author) => [true, false].map((listed) => [family, author, listed] as const)),
   );
@@ -767,8 +756,7 @@ describe("a collection sync a later family's store of an author asks for", () =>
     }
     let done: () => Promise<boolean>;
     if (family === "quotes") {
-      const target = mastodonNote(carol);
-      t.web.serve(target.id, { "@context": AS, ...target });
+      const target = serveNote(t.web, mastodonNote(carol));
       const stamp = `${carol.uri}/quote_authorizations/1`;
       const quote = quoting(bob, target.id, stamp);
       serveStamp(t.web, stamp, carol, quote.id, target.id);
@@ -795,17 +783,9 @@ describe("a collection sync a later family's store of an author asks for", () =>
     }
     await sql(t.store, "DELETE FROM collection_syncs");
     t.queue.pending.length = 0;
-    const syncs = () =>
-      sql(
-        t.store,
-        "SELECT 1 FROM collection_syncs s JOIN accounts a ON a.id = s.account_id WHERE a.uri = ?",
-        carol.uri,
-      );
+    const syncs = () => syncsFor(t, carol.uri);
     return { t, carol, done, syncs };
   }
-
-  const jobsSent = (t: Setup) =>
-    t.queue.pending.map((m) => m.body).filter((body) => (body as { kind: string }).kind === "inbound-jobs");
 
   it.each(cases)(
     "%s, a %s author, listed: %s",
@@ -813,13 +793,13 @@ describe("a collection sync a later family's store of an author asks for", () =>
       const { t, carol, done, syncs } = await authorWork(family, author, listed);
       const from = t.web.fetched.length;
       await jobsRound(
-        env(t),
+        jobsEnv(t.env, t.queue),
         inboxDeps(() => t.store, t.web.loader),
       );
       expect(await done()).toBe(true);
       expect(t.web.fetched.slice(from)).toContain(carol.uri);
       expect(await syncs()).toHaveLength(listed ? 1 : 0);
-      expect(jobsSent(t)).toEqual(listed ? [JOBS] : []);
+      expect(kinds(t.queue, JOBS.kind)).toEqual(listed ? [JOBS] : []);
     },
     60_000,
   );
@@ -856,13 +836,13 @@ describe("a collection sync a later family's store of an author asks for", () =>
       });
       const failures = await failuresOf(() =>
         jobsRound(
-          env(t),
+          jobsEnv(t.env, t.queue),
           inboxDeps(() => store, t.web.loader),
         ),
       );
       expect(failures).toEqual([expect.objectContaining({ family })]);
       expect(await syncs()).toHaveLength(1);
-      expect(jobsSent(t)).toEqual([JOBS]);
+      expect(kinds(t.queue, JOBS.kind)).toEqual([JOBS]);
     },
     60_000,
   );
@@ -907,7 +887,7 @@ describe("a collection sync a later family's store of an author asks for", () =>
       },
     });
     await jobsRound(
-      env(t),
+      jobsEnv(t.env, t.queue),
       inboxDeps(() => store, t.web.loader),
     );
     expect(retargeted).toBe(true);

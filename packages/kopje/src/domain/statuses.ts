@@ -596,8 +596,7 @@ export function preparePost(
     return media;
   }
   // Stored whatever the doorbell holds.
-  const waiting = storeMentioned(db, text, resolved, new URL(author.uri).origin, storeNow);
-  doorbell.syncWaiting ||= waiting;
+  storeMentioned(db, text, resolved, new URL(author.uri).origin, storeNow, doorbell);
   // A stored actor may have taken another handle or domain, so the status replied to and the status quoted, whose
   // judgments read their authors' accounts (canView, R36), are judged again on the accounts as now stored and answered
   // as they are above.
@@ -1223,8 +1222,7 @@ function edited(
     return { status: "invalid", error: "Validation failed: This status has been edited too many times" };
   }
   const author = localAuthor(db, accountId);
-  const mentioned = storeMentioned(db, text, input.resolved ?? [], new URL(author.uri).origin, input.storeNow);
-  doorbell.syncWaiting ||= mentioned;
+  storeMentioned(db, text, input.resolved ?? [], new URL(author.uri).origin, input.storeNow, doorbell);
   const quotedId = quote?.quotedStatusId ?? null;
   const composed = compose(db, text, author, quotedId === null ? null : quoteLink(db, quotedId));
   if (exceedsStatusBounds(composed.content, spoilerText)) {

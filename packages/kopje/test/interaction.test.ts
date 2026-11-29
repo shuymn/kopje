@@ -13,7 +13,7 @@ import { fixtureKeyGen, LEGACY_EMPTY_KEK } from "./federation-helpers";
 import { BUILD } from "./helpers";
 import { MASTODON, mastodonActor, RemoteWeb } from "./inbox-helpers";
 import { AS, mastodonNote } from "./inbox-status-helpers";
-import { withoutCollections } from "./move-helpers";
+import { DEST, withoutCollections } from "./move-helpers";
 import { quoting } from "./quote-helpers";
 import { plannedRun } from "./read-helpers";
 import { seedStatus } from "./status-helpers";
@@ -1027,7 +1027,7 @@ describe("POST /authorize_interaction (look-up)", () => {
   it("asks for a jobs round at once for an account it leaves with a pending move", async () => {
     const t = await world();
     const browser = await signIn(t);
-    t.web.serve(t.bob.uri, { ...withoutCollections(t.bob.document), movedTo: "https://other.example/users/dest" });
+    t.web.serve(t.bob.uri, { ...withoutCollections(t.bob.document), movedTo: DEST });
     const account = await lookUp(t, browser, t.bob.uri);
     expect(account.response.status).toBe(200);
     expect(await sql(t.store, "SELECT move_pending FROM accounts WHERE uri = ?", t.bob.uri)).toEqual([
@@ -1039,7 +1039,7 @@ describe("POST /authorize_interaction (look-up)", () => {
   it("asks for a jobs round at once for a status's author it leaves with a pending move", async () => {
     const t = await world();
     const browser = await signIn(t);
-    t.web.serve(t.bob.uri, { ...withoutCollections(t.bob.document), movedTo: "https://other.example/users/dest" });
+    t.web.serve(t.bob.uri, { ...withoutCollections(t.bob.document), movedTo: DEST });
     const note = servedNote(t);
     expect((await lookUp(t, browser, note.id)).html).toContain("the note");
     expect(await sql(t.store, "SELECT move_pending FROM accounts WHERE uri = ?", t.bob.uri)).toEqual([

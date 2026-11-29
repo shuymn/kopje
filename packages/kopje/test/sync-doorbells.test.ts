@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import { PURGE_BATCH } from "../src/domain/inbox";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { syncsFor } from "./featured-collection-helpers";
 import { MASTODON, mastodonActor, type TestActor } from "./inbox-helpers";
-import { announce, AS, DAVE_URI, followed, mastodonNote, OTHER, type Setup, setup } from "./inbox-status-helpers";
-import { jobsRung, moveActivity, withoutCollections } from "./move-helpers";
+import { announce, AS, DAVE_URI, followed, mastodonNote, type Setup, setup } from "./inbox-status-helpers";
+import { DEST, jobsRung, moveActivity, withoutCollections } from "./move-helpers";
+import { serveNote } from "./reply-walk-helpers";
 
 // A store of a remote actor that leaves a collection sync waiting (StoredActor.syncWaiting) rings the jobs queue, so
 // the sync runs at once rather than at the next cron: search resolution's account (by URI and by address) and status
@@ -15,8 +17,6 @@ import { jobsRung, moveActivity, withoutCollections } from "./move-helpers";
 // (listed), for one naming no collection and a destination Kopje does not know (moved: its pending move), which ring,
 // and for one naming neither (bare), which rings nothing.
 
-const DEST = `${OTHER}/users/dest`;
-
 type Kind = "listed" | "moved" | "bare";
 const KINDS = [
   ["rings for a listed actor", "listed"],
@@ -24,28 +24,19 @@ const KINDS = [
   ["rings for none otherwise", "bare"],
 ] as const satisfies readonly (readonly [string, Kind])[];
 
-const syncs = (t: Setup, uri: string) =>
-  sql(t.store, "SELECT 1 FROM collection_syncs s JOIN accounts a ON a.id = s.account_id WHERE a.uri = ?", uri);
-
 // An actor whose document names its collections (listed), or none, and DEST as its movedTo (moved) or none (bare).
-async function actor(t: Setup, username: string, key: number, kind: Kind): Promise<TestActor> {
-  const served = await mastodonActor(t.web, username, { key });
+async function actor(
+  t: Setup,
+  username: string,
+  key: number,
+  kind: Kind,
+  extra: Record<string, unknown> = {},
+): Promise<TestActor> {
+  const served = await mastodonActor(t.web, username, { key, extra });
   if (kind !== "listed") {
     t.web.serve(served.uri, { ...withoutCollections(served.document), ...(kind === "moved" ? { movedTo: DEST } : {}) });
   }
   return served;
-}
-
-// WebFinger at `username`@mastodon.example naming `uri`.
-function webfinger(t: Setup, username: string, uri: string): void {
-  t.web.serve(
-    `${MASTODON}/.well-known/webfinger?resource=${encodeURIComponent(`acct:${username}@mastodon.example`)}`,
-    {
-      subject: `acct:${username}@mastodon.example`,
-      links: [{ rel: "self", type: "application/activity+json", href: uri }],
-    },
-    "application/jrd+json",
-  );
 }
 
 describe("the doorbell for a collection sync", () => {
@@ -56,14 +47,13 @@ describe("the doorbell for a collection sync", () => {
       `/api/v2/search?resolve=true&type=accounts&q=${encodeURIComponent(carol.uri)}`,
     );
     expect(found.body.accounts).toHaveLength(1);
-    expect(await syncs(t, carol.uri)).toHaveLength(kind === "bare" ? 0 : 1);
+    expect(await syncsFor(t, carol.uri)).toHaveLength(kind === "bare" ? 0 : 1);
     expect(jobsRung(t.queue)).toBe(kind !== "bare");
   });
 
   it.each(KINDS)("search resolution of an account's address %s", async (_name, kind) => {
     const t = await setup();
-    const carol = await actor(t, "carol", 2, kind);
-    webfinger(t, "carol", carol.uri);
+    await actor(t, "carol", 2, kind);
     const found = await t.api<{ accounts: unknown[] }>(
       `/api/v2/search?resolve=true&type=accounts&q=${encodeURIComponent("@carol@mastodon.example")}`,
     );
@@ -74,13 +64,12 @@ describe("the doorbell for a collection sync", () => {
   it.each(KINDS)("search resolution of a status %s", async (_name, kind) => {
     const t = await setup();
     const carol = await actor(t, "carol", 2, kind);
-    const note = mastodonNote(carol);
-    t.web.serve(note.id, { "@context": AS, ...note });
+    const note = serveNote(t.web, mastodonNote(carol));
     const found = await t.api<{ statuses: unknown[] }>(
       `/api/v2/search?resolve=true&type=statuses&q=${encodeURIComponent(note.id)}`,
     );
     expect(found.body.statuses).toHaveLength(1);
-    expect(await syncs(t, carol.uri)).toHaveLength(kind === "bare" ? 0 : 1);
+    expect(await syncsFor(t, carol.uri)).toHaveLength(kind === "bare" ? 0 : 1);
     expect(jobsRung(t.queue)).toBe(kind !== "bare");
   });
 
@@ -115,7 +104,6 @@ describe("the doorbell for a collection sync", () => {
       refreshed === null ? null : NOW,
     );
     const carol = await actor(t, "carol", 2, "bare");
-    webfinger(t, "carol", carol.uri);
     const found = await t.api<{ accounts: unknown[] }>(
       `/api/v2/search?resolve=true&type=accounts&q=${encodeURIComponent("@carol@mastodon.example")}`,
     );
@@ -123,8 +111,8 @@ describe("the doorbell for a collection sync", () => {
     expect(await sql(t.store, "SELECT username FROM accounts WHERE uri = ?", holder)).toEqual([
       { username: "! 400000000000000001" },
     ]);
-    expect(await syncs(t, carol.uri)).toEqual([]);
-    expect(await syncs(t, holder)).toHaveLength(refreshed === null ? 1 : 0);
+    expect(await syncsFor(t, carol.uri)).toEqual([]);
+    expect(await syncsFor(t, holder)).toHaveLength(refreshed === null ? 1 : 0);
     expect(jobsRung(t.queue)).toBe(refreshed === null);
   });
 
@@ -163,11 +151,10 @@ describe("the doorbell for a collection sync", () => {
     const bob = await mastodonActor(t.web, "bob");
     await followed(t, bob);
     const carol = await actor(t, "carol", 2, kind);
-    const note = mastodonNote(carol);
-    t.web.serve(note.id, { "@context": AS, ...note });
+    const note = serveNote(t.web, mastodonNote(carol));
     t.queue.pending.length = 0;
     expect(await t.post(bob, announce(bob, note.id))).toBe(202);
-    expect(await syncs(t, carol.uri)).toHaveLength(kind === "bare" ? 0 : 1);
+    expect(await syncsFor(t, carol.uri)).toHaveLength(kind === "bare" ? 0 : 1);
     expect(jobsRung(t.queue)).toBe(kind !== "bare");
   });
 
@@ -181,8 +168,7 @@ describe("the doorbell for a collection sync", () => {
     const rotated = await mastodonActor(t.web, "bob", { key: 2 });
     t.web.serve(rotated.uri, { ...rotated.document, movedTo: DEST });
     const carol = await actor(t, "carol", 3, "bare");
-    const note = mastodonNote(carol);
-    t.web.serve(note.id, { "@context": AS, ...note });
+    const note = serveNote(t.web, mastodonNote(carol));
     t.queue.pending.length = 0;
     expect(await t.post(rotated, announce(rotated, note.id))).toBe(202);
     expect(await sql(t.store, "SELECT move_pending AS pending FROM accounts WHERE uri = ?", bob.uri)).toEqual([
@@ -213,8 +199,7 @@ describe("the doorbell for a collection sync", () => {
     ).toBe(202);
     await sql(t.store, "DELETE FROM collection_syncs");
     await sql(t.store, "UPDATE accounts SET fetched_at = '2000-01-01T00:00:00.000Z' WHERE uri = ?", carol.uri);
-    const note = mastodonNote(carol);
-    t.web.serve(note.id, { "@context": AS, ...note });
+    const note = serveNote(t.web, mastodonNote(carol));
     if (status === 404) {
       t.web.fail(carol.uri, 404);
     }
@@ -223,7 +208,7 @@ describe("the doorbell for a collection sync", () => {
     expect(await t.post(bob, announce(bob, note.id))).toBe(202);
     expect(t.web.fetched.slice(from)).toContain(carol.uri);
     const rings = status === 200 && kind !== "bare";
-    expect(await syncs(t, carol.uri)).toHaveLength(rings ? 1 : 0);
+    expect(await syncsFor(t, carol.uri)).toHaveLength(rings ? 1 : 0);
     expect(jobsRung(t.queue)).toBe(rings);
   });
 
@@ -233,16 +218,14 @@ describe("the doorbell for a collection sync", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, { "@context": AS, id: `${bob.uri}#follows/1`, type: "Follow", actor: bob.uri, object: DAVE_URI });
-    const bob2 = await mastodonActor(t.web, "bob2", { key: 2 });
-    const document = kind === "listed" ? bob2.document : withoutCollections(bob2.document);
-    t.web.serve(bob2.uri, { ...document, alsoKnownAs: [bob.uri], ...(kind === "moved" ? { movedTo: DEST } : {}) });
+    const bob2 = await actor(t, "bob2", 2, kind, { alsoKnownAs: [bob.uri] });
     t.queue.pending.length = 0;
     const move = moveActivity(bob, bob2.uri);
     expect(await t.post(bob, move)).toBe(202);
     expect(
       await sql(t.store, "SELECT done_at IS NOT NULL AS done FROM inbound_jobs WHERE key = ?", String(move.id)),
     ).toEqual([{ done: 1 }]);
-    expect(await syncs(t, bob2.uri)).toHaveLength(kind === "bare" ? 0 : 1);
+    expect(await syncsFor(t, bob2.uri)).toHaveLength(kind === "bare" ? 0 : 1);
     expect(jobsRung(t.queue)).toBe(kind !== "bare");
   });
 });

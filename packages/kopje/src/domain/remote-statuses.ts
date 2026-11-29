@@ -40,12 +40,14 @@ import { linkQuotes, promoteQuote, QUOTE_HOPS, quoteArrival, quoteDue, recordQuo
 import { withinRealTimeWindow } from "./real-time-window";
 import {
   type DocumentRevision,
+  type Doorbell,
   remoteAccount,
   type RemoteActorInput,
   type RemoteRow,
   subpolicyReader,
   upsertRemoteActor,
   webfingerUrl,
+  withDoorbell,
 } from "./remote-actors";
 import {
   applyFeaturedCollection,
@@ -1057,14 +1059,14 @@ export type ResolveResult = {
   jobsPending?: boolean;
 };
 
-// What a resolution stored, by id: the account, status or remote collection the query names, or nothing. quotesDue: the
-// status has a quote whose verification is due; syncWaiting: the store of the account, or of the status's author, left
-// a collection sync waiting (StoredActor). Either asks the Worker for a job round.
-export type StoredResolution =
-  | { kind: "account"; id: string | undefined; syncWaiting?: boolean }
-  | { kind: "status"; id: string | undefined; quotesDue: boolean; syncWaiting?: boolean }
+// What a resolution stored, by id: the account, status or remote collection the query names, or nothing. jobsPending:
+// the status has a quote whose verification is due, or the store of the account or status's author left a collection
+// sync waiting (StoredActor). Either asks the Worker for a job round.
+export type StoredResolution = (
+  | { kind: "account" | "status"; id: string | undefined }
   | { kind: "collection"; id: string }
-  | { kind: "none" };
+  | { kind: "none" }
+) & { jobsPending?: boolean };
 
 // Mastodon 4.7.5's ResolveURLService::USERNAME_STATUS_RE: `/@`, Account::USERNAME_RE (case-insensitive, which Ruby's
 // case folding extends to U+017F and U+212A), `/`, an optional `statuses/` and an id, at the end of the path (`\Z`,
@@ -1114,7 +1116,7 @@ function storedStatus(db: Db, uri: string, guessed: string | null, now: number):
     return null;
   }
   promoteQuote(db, row.id, quoteArrival(db, row.account_id, null), now);
-  return { kind: "status", id: row.id, quotesDue: quoteDue(db, row.id, now) };
+  return { kind: "status", id: row.id, jobsPending: quoteDue(db, row.id, now) };
 }
 
 // Stores what was resolved with the validation of inbound activities (ID-3, ID-7, HTML-1, HTML-3, RES-4): the one
@@ -1127,26 +1129,26 @@ function storedStatus(db: Db, uri: string, guessed: string | null, now: number):
 // after a 401, 403 or 404, for a viewer only (Mastodon's on_behalf_of), the stored status whose uri it is or that its
 // web address names (guessedStatusUri); nothing otherwise, and for an address. Nothing stored is removed on any branch
 // (ID-7).
-export function storeResolved(
+export const storeResolved = withDoorbell(storeResolution);
+
+function storeResolution(
+  doorbell: Doorbell,
   db: Db,
   { query, resolved, now, storeNow, origin }: Pick<ResolveInput, "query" | "resolved" | "now" | "storeNow" | "origin">,
   viewer: boolean,
 ): StoredResolution {
-  const storedActor = (
-    actor: RemoteActorInput,
-    revision: DocumentRevision,
-  ): (RemoteRow & { syncWaiting: boolean }) | undefined => {
+  const storedActor = (actor: RemoteActorInput, revision: DocumentRevision): RemoteRow | undefined => {
     const stored = upsertRemoteActor(db, actor, origin, now, revision);
     if (stored === "superseded") {
-      const row = remoteAccount(db, actor.uri);
-      return row === undefined ? undefined : { ...row, syncWaiting: false };
+      return remoteAccount(db, actor.uri);
     }
+    doorbell.syncWaiting ||= stored?.syncWaiting === true;
     return stored;
   };
   switch (resolved.kind) {
     case "account": {
       const stored = storedActor(resolved.actor, resolved.revision);
-      return { kind: "account", id: stored?.id, syncWaiting: stored?.syncWaiting === true };
+      return { kind: "account", id: stored?.id };
     }
     case "status": {
       const author = storedActor(resolved.author, resolved.revision);
@@ -1164,8 +1166,7 @@ export function storeResolved(
       return {
         kind: "status",
         id: stored.statusId,
-        quotesDue: stored.statusId !== undefined && quoteDue(db, stored.statusId, now),
-        syncWaiting: author.syncWaiting,
+        jobsPending: stored.statusId !== undefined && quoteDue(db, stored.statusId, now),
       };
     }
     case "collection": {
@@ -1295,7 +1296,7 @@ function localSearchTarget(db: Db, query: string, now: number): StoredResolution
       `SELECT 1 AS x FROM statuses INDEXED BY ${STATUSES_ID_INDEX} WHERE id = ?1 AND reblog_of_id IS NULL`,
       id,
     ) !== undefined;
-  return original ? { kind: "status", id, quotesDue: false } : none;
+  return original ? { kind: "status", id } : none;
 }
 
 // Stores what was resolved (storeResolved), then answers with it only if the viewer may see it (VIS-1): an account
@@ -1336,9 +1337,9 @@ export const resolveSearch = userWriteOperation.atStoreTime("storeNow")<ResolveI
       : fetched;
   switch (stored.kind) {
     case "account":
-      return { ...account(stored.id), jobsPending: stored.syncWaiting === true };
+      return { ...account(stored.id), jobsPending: stored.jobsPending === true };
     case "status":
-      return { ...status(stored.id), jobsPending: stored.quotesDue || stored.syncWaiting === true };
+      return { ...status(stored.id), jobsPending: stored.jobsPending === true };
     case "collection": {
       const shown = shownCollection(db, stored.id, accountId, input.present.origin);
       return { accounts: [], statuses: [], collections: shown === null ? [] : [shown] };

@@ -119,6 +119,7 @@ import {
   unavailableRemote,
   revisionHolds,
   refreshRouting,
+  withDoorbell,
   type Doorbell,
 } from "./remote-actors";
 import {
@@ -3967,9 +3968,11 @@ const HANDLERS: { [T in InboundActivity["type"]]: Handler<T> } = {
   FeatureRequest: featureRequest,
 };
 
+const receiveWithDoorbell = withDoorbell(receive);
+
 export const receiveActivity = writeOperation.atStoreTime("storeNow")<StoreReceiveInput, ReceiveAnswer>((db, input) => {
   const before = outboundMark(db);
-  const { need, ...result } = receive(db, input);
+  const { need, ...result } = receiveWithDoorbell(db, input);
   const answer = { ...result, delivers: outboundSince(db, before) };
   if (need === undefined) {
     return answer;
@@ -3990,7 +3993,7 @@ const SUSPENDED_ADMITS: ReadonlySet<InboundActivity["type"]> = new Set([
   "Reject",
 ]);
 
-function receive(db: Db, input: StoreReceiveInput): ReceiveResult {
+function receive(doorbell: Doorbell, db: Db, input: StoreReceiveInput): ReceiveResult {
   const { activity, actorUri, now, origin } = input;
   sweep(db, now);
   // ID-1/ID-3, again where it is written: a remote actor only, and an activity id, when present, of its origin.
@@ -4070,17 +4073,13 @@ function receive(db: Db, input: StoreReceiveInput): ReceiveResult {
   // again (delivery-hosts.ts clearSenderHost), as Mastodon's inbox resets its signer's inbox host.
   clearSenderHost(db, actor.id);
   const handler = HANDLERS[activity.type] as Handler<typeof activity.type>;
-  const doorbell: Doorbell = { syncWaiting: false };
   const result = handler(db, actor, activity, { ...input, doorbell });
   // A sync of the actor's collections was asked for, or quotes have verification work due, or a create walk is, or an
   // actor this call stored (a boosted original's author, a Move's target) left a sync waiting (only the job rounds
   // verify, walk and sync them): the Worker asks the Queue for a round (cron runs one regardless).
-  const waiting =
-    ("syncWaiting" in actor && actor.syncWaiting) ||
-    doorbell.syncWaiting ||
-    quotesDue(db, now) ||
-    createWalkDue(db, input.storeNow);
-  return waiting ? { ...result, jobsPending: true } : result;
+  doorbell.syncWaiting = ("syncWaiting" in actor && actor.syncWaiting === true) || doorbell.syncWaiting;
+  const otherWorkDue = !doorbell.syncWaiting && (quotesDue(db, now) || createWalkDue(db, input.storeNow));
+  return otherWorkDue ? { ...result, jobsPending: true } : result;
 }
 
 // Whether the actor's purge has a batch that may run now (a backing-off or parked one waits for its round).

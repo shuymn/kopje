@@ -142,7 +142,7 @@ export type Doorbell = { syncWaiting: boolean };
 // answer is (a refusal after the store included: the store commits with it), so the Worker asks the Queue for a round.
 export function withDoorbell<A extends unknown[], R extends object>(
   run: (doorbell: Doorbell, ...args: A) => R,
-): (...args: A) => R & { jobsPending?: true } {
+): (...args: A) => R | (R & { jobsPending: true }) {
   return (...args) => {
     const doorbell: Doorbell = { syncWaiting: false };
     const result = run(doorbell, ...args);
