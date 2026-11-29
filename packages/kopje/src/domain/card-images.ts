@@ -31,10 +31,12 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued more than CARD_IMAGE_EXPIRE_MS ago (never an open hold), then, only
 //   while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK stored rows from its
 //   cursor (a row no status_cards row names gets a tombstone due at once and is deleted), then walks at most
-//   CARD_IMAGE_CLAIM_WALK due rows by (due_at, id): each is deleted (unreferenced: C0; given up, expired or a counter
-//   past its range: C1) or claimed with one of the Worker's tokens, until the round's claims, the tokens or the month's
-//   share (C2) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. The rows after that
-//   point are untouched.
+//   CARD_IMAGE_CLAIM_WALK due rows by (due_at, id) from the latest (a row whose id fails its projection deleted first,
+//   among the same rows): each is deleted (unreferenced: C0; given up, expired or a counter past its range: C1) or
+//   claimed with one of the Worker's tokens, until the round's claims, the tokens or the month's share (C2) run out; a
+//   token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. The rows after that point are untouched. The
+//   latest first, so a new card's image comes within a round while more images are due than the rounds fetch; under
+//   such a backlog the oldest rows wait and expire instead (docs/mastodon-deviations.md, the card image entry).
 // - A claim inserts its tombstone (media_orphans: token, id, due CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS after it), so a
 //   put that lands after the claim ends is deleted by reconciliation (mastodon/media.ts reconcileMedia); a stored
 //   record moves the token to the row and deletes the tombstone in one transaction.
@@ -144,6 +146,13 @@ const WALKED = `${ID_SQL} AS id, CASE WHEN NOT (${cardUrlPastSql("source_url", f
 	${storedCountSql("attempts", CARD_IMAGE_MAX_ATTEMPTS)} AS attempts, ${storedCountSql("claim")} AS claim,
 	${storedCountSql("enqueued_at")} AS enqueued`;
 
+// The walk's rows, the due ones from the latest: both statements that read it (the walk and the delete of the rows
+// whose id fails its projection, which runs before the loop changes any) take this tail, so with the same ?1 in one
+// transaction they pick the same rows. A backward walk of card_images_due, without a sort: the id is qualified, since
+// a bare one would name WALKED's projection, which the index does not order.
+const WALK_SQL = `FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at <= ?1
+	ORDER BY due_at DESC, card_images.id DESC LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
+
 // Whether no status_cards row names the image ?1: one seek of the link index.
 const UNREFERENCED = `NOT EXISTS (SELECT 1 FROM status_cards INDEXED BY ${CARD_IMAGE_LINK_INDEX} WHERE image_id = ?1)`;
 
@@ -227,11 +236,12 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   if (claimable === 0) {
     return out;
   }
-  const walk = db.all<Walked>(
-    `SELECT ${WALKED} FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at <= ?1
-		ORDER BY due_at, id LIMIT ${CARD_IMAGE_CLAIM_WALK}`,
-    now,
-  );
+  const walk = db.all<Walked>(`SELECT ${WALKED} ${WALK_SQL}`, now);
+  // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same walk, before the
+  // loop changes any of its rows.
+  if (walk.some((row) => row.id === null)) {
+    db.run(`DELETE FROM card_images WHERE id IN (SELECT id ${WALK_SQL}) AND ${ID_SQL} IS NULL`, now);
+  }
   let next = 0;
   for (const row of walk) {
     const { id, url, attempts, claim, enqueued } = row;
@@ -283,14 +293,6 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
     if (out.claims.length >= claimable || next >= given.length) {
       break;
     }
-  }
-  // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same walk.
-  if (walk.some((row) => row.id === null)) {
-    db.run(
-      `DELETE FROM card_images WHERE id IN (SELECT id FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX}
-				WHERE due_at <= ?1 ORDER BY due_at, id LIMIT ${CARD_IMAGE_CLAIM_WALK}) AND ${ID_SQL} IS NULL`,
-      now,
-    );
   }
   return out;
 });
