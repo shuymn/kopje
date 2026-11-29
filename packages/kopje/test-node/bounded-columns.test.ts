@@ -424,6 +424,9 @@ const SAFE_INTERPOLATIONS = new Set([
   "mayQuoteSql",
   "mutesSql",
   "notificationPolicySql",
+  // Whether a card image row holds a value past its stored bound, the bounds trigger's predicate: a predicate
+  // (platform/stored-bounds.ts).
+  "cardImagePastBoundSql",
   // Whether a value is no cached oEmbed template: a predicate (platform/stored-bounds.ts).
   "oembedTemplatePastSql",
   "participantsSql",

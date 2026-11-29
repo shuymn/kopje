@@ -418,6 +418,29 @@ describe("the card image round", () => {
     await env.MEDIA.delete(`files/${row!.token}/full`);
   });
 
+  it("stores older healthy images despite a newer malformed pending row", async () => {
+    const w = await cardWorld(SHARE);
+    await withImages(w, CARD_IMAGE_ROUND_CLAIMS + 1);
+    // The rows share one rank, so the highest id comes first: it is past a bound no other term reads.
+    const rows = await w.images();
+    const [trigger] = await sql<{ sql: string }>(
+      w.h.store,
+      "SELECT sql FROM sqlite_master WHERE name = 'card_images_bounds_update'",
+    );
+    await sql(w.h.store, "DROP TRIGGER card_images_bounds_update");
+    try {
+      await sql(w.h.store, "UPDATE card_images SET width = 0 WHERE id = ?", rows.at(-1)!.id);
+    } finally {
+      await sql(w.h.store, trigger!.sql);
+    }
+    expect(await w.imageRound()).toMatchObject({ claimed: CARD_IMAGE_ROUND_CLAIMS, stored: CARD_IMAGE_ROUND_CLAIMS });
+    const left = await w.images();
+    expect(left.map((row) => row.id)).not.toContain(rows.at(-1)!.id);
+    for (const row of left) {
+      await env.MEDIA.delete(`files/${row.token}/full`);
+    }
+  });
+
   it("9422 from the RGBA output keeps the image without a blurhash and releases the rest of the round", async () => {
     const w = await cardWorld(SHARE);
     await withImages(w, 3);

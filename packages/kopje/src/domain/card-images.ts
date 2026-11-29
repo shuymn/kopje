@@ -20,10 +20,10 @@ import { setState, state } from "./kopje-state";
 import { MEDIA_TOKEN_FREE_SQL, ORPHAN_GRACE_MS } from "./media";
 import { mediaDeleteOperation, writeOperation } from "./operation";
 
-// Card images (Mastodon's PreviewCard image, app/models/preview_card.rb remotable_attachment :image, LIMIT, v4.7.5): the
-// Store's part, the only module that writes card_images (migration 0070_card_images). The Worker's part, a cron round
-// that fetches, re-encodes and stores each image, is federation/card-images.ts. A row holds one image source URL,
-// pending or stored; status_cards rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts
+// Card images (Mastodon's PreviewCard image, app/models/preview_card.rb remotable_attachment :image, LIMIT, v4.7.5):
+// the Store's part, the only module that writes card_images (migration 0070_card_images). The Worker's part, a cron
+// round that fetches, re-encodes and stores each image, is federation/card-images.ts. A row holds one image source
+// URL, pending or stored; status_cards rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts
 // recordCard, the donor copy):
 //
 // - Record (link-cards.ts recordCard, linkCardImage): an attached card with an image_url takes a stored row of that URL
@@ -32,16 +32,16 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   needs it), else a new pending row: at most one row written.
 // - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) first expires at most
 //   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued (or last joined) more than CARD_IMAGE_EXPIRE_MS ago (never an open
-//   hold), then, only
-//   while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK stored rows from its
-//   cursor (a row no status_cards row names gets a tombstone due at once and is deleted), then walks at most
-//   CARD_IMAGE_CLAIM_WALK pending rows within their day by (enqueued_at, id) from the latest (a row whose id fails its
-//   projection deleted first, among the same rows; an open hold skipped): each is deleted (unreferenced: C0; given up
-//   or a counter past its range: C1) or claimed with one of the Worker's tokens, until the round's claims, the tokens
-//   or the month's share (C2) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. The rows
-//   after that point are untouched. The latest first, so a new card's image comes within a round while more images are
-//   pending than the rounds fetch, and a release or refund (due_at) never changes a row's rank; under such a backlog
-//   the oldest rows wait and expire instead (docs/mastodon-deviations.md, the card image entry).
+//   hold), then, only while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK
+//   stored rows from its cursor (a row no status_cards row names gets a tombstone due at once and is deleted), then
+//   walks at most CARD_IMAGE_CLAIM_WALK pending rows within their day by (enqueued_at, id) from the latest (a row whose
+//   id fails its projection deleted first, among the same rows; an open hold skipped): each is deleted (unreferenced:
+//   C0; past a stored bound, given up or a counter past its range: C1) or claimed with one of the Worker's tokens,
+//   until the round's claims, the tokens or the month's share (C2) run out; a token any owner holds
+//   (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. The rows after that point are untouched. The latest first, so a new
+//   card's image comes within a round while more images are pending than the rounds fetch, and a release or refund
+//   (due_at) never changes a row's rank; under such a backlog the oldest rows wait and expire instead
+//   (docs/mastodon-deviations.md, the card image entry).
 // - A claim inserts its tombstone (media_orphans: token, id, due CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS after it), so a
 //   put that lands after the claim ends is deleted by reconciliation (mastodon/media.ts reconcileMedia); a stored
 //   record moves the token to the row and deletes the tombstone in one transaction.
@@ -161,6 +161,8 @@ type Walked = {
   id: string | null;
   // 1 when the row is due (not an open hold).
   due: number;
+  // 1 when a stored value of the row is past its bound (card_images_bounds_update's predicate).
+  past: number;
   url: string | null;
   attempts: number | null;
   claim: number | null;
@@ -265,7 +267,11 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   if (claimable === 0) {
     return out;
   }
-  const walk = db.all<Walked>(`SELECT ${WALKED}, due_at <= ?2 AS due ${WALK_SQL}`, cutoff, now);
+  const walk = db.all<Walked>(
+    `SELECT ${WALKED}, due_at <= ?2 AS due, ${cardImagePastBoundSql("card_images")} AS past ${WALK_SQL}`,
+    cutoff,
+    now,
+  );
   // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same walk, before the
   // loop changes any of its rows.
   if (walk.some((row) => row.id === null)) {
@@ -273,7 +279,7 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   }
   let next = 0;
   for (const row of walk) {
-    const { id, due, url, attempts, claim, enqueued } = row;
+    const { id, due, past, url, attempts, claim, enqueued } = row;
     // Deleted above; or not due (an open hold): skipped, without a write, keeping its rank.
     if (id === null || due !== 1) {
       continue;
@@ -282,8 +288,10 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
       out.dropped++;
       db.run("DELETE FROM card_images WHERE id = ?1", id);
     };
-    // C1: a counter past its range or given up (the walk reads no row past its day); C0: unreferenced.
-    if (url === null || attempts === null || claim === null || enqueued === null) {
+    // C1: a stored value past its bound, dropped by key before any update could abort the claim on it (an open hold
+    // was skipped above, so its claim's record may still store over it); then a counter past its range or given up
+    // (the walk reads no row past its day); C0: unreferenced.
+    if (past === 1 || url === null || attempts === null || claim === null || enqueued === null) {
       drop();
       continue;
     }

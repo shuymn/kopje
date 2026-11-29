@@ -789,6 +789,42 @@ describe("the claim (claimCardImages)", () => {
     expect(await imageRow(w, y!)).toMatchObject({ attempts: 2, claim: 3 });
   });
 
+  it("drops a pending row past a stored bound before any update, and skips one held, whose claim still stores over it", async () => {
+    const w = await cardWorld();
+    const ids = await seedPending(w, 1, CARD_IMAGE_ROUND_CLAIMS + 1);
+    await rankOpposite(w, ids);
+    // The latest past a bound no other term reads (a pending row with a width), as an import leaves it.
+    const corrupt = (v: CardWorld, id: string) =>
+      bypassingBounds(v, "card_images_bounds_update", () =>
+        sql(v.h.store, "UPDATE card_images SET width = 0 WHERE id = ?", id),
+      );
+    await corrupt(w, ids[0]!);
+    const claimed = await claim(w, [token(1), token(2), token(3)]);
+    expect(claimed).toMatchObject({ dropped: 1 });
+    expect(claimed.claims.map((c) => c.id)).toEqual(ids.slice(1));
+    expect(await imageRow(w, ids[0]!)).toBeUndefined();
+
+    // Held: corrupted during its hold, skipped by the next claim, and its claim's record stores over it.
+    const v = await cardWorld();
+    const rows = await seedPending(v, 1, CARD_IMAGE_ROUND_CLAIMS + 1);
+    await rankOpposite(v, rows);
+    const [first] = (await claim(v, [token(1)])).claims;
+    expect(first?.id).toBe(rows[0]);
+    await corrupt(v, rows[0]!);
+    const next = await claim(v, [token(2), token(3), token(4)]);
+    expect(next).toMatchObject({ dropped: 0 });
+    expect(next.claims.map((c) => c.id)).toEqual(rows.slice(1));
+    const fence = { id: first!.id, claim: first!.claim, token: first!.token };
+    expect(
+      await v.op(recordCardImage, {
+        ...fence,
+        outcome: { kind: "stored", width: 4, height: 3, blurhash: null },
+        now: NOW,
+      }),
+    ).toEqual({ held: true });
+    expect(await imageRow(v, rows[0]!)).toMatchObject({ width: 4, height: 3, stored_at: NOW, due_at: null });
+  });
+
   it("expires a pending image a day after the last card that names it", async () => {
     const day = CARD_IMAGE_EXPIRE_MS;
     const expire = (w: CardWorld, at: number) => {
