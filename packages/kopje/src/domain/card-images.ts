@@ -66,6 +66,10 @@ export const CARD_IMAGE_GC_WALK = 64;
 // Equal to media.ts RECONCILE_BATCH, one reconciliation run's tombstones (test/card-images.test.ts pins them equal).
 export const CARD_IMAGE_GC_BACKLOG = 100;
 export const CARD_IMAGE_ROUND_CLAIMS = 3;
+// The doublings of a refunded claim's wait: the claim-th refund of a row waits CARD_IMAGE_HOLD_MS × 2^min(claim − 1,
+// CARD_IMAGE_BACKOFF_STEPS) past its hold end, the longest with its hold under CARD_IMAGE_EXPIRE_MS
+// (test/card-images.test.ts derives it).
+export const CARD_IMAGE_BACKOFF_STEPS = 8;
 
 const GC_CURSOR = "card_images_gc_cursor";
 const CARD_TRANSFORMS = "images_card_transforms:";
@@ -265,7 +269,7 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   out.expired = db.run(
     `DELETE FROM card_images WHERE id IN (SELECT id FROM card_images INDEXED BY ${CARD_IMAGE_EXPIRY_INDEX}
 				WHERE due_at IS NOT NULL AND enqueued_at < ?1 ORDER BY enqueued_at LIMIT ${CARD_IMAGE_EXPIRE_BATCH})
-			AND NOT (attempts > 0 AND due_at > ?2)`,
+			AND NOT ${OPEN_HOLD_SQL}`,
     cutoff,
     now,
   );
@@ -412,7 +416,14 @@ export const startCardImage = writeOperation<CardImageFence & { share: number; n
 export type CardImageOutcome =
   | { kind: "stored"; width: number; height: number; blurhash: string | null }
   | { kind: "none" }
-  | { kind: "unattempted" };
+  | { kind: "unattempted" }
+  | { kind: "released" };
+
+// The wait past its hold end of a refunded claim numbered `claim`: CARD_IMAGE_HOLD_MS doubled per earlier claim of the
+// row, at most CARD_IMAGE_BACKOFF_STEPS times.
+export function cardImageBackoffMs(claim: number): number {
+  return CARD_IMAGE_HOLD_MS * 2 ** Math.min(Math.max(claim - 1, 0), CARD_IMAGE_BACKOFF_STEPS);
+}
 
 // A stored edge as bound: workerd binds every number as REAL, cast back before cardImageEdgeSql judges it.
 const edgeOf = (value: unknown): number | null => (Number.isSafeInteger(value) ? (value as number) : null);
@@ -430,13 +441,18 @@ export const recordCardImage = writeOperation<
   }
   const outcome: CardImageOutcome =
     typeof input.outcome === "object" && input.outcome !== null ? input.outcome : { kind: "none" };
+  if (outcome.kind === "released") {
+    // Never started: the attempt given back and due at once, as if the claim had not been made.
+    db.run("UPDATE card_images SET attempts = attempts - 1, due_at = ?2 WHERE id = ?1", id, now);
+    return { held: true };
+  }
   if (outcome.kind === "unattempted") {
-    // The attempt given back, due one more hold after the claim's hold end (capped at the safe integer): the round
-    // at the hold end skips the row whatever the cron's jitter below one hold, and the one after may claim it.
+    // Started and refunded: the attempt given back, due cardImageBackoffMs(claim) past the claim's hold end (capped at
+    // the safe integer), so a row that keeps being refunded takes geometrically fewer rounds.
     db.run(
-      `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ${CARD_IMAGE_HOLD_MS}, ${SAFE_INTEGER_MAX})
-		WHERE id = ?1`,
+      `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ?2, ${SAFE_INTEGER_MAX}) WHERE id = ?1`,
       id,
+      cardImageBackoffMs(claim),
     );
     return { held: true };
   }

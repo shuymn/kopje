@@ -473,7 +473,7 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
   }
   round.released += await releaseUnstarted(
     queue,
-    (claim) => record(claim, { kind: "unattempted" }),
+    (claim) => record(claim, { kind: "released" }),
     "kopje.card_images.release_failed",
   );
   return round;

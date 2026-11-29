@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Db } from "../src/db/sql";
 import {
   admitCardImage,
+  CARD_IMAGE_BACKOFF_STEPS,
   CARD_IMAGE_CLAIM_WALK,
   CARD_IMAGE_EXPIRE_BATCH,
   CARD_IMAGE_EXPIRE_MS,
@@ -11,6 +12,7 @@ import {
   CARD_IMAGE_GC_WALK,
   CARD_IMAGE_HOLD_MS,
   CARD_IMAGE_ROUND_CLAIMS,
+  cardImageBackoffMs,
   claimCardImages,
   recordCardImage,
   startCardImage,
@@ -885,6 +887,25 @@ describe("the claim (claimCardImages)", () => {
     expect(await imageRow(w, `${id}x`)).toBeUndefined();
   });
 
+  it("expires past malformed due times: the expiry's hold is the walk's typed one", async () => {
+    const w = await cardWorld();
+    const [healthy] = await seedPending(w, 1, CARD_IMAGE_EXPIRE_BATCH + 1);
+    const edge = NOW - CARD_IMAGE_EXPIRE_MS;
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1, due_at = ?1", edge - 1);
+    await bypassingBounds(w, "card_images_bounds_update", () =>
+      sql(
+        w.h.store,
+        "UPDATE card_images SET enqueued_at = ?2, due_at = 'invalid', attempts = 1, claim = 1 WHERE id <> ?1",
+        healthy!,
+        edge - 2,
+      ),
+    );
+    // The batch's 500 malformed rows are not held, so they expire, and the next claim's batch reaches the healthy one.
+    expect(await claim(w, [token(1)])).toMatchObject({ expired: CARD_IMAGE_EXPIRE_BATCH });
+    expect(await claim(w, [token(2)])).toMatchObject({ expired: 1 });
+    expect(await imageRow(w, healthy!)).toBeUndefined();
+  });
+
   it("claims a due row queued exactly CARD_IMAGE_EXPIRE_MS ago", async () => {
     const w = await cardWorld();
     const [id] = await seedPending(w, 1, 1);
@@ -1076,6 +1097,48 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
       fence.token,
     );
     expect(await w.op(admitCardImage, fence)).toEqual({ held: false });
+  });
+
+  it("releases an unstarted claim due at once, its attempt given back and its rank kept", async () => {
+    const w = await cardWorld();
+    const fence = await claimed(w);
+    const [before] = await w.images();
+    expect(await w.op(recordCardImage, { ...fence, outcome: { kind: "released" }, now: NOW + 5 })).toEqual({
+      held: true,
+    });
+    expect((await w.images())[0]).toMatchObject({
+      due_at: NOW + 5,
+      enqueued_at: before!.enqueued_at,
+      attempts: 0,
+      claim: 1,
+    });
+    w.clock.t = NOW + 5;
+    expect((await claim(w, [token(2)])).claims.map((c) => c.id)).toEqual([fence.id]);
+  });
+
+  it("derives CARD_IMAGE_BACKOFF_STEPS: the longest refund wait with its hold stays under CARD_IMAGE_EXPIRE_MS", () => {
+    const longest = (steps: number) => CARD_IMAGE_HOLD_MS + CARD_IMAGE_HOLD_MS * 2 ** steps;
+    expect(longest(CARD_IMAGE_BACKOFF_STEPS)).toBeLessThan(CARD_IMAGE_EXPIRE_MS);
+    expect(longest(CARD_IMAGE_BACKOFF_STEPS + 1)).toBeGreaterThanOrEqual(CARD_IMAGE_EXPIRE_MS);
+  });
+
+  it("waits a refunded claim CARD_IMAGE_HOLD_MS × 2^min(claim − 1, CARD_IMAGE_BACKOFF_STEPS) past its hold end", async () => {
+    const w = await cardWorld();
+    await carded(w);
+    for (let n = 1; n <= CARD_IMAGE_BACKOFF_STEPS + 2; n++) {
+      const [c] = (await claim(w, [token(n)])).claims;
+      expect(c?.claim).toBe(n);
+      await w.op(recordCardImage, { ...c!, outcome: { kind: "unattempted" }, now: w.clock.t });
+      const wait = CARD_IMAGE_HOLD_MS * 2 ** Math.min(n - 1, CARD_IMAGE_BACKOFF_STEPS);
+      expect(cardImageBackoffMs(n)).toBe(wait);
+      const [row] = await w.images();
+      expect(row!.due_at).toBe(w.clock.t + CARD_IMAGE_HOLD_MS + wait);
+      w.clock.t = row!.due_at! - 1;
+      expect((await claim(w, [token(100 + n)])).claims).toEqual([]);
+      // Joined each time, so the row stays within its day.
+      await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1", row!.due_at);
+      w.clock.t = row!.due_at!;
+    }
   });
 
   it("caps an unattempted record's due time at the safe integer", async () => {
