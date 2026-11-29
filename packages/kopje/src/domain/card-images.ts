@@ -59,14 +59,14 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   Images may bill as one: the counter is a ceiling), recordCardImage records: stored, none (the row deleted, copies
 //   keep their dangling id), released (a claim the round never started: its attempt given back and due_at now, as if
 //   unclaimed) or unattempted (started and refunded: its attempt given back and due_at cardImageBackoffMs(claim) past
-//   the claim's hold end, but never later than a hold before the row's day ends nor before its hold end, capped at the
-//   safe integer, so a row whose every claim is started and refunded is claimed at most CARD_IMAGE_BACKOFF_STEPS + 1
-//   times in about 22 hours of its day, then once more before it ends). A refunded claim's fence stays open until the
-//   next claim, as on main, where the next tick's claim closes it; the wait only delays that claim. After a lost claim
-//   and a refunded one, the row has an attempt left and a due_at ahead, so it reads as an open hold and the expiry
-//   keeps it until its wait ends: new with the wait (a refund on main is due at once), and ended a hold before the
-//   row's day ends. Only the claim's own Worker holds that fence and records once, and a late put goes through the
-//   claim's tombstone.
+//   the claim's hold end, but never later than a hold before the row's day ends, or the record's own time when that is
+//   later, capped at the safe integer, so a row whose every claim is started and refunded, with rounds a hold apart, is
+//   claimed 10 times within 24 hours and an 11th at the day's exact end, as test/card-images.test.ts derives). A
+//   refunded claim's fence stays open until the next claim, as on main, where the next tick's claim closes it; the wait
+//   only delays that claim. After a lost claim and a refunded one, the row has an attempt left and a due_at ahead, so
+//   it reads as an open hold and the expiry keeps it until its wait ends: new with the wait (a refund on main is due at
+//   once), and ended a hold before the row's day ends, or at the record when that is later. Only the claim's own Worker
+//   holds that fence and records once, and a late put goes through the claim's tombstone.
 
 export const CARD_IMAGE_HOLD_MS = 5 * 60 * 1000;
 export const CARD_IMAGE_EXPIRE_MS = 24 * 60 * 60 * 1000;

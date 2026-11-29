@@ -4618,7 +4618,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   given back); a refunded claim's fence stays open until the next claim, as on main (one tick there; the wait only
   delays that claim), and after a lost claim and a refunded one the row reads as an open hold (an attempt left, a due
   time ahead), so the expiry keeps it, until the refund's wait ends, which is new with the wait and ends a hold before
-  the row's day does; only the claim's own Worker holds that fence and records once, and a late put is reconciled
+  the row's day does, or at the refund when that is later; only the claim's own Worker holds that fence and records
+  once, and a late put is reconciled
   through the claim's tombstone; a stored
   row no card names is collected by the claim's GC, at most 64 a claim from a cursor, each given a tombstone due at
   once, and only while fewer than 100 tombstones are due (the reconciliation's batch), so the GC never holds the due
@@ -5186,13 +5187,14 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   at most 64 index entries only when such a row is seen. Of the walked rows, one whose hold is open by its typed values
   is skipped and never dropped, then one past a stored bound is dropped before any update, then one whose due time is
   ahead (a refunded claim's wait: `CARD_IMAGE_HOLD_MS` doubled for each earlier claim, at most 256 holds, past its hold
-  end, and never past a hold before the row's day ends) is skipped; a claim the round did not start is released due at
+  end, and never past a hold before the row's day ends, or the refund's own time when later) is skipped; a claim the
+  round did not start is released due at
   once. When the window read 64 rows and none could be claimed, the claim walks the due rows by `(due_at, id)`, a
   forward range of `card_images_due` without a sort, for at most 64 more by the same rules (one past its day dropped),
   so rows held or waiting do not keep a due row from a claim. A claim reads at most 128 pending rows (each re-read at
   most once by the delete of those whose id fails its projection) and writes at most 759 rows (500 expired, 128 by the
-  GC, 128 dropped or claimed, 3 tombstones) and the cursor. Newer rows refunded at every claim, each claimed at most 9
-  times in about 22 hours and once more before its day ends, can still delay an older due row by a bounded number of
+  GC, 128 dropped or claimed, 3 tombstones) and the cursor. Newer rows refunded at every claim, each claimed at most 10
+  times within 24 hours and an 11th at its day's exact end, can still delay an older due row by a bounded number of
   rounds. Each claim runs alone within 16
   seconds (3 ×
   16 within the fetches' 50), every Store call and binding call and every output read under its deadline: one GET of
