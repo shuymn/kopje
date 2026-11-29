@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DOOMED_AT, TRANSFORMS_PER_UPLOAD } from "../src/domain/media";
 import {
@@ -59,6 +59,7 @@ import {
 } from "./media-processing-helpers";
 import {
   answerOf,
+  emptyIncoming,
   hookedBucket,
   input,
   lastUpload,
@@ -80,6 +81,8 @@ import { storeWith } from "./setup-helpers";
 // past its deadline, 200 once complete, 404 for a staging, doomed or never staged reservation and for another account
 // in every state; DELETE as S11; a DELETE lost or delayed across a restore (W13's cases the specification's RS3 does not
 // interleave); and S10's 200 through the owner's presenter.
+
+beforeEach(emptyIncoming);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -1508,13 +1511,16 @@ describe("the staging of a video or audio upload (P6)", () => {
   });
 
   it("answers spent 429 at the sniff with Images room left, with no input (P15)", async () => {
-    const w = await routeWorld({ budget: 1 });
+    const { bucket, counts } = hookedBucket({});
+    const w = await routeWorld({ budget: 1, bucket });
     expect((await postMedia(w, multipartBody([videoPart()]))).status).toBe(202);
     const second = await postMedia(w, multipartBody([videoPart()]));
     expect(await answerOf(second)).toEqual({
       status: 429,
       body: { error: "This server's media processing budget for the month is used up" },
     });
+    // Only the first upload started staging.
+    expect(counts.creates).toBe(1);
     const id = await lastUpload(w);
     expect(await input(id)).toBeNull();
     expect(await held(w.store, id)).toMatchObject({ row: null, slot: null });
@@ -1522,7 +1528,8 @@ describe("the staging of a video or audio upload (P6)", () => {
   });
 
   it("answers busy 503 to the upload beyond MAX_AV_INFLIGHT slow ones, with no input", async () => {
-    const w = await routeWorld();
+    const { bucket, counts } = hookedBucket({});
+    const w = await routeWorld({ bucket });
     const slow = Array.from({ length: MAX_AV_INFLIGHT }, () => {
       // Held past the sniff (SNIFF_BYTES), so S1 has taken the slot.
       const { body, contentType } = multipartBody([videoPart(mp4(200_000))]);
@@ -1539,6 +1546,8 @@ describe("the staging of a video or audio upload (P6)", () => {
       status: 503,
       body: { error: "Media processing is busy. Try again in a moment." },
     });
+    // Only the slow uploads started staging.
+    expect(counts.creates).toBe(MAX_AV_INFLIGHT);
     expect(await input(await lastUpload(w))).toBeNull();
     for (const { stream, response } of slow) {
       stream.release();

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DETACHED_GRACE_MS, TRANSFORMS_PER_UPLOAD, UPLOAD_BUDGET } from "../src/domain/media";
 import { DISPATCH_MS, PART_BYTES, V1_POLL_MS } from "../src/domain/media-processing";
@@ -16,6 +16,7 @@ import { bytes } from "./media-helpers";
 import { charged, clock, VIDEO, VIDEO_NO_STILL } from "./media-processing-helpers";
 import {
   answerOf,
+  emptyIncoming,
   hookedBucket,
   input,
   mp3,
@@ -35,6 +36,8 @@ import { sweep } from "./media-thumbnail-helpers";
 // timing", "POST link"; T15, T16, T17's route cases): one `thumbnail` part, judged once the file is known to be video
 // or audio; the thumbnail made by Images after the staging and before S3, by the staging's end; linked by S3 in its own
 // transaction, so every reply and every later reader shows it.
+
+beforeEach(emptyIncoming);
 
 afterEach(() => {
   vi.useRealTimers();
