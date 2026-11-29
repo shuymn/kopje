@@ -668,6 +668,15 @@ Accounts (the `Account` and credential account entities):
   shows its target, so an imported id naming no account, or a target whose domain passes 253 bytes, is no move. A `Move`
   whose target has itself moved leaves each follower on the source with its lists, as Mastodon's `UnfollowFollowWorker`
   does, and a follow request held for an account that has moved since is not sent while the move lasts.
+- Lists leave out moved accounts as Mastodon's do, but read a move in two ways. Account search's ordinary results
+  (`Account::Search`'s `moved_to_account_id IS NULL`) and the link timeline (`LinkFeed`'s `Account.discoverable`)
+  count a move when `moved` shows its target, so an imported id naming no account, or a target whose domain passes 253
+  bytes, is no move there, as for following. The profile directory leaves out any account whose `moved_to_account_id`
+  is set, that imported row included, as Mastodon's `Account.discoverable` does: only a term its partial indexes hold
+  (migration `0126_directory_unmoved`) keeps moved accounts from filling the window a page reads (Profile directory,
+  below), and the presenter's reading cannot be indexed. Neither reading counts a move being resolved: the account is
+  listed, and shows no `moved` until the move settles. Kopje's ingest stores neither the dangling id nor the overlong
+  target, so the readings differ only for an imported row. Accepted, 2026-11-29.
 - While an account's move is being resolved (its stored document names, as its `movedTo`, an account Kopje does not
   hold and may fetch, and its collection sync has not yet settled that fetch), following it answers 503 `Remote data
   could not be fetched`, also to change the options of an existing follow, after the 404 of an unavailable account and
@@ -1260,10 +1269,34 @@ WebFinger (`/.well-known/webfinger`; Mastodon's `WebfingerResource` and `Webfing
   server name, asks for `https://<domain>` and on a 404 opens `https://<domain>/authorize_interaction?uri={uri}`, which
   is Kopje's page.
 
+Profile directory (`GET /api/v1/directory`):
+
+- A page reads a window of `DIRECTORY_WINDOW` × (`offset` + `limit`) entries of the discoverable accounts that have
+  not moved, in its order, and lists those R12 shows the viewer from `offset`; Mastodon applies the viewer's exclusions
+  before `offset` and `limit`, so its pages are never short. When R12 hides more than half a window from the viewer
+  (accounts they block, mute or domain-block, accounts blocking them, unavailable accounts), the page comes back short
+  or empty. For example, newest first, four moved accounts, then four the viewer blocks, then e1 and e2: with
+  `order=new&limit=2` the signed-in viewer gets `[]` at offsets 0, 2 and 4, and `[e1, e2]` with `limit=4`, where
+  Mastodon answers `[e1, e2]` at offset 0 (`test/directory.test.ts`, "comes back empty where the viewer's blocks fill a
+  window"). Moved accounts are no entries, so they never shorten a page. Reason: RES-7's window bound, which keeps a
+  page's reads in proportion to `offset` + `limit` whatever the viewer hides. Accepted, 2026-11-29.
+
 Search (`/api/v2/search`, `/api/v1/accounts/search`):
 
-- With `resolve=true`, an `acct:user@domain` query is resolved as `user@domain` is; Mastodon's `MENTION_RE` gate
-  (`account_search_service.rb`, `username_complete?`) does not take the `acct:` form.
+- An `acct:user@domain` query is read as `user@domain` is: resolved with `resolve=true`, and an exact address that
+  lists a moved account (below) without it. Mastodon's `MENTION_RE` gate (`account_search_service.rb`,
+  `username_complete?`) does not take the `acct:` form.
+- A moved account is left out of the results unless the query is its exact address, as Mastodon's
+  `AccountSearchService#exact_match` keeps it; Kopje keeps it at its rank on whichever page that rank falls, where
+  Mastodon lists it first at offset 0 only. So with outranking matches (`bob@remote.example.other` with more followers,
+  for `q=bob@remote.example&limit=1`) Kopje lists moved `bob@remote.example` on a later page, once across the pages.
+  With `resolve=true`, the resolved account is first at offset 0 and the later pages are cut from the search's own
+  results, as Mastodon's are: a moved account resolved by its own address, behind one outranking match, is answered at
+  offset 0 (resolved) and again at offset 1 (its rank), where Mastodon answers it at offset 0 and nothing at offset 1
+  (`test/account-search-moved.test.ts`). The exact address is what the shared address parser reads (`user@domain`,
+  `@user@domain`, `acct:user@domain`, its domain normalized, so a Unicode spelling finds the punycode one); a query with
+  a second `@` or a space is none. Resolution (`resolve=true`, a URL) answers a moved account, as Mastodon's does.
+  Reason: one ranked sequence cut by `LIMIT` and `OFFSET` skips no account. Accepted, 2026-11-29.
 - `resolve=true` is ignored while the instance does not accept writes (the env's `MAINTENANCE=readonly`, the Store's
   readonly maintenance, an unpublished import): nothing is fetched, and the search answers from local data as without
   it. Mastodon has no such state and resolves whenever it is asked; Kopje could not store what it fetched then, and a

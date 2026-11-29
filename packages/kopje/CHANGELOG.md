@@ -8,6 +8,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Instance changes
+
+- Store schema: adds one migration (0126), applied on the first request after the deploy. Until it is applied the
+  Store refuses every request, and it stays readonly until it is verified
+  ([docs/upgrade.md](docs/upgrade.md), "What the Store serves in each state"). A rollback to an earlier version needs
+  the point-in-time restore described in [docs/upgrade.md](docs/upgrade.md). Migration `0126_directory_unmoved`
+  rebuilds the profile directory's four partial indexes of `accounts` under their names and columns, over the
+  discoverable accounts that have not moved: one pass over `accounts` for each, and, as it drops indexes, the upgrade
+  checks every reference of the Store. It rewrites no row and changes no trigger.
+- `wrangler.jsonc`: no change.
+
 ### Added
 
 - The admin measure `active_users` (`POST /api/v1/admin/measures`) is served: the distinct local accounts with a login
@@ -50,6 +61,16 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- The profile directory (`GET /api/v1/directory`) and account search (`GET /api/v1/accounts/search`, and
+  `GET /api/v2/search` for accounts) leave out accounts that have moved, as Mastodon does. The directory leaves out any
+  account whose move is stored, and moved accounts no longer take a place on its pages, so a page that moved accounts
+  filled now lists the accounts behind them. A signed-in viewer whose own blocks, mutes and domain blocks fill a page's
+  window can now get a short or empty page where moved accounts used to pad it; a larger `limit` reaches the accounts
+  behind ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Profile directory). Account search still lists a
+  moved account by its exact address (`user@domain`, `@user@domain` or `acct:user@domain`), at its rank on whichever
+  page that falls, and `resolve=true` and a lookup by URL still answer it. The link timeline
+  (`GET /api/v1/timelines/link`) reads a move as the account shows it: posts by an account whose stored move names no
+  account Kopje shows as `moved` (only an import stores one) are now listed.
 - The admin measure `instance_media_attachments` (`POST /api/v1/admin/measures`) counts the bytes Kopje's cache holds
   for the domain's accounts' attachment files and thumbnails, with its English `human_value` and a sum for each day,
   where it always answered `0`. A domain past 20,000 accounts and cached files, or past 10,000 visited domains with

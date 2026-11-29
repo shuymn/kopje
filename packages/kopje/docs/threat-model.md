@@ -450,9 +450,12 @@ against their own instance. TLS is assumed between all parties.
   `alsoKnownAs`. _Enforced (main):_ `prepare` in `src/federation/inbound.ts`, `move` in `src/domain/inbox.ts`;
   `test/inbox.test.ts` ("ignores a Move whose target does not list the actor"). The stored move
   (`accounts.moved_to_account_id`, shown as `Account#moved`) is the source's own claim as in Mastodon, and changes only
-  its display, whether it may be followed (R21 in `docs/visibility.md`), whether it is suggested (R39), each counting a
-  move only when the presenter shows its target (`movedTargetShownSql` in `src/domain/audience.ts`), and whether its
-  posts appear in a link timeline (R8, which counts any stored id): an actor document's `movedTo`, read by its literal
+  its display, whether it may be followed (R21 in `docs/visibility.md`), whether it is suggested (R39), whether account
+  search lists it other than by its exact address (R14's results, `accountSearchListedSql`), and whether its posts
+  appear in a link timeline (R8, `linkFeedAuthorSql`), each counting a move only when the presenter shows its target
+  (`movedTargetShownSql` and `movedRowSql` in `src/domain/audience.ts`), and whether the profile directory lists it
+  (R12 over the entries of `0126_directory_unmoved`'s partial indexes, `moved_to_account_id` IS NULL, which counts any
+  stored id, as Mastodon's `Account.discoverable` does): an actor document's `movedTo`, read by its literal
   spelling as an absolute http(s) URI (`namedMove` in `src/domain/collection-requests.ts`), may name any stored account
   or one the account's collection sync fetches one hop and stores (its handle confirmed, its own document naming no
   move; `accounts.move_pending` holds the account while that fetch is due), and a verified `Move` sets it when first
@@ -1186,8 +1189,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   inbound Follows and Moves, account search and search resolution), so an account confirmed under another WebFinger
   domain cannot escape a block of the server it lives on; `test/inbox-canonical-address.test.ts` ("applies a block of
   the actor’s host on every path", "never lets a third-party alias replace a confirmed domain or evade a block on it").
-  Account search finds an account that is available and not on a domain the viewer blocks (`findableBySql`). Search
-  resolution answers an account only when account search would find it, and a status by the rule of a single status
+  Account search finds an account that is available and not on a domain the viewer blocks (`findableBySql`), and among
+  its own results leaves out one that has moved unless the query is its exact address (`accountSearchListedSql`). Search
+  resolution answers an account when the viewer may find it (`findableBySql`), a moved one included, and a status by the
+  rule of a single status
   (VIS-1, `canView`, as Mastodon's `ResolveURLService` authorizes `show?`) unless the viewer blocks its author's domain,
   a URL of this instance included, which it finds on Kopje's routes with nothing fetched (`localSearchTarget`).
   _Enforced (main):_ `findAccountIds` and `searchAccountIds` in `src/domain/accounts.ts`, `resolveSearch` in
@@ -6144,10 +6149,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   the 7 days each, 20 public boosts of each copy), and the same past them, over a full trend table (250 listed links,
   each allowance walking 126 suffixes) with every author and booster available, on its own eight-label domain under
   100 active suspend blocks that cover none, so every availability walks both keys to the end (643,540 with half of
-  them deleted; `test/trends-maxima.test.ts`, ceiling 800,000). `GET /api/v1/timelines/link` reads 3,256 rows before
+  them deleted; `test/trends-maxima.test.ts`, ceiling 800,000). `GET /api/v1/timelines/link` reads 3,137 rows before
   presentation (the token, the trends setting, the gate, the window and the rule over it) for a page of 40 from a
-  window of 120 public copies, the same with 10,000 older public copies and 10,000 newer unlisted ones, and 3,136 for
-  a window the rule rejects whole, for a viewer with blocks, mutes and domain blocks, a link whose allowance walks 126
+  window of 120 public copies, the same with 10,000 older public copies and 10,000 newer unlisted ones, and for a window
+  the rule rejects whole, and 3,257 when every author of the window has moved (the target sought by key for each
+  candidate: one the presenter shows rejects the window whole, one past `DOMAIN_BYTES` lets its posts through), for a
+  viewer with blocks, mutes and domain blocks, a link whose allowance walks 126
   suffixes among 10,000 publisher reviews, and authors on eight-label domains under 100 active suspend blocks
   (`test/link-timeline.test.ts`, ceiling 3,500). The figure excludes presentation, which is bounded as for the other
   timelines. Each plan is of the production statement as it runs, with statistics taken before the data grew. Review
