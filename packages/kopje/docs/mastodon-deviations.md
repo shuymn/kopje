@@ -1600,8 +1600,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   (a fetch already started runs on): the env's `MAINTENANCE` is not `off`, or
   the Store refuses writes for a reason in `WRITE_REFUSALS` (`src/platform/store-errors.ts`: its readonly maintenance, a
   dump's freeze, an unpublished import, an upgrade in progress or one held after a failed phase). The search answers
-  from local data (a URL naming a local collection with that collection when `offset` is 0; a mode that refuses
-  reads answers 503 first). Mastodon has no such state;
+  from local data, a local collection's URL looked up as usual (a mode that refuses reads answers 503 first).
+  Mastodon has no such state;
   Kopje could not store what it fetched then, and a remote server would see a fetch for nothing. Accepted, 2026-11-29.
 - `/api/v2/search` finds a hashtag only in statuses the viewer may see among the newest 500 of each of the viewer's own
   statuses, boosts, favourites and bookmarks and the newest 2,000 public originals the instance holds
@@ -2999,8 +2999,9 @@ and RES-2 in [threat-model.md](threat-model.md))
   author's later `Create`.
 - An `Update` replaces the content only when its `updated` is newer than the stored version (the last accepted
   `updated`, else `edited_at`, else `published`); one whose version is equal, or missing for a status never edited,
-  still refreshes the poll and the quote policy, records a changed stamp of the same quote, and verifies the same quote
-  again, as Mastodon's `handle_implicit_update!` does; one missing for an edited status changes nothing, as in
+  still refreshes the poll and the quote policy, records a changed stamp of the same remote quoted status (not for an
+  accepted self-quote) and verifies that quote again, as Mastodon's `handle_implicit_update!` does; one missing for an
+  edited status changes nothing, as in
   Mastodon (`process_status_update_service.rb:32-34`). Mastodon takes any `Update` naming an `updated` as an explicit
   edit of a status it holds without `edited_at` (`:30`; a `Create` stores none when `updated` is missing or equals
   `published`, `create.rb:112`), where Kopje takes one equal to the stored version (that `published`) as the implicit
