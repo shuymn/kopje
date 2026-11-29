@@ -887,8 +887,11 @@ const accept: Handler<"Accept"> = (db, actor, activity, { now }) => {
   if (edge === null || edge === "not-target") {
     return ignored(edge ?? "unknown-follow");
   }
+  // The follow takes the acceptance as its time, as Mastodon's accept_follow! creates the Follow then
+  // (accept.rb:27-34, follow_request.rb:33-45); the pending guard keeps a duplicate or a replay from moving it.
   const changed = db.run(
-    "UPDATE follows SET state = 'accepted' WHERE id = CAST(? AS INTEGER) AND state = 'pending'",
+    "UPDATE follows SET state = 'accepted', created_at = ? WHERE id = CAST(? AS INTEGER) AND state = 'pending'",
+    new Date(now).toISOString(),
     edge.id,
   );
   recountLocal(db, [edge.follower]);
@@ -1044,11 +1047,13 @@ const undo: Handler<"Undo"> = (db, actor, activity, { now }) => {
 // follow of the actor (the Follow's target) whose uri is, byte for byte, the Follow id the Accept's object names goes
 // back to a request, as revoke_request! (follow.rb:40-43) makes a FollowRequest of it (at the follower's follow limit
 // too, where that FollowRequest fails its FollowLimitValidator and Mastodon changes nothing: mastodon-deviations.md):
-// the row stays pending with its id and options, and what the follow's destroy ends there goes, the follower's list
-// membership of the actor (list_accounts' cascade), its endorsement (remove_endorsements) and its one edge from the
-// follower's following count. The Follow is retired (retireFollow), so nothing sends it again. A pending follow, an
-// id-less one, or none: nothing. Nothing is recorded either way (no delete_later!), so the Accept delivered again
-// accepts the follow again, as on Mastodon. The uri is not unique (an import may repeat it), so the oldest follow
+// the row stays pending with its id, options and time, and what the follow's destroy ends there goes, the follower's
+// list membership of the actor (list_accounts' cascade), its endorsement (remove_endorsements) and its one edge from
+// the follower's following count. The time kept is the latest acceptance's, where revoke_request! dates the new
+// request by the revocation, so a pending row's time is its first request's or its latest acceptance's. The Follow is
+// retired (retireFollow), so nothing sends it again. A pending follow, an id-less one, or none: nothing. Nothing is
+// recorded either way (no delete_later!), so the Accept delivered again accepts the follow again, as on Mastodon, and
+// takes its own time as the acceptance (accept). The uri is not unique (an import may repeat it), so the oldest follow
 // carrying it answers: each local account's follow of the actor is read by its pair (follows_pair, one row) in a scalar
 // subquery, a point lookup per local account (operator-sized: docs/threat-model.md, "Deployment assumptions") that no
 // plan makes a walk of follows or a Bloom filter over it under stale statistics (RES-7).

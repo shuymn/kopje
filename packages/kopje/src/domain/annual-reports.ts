@@ -182,8 +182,9 @@ export const TOP_HASHTAG_SQL = `SELECT hex(name) AS key, uses FROM (SELECT name,
 		WHERE ${annualReportCountedSql("u")} AND name IS NOT NULL GROUP BY name HAVING uses > 1)
 	ORDER BY uses DESC, name LIMIT ${REPORT_TAG_CANDIDATES}`;
 
-// G4: TimeSeries' followers: accepted follows of the owner whose stored time (the request's, isoTimeSql) lies in the
-// year, ?2 to ?3. Mastodon's is the acceptance's (docs/mastodon-deviations.md, "Annual reports").
+// G4: TimeSeries' followers: accepted follows of the owner whose stored time (the acceptance's, isoTimeSql) lies in
+// the year, ?2 to ?3, as Mastodon's; one accepted before 0.10.0 keeps its request's (docs/mastodon-deviations.md,
+// "Annual reports").
 export const FOLLOWERS_IN_YEAR_SQL = `SELECT count(*) AS n FROM (SELECT f.created_at FROM follows f
 		INDEXED BY follows_target WHERE f.target_account_id = ?1 AND f.state = 'accepted' LIMIT ${REPORT_FOLLOWERS + 1})
 	WHERE ${isoTimeSql("created_at")} >= ?2 AND ${isoTimeSql("created_at")} < ?3`;

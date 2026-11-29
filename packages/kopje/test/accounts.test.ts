@@ -1413,17 +1413,21 @@ describe("edge ids beyond 2^53", () => {
     expect((await newer.json<Account[]>()).map((a) => a.id)).toEqual([fans[1]]);
   });
 
-  it("updates the options of an existing follow", async () => {
+  it("updates the options of an existing follow, which keeps its time", async () => {
     const h = await aliceSession();
     const bob = await seedAccount(h.store, { username: "bob" });
     await sql(
       h.store,
-      "INSERT INTO follows (id, account_id, target_account_id, state) VALUES (?, ?, ?, 'accepted')",
+      `INSERT INTO follows (id, account_id, target_account_id, state, created_at)
+			VALUES (?, ?, ?, 'accepted', '2026-01-01T00:00:00.000Z')`,
       BIG[0]!,
       h.aliceId,
       bob,
     );
     const response = await h.request(`/api/v1/accounts/${bob}/follow`, bearer(h.token, json({ reblogs: false })));
     expect(await response.json()).toMatchObject({ following: true, showing_reblogs: false });
+    expect(await sql(h.store, "SELECT created_at FROM follows WHERE account_id = ?", h.aliceId)).toEqual([
+      { created_at: "2026-01-01T00:00:00.000Z" },
+    ]);
   });
 });

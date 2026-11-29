@@ -47,12 +47,12 @@ type T = Awaited<ReturnType<typeof setup>>;
 let sequence = 0;
 
 // The body as the inbox reads it (parseActivity), then the Store's receive.
-async function deliver(store: StoreStub, actorUri: string, body: Json): Promise<ReceiveResult> {
+async function deliver(store: StoreStub, actorUri: string, body: Json, now = NOW): Promise<ReceiveResult> {
   const read = await parseActivity(new TextEncoder().encode(JSON.stringify(body)));
   if (!read.ok) {
     throw new Error(`refused at the inbox: ${read.reason}`);
   }
-  return storeReceive(store, actorUri, read.activity as InboundActivity, NOW);
+  return storeReceive(store, actorUri, read.activity as InboundActivity, now);
 }
 
 async function api(t: T, method: "GET" | "POST", path: string, body?: Json) {
@@ -116,6 +116,16 @@ const edge = (t: T) =>
     t.r,
   );
 
+const createdAt = async (t: T) =>
+  (
+    await sql<{ created_at: string }>(
+      t.store,
+      "SELECT created_at FROM follows WHERE account_id = ? AND target_account_id = ?",
+      t.w.alice.id,
+      t.r,
+    )
+  )[0]!.created_at;
+
 // What an Undo of an Accept may change: the follows and their counts, list members, endorsements, retractions.
 async function snapshot(store: StoreStub) {
   const tables = [
@@ -171,13 +181,24 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     expect(await sql(t.store, "SELECT * FROM list_accounts")).toEqual([]);
     expect(await sql(t.store, "SELECT * FROM inbound_retractions")).toEqual(retractions);
 
-    // The same Accept again accepts it again, as Mastodon's authorize! of the request does.
-    expect(await deliver(t.store, t.rUri, acceptOf(t, accept, follow))).toMatchObject({
+    // The request keeps the first acceptance's time (Mastodon's revoke_request! dates a new request by the Undo).
+    expect(await createdAt(t)).toBe(new Date(NOW).toISOString());
+
+    // The same Accept a day later accepts it again, as Mastodon's authorize! of the request does, and dates it then.
+    const again = NOW + 24 * 60 * 60 * 1000;
+    expect(await deliver(t.store, t.rUri, acceptOf(t, accept, follow), again)).toMatchObject({
       applied: true,
       reason: "follow-accepted",
     });
     expect(await edge(t)).toEqual([{ state: "accepted", uri: follow }]);
+    expect(await createdAt(t)).toBe(new Date(again).toISOString());
     expect([await seen(), await following()]).toEqual([200, 1]);
+    // Delivered once more without an Undo between, it is a duplicate, and the time stays.
+    expect(await deliver(t.store, t.rUri, acceptOf(t, accept, follow), again + 60_000)).toMatchObject({
+      applied: false,
+      reason: "duplicate",
+    });
+    expect(await createdAt(t)).toBe(new Date(again).toISOString());
   });
 
   // Follows sharing one Follow id (an import may repeat it): the oldest accepted one carrying it byte for byte, of any

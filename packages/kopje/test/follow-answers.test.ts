@@ -14,7 +14,7 @@ import {
   LEASE_MS,
   MAX_ATTEMPTS,
 } from "../src/domain/deliveries";
-import { UNDONE_ANSWER_SIGNERS_SQL } from "../src/domain/inbox";
+import { type InboundActivity, UNDONE_ANSWER_SIGNERS_SQL } from "../src/domain/inbox";
 import { readOperation } from "../src/domain/operation";
 import { MAX_RETRACTIONS_PER_ACTOR } from "../src/domain/retractions";
 import { deliveryRound } from "../src/jobs/deliver";
@@ -27,6 +27,7 @@ import { LEGACY, signAsLegacy } from "./federation-helpers";
 import { BUILD, claimAndSettle, runStoreJobs, deferred, drainDeliveries } from "./helpers";
 import { mastodonActor } from "./inbox-helpers";
 import { ALICE, ALICE_URI, AS, DAVE_URI, localStatus, nextId, setup as inboxSetup } from "./inbox-status-helpers";
+import { storeReceive } from "./inbox-store-helpers";
 import { deliveryDeps, gatedHost, quoting } from "./quote-helpers";
 import { plannedRun, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { act, receive, toFollows, unsuspend, uriOf, world } from "./remote-suspension-helpers";
@@ -212,8 +213,13 @@ describe("each renewal path sends only its own answer and the Rejects of earlier
     const first = await followFrom(t);
     expect(first.result).toMatchObject({ reason: "follow-requested" });
     await api(t, `/api/v1/follow_requests/${t.r}/authorize`);
+    // The renewal keeps the follow's time, as Mastodon keeps the Follow it already has.
+    await sql(t.store, "UPDATE follows SET created_at = '2026-01-01T00:00:00.000Z' WHERE account_id = ?", t.r);
     const second = await followFrom(t);
     expect(second.result).toMatchObject({ reason: "follow-reaccepted" });
+    expect(await sql(t.store, "SELECT created_at FROM follows WHERE account_id = ?", t.r)).toEqual([
+      { created_at: "2026-01-01T00:00:00.000Z" },
+    ]);
     expect(answers(await drain(t))).toEqual([["Accept", second.id]]);
   });
 
@@ -1857,9 +1863,9 @@ describe("authorizing a request through the API notifies the new follower", () =
     },
   );
 
-  // for_not_followers judges the follow's age from the authorization, as Mastodon's new Follow is created then
-  // (follow_request.rb:34-45, notify_service.rb:45-48): a request older than three days is no older follow. Kopje keeps
-  // the request's time on the follow (audience.ts notFollowerSql), so the request is aged to show the rule ran.
+  // A regression guard: for_not_followers judges the follow's age from the authorization, as Mastodon's new Follow is
+  // created then (follow_request.rb:33-45, notify_service.rb:45-48), so a request older than three days is no older
+  // follow, and the authorization's own follow notification is a new follower's (audience.ts notFollowerSql).
   it.each([
     ["filter", "a fresh", false],
     ["filter", "a four-day-old", true],
@@ -1897,6 +1903,96 @@ describe("authorizing a request through the API notifies the new follower", () =
       pushes: [],
       listed: [],
     });
+  });
+
+  const DAY = 24 * 60 * 60 * 1000;
+
+  const followOf = (t: T, from: string) =>
+    sql<{ state: string; created_at: string }>(
+      t.store,
+      "SELECT state, created_at FROM follows WHERE account_id = ? AND target_account_id = ?",
+      from,
+      t.w.alice.id,
+    );
+
+  const ageFollow = (t: T, from: string, at: number) =>
+    sql(
+      t.store,
+      "UPDATE follows SET created_at = ? WHERE account_id = ? AND target_account_id = ?",
+      new Date(at).toISOString(),
+      from,
+      t.w.alice.id,
+    );
+
+  // `from` favourites a new status of alice's at `at`: bob through the API, r by an inbound Like. Each case favourites
+  // its own status, since a repeat of the same favourite never reaches notify. The favourite is shown stored, and
+  // alice's notification of it is returned (its `filtered`, or none).
+  async function favouritedAt(t: T, from: string, at: number): Promise<{ filtered: number }[]> {
+    t.w.h.now.mockReturnValue(at);
+    const status = await post(t.w.h, t.w.alice, { status: `status ${++sequence}` });
+    if (from === t.r) {
+      const result = await storeReceive(
+        t.store,
+        t.rUri,
+        { id: `${REMOTE}/likes/${++sequence}`, type: "Like", object: status.uri } as InboundActivity,
+        at,
+      );
+      expect(result).toMatchObject({ applied: true });
+    } else {
+      const response = await t.w.h.request(`/api/v1/statuses/${status.id}/favourite`, bearer(t.w.bob.token, json({})));
+      expect(response.status).toBe(200);
+    }
+    expect(
+      await sql(t.store, "SELECT 1 AS ok FROM favourites WHERE account_id = ? AND status_id = ?", from, status.id),
+    ).toEqual([{ ok: 1 }]);
+    return sql<{ filtered: number }>(
+      t.store,
+      "SELECT filtered FROM notifications WHERE account_id = ? AND type = 'favourite' AND status_id = ?",
+      t.w.alice.id,
+      status.id,
+    );
+  }
+
+  // C1: a follow takes the authorization's time (follow_request.rb:33-45, the new Follow), so under for_not_followers a
+  // favourite less than three days after it is a non-follower's however old the request (notify_service.rb:45-48).
+  it.each([
+    ["a remote", "filter", true],
+    ["a local", "filter", false],
+    ["a remote", "drop", true],
+    ["a local", "drop", false],
+  ] as const)(
+    "%s requester authorized after four days, for_not_followers %s: counts from the authorization",
+    async (_, choice, remote) => {
+      const { t, from } = await requested(remote);
+      await sql(
+        t.store,
+        "INSERT INTO notification_policies (account_id, for_not_followers) VALUES (?, ?)",
+        t.w.alice.id,
+        choice,
+      );
+      await ageFollow(t, from, NOW - 4 * DAY);
+      await api(t, `/api/v1/follow_requests/${from}/authorize`);
+      expect(await followOf(t, from)).toEqual([{ state: "accepted", created_at: new Date(NOW).toISOString() }]);
+      const judged = choice === "filter" ? [{ filtered: 1 }] : [];
+      expect(await favouritedAt(t, from, NOW + 60 * 60 * 1000)).toEqual(judged);
+      // The rule ran: a follow four days old admits the next one.
+      await ageFollow(t, from, NOW - 4 * DAY);
+      expect(await favouritedAt(t, from, NOW + 2 * 60 * 60 * 1000)).toEqual([{ filtered: 0 }]);
+    },
+  );
+
+  // C3: the follow is a follower's from exactly NEW_FOLLOWER_DAYS after the authorization (`>`, notify_service.rb:45-48).
+  it("counts the requester a follower exactly three days after the authorization, not a millisecond sooner", async () => {
+    const { t, from } = await requested(false);
+    await sql(
+      t.store,
+      "INSERT INTO notification_policies (account_id, for_not_followers) VALUES (?, 'filter')",
+      t.w.alice.id,
+    );
+    await ageFollow(t, from, NOW - 4 * DAY);
+    await api(t, `/api/v1/follow_requests/${from}/authorize`);
+    expect(await favouritedAt(t, from, NOW + 3 * DAY - 1)).toEqual([{ filtered: 1 }]);
+    expect(await favouritedAt(t, from, NOW + 3 * DAY)).toEqual([{ filtered: 0 }]);
   });
 
   it("writes nothing while the requester blocks alice; the block reached the request", async () => {
