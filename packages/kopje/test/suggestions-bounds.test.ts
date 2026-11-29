@@ -180,7 +180,10 @@ describe("suggestions read their windows as ranges (RES-7)", () => {
     const fresh = await store(graph(0, 3, 5));
     await sql(fresh, "ANALYZE");
     expectRanges((await plan(fresh)).plan);
-    // Statistics of a small Store, then one source grows to 100,001 follows without them being taken again.
+    // Statistics of a small Store, then one source grows to 100,001 follows without them being taken again. Each edge
+    // of its window reads its candidate's row by key (a candidate that is not discoverable included: no index of the
+    // discoverable accounts alone serves the term since 0126_directory_unmoved), so the window adds at most three rows
+    // an edge, whatever the source's size.
     const stale = await store(graph(0, 3, 5));
     await sql(stale, "ANALYZE");
     expect((await sql(stale, "SELECT stat FROM sqlite_stat1 WHERE idx = 'follows_following'")).length).toBe(1);
@@ -191,7 +194,7 @@ describe("suggestions read their windows as ranges (RES-7)", () => {
     });
     const grown = await plan(stale);
     expectRanges(grown.plan);
-    expect(grown.rows).toBeLessThanOrEqual((await plan(fresh)).rows + 2 * SUGGESTION_EDGES_PER_SOURCE + ALLOWANCE);
+    expect(grown.rows).toBeLessThanOrEqual((await plan(fresh)).rows + 3 * SUGGESTION_EDGES_PER_SOURCE + ALLOWANCE);
   }, 120_000);
 });
 
@@ -240,7 +243,8 @@ describe("a candidate's move (RES-7)", () => {
       // The grouped stage, from its edges to its own result: the edge, the candidate, its target, the follow and the
       // dismissal.
       expect(reads.slice(reads.indexOf("g"), reads.indexOf("grouped"))).toEqual(["g", "a", "pmt", "pf", "pr"]);
-      // By its key, through the primary key or the discoverable accounts' partial index (accounts_directory_new).
+      // By its key, through the primary key (the directory's partial indexes hold unmoved accounts only, 0126, which
+      // the candidate term does not name, so none serves it).
       expect(details.filter((detail) => /^(SEARCH|SCAN) a\b/.test(detail))).toEqual([
         expect.stringMatching(/^SEARCH a USING INDEX \S+ \(id=\?\)$/),
       ]);

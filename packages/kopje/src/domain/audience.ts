@@ -441,6 +441,14 @@ function movedSql(x: string): string {
 		WHERE pmv.id = ${x} AND ${movedTargetShownSql("pmt")})`;
 }
 
+// movedSql's reading for the accounts row `a` already in scope: its moved_to_account_id names a stored account that
+// movedTargetShownSql shows. The target is sought by key only when the id is set; CASE and EXISTS never yield NULL.
+// R39, account search (accountSearchListedSql) and the link timeline (linkFeedAuthorSql) read a move by it.
+export function movedRowSql(a: string): string {
+  return `(CASE WHEN ${a}.moved_to_account_id IS NULL THEN 0 ELSE EXISTS (SELECT 1 FROM main.accounts pmt
+		INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE pmt.id = ${a}.moved_to_account_id AND ${movedTargetShownSql("pmt")}) END)`;
+}
+
 // R21 for a Move's transfer as a whole: whether the Move's target `x` takes no follower, because it has moved
 // (movedSql) or a move of it is being resolved (accounts.move_pending, which its collection sync settles). A transfer
 // cannot wait for that resolution, so it moves none, as R21 would refuse each follower once the target has moved
@@ -459,9 +467,30 @@ export function followableBySql(x: string, viewer: string): string {
 
 // R14 (Account::Search): whether `viewer` finds the account `x` by account search or by search resolution: it is
 // available, and the viewer does not block its domain. Mastodon's search leaves out suspended accounts only; Kopje
-// also leaves out what the viewer's domain block hides everywhere else.
+// also leaves out what the viewer's domain block hides everywhere else. It has no move term: search resolution (the
+// resolve=true account, a URL lookup) answers a moved account, as Mastodon's ResolveAccountService and
+// ResolveURLService do; account search's own results add one (accountSearchListedSql).
 export function findableBySql(x: string, viewer: string): string {
   return `(${availableSql(x)} AND NOT ${domainBlocksSql(viewer, x)})`;
+}
+
+// R14 for account search's own results (Account::Search, its moved_to_account_id IS NULL): whether `viewer` finds the
+// account whose accounts row `a` is in scope among them: findableBySql, and it has not moved (movedRowSql) unless it
+// is the query's exact address, `domain` and `username` (the parsed address's normalized domain and lowercased
+// username; both NULL when the query is no remote address, which coalesce reads as no exception). Mastodon puts a
+// moved exact address first at offset 0 only (AccountSearchService#exact_match); Kopje keeps it at its rank on any
+// page (docs/mastodon-deviations.md, Search).
+export function accountSearchListedSql(a: string, viewer: string, domain: string, username: string): string {
+  return `(${findableBySql(`${a}.id`, viewer)}
+		AND (coalesce(${a}.domain = ${domain} AND lower(${a}.username) = ${username}, 0) OR NOT ${movedRowSql(a)}))`;
+}
+
+// R8 on the link timeline (Mastodon's LinkFeed, Account.discoverable): whether the author of the status row `s` is
+// discoverable and has not moved (movedRowSql, the presenter's reading). One key lookup of the author, and one of its
+// move's target when the id is set.
+export function linkFeedAuthorSql(s: string): string {
+  return `EXISTS (SELECT 1 FROM main.accounts da INDEXED BY ${ACCOUNTS_ID_INDEX}
+		WHERE da.id = ${s}.account_id AND da.discoverable = 1 AND NOT ${movedRowSql("da")})`;
 }
 
 // Whether the account `x` hides its network (Account#hide_collections): a local account's setting
@@ -497,16 +526,14 @@ export function suggestionSourceSql(owner: string, viewer: string): string {
 }
 
 // R39: whether the account whose accounts row `a` is in scope is a candidate for the suggestions of `viewer`: someone
-// else, discoverable (accounts.discoverable = 1), not moved to a target the presenter shows (movedTargetShownSql: the
-// target sought by key from a.moved_to_account_id, only when it is set) and with no move being resolved
+// else, discoverable (accounts.discoverable = 1), not moved (movedRowSql) and with no move being resolved
 // (a.move_pending, on the row already read; the bound of 0125_account_move_pending never sets it beside a move, so the
 // two terms never both read), neither followed nor requested by the viewer
 // (a follow in either state, one seek of follows_pair), and not dismissed by them (follow_recommendation_mutes). R12
 // (listedForSql) judges each candidate after this.
 export function suggestionCandidateSql(a: string, viewer: string): string {
   return `(${a}.id <> ${viewer} AND ${a}.discoverable = 1 AND ${a}.move_pending = 0
-		AND CASE WHEN ${a}.moved_to_account_id IS NULL THEN 1 ELSE NOT EXISTS (SELECT 1 FROM main.accounts pmt
-			INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE pmt.id = ${a}.moved_to_account_id AND ${movedTargetShownSql("pmt")}) END
+		AND NOT ${movedRowSql(a)}
 		AND NOT EXISTS (SELECT 1 FROM main.follows pf WHERE pf.account_id = ${viewer} AND pf.target_account_id = ${a}.id)
 		AND NOT EXISTS (SELECT 1 FROM main.follow_recommendation_mutes pr
 			WHERE pr.account_id = ${viewer} AND pr.target_account_id = ${a}.id))`;
@@ -549,7 +576,8 @@ function remoteSql(viewer: string): string {
 export function trendableStatusSql(s: string, now: string, langs: string): string {
   const plain = (r: string) =>
     `${r}.sensitive = 0 AND trim(${r}.spoiler_text, ' ' || char(9, 10, 11, 12, 13)) = ''
-		AND EXISTS (SELECT 1 FROM main.accounts ${r}_ta WHERE ${r}_ta.id = ${r}.account_id AND ${r}_ta.discoverable = 1)`;
+		AND EXISTS (SELECT 1 FROM main.accounts ${r}_ta INDEXED BY ${ACCOUNTS_ID_INDEX}
+			WHERE ${r}_ta.id = ${r}.account_id AND ${r}_ta.discoverable = 1)`;
   return `(${s}.visibility = 'public' AND ${s}.reblog_of_id IS NULL AND ${s}.in_reply_to_uri IS NULL AND ${plain(s)}
 		AND ${s}.language IN (SELECT value FROM json_each(${langs}))
 		AND ${isoTimeSql(`${s}.published_at`)} <= ${now}
@@ -1766,7 +1794,7 @@ function notFollowingSql(r: string, from: string): string {
 		AND pf.state = 'accepted')`;
 }
 
-// BaseCondition#not_follower? (:51-54): the sender does not follow the recipient, or has followed for less than
+// BaseCondition#not_follower? (:45-48): the sender does not follow the recipient, or has followed for less than
 // three days. Kopje keeps a follow's time from its request, so a follow accepted later counts from the request
 // (notificationPolicySql's `newFollower` excepts the authorization's own follow notification).
 function notFollowerSql(r: string, from: string, now: string): string {

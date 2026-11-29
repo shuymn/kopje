@@ -148,6 +148,20 @@ import { BUILD, freshStore, testKernel } from "../helpers";
 
 export const UPGRADE_BUDGET_MS = 40_000;
 
+// The directory indexes 0126_directory_unmoved rebuilds, each with the WHERE that reads every row it holds.
+const DIRECTORY_INDEXES = [
+  { name: "accounts_directory_active", where: "discoverable = 1 AND moved_to_account_id IS NULL" },
+  {
+    name: "accounts_directory_local_active",
+    where: "discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
+  },
+  { name: "accounts_directory_new", where: "discoverable = 1 AND moved_to_account_id IS NULL" },
+  {
+    name: "accounts_directory_local_new",
+    where: "discoverable = 1 AND moved_to_account_id IS NULL AND domain IS NULL",
+  },
+];
+
 // The share of the local quotes whose quoting status is withdrawn (SHAPE.localQuotes): the slowest of 0, 0.5 and 1
 // measured for 0091_live_local_quotes.
 const WITHDRAWN_QUOTES = 1;
@@ -318,6 +332,22 @@ it("applies the migration to the benchmark store within the budget", async () =>
       `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey)
 			SELECT id, username || '@kopje.bench', X'00', X'00', 'k' FROM accounts WHERE domain IS NULL`,
     );
+    // The profile directory's accounts, which 0126_directory_unmoved reindexes: every local account and three in four
+    // remote ones discoverable, and one in 100 remote ones moved to the next account.
+    if (at > MIGRATIONS.findIndex((migration) => migration.name === "0021_directory")) {
+      run(
+        `UPDATE accounts SET discoverable = 1
+				WHERE domain IS NULL OR (CAST(id AS INTEGER) - 100000000000000000) % 4 <> 0`,
+      );
+    }
+    if (at > MIGRATIONS.findIndex((migration) => migration.name === "0060_account_moves")) {
+      run(
+        `UPDATE accounts SET moved_to_account_id = CAST(CAST(id AS INTEGER) + 1 AS TEXT)
+				WHERE domain IS NOT NULL AND (CAST(id AS INTEGER) - 100000000000000000) % 100 = 1
+					AND CAST(id AS INTEGER) - 100000000000000000 + 1 < ?1`,
+        accounts,
+      );
+    }
     // Follows: account i follows i + 1, i + 2 and i + 3 (mod the accounts), each pair once.
     for (let k = 1; k <= SHAPE.follows; k++) {
       run(
@@ -1294,6 +1324,14 @@ it("applies the migration to the benchmark store within the budget", async () =>
           tables: [count("reply_walk_debts"), count("reply_walk_cursors")],
         }
       : undefined;
+    // 0126_directory_unmoved: each directory index's rows, read through it with its own WHERE.
+    const directoryIndexes = (
+      sql
+        .exec<{ sql: string }>("SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'accounts_directory_new'")
+        .toArray()[0]?.sql ?? ""
+    ).includes("moved_to_account_id")
+      ? DIRECTORY_INDEXES.map(({ name, where }) => count(`accounts INDEXED BY ${name} WHERE ${where}`))
+      : undefined;
     // 0117_retraction_counts: its index's definition, and the retractions it holds.
     const retractionIndex = sql
       .exec<{ sql: string }>(
@@ -1388,6 +1426,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
           walkDebts,
           retractionIndex,
           taggedCollections,
+          directoryIndexes,
         },
       };
     }
@@ -1430,6 +1469,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
         walkDebts,
         retractionIndex,
         taggedCollections,
+        directoryIndexes,
       },
     };
   });
@@ -1468,6 +1508,21 @@ it("applies the migration to the benchmark store within the budget", async () =>
       SHAPE.local + pinningRemotes,
       [SHAPE.local * 5 + pinningRemotes * 20, 0],
     ]);
+  }
+  // The directory's accounts were there to reindex, and each rebuilt index holds the discoverable accounts that have not
+  // moved (the local ones for the two local indexes). A range from before 0021 or 0060 seeds none or no move.
+  if (applied.includes("0126_directory_unmoved")) {
+    const seededDirectory = at > MIGRATIONS.findIndex((migration) => migration.name === "0021_directory");
+    const seededMoves = at > MIGRATIONS.findIndex((migration) => migration.name === "0060_account_moves");
+    let all = 0;
+    for (let i = 0; i < accounts; i++) {
+      const local = i < SHAPE.local;
+      const moved = seededMoves && !local && i % 100 === 1 && i + 1 < accounts;
+      all += seededDirectory && (local || i % 4 !== 0) && !moved ? 1 : 0;
+    }
+    const local = seededDirectory ? SHAPE.local : 0;
+    expect(seededDirectory ? all : 1).toBeGreaterThan(local);
+    expect(measured.directoryIndexes).toEqual([all, local, all, local]);
   }
   // The retractions were there to index, and the index holds every one.
   if (applied.includes("0117_retraction_counts")) {

@@ -16,6 +16,7 @@ import { MAX_TREND_REVIEWS } from "../src/platform/stored-bounds";
 import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { OVERLONG_DOMAIN } from "./moved-lists";
 import { type PlannedStatement, plannedSql, scansOf, staleStatistics, watchedCursor } from "./read-helpers";
 import {
   fillerStatuses,
@@ -354,6 +355,107 @@ describe("verification review", () => {
     }
     expect((await search("needle", "&type=hashtags")).hashtags.map((t) => t.name)).toEqual(before);
   }, 60_000);
+});
+
+// Account search's move term (accountSearchListedSql, #1874) is judged outside the candidate windows, each candidate
+// whose move is set adding one key seek of its target: with ACCOUNT_RECENT_LIMIT + ACCOUNT_PREFIX_LIMIT accounts that
+// all match the query (so the prefix and the newest windows are full) and all moved, to stored targets (left out) or to
+// targets past DOMAIN_BYTES (listed, so the page fills), and with following=true over ACCOUNT_RECENT_LIMIT accepted
+// follows of them, the search statement reads the windows' candidates and at most that seek more for each. Statistics
+// are taken before the accounts are added.
+describe("account search's move term reads one key seek a candidate (RES-7)", () => {
+  type Moves = "none" | "shown" | "overlong";
+  const CANDIDATES = ACCOUNT_RECENT_LIMIT + ACCOUNT_PREFIX_LIMIT;
+
+  async function measure(moves: Moves, following: boolean) {
+    const { h } = await fixture();
+    await sql(h.store, "ANALYZE");
+    await sql(
+      h.store,
+      `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
+			INSERT INTO accounts (id, uri, username, domain, search_text)
+			SELECT CAST(500000000000000000 + i AS TEXT), 'https://mv.test/users/mv' || i, 'mv' || i, 'mv.test',
+				'mv' || i || '@mv.test'
+			FROM n`,
+      CANDIDATES,
+    );
+    if (moves !== "none") {
+      await sql(
+        h.store,
+        "INSERT INTO accounts (id, uri, username, domain) VALUES ('600000000000000000', 'https://t.test/users/t', 't', ?)",
+        moves === "shown" ? "t.test" : OVERLONG_DOMAIN,
+      );
+      await sql(h.store, "UPDATE accounts SET moved_to_account_id = '600000000000000000' WHERE domain = 'mv.test'");
+    }
+    if (following) {
+      await sql(
+        h.store,
+        `INSERT INTO follows (account_id, target_account_id, state)
+				SELECT ?, id, 'accepted' FROM accounts WHERE domain = 'mv.test' ORDER BY id DESC LIMIT ?`,
+        h.users.alice.id,
+        ACCOUNT_RECENT_LIMIT,
+      );
+    }
+    const [population] = await sql<{ moved: number; follows: number }>(
+      h.store,
+      `SELECT (SELECT count(*) FROM accounts WHERE domain = 'mv.test' AND moved_to_account_id IS NOT NULL) AS moved,
+				(SELECT count(*) FROM follows WHERE account_id = ? AND state = 'accepted') AS follows`,
+      h.users.alice.id,
+    );
+    const tokenHash = await sha256Hex(h.users.alice.token);
+    return runInDurableObject(h.store, (_instance, state) => {
+      const plans: PlannedStatement[] = [];
+      const result = search.run(plannedSql(state.storage.sql, /WITH candidates\(id\)/, plans), {
+        credential: { tokenHash, scope: "read:search", now: NOW },
+        query: "mv",
+        types: ["accounts"],
+        limit: 40,
+        offset: 0,
+        following,
+        localDomain: "kopje.test",
+        present: { origin: "https://kopje.test" },
+      }) as Authorized<Results>;
+      expect(plans).toHaveLength(1);
+      if (result.status !== "ok") {
+        throw new Error(result.status);
+      }
+      return { population, rows: plans[0]!.rows, plan: plans[0]!.plan, found: result.value.accounts.length };
+    });
+  }
+
+  for (const following of [false, true]) {
+    it(`reads one seek a candidate more, following=${following}`, async () => {
+      const none = await measure("none", following);
+      const shown = await measure("shown", following);
+      const far = await measure("overlong", following);
+      expect([none.population, shown.population, far.population]).toEqual([
+        { moved: 0, follows: following ? ACCOUNT_RECENT_LIMIT : 0 },
+        { moved: CANDIDATES, follows: following ? ACCOUNT_RECENT_LIMIT : 0 },
+        { moved: CANDIDATES, follows: following ? ACCOUNT_RECENT_LIMIT : 0 },
+      ]);
+      // Left out when the target is shown; listed, the page full, when it is not.
+      expect([none.found, shown.found, far.found]).toEqual([40, 0, 40]);
+      // The candidates: the prefix window and the newest window (or the accepted follows), each sought once by key.
+      const candidates = following ? ACCOUNT_RECENT_LIMIT : CANDIDATES;
+      // Each moved candidate's target sought by key: an index entry and its row at most.
+      for (const moved of [shown, far]) {
+        expect(moved.rows - none.rows).toBeGreaterThan(0);
+        expect(moved.rows - none.rows).toBeLessThanOrEqual(2 * candidates + 10);
+        expect(moved.plan.filter((line) => /\bpmt\b/.test(line))).toEqual([
+          "SEARCH pmt USING INDEX sqlite_autoindex_accounts_1 (id=?)",
+        ]);
+      }
+      console.log(
+        JSON.stringify({
+          event: "account-search-moved",
+          following,
+          none: none.rows,
+          shown: shown.rows,
+          far: far.rows,
+        }),
+      );
+    }, 120_000);
+  }
 });
 
 // `operation` over `h`'s Store with `input` and alice's credential of `scope`, its results, and the plan and rows read
