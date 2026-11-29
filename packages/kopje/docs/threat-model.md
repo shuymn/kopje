@@ -3635,8 +3635,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     by its actor host", "retires in the validity walk every cached file of a domain whose rule came to reject media",
     "decides by the nearest block", "seeks the reject_media rule by domain for each slot the validity walk reads,
     however many blocks, after ANALYZE and growth", "reads no block for the rule's walk while no block has
-    reject_media, after ANALYZE and growth"), `test/domain-suffix-walk.test.ts` ("finds the rule the walk as it stood
-    finds", "rejects a key past the bound in the cache and not in the presenters, with or without a flagged block").
+    reject_media, after ANALYZE and growth"), `test/domain-suffix-walk.test.ts` ("walks the literal suffixes of any
+    key's bytes and answers their rule", "rejects a key past the bound in the cache and not in the presenters, with or
+    without a flagged block").
     A purge retires every slot of its account before anything else, writing nothing else of the account while a slot
     remains, and deletes the account only after the last. A slot never outlives the row it names: an attachment an
     edit drops has its slots retired before its row goes, the removal of a status retires its attachments' slots
