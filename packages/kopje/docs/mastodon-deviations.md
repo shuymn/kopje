@@ -1974,7 +1974,10 @@ R38 in [visibility.md](visibility.md))
 - A JSON body exceeding 10,000 generated parameter paths (object members, array objects and empty arrays; scalar
   array items do not count), or the 2,097,152 UTF-16 code-unit flattening budget, answers 413, as does a query or a
   form body whose nesting passes the same paths (each name built or assigned, a replacing one included) or code units;
-  Mastodon reads any number. Nesting beyond 32 levels answers 400 (Rack's `param_depth_limit`).
+  Mastodon reads any number. Nesting beyond 32 levels answers 400: for the query and a form body that is Rack's
+  `param_depth_limit`, as Mastodon's, and for a JSON body it is Kopje's own, where Rails reads JSON with `JSON.parse`,
+  whose default `max_nesting` is 100 (activesupport 8.1.3.1 `ActiveSupport::JSON.decode`, json 2.21.2), so Mastodon
+  answers 400 only past 100 levels.
 - An empty JSON object counts as sent: `{"fields_attributes":{}}` clears the fields and `{"home":{}}` saves the home
   marker, as in Mastodon; `{"poll":{}}` is still no poll.
 
@@ -1985,8 +1988,10 @@ R38 in [visibility.md](visibility.md))
   profile's Posts, Media and tagged tabs and `/tags/:name` read at most 2,000 index entries within the audience a page
   before applying the conditions ([visibility.md](visibility.md), "Read bounds"). A page whose budget runs out first
   holds what it found, possibly nothing, and its `Link` continues from the last entry read: `next` by `max_id` (`prev`
-  by `min_id` for a `min_id` request). Mastodon applies the conditions in SQL and answers a full page, sending `next`
-  only when the page is full (`AccountStatusesFilter#results`, `TagFeed#get`, `records_continue?`). Clients that page by
+  by `min_id` for a `min_id` request). Mastodon applies the conditions in SQL and answers a full page
+  (`AccountStatusesFilter#results`, `TagFeed#get`); the account's statuses send `next` only when the page is full
+  (`accounts/statuses_controller.rb:42-44`, `records_continue?`), and the hashtag timeline for any page that is not
+  empty (`timelines/base_controller.rb:4`). Clients that page by
   `Link` reach every status; one that stops at a short or empty page stops early. Accepted, 2026-11-11.
 - The `Link` of `GET /api/v1/accounts/:id/statuses` keeps `exclude_direct`, as it keeps every other parameter, so the
   next page leaves direct posts out too. Mastodon's drops it (`AccountStatusesFilter::KEYS` lacks it), so its next page
