@@ -3000,9 +3000,9 @@ and RES-2 in [threat-model.md](threat-model.md))
 - An `Update` replaces the content only when its `updated` is newer than the stored version (the last accepted
   `updated`, else `edited_at`, else `published`); one whose version is equal, or missing for a status never edited,
   still refreshes the poll and the quote policy, records a changed stamp of the same remote quoted status (not for an
-  accepted self-quote) and verifies that quote again, as Mastodon's `handle_implicit_update!` does; one missing for an
-  edited status changes nothing, as in
-  Mastodon (`process_status_update_service.rb:32-34`). Mastodon takes any `Update` naming an `updated` as an explicit
+  accepted self-quote) and verifies that quote again (Mastodon's counterpart is `handle_implicit_update!`); one
+  missing for an edited status changes nothing, as in Mastodon (`process_status_update_service.rb:32-34`). Mastodon
+  takes any `Update` naming an `updated` as an explicit
   edit of a status it holds without `edited_at` (`:30`; a `Create` stores none when `updated` is missing or equals
   `published`, `create.rb:112`), where Kopje takes one equal to the stored version (that `published`) as the implicit
   update and changes nothing for an earlier one. So such an equal `Update` with `sensitive: ""` refreshes the poll, the
