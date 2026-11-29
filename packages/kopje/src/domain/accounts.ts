@@ -1522,33 +1522,29 @@ function findAccountIds(db: Db, input: SearchInput, viewerId: string): string[] 
   // An address is read with the shared parser, so a Unicode domain finds the account stored under its punycode.
   const address = parseAddress(input.query);
   const localSuffix = new RegExp(`@${escapeRegExp(input.localDomain)}$`, "i");
-  const query = (address === null ? input.query : `${address.username}@${address.domain}`)
-    .replace(/^@/, "")
-    .replace(localSuffix, "");
+  const addressed = (address === null ? input.query : `${address.username}@${address.domain}`).replace(/^@/, "");
+  const query = addressed.replace(localSuffix, "");
   // The query's exact remote address, which a moved account is still listed by (accountSearchListedSql): only what the
-  // shared parser reads as one (so a query with a second @ or a space never is), off the local host, as its normalized
-  // domain and lowercased username; else NULL for both.
+  // shared parser reads as one (so a query with a second @ or a space never is), off the local host (stripping the
+  // local suffix changed nothing), as its normalized domain and lowercased username; else NULL for both.
   const exactAddress =
-    address === null || localSuffix.test(`${address.username}@${address.domain}`)
-      ? [null, null]
-      : [address.domain, address.username.toLowerCase()];
+    address === null || query !== addressed ? [null, null] : [address.domain, address.username.toLowerCase()];
   const terms = queryTerms(query);
   if (terms.length === 0) {
     return [];
   }
   const where = terms.map((variants) => `(${variants.map(() => "instr(a.search_text, ?) > 0").join(" OR ")})`);
-  const [user = "", exactDomain] = query.toLowerCase().split("@");
-  const exactUsername = user;
+  const [candidateUsername = "", candidateDomain] = query.toLowerCase().split("@");
   const prefix = (terms[0]?.[0] ?? "").replace(/^@/, "").split("@")[0] ?? "";
   // The exact address: "user" is any account with that username, "user@domain" that one remote account. Only a
   // username addressRow would match names one: any other (an invalidated handle's '! <id>') is bound as NULL, which
   // equals nothing.
-  const exactUser = isRemoteUsername(user) ? user : null;
+  const exactUser = isRemoteUsername(candidateUsername) ? candidateUsername : null;
   const exact =
-    exactDomain === undefined
+    candidateDomain === undefined
       ? "SELECT id FROM accounts INDEXED BY accounts_username WHERE lower(username) = ?"
       : "SELECT id FROM accounts INDEXED BY accounts_domain_username WHERE domain = ? AND lower(username) = ?";
-  const exactParams: SqlStorageValue[] = exactDomain === undefined ? [exactUser] : [exactDomain, exactUser];
+  const exactParams: SqlStorageValue[] = candidateDomain === undefined ? [exactUser] : [candidateDomain, exactUser];
   const candidates = input.following
     ? `SELECT target_account_id AS id FROM (SELECT target_account_id FROM follows INDEXED BY follows_accepted
 				WHERE account_id = ? AND state = 'accepted' LIMIT ${ACCOUNT_RECENT_LIMIT})
@@ -1577,7 +1573,7 @@ function findAccountIds(db: Db, input: SearchInput, viewerId: string): string[] 
       viewerId,
       ...exactAddress,
       ...terms.flat(),
-      exactUsername,
+      candidateUsername,
       input.limit,
       input.offset,
     )
