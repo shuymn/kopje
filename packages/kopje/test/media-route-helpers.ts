@@ -340,6 +340,20 @@ export async function input(id: string): Promise<Uint8Array | null> {
   return object === null ? null : new Uint8Array(await object.arrayBuffer());
 }
 
+// Deletes every staged input in the media bucket. The bucket is emptied once a suite (test/storage-setup.ts), and every
+// world allocates its ids at T0 (avWorld), so a test's id can equal one an earlier test of the suite staged under
+// (#1883): a suite that reads `input` of its own ids empties them before each test.
+export async function emptyIncoming(): Promise<void> {
+  let cursor: string | undefined;
+  do {
+    const listed = await env.MEDIA.list({ prefix: "incoming/", ...(cursor === undefined ? {} : { cursor }) });
+    if (listed.objects.length > 0) {
+      await env.MEDIA.delete(listed.objects.map((object) => object.key));
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor !== undefined);
+}
+
 // The id of `who`'s latest reservation.
 export async function lastUpload(w: RouteWorld, who: "alice" | "bob" = "alice"): Promise<string> {
   const [row] = await sql<{ id: string }>(
