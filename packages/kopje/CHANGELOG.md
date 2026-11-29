@@ -69,6 +69,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   unfetched a day after it was queued is dropped as before, but now the oldest are the ones dropped. A link already
   near its day when newer ones arrive can be dropped where it was fetched late before. A link dropped this way gets
   another status's card of the same URL when one fetched within 14 days qualifies.
+- The card image round fetches the most recently due images first, and an image already waiting is due again when a
+  new card names it. While no more images are due than a round fetches, a new card gets its image within a round.
+  While more are due, older images wait behind newer ones. An image still unfetched a day after it was queued is
+  dropped as before, but now the oldest are the ones dropped, and an image already near its day when newer ones arrive
+  can be dropped where it was fetched late before. An image whose fetch was sent but whose processing then stalled,
+  failed or ran out of time is now tried twice, then dropped, instead of being retried for a day; one stopped by
+  Images' account-wide quota (9422), the month's share or the Store's maintenance is retried as before.
 - A follow accepted through `POST /api/v1/follow_requests/:id/authorize`, by unlocking the account, or by a remote
   account's `Accept` now counts from its acceptance, as Mastodon's does: the `for_not_followers` notification policy
   applies its choice (filter or drop) to a follower accepted less than three days ago even when the request is older,

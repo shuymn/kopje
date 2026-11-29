@@ -21,10 +21,11 @@ import { setState, state } from "./kopje-state";
 import { MEDIA_TOKEN_FREE_SQL, ORPHAN_GRACE_MS } from "./media";
 import { mediaDeleteOperation, writeOperation } from "./operation";
 
-// Card images (Mastodon's PreviewCard image, app/models/preview_card.rb, v4.5.11): the Store's part, the only module
-// that writes card_images (migration 0070_card_images). The Worker's part, a cron round that fetches, re-encodes and
-// stores each image, is federation/card-images.ts. A row holds one image source URL, pending or stored; status_cards
-// rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts recordCard, the donor copy):
+// Card images (Mastodon's PreviewCard image, app/models/preview_card.rb remotable_attachment :image, LIMIT, v4.7.5): the
+// Store's part, the only module that writes card_images (migration 0070_card_images). The Worker's part, a cron round
+// that fetches, re-encodes and stores each image, is federation/card-images.ts. A row holds one image source URL,
+// pending or stored; status_cards rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts
+// recordCard, the donor copy):
 //
 // - Record (link-cards.ts recordCard, linkCardImage): an attached card with an image_url takes a stored row of that URL
 //   stored within CARD_FRESH_MS, else a pending one (moved to now when a claim could take it: promoteCardImage, also
@@ -47,7 +48,8 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   the put), startCardImage also charges one transformation to the month's card counter (images_card_transforms, apart
 //   from IMAGES_MONTHLY_TRANSFORMS), once before each of a claim's two Images outputs (its WebP and its RGBA, which
 //   Images may bill as one: the counter is a ceiling), recordCardImage records: stored, none (the row deleted, copies
-//   keep their dangling id) or unattempted (released, its attempt given back).
+//   keep their dangling id) or unattempted (released, its attempt given back; a claim whose GET was sent is not
+//   recorded and keeps its attempt: federation/card-images.ts).
 
 export const CARD_IMAGE_HOLD_MS = 5 * 60 * 1000;
 export const CARD_IMAGE_EXPIRE_MS = 24 * 60 * 60 * 1000;
