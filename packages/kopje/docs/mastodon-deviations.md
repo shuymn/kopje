@@ -342,10 +342,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   `max_id=T` passes S, and `min_id=T` or `offset=1` returns nothing. Before this change, a client reached S by paging
   through those newer posts, which were results. Separately, Kopje answers no page past an offset of 10,000
   (`MAX_SEARCH_OFFSET`), so a candidate further down is beyond the pages a client may request; 10,001 eligible hits
-  alone lose nothing, since an offset of 10,000 still returns up to `limit` of them. A search without `account_id` reads
-  the viewer's own posts and interactions only, never the public statuses of indexable accounts. It includes statuses
-  the viewer is only addressed in (silent mentions), which Mastodon leaves out, and it does not include polls the viewer
-  voted in, which Mastodon includes.
+  alone lose nothing, since an offset of 10,000 still returns up to `limit` of them. A search without `account_id`
+  returns the viewer's own posts and the same interactions, never the public statuses of indexable accounts. Its
+  candidates are the viewer's newest 2,500 originals and the same windows of interactions and votes, so the same limits
+  apply: statuses the viewer is only addressed in (silent mentions) take places in the mention window without being
+  results, so when 2,500 newer ones match, a client that pages by the ids it receives can stop before an older status
+  the viewer is mentioned in. The vote window counts vote rows, one per choice, including votes of a poll's earlier
+  generations until the cron removes them, so 25 votes in polls of 100 choices fill it, and a poll behind the viewer's
+  newest 2,500 vote rows is not found by any request, whatever its `max_id` and `min_id`.
 - An attribution domain (`attribution_domains[]`) whose written form passes 1,020 UTF-8 bytes is refused as not a valid
   domain name. As in Mastodon, a label of 64 or more characters as written is refused, even of characters IDNA ignores
   (U+00AD), so only a host padded in many labels is that long; Mastodon accepts such a host up to about 128 labels of

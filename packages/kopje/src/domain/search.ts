@@ -23,27 +23,34 @@ import { tagReviewedSql } from "./trends";
 import { statusCursor } from "./windows";
 
 // GET /api/v2/search: local data only, matched with instr on search_text (NFKC); no virtual
-// table. Accounts: domain/accounts.ts. Statuses: the viewer's library (the sources of LIBRARY: own statuses, boosted
-// originals, favourites, bookmarks, mentions), or one account's statuses with account_id. Hashtags: by prefix, from
-// statuses the viewer may see. Every status passes listableSql (VIS-1 and the viewer's filters) in the query, before
-// LIMIT (RES-7).
+// table. Accounts: domain/accounts.ts. Statuses: the viewer's library, or one account's statuses with account_id.
+// Hashtags: by prefix, from statuses the viewer may see. Every status passes listableSql (VIS-1 and the viewer's
+// filters) in the query, before LIMIT (RES-7).
 //
-// A search with account_id of another account keeps what Mastodon's search would find (its public index of indexable
-// accounts, and searchable_by): the account's public statuses when its stored indexable is 1, and the statuses the
-// viewer boosted (kept), favourited, bookmarked, is actively mentioned in or voted in (the poll's current generation).
-// Candidates are the account's newest LIBRARY_SOURCE_LIMIT originals, the windows of the viewer's INTERACTIONS,
-// and the polls of the viewer's newest LIBRARY_SOURCE_LIMIT vote rows (polls.ts ownVotedPollsSql), each within the
-// cursors; each candidate is then judged by the author term, listableSql and that condition, the interactions probed
-// by key (libraryProbes). Candidacy is not eligibility: a status found through one window (an old vote, a silent
-// mention) is returned only when a probe or its being public and indexable makes it eligible. Two limits remain: a
-// status outside every window of a request is not found (a client paging by the ids it receives can stop before one),
-// and an eligible candidate past MAX_SEARCH_OFFSET (mastodon/search.ts) is beyond the pages a client may request. A
-// search of the viewer's own account reads the author window alone, with no condition.
+// The viewer's library is what Mastodon's searchable_by holds for them: their own statuses, and the statuses they
+// boosted (kept), favourited, bookmarked, are actively mentioned in or voted in (the poll's current generation). A
+// search without account_id returns the library; one with account_id of another account returns that account's
+// statuses in the library and, when its stored indexable is 1, its public statuses (Mastodon's public index of
+// indexable accounts). Candidates are the author's newest LIBRARY_SOURCE_LIMIT originals (without account_id, the
+// viewer's), the windows of the viewer's INTERACTIONS, and the polls of the viewer's newest LIBRARY_SOURCE_LIMIT vote
+// rows (polls.ts ownVotedPollsSql), each within the cursors; each candidate is then judged by listableSql and a
+// condition (with account_id, the author term too), the interactions probed by key (libraryProbes). Candidacy is not
+// eligibility: a status found through one window (a silent mention, a vote of a past generation or of a removed poll)
+// is returned only when it is the viewer's own, a probe makes it eligible (a favourite older than the favourites'
+// window, say), or, with account_id, it is public and its account indexable. A search of the viewer's own account
+// reads the author window alone, with no condition.
+//
+// Limits. A status outside every window of a request is not found, so a client paging by the ids it receives can stop
+// before one: a window filled with candidates that are not eligible (newer silent mentions; with account_id, the
+// account's newer posts) returns none of them. The vote window's LIMIT counts vote rows, one per choice and of any
+// generation until the cron sweeps past ones, not polls (25 votes of 100 choices fill it), and its cursors apply
+// outside its LIMIT, so a poll behind the viewer's newest LIBRARY_SOURCE_LIMIT vote rows is a candidate of no request.
+// An eligible candidate past MAX_SEARCH_OFFSET (mastodon/search.ts) is beyond the pages a client may request.
 //
 // Work is bounded (RES-3, RES-7). Each source reads at most LIBRARY_SOURCE_LIMIT rows through an index whose order is
 // the returned status id (the vote window: the vote's), with max_id and min_id applied inside the source (the vote
-// window: outside its LIMIT), so a query matches at most 5 x LIBRARY_SOURCE_LIMIT candidates (6 x with account_id),
-// and a client paging the library search with max_id reaches every older entry of every library source.
+// window: outside its LIMIT), so a query matches at most 6 x LIBRARY_SOURCE_LIMIT candidates, each judged by at most
+// six key seeks, and a client paging with max_id reaches every older entry of every source but the vote window.
 //
 // Hashtag search is recent autocomplete, not a catalogue of every tag. Tags are taken only from statuses the viewer may
 // see, inside two windows: the newest HASHTAG_LIBRARY_LIMIT entries of each library source the viewer writes (own
@@ -134,15 +141,16 @@ class Params {
 // The viewer's library, one entry per source: the table, the column naming the status, the source's condition, the
 // index ordered by (account_id, status) its window walks, and the key its probe seeks a status by (none: the primary
 // key, which the two key equalities select; status_mentions is WITHOUT ROWID, so it takes no INDEXED BY). The
-// originals are read as a window only. scopedWhere: what a search with account_id also asks of the probe (Mastodon's
-// searchable_by counts active mentions only, status.rb:104); its window still reads every mention.
+// originals are read as a window only. probeWhere: what the probe alone also asks (Mastodon's searchable_by counts
+// active mentions only, status.rb:104); the window still reads every mention, so a row filter never walks it past its
+// LIMIT.
 type Source = {
   table: string;
   status: string;
   where?: string;
   window: string;
   probe?: string;
-  scopedWhere?: string;
+  probeWhere?: string;
 };
 const ORIGINALS: Source = {
   table: "statuses",
@@ -167,11 +175,10 @@ const MENTIONS: Source = {
   table: "status_mentions",
   status: "status_id",
   window: "status_mentions_account",
-  scopedWhere: "silent = 0",
+  probeWhere: "silent = 0",
 };
-// The viewer's interactions, probed in a search with account_id; with the originals, the library.
+// The viewer's interactions, each a window and a probe; with the originals and the votes, the library.
 const INTERACTIONS: readonly Source[] = [...SAVED, MENTIONS];
-const LIBRARY: readonly Source[] = [ORIGINALS, ...INTERACTIONS];
 
 // One source's window: `account`'s newest `limit` entries in the order of the status id they name, `cursor` (max_id
 // and min_id on that id) inside the LIMIT.
@@ -188,16 +195,18 @@ function librarySources(sources: readonly Source[], limit: string, cursor: (colu
   return sources.map((source) => sourceWindow(source, "?1", limit, cursor)).join("\n\t\t\tUNION ");
 }
 
-// Whether the viewer (?1) holds the status `s` in one of INTERACTIONS (with its scopedWhere), or voted in its poll's
+// Whether the viewer (?1) holds the status `s` in one of INTERACTIONS (with its probeWhere), or voted in its poll's
 // current generation: each a key seek.
 function libraryProbes(s: string): string[] {
   return [
-    ...INTERACTIONS.map(({ table, status, where, probe, scopedWhere }) => {
-      const conditions = [`${status} = ${s}.id`, "account_id = ?1", ...(where === undefined ? [] : [where])];
-      return `EXISTS (SELECT 1 FROM ${table}${probe === undefined ? "" : ` INDEXED BY ${probe}`} WHERE ${[
-        ...conditions,
-        ...(scopedWhere === undefined ? [] : [scopedWhere]),
-      ].join(" AND ")})`;
+    ...INTERACTIONS.map(({ table, status, where, probe, probeWhere }) => {
+      const conditions = [
+        `${status} = ${s}.id`,
+        "account_id = ?1",
+        ...[where, probeWhere].filter((c) => c !== undefined),
+      ];
+      const index = probe === undefined ? "" : ` INDEXED BY ${probe}`;
+      return `EXISTS (SELECT 1 FROM ${table}${index} WHERE ${conditions.join(" AND ")})`;
     }),
     ownVotedSql(`${s}.id`, "?1"),
   ];
@@ -220,38 +229,43 @@ function searchStatuses(db: Db, input: SearchRequest, viewer: UserContext) {
   const minId = minCursor === null ? null : p.add(minCursor);
   const cursor = (column: string) =>
     `${maxId === null ? "" : `AND ${column} < ${maxId}`} ${minId === null ? "" : `AND ${column} > ${minId}`}`;
+  // `author`'s window of originals, the viewer's windows of INTERACTIONS and the polls of the viewer's newest votes
+  // (see above). Two CTEs: the Store's SQLite allows five terms per compound SELECT. The conditions are judged outside
+  // the candidates.
+  const libraryCandidates = (author: string) =>
+    `${sourceWindow(ORIGINALS, author, limit, cursor)}
+			UNION SELECT id FROM library
+			UNION SELECT id FROM (${ownVotedPollsSql("?1", limit)}) WHERE 1 ${cursor("id")}`;
   let candidates: string;
-  let library: string | null = null;
+  let library: string | null = librarySources(INTERACTIONS, limit, cursor);
   const scoped: string[] = [];
-  if (input.accountId !== undefined) {
+  if (input.accountId === undefined) {
+    // The viewer's library: their own statuses, and those a probe finds.
+    candidates = libraryCandidates("?1");
+    scoped.push(`(${["s.account_id = ?1", ...libraryProbes("s")].join("\n\t\t\tOR ")})`);
+  } else {
     const accountId = resolveAccountId(db, input.accountId);
     if (accountId === null) {
       return [];
     }
     const author = p.add(accountId);
-    const authorWindow = sourceWindow(ORIGINALS, author, limit, cursor);
     if (accountId === viewerId) {
       // The viewer's own statuses: every one is theirs to search, and listableSql still decides.
-      candidates = authorWindow;
+      candidates = sourceWindow(ORIGINALS, author, limit, cursor);
+      library = null;
     } else {
-      // Another account's statuses the viewer may search (see above). Two CTEs: the Store's SQLite allows five terms
-      // per compound SELECT. The condition and the author term are judged outside the candidates.
+      // Another account's statuses the viewer may search (see above).
       const indexable =
         db.first<{ indexable: number }>(
           `SELECT 1 AS indexable FROM accounts INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE id = ? AND indexable = 1`,
           accountId,
         ) !== undefined;
-      candidates = `${authorWindow}
-			UNION SELECT id FROM library
-			UNION SELECT id FROM (${ownVotedPollsSql("?1", limit)}) WHERE 1 ${cursor("id")}`;
-      library = librarySources(INTERACTIONS, limit, cursor);
+      candidates = libraryCandidates(author);
       scoped.push(
         `s.account_id = ${author}`,
         `(${[...(indexable ? ["s.visibility = 'public'"] : []), ...libraryProbes("s")].join("\n\t\t\tOR ")})`,
       );
     }
-  } else {
-    candidates = librarySources(LIBRARY, limit, cursor);
   }
   const matches = (variants: string[]) =>
     `(${variants.map((variant) => `instr(s.search_text, ${p.add(variant)}) > 0`).join(" OR ")})`;
