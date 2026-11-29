@@ -429,8 +429,13 @@ export const recordCardImage = writeOperation<
   const outcome: CardImageOutcome =
     typeof input.outcome === "object" && input.outcome !== null ? input.outcome : { kind: "none" };
   if (outcome.kind === "unattempted") {
-    // The attempt given back, due_at left at the claim's hold end: the row yields the rounds until then.
-    db.run("UPDATE card_images SET attempts = attempts - 1 WHERE id = ?1", id);
+    // The attempt given back, due one more hold after the claim's hold end (capped at the safe integer): the round
+    // at the hold end skips the row whatever the cron's jitter below one hold, and the one after may claim it.
+    db.run(
+      `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ${CARD_IMAGE_HOLD_MS}, ${SAFE_INTEGER_MAX})
+		WHERE id = ?1`,
+      id,
+    );
     return { held: true };
   }
   const stored =

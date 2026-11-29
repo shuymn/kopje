@@ -17,6 +17,7 @@ import {
 } from "../src/domain/card-images";
 import { CARD_DONOR_CANDIDATES, CARD_FRESH_MS, claimCards, enqueueCard, recordCard } from "../src/domain/link-cards";
 import { ORPHAN_GRACE_MS, RECONCILE_BATCH } from "../src/domain/media";
+import { SAFE_INTEGER_MAX } from "../src/platform/stored-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { cardWorld, type CardWorld, pageWith } from "./card-image-helpers";
@@ -247,11 +248,11 @@ describe("the link from a card to its image (recordCard)", () => {
     }
   });
 
-  it("a re-shared tried image yields the round after its refund", async () => {
+  it("a re-shared tried image yields until a hold after its claim's hold end", async () => {
     const w = await cardWorld();
     const { card } = await carded(w);
     const a = card.image_id!;
-    // A claimed and refunded: its attempt given back, due again at its claim's hold end.
+    // A claimed and refunded: its attempt given back, due again a hold after its claim's hold end.
     const [c] = (await claim(w, [token(1)])).claims;
     await w.op(recordCardImage, {
       id: c!.id,
@@ -263,13 +264,15 @@ describe("the link from a card to its image (recordCard)", () => {
     // H, a new card's image, queued after A.
     const [h] = await seedPending(w, 1, 1);
     await ranked(w, [h!], [NOW + 500]);
-    // A joined by a fresh card: it ranks first, but is not due before its hold end, so H is claimed.
+    // A joined by a fresh card: it ranks first, but is not due yet, so H is claimed.
     w.clock.t = NOW + 1000;
     expect((await carded(w, "https://site.example/b")).card.image_id).toBe(a);
     expect(await imageRow(w, a)).toMatchObject({ enqueued_at: NOW + 1000, claim: 1, attempts: 0 });
     expect((await claim(w, [token(2)])).claims.map((x) => x.id)).toEqual([h]);
-    // At its hold end A comes, ahead of the older rows.
+    // Not at its hold end; a hold after it A comes, ahead of the older rows.
     w.clock.t = NOW + CARD_IMAGE_HOLD_MS;
+    expect((await claim(w, [token(3)])).claims).toEqual([]);
+    w.clock.t = NOW + 2 * CARD_IMAGE_HOLD_MS;
     expect((await claim(w, [token(3)])).claims.map((x) => x.id)).toEqual([a]);
   });
 
@@ -763,13 +766,13 @@ describe("the claim (claimCardImages)", () => {
     expect(await imageRow(w, c!)).toMatchObject({ attempts: 0, claim: 0 });
   });
 
-  it("keeps a refunded row's rank and its hold end: a row queued after it comes first, and it yields until then", async () => {
+  it("keeps a refunded row's rank: a row queued after it comes first, and it yields until a hold after its hold end", async () => {
     const w = await cardWorld();
     const [x, y] = await seedPending(w, 1, 2);
     await ranked(w, [x!, y!], [NOW - 2, NOW - 1]);
     const claimed = (await claim(w, [token(1), token(2)])).claims;
     expect(claimed.map((c) => c.id)).toEqual([y, x]);
-    // Both refunded at NOW + 10: the attempts given back, each due at its claim's hold end, ranks unchanged.
+    // Both refunded at NOW + 10: the attempts given back, each due a hold after its claim's hold end, ranks unchanged.
     for (const c of claimed) {
       const fence = { id: c.id, claim: c.claim, token: c.token };
       expect(await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 10 })).toEqual({
@@ -777,11 +780,11 @@ describe("the claim (claimCardImages)", () => {
       });
     }
     expect(await imageRow(w, y!)).toMatchObject({
-      due_at: NOW + CARD_IMAGE_HOLD_MS,
+      due_at: NOW + 2 * CARD_IMAGE_HOLD_MS,
       enqueued_at: NOW - 1,
       attempts: 0,
     });
-    // A new card's image, queued after them: claimed at once; the refunded rows are not due before their hold end.
+    // A new card's image, queued after them: claimed at once; the refunded rows are not due yet.
     const [z] = await seedPending(w, 3, 1);
     await ranked(w, [z!], [NOW + 5]);
     w.clock.t = NOW + 10;
@@ -795,20 +798,22 @@ describe("the claim (claimCardImages)", () => {
       outcome: { kind: "stored", width: 1, height: 1, blurhash: null },
       now: NOW + 10,
     });
-    // At the hold end both are due at once: Y, by its rank, first.
+    // Neither at the hold end; a hold later both are due at once: Y, by its rank, first.
     w.clock.t = NOW + CARD_IMAGE_HOLD_MS;
+    expect((await claim(w, [token(5)])).claims).toEqual([]);
+    w.clock.t = NOW + 2 * CARD_IMAGE_HOLD_MS;
     expect((await claim(w, [token(5)])).claims.map((c) => c.id)).toEqual([y]);
-    // Y's hold ends unrecorded at NOW + 2 × CARD_IMAGE_HOLD_MS: then due again, and claimed before X, due since.
-    w.clock.t = NOW + 2 * CARD_IMAGE_HOLD_MS - 1;
+    // Y's hold ends unrecorded at NOW + 3 × CARD_IMAGE_HOLD_MS: then due again, and claimed before X, due since.
+    w.clock.t = NOW + 3 * CARD_IMAGE_HOLD_MS - 1;
     expect((await claim(w, [token(6)])).claims.map((c) => c.id)).toEqual([x]);
     // X's claim given back by hand, so X is due as well.
     await sql(
       w.h.store,
       "UPDATE card_images SET attempts = 0, due_at = ?2 WHERE id = ?1",
       x!,
-      NOW + CARD_IMAGE_HOLD_MS,
+      NOW + 2 * CARD_IMAGE_HOLD_MS,
     );
-    w.clock.t = NOW + 2 * CARD_IMAGE_HOLD_MS;
+    w.clock.t = NOW + 3 * CARD_IMAGE_HOLD_MS;
     expect((await claim(w, [token(7)])).claims.map((c) => c.id)).toEqual([y]);
     expect(await imageRow(w, y!)).toMatchObject({ attempts: 2, claim: 3 });
   });
@@ -1073,17 +1078,29 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
     expect(await w.op(admitCardImage, fence)).toEqual({ held: false });
   });
 
+  it("caps an unattempted record's due time at the safe integer", async () => {
+    const w = await cardWorld();
+    const fence = await claimed(w);
+    await sql(w.h.store, "UPDATE card_images SET due_at = ?1", SAFE_INTEGER_MAX - 1);
+    expect(await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 5 })).toEqual({
+      held: true,
+    });
+    expect((await w.images())[0]).toMatchObject({ due_at: SAFE_INTEGER_MAX, attempts: 0 });
+  });
+
   it("records stored (the token moved, the tombstone deleted), none (the row deleted) and unattempted", async () => {
     const w = await cardWorld();
     const fence = await claimed(w);
     expect(await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 5 })).toEqual({
       held: true,
     });
-    // The attempt given back; due again at the claim's hold end, and not walked before it.
-    expect((await w.images())[0]).toMatchObject({ due_at: NOW + CARD_IMAGE_HOLD_MS, attempts: 0, claim: 1 });
+    // The attempt given back; due one hold after the claim's hold end, and not walked before it, nor at the hold end.
+    expect((await w.images())[0]).toMatchObject({ due_at: NOW + 2 * CARD_IMAGE_HOLD_MS, attempts: 0, claim: 1 });
     w.clock.t = NOW + 10;
     expect((await claim(w, [token(2)])).claims).toEqual([]);
     w.clock.t = NOW + CARD_IMAGE_HOLD_MS;
+    expect((await claim(w, [token(2)])).claims).toEqual([]);
+    w.clock.t = NOW + 2 * CARD_IMAGE_HOLD_MS;
     const [again] = (await claim(w, [token(2)])).claims;
     const second = { id: again!.id, claim: again!.claim, token: again!.token };
     const blurhash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
