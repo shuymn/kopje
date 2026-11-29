@@ -358,14 +358,17 @@ describe("verification review", () => {
 });
 
 // Account search's move term (accountSearchListedSql, #1874) is judged outside the candidate windows, each candidate
-// whose move is set adding one key seek of its target. The windows are disjoint and each is crossed: ACCOUNT_PREFIX_LIMIT
-// + 100 accounts whose username starts with the query (the prefix window, the oldest), then ACCOUNT_RECENT_LIMIT + 100
-// that match it otherwise (the newest window), all moved, to a stored target (left out) or to one past DOMAIN_BYTES
-// (listed, so the page fills); with following=true, accepted follows of all of them, more than the follows window holds.
+// whose move is set adding one key seek of its target. Each window is crossed: ACCOUNT_PREFIX_LIMIT + 100 accounts
+// named the query, each on a domain of its own (the exact window, the oldest, and so also the head of the prefix
+// window), ACCOUNT_PREFIX_LIMIT + 100 whose username starts with it (the prefix window's rest), then
+// ACCOUNT_RECENT_LIMIT + 100 that match it otherwise (the newest window, apart from the others), all moved, to a stored
+// target (left out) or to one past DOMAIN_BYTES (listed, so the page fills); with following=true, accepted follows of
+// all of them, more than the follows window holds, the named ones past it in its order (by target id).
 // The candidates are counted through the production statement's own candidate query, and the statement's plan is taken
 // with statistics from before the accounts were added.
 describe("account search's move term reads one key seek a candidate (RES-7)", () => {
   type Moves = "none" | "shown" | "overlong";
+  const NAMED = ACCOUNT_PREFIX_LIMIT + 100;
   const PREFIXED = ACCOUNT_PREFIX_LIMIT + 100;
   const NEWEST = ACCOUNT_RECENT_LIMIT + 100;
 
@@ -391,25 +394,41 @@ describe("account search's move term reads one key seek a candidate (RES-7)", ()
         username,
         domain,
       );
+    await sql(
+      h.store,
+      `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
+			INSERT INTO accounts (id, uri, username, domain, search_text)
+			SELECT CAST(700000000000000000 + i AS TEXT), 'https://n' || i || '.x.test/users/mv', 'mv', 'n' || i || '.x.test',
+				'mv@n' || i || '.x.test'
+			FROM n`,
+      NAMED,
+    );
     await insert("500000000000000000", PREFIXED, "mvp", "p.test");
     await insert("600000000000000000", NEWEST, "zr", "mv.test");
     if (moves !== "none") {
       await sql(
         h.store,
-        "UPDATE accounts SET moved_to_account_id = '400000000000000000' WHERE domain IN ('p.test', 'mv.test')",
+        "UPDATE accounts SET moved_to_account_id = '400000000000000000' WHERE domain IN ('p.test', 'mv.test') OR domain LIKE '%.x.test'",
       );
     }
     if (following) {
       await sql(
         h.store,
         `INSERT INTO follows (account_id, target_account_id, state)
-				SELECT ?, id, 'accepted' FROM accounts WHERE domain IN ('p.test', 'mv.test')`,
+				SELECT ?, id, 'accepted' FROM accounts WHERE domain IN ('p.test', 'mv.test') OR domain LIKE '%.x.test'`,
         h.users.alice.id,
       );
     }
-    const [population] = await sql<{ prefixed: number; newest: number; moved: number; follows: number }>(
+    const [population] = await sql<{
+      named: number;
+      prefixed: number;
+      newest: number;
+      moved: number;
+      follows: number;
+    }>(
       h.store,
-      `SELECT (SELECT count(*) FROM accounts WHERE domain = 'p.test') AS prefixed,
+      `SELECT (SELECT count(*) FROM accounts WHERE username = 'mv') AS named,
+				(SELECT count(*) FROM accounts WHERE domain = 'p.test') AS prefixed,
 				(SELECT count(*) FROM accounts WHERE domain = 'mv.test') AS newest,
 				(SELECT count(*) FROM accounts WHERE moved_to_account_id IS NOT NULL) AS moved,
 				(SELECT count(*) FROM follows WHERE account_id = ? AND state = 'accepted') AS follows`,
@@ -454,16 +473,19 @@ describe("account search's move term reads one key seek a candidate (RES-7)", ()
       const none = await measure("none", following);
       const shown = await measure("shown", following);
       const far = await measure("overlong", following);
-      const follows = following ? PREFIXED + NEWEST : 0;
+      const all = NAMED + PREFIXED + NEWEST;
+      const follows = following ? all : 0;
       expect([none.population, shown.population, far.population]).toEqual([
-        { prefixed: PREFIXED, newest: NEWEST, moved: 0, follows },
-        { prefixed: PREFIXED, newest: NEWEST, moved: PREFIXED + NEWEST, follows },
-        { prefixed: PREFIXED, newest: NEWEST, moved: PREFIXED + NEWEST, follows },
+        { named: NAMED, prefixed: PREFIXED, newest: NEWEST, moved: 0, follows },
+        { named: NAMED, prefixed: PREFIXED, newest: NEWEST, moved: all, follows },
+        { named: NAMED, prefixed: PREFIXED, newest: NEWEST, moved: all, follows },
       ]);
-      // Each window at its cap: the local accounts, the prefix window and the newest window (disjoint), or the
-      // follows window.
+      // Each window at its cap: the local accounts, the exact window (the prefix window's head, so the same accounts)
+      // and the newest window, or the follows window and the exact window past it.
       const locals = 3;
-      const candidates = following ? ACCOUNT_RECENT_LIMIT : locals + ACCOUNT_PREFIX_LIMIT + ACCOUNT_RECENT_LIMIT;
+      const candidates = following
+        ? ACCOUNT_RECENT_LIMIT + ACCOUNT_PREFIX_LIMIT
+        : locals + ACCOUNT_PREFIX_LIMIT + ACCOUNT_RECENT_LIMIT;
       expect([none.candidates, shown.candidates, far.candidates]).toEqual([candidates, candidates, candidates]);
       // Left out when the target is shown; listed, the page full, when it is not.
       expect([none.found, shown.found, far.found]).toEqual([40, 0, 40]);

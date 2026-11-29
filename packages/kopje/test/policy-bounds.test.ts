@@ -10,7 +10,15 @@ import {
   type AdminAccountList,
   listAdminAccounts,
 } from "../src/domain/admin-accounts";
-import { CAPTURE_BOOST_SCAN, canView, deleteAudience, visibleSql, type Visibility } from "../src/domain/audience";
+import {
+  CAPTURE_BOOST_SCAN,
+  canView,
+  deleteAudience,
+  listedForSql,
+  SUSPEND_BLOCKS_SQL,
+  visibleSql,
+  type Visibility,
+} from "../src/domain/audience";
 import { backfillConversations } from "../src/domain/conversation-rows";
 import { listConversations } from "../src/domain/conversations";
 import { directory, DIRECTORY_MAX_LIMIT, DIRECTORY_WINDOW, MAX_DIRECTORY_OFFSET } from "../src/domain/directory";
@@ -3502,13 +3510,15 @@ describe("the profile directory reads a window, however many accounts the instan
   }, 120_000);
 });
 
-// The directory's ceiling (RES-7): at MAX_DIRECTORY_OFFSET and DIRECTORY_MAX_LIMIT a page reads a window of
-// DIRECTORY_WINDOW × (offset + limit) = 960 entries of its index and judges each by key, for each order and both `local`
-// values. The Store holds more qualifying entries than that (discoverable, unmoved, shown to the viewer), hidden ones
-// among them (every third blocked by the viewer), and moved accounts that are no entries; statistics are taken before it
-// grows. The per-entry ceiling comes first, from Stores of one kind of entry each (local or remote, blocked or not): the
-// most rows an entry of any kind adds to the window statement. The full window then stays within the statement's rows
-// for a window of DIRECTORY_WINDOW entries plus that ceiling for each entry more.
+// The directory's ceiling (RES-7): at MAX_DIRECTORY_OFFSET and DIRECTORY_MAX_LIMIT a page reads at most a window of
+// DIRECTORY_WINDOW × (offset + limit) = 960 entries of its index and judges each by R12's key seeks, for each order and
+// both `local` values. The Store holds more qualifying entries than that (discoverable, unmoved, shown to the viewer),
+// hidden ones among them (every third blocked by the viewer), and moved accounts that are no entries; statistics are
+// taken before it grows. The ceiling is set apart from the statement under test, from the fixture and R12 alone: a window
+// entry is one row read (its index entry), and judging it costs what R12 reads of an entry of its kind (local or remote,
+// blocked or not) evaluated alone, less its suspend-block guard, which the statement evaluates once. The page reads the
+// window in order until offset + limit entries are listed, so its ceiling is the guard plus, for each entry up to then,
+// those rows for its kind; every key seek its plan names is one of R12's own.
 describe("the profile directory at its maximum offset and limit (RES-7)", () => {
   const VIEWER_ID = "890000000000000000";
   const TOKEN = "directory-ceiling-token";
@@ -3591,15 +3601,24 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
     const inner = /FROM (\(SELECT id, last_status_id FROM accounts INDEXED BY .*? LIMIT \?1\)) w/s.exec(
       statement!.query,
     )?.[1];
-    const entries = await runInDurableObject(
-      stub,
-      (_i, state) =>
-        state.storage.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${inner}`, statement!.params[0]!).one().n,
+    // Each entry's kind, in the window's order: the fixture's rows, not the rule's reading of them.
+    const kinds = await runInDurableObject(stub, (_i, state) =>
+      state.storage.sql
+        .exec<{ kind: Kind }>(
+          `SELECT CASE WHEN a.domain IS NULL THEN 'local' ELSE 'remote' END
+						|| CASE WHEN b.target_account_id IS NULL THEN '' ELSE ' blocked' END AS kind
+					FROM ${inner} w JOIN accounts a ON a.id = w.id
+					LEFT JOIN blocks b ON b.account_id = ?2 AND b.target_account_id = w.id`,
+          statement!.params[0]!,
+          VIEWER_ID,
+        )
+        .toArray()
+        .map((row) => row.kind),
     );
-    return { listed: shown(result), rows: statement!.rows, plan: statement!.plan, entries };
+    return { listed: shown(result), rows: statement!.rows, plan: statement!.plan, entries: kinds.length, kinds };
   };
 
-  it("reads 960 entries of its index, within their per-entry cost, for each order and local", async () => {
+  it("reads at most 960 entries of its index, each within its kind's cost, for each order and local", async () => {
     const [few, many] = [await ceilingStore(4 * WINDOW), await ceilingStore(8 * WINDOW)];
     const qualifying = (stub: StoreStub, local: boolean) =>
       runInDurableObject(
@@ -3616,14 +3635,48 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
       expect(await qualifying(few, local)).toBeGreaterThan(WINDOW);
       expect(await qualifying(many, local)).toBeGreaterThan(await qualifying(few, local));
     }
-    // The per-entry ceiling: for each kind, the rows a window of DIRECTORY_WINDOW × DIRECTORY_MAX_LIMIT entries adds over
-    // one of DIRECTORY_WINDOW, per entry more.
-    const small = DIRECTORY_WINDOW;
-    const large = DIRECTORY_WINDOW * DIRECTORY_MAX_LIMIT;
-    const pure = new Map<Kind, StoreStub>();
+    // R12 alone, for one entry of each kind: the rows it reads, the rows of its suspend-block guard, and its plan.
+    const LISTED = `SELECT ${listedForSql("?1", "?2", "?3")} AS listed`;
+    const r12 = async (kind: Kind) =>
+      runInDurableObject(await ceilingStore(1, kind), (_i, state) => {
+        const sql = state.storage.sql;
+        const entry = sql.exec<{ id: string }>("SELECT id FROM accounts WHERE id <> ?", VIEWER_ID).one().id;
+        const read = (query: string, ...params: SqlStorageValue[]) => {
+          const cursor = sql.exec(query, ...params);
+          cursor.toArray();
+          return cursor.rowsRead;
+        };
+        const plan = sql
+          .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${LISTED}`, entry, VIEWER_ID, NOW)
+          .toArray()
+          .map((row) => row.detail);
+        return { rows: read(LISTED, entry, VIEWER_ID, NOW), guard: read(`SELECT ${SUSPEND_BLOCKS_SQL}`), plan };
+      });
+    const judged: Partial<Record<Kind, number>> = {};
+    let guard = 0;
+    let seeks: string[] = [];
     for (const kind of KINDS) {
-      pure.set(kind, await ceilingStore(2 * large, kind));
+      const alone = await r12(kind);
+      judged[kind] = alone.rows - alone.guard;
+      guard = Math.max(guard, alone.guard);
+      seeks = alone.plan.filter((line) => line.startsWith("SEARCH "));
     }
+    // A window entry: its index entry (the order's columns, last_status_id and id, are the index's).
+    const ENTRY_ROWS = 1;
+    // The page's ceiling: the guard, then each entry in the window's order, its index entry and R12's rows for its kind,
+    // up to the one that completes offset + limit listed entries (a blocked one is the only kind R12 hides here).
+    const ceilingOf = (kinds: readonly Kind[]) => {
+      let rows = guard;
+      let listed = 0;
+      for (const kind of kinds) {
+        if (listed === MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) {
+          break;
+        }
+        rows += ENTRY_ROWS + judged[kind]!;
+        listed += kind.endsWith("blocked") ? 0 : 1;
+      }
+      return rows;
+    };
     // Nothing is read whole but the window (its index, and w), the availability rule's CTE rows (pv, pk, ps, constant
     // rows) and its probe of the suspend blocks (instance_domain_blocks_suspend: the active suspend blocks only).
     const bounded =
@@ -3632,32 +3685,25 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
     for (const order of ["active", "new"] as const) {
       for (const local of [false, true]) {
         const index = `accounts_directory_${local ? "local_" : ""}${order}`;
-        const perKind: Record<string, number> = {};
-        for (const kind of KINDS.filter((k) => !local || k.startsWith("local"))) {
-          const one = await page(pure.get(kind)!, order, local, 0, 1);
-          const many = await page(pure.get(kind)!, order, local, 0, DIRECTORY_MAX_LIMIT);
-          expect([kind, one.entries, many.entries]).toEqual([kind, small, large]);
-          perKind[kind] = (many.rows - one.rows) / (large - small);
-        }
-        const perEntry = Math.max(...Object.values(perKind));
-        const base = await page(few, order, local, 0, 1);
         const top = await page(few, order, local, MAX_DIRECTORY_OFFSET, DIRECTORY_MAX_LIMIT);
         const grown = await page(many, order, local, MAX_DIRECTORY_OFFSET, DIRECTORY_MAX_LIMIT);
-        expect([base.entries, top.entries, grown.entries]).toEqual([small, WINDOW, WINDOW]);
+        expect([top.entries, grown.entries]).toEqual([WINDOW, WINDOW]);
         expect([top.listed, grown.listed]).toEqual([DIRECTORY_MAX_LIMIT, DIRECTORY_MAX_LIMIT]);
         // The full window within the ceiling, and flat past it.
-        const ceiling = Math.ceil(base.rows + perEntry * (WINDOW - small));
+        const ceiling = ceilingOf(top.kinds);
         expect(top.rows).toBeLessThanOrEqual(ceiling + ALLOWANCE);
         expect(Math.abs(grown.rows - top.rows)).toBeLessThanOrEqual(ALLOWANCE);
-        // The plan with statistics taken before the growth: the order's index, from its start, each entry by key.
+        // The plan with statistics taken before the growth: the order's index, from its start, each entry judged by
+        // R12's seeks and no other.
         expect(top.plan.filter((line) => /^(SCAN|SEARCH) accounts\b/.test(line))).toEqual([
           `SCAN accounts USING INDEX ${index}`,
         ]);
+        expect(top.plan.filter((line) => line.startsWith("SEARCH "))).toEqual(seeks);
         expect(top.plan.filter((line) => line.startsWith("SCAN ") && !bounded.test(line))).toEqual([]);
-        figures[`${order}${local ? " local" : ""}`] = { rows: top.rows, perKind, ceiling };
+        figures[`${order}${local ? " local" : ""}`] = { rows: top.rows, ceiling };
       }
     }
-    console.log(JSON.stringify({ event: "directory-ceiling", window: WINDOW, figures }));
+    console.log(JSON.stringify({ event: "directory-ceiling", window: WINDOW, judged, guard, figures }));
   }, 300_000);
 });
 
