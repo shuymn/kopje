@@ -755,7 +755,8 @@ against their own instance. TLS is assumed between all parties.
   (`statuses.remote_version`, kept as the remote wrote it whether or not the change wrote history, and compared
   unclamped), so a reordered or repeated one changes no content whenever it arrives; one whose version equals the
   stored one, or names none for a status never edited (no `edited_at`), still refreshes the status's poll (counts, end,
-  voters) and its quote policy, records a changed stamp of the same quote, and lets the job rounds verify again a kept
+  voters) and its quote policy, records a changed stamp of the same remote quoted status (not for an accepted
+  self-quote), and lets the job rounds verify again a kept
   pending or accepted quote of the same remote quoted status, work already under way continuing as it is
   (`refreshQuote` in `src/domain/quotes.ts`; Mastodon's
   counterpart is `handle_implicit_update!`, `process_status_update_service.rb:73-83`); an older one, or one that names

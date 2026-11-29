@@ -690,9 +690,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - Mastodon processes an accepted `Move` once per source account for 7 days (`move.rb:38`), Kopje once per activity id
   while its job is kept (30 days): the job is keyed by the `Move`'s id, so a replay continues it and never moves a
   follow whose row was made after it (`move` in `src/domain/inbox.ts`). Accepted, 2026-10-21.
-- Mastodon's refresh of an account on a signature can fetch its key alone, which leaves `movedTo` as it was
-  (`signature_verification.rb:133-142`, `process_account_service.rb:217,289-293`); Kopje has no refresh of the key
-  alone: every store of an account's profile sets or clears its `movedTo` with it, unless a newer store superseded it
+- Mastodon's refresh of an account on a signature can fetch its actor document in a key-only mode, which leaves
+  `movedTo` as it was
+  (`signature_verification.rb:133-142`, `process_account_service.rb:217,289-293`); Kopje has no such key-only
+  refresh: every store of an account's profile sets or clears its `movedTo` with it, unless a newer store superseded it
   (below). A stored move is the account's own claim and moves no follower: followers move only on a
   verified `Move` whose target lists the source (ID-4 in [threat-model.md](threat-model.md)). Accepted, 2026-10-21.
 - A local account cannot move away: Kopje sends no `Move`, and a local account's aliases cannot be set, so a `Move` to
@@ -1595,11 +1596,12 @@ A pull request that fixes a gap removes the exceptions that cite it.
   the punycode one); a query with a second `@` or a space is none. Resolution (`resolve=true`, a URL) answers a moved
   account, as Mastodon's does. Reason: without `resolve=true`, one ranked sequence cut by `LIMIT` and `OFFSET` skips no
   account. Accepted, 2026-11-29.
-- `resolve=true` starts no fetch while the instance does not accept writes: the env's `MAINTENANCE` is not `off`, or
+- `resolve=true` starts no fetch when, as the search reaches its remote lookup, the instance does not accept writes
+  (a fetch already started runs on): the env's `MAINTENANCE` is not `off`, or
   the Store refuses writes for a reason in `WRITE_REFUSALS` (`src/platform/store-errors.ts`: its readonly maintenance, a
   dump's freeze, an unpublished import, an upgrade in progress or one held after a failed phase). The search answers
-  from local data (a URL naming a local collection with that collection; a mode that refuses reads answers 503
-  first). Mastodon has no such state;
+  from local data (a URL naming a local collection with that collection when `offset` is 0; a mode that refuses
+  reads answers 503 first). Mastodon has no such state;
   Kopje could not store what it fetched then, and a remote server would see a fetch for nothing. Accepted, 2026-11-29.
 - `/api/v2/search` finds a hashtag only in statuses the viewer may see among the newest 500 of each of the viewer's own
   statuses, boosts, favourites and bookmarks and the newest 2,000 public originals the instance holds
