@@ -50,7 +50,8 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   the put), startCardImage also charges one transformation to the month's card counter (images_card_transforms, apart
 //   from IMAGES_MONTHLY_TRANSFORMS), once before each of a claim's two Images outputs (its WebP and its RGBA, which
 //   Images may bill as one: the counter is a ceiling), recordCardImage records: stored, none (the row deleted, copies
-//   keep their dangling id) or unattempted (released, its attempt given back).
+//   keep their dangling id) or unattempted (released, its attempt given back; due_at stays at the claim's hold end,
+//   so a refunded row is not walked again before then and yields at least the rounds that start within its hold).
 
 export const CARD_IMAGE_HOLD_MS = 5 * 60 * 1000;
 export const CARD_IMAGE_EXPIRE_MS = 24 * 60 * 60 * 1000;
@@ -406,7 +407,8 @@ export const recordCardImage = writeOperation<
   const outcome: CardImageOutcome =
     typeof input.outcome === "object" && input.outcome !== null ? input.outcome : { kind: "none" };
   if (outcome.kind === "unattempted") {
-    db.run("UPDATE card_images SET due_at = ?2, attempts = attempts - 1 WHERE id = ?1", id, now);
+    // The attempt given back, due_at left at the claim's hold end: the row yields the rounds until then.
+    db.run("UPDATE card_images SET attempts = attempts - 1 WHERE id = ?1", id);
     return { held: true };
   }
   const stored =
