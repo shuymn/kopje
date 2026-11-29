@@ -626,9 +626,9 @@ describe("collections: stored items", () => {
           pruneCollectionItems.run(state.storage.sql, { now: NOW }, (fn) => state.storage.transactionSync(fn)),
         ),
       );
-    expect(await prune()).toEqual({ deleted: RETIRED_ROWS_PER_ROUND });
-    expect(await prune()).toEqual({ deleted: 11 * 46 - RETIRED_ROWS_PER_ROUND });
-    expect(await prune()).toEqual({ deleted: 0 });
+    expect(await prune()).toEqual({ deleted: RETIRED_ROWS_PER_ROUND, syncDue: false });
+    expect(await prune()).toEqual({ deleted: 11 * 46 - RETIRED_ROWS_PER_ROUND, syncDue: false });
+    expect(await prune()).toEqual({ deleted: 0, syncDue: false });
     expect(
       await sql(h.store, "SELECT state, count(*) AS n FROM collection_items GROUP BY state ORDER BY state"),
     ).toEqual([
