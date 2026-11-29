@@ -1264,7 +1264,7 @@ const WEBSITE_EXCLUDED = /[\u0000-\u0020\u007f-\u009f"'<>\\^`{|}]|\s/u;
 // its JSON is its UTF-8 bytes and the quotes) with no excluded character, within APP_WEBSITE_LIMIT UTF-8 bytes and
 // APP_WEBSITE_JSON_BYTES as JSON, and an http(s) URL with a host by the WHATWG parser. Mastodon's UrlValidator
 // (Addressable::URI.parse, an http(s) scheme and a host) may accept some of the excluded characters
-// (docs/mastodon-deviations.md, Posting).
+// (docs/mastodon-deviations.md, "Instance and apps").
 export function isAppWebsite(text: string): boolean {
   if (text.length > APP_WEBSITE_LIMIT || !text.isWellFormed() || WEBSITE_EXCLUDED.test(text)) {
     return false;
@@ -1314,8 +1314,9 @@ export function presentedAppName(name: string | null): string | null {
 // media_attachments.blurhash: NULL, or a BlurHash Mastodon's MediaAttachmentParser#supported_blurhash? keeps (its
 // parser/media_attachment_parser.rb, the blurhash gem's Blurhash.components): base83 characters, x and y components
 // of 1 to 5 each (the size flag, its first character: x = flag mod 9 + 1, y = floor(flag / 9) + 1), and 4 + 2xy
-// characters, so 6 to BLURHASH_BYTES ASCII bytes. Mastodon's character check is line-anchored (Ruby's ^ and $), so it
-// keeps a valid first line followed by anything; Kopje checks the whole string (docs/mastodon-deviations.md, Media).
+// characters, so 6 to BLURHASH_BYTES ASCII bytes. Mastodon's character check is line-anchored (Ruby's ^ and $) and
+// passes when any one line is base83, and its length check reads the whole string, so it can keep a value of the right
+// length that holds a line break; Kopje checks the whole string (docs/mastodon-deviations.md, Media).
 // True when `value` holds anything else, judged in order: the storage class, the bytes, NUL, the structure (base83
 // only, which also makes the string ASCII), the size flag, then the length.
 export const BLURHASH_BYTES = 54;

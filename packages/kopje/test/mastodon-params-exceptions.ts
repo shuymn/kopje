@@ -6,7 +6,7 @@ import { accepted, type Exceptions } from "./mastodon-conformance.js";
 
 const PAGE = ["limit", "max_id", "min_id", "since_id"];
 
-// Admin features Kopje does not serve (MD-2) and features not built yet (MD-3).
+// Admin features Kopje does not serve (MD-2) and features it does not offer (MD-3).
 const NOT_SERVED = (...names: string[]) => accepted("MD-2", ...names);
 const PLACEHOLDER = (...names: string[]) => accepted("MD-3", ...names);
 
@@ -25,8 +25,7 @@ export const PARAM_EXCEPTIONS: Exceptions = {
   ),
   "POST /api/v1/emails/confirmations": accepted("MD-1", "email"),
 
-  // Features not built yet: answered as Mastodon with the feature off.
-  "GET /api/v1/admin/domain_allows": PLACEHOLDER(...PAGE),
+  // Features Kopje does not offer: answered as Mastodon with the feature off.
   "POST /api/v1/accounts/:id/email_subscriptions": PLACEHOLDER("email"),
 
   // Mastodon reads local and remote only to decide whether the link timeline needs a user
@@ -36,6 +35,7 @@ export const PARAM_EXCEPTIONS: Exceptions = {
   // Admin features not served.
   "POST /api/v1/admin/dimensions": NOT_SERVED("end_at", "keys[]", "limit", "start_at"),
   "POST /api/v1/admin/retention": NOT_SERVED("frequency"),
+  "GET /api/v1/admin/domain_allows": NOT_SERVED(...PAGE),
   "POST /api/v1/admin/domain_allows": NOT_SERVED("domain"),
   "GET /api/v1/admin/ip_blocks": NOT_SERVED(...PAGE),
   "POST /api/v1/admin/ip_blocks": NOT_SERVED("comment", "expires_in", "ip", "severity"),
