@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { FEATURED_COUNT_WINDOW, MAX_FEATURED_TAGS } from "../src/domain/featured-tags";
@@ -36,7 +36,7 @@ import { processInbox } from "../src/federation/inbox";
 import { DOCUMENT_BODY_LIMIT, MAX_REDIRECTS, REQUEST_MAX_BYTES, REQUEST_MAX_FETCHES } from "../src/federation/loader";
 import { verifyQuotes } from "../src/federation/quotes";
 import type { SpoolMessage } from "../src/federation/spool";
-import { handleQueue } from "../src/jobs/queue";
+import { handleQueue, jobsRound } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
 import { MAX_ACCOUNT_COUNT } from "../src/platform/stored-bounds";
@@ -118,9 +118,58 @@ async function posted(t: Setup, author: TestActor, note: Note): Promise<void> {
   expect(await t.post(author, create(author, note))).toBe(202);
 }
 
+// A jobs round whose collection syncs' `committed` call (a 410 settlement or a pin completion) starts a purge or a
+// removal, after which the round's `next` call throws an ordinary error: the family keeps the started work at its error
+// boundary (queue.ts FamilyProgress.pending), and the round asks for the round that runs its batches, once. Fails if
+// the started work waits for cron.
+async function keptOnThrow(
+  t: Setup,
+  committed: "actorGone" | "completePinFetches",
+  next: "completeDocumentRefresh" | "claimCollectionSync",
+): Promise<void> {
+  t.queue.pending.length = 0;
+  let started = false;
+  let thrown = false;
+  const store = new Proxy(t.store, {
+    get(target, key) {
+      if (key === next && started && !thrown) {
+        thrown = true;
+        return () => Promise.reject(new Error("test: the next call fails"));
+      }
+      if (key === "actorGone" && committed === key) {
+        return async (build: string, input: Parameters<StoreStub["actorGone"]>[1]) => {
+          const answer = await target.actorGone(build, input);
+          started ||= answer.jobsPending;
+          return answer;
+        };
+      }
+      if (key === "completePinFetches" && committed === key) {
+        return async (build: string, input: Parameters<StoreStub["completePinFetches"]>[1]) => {
+          const answer = await target.completePinFetches(build, input);
+          started ||= answer.jobsPending;
+          return answer;
+        };
+      }
+      return Reflect.get(target, key) as unknown;
+    },
+  });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await jobsRound(
+      { ...t.env, MAINTENANCE: "off" } as unknown as Env,
+      inboxDeps(() => store, t.web.loader),
+    );
+    expect(errors.mock.calls.map(([entry]) => (entry as { family?: string }).family)).toContain("collections");
+  } finally {
+    errors.mockRestore();
+  }
+  expect([started, thrown]).toEqual([true, true]);
+  expect(t.queue.pending.map((m) => m.body)).toEqual([{ kind: "inbound-jobs" }]);
+}
+
 // A round of jobs' syncs, as the Queue's and cron's rounds run them, until none waits.
-function deps(t: Setup, loader: Parameters<typeof inboxDeps>[1] = t.web.loader) {
-  return inboxDeps(() => t.store, loader);
+function deps(t: Setup, loader: Parameters<typeof inboxDeps>[1] = t.web.loader, store: StoreStub = t.store) {
+  return inboxDeps(() => store, loader);
 }
 
 async function sync(t: Setup, loader: Parameters<typeof inboxDeps>[1] = t.web.loader, now = NOW): Promise<void> {
@@ -1283,6 +1332,35 @@ describe("a sync's fetch of every listed status", () => {
     // Once the removal ended, a Create of the same status stores it again.
     expect(await t.post(bob, create(bob, pin))).toBe(202);
     expect(await removal(t, pin.id)).toMatchObject(KEPT);
+  });
+
+  // The removal a pin completion started commits with it; the round's next claim throws (keptOnThrow).
+  it("keeps the removal a pin completion started when the next claim throws", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    const pin = mastodonNote(bob);
+    listing(t, bob, [pin.id]);
+    const bobId = await followed(t, bob);
+    await posted(t, bob, pin);
+    await sync(t);
+    expect(await pinned(t, bobId, null)).toEqual([pin.id]);
+    t.web.fail(pin.id, 404);
+    await sql(t.store, "INSERT INTO collection_syncs (account_id, due_at) VALUES (?, 0)", bobId);
+    // A round that reads the collections and dies at its next claim, so the next round's first claim is the pin fetch
+    // phase and a claim follows its completion (COLLECTION_SYNCS_PER_ROUND).
+    let claims = 0;
+    const dying = new Proxy(t.store, {
+      get(target, key) {
+        if (key === "claimCollectionSync" && ++claims === 2) {
+          return () => Promise.reject(new Error("test: the round dies"));
+        }
+        return Reflect.get(target, key) as unknown;
+      },
+    });
+    await expect(syncCollections(t.env, deps(t, t.web.loader, dying))).rejects.toThrow("the round dies");
+    expect(await pinned(t, bobId, null)).toEqual([pin.id]);
+    await keptOnThrow(t, "completePinFetches", "claimCollectionSync");
+    expect(await removal(t, pin.id)).toMatchObject(REMOVING);
   });
 
   it.each([
@@ -2789,6 +2867,17 @@ describe("the document part of a refresh (D9)", () => {
     expect(await syncCollections(t.env, deps(t))).toBe(true);
     expect(t.web.fetched).toEqual([bob.uri]);
     expect(await rows(t, "collection_syncs")).toEqual([{ n: 0 }]);
+    expect(await shown(t, id, statusId)).toEqual([404, 404]);
+  });
+
+  // The purge a 410 settlement started commits with it; the round's next call throws (keptOnThrow).
+  it("keeps the purge a 410 settlement started when the next call throws", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    const id = await invalidated(t, bob);
+    const statusId = await seedStatuses(t, id);
+    t.web.fail(bob.uri, 410);
+    await keptOnThrow(t, "actorGone", "completeDocumentRefresh");
     expect(await shown(t, id, statusId)).toEqual([404, 404]);
   });
 

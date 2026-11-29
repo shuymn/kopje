@@ -529,13 +529,14 @@ async function refetchDocument(
 // One round: up to COLLECTION_SYNCS_PER_ROUND syncs, each claimed, its phase run and handed back. pending: another
 // waits, or a purge a document part started (refetchDocument) or a removal a pin fetch started (completePinFetches)
 // has a batch left; delivers: a read recorded deliveries (completeCollectionRead), which the jobs round rings for.
-// `progress.delivers` is set as each such read commits, so a later call of the round that throws loses none of it
-// (queue.ts runFamilies reads it at the family's error boundary). A Store refusal (maintenance) surfaces as
+// `progress.delivers` is set as each such read commits, and `progress.pending` as each purge or removal is started,
+// so a later call of the round that throws loses none of them (queue.ts runFamilies reads them at the family's error
+// boundary). A Store refusal (maintenance) surfaces as
 // StoreUnavailableError for the caller; a claimed sync whose round died is claimed again after its lease.
 export async function syncCollectionsRound(
   env: Env,
   deps: InboxDeps,
-  progress: { delivers: boolean } = { delivers: false },
+  progress: { delivers: boolean; pending: boolean } = { delivers: false, pending: false },
 ): Promise<{ pending: boolean; delivers: boolean }> {
   const build = deps.build(env);
   const store = () => deps.store(env);
@@ -547,13 +548,12 @@ export async function syncCollectionsRound(
   const config = readConfig(env);
   const settle = goneSettler(store, build, deps.now);
   let pending = false;
-  let goneJobs = false;
   for (let round = 0; round < COLLECTION_SYNCS_PER_ROUND; round++) {
     const sync = await callStore<CollectionSync | "more" | null>(() =>
       store().claimCollectionSync(build, { now: deps.now() }),
     );
     if (sync === null) {
-      return { pending: goneJobs, delivers: progress.delivers };
+      return { pending: progress.pending, delivers: progress.delivers };
     }
     if (sync === "more") {
       // The claim spent its allowance dropping syncs; more are due.
@@ -579,7 +579,7 @@ export async function syncCollectionsRound(
       if (state.storeError !== null) {
         throw state.storeError;
       }
-      goneJobs ||= jobsPending;
+      progress.pending ||= jobsPending;
       pending = await callStore(() =>
         store().completeDocumentRefresh(build, { ...round, now: deps.now(), revision: sync.state.revision, document }),
       );
@@ -612,10 +612,10 @@ export async function syncCollectionsRound(
       }
       const ended = await callStore(() => store().completePinFetches(build, { ...round, now: deps.now(), fetched }));
       pending = ended.pending;
-      goneJobs ||= ended.jobsPending;
+      progress.pending ||= ended.jobsPending;
     }
   }
-  return { pending: pending || goneJobs, delivers: progress.delivers };
+  return { pending: pending || progress.pending, delivers: progress.delivers };
 }
 
 // A round of syncCollectionsRound: whether another waits.
