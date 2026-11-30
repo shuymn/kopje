@@ -19,10 +19,11 @@ import { type Credential, type Judged, unlessSuspended, userReadOperation, userW
 import { allocateLocalId } from "./ids";
 import { readOperation } from "./operation";
 import { usernameSql } from "./profile-bounds";
-import { isHashtagName } from "./status-text";
+import { MAX_TAG_LENGTH, TAG_NAME_BYTES } from "./status-bounds";
+import { isHashtagName, MAX_HASHTAG_NAME_LENGTH } from "./status-text";
 import { listedTagName, listedTagNameSql, TAG_NAME_TOO_LONG, withinTagNameBound } from "./tag-bounds";
 import { normalizeTag } from "./tag-name";
-import { taggedPath } from "./tagged-path";
+import { taggedPath, taggedRouteSafe } from "./tagged-path";
 
 // Featured hashtags (Mastodon 4.5's FeaturedTag, CreateFeaturedTagService and RemoveFeaturedTagService,
 // Api::V1::FeaturedTagsController and Accounts::FeaturedTagsController). A local account features up to
@@ -99,8 +100,8 @@ export function taggedUrl(origin: string, acct: string, name: string): string {
   return `${origin}${taggedPath(acct, name)}`;
 }
 
-// The stored keys no featured list shows: `.` and `..`, which only an import stores and whose url (taggedUrl) a URL
-// parser reads as a dot segment, so it would name another page.
+// The stored keys no featured list shows and no Remove names by href (removeFeatured): `.` and `..`, which only an
+// import stores and whose url (taggedUrl) a URL parser reads as a dot segment, so it would name another page.
 const DOT_SEGMENT_KEYS: readonly string[] = [".", ".."];
 
 // The stored key of a featured hashtag as every list of them reads it (the API, the Featured tab, the actor's
@@ -243,7 +244,9 @@ export function featuresMost(db: Db, accountId: string): boolean {
 function insertFeatured(db: Db, accountId: string, display: string, now: number): FeaturedRow | null {
   const row = writeFeatured(db, accountId, display, now);
   if (row !== null) {
-    recordFeaturedChange(db, accountId, "Add", row, now);
+    recordFeaturedChange(db, accountId, "Add", now, (origin) => ({
+      object: { type: "Hashtag", href: taggedUrl(origin, row.username, row.name), name: `#${row.display_name}` },
+    }));
   }
   return row;
 }
@@ -358,11 +361,54 @@ export const createFeaturedTag = userWriteOperation<
     : { status: "ok", value: presentFeatured(row, input.present.origin) };
 });
 
+// The longest spelling of a featured hashtag a Remove names, in UTF-16 code units: the longest a released writer sent in
+// an Add (MAX_HASHTAG_NAME_LENGTH code units of a hashtag name, which NFKC expands at most 18-fold, U+FDFA, before
+// featurableName bound it), so no peer holds a longer one from Kopje. Its Remove stays within DELIVERY_BYTES
+// (test-node/featured-remove-bound.test.ts).
+export const REMOVE_SPELLING_UNITS = MAX_HASHTAG_NAME_LENGTH * 18;
+// The UTF-8 bytes of such a spelling at most (a UTF-16 code unit is at most 3 bytes): the removal read's prefilter.
+export const REMOVE_SPELLING_BYTES = 3 * REMOVE_SPELLING_UNITS;
+
+// A featured hashtag as its removal reads it (removalSql): its key as a listedTagNameSql-like hex within the list bound
+// (else NULL), its spelling's bytes within REMOVE_SPELLING_BYTES (else NULL), and its account's username as presented.
+type RemovalRow = { id: string; key: string | null; spelling: ArrayBuffer | null; username: string };
+
+// The removal read through `index`, which the caller's WHERE seeks: each name measured by octet_length, which SQLite
+// answers from the record header without loading the value, and loaded only within its bound, so an imported value of
+// any size never crosses into the Worker (RES-2). The key is judged after by listedFeaturedKey, the spelling by
+// removalSpelling: the SQL only prefilters.
+function removalSql(index: string, where: string): string {
+  return `SELECT f.id,
+		CASE WHEN octet_length(f.name) <= ${TAG_NAME_BYTES} AND length(f.name) <= ${MAX_TAG_LENGTH} THEN hex(f.name) END AS key,
+		CASE WHEN octet_length(f.display_name) <= ${REMOVE_SPELLING_BYTES} THEN CAST(f.display_name AS BLOB) END AS spelling,
+		${usernameSql("a.username")} AS username
+	FROM featured_tags f INDEXED BY ${index}
+	CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = f.account_id
+	WHERE ${where}`;
+}
+
+const STRICT = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+// The spelling a Remove names, or null when none is sent: past REMOVE_SPELLING_UNITS, not well-formed UTF-8, or holding
+// a NUL, as no released writer sent in an Add.
+function removalSpelling(bytes: ArrayBuffer | null): string | null {
+  if (bytes === null) {
+    return null;
+  }
+  let spelling: string;
+  try {
+    spelling = STRICT.decode(bytes);
+  } catch {
+    return null;
+  }
+  return spelling.length <= REMOVE_SPELLING_UNITS && !spelling.includes("\0") ? spelling : null;
+}
+
 // DELETE /api/v1/featured_tags/:id (RemoveFeaturedTagService): the viewer's own only; a Remove to their followers.
 export const deleteFeaturedTag = userWriteOperation<{ id: string; now: number }, boolean>(
   (db, { id, now }, { accountId }) => {
-    const row = db.first<FeaturedRow>(
-      `SELECT ${FEATURED_COLUMNS} ${FEATURED_FROM} WHERE f.id = ? AND f.account_id = ?`,
+    const row = db.first<RemovalRow>(
+      removalSql(FEATURED_TAGS_ID_INDEX, "f.id = ?1 AND f.account_id = ?2"),
       id,
       accountId,
     );
@@ -374,9 +420,43 @@ export const deleteFeaturedTag = userWriteOperation<{ id: string; now: number },
   },
 );
 
-function removeFeatured(db: Db, accountId: string, row: FeaturedRow, now: number): void {
+// Deletes the featured hashtag and records its Remove, unless its spelling is one no Add named (removalSpelling) or
+// another featured hashtag of the account still presents the same hashtag to a peer: Mastodon's receiver removes the
+// featured tag whose tag is the normalized name (FeaturedTag.by_name), and every writer stores that as the key, so a
+// probe of (account_id, name) finds it (migration 0019 drops the same duplicate Remove).
+function removeFeatured(db: Db, accountId: string, row: RemovalRow, now: number): void {
   db.run("DELETE FROM featured_tags WHERE id = ?", row.id);
-  recordFeaturedChange(db, accountId, "Remove", row, now);
+  const spelling = removalSpelling(row.spelling);
+  if (spelling === null) {
+    return;
+  }
+  const presented = normalizeTag(spelling);
+  if (
+    presented !== "" &&
+    db.first(
+      `SELECT 1 AS x FROM featured_tags INDEXED BY ${FEATURED_TAGS_ACCOUNT_INDEX}
+			WHERE account_id = ?1 AND name = ?2 AND id <> ?3 LIMIT 1`,
+      accountId,
+      presented,
+      row.id,
+    ) !== undefined
+  ) {
+    return;
+  }
+  recordFeaturedChange(db, accountId, "Remove", now, (origin) => {
+    // The href only for a key a list shows, whose url keeps the tagged route's shape; otherwise the Hashtag goes by
+    // its name alone, which is all Mastodon's and Kopje's receivers read (remove.rb), under the subject an Add of the
+    // same hashtag has (OutboundOptions.member), so either supersedes the other.
+    const key = listedFeaturedKey(row.key);
+    if (key !== null && taggedRouteSafe(origin, row.username, key)) {
+      return { object: { type: "Hashtag", href: taggedUrl(origin, row.username, key), name: `#${spelling}` } };
+    }
+    const member =
+      presented !== "" && withinTagNameBound(presented) && taggedRouteSafe(origin, row.username, presented)
+        ? taggedUrl(origin, row.username, presented)
+        : undefined;
+    return { object: { type: "Hashtag", name: `#${spelling}` }, member };
+  });
 }
 
 // POST /api/v1/tags/:id/feature (CreateFeaturedTagService with a tag): features the hashtag `display` (a valid name)
@@ -403,7 +483,11 @@ export function featureTag(
 
 // POST /api/v1/tags/:id/unfeature (RemoveFeaturedTagService with a tag): nothing when it is not featured.
 export function unfeatureTag(db: Db, accountId: string, name: string, now: number): void {
-  const row = featuredTagNamed(db, accountId, name);
+  const row = db.first<RemovalRow>(
+    removalSql(FEATURED_TAGS_ACCOUNT_INDEX, "f.account_id = ?1 AND f.name = ?2"),
+    accountId,
+    name,
+  );
   if (row !== undefined) {
     removeFeatured(db, accountId, row, now);
   }
@@ -414,34 +498,46 @@ export function unfeatureTag(db: Db, accountId: string, name: string, now: numbe
 // from the collection Mastodon names as the target, the actor's featured collection, which Mastodon's
 // ActivityPub::Activity::Add and Remove match against the actor's `featured`. Mastodon's has no id; Kopje's carries
 // one, as every activity it records does. The href is on the actor's origin, as the Note's hashtags are (ID-5). Sent to
-// the followers, as ActivityPub::AccountRawDistributionWorker sends it.
-function recordFeaturedChange(db: Db, accountId: string, type: "Add" | "Remove", row: FeaturedRow, now: number): void {
+// the followers, as ActivityPub::AccountRawDistributionWorker sends it. `hashtag` builds the Hashtag on the actor's
+// origin, and the delivery subject of one without an href (OutboundOptions.member).
+function recordFeaturedChange(
+  db: Db,
+  accountId: string,
+  type: "Add" | "Remove",
+  now: number,
+  hashtag: (origin: string) => { object: FeaturedHashtag; member?: string | undefined },
+): void {
   const actor = db.first<{ uri: string }>("SELECT uri FROM accounts WHERE id = ?", accountId)?.uri;
   if (actor === undefined) {
     return;
   }
   // Servers that stored the actor before it published its featured collection match the target against nothing.
   announceFeatured(db, accountId, now);
+  const { object, member } = hashtag(new URL(actor).origin);
   recordOutbound(
     db,
     accountId,
-    {
-      activity: {
-        "@context": ["https://www.w3.org/ns/activitystreams", { Hashtag: "as:Hashtag" }],
-        id: `${actor}#featured_tags/${allocateLocalId(db, now)}`,
-        type,
-        actor,
-        target: `${actor}/collections/featured`,
-        object: {
-          type: "Hashtag",
-          href: taggedUrl(new URL(actor).origin, row.username, row.name),
-          name: `#${row.display_name}`,
-        },
-      },
-      audience: { followers: true, accounts: [] },
-    },
+    featuredChangeEnvelope(actor, `${actor}#featured_tags/${allocateLocalId(db, now)}`, type, object),
     now,
+    member === undefined ? {} : { member },
   );
+}
+
+export type FeaturedHashtag = { type: "Hashtag"; href?: string; name: string };
+
+// The envelope recordFeaturedChange records: the activity `id` of `type` by `actor` about `object`, to the followers.
+export function featuredChangeEnvelope(actor: string, id: string, type: "Add" | "Remove", object: FeaturedHashtag) {
+  return {
+    activity: {
+      "@context": ["https://www.w3.org/ns/activitystreams", { Hashtag: "as:Hashtag" }],
+      id,
+      type,
+      actor,
+      target: `${actor}/collections/featured`,
+      object,
+    },
+    audience: { followers: true, accounts: [] },
+  };
 }
 
 // ---- Counts. A status counts for a featured hashtag of its author when it is an original (not a boost), public or

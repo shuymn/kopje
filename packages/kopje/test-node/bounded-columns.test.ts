@@ -582,6 +582,11 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "a number constant (the filter text cap of a status), naming no column",
   },
+  // A featured hashtag's removal read (featured-tags.ts removalSql): the bounds within which it loads the key and the
+  // spelling, numbers.
+  "src/domain/featured-tags.ts interpolation TAG_NAME_BYTES": { count: 1, reason: NUMBER },
+  "src/domain/featured-tags.ts interpolation MAX_TAG_LENGTH": { count: 1, reason: NUMBER },
+  "src/domain/featured-tags.ts interpolation REMOVE_SPELLING_BYTES": { count: 1, reason: NUMBER },
   "src/domain/deliveries.ts interpolation HELD_REJECTS_PER_ACCOUNT": {
     count: 1,
     reason: "a number constant (the held Rejects a local account keeps, HOLD_REJECT_ROOM), naming no column",

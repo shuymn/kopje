@@ -1,10 +1,35 @@
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { accountFeaturedTags, MAX_FEATURED_TAGS } from "../src/domain/featured-tags";
+import { Db } from "../src/db/sql";
+import type { DeliveryOutcome } from "../src/domain/deliveries";
+import {
+  accountFeaturedTags,
+  deleteFeaturedTag,
+  MAX_FEATURED_TAGS,
+  REMOVE_SPELLING_BYTES,
+  REMOVE_SPELLING_UNITS,
+  unfeatureTag,
+} from "../src/domain/featured-tags";
+import { TAG_NAME_BYTES } from "../src/domain/status-bounds";
+import { normalizeTag } from "../src/domain/tag-name";
+import { sha256Hex } from "../src/security/tokens";
 import { type ApiHarness, bearer, json, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { BUILD } from "./helpers";
-import { appToken, plannedRun, remoteAccounts, rowsRead, scansOf, scopedToken, staleStatistics } from "./read-helpers";
+import { BUILD, claimSent } from "./helpers";
+import {
+  appToken,
+  observedSql,
+  type PlannedStatement,
+  plannedRun,
+  plannedSql,
+  remoteAccounts,
+  rowsRead,
+  scansOf,
+  scopedToken,
+  type SqlRow,
+  staleStatistics,
+} from "./read-helpers";
 import { act, community, getJson, outbound, post, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
 // Featured hashtags (Mastodon 4.5's FeaturedTag, FeaturedTagsController, FeaturedTags::SuggestionsController,
@@ -445,6 +470,17 @@ describe("featured hashtags over ActivityPub", () => {
       change("Remove", "#Cats", "cats"),
       change("Remove", "#dogs", "dogs"),
     ]);
+    // The Hashtags as stored, byte for byte (ActivityPub::HashtagSerializer's order).
+    const stored = await sql<{ body: string }>(
+      h.store,
+      "SELECT body FROM outbound_activities WHERE json_extract(body, '$.activity.type') IN ('Add', 'Remove') ORDER BY id",
+    );
+    expect(stored.map((row) => /"object":(\{[^{}]*\})/.exec(row.body)?.[1])).toEqual([
+      '{"type":"Hashtag","href":"https://kopje.test/@alice/tagged/cats","name":"#Cats"}',
+      '{"type":"Hashtag","href":"https://kopje.test/@alice/tagged/dogs","name":"#dogs"}',
+      '{"type":"Hashtag","href":"https://kopje.test/@alice/tagged/cats","name":"#Cats"}',
+      '{"type":"Hashtag","href":"https://kopje.test/@alice/tagged/dogs","name":"#dogs"}',
+    ]);
     const deliveries = await sql<{ type: string; inbox_url: string }>(
       h.store,
       `SELECT json_extract(o.body, '$.activity.type') AS type, d.inbox_url FROM deliveries d
@@ -504,5 +540,327 @@ describe("featured hashtags over ActivityPub", () => {
 			JOIN outbound_activities o ON o.id = d.activity_id ORDER BY d.id`,
     );
     expect(queued.map((row) => row.type)).toEqual(["Add"]);
+  });
+});
+
+// The Remove of a featured hashtag an import stored (#1888): its key and spelling read within their bounds (removalSql),
+// the Hashtag named by `name` alone when its key cannot name the tagged route, none sent for a spelling no Add named or
+// one another featured hashtag still presents, and its delivery subject the one an Add of the same hashtag has.
+describe("the Remove of an imported featured hashtag", () => {
+  const ACTOR = "https://kopje.test/ap/users/alice";
+  const TARGET = `${ACTOR}/collections/featured`;
+  let next = 0;
+
+  async function setup() {
+    const h = await community(["alice"]);
+    const fan = await remoteAccount(h.store, "fan", "fans.example");
+    await remoteFollows(h.store, fan, h.users.alice.id);
+    return h;
+  }
+
+  // Inserts a featured row of alice with the SQL expressions `name` and `display` (?2, ?3, ?4 bound to `params`).
+  type Harness = Awaited<ReturnType<typeof setup>>;
+
+  async function imported(h: Harness, name: string, display: string, ...params: SqlStorageValue[]) {
+    const id = String(800000000000000000n + BigInt(++next));
+    await sql(
+      h.store,
+      `INSERT INTO featured_tags (id, account_id, name, display_name) VALUES (?1, ?5, ${name}, ${display})`,
+      id,
+      params[0] ?? null,
+      params[1] ?? null,
+      params[2] ?? null,
+      h.users.alice.id,
+    );
+    return id;
+  }
+
+  // The Removes recorded: each Hashtag as its stored body holds it, and the intent's subject.
+  async function removes(h: Harness) {
+    const rows = await sql<{ body: string; object_uri: string | null }>(
+      h.store,
+      "SELECT body, object_uri FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Remove' ORDER BY id",
+    );
+    return rows.map((row) => ({ object: /"object":(\{[^{}]*\})/.exec(row.body)?.[1], subject: row.object_uri }));
+  }
+
+  const deleted = async (h: Harness, id: string) => {
+    const response = await send(h, h.users.alice, "DELETE", `/api/v1/featured_tags/${id}`);
+    expect([id, response.status, await sql(h.store, "SELECT id FROM featured_tags WHERE id = ?", id)]).toEqual([
+      id,
+      200,
+      [],
+    ]);
+  };
+  const nameOnly = (name: string) => JSON.stringify({ type: "Hashtag", name });
+  const subject = (key: string) => `${TARGET} https://kopje.test/@alice/tagged/${encodeURIComponent(key)}`;
+
+  // C9, A1.
+  it("names a key . or .., as TEXT or BLOB, by name alone, under the subject of its normalized spelling", async () => {
+    const h = await setup();
+    const ids = [
+      await imported(h, "'.'", "'Dot'"),
+      await imported(h, "'..'", "'Dot'"),
+      await imported(h, "CAST(x'2e' AS BLOB)", "'Dot'"),
+      await imported(h, "CAST(x'2e2e' AS BLOB)", "'Dot'"),
+    ];
+    for (const id of ids) {
+      await deleted(h, id);
+    }
+    expect(await removes(h)).toEqual(ids.map(() => ({ object: nameOnly("#Dot"), subject: subject("dot") })));
+  });
+
+  // C10, C11, A1. Values far past what the Worker should load, which expand past the Store's value limit in an href or
+  // an escaped name.
+  it("removes a row whose key or spelling is oversized, sending a Remove by name or none", async () => {
+    const h = await setup();
+    const big = await imported(h, "replace(hex(zeroblob(1500000)), '00', 'é')", "'Big'");
+    const ctl = await imported(h, "'ctl'", "replace(hex(zeroblob(1500000)), '00', char(1))");
+    expect(
+      await sql(
+        h.store,
+        "SELECT length(name) AS n, octet_length(name) AS key, octet_length(display_name) AS spelling FROM featured_tags ORDER BY id",
+      ),
+    ).toEqual([
+      { n: 1_500_000, key: 3_000_000, spelling: 3 },
+      { n: 3, key: 3, spelling: 1_500_000 },
+    ]);
+    await deleted(h, big);
+    await deleted(h, ctl);
+    // Unfeaturing by its key reads the same way.
+    const again = await imported(h, "'ctl'", "replace(hex(zeroblob(1500000)), '00', char(1))");
+    expect((await act(h, h.users.alice, "/api/v1/tags/ctl/unfeature")).status).toBe(200);
+    expect(await sql(h.store, "SELECT id FROM featured_tags WHERE id = ?", again)).toEqual([]);
+    // A sibling deleted in the same test records its Remove.
+    await feature(h, h.users.alice, "cats");
+    const [cats] = await featured(h, h.users.alice);
+    await deleted(h, cats!.id);
+    expect(await removes(h)).toEqual([
+      { object: nameOnly("#Big"), subject: subject("big") },
+      {
+        object: JSON.stringify({ type: "Hashtag", href: "https://kopje.test/@alice/tagged/cats", name: "#cats" }),
+        subject: subject("cats"),
+      },
+    ]);
+  });
+
+  // C12. The spellings a released writer sent in an Add go; any other does not.
+  it("sends a spelling of up to REMOVE_SPELLING_UNITS well-formed code units, and none past or malformed", async () => {
+    const h = await setup();
+    const a = (n: number) => `replace(hex(zeroblob(${n})), '00', 'a')`;
+    const sent = [
+      await imported(h, a(REMOVE_SPELLING_UNITS), a(REMOVE_SPELLING_UNITS)),
+      // An RC row: a key and spelling one past today's list bound.
+      await imported(h, a(257), a(257)),
+      // A malformed key: the spelling still goes.
+      await imported(h, "CAST(x'ff' AS BLOB)", "'Bad'"),
+    ];
+    const refused = [
+      await imported(h, "'long'", a(REMOVE_SPELLING_UNITS + 1)),
+      await imported(h, "'nul'", "'a' || char(0) || 'b'"),
+      await imported(h, "'bad'", "CAST(x'ff' AS BLOB)"),
+      await imported(h, "'badtext'", "CAST(x'61ff' AS TEXT)"),
+    ];
+    // The 18,001 units are within the removal read's prefilter: the Worker refuses them.
+    expect(3 * (REMOVE_SPELLING_UNITS + 1)).toBeGreaterThan(REMOVE_SPELLING_BYTES);
+    for (const id of refused) {
+      await deleted(h, id);
+    }
+    expect(await removes(h)).toEqual([]);
+    for (const id of sent) {
+      await deleted(h, id);
+    }
+    expect(await removes(h)).toEqual([
+      { object: nameOnly(`#${"a".repeat(REMOVE_SPELLING_UNITS)}`), subject: null },
+      { object: nameOnly(`#${"a".repeat(257)}`), subject: null },
+      { object: nameOnly("#Bad"), subject: subject("bad") },
+    ]);
+  });
+
+  // C13.
+  it("sends no Remove while another featured hashtag of the account presents the same hashtag", async () => {
+    const h = await setup();
+    await feature(h, h.users.alice, "cats");
+    const [cats] = await featured(h, h.users.alice);
+    const imports = await imported(h, "'Cats'", "'Cats'");
+    await deleted(h, imports);
+    expect(await removes(h)).toEqual([]);
+    await deleted(h, cats!.id);
+    expect(await removes(h)).toEqual([
+      {
+        object: JSON.stringify({ type: "Hashtag", href: "https://kopje.test/@alice/tagged/cats", name: "#cats" }),
+        subject: subject("cats"),
+      },
+    ]);
+  });
+
+  // C14. A name-only Remove that gave up is superseded by a later Add of the same hashtag.
+  it("refuses to retry a name-only Remove after the account features the hashtag again", async () => {
+    const h = await setup();
+    const id = await imported(h, "'.'", "'Dot'");
+    await deleted(h, id);
+    const OK: DeliveryOutcome = { kind: "delivered", status: 202 };
+    const REFUSED: DeliveryOutcome = { kind: "failed", status: 403, error: "HTTP 403", permanent: true };
+    const sendNext = async (outcome: DeliveryOutcome) => {
+      const delivery = (await claimSent(h.store, { now: NOW, leaseToken: "x" })).deliveries[0]!;
+      const [row] = await sql<{ type: string }>(
+        h.store,
+        `SELECT json_extract(o.body, '$.activity.type') AS type FROM deliveries d
+				JOIN outbound_activities o ON o.id = d.activity_id WHERE d.id = ?`,
+        delivery.id,
+      );
+      await h.store.completeDelivery(BUILD, { id: delivery.id, leaseToken: "x", now: NOW, outcome });
+      return { id: delivery.id, type: row?.type };
+    };
+    expect((await sendNext(OK)).type).toBe("Update");
+    const remove = await sendNext(REFUSED);
+    expect(remove.type).toBe("Remove");
+    await act(h, h.users.alice, "/api/v1/tags/dot/feature");
+    expect(await h.store.retryDeliveries(BUILD, { ids: [remove.id], now: NOW })).toEqual({
+      ok: false,
+      code: "superseded",
+      ids: [remove.id],
+    });
+  });
+
+  // C15.
+  it("sends a Remove by name alone, with no subject, when the username would not parse as the tagged route", async () => {
+    for (const username of ["u/../v", "u?x"]) {
+      const h = await setup();
+      await feature(h, h.users.alice, "cats");
+      const [cats] = await featured(h, h.users.alice);
+      await sql(h.store, "UPDATE accounts SET username = ? WHERE id = ?", username, h.users.alice.id);
+      await deleted(h, cats!.id);
+      expect([username, await removes(h)]).toEqual([username, [{ object: nameOnly("#cats"), subject: null }]]);
+    }
+  });
+
+  // C16. What the removal read hands the Worker, on both routes, and that SQLite measures each name from the record
+  // header (the Column opcode's OPFLAG_BYTELENARG, 0xC0) before loading it.
+  it("reads the key and the spelling within their bounds, never whole", async () => {
+    const h = await setup();
+    const { alice } = h.users;
+    const credential = { tokenHash: await sha256Hex(alice.token), scope: "write:accounts" as const, now: NOW };
+    const rows = [
+      ["replace(hex(zeroblob(1500000)), '00', 'é')", "'Big'"],
+      ["'ctl'", "replace(hex(zeroblob(1500000)), '00', char(1))"],
+      ["'long'", `replace(hex(zeroblob(${REMOVE_SPELLING_UNITS + 1})), '00', 'a')`],
+    ] as const;
+    type Seen = { query: string; rows: SqlRow[] };
+    const removal = (seen: Seen[]) => seen.filter((s) => s.query.includes("AS spelling"));
+    const read: { route: string; row: SqlRow }[] = [];
+    const queries = new Set<string>();
+    for (const [name, display] of rows) {
+      for (const route of ["delete", "unfeature"] as const) {
+        const id = await imported(h, name, display);
+        const seen = await runInDurableObject(h.store, (_instance, state) => {
+          const seen: Seen[] = [];
+          const observed = observedSql(state.storage.sql, (rows, query) => seen.push({ query, rows: [...rows] }));
+          state.storage.transactionSync(() => {
+            if (route === "delete") {
+              deleteFeaturedTag.run(observed, { id, now: NOW, credential }, (fn) => state.storage.transactionSync(fn));
+            } else {
+              const key = new Db(state.storage.sql).first<{ k: string }>(
+                "SELECT name AS k FROM featured_tags WHERE id = ?",
+                id,
+              );
+              unfeatureTag(new Db(observed), alice.id, key!.k, NOW);
+            }
+          });
+          return seen;
+        });
+        const [statement] = removal(seen);
+        expect(statement?.rows).toHaveLength(1);
+        read.push({ route, row: statement!.rows[0]! });
+        queries.add(statement!.query);
+        expect(await sql(h.store, "SELECT id FROM featured_tags WHERE id = ?", id)).toEqual([]);
+      }
+    }
+    const shape = read.map(({ route, row }) => ({
+      route,
+      key: row.key === null ? null : (row.key as string).length,
+      spelling: row.spelling === null ? null : (row.spelling as ArrayBuffer).byteLength,
+    }));
+    expect(shape).toEqual([
+      { route: "delete", key: null, spelling: 3 },
+      { route: "unfeature", key: null, spelling: 3 },
+      { route: "delete", key: 6, spelling: null },
+      { route: "unfeature", key: 6, spelling: null },
+      { route: "delete", key: 8, spelling: REMOVE_SPELLING_UNITS + 1 },
+      { route: "unfeature", key: 8, spelling: REMOVE_SPELLING_UNITS + 1 },
+    ]);
+    for (const { key, spelling } of shape) {
+      expect(key ?? 0).toBeLessThanOrEqual(2 * TAG_NAME_BYTES);
+      expect(spelling ?? 0).toBeLessThanOrEqual(REMOVE_SPELLING_BYTES);
+    }
+    // Each name's first read is the Column opcode octet_length takes, with OPFLAG_BYTELENARG (0xC0): its length from the
+    // record header, the value not loaded.
+    expect(queries.size).toBe(2);
+    for (const statement of queries) {
+      const program = await sql<{ opcode: string; p1: number; p2: number; p3: number; p4: string | null; p5: number }>(
+        h.store,
+        `EXPLAIN ${statement}`,
+        "x",
+        "y",
+      );
+      const measured = program.flatMap((op, at) =>
+        op.opcode === "Function" && op.p4 === "octet_length(1)" ? [at] : [],
+      );
+      expect(measured).toHaveLength(2);
+      for (const at of measured) {
+        const column = program[at - 1]!;
+        const earlier = program
+          .slice(0, at - 1)
+          .filter((op) => op.opcode === "Column" && op.p1 === column.p1 && op.p2 === column.p2);
+        expect([column.opcode, column.p3, column.p5 & 0xc0, earlier]).toEqual(["Column", program[at]!.p2, 0xc0, []]);
+      }
+    }
+  });
+
+  // C17. Deletion by id seeks the row by its id, unfeature by (account_id, name), and deletion reads the same rows as
+  // the owner's imported rows grow under statistics taken before.
+  it("seeks the row by its key, with stale statistics", async () => {
+    const h = await setup();
+    const { alice } = h.users;
+    const credential = { tokenHash: await sha256Hex(alice.token), scope: "write:accounts" as const, now: NOW };
+    const grow = (from: number, to: number) =>
+      sql(
+        h.store,
+        `WITH RECURSIVE n(i) AS (SELECT CAST(?2 AS INTEGER) UNION ALL SELECT i + 1 FROM n WHERE i < ?3)
+				INSERT INTO featured_tags (id, account_id, name, display_name)
+				SELECT CAST(810000000000000000 + i AS TEXT), ?1, 'k' || i, 'K' || i FROM n`,
+        alice.id,
+        from,
+        to,
+      );
+    await grow(1, 10);
+    const capture = async () => {
+      const id = await imported(h, "'target'", "'Target'");
+      const run = await plannedRun(h, /featured_tags f\b/, deleteFeaturedTag, { id, now: NOW, credential }, true);
+      expect(run.result).toEqual({ status: "ok", value: true });
+      expect(run.plans).toHaveLength(1);
+      expect(run.plans[0]!.plan).toContain("SEARCH f USING INDEX sqlite_autoindex_featured_tags_1 (id=?)");
+      return run.plans[0]!.rows;
+    };
+    const { before, after } = await staleStatistics(h, { capture, grow: () => grow(11, 1000) });
+    expect(await sql(h.store, "SELECT count(*) AS n FROM featured_tags WHERE account_id = ?", alice.id)).toEqual([
+      { n: 1000 },
+    ]);
+    expect(after).toBe(before);
+    const unfeature = await runInDurableObject(h.store, (_instance, state) => {
+      const plans: PlannedStatement[] = [];
+      unfeatureTag(new Db(plannedSql(state.storage.sql, /featured_tags f\b/, plans)), alice.id, "k500", NOW);
+      return plans;
+    });
+    expect(unfeature.map((statement) => statement.plan)).toEqual([
+      expect.arrayContaining(["SEARCH f USING INDEX sqlite_autoindex_featured_tags_2 (account_id=? AND name=?)"]),
+    ]);
+  });
+
+  // C19 (RES-2, a timing witness): the normalization of the longest spelling a Remove names, at the worst NFKC expansion.
+  it("normalizes a spelling of REMOVE_SPELLING_UNITS quickly", () => {
+    const started = performance.now();
+    expect(normalizeTag("\uFDFA".repeat(REMOVE_SPELLING_UNITS)).length).toBeGreaterThan(REMOVE_SPELLING_UNITS);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
