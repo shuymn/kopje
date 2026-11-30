@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { itemBytes, jsonBytes } from "../src/domain/answer-budget";
 import { MAX_STATUS_MEDIA, MAX_TAG_LENGTH, TAG_NAME_BYTES } from "../src/domain/status-bounds";
+import { MAX_HASHTAG_NAME_LENGTH } from "../src/domain/status-text";
 import { MAX_STATUS_EDITS, type StatusEdit } from "../src/domain/statuses";
 import { altCopyBytes, WEB_PAGE_BYTES } from "../src/domain/web-pages/budget";
 import { PROFILE_PAGE_SIZE } from "../src/domain/web-pages/profile";
@@ -326,7 +327,22 @@ describe("the pages at the maxima", () => {
         now: NOW,
       });
       const tagRead = await h.store.webTagPage(BUILD, { name: "walks", cursor: null, now: NOW });
-      if (profileRead.status !== "ok" || tagRead.status !== "ok" || statusRead.status !== "ok") {
+      // The profile's tagged tab at its segment's bound (taggedTabServes), whose heading and links repeat it: `walks`
+      // padded with U+200B, which the read's normalization drops, so the feed is the capped posts' and pages on; and
+      // double quotes, the character the heading escapes the most (`&quot;`), with no post.
+      const longTag = "walks".padEnd(MAX_HASHTAG_NAME_LENGTH, "​");
+      const quoteTag = '"'.repeat(MAX_HASHTAG_NAME_LENGTH);
+      const taggedRead = (tag: string) =>
+        h.store.webProfilePage(BUILD, { handle: "alice", tab: { kind: "tagged", tag }, cursor: null, now: NOW });
+      const longRead = await taggedRead(longTag);
+      const quoteRead = await taggedRead(quoteTag);
+      if (
+        profileRead.status !== "ok" ||
+        tagRead.status !== "ok" ||
+        statusRead.status !== "ok" ||
+        longRead.status !== "ok" ||
+        quoteRead.status !== "ok"
+      ) {
         throw new Error("a page read failed");
       }
       // The reads hold what the bound is about: the quote nested, its poll at MAX_REMOTE_OPTIONS choices, and feeds
@@ -339,6 +355,7 @@ describe("the pages at the maxima", () => {
       for (const [read, size] of [
         [profileRead, PROFILE_PAGE_SIZE],
         [tagRead, TAG_PAGE_SIZE],
+        [longRead, PROFILE_PAGE_SIZE],
       ] as const) {
         const shown = read.statuses.length + (read.stub === null ? 0 : 1);
         expect(shown).toBeGreaterThan(0);
@@ -351,8 +368,14 @@ describe("the pages at the maxima", () => {
         await measure(h, "/@alice", profileRead),
         await measure(h, "/tags/walks", tagRead),
         await measure(h, `/@alice/${focal}/embed`, embedRead),
+        await measure(h, `/@alice/tagged/${encodeURIComponent(longTag)}`, longRead),
       ];
       console.info(`Pages at the maxima, ${fill} fill: ${JSON.stringify(pages)}`);
+      // The quoted segment's page lists nothing, so it reaches no emoji allowance: its ceilings only.
+      const quoted = await measure(h, `/@alice/tagged/${encodeURIComponent(quoteTag)}`, quoteRead);
+      expect(quoteRead.statuses).toEqual([]);
+      expect(quoted.json).toBeLessThanOrEqual(WEB_PAGE_BYTES);
+      expect(quoted.html).toBeLessThanOrEqual(htmlCeiling(quoted.json));
       for (const page of pages) {
         // At most 512 images a page and 64 a field.
         expect(page.images, page.path).toBeLessThanOrEqual(512);
