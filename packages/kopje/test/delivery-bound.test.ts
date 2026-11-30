@@ -9,12 +9,14 @@ import {
   followActivity,
   quoteRequestActivity,
   statusFacts,
+  updateActivity,
 } from "../src/domain/activities";
 import { DELIVERY_BYTES } from "../src/domain/answer-bytes";
 import { deliveredBytes, PERSONAL_COPY_BYTES } from "../src/domain/deliveries";
 import { noteQuote } from "../src/domain/quotes";
 import { DELIVERY_ADMISSION, isPrepared, preparePost, writeNoteRows } from "../src/domain/statuses";
 import { deliveryRound } from "../src/jobs/deliver";
+import { endPolls } from "../src/jobs/scheduled";
 import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -290,6 +292,11 @@ function personalCopy(activity: Record<string, unknown>, addressee: string): str
   return JSON.stringify(copy);
 }
 
+const oversized = (warn: { mock: { calls: unknown[][] } }) =>
+  warn.mock.calls
+    .map(([entry]) => entry as { event?: string })
+    .filter((entry) => entry.event === "kopje.delivery.oversized_activity");
+
 describe("a post (AC1)", () => {
   // A public reply, to a remote status whose author's actor id is ACTOR_URI_LIMIT bytes: its personal copy is the
   // largest a bounded addressee receives.
@@ -498,6 +505,78 @@ describe("a content edit (AC2)", () => {
   }, 300_000);
 });
 
+// alice's status written as the cutover converts one: addressed to the first `mentions` fill accounts, its text
+// "hello", its quote policy nobody; past the bound.
+async function convertedStatus(w: World, mentions: number): Promise<string> {
+  const id = await seedStatus(w.t.store, {
+    accountId: ALICE,
+    visibility: "public",
+    uri: `https://kopje.test/ap/o/${crypto.randomUUID()}`,
+    content: "<p>hello</p>",
+    mentions: Array.from({ length: mentions }, (_, i) => ({ accountId: fillId(i) })),
+  });
+  await sql(w.t.store, "UPDATE statuses SET source_text = 'hello', quote_policy = 0 WHERE id = ?", id);
+  const update = await runInDurableObject(w.t.store, (_instance, state) => {
+    const facts = statusFacts(new Db(state.storage.sql), id, noteQuote)!;
+    return deliveredBytes(updateActivity(facts, "measure").activity, false);
+  });
+  expect(update).toBeGreaterThan(DELIVERY_BYTES);
+  return id;
+}
+
+async function api(w: World, method: string, path: string, body: unknown) {
+  return answer(
+    w.h.request(path, {
+      method,
+      headers: { authorization: `Bearer ${w.t.tokens.alice}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+describe("a quote policy change (AC3)", () => {
+  it.each([
+    [
+      "the interaction policy",
+      (w: World, id: string) =>
+        api(w, "PUT", `/api/v1/statuses/${id}/interaction_policy`, { quote_approval_policy: "public" }),
+    ],
+    [
+      "a policy-only edit",
+      (w: World, id: string) =>
+        api(w, "PUT", `/api/v1/statuses/${id}`, { status: "hello", quote_approval_policy: "public" }),
+    ],
+  ])(
+    "is applied past the bound, its Update recorded and logged, through %s (P9)",
+    async (_route, change) => {
+      const w = await world(200);
+      const id = await convertedStatus(w, 200);
+      const warn = vi.spyOn(console, "warn");
+      const changed = await change(w, id);
+      expect(changed.status).toBe(200);
+      expect((changed.body as { quote_approval?: { automatic?: string[] } }).quote_approval?.automatic).toEqual([
+        "public",
+      ]);
+      const [row] = await sql<{ quote_policy: number }>(
+        w.t.store,
+        "SELECT quote_policy FROM statuses WHERE id = ?",
+        id,
+      );
+      expect(row?.quote_policy).not.toBe(0);
+      // The Update, and the Create of the current version for fan.example, which has not received the status.
+      expect((await storedActivities(w)).map((s) => s.activity.type)).toEqual(["Create", "Update"]);
+      expect(oversized(warn)).toEqual([
+        { event: "kopje.delivery.oversized_activity", type: "Create", bytes: expect.any(Number), copy: "any" },
+        { event: "kopje.delivery.oversized_activity", type: "Update", bytes: expect.any(Number), copy: "any" },
+      ]);
+      for (const logged of oversized(warn) as unknown as { bytes: number }[]) {
+        expect(logged.bytes).toBeGreaterThan(DELIVERY_BYTES);
+      }
+    },
+    120_000,
+  );
+});
+
 const LATER = at(NOW + 10 * MINUTE);
 const PUBLISHED_AT = NOW + 20 * MINUTE;
 
@@ -630,6 +709,116 @@ describe("a schedule's trial (AC1, D5)", () => {
     const [create] = await storedActivities(w);
     expect(deliveredBytes(create!.activity, false)).toBe(trial!.bytes);
   }, 120_000);
+});
+
+describe("a scheduled status's publication (AC5)", () => {
+  it("is written past the bound after the default language changed, and logged (P15)", async () => {
+    const w = await world();
+    const attempt = posting(w, { scheduled_at: LATER });
+    const { mentions, lengths } = await atBound(attempt, "Create");
+    const within = await attempt(mentions, lengths(DELIVERY_BYTES));
+    expect(within.status).toBe(200);
+    await sql(w.t.store, "UPDATE local_accounts SET default_language = 'en' WHERE account_id = ?", ALICE);
+    const warn = vi.spyOn(console, "warn");
+    expect(await publishRound(w)).toEqual({ published: 1, dropped: 0, failed: 0, gone: 0 });
+    const [status] = await sql<{ id: string; source_text: string; language: string }>(
+      w.t.store,
+      "SELECT id, source_text, language FROM statuses WHERE account_id = ?",
+      ALICE,
+    );
+    expect(status).toMatchObject({ source_text: fillText(mentions), language: "en" });
+    expect(await sql(w.t.store, "SELECT id FROM scheduled_statuses")).toEqual([]);
+    expect(
+      (
+        await sql<{ id: string }>(
+          w.t.store,
+          "SELECT id FROM media_attachments WHERE status_id = ? ORDER BY id",
+          status!.id,
+        )
+      ).map((m) => m.id),
+    ).toEqual(MEDIA);
+    const [create] = await storedActivities(w);
+    expect(create?.activity.type).toBe("Create");
+    expect(deliveredBytes(create!.activity, false)).toBeGreaterThan(DELIVERY_BYTES);
+    expect(await sql(w.t.store, "SELECT id FROM deliveries WHERE activity_id = ?", Number(create!.id))).not.toEqual([]);
+    expect(oversized(warn)).toEqual([
+      {
+        event: "kopje.delivery.oversized_activity",
+        type: "Create",
+        bytes: deliveredBytes(create!.activity, false),
+        copy: "any",
+      },
+    ]);
+  }, 300_000);
+
+  it("is written past the bound after a held upload's description was revised (P15)", async () => {
+    const w = await world();
+    const attempt = posting(w, { scheduled_at: LATER });
+    const { mentions, lengths } = await atBound(attempt, "Create");
+    const within = await attempt(mentions, lengths(DELIVERY_BYTES - 15_000));
+    expect(within.status).toBe(200);
+    expect(sizeOf(within, "Create")).toBe(DELIVERY_BYTES - 15_000);
+    // The three ASCII descriptions, of fewer than 15,000 bytes in all, revised to MAX_DESCRIPTION each.
+    const revised = "y".repeat(MAX_DESCRIPTION);
+    for (const [i, method] of ["PUT", "PATCH", "PUT"].entries()) {
+      expect((await api(w, method, `/api/v1/media/${MEDIA[i + 1]}`, { description: revised })).status).toBe(200);
+    }
+    const warn = vi.spyOn(console, "warn");
+    expect(await publishRound(w)).toEqual({ published: 1, dropped: 0, failed: 0, gone: 0 });
+    const [create] = await storedActivities(w);
+    const attachment = (create!.activity.object as { attachment: { name?: string; url: string }[] }).attachment;
+    expect(attachment.map((a) => a.url)).toEqual(MEDIA.map((id) => `https://kopje.test/media/${id}.png`));
+    expect(attachment.slice(1).map((a) => a.name)).toEqual([revised, revised, revised]);
+    expect(deliveredBytes(create!.activity, false)).toBeGreaterThan(DELIVERY_BYTES);
+    expect(oversized(warn)).toHaveLength(1);
+  }, 300_000);
+});
+
+describe("an activity the author does not start (AC4)", () => {
+  it("is enqueued and logged once per intent, the companion Create included (P13)", async () => {
+    const w = await world(200);
+    const id = await convertedStatus(w, 200);
+    await sql(
+      w.t.store,
+      `INSERT INTO polls (status_id, options, tallies, expires_at) VALUES (?, '["yes","no"]', '[0,0]', ?)`,
+      id,
+      at(NOW - MINUTE),
+    );
+    const warn = vi.spyOn(console, "warn");
+    await endPolls(roundEnv, { build: () => BUILD, now: () => NOW, store: () => w.t.store, doorbell: vi.fn() });
+    const stored = await storedActivities(w);
+    expect(stored.map((s) => s.activity.type)).toEqual(["Create", "Update"]);
+    for (const intent of stored) {
+      expect(await sql(w.t.store, "SELECT id FROM deliveries WHERE activity_id = ?", Number(intent.id))).not.toEqual(
+        [],
+      );
+    }
+    expect(oversized(warn)).toEqual(
+      stored.map((s) => ({
+        event: "kopje.delivery.oversized_activity",
+        type: s.activity.type,
+        bytes: deliveredBytes(s.activity, false),
+        copy: "any",
+      })),
+    );
+  }, 120_000);
+
+  it("is sent to an imported addressee past ACTOR_URI_LIMIT and logged at send (P14)", async () => {
+    const w = await world();
+    const parent = await longAccount(w, "p", "parent.example", 3_000);
+    const parentStatus = await seedStatus(w.t.store, { accountId: parent.id, visibility: "public" });
+    const attempt = posting(w, { in_reply_to_id: parentStatus });
+    const { mentions, lengths } = await atBound(attempt, "Create");
+    expect((await attempt(mentions, lengths(DELIVERY_BYTES))).status).toBe(200);
+    const warn = vi.spyOn(console, "warn");
+    const sent = await deliver(w);
+    const personal = sent.find((s) => s.url === "https://parent.example/users/p/inbox");
+    expect(personal).toBeDefined();
+    expect(bytesOf(personal!.body)).toBe(DELIVERY_BYTES - PERSONAL_COPY_BYTES + 2 * (3_000 + 3));
+    expect(oversized(warn)).toEqual([
+      { event: "kopje.delivery.oversized_activity", type: "Create", bytes: bytesOf(personal!.body), copy: "personal" },
+    ]);
+  }, 300_000);
 });
 
 describe("an Accept of our QuoteRequest (AC6)", () => {

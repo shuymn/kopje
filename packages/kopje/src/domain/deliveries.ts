@@ -8,8 +8,9 @@ import {
 import type { Db } from "../db/sql";
 import { localCollectionKey } from "../platform/collection-address";
 import { hostDomain } from "../platform/domain-name";
-import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT } from "../platform/identity-bounds";
+import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT, withinIdentityBound } from "../platform/identity-bounds";
 import { drainCursorSql, LANE_BYTES, laneHostSql, withinDeliveryHostBound } from "../platform/stored-bounds";
+import { DELIVERY_BYTES } from "./answer-bytes";
 import {
   type Audience,
   availableLocalSql,
@@ -2330,11 +2331,25 @@ function insertIntent(
     return false;
   }
   const { followPair, ...stored } = envelope;
+  const body = JSON.stringify(stored);
+  // AC4 (RES-3): past DELIVERY_BYTES, logged and enqueued all the same. The body holds the activity, so only a body
+  // that could pass the bound has its activity measured.
+  if (utf8.encode(body).byteLength + PERSONAL_COPY_BYTES > DELIVERY_BYTES) {
+    const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
+    if (bytes > DELIVERY_BYTES) {
+      console.warn({
+        event: "kopje.delivery.oversized_activity",
+        type: loggedType(envelope.activity.type),
+        bytes,
+        copy: "any",
+      });
+    }
+  }
   const intent = db.first<{ id: string }>(
     `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, created_at, follow_pair)
 		VALUES (?, ?, ?, ?, ?, ?) RETURNING CAST(id AS TEXT) AS id`,
     signerId,
-    JSON.stringify(stored),
+    body,
     object,
     retracts ? 1 : 0,
     now,
@@ -2929,6 +2944,30 @@ export function deliveredBytes(activity: Activity, immutable: boolean): number {
   );
 }
 
+// The activity types kopje.delivery.oversized_activity names; any other is `other`, since a forwarded immutable
+// activity keeps its sender's spelling (DATA-5).
+const LOGGED_TYPES = new Set([
+  "Accept",
+  "Add",
+  "Announce",
+  "Block",
+  "Create",
+  "Delete",
+  "Flag",
+  "Follow",
+  "Like",
+  "Move",
+  "QuoteRequest",
+  "Reject",
+  "Remove",
+  "Undo",
+  "Update",
+]);
+
+function loggedType(type: unknown): string {
+  return typeof type === "string" && LOGGED_TYPES.has(type) ? type : "other";
+}
+
 // The activity as sent to one row: a personal copy adds its addressee to to, and to the object's to, unless the
 // activity is immutable.
 function bodyFor(activity: string, addressee: string | null, immutable: boolean): string {
@@ -3303,7 +3342,17 @@ export const confirmDelivery = writeOperation<{ id: string; leaseToken: string; 
       droppedAnswer(row, "confirm");
       return { status: "dropped", nextDueAt: nextDueAt(db, now, leaseToken) };
     }
-    return { status: "send", body: bodyFor(row.activity, row.addressee, row.immutable === 1) };
+    const body = bodyFor(row.activity, row.addressee, row.immutable === 1);
+    // AC4 (RES-3): a personal copy can pass what deliveredBytes admitted only for an addressee past ACTOR_URI_LIMIT
+    // (an imported account); it is sent all the same, and logged for each confirmation.
+    if (row.addressee !== null && row.immutable !== 1 && !withinIdentityBound(row.addressee, ACTOR_URI_LIMIT)) {
+      const bytes = utf8.encode(body).byteLength;
+      if (bytes > DELIVERY_BYTES) {
+        const { type } = JSON.parse(body) as Activity;
+        console.warn({ event: "kopje.delivery.oversized_activity", type: loggedType(type), bytes, copy: "personal" });
+      }
+    }
+    return { status: "send", body };
   },
 );
 
