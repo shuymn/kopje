@@ -1019,9 +1019,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
   `.`, `..` or past the bound of a hashtag name, or its account's path would not parse back as the tagged route. None
   is sent when its spelling is malformed or longer than 18,000 UTF-16 code units (`REMOVE_SPELLING_UNITS` in
   `src/domain/featured-tags.ts`, longer than any spelling a Kopje release sent in an `Add`), or while another featured
-  hashtag of the account has its normalized name. Mastodon 4.7.5 sends `href` and `name` (`HashtagSerializer`) and its
-  receiver reads only `name` (`activity/remove.rb`), removing the featured tag of the normalized name. Accepted,
-  2026-12-01.
+  hashtag of the account is stored under its normalized name. Mastodon 4.7.5 sends `href` and `name`
+  (`HashtagSerializer`) and its receiver reads only `name` (`activity/remove.rb`), removing the featured tag of the
+  normalized name. Accepted, 2026-12-01.
 
 - A remote account keeps at most 20 pins and 10 featured hashtags: an `Add` past either is ignored, with or without an
   `id`. Mastodon 4.7.5 limits the number only for a local account (`status_pin_validator.rb:10`, `featured_tag.rb:77`)

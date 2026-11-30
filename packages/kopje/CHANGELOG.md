@@ -162,8 +162,8 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - Deleting or unfeaturing an imported featured hashtag whose stored name or spelling is too large for its activity no
   longer fails and leaves it featured. Its `Remove` names it by `name` alone when its stored name is `.`, `..` or past
   the bound of a hashtag name, which made an `href` naming another page or overflowing the Store; none is sent when its
-  spelling is malformed or longer than any spelling an `Add` named, or when another featured hashtag of the account has
-  the same normalized name, so a follower keeps it.
+  spelling is malformed or longer than any spelling an `Add` named, or when another featured hashtag of the account is
+  stored under the same normalized name, so a follower keeps it.
 - Authorizing a follow request through the API (`POST /api/v1/follow_requests/:id/authorize`) writes a `follow`
   notification from the new follower, pushed and streamed as any other, as Mastodon does. Unlocking the account still
   writes none.
