@@ -10,10 +10,10 @@ const HTML_FORMAT = ".html";
 // The hashtag page a requested /tags/:name segment names (Mastodon's Tag.usable.find_normalized!, tags_controller.rb),
 // as its normalized name, or null when no page serves it. The rule of the page (web-pages/tags.ts) and of the links to
 // it (a collection's hashtag), in layers:
-// 1. A segment holding a `.` is not found, unless it is `<name>.html` with `<name>` non-empty and dotless, which serves
-//    the page of `<name>` (Mastodon's :id and :format each stop at a `.`; `.rss` and `.json` are formats Kopje does not
+// 1. A trailing `.html` is dropped, so `<name>.html` serves the page of `<name>` (Mastodon's :id and :format each stop
+//    at a `.`); what is left is not found when it still holds a `.` (`.rss` and `.json` are formats Kopje does not
 //    serve, docs/mastodon-deviations.md, any other one Mastodon refuses too).
-// 2. A segment past the bound the tagged route shares (taggedSegmentServes) is not found.
+// 2. What is left past the bound the tagged route shares (taggedSegmentServes) is not found.
 // 3. Its normalized name (normalizeTag) is not found when empty, or past the bound every hashtag Kopje lists is read by
 //    (withinTagNameBound): no stored status presents such a hashtag (tagNameSql).
 // 4. A normalized name that is a hashtag name is served.
@@ -22,15 +22,9 @@ const HTML_FORMAT = ".html";
 // The answer depends on the normalized name alone after step 2, a fixed point of normalizeTag that holds no `.`, so a
 // served name serves itself: the page's canonical path answers.
 export function tagPageName(segment: string, carried: (key: string) => boolean): string | null {
-  let name = segment;
-  if (name.includes(".")) {
-    const stem = name.endsWith(HTML_FORMAT) ? name.slice(0, -HTML_FORMAT.length) : "";
-    if (stem === "" || stem.includes(".")) {
-      return null;
-    }
-    name = stem;
-  }
-  if (!taggedSegmentServes(name)) {
+  const name = segment.endsWith(HTML_FORMAT) ? segment.slice(0, -HTML_FORMAT.length) : segment;
+  // A bare `.html` leaves nothing, which normalizes to nothing below.
+  if (!taggedSegmentServes(name) || name.includes(".")) {
     return null;
   }
   const tag = normalizeTag(name);

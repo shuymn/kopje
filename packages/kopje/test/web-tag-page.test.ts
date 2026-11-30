@@ -182,7 +182,7 @@ describe("the hashtag page", () => {
   }, 300_000);
 
   // Every page is noindex, as Mastodon's (tags/show.html.haml).
-  it("serves any spelling of a name, its normalized path canonical, and marks every page noindex", async () => {
+  it("serves accepted spellings of a name, its normalized path canonical, and marks every page noindex", async () => {
     const h = await community(["alice"]);
     await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public", tags: ["cafe"] });
     await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public", tags: ["自宅サーバー"] });
@@ -459,7 +459,7 @@ describe("the hashtag page's name", () => {
     return {
       status: response.status,
       h1: text(one(doc, "h1")),
-      items: shownFeed(html).items,
+      items: shownFeed(doc).items,
       canonical: canonical.length === 1 ? new URL(attr(canonical[0]!, "href")!).pathname : null,
     };
   };
