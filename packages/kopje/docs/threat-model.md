@@ -6549,10 +6549,12 @@ savepoint, and a schedule is measured by a trial that always rolls back, `trialP
 `test/delivery-bound.test.ts`). A converted or imported row is not refused: with every part at its bound and 1,000 actor
 ids of 2,048 bytes, its Create is 76% of `OUTBOX_BYTES`. What the author does not start is delivered best effort, past
 the bound included, and logged (`kopje.delivery.oversized_activity`: `copy` `any` for an intent recorded past it,
-`personal` for a personal copy sent past it to an imported addressee whose actor id is longer than `ACTOR_URI_LIMIT`),
-with no promise that it fits 1 MiB: a scheduled status's publication, which does not judge again what changed since it
-was scheduled (its media's descriptions, the author's defaults, the accounts its text mentions); a quote policy change,
-alone or as an edit's only change, which is never refused; and the Updates of a poll, a stamp, a policy, a converted
+`personal` for a personal copy past it of an activity that is not immutable to an imported addressee whose actor id is
+longer than `ACTOR_URI_LIMIT`, logged when a confirmation prepares that copy, before signing, whether or not the POST
+then happens), with no promise that it fits
+1 MiB: a scheduled status's publication, which does not judge again what changed since it was scheduled (its media's
+descriptions, the author's defaults, the accounts its text mentions); a quote policy change, alone or as an edit's
+only change, which is never refused; and the Updates of a poll, a stamp, a policy, a converted
 row, or a status whose mentioned actors' ids and handles grew remotely. Two limits stop a scheduled publication: a
 dump-restored status's quoted uri, which no length CHECK holds, can make a Create larger than a Durable Object row,
 whose write then fails, and the scheduled post is dropped at its fifth failed attempt; and the rendered-content check
