@@ -2,6 +2,7 @@ import type { Db } from "../db/sql";
 import { ACCESS_SETTINGS, CONFIG_KEYS } from "../platform/access-settings";
 import type { ManagedIds } from "../platform/cloudflare-api";
 import { sameLoginEmail } from "../platform/login-email";
+import { utcDay } from "../platform/stored-bounds";
 import { forgetAdminAccountId, oauthAdmin } from "./admin-authority";
 import { authorize, type UserCredential } from "./auth";
 import { allocateLocalId } from "./ids";
@@ -574,17 +575,19 @@ export function insertLocalAccount(db: Db, input: NewLocalAccount): string {
     accountSearchText(input.username, null, ""),
     createdAt,
   );
+  // User#prepare_new_user!: the registration and the account's first login, which also makes the creation's UTC day
+  // its active_on (noteActivity's day), so the active counts include the account before its first request.
   db.run(
-    `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey, created_at, active_on)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
     id,
     input.email,
     input.key.privkey.slice().buffer,
     input.key.salt.slice().buffer,
     input.key.pubkey,
     createdAt,
+    utcDay(input.now),
   );
-  // User#prepare_new_user!: the registration and the account's first login.
   countRegistration(db, input.now);
   recordLogin(db, id, input.now);
   // The OAuth admin is the one local account whose email matches admin_email (VIS-29): read it again.
