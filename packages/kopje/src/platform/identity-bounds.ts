@@ -39,6 +39,11 @@ export function isRemoteUsername(value: string): boolean {
 // takes the same pattern.
 export const ROUTE_USERNAME = "[A-Za-z0-9_]{1,64}";
 
+// The id of a local status's object in its URI <origin>/ap/o/<id>: a uuid, or the legacy id it was migrated with. The
+// object route (federation.ts, routes.ts) and a delivery's by-reference form (domain/deliveries.ts) take this pattern.
+export const LOCAL_OBJECT_ID_PATTERN = "[0-9A-Za-z-]{1,64}";
+export const LOCAL_OBJECT_ID = new RegExp(`^${LOCAL_OBJECT_ID_PATTERN}$`);
+
 export function withinIdentityBound(value: string, limit: number): boolean {
   return value.length <= limit && ENCODER.encode(JSON.stringify(value)).length - 2 <= limit;
 }

@@ -48,6 +48,7 @@ import type { SnapshotSource } from "../domain/snapshot";
 import { renderFieldValue } from "../domain/status-text";
 import { INTERACTION_PATH } from "../domain/web-session";
 import { httpUrl } from "../platform/http-url";
+import { LOCAL_OBJECT_ID } from "../platform/identity-bounds";
 import { jsonRefusal } from "../platform/json-bounds";
 import { PACKAGE_VERSION, SOFTWARE_REPOSITORY } from "../platform/package-version";
 import { railsBlank } from "../platform/rails-blank";
@@ -543,7 +544,7 @@ export function createKopjeFederation(
   // VIS-4: local public and unlisted statuses as Notes, from the data of their outbound Create (domain/activities.ts).
   // Anything else, signed request or not, is not found.
   federation.setObjectDispatcher(Note, "/ap/o/{uuid}", async (ctx, { uuid }) => {
-    if (!OBJECT_ID.test(uuid)) {
+    if (!LOCAL_OBJECT_ID.test(uuid)) {
       return null;
     }
     const note = await rpc((s) => s.localNote(build, { uri: `${origin}/ap/o/${uuid}` }));
@@ -621,8 +622,6 @@ export function createKopjeFederation(
   return federation;
 }
 
-// The object id of a local status URI: a uuid, or the legacy id it was migrated with.
-const OBJECT_ID = /^[0-9A-Za-z-]{1,64}$/;
 const FIRST_OUTBOX_CURSOR = "first";
 
 // The instance actor's handle is acct:<domain>@<domain>, its preferredUsername at the domain: Mastodon's

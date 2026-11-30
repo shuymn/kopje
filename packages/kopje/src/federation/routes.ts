@@ -12,7 +12,7 @@ import {
   collectionDocumentFormat,
 } from "../platform/collection-address";
 import { readConfig, userKek } from "../platform/config";
-import { ROUTE_USERNAME } from "../platform/identity-bounds";
+import { LOCAL_OBJECT_ID_PATTERN, ROUTE_USERNAME } from "../platform/identity-bounds";
 import { offDomain } from "../platform/instance-host";
 import { railsContentTypeRefused, railsFormat } from "../platform/rails-format";
 import { callStore, type StoreResolver, type StoreStub } from "../platform/store-client";
@@ -372,7 +372,7 @@ function emojiObject(emoji: EmojiTag | null): Response {
 
 const EMOJI_CONTEXT = { toot: "http://joinmastodon.org/ns#", Emoji: "toot:Emoji" };
 
-const LEGACY_OBJECT = /^\/ap\/o\/[0-9A-Za-z-]{1,64}$/;
+const LEGACY_OBJECT = new RegExp(`^/ap/o/${LOCAL_OBJECT_ID_PATTERN}$`);
 
 // /ap/o/<uuid>: a local status's Note (Fedify), else a legacy alias the cutover kept (domain/activities.ts,
 // getLegacyObject). A remote proxy alias moves to the original for any client; an image is a document for ActivityPub
