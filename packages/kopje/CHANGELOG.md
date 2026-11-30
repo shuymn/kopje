@@ -144,7 +144,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   account's posts with the hashtag the name normalizes to, or an empty list when there are none (`a-b` lists the posts
   with `#ab`). So the featured tag `url` of a stored name that is not a hashtag name, such as `__`, the name stored for
   `_` U+0301 `_`, now opens, and the Featured tab links every featured hashtag. A name of more than 1,000 UTF-16 code
-  units still answers 404 ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages").
+  units still answers 404, and one Rails reads as blank lists no posts
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages"). A name that normalizes to nothing
+  (`-`), on that page and as `tagged` of `GET /api/v1/accounts/:id/statuses`, now reads no posts and answers an
+  empty list with no next page, as Mastodon does, where it walked the account's posts and showed one a restored
+  hashtag of no name tagged.
+- A featured hashtag whose stored name is `.` or `..`, which only an import holds, is left out of
+  `GET /api/v1/featured_tags`, `GET /api/v1/accounts/:id/featured_tags`, the actor's `featuredTags` and the Featured
+  tab: its `url` would name another page, since a URL reads that name as a dot segment.
 - Authorizing a follow request through the API (`POST /api/v1/follow_requests/:id/authorize`) writes a `follow`
   notification from the new follower, pushed and streamed as any other, as Mastodon does. Unlocking the account still
   writes none.

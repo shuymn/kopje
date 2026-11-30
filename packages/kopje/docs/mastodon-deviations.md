@@ -1361,10 +1361,16 @@ A pull request that fixes a gap removes the exceptions that cite it.
   the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
   import may hold more.
 - `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedTabServes` in
-  `src/domain/web-pages/profile.ts`). Mastodon's route serves any segment (`config/routes.rb:167`). Any shorter
-  segment lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
-  (`account_statuses_filter.rb:104-112`). No hashtag name of a post is longer, and the page shows the segment as its
-  heading, so the bound keeps that heading within the page's rendering allowance. Accepted, 2026-12-01.
+  `src/domain/web-pages/profile.ts`), where Mastodon's route serves any segment (`config/routes.rb:167`). A segment of
+  at most 1,000 lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
+  (`account_statuses_filter.rb:104-112`). The cap bounds the input the page renders besides its read: the segment is
+  the page's heading and is repeated in its links. A stored hashtag can be longer (a `#` and 100 U+FDFA store a key of
+  1,500 code units), and its posts are then not listed on this page. Accepted, 2026-12-01.
+- `/@user/tagged/:tag` with a segment Rails reads as blank (a space) lists no posts. Mastodon's filter then applies no
+  hashtag condition and lists every post of the account (`AccountStatusesFilter#tagged?`,
+  `account_statuses_filter.rb:27,155-157`); Kopje's page is that of a name that normalizes to nothing, which names no
+  hashtag. The page is the account's tagged tab and its heading names the segment, so listing every post under it
+  would name a hashtag the posts do not carry. Accepted, 2026-12-01.
 
 ### Instance and apps
 
@@ -2539,8 +2545,9 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   `PostStatusService#schedule_status!` and raises `ActiveRecord::RecordInvalid` without a record
   (`post_status_service.rb:146-166`), which answers 422 `{"error":"Record invalid"}` (`api/error_handling.rb:7-9`).
   Its media checks and its safeguard against a direct post quoting an account it does not mention
-  (`post_status_service.rb:112-120,197-212`) answer their own detailed 422 for a scheduled post too, as Kopje's do.
-  The detailed message tells the client what to correct. Accepted, 2026-11-30.
+  (`post_status_service.rb:112-120,197-212`) answer their own detailed 422 for a scheduled post too, as Kopje's do;
+  for a scheduled post Mastodon runs that safeguard on the draft before it processes the text's mentions, where Kopje
+  resolves the mentions first. The detailed message tells the client what to correct. Accepted, 2026-11-30.
 - An edit that sends a poll without `options[]` (only `expires_in`, `multiple` or `hide_totals`, or a scalar
   `options` beside one of them) answers 422 `Validation failed: Choices can't be blank, …` and keeps the status and
   its poll as they were. Mastodon 4.7.5, once the edit reaches its poll handling (it may refuse the media first),
