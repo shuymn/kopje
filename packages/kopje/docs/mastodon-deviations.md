@@ -1015,6 +1015,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   actor's stored collections, so it ignores this one. Both targets name the actor's own featured hashtags. Accepted,
   2026-11-18.
 
+- The `Remove` of a featured hashtag an import stored names it by `name` alone, without `href`, when its stored name is
+  `.`, `..` or past the bound of a hashtag name, or its account's path would not parse back as the tagged route. None
+  is sent when its spelling is malformed or longer than 18,000 UTF-16 code units (`REMOVE_SPELLING_UNITS` in
+  `src/domain/featured-tags.ts`, longer than any spelling a Kopje release sent in an `Add`), or while another featured
+  hashtag of the account has its normalized name. Mastodon 4.7.5 sends `href` and `name` (`HashtagSerializer`) and its
+  receiver reads only `name` (`activity/remove.rb`), removing the featured tag of the normalized name. Accepted,
+  2026-12-01.
+
 - A remote account keeps at most 20 pins and 10 featured hashtags: an `Add` past either is ignored, with or without an
   `id`. Mastodon 4.7.5 limits the number only for a local account (`status_pin_validator.rb:10`, `featured_tag.rb:77`)
   and sets none on the pins and featured hashtags a remote account's `Add` brings. With the sync's window of 20 (above),
@@ -1348,10 +1356,19 @@ A pull request that fixes a gap removes the exceptions that cite it.
   ([web-pages.md](web-pages.md), "Robots"). Accepted, 2026-11-16.
 - `/tags/:name` (Mastodon's `TagsController#show`) is an HTML page, whatever the request's `Accept`. Mastodon 4.7.5
   also answers JSON there with an `OrderedCollection` of its `@context`, `id` and `type` only, listing no statuses
-  (`tags_controller.rb:30-33,55-60`), and an RSS feed (below). Any spelling of a name serves the page of its normalized
-  name, which the page names as canonical, without a redirect. A hashtag with no statuses Kopje shows is an empty page,
-  since Kopje keeps no table of hashtags (Mastodon answers 404 for a hashtag it has no usable record of); a name past
-  the bound of a hashtag name ("Hashtags", below) answers 404.
+  (`tags_controller.rb:30-33,55-60`), and an RSS feed (below); so `/tags/:name.json` answers 404 where Mastodon answers
+  that collection. `/tags/:name.html` serves the page of `:name`, as Mastodon's `html` format does, and any other
+  segment with a `.` answers 404, a format Mastodon refuses too. A spelling serves the page of its normalized name,
+  which the page names as canonical, without a redirect (`tagPageName` in `src/domain/tag-page-name.ts`). A hashtag
+  name with no statuses Kopje shows is an empty page, since Kopje keeps no table of hashtags (Mastodon answers 404 for
+  a hashtag it has no usable record of); a name past the bound of a hashtag name ("Hashtags", below) answers 404, as
+  does a spelling of more than 1,000 UTF-16 code units, the cap `/@user/tagged/:tag` has (below), where Mastodon finds
+  the tag of any spelling. Accepted, 2026-12-01.
+- `/tags/:name` serves a normalized name that is not a hashtag name while a public status carries it as a hashtag:
+  `/tags/_́_` (`_` U+0301 `_`) and `/tags/__` open the posts of `#_́_`, whose stored name is `__`. Mastodon 4.7.5 finds
+  a tag by its normalized name (`tags_controller.rb:41`) and holds none that is not a hashtag name (`tag.rb:51`), so it
+  answers 404 for both. Kopje serves the posts such a hashtag's links lead to; a name no public status carries answers
+  404, as Mastodon's does. Accepted, 2026-12-01.
 - `/tags/:name` lists the hashtag's local public statuses only, newest first (VIS-4). Mastodon's HTML there is its web
   app, which lists the hashtag's remote statuses too, its default `local_topic_feed_access` and
   `remote_topic_feed_access` both `public` (`config/settings.yml:17-18`). The page shows an anonymous visitor what this
@@ -1378,13 +1395,13 @@ A pull request that fixes a gap removes the exceptions that cite it.
   the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
   import may hold more; an imported hashtag whose key is exactly `.` or `..`, whose `url` a URL parser would read as
   a dot segment, is passed over before the ten are taken and listed nowhere.
-- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`profilePageWithin` in
-  `src/domain/web-pages/profile.ts`), where Mastodon's route serves any segment (`config/routes.rb:167`). A segment of
-  at most 1,000 lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
-  (`account_statuses_filter.rb:104-112`). The cap is on the requested segment, which the page renders besides its
-  read: it is the page's heading and is repeated in its links. A stored key can be longer than the cap and still be
-  reached by a shorter spelling: a `#` and 100 U+FDFA store a key of 1,500 code units, and the segment of the 100
-  characters, encoded, lists its posts. Accepted, 2026-12-01.
+- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedSegmentServes` in
+  `src/domain/tagged-path.ts`, which `/tags/:name` shares), where Mastodon's route serves any segment
+  (`config/routes.rb:167`). A segment of at most 1,000 lists the account's posts with the hashtag it normalizes to, or
+  none, as Mastodon's (`account_statuses_filter.rb:104-112`). The cap is on the requested segment, which the page
+  renders besides its read: it is the page's heading and is repeated in its links. A stored key can be longer than the
+  cap and still be reached by a shorter spelling: a `#` and 100 U+FDFA store a key of 1,500 code units, and the segment
+  of the 100 characters, encoded, lists its posts. Accepted, 2026-12-01.
 - `/@user/tagged/:tag` with a segment Rails reads as blank (a space) lists no posts. Mastodon's filter then applies no
   hashtag condition and lists every post of the account (`AccountStatusesFilter#tagged?`,
   `account_statuses_filter.rb:27,155-157`); Kopje's page is that of a name that normalizes to nothing, which names no

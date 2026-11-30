@@ -4413,7 +4413,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   account's hashtags reads them in id order through `featured_tags_account_id` (migration `0078_featured_tags_order`),
   so a read that stops after its first rows reads no more of an import's (`test/web-featured-page.test.ts` ("reads a
   stored count or time of any size within its bound, for the page and the API", "reads no more rows as the same owner’s
-  imported hashtags grow, with stale statistics")).
+  imported hashtags grow, with stale statistics")). Removing a featured hashtag reads its key and spelling by their
+  byte length from the record header (`octet_length`), and loads them only within the list bound and
+  `REMOVE_SPELLING_BYTES` (`removalSql` in `src/domain/featured-tags.ts`), so an imported name of any size is removed
+  without entering the Worker; its `Remove` normalizes a spelling of at most `REMOVE_SPELLING_UNITS` code units
+  (`test/featured-tags.test.ts` ("reads the key and the spelling within their bounds, never whole", "normalizes a
+  spelling of REMOVE_SPELLING_UNITS quickly")).
 - **RES-3: lists are bounded.** Pageable lists return at most 80 items; relationships read at most 100 ids; any other
   collection names its count and byte bound. _Enforced (main):_ `src/mastodon/pagination.ts`, `MAX_RELATIONSHIP_IDS` in
   `src/domain/accounts.ts`. _Gap: neither cap is tested._ _Enforced (main)_ for search: at
