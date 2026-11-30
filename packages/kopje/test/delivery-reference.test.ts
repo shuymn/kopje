@@ -12,8 +12,9 @@ import { NOW } from "./app-helpers";
 import { LEGACY, signAsLegacy } from "./federation-helpers";
 import { BUILD } from "./helpers";
 import { mastodonActor } from "./inbox-helpers";
-import { followed, setup, statusRow } from "./inbox-status-helpers";
+import { create, followed, localStatus, mastodonNote, nextId, setup, statusRow } from "./inbox-status-helpers";
 import { QueueSim } from "./queue-sim";
+import { deliveryDeps, quoteAccept } from "./quote-helpers";
 import { community, post, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
 // By reference after 413 (domain/deliveries.ts bodyFor and referenceId, federation/delivery.ts postActivity): every
@@ -620,6 +621,18 @@ describe("R6: each condition of the reference form on its own", () => {
     });
   });
 
+  it("gives a private Note up with 413 though a restored row's addressee is Public", async () => {
+    const w = await world();
+    await large(w, { visibility: "private" });
+    // The addressee joins the copy's to and its Note's: eligibility is judged before, on the stored activity.
+    expect(await sql(w.store, "UPDATE deliveries SET addressee = ? RETURNING id", PUBLIC)).toHaveLength(1);
+    const { fetch, sent } = inboxes(misskey);
+    await round(w, fetch);
+    expect(steps(sent)).toEqual([["cavage", "inline", 413]]);
+    expect((JSON.parse(sent[0]!.body) as { object: { to: string[] } }).object.to).toContain(PUBLIC);
+    expect(await rows(w.store)).toEqual([expect.objectContaining(gaveUp413)]);
+  });
+
   it("gives a QuoteRequest up with 413, after one POST", async () => {
     const w = await world([]);
     const carol = await remoteAccount(w.store, "carol", "carol.example");
@@ -764,6 +777,44 @@ describe("R12: the other Creates and Updates of a Note", () => {
     ]);
   });
 
+  it("a quote stamp's Update, when the quoted author accepts", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    await followed(t, bob);
+    const theirs = mastodonNote(bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
+    expect(await t.post(bob, create(bob, theirs))).toBe(202);
+    const quoted = await statusRow(t.store, theirs.id);
+    const mine = await localStatus(t, { status: "look & \u{1F600}", quoted_status_id: quoted!.id });
+    const { fetch, sent } = inboxes(embedded);
+    const rounds = async () => {
+      const deps = deliveryDeps(
+        () => t.store,
+        fetch,
+        () => NOW,
+        `stamp-${sent.length}`,
+      );
+      for (let i = 0; i < 10; i++) {
+        if ((await deliveryRound(t.env, deps)).claimed === 0) {
+          return;
+        }
+      }
+      throw new Error("the deliveries did not drain");
+    };
+    await rounds();
+    const stamp = `${bob.uri}/quote_authorizations/${nextId()}`;
+    expect(await t.post(bob, quoteAccept(bob, mine.uri, stamp))).toBe(202);
+    await rounds();
+    const updates = sent.filter((s) => /#updates\/quote-(?!policy)/.test((JSON.parse(s.body) as { id: string }).id));
+    expect(updates.map((s) => [s.inbox, s.kind, s.status])).toEqual([
+      [`${bob.uri}/inbox`, "inline", 413],
+      [`${bob.uri}/inbox`, "reference", 202],
+    ]);
+    // The quoted author's own copy at its personal inbox, which names it.
+    expect(JSON.parse(updates[0]!.body)).toMatchObject({ object: { quoteAuthorization: stamp } });
+    expect((JSON.parse(updates[1]!.body) as { to: string[] }).to).toContain(bob.uri);
+    expect(JSON.parse(updates[1]!.body)).toMatchObject({ type: "Update", object: mine.uri });
+  });
+
   it("the companion Create an edit sends a server that has no receipt", async () => {
     const w = await world();
     const status = await large(w);
@@ -789,7 +840,8 @@ describe("R12: the other Creates and Updates of a Note", () => {
 // Misskey 2026.11.0's fetch (ApRequestService, HttpRequestService) and Mastodon 4.7's (JsonLdHelper).
 const ACCEPTS = {
   misskey: 'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams"',
-  mastodon: "application/activity+json, application/ld+json",
+  // Mastodon 4.7.5's Dereferencer (dereferencer.rb:47).
+  mastodon: 'application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/activity+json',
 };
 
 // A GET of `uri` from this instance, with `accept`, signed by a remote key (carol's) or not.
