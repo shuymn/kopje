@@ -2073,12 +2073,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   never reaches the decision, or another Durable Object's) it throws. Who registers a handle is a source convention,
   which the lint enforces on every module under `packages/kopje/src`, whatever its extension:
   `lint/store-sql-registration.js` refuses a direct or aliased import of `registerStoreSql` outside `src/store.ts`, any
-  import of `storeSqlView`, and a namespace import, a literal `import()` or `require()` and a re-export of `src/db/sql`,
-  and `lint/layering.js` refuses an `import()` whose specifier is computed. `lint/layering.js` does not govern a
-  relative import that resolves outside `src/`, so a module outside `src/` that production code imports is outside the
-  rule; none exists today. `src/store.ts` and the test harness (`test/`, `test-node/`) are trusted. Only code that holds
-  the Store's handle, that writes the setting through a Store `Db`, or that patches `Db.prototype` or a builtin, can
-  make it answer another. The owner's `featured_collections` lists its local collections alone,
+  import of `storeSqlView`, and a namespace import, a literal `import()` or `require()`, an `export *` and a named
+  re-export of either of the two from `src/db/sql`, and `lint/layering.js` refuses an `import()` whose specifier is
+  computed. `lint/layering.js` does not govern a relative import from a non-client module that resolves outside
+  `src/`, so a module outside `src/` that production code imports is outside the rule; none that reaches the registrar
+  or `storeSqlView` exists today. `src/store.ts` and the test harness (`test/`, `test-node/`) are trusted. Only code
+  that holds the Store's handle, that writes the setting through a Store `Db`, or that patches `Db.prototype` or a
+  builtin, can make it answer another. The owner's `featured_collections` lists its local collections alone,
   under its stored actor id, wherever the actor route serves the owner. So a restored dump's malformed text is presented
   nowhere, and a restored row stored as remote under a local id is neither listed, tagged nor authorized. The writer
   applies the same decision to a post's links and a Note's tags before it takes the first four, so a collection no
