@@ -19,7 +19,8 @@ import { ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { LEGACY_EMPTY_KEK } from "./federation-helpers";
-import { ALICE, PUBLIC } from "./inbox-status-helpers";
+import { BUILD } from "./helpers";
+import { ALICE, DAVE, PUBLIC } from "./inbox-status-helpers";
 import { mentionWorld, type MentionWorld, plainActor } from "./mention-helpers";
 import { deliveryDeps } from "./quote-helpers";
 import { remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
@@ -33,6 +34,7 @@ import { remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
 const TOO_LONG = { error: "Validation failed: Text character limit of 500 exceeded" };
 const ZWJ = "‍";
+const MINUTE = 60_000;
 const at = (ms: number) => new Date(ms).toISOString();
 const utf8 = new TextEncoder();
 const bytesOf = (text: string) => utf8.encode(text).byteLength;
@@ -493,6 +495,140 @@ describe("a content edit (AC2)", () => {
     expect((companion.activity.object as { updated?: string }).updated).toBeDefined();
     expect(deliveredBytes(companion.activity, false)).toBeLessThanOrEqual(deliveredBytes(update.activity, false));
   }, 300_000);
+});
+
+const LATER = at(NOW + 10 * MINUTE);
+const PUBLISHED_AT = NOW + 20 * MINUTE;
+
+// The Store's publication round at PUBLISHED_AT (jobs/scheduled.ts publishScheduled's call).
+const publishRound = (w: World) =>
+  w.t.store.publishScheduled(BUILD, { now: PUBLISHED_AT, objectIds: [crypto.randomUUID()] });
+
+describe("a schedule's trial (AC1, D5)", () => {
+  it("leaves the Store and the log as they were but for the schedule, when admitted (P10)", async () => {
+    const w = await world();
+    // A featured hashtag (its counter), a public remote parent whose author has no inbox (a stray recordOutbound
+    // warns kopje.delivery.no_personal_inbox), a local mention and a local quote (their notifications).
+    await sql(
+      w.t.store,
+      "INSERT INTO featured_tags (id, account_id, name, display_name) VALUES ('800000000000000001', ?, 'trial', 'trial')",
+      ALICE,
+    );
+    const lone = await remoteAccount(w.t.store, "lone", "lone.example");
+    await sql(w.t.store, "UPDATE accounts SET inbox_url = NULL, shared_inbox_url = NULL WHERE id = ?", lone);
+    const parent = await seedStatus(w.t.store, { accountId: lone, visibility: "public" });
+    const daves = await seedStatus(w.t.store, {
+      accountId: DAVE,
+      visibility: "public",
+      uri: `https://kopje.test/ap/o/${crypto.randomUUID()}`,
+    });
+    await sql(w.t.store, "UPDATE statuses SET quote_policy = ?1 WHERE id = ?2", 0xffff << 16, daves);
+    const before = await snapshot(w);
+    const warn = vi.spyOn(console, "warn");
+    const { value: scheduled, measured } = await measuring(() =>
+      answer(
+        w.post({
+          status: "#trial @dave hello",
+          visibility: "public",
+          in_reply_to_id: parent,
+          quoted_status_id: daves,
+          media_ids: [MEDIA[0]],
+          scheduled_at: LATER,
+        }),
+      ),
+    );
+    expect(scheduled.status).toBe(200);
+    expect(scheduled.body.scheduled_at).toBe(LATER);
+    // The trial ran: it measured the Create (no QuoteRequest for a local quote).
+    expect(measured.map((m) => m.type)).toEqual(["Create"]);
+    expect(warn).not.toHaveBeenCalled();
+    const after = await snapshot(w);
+    expect(after.scheduled_statuses).toHaveLength(1);
+    const held = (after.media_attachments as Record<string, unknown>[]).find((m) => m.id === MEDIA[0])!;
+    expect(held).toMatchObject({ scheduled_status_id: scheduled.body.id, gc_at: null, status_id: null });
+    // Everything else as before: no status, mention, quote, tag, notification, counter or outbound row.
+    const expected = {
+      ...before,
+      kopje_state: after.kopje_state,
+      scheduled_statuses: after.scheduled_statuses,
+      media_attachments: (before.media_attachments as Record<string, unknown>[]).map((m) =>
+        m.id === MEDIA[0] ? { ...m, scheduled_status_id: held.scheduled_status_id, gc_at: null, position: 0 } : m,
+      ),
+    };
+    expect(after).toEqual(expected);
+    expect(after.kopje_state).not.toEqual(before.kopje_state);
+  }, 120_000);
+
+  const scheduling = (w: World, extra: Record<string, unknown> = {}) => posting(w, { scheduled_at: LATER, ...extra });
+
+  it("refuses a schedule past the bound after every other check, and holds one at it (P11)", async () => {
+    const w = await world();
+    const attempt = scheduling(w);
+    const { mentions, lengths } = await atBound(attempt, "Create");
+    const warn = vi.spyOn(console, "warn");
+    const past = await attempt(mentions, lengths(DELIVERY_BYTES + 1));
+    expect(past).toMatchObject({ status: 422, body: TOO_LONG });
+    expect(sizeOf(past, "Create")).toBe(DELIVERY_BYTES + 1);
+    expect(warn).not.toHaveBeenCalled();
+    expect(await sql(w.t.store, "SELECT id FROM scheduled_statuses")).toEqual([]);
+    expect(await sql(w.t.store, "SELECT id FROM statuses WHERE account_id = ?", ALICE)).toEqual([]);
+    expect(await sql(w.t.store, "SELECT id FROM outbound_activities")).toEqual([]);
+    expect(
+      await sql(
+        w.t.store,
+        "SELECT id FROM media_attachments WHERE status_id IS NOT NULL OR scheduled_status_id IS NOT NULL",
+      ),
+    ).toEqual([]);
+    // The checks before it keep their answers: a time too soon, and params past their bound.
+    const soon = await posting(w, { scheduled_at: at(NOW + MINUTE) })(mentions, lengths(DELIVERY_BYTES + 1));
+    expect(soon).toMatchObject({
+      status: 422,
+      body: { error: "Validation failed: Scheduled at date must be in the future" },
+    });
+    const allowed = Array.from({ length: 7_000 }, (_, i) => fillId(i % FILL));
+    const params = await scheduling(w, { allowed_mentions: allowed })(mentions, lengths(DELIVERY_BYTES + 1));
+    expect(params).toMatchObject({ status: 422, body: { error: "Record invalid" } });
+    // At the bound: held.
+    const within = await attempt(mentions, lengths(DELIVERY_BYTES));
+    expect(within.status).toBe(200);
+    expect(sizeOf(within, "Create")).toBe(DELIVERY_BYTES);
+    expect(await sql(w.t.store, "SELECT id FROM scheduled_statuses")).toHaveLength(1);
+  }, 300_000);
+
+  it("measures the Note its publication sends (P17)", async () => {
+    const w = await world();
+    await sql(
+      w.t.store,
+      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
+			VALUES ('500000000000000001', ?, 1, 'picks', 0, 1, ?, ?)`,
+      DAVE,
+      at(NOW),
+      at(NOW),
+    );
+    const fan = await sql<{ uri: string }>(w.t.store, "SELECT uri FROM accounts WHERE id = ?", w.fan);
+    const { value: scheduled, measured } = await measuring(() =>
+      answer(
+        w.post({
+          status: "#picked @fan@fan.example https://kopje.test/collections/500000000000000001",
+          visibility: "public",
+          scheduled_at: LATER,
+        }),
+      ),
+    );
+    expect(scheduled.status).toBe(200);
+    const [trial] = measured;
+    const note = trial!.activity.object as { tag: Record<string, unknown>[]; featuredCollections?: unknown };
+    expect(note.tag).toEqual(
+      expect.arrayContaining([
+        { type: "Hashtag", name: "#picked", href: "https://kopje.test/tags/picked" },
+        { type: "Mention", name: "@fan@fan.example", href: fan[0]!.uri },
+      ]),
+    );
+    expect(JSON.stringify(note)).toContain("https://kopje.test/ap/users/dave/collections/500000000000000001");
+    expect(await publishRound(w)).toMatchObject({ published: 1, dropped: 0, failed: 0 });
+    const [create] = await storedActivities(w);
+    expect(deliveredBytes(create!.activity, false)).toBe(trial!.bytes);
+  }, 120_000);
 });
 
 describe("a realistic heavy post (P20)", () => {

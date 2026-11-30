@@ -2763,21 +2763,23 @@ describe("posting and batch reads with stale statistics (RES-7)", () => {
     expect(after.scheduled.result).toMatchObject({ status: "ok", value: { status: "scheduled" } });
     for (const name of ["now", "scheduled"] as const) {
       const plans = after[name].plans;
-      // The mentions, resolved for each text that names them, then the given media attached or held.
-      expect(plans.at(-1)!.query, name).toMatch(/^UPDATE/);
-      for (const { plan } of plans.slice(0, -1)) {
-        expect(plan, name).toContain("SEARCH a USING INDEX accounts_domain_username (domain=? AND <expr>=?)");
-      }
-      expect(
-        plans
-          .at(-1)!
-          .plan.filter((detail) =>
+      // The mentions, resolved for each text that names them, then the given media attached or held; a schedule's
+      // trial attaches them first, rolled back (scheduled-statuses.ts trialPost).
+      const writes = name === "scheduled" ? 2 : 1;
+      for (const { query, plan } of plans.slice(-writes)) {
+        expect(query, name).toMatch(/^UPDATE/);
+        expect(
+          plan.filter((detail) =>
             /^SEARCH media_attachments USING (COVERING )?INDEX sqlite_autoindex_media_attachments_1 \(id=\?\)$/.test(
               detail,
             ),
           ),
-        name,
-      ).toHaveLength(1);
+          name,
+        ).toHaveLength(1);
+      }
+      for (const { plan } of plans.slice(0, -writes)) {
+        expect(plan, name).toContain("SEARCH a USING INDEX accounts_domain_username (domain=? AND <expr>=?)");
+      }
       for (const [i, { query, plan, rows }] of plans.entries()) {
         expect(scansOf(plan, ["a", "media_attachments"]), `${name}: ${query}`).toEqual([]);
         expect(rows, `${name}: ${query}`).toBe(before[name].plans[i]!.rows);

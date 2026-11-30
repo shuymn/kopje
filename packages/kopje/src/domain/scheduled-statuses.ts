@@ -40,13 +40,18 @@ import {
   mediaToAttach,
   ownStatusByKey,
   type PostInput,
+  postActivities,
   postNow,
   postTargetsOf,
   preparedText,
+  type PreparedPost,
   preparePost,
   refusedPost,
   TOO_LONG,
+  withinDeliveryBound,
+  writeNoteRows,
   writePost,
+  type WritePostInput,
 } from "./statuses";
 import { ABOVE_EVERY_ID, BELOW_EVERY_ID, statusCursor } from "./windows";
 
@@ -495,6 +500,9 @@ function postOrSchedule(
   if (new TextEncoder().encode(params).length > MAX_PARAMS_BYTES) {
     return { status: "invalid", error: "Record invalid" };
   }
+  if (!trialPost(db, accountId, { ...post, objectId: TRIAL_OBJECT_ID, applicationId }, prepared)) {
+    return { status: "invalid", error: TOO_LONG };
+  }
   // Params past the trigger's bound are refused as the schema's are (JSON.stringify writes none).
   const row = db.first<ScheduledRow>(
     `INSERT INTO scheduled_statuses (id, account_id, scheduled_at, params, client_key, created_at)
@@ -522,6 +530,36 @@ function postOrSchedule(
     throw new Error("the scheduled status was written with unreadable params");
   }
   return { status: "scheduled", value };
+}
+
+// An object id of the length the publication's takes (crypto.randomUUID, jobs/scheduled.ts), for the trial's Note.
+const TRIAL_OBJECT_ID = "00000000-0000-4000-8000-000000000000";
+
+// Ends a trial's savepoint, carrying its outcome.
+class TrialOutcome extends Error {
+  constructor(readonly within: boolean) {
+    super("trial");
+  }
+}
+
+// RES-3's admission of a scheduled post (AC1): whether its Create and QuoteRequest, as a publication now would send
+// them, are within DELIVERY_BYTES (withinDeliveryBound). The rows its Note reads are written as writePost writes them
+// (writeNoteRows), in a savepoint that always rolls back, with whatever they write on their own (a quote's notification,
+// the featured-tag counters); nothing is recorded or sent (no recordOutbound). It judges the author's defaults and the
+// accounts as stored now: what changes after it is not judged again, and the publication is best effort (publish).
+function trialPost(db: Db, accountId: string, input: WritePostInput, prepared: PreparedPost): boolean {
+  try {
+    db.savepoint(() => {
+      const { id } = writeNoteRows(db, accountId, input, prepared);
+      throw new TrialOutcome(withinDeliveryBound(postActivities(db, id, prepared.quoted)));
+    });
+  } catch (outcome) {
+    if (outcome instanceof TrialOutcome) {
+      return outcome.within;
+    }
+    throw outcome;
+  }
+  throw new Error("the trial's savepoint did not roll back");
 }
 
 // The post's step before any network work (mention-addresses.ts mentionGateOperation): the addresses of the text the
@@ -799,7 +837,7 @@ function publish(db: Db, id: string, row: PublishRow, now: number, storeNow: num
       applicationId: storedApplicationId(params.application_id),
     },
     prepared,
-    // AC5 (RES-3): never refused for its size.
+    // AC5 (RES-3): never refused for its size, since changes after scheduling are not checked again (trialPost).
     "best_effort",
   );
   return { status: "published", statusId };
