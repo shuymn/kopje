@@ -526,7 +526,9 @@ describe("the Featured tab’s hashtags", () => {
 
   // featuredKeyShownSql judges by bytes what listedFeaturedKey judges on the decoded key: they agree on every key a
   // list reads.
-  it("leaves out the same keys in SQL as listedFeaturedKey", async () => {
+  // featuredKeyShownSql compares the stored key with exact literals, each storage class with its own; a key that only
+  // decodes to a dot segment (`.` and NUL) is listedTagName's to refuse after the LIMIT.
+  it("leaves out the exact dot segments, TEXT and BLOB, in SQL as listedFeaturedKey does", async () => {
     const h = await community(["alice"]);
     const keys = [".", "..", "...", " .", ". ", "cats", "․", "．"];
     for (const [i, name] of keys.entries()) {
@@ -534,18 +536,48 @@ describe("the Featured tab’s hashtags", () => {
     }
     await sql(
       h.store,
-      "INSERT INTO featured_tags (id, account_id, name, display_name) VALUES ('800000000000000099', ?, CAST(x'2e2e' AS BLOB), 'Blob')",
+      `INSERT INTO featured_tags (id, account_id, name, display_name) VALUES
+				('800000000000000097', ?1, CAST(x'2e' AS BLOB), 'Blob'), ('800000000000000098', ?1, CAST(x'2e2e' AS BLOB), 'Blobs'),
+				('800000000000000099', ?1, '.' || char(0), 'Nul')`,
       h.users.alice.id,
     );
     const rows = await sql<{ key: string; shown: number }>(
       h.store,
       `SELECT hex(name) AS key, ${featuredKeyShownSql("name")} AS shown FROM featured_tags ORDER BY id`,
     );
-    expect(rows).toHaveLength(keys.length + 1);
-    expect(rows.map((row) => [listedTagName(row.key), row.shown === 1])).toEqual(
-      rows.map((row) => [listedTagName(row.key), listedFeaturedKey(row.key) !== null]),
+    expect(rows).toHaveLength(keys.length + 3);
+    // On every key a list reads, the two agree; the four exact dot segments are the ones left out.
+    const listed = rows.filter((row) => listedTagName(row.key) !== null);
+    expect(listed.map((row) => [row.key, row.shown === 1])).toEqual(
+      listed.map((row) => [row.key, listedFeaturedKey(row.key) !== null]),
     );
-    expect(rows.filter((row) => row.shown === 0)).toHaveLength(3);
+    expect(rows.filter((row) => row.shown === 0).map((row) => row.key)).toEqual(["2E", "2E2E", "2E", "2E2E"]);
+    // The NUL-suffixed one passes the SQL and is refused by the list bound.
+    expect(rows.filter((row) => listedTagName(row.key) === null).map((row) => [row.key, row.shown])).toEqual([
+      ["2E00", 1],
+    ]);
+  });
+
+  // An imported key past every bound, before a valid one: the dot rule copies no stored key, so the reads and the quota
+  // answer as without it, the oversized row left out by the list's bound.
+  it("reads past an oversized imported key in the lists and the quota", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    await sql(
+      h.store,
+      `INSERT INTO featured_tags (id, account_id, name, display_name)
+				VALUES ('800000000000000001', ?, replace(hex(zeroblob(2150000)), '0', 'x'), 'Huge')`,
+      alice.id,
+    );
+    await feature(h, alice.id, 2, { name: "cats", display: "Cats" });
+    const names = async (path: string, token?: string) =>
+      (await (await h.request(path, token === undefined ? {} : bearer(token))).json<{ name: string }[]>()).map(
+        (tag) => tag.name,
+      );
+    expect(await names(`/api/v1/accounts/${alice.id}/featured_tags`)).toEqual(["Cats"]);
+    expect(await names("/api/v1/featured_tags", alice.token)).toEqual(["Cats"]);
+    expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.name)).toEqual(["#Cats"]);
+    expect((await h.request("/api/v1/featured_tags", bearer(alice.token, json({ name: "dogs" })))).status).toBe(200);
   });
 });
 
@@ -913,6 +945,15 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
       );
     };
     await grow(1, 12);
+    // The four exact dot keys an account can hold (`.` and `..`, TEXT and BLOB), first by id: the read passes over
+    // them before its MAX_FEATURED_TAGS, at most MAX_FEATURED_TAGS + 4 rows.
+    await sql(
+      h.store,
+      `INSERT INTO featured_tags (id, account_id, name, display_name) VALUES
+				('799999999999999991', ?1, '.', 'd1'), ('799999999999999992', ?1, '..', 'd2'),
+				('799999999999999993', ?1, CAST(x'2e' AS BLOB), 'd3'), ('799999999999999994', ?1, CAST(x'2e2e' AS BLOB), 'd4')`,
+      alice.id,
+    );
     const capture = async () => {
       const run = await runInDurableObject(h.store, (_instance, state) => {
         const plans: PlannedStatement[] = [];
