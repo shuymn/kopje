@@ -1003,3 +1003,71 @@ describe("a restored body's spelling", () => {
     expect(reference!.body).toBe(inline!.body.replace(object, JSON.stringify(status.uri)));
   });
 });
+
+describe("R9, R14: what the reference POST sends, and what stays stored", () => {
+  it("sends the body its own confirmation reads, and leaves the stored intent as it is", async () => {
+    const w = await world();
+    await large(w);
+    const snapshot = () => sql<{ body: string }>(w.store, "SELECT body FROM outbound_activities");
+    let beforeReference: { body: string }[] = [];
+    let afterReference: { body: string }[] = [];
+    const { fetch, sent } = inboxes(async (s) => {
+      if (s.kind === "inline") {
+        // A change between the two confirmations (a staged rewrite, say): the second reads it.
+        await restored(w, "json_set(body, '$.activity.reviewMarker', 'second confirmation')");
+        beforeReference = await snapshot();
+        return 413;
+      }
+      afterReference = await snapshot();
+      return 202;
+    });
+    expect(await round(w, fetch)).toMatchObject({ settled: ["delivered"] });
+    expect(steps(sent)).toEqual([
+      ["cavage", "inline", 413],
+      ["cavage", "reference", 202],
+    ]);
+    expect(JSON.parse(sent[0]!.body)).not.toHaveProperty("reviewMarker");
+    expect(JSON.parse(sent[1]!.body)).toMatchObject({ reviewMarker: "second confirmation" });
+    expect(afterReference).toEqual(beforeReference);
+  });
+});
+
+describe("R16: a Kopje inbox, the explicit mentions", () => {
+  it("stores the explicit local mention of a dereferenced unlisted Note", async () => {
+    const w = await world();
+    await remoteAccount(w.store, "dave", "recipient.example");
+    const status = await large(w, {
+      visibility: "unlisted",
+      status: `@dave@recipient.example & \u{1F600} \u0001 ${"あ".repeat(460)}`,
+    });
+    const { fetch, sent } = inboxes(misskey);
+    await drain(w, fetch);
+    const reference = sent.find((s) => s.inbox.startsWith("https://recipient.example/") && s.kind === "reference");
+    expect(reference).toBeDefined();
+    const { response } = await fetchedFour(w, reference!.body);
+    const elsewhere = (text: string) =>
+      text
+        .replaceAll("https://kopje.test", REMOTE_ORIGIN)
+        .replaceAll("https://recipient.example/users/dave", "https://kopje.test/ap/users/dave");
+    const t = await setup();
+    const actor = await mastodonActor(t.web, "alice", {
+      origin: REMOTE_ORIGIN,
+      uri: `${REMOTE_ORIGIN}/ap/users/alice`,
+    });
+    await followed(t, actor);
+    const uri = elsewhere(status.uri as string);
+    t.web.serveRaw(uri, elsewhere(response));
+    expect(await t.post(actor, elsewhere(reference!.body))).toBe(202);
+    expect(t.web.fetched).toContain(uri);
+    const row = await statusRow(t.store, uri);
+    expect(row).toMatchObject({ visibility: "unlisted" });
+    expect(
+      await sql(
+        t.store,
+        `SELECT m.silent FROM status_mentions m JOIN accounts a ON a.id = m.account_id
+			WHERE m.status_id = ? AND a.uri = 'https://kopje.test/ap/users/dave'`,
+        row!.id,
+      ),
+    ).toEqual([{ silent: 0 }]);
+  });
+});
