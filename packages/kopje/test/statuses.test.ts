@@ -2764,7 +2764,7 @@ describe("posting and batch reads with stale statistics (RES-7)", () => {
     for (const name of ["now", "scheduled"] as const) {
       const plans = after[name].plans;
       // The mentions, resolved for each text that names them, then the given media attached or held; a schedule's
-      // trial attaches them first, rolled back (scheduled-statuses.ts trialPost).
+      // trial attaches them first, rolled back (statuses.ts trialPost).
       const writes = name === "scheduled" ? 2 : 1;
       for (const { query, plan } of plans.slice(-writes)) {
         expect(query, name).toMatch(/^UPDATE/);

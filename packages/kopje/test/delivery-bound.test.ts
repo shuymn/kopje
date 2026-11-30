@@ -3,19 +3,12 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
-import {
-  createActivity,
-  flagActivity,
-  followActivity,
-  quoteRequestActivity,
-  statusFacts,
-  updateActivity,
-} from "../src/domain/activities";
+import { flagActivity, followActivity, statusFacts, updateActivity } from "../src/domain/activities";
 import { moderationUpdate, recordActorUpdate } from "../src/domain/actor-update";
 import { DELIVERY_BYTES } from "../src/domain/answer-bytes";
+import * as deliveries from "../src/domain/deliveries";
 import { beginStagedUpdate, deliveredBytes, PERSONAL_COPY_BYTES, stageTargets } from "../src/domain/deliveries";
 import { noteQuote } from "../src/domain/quotes";
-import { DELIVERY_ADMISSION, isPrepared, preparePost, writeNoteRows } from "../src/domain/statuses";
 import { deliveryRound } from "../src/jobs/deliver";
 import { endPolls } from "../src/jobs/scheduled";
 import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
@@ -57,26 +50,25 @@ const FIXED_DESCRIPTION = "\u0001".repeat(MAX_DESCRIPTION);
 const MAX_LENGTHS = [MAX_DESCRIPTION, MAX_DESCRIPTION, MAX_DESCRIPTION] as const;
 
 afterEach(() => {
-  DELIVERY_ADMISSION.measured = undefined;
   vi.restoreAllMocks();
 });
 
 type Measured = { type: string; bytes: number; activity: Record<string, unknown> };
 
-// Records each activity the admission measures (statuses.ts withinDeliveryBound) while `run` runs.
+// Records each activity the admission measures (statuses.ts withinDeliveryBound, through deliveredBytes) while `run`
+// runs, with the size it answered.
 async function measuring<T>(run: () => Promise<T>): Promise<{ value: T; measured: Measured[] }> {
-  const measured: Measured[] = [];
-  DELIVERY_ADMISSION.measured = (activity, bytes) => {
-    measured.push({
-      type: String(activity.type),
-      bytes,
-      activity: structuredClone(activity) as Record<string, unknown>,
-    });
-  };
+  const measure = vi.spyOn(deliveries, "deliveredBytes");
   try {
-    return { value: await run(), measured };
+    const value = await run();
+    const measured = measure.mock.calls.map(([activity], i) => ({
+      type: String(activity.type),
+      bytes: measure.mock.results[i]!.value as number,
+      activity: structuredClone(activity) as Record<string, unknown>,
+    }));
+    return { value, measured };
   } finally {
-    DELIVERY_ADMISSION.measured = undefined;
+    measure.mockRestore();
   }
 }
 
@@ -172,7 +164,7 @@ async function calibrate(attempt: Attempt, type: string) {
   const excess = ((most - DELIVERY_BYTES - 1) % perMention) + 1;
   const mentions = FILL - (most - DELIVERY_BYTES - excess) / perMention;
   const atMost = DELIVERY_BYTES + excess;
-  return { mentions, lengths: (size: number) => spread(3 * MAX_DESCRIPTION - (atMost - size)), perMention };
+  return { mentions, lengths: (size: number) => spread(3 * MAX_DESCRIPTION - (atMost - size)) };
 }
 
 // Calibrates the case's attempts on the activity they measure, from the fill's sizes at the lengths' maxima.
@@ -183,7 +175,7 @@ async function atBound(attempt: Attempt, type: string, mentions?: number) {
   const full = await attempt(mentions, MAX_LENGTHS);
   expect(full.body).toEqual(TOO_LONG);
   const atMost = sizeOf(full, type);
-  return { mentions, lengths: (size: number) => spread(3 * MAX_DESCRIPTION - (atMost - size)), perMention: 0 };
+  return { mentions, lengths: (size: number) => spread(3 * MAX_DESCRIPTION - (atMost - size)) };
 }
 
 const posting =
@@ -285,14 +277,6 @@ async function deliver(w: World) {
   return recording.sent;
 }
 
-// bodyFor's personal copy, written independently: the addressee appended to to and the object's to.
-function personalCopy(activity: Record<string, unknown>, addressee: string): string {
-  const copy = structuredClone(activity) as Record<string, unknown> & { to: string[]; object: { to: string[] } };
-  copy.to = [...copy.to.filter((uri) => uri !== addressee), addressee];
-  copy.object.to = [...copy.object.to.filter((uri) => uri !== addressee), addressee];
-  return JSON.stringify(copy);
-}
-
 const oversized = (warn: { mock: { calls: unknown[][] } }) =>
   warn.mock.calls
     .map(([entry]) => entry as { event?: string })
@@ -332,12 +316,20 @@ describe("a post (AC1)", () => {
     expect(text).toContain("&amp;");
     expect(text).toContain("\u{1F600}");
     // The copies sent: the neutral one to fan.example is the bytes admitted less the reserve, and the personal one to
-    // the parent's author is bodyFor's, within the bound.
+    // the parent's author adds the author to both `to` (bodyFor), within the bound.
     const sent = await deliver(w);
     const neutral = sent.find((s) => s.url === "https://fan.example/inbox");
     const personal = sent.find((s) => s.url === "https://parent.example/users/p/inbox");
     expect(bytesOf(neutral!.body) + PERSONAL_COPY_BYTES).toBe(admitted);
-    expect(personal!.body).toBe(personalCopy(JSON.parse(neutral!.body) as Record<string, unknown>, parent.uri));
+    const addressing = (body: string) => {
+      const copy = JSON.parse(body) as { to: unknown; object: { to: unknown } };
+      return [copy.to, copy.object.to];
+    };
+    expect(addressing(neutral!.body)).toEqual([[PUBLIC], [PUBLIC]]);
+    expect(addressing(personal!.body)).toEqual([
+      [PUBLIC, parent.uri],
+      [PUBLIC, parent.uri],
+    ]);
     expect(bytesOf(personal!.body)).toBe(bytesOf(neutral!.body) + PERSONAL_COPY_BYTES);
     expect(bytesOf(personal!.body)).toBeLessThanOrEqual(DELIVERY_BYTES);
   }, 300_000);
@@ -368,67 +360,40 @@ describe("a post quoting a dump-restored remote status (AC1, D9)", () => {
     const uri = "https://quoted.example/o/" + "x".repeat(bytes - "https://quoted.example/o/".length);
     const quoted = await seedStatus(w.t.store, { accountId: author, visibility: "public", uri });
     await sql(w.t.store, "UPDATE statuses SET quote_policy = ?1 WHERE id = ?2", 0xffff << 16, quoted);
-    // The Create and the QuoteRequest the post would send, built from its rows in a transaction rolled back, and
-    // measured here.
-    const built = await runInDurableObject(w.t.store, (_instance, state) => {
-      let sizes: { create: Record<string, unknown>; quoteRequest: Record<string, unknown> } | undefined;
-      try {
-        state.storage.transactionSync(() => {
-          const db = new Db(state.storage.sql, (fn) => state.storage.transactionSync(fn));
-          const input = { text: "hello", spoilerText: "", visibility: "public" as const, mediaIds: [], now: NOW };
-          const prepared = preparePost(db, ALICE, { ...input, quotedStatusId: quoted }, null, NOW);
-          if (!isPrepared(prepared)) {
-            throw new Error(JSON.stringify(prepared));
-          }
-          const { id } = writeNoteRows(
-            db,
-            ALICE,
-            { ...input, quotedStatusId: quoted, objectId: crypto.randomUUID(), applicationId: null },
-            prepared,
-          );
-          const facts = statusFacts(db, id, noteQuote)!;
-          sizes = {
-            create: createActivity(facts).activity,
-            quoteRequest: quoteRequestActivity(facts, { uri, authorId: author }).activity,
-          };
-          throw new Error("rolled back");
-        });
-      } catch (error) {
-        if (sizes === undefined) {
-          throw error;
-        }
-      }
-      return sizes!;
-    });
-    return { w, quoted, built };
+    return { w, quoted };
   }
 
   it("is refused when its QuoteRequest passes the bound while its Create does not (P6, P7)", async () => {
-    const { w, quoted, built } = await quoting(280_000);
-    const create = bytesOf(JSON.stringify(built.create));
-    const quoteRequest = bytesOf(JSON.stringify(built.quoteRequest));
-    expect(create + PERSONAL_COPY_BYTES).toBeLessThanOrEqual(DELIVERY_BYTES);
-    expect(quoteRequest).toBeGreaterThan(DELIVERY_BYTES);
-    // P7: an unaddressed activity takes no reserve, an addressed one PERSONAL_COPY_BYTES.
-    expect(deliveredBytes(built.quoteRequest, false)).toBe(quoteRequest);
-    expect(deliveredBytes(built.create, false)).toBe(create + PERSONAL_COPY_BYTES);
+    const { w, quoted } = await quoting(280_000);
     const before = await snapshot(w);
-    const refused = await answer(w.post({ status: "hello", visibility: "public", quoted_status_id: quoted }));
+    const { value: refused, measured } = await measuring(() =>
+      answer(w.post({ status: "hello", visibility: "public", quoted_status_id: quoted })),
+    );
     expect(refused).toEqual({ status: 422, body: TOO_LONG });
     expect(await snapshot(w)).toEqual(before);
+    const [create, quoteRequest] = measured;
+    expect(measured.map((m) => m.type)).toEqual(["Create", "QuoteRequest"]);
+    expect(create!.bytes).toBeLessThanOrEqual(DELIVERY_BYTES);
+    expect(quoteRequest!.bytes).toBeGreaterThan(DELIVERY_BYTES);
+    // P7: an unaddressed activity takes no reserve, an addressed one PERSONAL_COPY_BYTES.
+    expect(quoteRequest!.bytes).toBe(bytesOf(JSON.stringify(quoteRequest!.activity)));
+    expect(create!.bytes).toBe(bytesOf(JSON.stringify(create!.activity)) + PERSONAL_COPY_BYTES);
   }, 120_000);
 
   it("is written when both are within the bound", async () => {
-    const { w, quoted, built } = await quoting(240_000);
-    expect(bytesOf(JSON.stringify(built.quoteRequest))).toBeLessThanOrEqual(DELIVERY_BYTES);
+    const { w, quoted } = await quoting(240_000);
     const posted = await answer(w.post({ status: "hello", visibility: "public", quoted_status_id: quoted }));
     expect(posted.status).toBe(200);
-    expect((await storedActivities(w)).map((s) => s.activity.type)).toEqual(["Create", "QuoteRequest"]);
+    const stored = await storedActivities(w);
+    expect(stored.map((s) => s.activity.type)).toEqual(["Create", "QuoteRequest"]);
+    for (const intent of stored) {
+      expect(deliveredBytes(intent.activity, false)).toBeLessThanOrEqual(DELIVERY_BYTES);
+    }
   }, 120_000);
 });
 
 describe("the reserve of an activity (P7)", () => {
-  it("is taken by an addressed activity only", () => {
+  it("is taken by no unaddressed or immutable activity", () => {
     const follow = followActivity({
       followUri: "https://kopje.test/ap/users/alice#follows/1",
       actorUri: "https://kopje.test/ap/users/alice",
@@ -448,8 +413,8 @@ describe("the reserve of an activity (P7)", () => {
       expect(Array.isArray((activity as { to?: unknown }).to)).toBe(false);
       expect(deliveredBytes(activity, false)).toBe(bytesOf(JSON.stringify(activity)));
     }
+    // An immutable activity's copies are the same bytes whatever the addressee.
     const addressed = { type: "Create", to: [PUBLIC], cc: [], object: { to: [PUBLIC] } };
-    expect(deliveredBytes(addressed, false)).toBe(bytesOf(JSON.stringify(addressed)) + PERSONAL_COPY_BYTES);
     expect(deliveredBytes(addressed, true)).toBe(bytesOf(JSON.stringify(addressed)));
   });
 });
@@ -457,8 +422,8 @@ describe("the reserve of an activity (P7)", () => {
 // A content edit of alice's status `id`: the fill's text and the uploads, their last three described by ASCII of the
 // lengths given (media_attributes).
 const editing =
-  (w: World, id: string, mentions: number): Attempt =>
-  async (_mentions, lengths, ready) => {
+  (w: World, id: string): Attempt =>
+  async (mentions, lengths, ready) => {
     await ready?.();
     const { value, measured } = await measuring(() =>
       answer(
@@ -481,7 +446,7 @@ describe("a content edit (AC2)", () => {
     const id = first.body.id as string;
     // A follower on a server that has not received the status: an Update to it is preceded by a Create (P12).
     await remoteFollows(w.t.store, await remoteAccount(w.t.store, "fresh", "fresh.example"), ALICE);
-    const attempt = editing(w, id, mentions);
+    const attempt = editing(w, id);
     const { lengths } = await atBound(attempt, "Update", mentions);
     let before: Record<string, unknown[]> = {};
     const past = await attempt(mentions, lengths(DELIVERY_BYTES + 1), async () => {

@@ -725,7 +725,7 @@ function emojiTexts(spoilerText: string, source: string, poll: PollInput | undef
 }
 
 // What writePost writes from: the post, its Idempotency-Key, the id of its object and its app.
-export type WritePostInput = PostInput & {
+type WritePostInput = PostInput & {
   idempotencyKey?: string | undefined;
   objectId: string;
   applicationId: string | null;
@@ -736,9 +736,8 @@ type NoteRows = { id: string; composed: Composed; language: string | null; reply
 
 // The rows of a prepared post that its Note reads (activities.ts statusFacts): the status with its emoji snapshot, its
 // mentions, its quote (writeQuote), hashtags, media, poll and tagged collections. writePost writes them, and a
-// scheduled status's trial (scheduled-statuses.ts trialPost) writes them to measure its activities, so the two build
-// the same Note.
-export function writeNoteRows(
+// scheduled status's trial (trialPost) writes them to measure its activities, so the two build the same Note.
+function writeNoteRows(
   db: Db,
   accountId: string,
   input: WritePostInput,
@@ -800,7 +799,7 @@ export function writeNoteRows(
 
 // The activities a new status sends, built from its rows: its Create and, for a quote of a remote status, the
 // QuoteRequest that follows it, to the quoted author alone (PostStatusService#postprocess_status!).
-export function postActivities(db: Db, id: string, quoted: Quotable | null): OutboundEnvelope[] {
+function postActivities(db: Db, id: string, quoted: Quotable | null): OutboundEnvelope[] {
   const facts = statusFacts(db, id, noteQuote);
   if (facts === null) {
     return [];
@@ -811,72 +810,55 @@ export function postActivities(db: Db, id: string, quoted: Quotable | null): Out
     : [create, quoteRequestActivity(facts, { uri: quoted.uri, authorId: quoted.account_id })];
 }
 
-// The seam through which a test reads each activity withinDeliveryBound measures, with the size it admits it at.
-export const DELIVERY_ADMISSION: {
-  measured?: ((activity: Readonly<Record<string, unknown>>, bytes: number) => void) | undefined;
-} = {};
-
-// RES-3's admission of what the author starts: whether every activity's largest copy to an addressee within
+// RES-3's admission of what the author starts: whether the activity's largest copy to an addressee within
 // ACTOR_URI_LIMIT (deliveries.ts deliveredBytes) is within DELIVERY_BYTES.
-export function withinDeliveryBound(envelopes: readonly OutboundEnvelope[]): boolean {
-  return envelopes.every((envelope) => {
-    const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
-    DELIVERY_ADMISSION.measured?.(envelope.activity, bytes);
-    return bytes <= DELIVERY_BYTES;
-  });
+function withinDeliveryBound(envelope: OutboundEnvelope): boolean {
+  return deliveredBytes(envelope.activity, envelope.immutable === true) <= DELIVERY_BYTES;
 }
 
 // Thrown inside a write's savepoint to roll it back when an activity it would send passes DELIVERY_BYTES.
 class PastDeliveryBound extends Error {}
 
-// Writes a prepared post: the status, its mentions, tags and media, its notifications and its Create (activities.ts),
-// all in the caller's transaction. The new status's id. applicationId: the app it is posted through (AUTH-6: the
-// credential's client, or the scheduled status's), as storedApplicationId keeps it; never from the request body.
-// admission (RES-3): 'refuse', for a post the author makes now, writes in a savepoint and answers null, with nothing
-// written, when its Create or QuoteRequest passes DELIVERY_BYTES (withinDeliveryBound); 'best_effort', for a
-// scheduled status's publication, which no author is present to be told of, writes it whatever its size, and the
-// delivery logs what passes the bound (deliveries.ts insertIntent).
-export function writePost(
-  db: Db,
-  accountId: string,
-  input: WritePostInput,
-  prepared: PreparedPost,
-  admission: "refuse",
-): string | null;
-export function writePost(
-  db: Db,
-  accountId: string,
-  input: WritePostInput,
-  prepared: PreparedPost,
-  admission: "best_effort",
-): string;
-export function writePost(
-  db: Db,
-  accountId: string,
-  input: WritePostInput,
-  prepared: PreparedPost,
-  admission: "refuse" | "best_effort",
-): string | null {
-  if (admission === "best_effort") {
-    return writtenPost(db, accountId, input, prepared, false);
-  }
-  try {
-    return db.savepoint(() => writtenPost(db, accountId, input, prepared, true));
-  } catch (error) {
-    if (error instanceof PastDeliveryBound) {
-      return null;
-    }
-    throw error;
+// Ends a trial's savepoint, carrying its outcome.
+class TrialOutcome extends Error {
+  constructor(readonly within: boolean) {
+    super("trial");
   }
 }
 
-function writtenPost(
+// RES-3's admission of a scheduled post (AC1): whether its Create and QuoteRequest, as a publication now would send
+// them, are within DELIVERY_BYTES (withinDeliveryBound). The rows its Note reads are written as writePost writes them
+// (writeNoteRows), in a savepoint that always rolls back, with whatever they write on their own (a quote's notification,
+// the featured-tag counters); nothing is recorded or sent (no recordOutbound). It judges the author's defaults and the
+// accounts as stored now: what changes after it is not judged again, and the publication is best effort
+// (scheduled-statuses.ts publish).
+export function trialPost(db: Db, accountId: string, input: WritePostInput, prepared: PreparedPost): boolean {
+  try {
+    return db.savepoint<never>(() => {
+      const { id } = writeNoteRows(db, accountId, input, prepared);
+      throw new TrialOutcome(postActivities(db, id, prepared.quoted).every(withinDeliveryBound));
+    });
+  } catch (outcome) {
+    if (outcome instanceof TrialOutcome) {
+      return outcome.within;
+    }
+    throw outcome;
+  }
+}
+
+// Writes a prepared post: the status, its mentions, tags and media and its notifications, all in the caller's
+// transaction; the new status's id, and the activities it sends (postActivities: its Create, and a QuoteRequest), which
+// the caller records (activities.ts recordOutbound): a post the author makes now once all are within DELIVERY_BYTES
+// (postNow, RES-3), a scheduled status's publication, which no author is present to be told of, whatever their size
+// (the delivery logs what passes the bound, deliveries.ts insertIntent). applicationId: the app it is posted through
+// (AUTH-6: the credential's client, or the scheduled status's), as storedApplicationId keeps it; never from the request
+// body.
+export function writePost(
   db: Db,
   accountId: string,
   input: WritePostInput,
   prepared: PreparedPost,
-  refuse: boolean,
-): string {
+): { id: string; activities: OutboundEnvelope[] } {
   const { author, parent, visibility, quoted } = prepared;
   const { id, composed, language, replyTarget } = writeNoteRows(db, accountId, input, prepared);
   countStatus(db, visibility, input.now);
@@ -911,15 +893,7 @@ function writtenPost(
       });
     }
   }
-  const activities = postActivities(db, id, quoted);
-  // Measured before any is recorded, so a refusal records none.
-  if (refuse && !withinDeliveryBound(activities)) {
-    throw new PastDeliveryBound();
-  }
-  for (const activity of activities) {
-    recordOutbound(db, accountId, activity, input.now);
-  }
-  return id;
+  return { id, activities: postActivities(db, id, quoted) };
 }
 
 // PostStatusService#attach_quote!: the row (quotes.ts recordLocalQuote), silent access (ensureQuotedAccess), and for
@@ -1013,9 +987,25 @@ export function postNow(
   if (!isPrepared(prepared)) {
     return refusedPost(db, prepared, presentFor(input.present, accountId));
   }
-  const id = writePost(db, accountId, { ...input, applicationId }, prepared, "refuse");
-  if (id === null) {
-    return { status: "invalid", error: TOO_LONG };
+  let id: string;
+  try {
+    // RES-3: written in a savepoint, and refused with nothing of it kept when an activity passes DELIVERY_BYTES,
+    // each measured before any is recorded.
+    id = db.savepoint(() => {
+      const post = writePost(db, accountId, { ...input, applicationId }, prepared);
+      if (!post.activities.every(withinDeliveryBound)) {
+        throw new PastDeliveryBound();
+      }
+      for (const activity of post.activities) {
+        recordOutbound(db, accountId, activity, input.now);
+      }
+      return post.id;
+    });
+  } catch (error) {
+    if (error instanceof PastDeliveryBound) {
+      return { status: "invalid", error: TOO_LONG };
+    }
+    throw error;
   }
   const status = presentOwn(db, accountId, id, { ...input.present, viewer });
   if (status === null) {
@@ -1387,7 +1377,7 @@ function edited(
       const facts = statusFacts(db, current.id, noteQuote);
       if (facts !== null) {
         const update = updateActivity(facts, editId);
-        if (!withinDeliveryBound([update])) {
+        if (!withinDeliveryBound(update)) {
           throw new PastDeliveryBound();
         }
         recordOutbound(db, accountId, update, input.now);
