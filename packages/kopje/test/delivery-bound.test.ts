@@ -639,6 +639,19 @@ describe("a schedule's trial (AC1, D5)", () => {
     expect(after.kopje_state).not.toEqual(before.kopje_state);
   }, 120_000);
 
+  it("schedules beside a stored status of any uri, its trial's status taking a fresh one", async () => {
+    const w = await world();
+    // The uri a trial with a fixed object id would take.
+    await seedStatus(w.t.store, {
+      accountId: DAVE,
+      visibility: "public",
+      uri: "https://kopje.test/ap/o/00000000-0000-4000-8000-000000000000",
+    });
+    const scheduled = await answer(w.post({ status: "hello", scheduled_at: LATER }));
+    expect(scheduled.status).toBe(200);
+    expect(scheduled.body.scheduled_at).toBe(LATER);
+  }, 120_000);
+
   const scheduling = (w: World, extra: Record<string, unknown> = {}) => posting(w, { scheduled_at: LATER, ...extra });
 
   it("refuses a schedule past the bound after every other check, and holds one at it (P11)", async () => {

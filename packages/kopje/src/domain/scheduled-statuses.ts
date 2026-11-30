@@ -500,7 +500,19 @@ function postOrSchedule(
   if (new TextEncoder().encode(params).length > MAX_PARAMS_BYTES) {
     return { status: "invalid", error: "Record invalid" };
   }
-  if (!trialPost(db, accountId, { ...post, objectId: TRIAL_OBJECT_ID, applicationId }, prepared)) {
+  if (
+    !trialPost(
+      db,
+      accountId,
+      {
+        ...post,
+        // A fresh object id, as the publication's (jobs/scheduled.ts): the trial's status is rolled back with its uri.
+        objectId: crypto.randomUUID(),
+        applicationId,
+      },
+      prepared,
+    )
+  ) {
     return { status: "invalid", error: TOO_LONG };
   }
   // Params past the trigger's bound are refused as the schema's are (JSON.stringify writes none).
@@ -531,9 +543,6 @@ function postOrSchedule(
   }
   return { status: "scheduled", value };
 }
-
-// An object id of the length the publication's takes (crypto.randomUUID, jobs/scheduled.ts), for the trial's Note.
-const TRIAL_OBJECT_ID = "00000000-0000-4000-8000-000000000000";
 
 // Ends a trial's savepoint, carrying its outcome.
 class TrialOutcome extends Error {
