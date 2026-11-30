@@ -147,8 +147,8 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   feature request's collection, or a collection found by search or `/authorize_interaction`), and an item of a local
   collection whose check matches has its `Add` sent at once instead of at the next delivery cron.
 - A remote attachment's declared `duration` is kept and shown in `meta.original`, and its declared width and height
-  are kept each on its own and shown up to 100,000 pixels for video and audio (they were dropped past 65,535, or when
-  only one was given), so posts from Kopje and Mastodon servers show their media's length and size
+  are kept each on its own and shown as a pair up to 100,000 pixels for video and audio (they were dropped past
+  65,535), so posts from Kopje and Mastodon servers show their media's length and size
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Media).
 
 ## [0.9.0] - 2026-11-28

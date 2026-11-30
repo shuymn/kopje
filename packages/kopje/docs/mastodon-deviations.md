@@ -2390,22 +2390,25 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   Accepted, 2026-11-29.
 - A remote attachment's `meta` is built only from what its sender declared, never from the cached file (`mediaOf` in
   `src/federation/remote-status.ts`, `mediaMeta` in `src/domain/remote-statuses.ts`), so it is null when nothing was
-  declared and never holds `small`, a frame rate or a bitrate: `width` and `height`, each on its own, a whole number
-  from 1 to 100,000; `duration`, whatever the type, in the fixed-length subset of XSD `duration` (days, hours, minutes
-  and seconds of up to 9 digits each, the seconds with up to 9 fraction digits; no years, months or weeks, no sign and
-  no exponent, so the `PT1.0e-05S` Mastodon's serializer writes for stored seconds below 1e-4 is read as none), shown
-  in seconds; and `focalPoint`. Each accepted explicit `Update` reassigns them from what that version declares, except
+  declared and never holds `small`, a frame rate or a bitrate: `width` and `height`, each a whole number from 1 to
+  100,000; `duration`, whatever the type, in the fixed-length subset of XSD `duration` (days, hours, minutes and
+  seconds of up to 9 digits each, the seconds with up to 9 fraction digits; no years, months or weeks, no sign and no
+  exponent, so the `PT1.0e-05S` Mastodon's serializer writes for stored seconds below 1e-4 is read as none), shown in
+  seconds; and `focalPoint`. Each accepted explicit `Update` reassigns them from what that version declares, except
   that one declaring no `focalPoint` keeps the stored focus; a change to them alone records no edit, as Mastodon's
   `significantly_changes?`. The API shows a remote video's or audio file's edges up to 100,000 and any remote
   attachment's duration, where a local upload's follow the verifier (above); an image's or unknown file's pair of
-  positive numbers, as a converted row may hold, is shown as before. A remote attachment with a file token, which only
-  an import makes, is shown as a local one. Mastodon 4.7.5 ignores the declared dimensions and duration and reads them
-  from the file it downloads, beside the declared focus (`media_attachment.rb:263-271,384-427`,
-  `activity/create.rb:317-324`), so before or without a download its `meta` holds only the focus, and it never shows a
-  duration on an image or an unknown file. The Worker decodes no remote file (NET-3). A partial `original`, one edge or
-  only a duration with no `size` or `aspect`, is a shape Mastodon's API never gives: Mastodon's web client builds the
-  aspect ratio from both edges, which CSS ignores with one missing, so it shows its default ratio, and it chooses the
-  player by `type`, not by a duration; other clients may read it otherwise. Accepted, 2026-11-30.
+  positive numbers, as a converted row may hold, is shown as before. The edges are shown only as a pair, with `size`
+  and `aspect`: a lone declared edge is stored but not shown, since Mastodon's web client offers zoom from one edge and
+  computes its scale from both (`media_modal.tsx:187-223`, `zoomable_image.tsx:23-45`), which collapses the image with
+  the other missing. A remote attachment with a file token, which only an import makes, is shown as a local one, and
+  metadata restored from a dump is shown as restored until an accepted `Update` replaces it. Mastodon 4.7.5 ignores
+  the declared dimensions and duration and reads them from the file it downloads, beside the declared focus
+  (`media_attachment.rb:263-271,384-427`, `activity/create.rb:317-324`), so before or without a download its `meta`
+  holds only the focus, and it never shows a duration on an image or an unknown file. The Worker decodes no remote
+  file (NET-3). An `original` that holds only a duration, without edges, `size` or `aspect`, is a shape Mastodon's API
+  never gives; Mastodon's web client chooses the player by `type`, not by a duration, and other clients may read it
+  otherwise. Accepted, 2026-11-30.
 - A domain block with `reject_media` caches nothing of the accounts it rules (their profile images and attachments)
   or of the emoji named for its domains. Its rule is the longest matching block, so a nearer block without
   `reject_media` keeps its subdomains cached and shown, also when the parent gains the flag after it; Mastodon's
