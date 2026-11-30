@@ -1362,8 +1362,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   which the page names as canonical, without a redirect (`tagPageName` in `src/domain/tag-page-name.ts`). A hashtag
   name with no statuses Kopje shows is an empty page, since Kopje keeps no table of hashtags (Mastodon answers 404 for
   a hashtag it has no usable record of); a name past the bound of a hashtag name ("Hashtags", below) answers 404, as
-  does a spelling of more than 1,000 UTF-16 code units, the cap `/@user/tagged/:tag` has (below), where Mastodon finds
-  the tag of any spelling. Accepted, 2026-12-01.
+  does a spelling of more than 1,000 UTF-16 code units once a trailing `.html` is dropped, the cap `/@user/tagged/:tag`
+  has (below), where Mastodon finds the tag of any spelling. Accepted, 2026-12-01.
 - `/tags/:name` serves a normalized name that is not a hashtag name while a public status carries it as a hashtag:
   `/tags/_́_` (`_` U+0301 `_`) and `/tags/__` open the posts of `#_́_`, whose stored name is `__`. Mastodon 4.7.5 finds
   a tag by its normalized name (`tags_controller.rb:41`) and holds none that is not a hashtag name (`tag.rb:51`), so it
