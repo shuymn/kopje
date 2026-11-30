@@ -351,7 +351,7 @@ const HOLDS: [page: PageName, selector: string, count: number][] = [
   ["follows-hidden", "nav.tabs > a", 2],
   ["follows-hidden", "ul.accounts, .pager", 0],
   ["follows-hidden", "main > p.muted", 1],
-  // The Featured tab: the current tab, a hashtag linked and one that is not, endorsed accounts and their pager.
+  // The Featured tab: the current tab, its two hashtags linked, endorsed accounts and their pager.
   ["featured", 'nav.tabs > a[aria-current="page"]', 1],
   ["featured", 'ul.hashtags > li > a[href="/@alice/tagged/walks"]', 1],
   ["featured", "ul.hashtags > li > a", 2],

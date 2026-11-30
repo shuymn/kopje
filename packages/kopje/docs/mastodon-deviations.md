@@ -1363,9 +1363,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedTabServes` in
   `src/domain/web-pages/profile.ts`), where Mastodon's route serves any segment (`config/routes.rb:167`). A segment of
   at most 1,000 lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
-  (`account_statuses_filter.rb:104-112`). The cap bounds the input the page renders besides its read: the segment is
-  the page's heading and is repeated in its links. A stored hashtag can be longer (a `#` and 100 U+FDFA store a key of
-  1,500 code units), and its posts are then not listed on this page. Accepted, 2026-12-01.
+  (`account_statuses_filter.rb:104-112`). The cap is on the requested segment, which the page renders besides its
+  read: it is the page's heading and is repeated in its links. A stored key can be longer than the cap and still be
+  reached by a shorter spelling: a `#` and 100 U+FDFA store a key of 1,500 code units, and the segment of the 100
+  characters, encoded, lists its posts. Accepted, 2026-12-01.
 - `/@user/tagged/:tag` with a segment Rails reads as blank (a space) lists no posts. Mastodon's filter then applies no
   hashtag condition and lists every post of the account (`AccountStatusesFilter#tagged?`,
   `account_statuses_filter.rb:27,155-157`); Kopje's page is that of a name that normalizes to nothing, which names no
