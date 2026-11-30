@@ -2,6 +2,7 @@ import { writeEach } from "../db/by-ids";
 import { ACCOUNTS_ID_INDEX, COLLECTION_ITEMS_ID_INDEX, COLLECTIONS_ID_INDEX } from "../db/indexes";
 import type { Db } from "../db/sql";
 import { type CollectionAddress, localCollectionKey, servedCollectionAddress } from "../platform/collection-address";
+import { isHttpUrlText, urlPreprocessed } from "../platform/http-url";
 import { railsBlank } from "../platform/rails-blank";
 import {
   COLLECTION_DESCRIPTION_LENGTH,
@@ -1055,6 +1056,15 @@ function comparedUrl(text: string): URL | null {
   return url;
 }
 
+// `text`, a raw input (a search query, a status's link, a Note's tag id, a Flag's object), as a URL a lookup compares
+// (comparedUrl), or null when, as URL parsing reads it (urlPreprocessed), it begins with an http or https scheme not
+// followed by `//` (isHttpUrlText): Mastodon's Addressable finds no host in `https:host/…`, `https:/host/…` or
+// `https:\\host\…`, which URL parsing would read as a URL on that host. Any other text is compared as it parses.
+function lookedUpUrl(text: string): URL | null {
+  const read = urlPreprocessed(text);
+  return /^https?:/i.test(read) && !isHttpUrlText(read) ? null : comparedUrl(text);
+}
+
 // The address whose GET serves a local collection that `url` is, over http or https on the instance's `domain`
 // (servedCollectionAddress); null elsewhere.
 function domainAddress(url: URL, domain: ConfiguredDomain): CollectionAddress | null {
@@ -1110,7 +1120,7 @@ function ownCollectionRoute(url: URL, domain: ConfiguredDomain): boolean {
 // local collection's id does), so the Worker asks the Store (resolvedCollection) before it resolves the query over the
 // network; host-free, the Store decides.
 export function mayNameCollection(query: string): boolean {
-  const url = comparedUrl(query);
+  const url = lookedUpUrl(query);
   return url !== null && (servedCollectionAddress(url) !== null || localCollectionKey(url.href) !== null);
 }
 
@@ -1130,7 +1140,7 @@ export const resolvedCollection = userReadOperation<
   { url: string; present: PresentInput },
   { named: boolean; collection: Collection | null }
 >((db, input, { accountId: viewer }) => {
-  const url = mayNameCollection(input.url) ? comparedUrl(input.url) : null;
+  const url = mayNameCollection(input.url) ? lookedUpUrl(input.url) : null;
   if (url === null) {
     return { named: false, collection: null };
   }
@@ -1175,14 +1185,15 @@ export function collectionUris(db: Db, ids: readonly string[]): string[] {
 // The collections an inbound Flag names among its objects (ActivityPub::Activity::Flag#perform's collection_from_uri,
 // TagManager#uri_to_resource), with their owners, in the objects' order, as a status's links resolve them
 // (namedCollection, the instance's domain read once): a local one, in any visibility, read by key; none for another
-// URL on the instance's domain; elsewhere a remote one by its stored uri, the object's fragment removed.
+// URL on the instance's domain; elsewhere, or for an object lookedUpUrl does not read, a remote one by its stored uri,
+// the object's fragment removed.
 export function flaggedCollections(db: Db, objects: readonly string[]): { id: string; account_id: string }[] {
   if (objects.length === 0) {
     return [];
   }
   const domain = configuredDomain(db);
   const named = objects.flatMap((uri) => {
-    const url = comparedUrl(uri);
+    const url = lookedUpUrl(uri);
     const found = url === null ? "remote" : namedCollection(db, url, domain);
     return found === null ? [] : [found === "remote" ? { uri: uri.split("#")[0]! } : { id: found.id }];
   });
@@ -1284,12 +1295,12 @@ function distinctCollections<T>(candidates: readonly T[], resolve: (candidate: T
 
 // The collections a local status's text links (ProcessLinksService#call), for a post or an edit: the http(s) links
 // parseStatusText finds, in text order, the first MAX_TAG_LINK_CANDIDATES, each as its WHATWG href without its
-// fragment (comparedUrl). A link names a local collection by its id or web page (namedCollection, with the instance's
+// fragment (lookedUpUrl). A link names a local collection by its id or web page (namedCollection, with the instance's
 // domain read once when the text has a link: #1589's D3, never the author's actor id's or the request's host);
 // elsewhere a valid remote collection by its stored uri, else (c2a) by its stored url on the link's origin.
 export function linkedCollections(db: Db, source: string): string[] {
   const links = parseStatusText(source).segments.flatMap((segment) => {
-    const url = segment.kind === "url" ? comparedUrl(segment.url) : null;
+    const url = segment.kind === "url" ? lookedUpUrl(segment.url) : null;
     return url === null ? [] : [url];
   });
   if (links.length === 0) {
@@ -1307,7 +1318,7 @@ export function linkedCollections(db: Db, source: string): string[] {
 }
 
 // The collections a remote Note's FeaturedCollection tags name (federation/remote-status.ts collectionTags: their ids,
-// in tag order, at most MAX_TAG_LINK_CANDIDATES): a local collection by any address its routes serve, http included
+// in tag order, at most MAX_TAG_LINK_CANDIDATES, each read by lookedUpUrl, else naming none): a local collection by any address its routes serve, http included
 // (namedCollection, with the instance's domain read here: #1589's D3, never the host the Note was fetched through),
 // elsewhere a valid remote collection by its stored uri (https, as the schema stores one), the id before any `#`. A tag
 // only references (b1): nothing is fetched, stored or notified from it.
@@ -1317,7 +1328,7 @@ export function taggedCollections(db: Db, ids: readonly string[]): string[] {
   }
   const domain = configuredDomain(db);
   return distinctCollections(ids, (id) => {
-    const url = comparedUrl(id);
+    const url = lookedUpUrl(id);
     return url === null ? null : taggedBy(db, url, domain, () => collectionByStoredUri(db, domain, id.split("#")[0]!));
   });
 }

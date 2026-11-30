@@ -616,6 +616,49 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
     ]);
   });
 
+  // #1815: an object whose scheme has no `//`, as URL parsing reads it (leading spaces and controls removed), names no
+  // local collection, as Mastodon's Addressable finds no host in it (flag.rb, uri_to_resource): the report is filed
+  // without it. Spelled with `//`, or with a leading space URL parsing strips, it is attached.
+  it("attaches no local collection by an object whose scheme has no //, filing the report", async () => {
+    const t = await world();
+    const actor = await mastodonInstanceActor(t.web);
+    const C = "500000000000000001";
+    await sql(
+      t.store,
+      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
+			VALUES (?, ?, 1, 'c', 0, 0, ?3, ?3)`,
+      C,
+      DAVE,
+      new Date(NOW).toISOString(),
+    );
+    const refused = [
+      `https:kopje.test/collections/${C}`,
+      `https:kopje.test/ap/users/dave/collections/${C}`,
+      `HTTPS:kopje.test/collections/${C}`,
+      `https:/kopje.test/collections/${C}`,
+      `https:\\\\kopje.test\\collections\\${C}`,
+      ` https:kopje.test/collections/${C}`,
+    ];
+    const attached = [
+      `${LOCAL}/collections/${C}`,
+      `${LOCAL}/ap/users/dave/collections/${C}`,
+      ` ${LOCAL}/collections/${C}`,
+    ];
+    const seen: { object: string; reports: { target_account_id: string; collection_ids: string | null }[] }[] = [];
+    for (const object of [...refused, ...attached]) {
+      const flag = mastodonFlag(actor, [DAVE_URI, object], "x");
+      expect(await t.post(actor, flag)).toBe(202);
+      seen.push({
+        object,
+        reports: await sql(t.store, "SELECT target_account_id, collection_ids FROM reports WHERE uri = ?", flag.id),
+      });
+    }
+    expect(seen).toEqual([
+      ...refused.map((object) => ({ object, reports: [{ target_account_id: DAVE, collection_ids: null }] })),
+      ...attached.map((object) => ({ object, reports: [{ target_account_id: DAVE, collection_ids: `["${C}"]` }] })),
+    ]);
+  });
+
   // #1589's D1 and D3: a Flag's objects resolve as a status's links do. A URL on the instance's domain names only a
   // local collection: its web page, or its route with its owner's username, over http or https; a stored remote row
   // whose id is a local web page there (restored: no local collection has that id) is not attached, nor is a local

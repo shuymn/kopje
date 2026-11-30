@@ -15,6 +15,26 @@ export function httpUrl(value: string | null): URL | null {
   }
 }
 
+// Whether `text` is written as an http(s) URL: it begins `http://` or `https://`, in any letter case (Mastodon's
+// SearchService#url_query?, read case-insensitively: docs/mastodon-deviations.md, Search).
+export function isHttpUrlText(text: string): boolean {
+  return /^https?:\/\//i.test(text);
+}
+
+// `text` as URL parsing reads it before parsing (the WHATWG URL Standard's basic URL parser): its leading and trailing
+// C0 controls and spaces removed, then every ASCII tab, LF and CR. Linear in `text`.
+export function urlPreprocessed(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text.charCodeAt(start) <= 0x20) {
+    start++;
+  }
+  while (end > start && text.charCodeAt(end - 1) <= 0x20) {
+    end--;
+  }
+  return text.slice(start, end).replace(/[\t\n\r]/g, "");
+}
+
 // Whether a and b are http: or https: URLs of one origin (scheme, host and port, as URL parsing normalizes them). Any
 // other id has no origin to share, not even with itself: an opaque id serializes its origin as "null", and a blob: URL
 // takes the origin of the URL inside it.

@@ -558,6 +558,40 @@ async function audience() {
   return { h, ...h.users, member };
 }
 
+// #1815: a request's URL reaches the Worker as URL parsing serializes it, so a GET of a collection's page or
+// FeaturedCollection spelled without `//` (`https:kopje.test/…`) is the GET of its canonical URL. Only raw text and ids
+// keep that spelling, and only they are read by it (collections.ts lookedUpUrl).
+describe("collections over ActivityPub: a route spelled without //", () => {
+  it("is answered as its canonical spelling: the page and the FeaturedCollection, 200 and the same body", async () => {
+    const { h, id } = await world();
+    const answer = async (url: string, headers: Record<string, string>) => {
+      const request = new Request(url, { headers });
+      const response = await h.send(request);
+      const type = response.headers.get("content-type");
+      return { url: request.url, status: response.status, type, body: await response.text() };
+    };
+    const routes = [
+      { path: `/collections/${id}`, headers: {} },
+      { path: `/ap/users/alice/collections/${id}`, headers: AP },
+    ];
+    const seen = [];
+    for (const { path, headers } of routes) {
+      const canonical = await answer(`${ORIGIN}${path}`, headers);
+      expect(await answer(`https:kopje.test${path}`, headers)).toEqual(canonical);
+      seen.push(canonical);
+    }
+    const [page, document] = seen;
+    expect([page!.status, page!.type, page!.body.includes("c1")]).toEqual([200, "text/html; charset=UTF-8", true]);
+    const body = JSON.parse(document!.body) as { id: string; type: string };
+    expect([document!.status, document!.type, body.type, body.id]).toEqual([
+      200,
+      "application/activity+json",
+      "FeaturedCollection",
+      `${actor("alice")}/collections/${id}`,
+    ]);
+  });
+});
+
 describe("collections over ActivityPub: the activities (D17)", () => {
   // 3-T4. Fails if the changed-field test is dropped (an Update of nothing), if an Update is paired with a Create, if
   // the collection's Remove reads its members after the delete, or if an item's Add is superseded by its Remove.
