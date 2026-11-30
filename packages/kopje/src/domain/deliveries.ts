@@ -2351,8 +2351,8 @@ function insertIntent(
 // AC4 (RES-3): kopje.delivery.oversized_activity, the one place that logs an activity past DELIVERY_BYTES, enqueued or
 // sent all the same. `copy` 'any': `body` is an intent's stored body (an insertIntent's, a staged retraction's or
 // update's), logged once it is recorded, measured as deliveredBytes measures its activity (a staged profile Update's
-// body that a later Update overwrites is not logged again, docs/observability.md); 'personal': `body` is a personal copy as bodyFor writes it, measured as it is. Only a body that could
-// pass the bound is read. A restored row's body is any JSON, so this never throws and assumes only a string: a body
+// body that a later Update overwrites is not measured, docs/observability.md); 'personal': `body` is a personal copy as
+// bodyFor writes it, measured as it is. Only a body that could pass the bound is read. A restored row's body is any JSON, so this never throws and assumes only a string: a body
 // with no activity object is measured by its own bytes, and a type that is not one of LOGGED_TYPES is `other`.
 function loggedOversized(body: string, copy: "any" | "personal"): void {
   const length = utf8.encode(body).byteLength;
