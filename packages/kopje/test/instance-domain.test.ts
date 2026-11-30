@@ -1,7 +1,15 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { Db, Db as Database, RowCapExceeded, RowMeter, rowHeapBytes, storeSqlView } from "../src/db/sql";
+import {
+  Db,
+  Db as Database,
+  RowCapExceeded,
+  RowMeter,
+  rowHeapBytes,
+  STORE_DOMAIN_SQL,
+  storeSqlView,
+} from "../src/db/sql";
 import {
   type ConfiguredDomain,
   configuredDomain,
@@ -71,7 +79,7 @@ async function configured() {
   return store;
 }
 
-// #1815: the domain is read from the Store's own SQLite alone (src/db/sql.ts storeFirst): the handle the Store's
+// #1815: the domain is read from the Store's own SQLite alone (src/db/sql.ts storeDomainRow): the handle the Store's
 // constructor registered, through a Db of the class's own, so nothing a caller supplies with its Db changes the answer,
 // and any other handle is refused.
 describe("the configured domain's source (#1815)", () => {
@@ -200,6 +208,38 @@ describe("the configured domain's source (#1815)", () => {
     expect(await sql(store, "SELECT value FROM instance_settings WHERE name = 'domain'")).toEqual([
       { value: "kopje.test" },
     ]);
+  });
+
+  // db/sql.ts may not import the domain's column map, so it spells the read out; the two texts are one statement.
+  it("reads the statement instanceDomainOf reads", () => {
+    expect(STORE_DOMAIN_SQL).toBe(INSTANCE_DOMAIN_SQL);
+  });
+
+  // Only the first row is taken from the cursor, the one the meter is charged with: a view answering two rows (which the
+  // primary key rules out in the Store) has one stepped out of it.
+  it("takes one row from the cursor and charges the meter with it alone", async () => {
+    const store = await configured();
+    const seen = await runInDurableObject(store, (_instance, state) => {
+      let taken = 0;
+      const rows = [{ value: "kopje.test" }, { value: EVIL }];
+      const view = storeSqlView(state.storage.sql, () => ({
+        toArray: () => {
+          taken += rows.length;
+          return rows;
+        },
+        rowsWritten: 0,
+        *[Symbol.iterator]() {
+          for (const row of rows) {
+            taken++;
+            yield row;
+          }
+        },
+      }));
+      const meter = new RowMeter(Infinity);
+      const names = namesOf(configuredDomain(new Db(view).metered(meter)));
+      return { names, taken, charged: meter.total };
+    });
+    expect(seen).toEqual({ names: KOPJE, taken: 1, charged: rowHeapBytes({ value: "kopje.test" }) });
   });
 
   // The SQL recorder (test/sql-depth-setup.ts) wraps Db.prototype, so the read is planned and depth-checked with the

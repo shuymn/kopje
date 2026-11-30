@@ -120,7 +120,7 @@ export class Store extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // The Store's own SQLite, which alone decides the instance's domain (db/sql.ts storeFirst; #1815).
+    // The Store's own SQLite, which alone decides the instance's domain (db/sql.ts storeDomainRow; #1815).
     registerStoreSql(ctx.storage.sql);
     const build = buildOf(env);
     this.#kernel = new StoreKernel(ctx, {

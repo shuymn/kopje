@@ -1,5 +1,5 @@
 import { type ColumnMap, selectSql } from "../db/columns";
-import { type Db, storeFirst } from "../db/sql";
+import { type Db, storeDomainRow } from "../db/sql";
 import { onDomain } from "../platform/instance-host";
 
 // The domain setting as a read returns it. A status presenter reads it (the tagged collections' decision,
@@ -16,7 +16,7 @@ export function instanceDomainOf(db: Db): string | null {
 
 // The domain /setup fixed, as configuredDomain read it in the Store (null before setup), which decides where a
 // collection is (#1589's D3) and serves a whole resolution from one read. It is read from the Store's own SQLite alone
-// (storeFirst, #1815): over any other handle configuredDomain throws a TypeError, and no override of a Db's methods,
+// (storeDomainRow, #1815): over any other handle configuredDomain throws a TypeError, and no override of a Db's methods,
 // nor a meter or savepoint callback the caller supplies, changes the name it reads. An instance of a class this
 // module does not export, with no public member: its name is in an ECMAScript private field, which only the class's
 // static block reads and writes, through `named` and `nameOf`, two functions of this module. So no other module makes
@@ -42,7 +42,7 @@ class Configured {
 export type ConfiguredDomain = Configured;
 
 export function configuredDomain(db: Db): ConfiguredDomain {
-  const value = storeFirst(db, INSTANCE_DOMAIN_SQL)?.value;
+  const value = storeDomainRow(db)?.value;
   return named(typeof value === "string" ? value : null);
 }
 

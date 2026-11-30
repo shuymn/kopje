@@ -7,7 +7,7 @@ export type Savepoint = <T>(fn: () => T) => T;
 // The Store's own SQLite handles (#1815, VIS-33): the one object the Store's constructor registers (registerStoreSql,
 // which only src/store.ts imports) and the views a test derives from it (storeSqlView, which no module under src/
 // imports): kopje/store-sql-registration, lint/store-sql-registration.js. Only a Db over one of them reads a setting
-// a decision may rest on (storeFirst).
+// a decision may rest on (storeDomainRow).
 const storeHandles = new WeakSet<object>();
 
 export function registerStoreSql(sql: SqlStorage): void {
@@ -32,20 +32,26 @@ export function storeSqlView(
   return view;
 }
 
-// The first row of `query` read from the Store's own SQLite (a registered handle) under `db`, else a TypeError, before
-// any statement. The row is read through a Db of the class's own over that handle, with no meter and no savepoint, so
-// no override of db's methods or properties takes part; the caller's meter is then charged with a copy of it (the same
-// heap: it may refuse the read, not change the row). No row, nothing charged.
-export function storeFirst(db: Db, query: string): Row | undefined {
-  return firstOfStore(db, query);
+// The domain setting's read: the text instance-domain.ts builds as INSTANCE_DOMAIN_SQL from its column map, which db
+// may not import (test/instance-domain.test.ts holds the two equal). A key lookup of instance_settings' primary key.
+export const STORE_DOMAIN_SQL = "SELECT s.value AS value FROM instance_settings s WHERE s.name = 'domain'";
+
+// The domain setting's row read from the Store's own SQLite (a registered handle) under `db`, else a TypeError, before
+// any statement. It is read through a Db of the class's own over that handle, with no meter and no savepoint, so no
+// override of db's methods or properties takes part, and only its first row is taken from the cursor; the caller's
+// meter is then charged with a copy of it (the same heap: it may refuse the read, not change the row). No row, nothing
+// charged.
+export function storeDomainRow(db: Db): Row | undefined {
+  return domainRowOf(db);
 }
 
-// storeFirst's body, set in Db's static block, which alone reads #sql.
-let firstOfStore: (db: Db, query: string) => Row | undefined;
+// storeDomainRow's body, set in Db's static block, which alone reads #sql.
+let domainRowOf: (db: Db) => Row | undefined;
 
 // Thin typed access to the Store's SQLite. Only used inside a Store transaction.
 export class Db {
-  // The handle, in an ECMAScript private field: no code outside Db reads it or puts another in its place (storeFirst).
+  // The handle, in an ECMAScript private field: no code outside Db reads it or puts another in its place
+  // (storeDomainRow).
   readonly #sql: SqlStorage;
 
   // The operation's own Db: each operation runs on one (operation.ts), and every metered view of it shares its root,
@@ -53,11 +59,13 @@ export class Db {
   readonly root: Db;
 
   static {
-    firstOfStore = (db, query) => {
+    domainRowOf = (db) => {
       if (!storeHandles.has(db.#sql)) {
         throw new TypeError("not the Store's database");
       }
-      const row = new Db(db.#sql).first(query);
+      const rows = new Db(db.#sql).iterate(STORE_DOMAIN_SQL);
+      const row = rows.next().value;
+      rows.return(undefined);
       if (row !== undefined) {
         db.meter?.add({ ...row });
       }
