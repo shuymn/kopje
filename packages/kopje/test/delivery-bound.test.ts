@@ -4,10 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { flagActivity, followActivity, statusFacts, updateActivity } from "../src/domain/activities";
-import { moderationUpdate, recordActorUpdate } from "../src/domain/actor-update";
 import { DELIVERY_BYTES } from "../src/domain/answer-bytes";
 import * as deliveries from "../src/domain/deliveries";
-import { beginStagedUpdate, deliveredBytes, PERSONAL_COPY_BYTES, stageTargets } from "../src/domain/deliveries";
+import { deliveredBytes, PERSONAL_COPY_BYTES } from "../src/domain/deliveries";
 import { noteQuote } from "../src/domain/quotes";
 import { deliveryRound } from "../src/jobs/deliver";
 import { endPolls } from "../src/jobs/scheduled";
@@ -833,37 +832,9 @@ describe("an activity the author does not start (AC4)", () => {
     expect(deliveredBytes(undo!.activity, false)).toBeGreaterThan(DELIVERY_BYTES);
   }, 120_000);
 
-  it("is logged when a staged profile Update takes a newer document past the bound", async () => {
-    const w = await world(0);
-    await sql(w.t.store, "DELETE FROM follows WHERE target_account_id = ?", ALICE);
-    await sql(w.t.store, "UPDATE accounts SET created_at = ?, note = '' WHERE id = ?", "x".repeat(970_000), ALICE);
-    const warn = vi.spyOn(console, "warn");
-    const staged = await runInDurableObject(w.t.store, (_instance, state) =>
-      state.storage.transactionSync(() => {
-        const db = new Db(state.storage.sql);
-        const before = moderationUpdate(db, ALICE, NOW)!;
-        expect(deliveredBytes(before.activity, false)).toBeLessThanOrEqual(DELIVERY_BYTES);
-        const id = beginStagedUpdate(db, ALICE, before, NOW);
-        db.run("UPDATE accounts SET note = ? WHERE id = ?", `<p>${"&amp;".repeat(4_000)}</p>`, ALICE);
-        recordActorUpdate(db, ALICE, null, NOW);
-        stageTargets(db, id, ["https://fan.example/inbox"]);
-        return id;
-      }),
-    );
-    const [stored] = (await storedActivities(w)).filter((s) => s.id === staged);
-    expect(deliveredBytes(stored!.activity, false)).toBeGreaterThan(DELIVERY_BYTES);
-    expect(oversized(warn)).toEqual([
-      {
-        event: "kopje.delivery.oversized_activity",
-        type: "Update",
-        bytes: deliveredBytes(stored!.activity, false),
-        copy: "any",
-      },
-    ]);
-  }, 120_000);
-
-  // A restored row's body is any JSON: the log reads it as a string of some bytes, and never fails the write it follows.
-  it("is logged as other, never failing the write, for a staged intent whose body is not an envelope", async () => {
+  // A restored row's body is any JSON: a profile edit that overwrites a staged intent's body is written whatever it
+  // holds, and the overwrite is not logged (docs/observability.md).
+  it("leaves a profile edit written, unlogged, over a staged intent whose body is not an envelope", async () => {
     const w = await world(0);
     const body = JSON.stringify(["x".repeat(984_000)]);
     await sql(
@@ -878,10 +849,7 @@ describe("an activity the author does not start (AC4)", () => {
     const edited = await api(w, "PATCH", "/api/v1/accounts/update_credentials", { display_name: "New name" });
     expect(edited.status).toBe(200);
     expect(edited.body.display_name).toBe("New name");
-    // The rewritten body, measured by its own bytes: it holds no activity.
-    expect(oversized(warn)).toEqual([
-      { event: "kopje.delivery.oversized_activity", type: "other", bytes: bytesOf(body), copy: "any" },
-    ]);
+    expect(oversized(warn)).toEqual([]);
   }, 120_000);
 
   it("is sent to an imported addressee past ACTOR_URI_LIMIT and logged at send (P14)", async () => {

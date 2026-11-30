@@ -763,20 +763,15 @@ export function enqueueActivity(
     // A restoration Update still staging its audience carries the new document too, so a server it reaches after
     // this Update is not left with the older profile. (No profile changes while the account is suspended, so a
     // suspension's Update is never rewritten.)
-    const rewritten = db.all<{ body: string }>(
+    db.run(
       `UPDATE outbound_activities INDEXED BY outbound_activities_object
 			SET body = json_set(body, '$.activity.object', json(?3))
 			WHERE account_id = ?1 AND object_uri = ?2 AND retracts = 0 AND staged IS NOT NULL
-				AND json_extract(body, '$.activity.object.suspended') IS NOT 1
-			RETURNING body`,
+				AND json_extract(body, '$.activity.object.suspended') IS NOT 1`,
       signerId,
       object,
       JSON.stringify(envelope.activity.object),
     );
-    // The rewritten body is a write of its intent like any other (loggedOversized).
-    for (const { body } of rewritten) {
-      loggedOversized(body, "any");
-    }
     replaceWaiting(
       db,
       signerId,
@@ -2355,8 +2350,8 @@ function insertIntent(
 
 // AC4 (RES-3): kopje.delivery.oversized_activity, the one place that logs an activity past DELIVERY_BYTES, enqueued or
 // sent all the same. `copy` 'any': `body` is an intent's stored body (an insertIntent's, a staged retraction's or
-// update's, and a staged update's rewritten document), logged once it is written, measured as deliveredBytes measures
-// its activity; 'personal': `body` is a personal copy as bodyFor writes it, measured as it is. Only a body that could
+// update's), logged once it is recorded, measured as deliveredBytes measures its activity (a staged profile Update's
+// body that a later Update overwrites is not logged again, docs/observability.md); 'personal': `body` is a personal copy as bodyFor writes it, measured as it is. Only a body that could
 // pass the bound is read. A restored row's body is any JSON, so this never throws and assumes only a string: a body
 // with no activity object is measured by its own bytes, and a type that is not one of LOGGED_TYPES is `other`.
 function loggedOversized(body: string, copy: "any" | "personal"): void {
