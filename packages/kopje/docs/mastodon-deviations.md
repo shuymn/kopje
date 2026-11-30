@@ -2988,6 +2988,25 @@ and RES-2 in [threat-model.md](threat-model.md))
   is reached instead, so the source still reaches as many inboxes as Mastodon's, which refuses none. Accepted,
   2026-11-17.
 
+### Delivery bodies
+
+(Mastodon's `ActivityPub::DeliveryWorker`; RES-3, VIS-4 and NET-2 in `docs/threat-model.md`)
+
+- Kopje POSTs every activity with its object inline, as Mastodon does. When an inbox answers 413 to a `Create` or
+  `Update` of a local public or unlisted `Note` or `Question`, Kopje POSTs the same copy once more in the same attempt
+  with the object given by its id (`/ap/o/<id>`), which the receiver fetches; Mastodon gives the delivery up. An
+  attempt sends at most three POSTs: the reference form takes the signature scheme that got the 413 and, after a
+  draft-cavage reference answered 400 or 401, its RFC 9421 retry. The receiver reads the Note as it is when it fetches
+  it, an edit or a deletion made since included. Misskey 2026.11.0 refuses an inbox body over 64 KiB with 413 and
+  fetches an object given by id (`ActivityPubServerService.ts`, `ApInboxService.ts`). Accepted limits:
+  - followers-only, direct and limited posts are still given up with 413, since `/ap/o/<id>` serves none of them;
+  - Misskey without signed fetches (`signToActivityPubGet` off) reads at most 256 KiB of the Note;
+  - Misskey keeps a Note whose `Delete` arrives between its fetch and its store of the Note;
+  - Misskey ignores an `Update` of a Note, inline or by reference (pre-existing), and applies one of a `Question`.
+
+  Deliveries given up with 413 before the upgrade are sent again only by the operator
+  (`kopje-admin deliveries retry`). Accepted, 2026-11-30.
+
 ### Outbound HTTP signatures
 
 (Mastodon's `Request#perform`, `app/lib/request.rb`; NET-1 in `docs/threat-model.md`)

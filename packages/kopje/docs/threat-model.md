@@ -978,7 +978,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   each silent recipient a copy addressed to them alone", "never names a silent recipient in the copy for the
   followers"), `test/delivery-verify.test.ts` ("sends nothing to a silent recipient without a personal inbox", "POSTs
   each silent recipient a copy naming only them"), `test/signed-delete.test.ts` ("sends the stored bytes to every
-  target, a silent recipient's own copy included").
+  target, a silent recipient's own copy included"). A limited status is never sent by reference after a 413 (NET-2):
+  its object stays inline, and an inbox that refuses it as too large gets nothing; `test/delivery-reference.test.ts`
+  ("R5: gives a … post up with 413").
 - **VIS-3: changes reach only the original audience.** `Update` and `Delete` are addressed to the audience the status
   already had; `Delete` carries a `Tombstone`, not the content. A change to a host marked unavailable is given up unsent
   (RES-5), as Mastodon skips it, and the operator may retry it once the host is back. The `Delete` of a local public or
@@ -1108,7 +1110,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   The Note is built by `noteOf`, the presenter of the outbound `Create`; the outbox lists the same statuses and boosts
   of public or unlisted originals. _Enforced (main):_ `getLocalNote` and `getOutbox` in
   `src/domain/local-notes.ts`, the object and outbox dispatchers in `src/federation/federation.ts`;
-  `test/object-endpoint.test.ts`. Legacy aliases the cutover kept answer by the same rule (DATA-15): a remote proxy
+  `test/object-endpoint.test.ts`. A Create or Update of a public or unlisted Note sent by reference after an inbox's
+  413 (NET-2) is fetched here, so this rule and VIS-30 decide what the receiver gets when it fetches, not when Kopje
+  sends: a status deleted, made unavailable or of a suspended author by then answers 404
+  (`test/delivery-reference.test.ts` ("sends the reference of a status deleted meanwhile", "as the Note the inline
+  Create carried")). Legacy aliases the cutover kept answer by the same rule (DATA-15): a remote proxy
   moves to a public original, a legacy image shows only with a servable status. Boosts (`Announce` ids) answer 404;
   Mastodon serves them. The permalink `/@user/:id` shows the same set as HTML, and answers every other case (private,
   direct, limited, a boost, a remote status, another author, a suspended author, no status) with the same 404 page; with
@@ -2701,7 +2707,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   lease token, so a stale completion cannot settle a later claim. A POST answered 400 or 401 is sent once more at once,
   signed with RFC 9421 by the same key (`@method`, `@target-uri`, `content-digest`), as Mastodon 4.7's `Request#perform`
   does, after the deadline and host checks and the Store's confirmation again, within the same 30 s; its answer settles
-  the delivery, and a retry the deadline leaves no room for fails as transient, never as the first answer. A lane is
+  the delivery, and a retry the deadline leaves no room for fails as transient, never as the first answer. An answer
+  of 413 to a `Create` or `Update` of a local public or unlisted Note (judged on the stored activity) sends the same
+  copy once more, to the same inbox only and in the same attempt, with the Note given by its id, after the deadline and
+  host checks and the Store's confirmation again, signed with the scheme that got the 413 (with its RFC 9421 retry
+  after a draft-cavage reference answered 400 or 401: at most three POSTs an attempt); its answer settles the delivery,
+  and one the deadline leaves no room for fails as transient. Any other 413 is permanent, as before; the stored
+  intent is never rewritten (`test/delivery-reference.test.ts`). A lane is
   `(actor, inbox origin)`: everything an actor sends one server, to shared and personal inboxes alike, arrives in order,
   so a later `Update` or `Delete` cannot overtake the `Create`. A forwarded `Delete` (VIS-3) is one intent per local
   booster or quoter, signed by it in its own lanes, never by one owner for another's audience, behind the `Create` of
@@ -6561,7 +6573,12 @@ then happens), with no promise that it fits
 1 MiB: a scheduled status's publication, which does not judge again what changed since it was scheduled (its media's
 descriptions, the author's defaults, the accounts its text mentions); a quote policy change, alone or as an edit's
 only change, which is never refused; and the Updates of a poll, a stamp, a policy, a converted
-row, or a status whose mentioned actors' ids and handles grew remotely. Two limits stop a scheduled publication: a
+row, or a status whose mentioned actors' ids and handles grew remotely. What a delivery POSTs is the recorded activity,
+its personal copy, or, after an inbox's 413, the same copy with its Note given by id, which is sent only when it is
+smaller in UTF-8 bytes (`bodyFor` in `src/domain/deliveries.ts`), so no send passes what admission measured; the Note a
+receiver then fetches from `/ap/o/:uuid` is the current one (VIS-4), not measured by `DELIVERY_BYTES`
+(`test/delivery-reference.test.ts` ("R2: receives a public Create once more", "a restored body that JSON.stringify
+spells longer")). Two limits stop a scheduled publication: a
 dump-restored status's quoted uri, which no length CHECK holds, can make a Create larger than a Durable Object row,
 whose write then fails, and the scheduled post is dropped at its fifth failed attempt; and the rendered-content check
 drops it when its mentioned accounts' urls grew. Five Notes of such a converted row are not within 8 MiB, so the

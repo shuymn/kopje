@@ -91,6 +91,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- A public or unlisted post that an inbox refuses as too large (413), such as Misskey's for activities over 64 KiB, is
+  sent again in the same attempt with the post given by its id, which the server fetches. Followers-only and direct
+  posts are still refused. Deliveries given up with 413 before the upgrade can be sent again with
+  `kopje-admin deliveries retry` ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Delivery bodies).
 - Posts, schedules and content edits that would exceed the delivery size limit now return 422 with the text-length
   error. Oversized scheduled publications and quote-policy changes still proceed
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Posting).
