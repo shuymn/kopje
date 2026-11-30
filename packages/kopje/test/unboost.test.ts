@@ -8,6 +8,7 @@ import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { LIBRARY_SOURCE_LIMIT, search } from "../src/domain/search";
 import { DELETE_SUPERSEDES, deleteStatus, editStatus, getStatus, reblog, unreblog } from "../src/domain/statuses";
 import type { StoreStub } from "../src/platform/store-client";
+import type { StoreOperation } from "../src/platform/store-kernel";
 import { sha256Hex } from "../src/security/tokens";
 import { bearer, json, settle, settleDeliveries, sql } from "./api-helpers";
 import { harness, NOW } from "./app-helpers";
@@ -34,7 +35,7 @@ import {
   statusRow,
   update,
 } from "./inbox-status-helpers";
-import { type PlannedStatement, plannedSql, rowsRead, scansOf, staleStatistics } from "./read-helpers";
+import { plannedRun, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { seedReceipts } from "./status-helpers";
 
 // RES-6, VIS-3, ID-7: an unboost (unreblog, or the DELETE of a boost; statuses.ts removeReblog) records the boost's
@@ -968,27 +969,16 @@ describe("an unboost’s reads under stale statistics (RES-7)", () => {
     const dave = await credential(t, "dave");
     const scans: string[] = [];
     const seen = new Map<string, string[]>();
-    const planned = async <I>(
-      name: string,
-      operation: { run: (sql: SqlStorage, input: I, savepoint?: <T>(fn: () => T) => T) => unknown },
-      input: I,
-    ) =>
-      runInDurableObject(t.store, (_instance, state) => {
-        const plans: PlannedStatement[] = [];
-        // The storage's savepoint, as the kernel passes it (an edit is written in one, statuses.ts editStatus).
-        state.storage.transactionSync(() =>
-          operation.run(plannedSql(state.storage.sql, CHANGED, plans), input, (fn) =>
-            state.storage.transactionSync(fn),
-          ),
-        );
-        for (const { query, plan } of plans) {
-          const flat = query.replace(/\s+/g, " ");
-          seen.set(flat, plan);
-          for (const detail of scansOf(plan, LARGE)) {
-            scans.push(`${name}: ${detail} :: ${flat.slice(0, 120)}`);
-          }
+    const planned = async <I, O>(name: string, operation: Pick<StoreOperation<I, O>, "run">, input: I) => {
+      const { plans } = await plannedRun(t, CHANGED, operation, input, true);
+      for (const { query, plan } of plans) {
+        const flat = query.replace(/\s+/g, " ");
+        seen.set(flat, plan);
+        for (const detail of scansOf(plan, LARGE)) {
+          scans.push(`${name}: ${detail} :: ${flat.slice(0, 120)}`);
         }
-      });
+      }
+    };
     await planned("unreblog", unreblog, { credential: write, id: original.id, now: NOW, present: PRESENT });
     const [b] = await sql<{ id: string }>(
       t.store,

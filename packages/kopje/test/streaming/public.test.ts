@@ -2,7 +2,6 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { Db } from "../../src/db/sql";
-import { postStatus } from "../../src/domain/scheduled-statuses";
 import { MAX_MEDIA_DESCRIPTION_LENGTH, MAX_STATUS_MEDIA } from "../../src/domain/status-bounds";
 import { statusLength } from "../../src/domain/status-text";
 import { streamDelete } from "../../src/domain/streaming";
@@ -36,6 +35,7 @@ import {
   FILLS,
   fillProfile,
   payloadBytes,
+  postedId,
   writeFilled,
 } from "./payload-fills";
 import {
@@ -917,35 +917,15 @@ describe("payloads with tagged collections at their maxima (D26)", () => {
   async function postTagged(h: ApiHarness, token: string, collections: readonly string[], quoted?: string) {
     const tokenHash = await sha256Hex(token);
     return runInDurableObject(h.store, (_instance, state) => {
-      // The storage's savepoint, as the kernel passes it (a post is written in one, statuses.ts writePost).
-      const result = postStatus.run(
-        state.storage.sql,
-        {
-          credential: { tokenHash, scope: "write:statuses", now: NOW },
-          text: "a".repeat(500),
-          spoilerText: "",
-          visibility: "public",
-          mediaIds: [],
-          ...(quoted === undefined ? {} : { quotedStatusId: quoted }),
-          objectId: crypto.randomUUID(),
-          now: NOW,
-          storeNow: NOW,
-          present: { origin: "https://kopje.test" },
-        },
-        (fn) => state.storage.transactionSync(fn),
-      );
-      const posted = result.status === "ok" ? result.value : result;
-      if (posted.status !== "ok" || !("value" in posted) || !("id" in posted.value)) {
-        throw new Error(`not posted: ${JSON.stringify(posted)}`);
-      }
+      const id = postedId(state, tokenHash, { text: "a".repeat(500), spoilerText: "", mediaIds: [], quoted });
       for (const collection of collections) {
         state.storage.sql.exec(
           "INSERT INTO status_collections (status_id, collection_id) VALUES (?, ?)",
-          posted.value.id,
+          id,
           collection,
         );
       }
-      return posted.value.id;
+      return id;
     });
   }
 
