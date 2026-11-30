@@ -6361,8 +6361,10 @@ such attachments reads within R (`test/status-bounds.test.ts` ("an attachment of
 Each fill's four attachments are remote, of type `unknown`, without a file token and with the longest focus, and their
 meta, `MAX_META`, carries the longest geometry an image presents and the longest duration a remote attachment presents:
 so at that focus they present more type and meta JSON than each other row kind the test builds at its longest (a
-local and a remote playable file, with and without a thumbnail, and each withheld) (`test/status-bounds.test.ts`
-("the REST maxima's media dominate every row kind")).
+local and a remote playable file, with and without a thumbnail, and each withheld). The emoji-cache fill's, whose
+nodes the table states, are videos instead, their meta (`MAX_PLAYABLE_META`) a playable file's every fact, its frame
+rate a string the others cannot show: at that focus they present at least as many type and meta nodes as each of those
+row kinds (`test/status-bounds.test.ts` ("the REST maxima's media dominate every row kind")).
 A status's tagged collections are read before any is judged, so the raw fill holds them as a restored dump may, each
 text the read takes at its widest decoded: the name, description and tag at their CHECKs' bytes (1,024, 8,192 and
 1,024), and the owner's actor id at `ACTOR_URI_LIMIT` (`actorUriSql`), each a byte 0xC0 and continuation bytes, which
@@ -6409,16 +6411,16 @@ logs (6.01 MB escaped, 4.64 MB raw, the fill of the largest SQLite read) are mea
 | ---------------------------------------------------------------- | ----------------- | --------------- | ----------------- | --------- | ----- | -------------- |
 | Account occurrence, with the account it moved to                 | 124,507           | 142,608         | 150,428           | 1         | 216   | 1.8%           |
 | Moved-to account (nested), derived from its caps                 | 12,472            |                 | 11,340            | 1         |       | 0.1%           |
-| Status                                                           | 4,631,485         | 2,818,530       | 2,826,334         | 1,597     | 3,292 | 33.7%          |
-| Quote (the status and its quoted status)                         | 7,184,358         | 5,627,413       | 5,642,778         | 2,140     | 6,566 | 67.3%          |
-| Boost of a quote                                                 | 7,480,691         | 6,038,549       | 6,059,878         | 2,199     | 7,650 | 72.2%          |
-| Conversation: 12 participants presented, its last status a quote | 8,883,741         | 7,338,678       | 7,396,823         | 2,191     | 9,149 | 88.2%          |
-| Notification group: 8 sample accounts, its status a quote        | 8,259,880         | 6,768,701       | 6,812,586         | 2,191     | 8,306 | 81.2%          |
-| Report: its first status a quote past the 2 MiB allowance        | 7,570,020         | 6,232,244       | 6,254,979         | 2,158     | 7,599 | 74.6%          |
+| Status                                                           | 4,631,485         | 2,818,530       | 2,826,334         | 1,597     | 3,296 | 33.7%          |
+| Quote (the status and its quoted status)                         | 7,184,358         | 5,627,413       | 5,642,778         | 2,140     | 6,574 | 67.3%          |
+| Boost of a quote                                                 | 7,480,691         | 6,038,549       | 6,059,878         | 2,199     | 7,658 | 72.2%          |
+| Conversation: 12 participants presented, its last status a quote | 8,883,741         | 7,338,678       | 7,396,823         | 2,191     | 9,157 | 88.2%          |
+| Notification group: 8 sample accounts, its status a quote        | 8,259,880         | 6,768,701       | 6,812,586         | 2,191     | 8,314 | 81.2%          |
+| Report: its first status a quote past the 2 MiB allowance        | 7,570,020         | 6,232,244       | 6,254,979         | 2,158     | 7,607 | 74.6%          |
 | An admin.report notification of that report                      | 2,374,257         | 411,542         | 444,352           | 1,074     | 596   | 5.3%           |
 | A moderation_warning notification, its local account at bounds   | 134,442           | 294,570         | 364,965           | 8         | 694   | 4.4%           |
 | Its notification group                                           | 134,442           | 294,759         | 365,154           | 8         | 701   | 4.4%           |
-| A filtered favourite of the quote, as include_filtered lists it  | 7,319,711         | 5,770,147       | 5,789,077         | 2,163     | 6,786 | 69.0%          |
+| A filtered favourite of the quote, as include_filtered lists it  | 7,319,711         | 5,770,147       | 5,789,077         | 2,163     | 6,794 | 69.0%          |
 | ActivityPub Note: a local status at its bounds, 1,000 addressed  | 3,821,648         | 4,279,101       |                   | 1,343     | 3,212 | 51.0%          |
 | Its Create (the Note and its addressing again)                   |                   | 6,335,745       |                   |           |       | 75.5%          |
 | Profile, derived from its caps                                   |                   | 326,185         | 372,038           |           |       | 4.4%           |

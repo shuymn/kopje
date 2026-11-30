@@ -92,16 +92,16 @@ export const FILL_SHAPES: Record<Fill, Record<ShapeName, Shape>> = {
   },
   "emoji-cache": {
     account: { sqlite: 103_198, json: 141_296, rows: 1, nodes: 216 },
-    status: { sqlite: 2_813_930, json: 2_801_858, rows: 1_597, nodes: 3_292 },
-    quote: { sqlite: 5_049_565, json: 5_594_069, rows: 2_140, nodes: 6_566 },
-    boostOfQuote: { sqlite: 5_196_295, json: 6_003_893, rows: 2_199, nodes: 7_650 },
-    conversation: { sqlite: 6_405_626, json: 7_289_590, rows: 2_191, nodes: 9_149 },
-    group: { sqlite: 5_911_279, json: 6_724_861, rows: 2_191, nodes: 8_306 },
-    report: { sqlite: 5_359_165, json: 6_196_248, rows: 2_158, nodes: 7_599 },
+    status: { sqlite: 2_813_922, json: 2_801_534, rows: 1_597, nodes: 3_296 },
+    quote: { sqlite: 5_049_549, json: 5_593_421, rows: 2_140, nodes: 6_574 },
+    boostOfQuote: { sqlite: 5_196_279, json: 6_003_245, rows: 2_199, nodes: 7_658 },
+    conversation: { sqlite: 6_405_610, json: 7_288_942, rows: 2_191, nodes: 9_157 },
+    group: { sqlite: 5_911_263, json: 6_724_213, rows: 2_191, nodes: 8_314 },
+    report: { sqlite: 5_359_149, json: 6_195_600, rows: 2_158, nodes: 7_607 },
     reportNotification: { sqlite: 823_205, json: 408_918, rows: 1_066, nodes: 596 },
     warningNotification: { sqlite: 90_812, json: 294_542, rows: 8, nodes: 694 },
     warningGroup: { sqlite: 90_812, json: 294_731, rows: 8, nodes: 701 },
-    filteredNotification: { sqlite: 5_158_192, json: 5_735_491, rows: 2_163, nodes: 6_786 },
+    filteredNotification: { sqlite: 5_158_176, json: 5_734_843, rows: 2_163, nodes: 6_794 },
   },
 };
 

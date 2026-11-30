@@ -594,6 +594,19 @@ const mediaSizeOf = ({ width, height }: { width: number; height: number }) => ({
 // finite number from 0, which an import may hold): 24 characters, 17 significant digits below 1e-5.
 const LONGEST_DURATION = 0.0000012345678901234567;
 const MAX_META = padded({ original: { ...LONGEST_SIZE, duration: LONGEST_DURATION }, small: LONGEST_SIZE });
+// A playable file's facts at their longest (presentedOriginal: a frame rate by isFrameRate, a positive safe bitrate).
+const LONGEST_FACTS = {
+  frame_rate: `${Number.MAX_SAFE_INTEGER}/${Number.MAX_SAFE_INTEGER}`,
+  bitrate: Number.MAX_SAFE_INTEGER,
+};
+// The meta of the most nodes a remote playable file without a file token presents: the meta's every node an 'unknown'
+// file's MAX_META shows, and its frame rate, a string MAX_META cannot show (#1896). Edges a Document declares, a
+// stored still's whole pixels, the longest duration and facts. The emoji-cache fill's media, whose nodes the table
+// states, hold it as videos.
+const MAX_PLAYABLE_META = padded({
+  original: { width: DOCUMENT_DIMENSION_MAX, height: 99_991, duration: LONGEST_DURATION, ...LONGEST_FACTS },
+  small: { width: 10_000, height: 65_535 },
+});
 
 // The most a Document carries of its meta (status-presenter.ts documentFacts, which reads nothing else of it): width
 // and height at DOCUMENT_DIMENSION_MAX and the longest duration it writes, to the millisecond within the verifier's
@@ -651,19 +664,20 @@ async function maximalParts(t: Setup, fill: Fill, kind: "rest" | "note" = "rest"
     content,
     source: content,
     spoiler: fill === "raw" ? "x".repeat(SPOILER_BYTES - 2) : C.repeat(Math.floor((SPOILER_BYTES - 2) / 6)),
-    // Files of an image's geometry at the longest presented meta (MAX_META: 'unknown', or videos in the raw fill), or
-    // for a Note MP4 videos with their facts (MAX_NOTE_META: the cutover may keep four in one status, and the Document
-    // writes its mediaType), each with the longest focus, URLs at their byte bound, of ASCII (raw) or of backslashes JSON
-    // escapes (the others); a 5x5 blurhash.
+    // Files of an image's geometry at the longest presented meta (MAX_META: 'unknown', or videos in the raw fill), in
+    // the emoji-cache fill videos at the most meta nodes (MAX_PLAYABLE_META), or for a Note MP4 videos with their facts
+    // (MAX_NOTE_META: the cutover may keep four in one status, and the Document writes its mediaType), each with the
+    // longest focus, URLs at their byte bound, of ASCII (raw) or of backslashes JSON escapes (the others); a 5x5
+    // blurhash.
     media: Array.from({ length: MAX_STATUS_MEDIA }, (_, i) => ({
-      type: kind === "note" || fill === "raw" ? "video" : "unknown",
+      type: kind === "note" || fill === "raw" || fill === "emoji-cache" ? "video" : "unknown",
       contentType: kind === "note" ? "video/mp4" : null,
       url:
         fill === "raw" ? atLimit(`https://${HOST}/m/${i}/`, MEDIA_URL_LIMIT) : escapingUrl(`https://m.example/${i}/?`),
       preview:
         fill === "raw" ? atLimit(`https://${HOST}/p/${i}/`, MEDIA_URL_LIMIT) : escapingUrl(`https://p.example/${i}/?`),
       description: counted.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
-      meta: kind === "note" ? MAX_NOTE_META : MAX_META,
+      meta: kind === "note" ? MAX_NOTE_META : fill === "emoji-cache" ? MAX_PLAYABLE_META : MAX_META,
       focus: [LONGEST_FOCUS, LONGEST_FOCUS, 1] as [number, number, 1],
       blurhash: blurhashOf(5, 5, "~"),
       // A Note's videos, and the raw fill's, each have a thumbnail at its bounds (#1828 PR6), which the Document writes
@@ -3172,7 +3186,8 @@ describe("the table of maxima (RES-3)", () => {
   // longest, with an imported thumbnail's small at LONGEST_SIZE, a remote playable file's declared facts at theirs, and
   // a remote row with a file token (an import's, shown as a local one) with a thumbnail. No row is shown by the Document
   // rules with a thumbnail overlay: a thumbnail needs a file token (media-thumbnails.ts thumbnailOfSql), and a remote
-  // row with one is shown as a local one.
+  // row with one is shown as a local one. The emoji-cache fill's videos (MAX_PLAYABLE_META) present the most type and
+  // meta nodes of them all, a playable file's frame rate included (#1896).
   it("the REST maxima's media dominate every row kind", () => {
     const row = (over: Partial<MediaRow>): MediaRow => ({
       id: "100000000000000001",
@@ -3201,10 +3216,19 @@ describe("the table of maxima (RES-3)", () => {
     // A Document's dimensions are no remote playable file's, so its original shows only the duration.
     expect(presentMedia(row({ type: "video" })).meta).toEqual({ original: { duration: LONGEST_DURATION }, focus });
 
-    const longestFacts = {
-      frame_rate: `${Number.MAX_SAFE_INTEGER}/${Number.MAX_SAFE_INTEGER}`,
-      bitrate: Number.MAX_SAFE_INTEGER,
-    };
+    const longestFacts = LONGEST_FACTS;
+    // The emoji-cache fill's videos (MAX_PLAYABLE_META) show every fact, and so a node more than the fixture.
+    const playable = shown(presentMedia(row({ type: "video", meta: MAX_PLAYABLE_META })));
+    expect(playable.meta).toEqual({
+      original: {
+        ...mediaSizeOf({ width: DOCUMENT_DIMENSION_MAX, height: 99_991 }),
+        duration: LONGEST_DURATION,
+        ...LONGEST_FACTS,
+      },
+      small: mediaSizeOf({ width: 10_000, height: 65_535 }),
+      focus,
+    });
+    expect([nodes(fixture), nodes(playable)]).toEqual([8, 9]);
     const thumbnail = {
       thumbnail_preview: "https://t.example/0",
       thumbnail_meta: MAX_META,
@@ -3248,6 +3272,8 @@ describe("the table of maxima (RES-3)", () => {
         meta: JSON.stringify({ original: localOriginal }),
       }),
       row({ type: "image" }),
+      row({ type: "gifv", meta: MAX_PLAYABLE_META }),
+      row({ type: "audio", meta: MAX_PLAYABLE_META }),
     ];
     const metaBytes = kinds.map((kind) => {
       const presented = presentMedia(kind);
@@ -3259,11 +3285,12 @@ describe("the table of maxima (RES-3)", () => {
           true,
         ]);
         expect(jsonBytes(media.meta)).toBeLessThanOrEqual(jsonBytes(fixture.meta));
+        expect(nodes(shown(media))).toBeLessThanOrEqual(nodes(playable));
       }
       return jsonBytes(presented.meta);
     });
     // The meta of each, in JSON bytes: the closest, a playable file with a thumbnail, 3 bytes short of the fixture's.
-    expect([jsonBytes(fixture.meta), ...metaBytes]).toEqual([444, 363, 441, 365, 196, 441, 444]);
+    expect([jsonBytes(fixture.meta), ...metaBytes]).toEqual([444, 363, 441, 365, 196, 441, 444, 365, 365]);
   });
 
   it.each<[string, Fill]>([
