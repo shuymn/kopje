@@ -667,8 +667,9 @@ describe("R7: a copy that cannot be read keeps its 413, and nothing throws", () 
       "json_set(body, '$.activity.actor', 'not a url', '$.activity.object.attributedTo', 'not a url')",
     ],
     [
+      // It names the Public collection, so the copy is parsed for a reference form, which fails.
       "an activity that is not JSON",
-      `json_set(body, '$.activity', '{"type":"Create","object":{"id":' || hex(zeroblob(40000)))`,
+      `json_set(body, '$.activity', '{"type":"Create","to":["${PUBLIC}"],"object":{"id":' || hex(zeroblob(40000)))`,
     ],
   ])("%s", async (_, edit) => {
     const w = await world();
@@ -681,10 +682,11 @@ describe("R7: a copy that cannot be read keeps its 413, and nothing throws", () 
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("a restored body that JSON.stringify spells longer than it is stored", async () => {
+  it("a restored body that JSON.stringify would spell longer keeps its spelling, and its reference is smaller", async () => {
     const w = await world();
-    await post(w, w.alice, { status: "short & \u{1F600}" });
-    // 1e20 is spelled 100000000000000000000 once parsed and stringified: the reference would grow past the inline copy.
+    const status = await post(w, w.alice, { status: "short & \u{1F600}" });
+    // 1e20 is spelled 100000000000000000000 once parsed and stringified: a reference serialized from the parse would
+    // grow past the inline copy; the stored text with its object replaced does not.
     const numbers = `[${Array.from({ length: 500 }, () => "1e20").join(",")}]`;
     await restored(w, "json_set(body, '$.activity.n', json(?))", numbers);
     const [create] = await stored(w.store);
@@ -695,7 +697,13 @@ describe("R7: a copy that cannot be read keeps its 413, and nothing throws", () 
     );
     const { fetch, sent } = inboxes(at413);
     await round(w, fetch);
-    expect(steps(sent)).toEqual([["cavage", "inline", 413]]);
+    expect(steps(sent)).toEqual([
+      ["cavage", "inline", 413],
+      ["cavage", "reference", 413],
+    ]);
+    expect(sent[1]!.body).toContain("1e20,1e20");
+    expect(sent[1]!.bytes).toBeLessThan(sent[0]!.bytes);
+    expect(JSON.parse(sent[1]!.body)).toMatchObject({ object: status.uri });
     expect(await rows(w.store)).toEqual([expect.objectContaining(gaveUp413)]);
   });
 });
@@ -960,5 +968,38 @@ describe("R16: a Kopje inbox", () => {
       uri,
     );
     expect(media.map((m) => m.description)).toEqual([DESCRIPTION, DESCRIPTION, DESCRIPTION, DESCRIPTION]);
+  });
+});
+
+describe("a restored body's spelling", () => {
+  it.each(["public", "unlisted"])("references a restored %s Note whose Public URI is escaped", async (visibility) => {
+    const w = await world();
+    const status = await large(w, { visibility });
+    const [original] = await stored(w.store);
+    const escaped = original!.activity.replaceAll("#Public", "#\\u0050ublic");
+    await restored(w, "json_set(body, '$.activity', json(?))", escaped);
+    expect((await stored(w.store))[0]!.activity).not.toContain("activitystreams#Public");
+    const { fetch, sent } = inboxes(misskey);
+    expect(await round(w, fetch)).toMatchObject({ settled: ["delivered"] });
+    expect(steps(sent)).toEqual([
+      ["cavage", "inline", 413],
+      ["cavage", "reference", 202],
+    ]);
+    expect(JSON.parse(sent[1]!.body)).toMatchObject({ object: status.uri });
+  });
+
+  it("keeps every member but the object as written, a number past JavaScript's safe integers included", async () => {
+    const w = await world();
+    const status = await large(w);
+    await restored(w, "json_set(body, '$.activity.n', json(?))", "9007199254740993");
+    const { fetch, sent } = inboxes(misskey);
+    expect(await round(w, fetch)).toMatchObject({ settled: ["delivered"] });
+    const [inline, reference] = sent;
+    expect(inline!.body).toContain('"n":9007199254740993');
+    expect(reference!.body).toContain('"n":9007199254740993');
+    // The reference is the inline text with its object's value replaced, nothing else.
+    const object = JSON.stringify((JSON.parse(inline!.body) as { object: unknown }).object);
+    expect(inline!.body).toContain(object);
+    expect(reference!.body).toBe(inline!.body.replace(object, JSON.stringify(status.uri)));
   });
 });

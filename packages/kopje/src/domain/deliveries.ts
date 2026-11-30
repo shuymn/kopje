@@ -3004,13 +3004,15 @@ const LOGGED_TYPES = new Set([
 // `reference`: the same copy with its object given by id, sent only after an inbox answers 413 (see "By reference
 // after 413" below), or null when the activity has none. Eligibility is judged on the stored activity, before the
 // addressee is added, so a restored row's addressee cannot make a non-public Note eligible; the reference form is the
-// copy actually sent, so a personal copy keeps its addressee. It must be smaller in UTF-8 bytes than the inline copy
-// (a restored body whose numbers JSON.stringify spells longer could grow). A restored row's body is any JSON, or not
-// JSON at all: the reference form never throws, whatever the body. The reference form is made at every confirmation
-// that asks for the inline copy, so the Worker knows before a 413 whether one can follow (B2 of the design); a neutral
-// copy is parsed for it only when its text names the Public collection (PUBLIC_MARK), and its envelope without the
-// object is serialized once more, the inline copy never re-encoded unless the reference is not already shorter than it.
+// copy actually sent, so a personal copy keeps its addressee. A neutral copy's reference replaces only its top-level
+// object in the stored text (SQLite's json_set keeps every other member's spelling, a number past JavaScript's safe
+// integers included), so its other members are the inline copy's byte for byte; a personal copy's is serialized from
+// the same parse as its inline form. Either is sent only when smaller in UTF-8 bytes than its inline form. A restored
+// row's body is any JSON, or not JSON at all: the reference form never throws, whatever the body. The reference form is
+// made at every confirmation that asks for the inline copy, so the Worker knows before a 413 whether one can follow
+// (B2 of the design); a neutral copy is parsed for it only when its text may name the Public collection (mayBePublic).
 function bodyFor(
+  db: Db,
   activity: string,
   addressee: string | null,
   immutable: boolean,
@@ -3019,7 +3021,7 @@ function bodyFor(
     return { inline: activity, reference: null };
   }
   if (addressee === null) {
-    if (!activity.includes(PUBLIC_MARK)) {
+    if (!mayBePublic(activity)) {
       return { inline: activity, reference: null };
     }
     let parsed: unknown;
@@ -3028,7 +3030,8 @@ function bodyFor(
     } catch {
       return { inline: activity, reference: null };
     }
-    return { inline: activity, reference: referenceForm(parsed, activity) };
+    const id = referenceId(parsed);
+    return { inline: activity, reference: id === null ? null : smaller(objectReplaced(db, activity, id), activity) };
   }
   const parsed = JSON.parse(activity) as Activity;
   const id = referenceId(parsed);
@@ -3040,7 +3043,7 @@ function bodyFor(
     addTo(parsed.object as Activity);
   }
   const inline = JSON.stringify(parsed);
-  return { inline, reference: id === null ? null : smaller({ ...parsed, object: id }, inline) };
+  return { inline, reference: id === null ? null : smaller(JSON.stringify({ ...parsed, object: id }), inline) };
 }
 
 // By reference after 413: the object's id of an activity whose copies may be sent with the object given by id, or
@@ -3078,25 +3081,36 @@ function referenceId(activity: unknown): string | null {
 }
 
 // The reference form of a neutral copy (`inline`, as stored, and `parsed` from it), or null.
-function referenceForm(parsed: unknown, inline: string): string | null {
-  const id = referenceId(parsed);
-  return id === null ? null : smaller({ ...(parsed as Activity), object: id }, inline);
+// `activity` with its top-level object replaced by the string `id`, every other member kept as written, or null when
+// SQLite does not read it as JSON.
+function objectReplaced(db: Db, activity: string, id: string): string | null {
+  try {
+    return db.first<{ body: string }>("SELECT json_set(?1, '$.object', ?2) AS body", activity, id)?.body ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // A string's UTF-8 bytes are at least its UTF-16 length, so a reference shorter in bytes than the inline copy's length
 // is smaller without encoding the inline copy.
-function smaller(reference: Activity, inline: string): string | null {
-  const body = JSON.stringify(reference);
-  const bytes = utf8.encode(body).byteLength;
-  return bytes < inline.length || bytes < utf8.encode(inline).byteLength ? body : null;
+function smaller(reference: string | null, inline: string): string | null {
+  if (reference === null) {
+    return null;
+  }
+  const bytes = utf8.encode(reference).byteLength;
+  return bytes < inline.length || bytes < utf8.encode(inline).byteLength ? reference : null;
 }
 
-// What every spelling of PUBLIC_COLLECTION in JSON text holds (JSON may escape its slashes, never these characters as
-// Kopje and JSON.stringify write them): a neutral copy without it has no reference form, and is not parsed for one.
-// A restored body that escapes them only loses the fallback.
+// Whether JSON text may name PUBLIC_COLLECTION: it holds PUBLIC_MARK as Kopje and JSON.stringify write it (JSON may
+// escape the slashes before it, never these characters but by a \u escape), or it holds a \u escape, which may spell
+// any of them. Text without either cannot, so a neutral copy without either is not parsed for a reference form.
 const PUBLIC_MARK = "activitystreams#Public";
 if (!PUBLIC_COLLECTION.endsWith(PUBLIC_MARK)) {
   throw new Error("PUBLIC_MARK must be part of PUBLIC_COLLECTION");
+}
+
+function mayBePublic(text: string): boolean {
+  return text.includes(PUBLIC_MARK) || text.includes("\\u");
 }
 
 function isObject(value: unknown): value is Activity {
@@ -3466,7 +3480,7 @@ export const confirmDelivery = writeOperation<
     droppedAnswer(row, "confirm");
     return { status: "dropped", nextDueAt: nextDueAt(db, now, leaseToken) };
   }
-  const copy = bodyFor(row.activity, row.addressee, row.immutable === 1);
+  const copy = bodyFor(db, row.activity, row.addressee, row.immutable === 1);
   const body = form === "reference" ? copy.reference : copy.inline;
   if (body === null) {
     return { status: "inline_only" };
