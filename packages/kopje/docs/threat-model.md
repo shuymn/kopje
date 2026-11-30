@@ -6575,10 +6575,10 @@ descriptions, the author's defaults, the accounts its text mentions); a quote po
 only change, which is never refused; and the Updates of a poll, a stamp, a policy, a converted
 row, or a status whose mentioned actors' ids and handles grew remotely. What a delivery POSTs is the recorded activity,
 its personal copy, or, after an inbox's 413, the same copy with its Note given by id, which is sent only when it is
-smaller in UTF-8 bytes (`bodyFor` in `src/domain/deliveries.ts`), so no send passes what admission measured; the Note a
-receiver then fetches from `/ap/o/:uuid` is the current one (VIS-4), not measured by `DELIVERY_BYTES`
-(`test/delivery-reference.test.ts` ("R2: receives a public Create once more", "a restored body that JSON.stringify
-spells longer")). Two limits stop a scheduled publication: a
+smaller in UTF-8 bytes than the inline copy it replaces (`bodyFor` in `src/domain/deliveries.ts`), so it adds no size
+of its own to what the inline copy sends; the Note a receiver then fetches from `/ap/o/:uuid` is the current one
+(VIS-4), not measured by `DELIVERY_BYTES` (`test/delivery-reference.test.ts` ("R2: receives a public Create once
+more", "a restored body that JSON.stringify would spell longer")). Two limits stop a scheduled publication: a
 dump-restored status's quoted uri, which no length CHECK holds, can make a Create larger than a Durable Object row,
 whose write then fails, and the scheduled post is dropped at its fifth failed attempt; and the rendered-content check
 drops it when its mentioned accounts' urls grew. Five Notes of such a converted row are not within 8 MiB, so the

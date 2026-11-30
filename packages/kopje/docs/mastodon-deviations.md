@@ -2992,8 +2992,8 @@ and RES-2 in [threat-model.md](threat-model.md))
 
 (Mastodon's `ActivityPub::DeliveryWorker`; RES-3, VIS-4 and NET-2 in `docs/threat-model.md`)
 
-- Kopje POSTs every activity with its object inline, as Mastodon does. When an inbox answers 413 to a `Create` or
-  `Update` of a local public or unlisted `Note` or `Question`, Kopje POSTs the same copy once more in the same attempt
+- Kopje POSTs a `Create` or `Update` of a local `Note` or `Question` with the object inline, as Mastodon does. When an
+  inbox answers 413 to one that is public or unlisted, Kopje POSTs the same copy once more in the same attempt
   with the object given by its id (`/ap/o/<id>`), which the receiver fetches; Mastodon gives the delivery up. An
   attempt sends at most three POSTs: the reference form takes the signature scheme that got the 413 and, after a
   draft-cavage reference answered 400 or 401, its RFC 9421 retry. The receiver reads the Note as it is when it fetches
