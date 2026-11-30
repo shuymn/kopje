@@ -24,7 +24,7 @@ import {
 import { CREATE_WALK_ITEMS } from "../domain/reply-walk-create";
 import { MAX_URL_LENGTH } from "../domain/status-text";
 import { hashtagObjectName } from "../domain/tag-name";
-import { isDocumentDimension } from "../platform/document-dimension";
+import { documentDuration, isDocumentDimension } from "../platform/document-dimension";
 import { utf8Length } from "../platform/dump-format";
 import { httpUrl } from "../platform/http-url";
 import { STATUS_URI_LIMIT, withinIdentityBound } from "../platform/identity-bounds";
@@ -260,7 +260,9 @@ function cardLinkOf(object: Json): CardLink | null {
 }
 
 // Create#process_attachments: links (a present href) are preview cards, not media; at most MAX_STATUS_MEDIA with a
-// usable url.
+// usable url. Each declared width, height and duration is read and stored on its own, whatever the type (#1896):
+// Mastodon reads none of them and measures the file it downloads, which Kopje does not (NET-3), so these are what a
+// client sees, the edges only as a pair (status-presenter.ts presentedOriginal).
 function mediaOf(object: Json): RemoteMediaInput[] {
   const media: RemoteMediaInput[] = [];
   for (const attachment of asArray(object.attachment)) {
@@ -286,6 +288,7 @@ function mediaOf(object: Json): RemoteMediaInput[] {
       focus: focusOf(attachment.focalPoint),
       width: dimension(attachment.width),
       height: dimension(attachment.height),
+      duration: documentDuration(attachment.duration),
       // MediaAttachmentParser#blurhash: the value sent when supported_blurhash? holds, else none.
       blurhash: storedBlurhash(attachment.blurhash),
     });

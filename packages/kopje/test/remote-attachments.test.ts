@@ -925,6 +925,7 @@ describe("the presented attachment (presentMedia)", () => {
     focus_y: 0,
     blurhash: null,
     remote: 1,
+    has_file: 0,
     cached: null,
     cached_preview: null,
     ...over,

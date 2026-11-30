@@ -232,9 +232,16 @@ function relatedToLocal(
   return parentLocal || hasLocalFollowers(db, parent.account_id);
 }
 
-function mediaMeta(media: RemoteMediaInput): string | null {
-  const original = media.width !== null && media.height !== null ? { width: media.width, height: media.height } : null;
-  return original === null ? null : storedMediaMeta(JSON.stringify({ original }));
+// A remote attachment's stored meta: `original` with each fact the Document declared, on its own (#1896), or NULL with
+// none. At most {"original":{"width":100000,"height":100000,"duration":<a number of at most 24 characters>}}, 81 bytes,
+// within MEDIA_META_BYTES. Each accepted explicit Update writes it again from what that version declares.
+function mediaMeta({ width, height, duration }: RemoteMediaInput): string | null {
+  if (width === null && height === null && duration === null) {
+    return null;
+  }
+  // JSON.stringify leaves out each fact given as undefined.
+  const original = { width: width ?? undefined, height: height ?? undefined, duration: duration ?? undefined };
+  return storedMediaMeta(JSON.stringify({ original }));
 }
 
 function writeMedia(db: Db, statusId: string, author: Author, media: readonly RemoteMediaInput[], ctx: StoreContext) {

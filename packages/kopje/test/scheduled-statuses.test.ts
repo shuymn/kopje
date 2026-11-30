@@ -1569,7 +1569,7 @@ const PARAMS_JSON_MAX = Math.floor((22 * MAX_PARAMS_BYTES) / 5);
 // What each column of a scheduled status presents at most: its id (18 digits, the CHECK of 0011_scheduled_statuses),
 // its time (24 characters), params as above, and MAX_STATUS_MEDIA held attachments (the media read's LIMIT), each with
 // an 18-digit id, the longest type, its four URLs at MEDIA_URL_JSON_BYTES (presentedMediaUrl), every number of its
-// meta and focus at the longest a double prints, a description of MAX_MEDIA_DESCRIPTION_LENGTH code points escaped to
+// meta (a remote attachment's original with its declared duration, #1896) and focus at the longest a double prints, a description of MAX_MEDIA_DESCRIPTION_LENGTH code points escaped to
 // six bytes each and a blurhash of BLURHASH_BYTES.
 const SIZE_BOUND = {
   width: LONGEST_DOUBLE,
@@ -1585,7 +1585,11 @@ const MEDIA_BOUND = {
   remote_url: "\\".repeat(MEDIA_URL_LIMIT),
   preview_remote_url: "\\".repeat(MEDIA_URL_LIMIT),
   text_url: null,
-  meta: { original: SIZE_BOUND, small: SIZE_BOUND, focus: { x: -LONGEST_DOUBLE, y: -LONGEST_DOUBLE } },
+  meta: {
+    original: { ...SIZE_BOUND, duration: LONGEST_DOUBLE },
+    small: SIZE_BOUND,
+    focus: { x: -LONGEST_DOUBLE, y: -LONGEST_DOUBLE },
+  },
   description: C.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
   blurhash: "x".repeat(BLURHASH_BYTES),
 };
@@ -1602,7 +1606,8 @@ const SCHEDULED_JSON_MAX =
 // A scheduled status of `owner` at its caps, as a restored row may hold it: GROWING_PARAMS, and `held` media of
 // `remote` (a remote account's attachment shows remote_url and preview_remote_url), the first held the last by
 // position, each with URLs of MEDIA_URL_LIMIT bytes of backslashes (two JSON bytes each), a description of
-// MAX_MEDIA_DESCRIPTION_LENGTH control characters, a meta and focus of the longest doubles and a 5x5 blurhash; at
+// MAX_MEDIA_DESCRIPTION_LENGTH control characters, a meta (its duration included) and focus of the longest doubles
+// and a 5x5 blurhash; at
 // `scheduledAt`, a time a day ahead by default.
 async function maximalScheduled(
   h: ApiHarness,
@@ -1634,7 +1639,7 @@ async function maximalScheduled(
         `https://m.example/${i}/?`.padEnd(MEDIA_URL_LIMIT, "\\"),
         `https://p.example/${i}/?`.padEnd(MEDIA_URL_LIMIT, "\\"),
         C.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
-        JSON.stringify({ original: size, small: size }),
+        JSON.stringify({ original: { ...size, duration: LONGEST_DOUBLE }, small: size }),
         -LONGEST_DOUBLE,
         -LONGEST_DOUBLE,
         blurhashOf(5, 5, "~"),
@@ -1705,7 +1710,7 @@ describe("a scheduled status at its caps (RES-3)", () => {
     const [media] = shown.media_attachments;
     expect(Object.keys(media ?? {})).toEqual(Object.keys(MEDIA_BOUND));
     expect(Object.keys(media?.meta ?? {})).toEqual(Object.keys(MEDIA_BOUND.meta));
-    expect(Object.keys(media?.meta?.original ?? {})).toEqual(Object.keys(SIZE_BOUND));
+    expect(Object.keys(media?.meta?.original ?? {})).toEqual(Object.keys(MEDIA_BOUND.meta.original));
     expect(
       shown.media_attachments.map((m) => [
         ...[m.url, m.preview_url, m.remote_url, m.preview_remote_url].map(jsonBytes),
@@ -1725,9 +1730,9 @@ describe("a scheduled status at its caps (RES-3)", () => {
     expect(PARAMS_JSON_MAX - jsonBytes(shown.params)).toBe(24);
     expect({ params: jsonBytes(shown.params), witness: jsonBytes(shown), rows, derived: SCHEDULED_JSON_MAX }).toEqual({
       params: 576_692,
-      witness: 884_345,
+      witness: 884_489,
       rows: 1 + MAX_STATUS_MEDIA,
-      derived: 884_889,
+      derived: 885_033,
     });
     expect(SCHEDULED_JSON_MAX).toBeLessThanOrEqual(0.85 * ANSWER_BYTES);
   });

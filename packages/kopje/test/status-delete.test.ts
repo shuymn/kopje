@@ -458,6 +458,7 @@ function input(o: Obj): RemoteStatusInput {
             focus: null,
             width: null,
             height: null,
+            duration: null,
             blurhash: null,
           },
         ]

@@ -2328,8 +2328,8 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 - A local attachment's `Document` in its Note, whatever its type, writes `duration` to the millisecond (`PT29.964S`;
   a converted gifv's 1.234567 seconds is `PT1.235S`), and only for stored seconds from 1/48,000 to 1,200 (the
   verifier's range, `AUDIO_DURATION_LIMIT`), so an imported 1,200.5 is left out; Mastodon writes its stored seconds as
-  they are (ffprobe's, to the microsecond). The API's `meta` presents the stored value for video and audio within that
-  range only.
+  they are (ffprobe's, to the microsecond). The API's `meta` presents the stored value for a local upload's video and
+  audio within that range only.
 - A local upload's `blurhash` (avatars and headers included; 4 × 4 components, alpha dropped) is computed, as
   Mastodon's BlurhashTranscoder computes one from the `small` style, from Images' raw RGBA output of Kopje's preview (at
   most 640 pixels an edge, where Mastodon's small style is 230,400 pixels), fitted within 100 pixels by area averaging
@@ -2341,7 +2341,8 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 - A local status's Note gives an attachment's `width` and `height` only as whole numbers from 1 to 100,000, the values
   Kopje's receiver accepts. Mastodon writes each value of its `meta.original` that passes Rails' `present?` (an empty
   string, `false` and `nil` are left out). Only a converted or imported row holds another value (a fraction, or past
-  100,000); its dimension is left out. `duration` is given as the bullet above says. Accepted, 2026-11-29.
+  100,000); its dimension is left out. `duration` is given as the bullet above says. Kopje's receiver reads back each
+  `width`, `height` and `duration` the Note writes (below). Accepted, 2026-11-29.
 - A remote attachment's `blurhash` is the value it was sent with when it is base83 with at most 5 by 5 components and
   the length they give, as Mastodon's `supported_blurhash?`; Kopje checks the whole string, where Mastodon's character
   check is line-anchored (`media_attachment_parser.rb:51-59`): it passes when any one line is base83, and
@@ -2387,12 +2388,29 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   (`src/platform/remote-media-bytes.ts`). The Worker decodes no remote image (NET-3), so it caches only what it can
   check and strip by its bytes. The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` with the other remote media.
   Accepted, 2026-11-29.
-- A remote attachment's `meta` is built only from the `width`, `height` and `focalPoint` its sender declared (an
-  `Update` that declares no `focalPoint` keeps the stored one), never from the cached file, so it is null when none was
-  declared and never holds `small` or a video's duration and frame rate (`mediaMeta` in
-  `src/domain/remote-statuses.ts`). Mastodon 4.7.5 ignores the declared dimensions and reads them from the file it
-  downloads, beside the declared focus (`media_attachment.rb:263-271,384-410`, `activity/create.rb:317-324`). The Worker
-  decodes no remote file (NET-3). Accepted, 2026-11-29.
+- A remote attachment's `meta` is built only from what its sender declared, never from the cached file (`mediaOf` in
+  `src/federation/remote-status.ts`, `mediaMeta` in `src/domain/remote-statuses.ts`), so it is null when nothing was
+  declared and never holds `small`, a frame rate or a bitrate: `width` and `height`, each a whole number from 1 to
+  100,000; `duration`, whatever the type, in the fixed-length subset of XSD `duration` (days, hours, minutes and seconds
+  of up to 9 digits each, the seconds with up to 9 fraction digits; no years, months or weeks, no sign and no exponent,
+  so the `PT1.0e-05S` Mastodon's serializer writes for stored seconds below 1e-4 is read as none), shown in seconds; and
+  `focalPoint`. Each accepted explicit `Update` reassigns them from what that version declares, except that one
+  declaring no `focalPoint` keeps the stored focus; a change to them alone records no edit, as Mastodon's
+  `significantly_changes?`. The API shows a remote video's or audio file's edges up to 100,000 and any remote
+  attachment's duration, where a local upload's follow the verifier (above); an image's or unknown file's pair of
+  positive numbers, as a converted row may hold, is shown as before. The edges are shown only as a pair, with `size` and
+  `aspect`: a lone declared edge is stored but not shown (a later `Update` shows a pair only when it declares both
+  edges), since Mastodon's web client offers zoom from one edge and computes its scale from both
+  (`media_modal.tsx:187-223`, `zoomable_image.tsx:23-45`), which collapses the image with the other missing. A remote
+  attachment with a file token, which only an import makes, is shown as a local one, and metadata restored from a dump
+  is shown as restored until an accepted `Update` replaces it, so it may differ from the latest Document its sender
+  declared (a dump is the Store's own state, restored as such). Mastodon 4.7.5 ignores the declared dimensions and
+  duration and reads them from the file it downloads, beside the declared focus (`media_attachment.rb:263-271,384-427`,
+  `activity/create.rb:317-324`), so before or without a download its `meta` holds only the focus, and it never shows a
+  duration on an image or an unknown file. The Worker decodes no remote file (NET-3). An `original` that holds only a
+  duration, without edges, `size` or `aspect`, is a shape Mastodon's API never gives; Mastodon's web client chooses the
+  player by `type`, not by a duration (its audio player still needs the `colors` Kopje never gives, as with a null
+  `meta`), and other clients may read it otherwise. Accepted, 2026-11-30.
 - A domain block with `reject_media` caches nothing of the accounts it rules (their profile images and attachments)
   or of the emoji named for its domains. Its rule is the longest matching block, so a nearer block without
   `reject_media` keeps its subdomains cached and shown, also when the parent gains the flag after it; Mastodon's

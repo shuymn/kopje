@@ -3,7 +3,7 @@ import { ACCOUNTS_ID_INDEX, MEDIA_ID_INDEX, POLLS_STATUS_INDEX, STATUSES_ID_INDE
 import { type Db, RowCapExceeded, RowMeter } from "../db/sql";
 import { AUDIO_DURATION_LIMIT, isEdge, isFrameRate } from "../platform/av-bytes";
 import { VIDEO_POSTER } from "../platform/brand-assets";
-import { isDocumentDimension } from "../platform/document-dimension";
+import { isDocumentDimension, isDocumentDuration } from "../platform/document-dimension";
 import { boundedHref } from "../platform/http-url";
 import { FILE_TOKEN, mediaUrl } from "../platform/media-files";
 import { railsBlank } from "../platform/rails-blank";
@@ -288,6 +288,9 @@ export type MediaRow = {
   blurhash: string | null;
   // 1 when the attachment's account is remote (MEDIA_COLUMN_MAP).
   remote: number;
+  // 1 when the attachment has a file token, a file of its own (an upload's, or an import's): presentOwnMedia shows a
+  // remote one's original by the Document rules only without one.
+  has_file: number;
   // The cached copies of a remote attachment's file and icon, packed (STATUS_MEDIA_COLUMN_MAP); null for none.
   cached: string | null;
   cached_preview: string | null;
@@ -1148,8 +1151,9 @@ function statusUrl(row: StatusUrlRow): string {
 // MediaAttachment as REST::MediaAttachmentSerializer shows it. URLs are emitted only when they are http(s) (HTML-3);
 // meta carries the stored dimensions (Mastodon's original and small; a playable file's only as whole pixels within
 // av-bytes.ts isEdge, isEdgeSize), a playable file's own facts in its original
-// (playableFacts: a video's frame rate, duration and bitrate, an audio file's duration and bitrate; `small` only where a
-// still was stored) and the focal point. A remote attachment's file
+// (presentedOriginal: a video's frame rate, duration and bitrate, an audio file's duration and bitrate; `small` only
+// where a still was stored) and the focal point; a remote attachment without a file of its own shows in its original
+// what its sender declared, by the Document rules (presentedOriginal, #1896). A remote attachment's file
 // and icon are shown from the cache on `origin` when cached (remote-media.ts cachedMediaUrls and cachedImageUrls, the one
 // decision): url its cached file, else its remote url; preview_url its cached icon, else, for an image, its cached
 // file's still (or the file itself), else its remote icon, else url for an image or an unknown file; for a video or
@@ -1260,10 +1264,7 @@ function presentOwnMedia(row: MediaRow, origin: string | null): MediaAttachment 
   const stillShown = isVideo(row.type) && file !== null && preview !== null && preview === file.still;
   const stored = storedMeta(row.meta);
   const sized = isPlayable(row.type) ? isEdgeSize : isSize;
-  const original = {
-    ...(sized(stored.original) ? mediaSize(stored.original) : {}),
-    ...(isPlayable(row.type) ? playableFacts(stored.original) : {}),
-  };
+  const original = presentedOriginal(row.type, stored.original, row.remote === 1 && row.has_file === 0);
   const meta: MediaMeta = {
     ...(Object.keys(original).length === 0 ? {} : { original }),
     ...(sized(stored.small) ? { small: mediaSize(stored.small) } : {}),
@@ -1379,28 +1380,40 @@ function isSize(value: unknown): value is Size {
   return positive(width) && positive(height);
 }
 
-// A playable file's dimensions as the verifier states them and the Store bounds them (av-bytes.ts isEdge). A converted
-// row holds a remote Document's, which Mastodon writes as whole pixels too.
-function isEdgeSize(value: unknown): value is Size {
-  return isSize(value) && isEdge(value.width) && isEdge(value.height);
+// A playable file's dimensions, each edge by `edge`: by default as the verifier states them and the Store bounds them
+// (av-bytes.ts isEdge).
+function isEdgeSize(value: unknown, edge: (n: unknown) => boolean = isEdge): value is Size {
+  return isSize(value) && edge(value.width) && edge(value.height);
 }
 
 function mediaSize({ width, height }: Size): MediaSize {
   return { width, height, size: `${width}x${height}`, aspect: width / height };
 }
 
-// The facts of a playable file's stored meta.original that may be shown, each only when it is of its kind: frame_rate a
-// rational as the verifier states it (av-bytes.ts isFrameRate), duration within the verifier's range (isDuration),
-// bitrate a positive safe integer. A stored value of another kind (an imported meta holds any JSON) is left out.
-function playableFacts(original: unknown): PlayableFacts {
+// The facts of a stored meta.original that may be shown, each only when it is of its kind (an imported meta holds any
+// JSON). The edges only as a pair, with size and aspect: a playable file's whole pixels, an image's or unknown file's
+// any positive finite numbers (isSize; a converted or imported row may hold edges no writer makes). A playable file's
+// frame_rate a rational as the verifier states it (av-bytes.ts isFrameRate) and bitrate a positive safe integer. For a
+// local attachment, or a remote one with a file token (only an import makes one: a newer Update of its url writes
+// another row and leaves it as it is, remote-statuses.ts writeMedia), a playable file's edges by isEdge and its
+// duration within the verifier's range (isDuration). For a remote one without (`declared`, #1896), what its sender
+// declared, as Kopje's receiver reads a Document (platform/document-dimension.ts): a playable file's edges by
+// isDocumentDimension and the duration by isDocumentDuration, whatever the type. A lone stored edge is shown as none:
+// Mastodon's web client offers zoom from one edge and computes its scale from both (media_modal.tsx,
+// zoomable_image.tsx, v4.7.5).
+function presentedOriginal(type: string, original: unknown, declared: boolean): Partial<MediaSize> & PlayableFacts {
   if (typeof original !== "object" || original === null) {
     return {};
   }
   const { frame_rate: frameRate, duration, bitrate } = original as Record<string, unknown>;
+  const playable = isPlayable(type);
+  const sized = playable ? isEdgeSize(original, declared ? isDocumentDimension : isEdge) : isSize(original);
+  const timed = declared ? isDocumentDuration(duration) : playable && isDuration(duration);
   return {
-    ...(isFrameRate(frameRate) ? { frame_rate: frameRate } : {}),
-    ...(isDuration(duration) ? { duration } : {}),
-    ...(typeof bitrate === "number" && Number.isSafeInteger(bitrate) && bitrate > 0 ? { bitrate } : {}),
+    ...(sized ? mediaSize(original as Size) : {}),
+    ...(playable && isFrameRate(frameRate) ? { frame_rate: frameRate } : {}),
+    ...(timed ? { duration: duration as number } : {}),
+    ...(playable && typeof bitrate === "number" && Number.isSafeInteger(bitrate) && bitrate > 0 ? { bitrate } : {}),
   };
 }
 
