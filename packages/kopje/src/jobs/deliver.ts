@@ -112,7 +112,7 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
       // reference form after a 413 (`form: "reference"`), are confirmed again the same way, and send the body that
       // confirmation returns. A copy the Store finds without a reference form at that moment keeps the 413.
       let referable = false;
-      const confirmed = async (pick: (signing: RequestSigning) => RequestSigning["sign"], form?: "reference") => {
+      const confirmed = async (method: keyof RequestSigning, form?: "reference") => {
         const signer = await signerOf(delivery.signer);
         if (signer === null) {
           return null;
@@ -141,21 +141,20 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
           withheld = confirmation.status === "stale" ? "stale" : confirmation;
           return null;
         }
-        if (form === undefined) {
-          referable = confirmation.referable;
-        }
+        // A reference's confirmation answers true, and comes after the only read of it (ready).
+        referable = confirmation.referable;
         const body = confirmation.body;
-        const sign = pick(signer);
+        const sign = signer[method];
         return (request: Request) => sign(new Request(request, { method: request.method, body }));
       };
       const outcome = await postActivity(post, {
         inbox: delivery.inbox,
         body: "",
-        signer: () => confirmed((signing) => signing.sign),
-        retry: () => confirmed((signing) => signing.retry),
+        signer: () => confirmed("sign"),
+        retry: () => confirmed("retry"),
         reference: {
           ready: () => referable,
-          signer: (scheme) => confirmed((signing) => (scheme === "cavage" ? signing.sign : signing.retry), "reference"),
+          signer: (scheme) => confirmed(scheme === "cavage" ? "sign" : "retry", "reference"),
         },
         deadline,
       });

@@ -3088,16 +3088,11 @@ function referenceId(activity: unknown): string | null {
 // another member than JSON.parse's `object` (a duplicate key, whose first SQLite takes and JSON.parse the last, or a
 // key with an escaped NUL, which SQLite compares as ending there).
 function objectReplaced(db: Db, activity: string, id: string): string | null {
-  let body: string | undefined;
   try {
-    body = db.first<{ body: string }>("SELECT json_set(?1, '$.object', ?2) AS body", activity, id)?.body;
-  } catch {
-    return null;
-  }
-  if (body === undefined) {
-    return null;
-  }
-  try {
+    const body = db.first<{ body: string | null }>("SELECT json_set(?1, '$.object', ?2) AS body", activity, id)?.body;
+    if (typeof body !== "string") {
+      return null;
+    }
     return (JSON.parse(body) as { object?: unknown }).object === id ? body : null;
   } catch {
     return null;
