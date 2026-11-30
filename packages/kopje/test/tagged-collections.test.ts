@@ -7,8 +7,9 @@ import { jsonBytes } from "../src/domain/answer-budget";
 import type { VisibleStatusId } from "../src/domain/audience";
 import { contextOf } from "../src/domain/auth";
 import { taggedCollectionsOf } from "../src/domain/collection-presenter";
-import { writeTaggedCollections } from "../src/domain/collections";
+import { taggedCollections, writeTaggedCollections } from "../src/domain/collections";
 import { deleteStatusBatch, PURGE_BATCH, purgeBatch } from "../src/domain/inbox";
+import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { resolveInteraction } from "../src/domain/interaction";
 import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { readOperation } from "../src/domain/operation";
@@ -230,6 +231,46 @@ describe("a local post's links (7-T1)", () => {
     expect(published).toMatchObject({ status: "published" });
     const [row] = await sql<{ status_id: string; collection_id: string }>(t.store, "SELECT * FROM status_collections");
     expect(row?.collection_id).toBe(L);
+  });
+
+  // #1815: text whose scheme has no `//` is no link (Mastodon's TextFormatter needs `//` and a host), so it tags
+  // nothing: the post's content shows it as text, the API and the Note name no collection, and an edit to it removes
+  // the tag a link with `//` gave.
+  it("tags nothing by text whose scheme has no //, which it shows as text, after a post or an edit", async () => {
+    const t = await setup();
+    const L = await localCollection(t, ALICE, 1);
+    const bare = `https:kopje.test/collections/${L}`;
+    const read = async (id: string) => {
+      const { body } = await t.api<Status>(`/api/v1/statuses/${id}`, "dave");
+      const note = await runInDurableObject(
+        t.store,
+        (_instance, state) => statusFacts(new Db(state.storage.sql), id, () => null)?.collections ?? [],
+      );
+      const content = body.content ?? "";
+      return {
+        text: content.includes(bare),
+        links: [...content.matchAll(/<a [^>]*href="([^"]*)"/g)].map((match) => match[1]),
+        tagged: body.tagged_collections.map((collection) => collection.id),
+        note,
+        stored: await tagged(t, id),
+      };
+    };
+    const plain = await posted(t, bare);
+    const linked = await posted(t, `${LOCAL}/collections/${L}`);
+    const changed = await posted(t, `${LOCAL}/collections/${L}`);
+    await edited(t, changed, bare);
+    const none = { text: true, links: [], tagged: [], note: [], stored: [] };
+    expect({ plain: await read(plain), linked: await read(linked), changed: await read(changed) }).toEqual({
+      plain: none,
+      linked: {
+        text: false,
+        links: [`${LOCAL}/collections/${L}`],
+        tagged: [L],
+        note: [`${LOCAL}/ap/users/alice/collections/${L}`],
+        stored: [L],
+      },
+      changed: none,
+    });
   });
 
   it("replaces the set on an edit, keeping a link to a collection that filled up since", async () => {
@@ -551,6 +592,51 @@ describe("a remote Note's tags (7-T4)", () => {
     });
   });
 
+  // #1815: an id whose scheme has no `//`, as URL parsing reads it (leading spaces and controls removed), names nothing,
+  // as Mastodon's Addressable finds no host in it; the status is stored. Spelled with `//`, in any case, over http, or
+  // with a leading space URL parsing strips, it names L. A newer Update giving a status that tag keeps it at none.
+  it("references no collection by an id whose scheme has no //, as Mastodon reads it", async () => {
+    const { t, bob, L } = await world();
+    const refused = [
+      `https:kopje.test/collections/${L}`,
+      `https:kopje.test/ap/users/alice/collections/${L}`,
+      `HTTPS:kopje.test/collections/${L}`,
+      `https:/kopje.test/collections/${L}`,
+      `https:\\\\kopje.test\\collections\\${L}`,
+      ` https:kopje.test/collections/${L}`,
+    ];
+    const named = [
+      localUri(L),
+      `http://kopje.test/collections/${L}`,
+      `HTTPS://KOPJE.TEST/collections/${L}`,
+      ` https://kopje.test/collections/${L}`,
+    ];
+    const seen: { id: string; stored: number; tagged: string[] }[] = [];
+    for (const id of [...refused, ...named]) {
+      const note = mastodonNote(bob, tags(id));
+      expect(await t.post(bob, create(bob, note))).toBe(202);
+      const rows = await sql<{ id: string }>(t.store, "SELECT id FROM statuses WHERE uri = ?", note.id);
+      seen.push({ id, stored: rows.length, tagged: rows.length === 1 ? await tagged(t, rows[0]!.id) : [] });
+    }
+    const note = mastodonNote(bob);
+    expect(await t.post(bob, create(bob, note))).toBe(202);
+    const id = await statusId(t, note);
+    const v2 = new Date(Date.parse(note.published as string) + 60 * 60 * 1000).toISOString();
+    expect(await t.post(bob, update(bob, { ...note, ...tags(refused[0]!) }, v2))).toBe(202);
+    const [row] = await sql<{ version: string }>(
+      t.store,
+      "SELECT remote_version AS version FROM statuses WHERE id = ?",
+      id,
+    );
+    expect({ seen, updated: { version: row?.version, tagged: await tagged(t, id) } }).toEqual({
+      seen: [
+        ...refused.map((id) => ({ id, stored: 1, tagged: [] })),
+        ...named.map((id) => ({ id, stored: 1, tagged: [L] })),
+      ],
+      updated: { version: v2, tagged: [] },
+    });
+  });
+
   // A tag's id is capped at COLLECTION_URI_BYTES (a remote collection's stored id) without its fragment, which no lookup
   // compares: L's id padded by its fragment alone to COLLECTION_URI_BYTES + 1 bytes references L.
   it("references a local collection by its id padded past COLLECTION_URI_BYTES by its fragment alone", async () => {
@@ -562,6 +648,18 @@ describe("a remote Note's tags (7-T4)", () => {
     expect({ bytes: utf8Length(padded), tagged: await tagged(t, await statusId(t, note)) }).toEqual({
       bytes: COLLECTION_URI_BYTES + 1,
       tagged: [L],
+    });
+  });
+
+  // #1589's D3, #1815's D4: the instance's domain is read once for a Note's tags, however many there are.
+  it("reads the instance's domain once for a Note's tags", async () => {
+    const { t, M, L, uriOf } = await world();
+    const ids = [localUri(L), uriOf.M, `${LOCAL}/collections/${L}`, "https://third.example/collections/3"];
+    const read = readOperation((db, input: string[]) => taggedCollections(db, input));
+    const { output, statements } = await measuredStatements(t, read, ids);
+    expect({ output, domainReads: statements.filter((s) => s.query === INSTANCE_DOMAIN_SQL).length }).toEqual({
+      output: [L, M],
+      domainReads: 1,
     });
   });
 
@@ -1466,6 +1564,8 @@ describe("rows no writer produces (7-T9)", () => {
   // username plays no part. alice's actor id is restored as her route, the same path on another host (kept from an
   // earlier domain), 64 letters, and her route beside a malformed username: L is tagged, presented and named under that
   // actor id. As a-b, 65 letters, a path off /ap/users and her route with a query, it is not; V, beside it, always is.
+  // #1815: a stored actor id spelled without `//`, or under another scheme, is compared as URL parsing reads it (only
+  // a raw input is gated, collections.ts lookedUpUrl): L is named by its id as a link or a tag gives it.
   it("decides a local collection by its owner's actor id's path, on any host, whatever the username", async () => {
     const t = await setup();
     const L = await localCollection(t, ALICE, 1);
@@ -1481,11 +1581,22 @@ describe("rows no writer produces (7-T9)", () => {
       ["https://old.example/ap/users/alice", alice],
       [`${LOCAL}/ap/users/${"a".repeat(64)}`, alice],
       [`${LOCAL}/ap/users/alice`, malformed(USERNAME_LIMIT)],
+      ["https:old.example/ap/users/alice", alice],
+      ["ftp://old.example/ap/users/alice", alice],
       [`${LOCAL}/ap/users/a-b`, alice],
       [`${LOCAL}/ap/users/${"a".repeat(65)}`, alice],
       [`${LOCAL}/users/alice`, alice],
       [`${LOCAL}/ap/users/alice?x=1`, alice],
     ];
+    // L by its id on old.example: a post's link for the spelling without `//`, a Note's tag for ftp, which no link is.
+    const byId: Record<string, () => Promise<string[]>> = {
+      "https:old.example/ap/users/alice": async () =>
+        tagged(t, await posted(t, `https://old.example/ap/users/alice/collections/${L}`)),
+      "ftp://old.example/ap/users/alice": () =>
+        runInDurableObject(t.store, (_instance, state) =>
+          taggedCollections(new Db(state.storage.sql), [`ftp://old.example/ap/users/alice/collections/${L}`]),
+        ),
+    };
     const seen: unknown[] = [];
     for (const [uri, username] of cases) {
       await sql(t.store, "UPDATE accounts SET uri = ?, username = CAST(? AS TEXT) WHERE id = ?", uri, username, ALICE);
@@ -1496,7 +1607,8 @@ describe("rows no writer produces (7-T9)", () => {
           named: statusFacts(db, S, () => null)?.collections ?? [],
         };
       });
-      seen.push({ ...read, linked: await tagged(t, await posted(t, `${LOCAL}/collections/${L}`)) });
+      const linked = await tagged(t, await posted(t, `${LOCAL}/collections/${L}`));
+      seen.push({ ...read, linked, ...(byId[uri] === undefined ? {} : { byId: await byId[uri]() }) });
     }
     const v = `${MASTODON}/users/x/collections/2`;
     const tags = (actor: string) => ({
@@ -1505,7 +1617,14 @@ describe("rows no writer produces (7-T9)", () => {
       linked: [L],
     });
     const left = { presented: [v], named: [v], linked: [] };
-    expect(seen).toEqual([...cases.slice(0, 4).map(([uri]) => tags(uri)), left, left, left, left]);
+    expect(seen).toEqual([
+      ...cases.slice(0, 4).map(([uri]) => tags(uri)),
+      ...cases.slice(4, 6).map(([uri]) => ({ ...tags(uri), byId: [L] })),
+      left,
+      left,
+      left,
+      left,
+    ]);
   });
 
   // A local collection owned by o2, a remote account (a restored row the import admits) whose actor id has the path the

@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 
+import { storeSqlView } from "../src/db/sql";
 import { statementId } from "./plan-audit";
 import { singletonStatistics } from "./plan-audit-store";
 import { type SqlRow, watchedCursor } from "./read-helpers";
@@ -117,78 +118,75 @@ export class PlanWitness {
     sides: Side[],
     counts: Record<string, number> = {},
   ): SqlStorage {
-    return {
-      exec: (query: string, ...params: SqlStorageValue[]) => {
-        const text = normalized(query);
-        if (this.counted?.has(text) === true) {
-          counts[text] = (counts[text] ?? 0) + 1;
+    return storeSqlView(real, (query: string, ...params: SqlStorageValue[]) => {
+      const text = normalized(query);
+      if (this.counted?.has(text) === true) {
+        counts[text] = (counts[text] ?? 0) + 1;
+      }
+      const kind = this.kindOf(text);
+      if (kind === undefined) {
+        if (this.family?.test(text) === true) {
+          sides.push({ id: text, query, fault: "no baseline's", mine: empty(), main: empty() });
+        } else if (this.#allowed !== undefined && !this.#allowed.has(text)) {
+          sides.push({ id: text, query, fault: "not allowed", mine: empty(), main: empty() });
         }
-        const kind = this.kindOf(text);
-        if (kind === undefined) {
-          if (this.family?.test(text) === true) {
-            sides.push({ id: text, query, fault: "no baseline's", mine: empty(), main: empty() });
-          } else if (this.#allowed !== undefined && !this.#allowed.has(text)) {
-            sides.push({ id: text, query, fault: "not allowed", mine: empty(), main: empty() });
+        return real.exec(query, ...params);
+      }
+      const side: Side = { id: kind.id, query, mine: empty(), main: empty() };
+      const next = expected[sides.length];
+      sides.push(side);
+      if (kind.main || next !== kind.id) {
+        side.fault = kind.main ? "main's own" : next === undefined ? "past the sequence" : `not ${next}`;
+        return real.exec(query, ...params);
+      }
+      // Incomplete until both sides are measured: a throw on either (caught by the flow) leaves the pair faulty.
+      side.fault = "incomplete";
+      let measured = false;
+      const baseline = this.baselines[kind.id]!;
+      const rows = () =>
+        baseline.writes === undefined
+          ? []
+          : real
+              .exec<SqlRow>(baseline.writes)
+              .toArray()
+              .map((row) => JSON.stringify(row));
+      const before = rows();
+      const changes = (into: Measure) => {
+        const after = rows();
+        into.removed = before.filter((row) => !after.includes(row));
+        into.added = after.filter((row) => !before.includes(row));
+      };
+      try {
+        transact(() => {
+          const bound = baseline.params?.(params) ?? params;
+          const cursor = real.exec<SqlRow>(baseline.sql, ...bound);
+          const rows = cursor.toArray();
+          side.main.result = baseline.result === undefined ? rows : baseline.result.main(rows, bound);
+          side.main.rows = cursor.rowsRead;
+          side.main.written = cursor.rowsWritten;
+          changes(side.main);
+          measured = true;
+          throw ROLLBACK;
+        });
+      } catch (error) {
+        if (error !== ROLLBACK) {
+          throw error;
+        }
+      }
+      const cursor = real.exec<SqlRow>(query, ...params);
+      return watchedCursor(
+        cursor,
+        () => {
+          side.mine.rows += cursor.rowsRead;
+          side.mine.written = cursor.rowsWritten;
+          changes(side.mine);
+          if (measured) {
+            delete side.fault;
           }
-          return real.exec(query, ...params);
-        }
-        const side: Side = { id: kind.id, query, mine: empty(), main: empty() };
-        const next = expected[sides.length];
-        sides.push(side);
-        if (kind.main || next !== kind.id) {
-          side.fault = kind.main ? "main's own" : next === undefined ? "past the sequence" : `not ${next}`;
-          return real.exec(query, ...params);
-        }
-        // Incomplete until both sides are measured: a throw on either (caught by the flow) leaves the pair faulty.
-        side.fault = "incomplete";
-        let measured = false;
-        const baseline = this.baselines[kind.id]!;
-        const rows = () =>
-          baseline.writes === undefined
-            ? []
-            : real
-                .exec<SqlRow>(baseline.writes)
-                .toArray()
-                .map((row) => JSON.stringify(row));
-        const before = rows();
-        const changes = (into: Measure) => {
-          const after = rows();
-          into.removed = before.filter((row) => !after.includes(row));
-          into.added = after.filter((row) => !before.includes(row));
-        };
-        try {
-          transact(() => {
-            const bound = baseline.params?.(params) ?? params;
-            const cursor = real.exec<SqlRow>(baseline.sql, ...bound);
-            const rows = cursor.toArray();
-            side.main.result = baseline.result === undefined ? rows : baseline.result.main(rows, bound);
-            side.main.rows = cursor.rowsRead;
-            side.main.written = cursor.rowsWritten;
-            changes(side.main);
-            measured = true;
-            throw ROLLBACK;
-          });
-        } catch (error) {
-          if (error !== ROLLBACK) {
-            throw error;
-          }
-        }
-        const cursor = real.exec<SqlRow>(query, ...params);
-        return watchedCursor(
-          cursor,
-          () => {
-            side.mine.rows += cursor.rowsRead;
-            side.mine.written = cursor.rowsWritten;
-            changes(side.mine);
-            if (measured) {
-              delete side.fault;
-            }
-          },
-          (result) =>
-            (side.mine.result = baseline.result === undefined ? result : baseline.result.mine(result, params)),
-        );
-      },
-    } as unknown as SqlStorage;
+        },
+        (result) => (side.mine.result = baseline.result === undefined ? result : baseline.result.mine(result, params)),
+      );
+    });
   }
 
   // Counts `populations` on the world as built, takes the statistics, and runs `run` over sideBySide in one

@@ -8,7 +8,7 @@ import {
 } from "../db/indexes";
 import type { Db } from "../db/sql";
 import { normalizeDomain, parseAddress } from "../platform/domain-name";
-import { httpUrl, sameOrigin } from "../platform/http-url";
+import { httpUrl, isHttpUrlText, sameOrigin } from "../platform/http-url";
 import { iso } from "../platform/iso-time";
 import { STATUS_EMOJIS_BYTES, storedMediaMeta, storedTime, withinUntrustedCount } from "../platform/stored-bounds";
 import { type Account, accountIdByAddress, presentAccountById, presentFor, type PresentInput } from "./accounts";
@@ -1014,7 +1014,7 @@ export type Resolved =
 // The queries resolve=true fetches (Mastodon's SearchService#url_query? and AccountSearchService's address forms): an
 // http(s) URL, or an address (parseAddress in platform/domain-name.ts: user@domain, @user@domain or acct:user@domain).
 export function isUrlQuery(query: string): boolean {
-  return /^https?:\/\//i.test(query);
+  return isHttpUrlText(query);
 }
 
 export { webfingerUrl };

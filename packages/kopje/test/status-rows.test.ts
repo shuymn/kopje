@@ -8,6 +8,7 @@ import { ACCOUNT_COLUMN_MAP, MOVED_ACCOUNT_CAPS, MOVED_ACCOUNT_COLUMNS } from ".
 import { PROFILE_URL_LIMIT } from "../src/domain/accounts";
 import { ADMIN_EMAIL_COLUMNS, LOCAL_EMAIL_COLUMNS } from "../src/domain/admin-authority";
 import { type VisibleStatusId, visibleSql } from "../src/domain/audience";
+import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { listGroupedNotifications } from "../src/domain/notification-groups";
 import { MAX_REMOTE_OPTIONS, MAX_STATUS_MEDIA, MAX_STATUS_MENTION_ROWS } from "../src/domain/status-bounds";
 import {
@@ -423,6 +424,44 @@ describe("the hydrate queries (RES-3)", () => {
       return ids.map((id) => after.get(id)! - before.get(id)!);
     });
     expect(grown).toEqual([200, 0]);
+  });
+
+  // #1815, #1589's D2: observedPresentation hydrates over a view of the Store's handle (storeSqlView), so the tagged
+  // collections are decided as the Store decides them, from one domain read: in one chunk, a status tagging a valid
+  // remote collection shows it, and one tagging a restored remote row whose id and owner are on the instance's own
+  // origin does not, as no remote collection is there.
+  it("decides the tagged collections over an observed handle as the Store does", async () => {
+    const { h, f } = await fixture();
+    const seen = await runInDurableObject(h.store, (_instance, state) => {
+      const sql = state.storage.sql;
+      const ids = [build(sql, f, { ...TINY, collections: 1 }), build(sql, f, { ...TINY, collections: 1 })];
+      const tagged = (id: string) =>
+        sql
+          .exec<{ c: string; o: string }>(
+            `SELECT c.id AS c, c.account_id AS o FROM status_collections s JOIN collections c ON c.id = s.collection_id
+						WHERE s.status_id = ?`,
+            id,
+          )
+          .one();
+      const valid = tagged(ids[0]!);
+      const same = tagged(ids[1]!);
+      sql.exec("UPDATE accounts SET uri = ?, domain = 'kopje.test' WHERE id = ?", `${ORIGIN}/users/${same.o}`, same.o);
+      sql.exec(
+        "UPDATE collections SET uri = ?, url = ? WHERE id = ?",
+        `${ORIGIN}/users/${same.o}/collections/${same.c}`,
+        `${ORIGIN}/c/${same.c}`,
+        same.c,
+      );
+      const { items, reads, segments } = observedPresentation(state, f.viewer, ids, ids.length);
+      return {
+        chunks: segments.length,
+        domainReads: reads.filter((read) => read.query === INSTANCE_DOMAIN_SQL).length,
+        shown: items.map((item) => item.tagged_collections.map((collection) => collection.id)),
+        expected: [[valid.c], []],
+      };
+    });
+    expect(seen.shown).toEqual(seen.expected);
+    expect({ chunks: seen.chunks, domainReads: seen.domainReads }).toEqual({ chunks: 1, domainReads: 1 });
   });
 
   it("take their columns from the registered maps (drift)", async () => {

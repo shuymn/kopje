@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 
-import { Db, rowHeapBytes } from "../src/db/sql";
+import { Db, rowHeapBytes, storeSqlView } from "../src/db/sql";
 import { type VisibleStatusId } from "../src/domain/audience";
 import { activeFilters } from "../src/domain/filters";
 import { MAX_STATUS_MENTION_ROWS } from "../src/domain/status-bounds";
@@ -377,17 +377,15 @@ export function observedPresentation(
 ): { items: Status[]; reads: Read[]; segments: { ids: string[]; reads: Read[] }[] } {
   const real = state.storage.sql;
   const reads: Read[] = [];
-  const observed = {
-    exec: (query: string, ...params: SqlStorageValue[]) => {
-      const read: Read = { query, params, rows: [] };
-      reads.push(read);
-      return watchedCursor(
-        real.exec(query, ...params),
-        () => {},
-        (rows) => read.rows.push(...rows),
-      );
-    },
-  } as unknown as SqlStorage;
+  const observed = storeSqlView(real, (query, ...params) => {
+    const read: Read = { query, params, rows: [] };
+    reads.push(read);
+    return watchedCursor(
+      real.exec(query, ...params),
+      () => {},
+      (rows) => read.rows.push(...rows),
+    );
+  });
   const options = { origin: ORIGIN, viewer: { accountId: viewer, now: VIEWER_NOW } };
   const visible = ids as VisibleStatusId[];
   const shared = presentation(new Db(real), visible, options);
@@ -408,12 +406,10 @@ export function observedPresentation(
 // A SqlStorage over `real` that records the statements it runs, in order.
 export function recordingSql(real: SqlStorage): { sql: SqlStorage; reads: string[] } {
   const reads: string[] = [];
-  const sql = {
-    exec: (query: string, ...params: SqlStorageValue[]) => {
-      reads.push(query);
-      return watchedCursor(real.exec(query, ...params), () => {});
-    },
-  } as unknown as SqlStorage;
+  const sql = storeSqlView(real, (query, ...params) => {
+    reads.push(query);
+    return real.exec(query, ...params);
+  });
   return { sql, reads };
 }
 

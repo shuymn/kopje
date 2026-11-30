@@ -279,6 +279,46 @@ describe("a resolving search for a collection route on the instance's domain", (
     expect(c.calls()).toEqual(urls.flatMap(() => ["instanceDomain", "resolvedCollection"]));
     expect([t.web.fetched, c.dns]).toEqual([[], []]);
   });
+
+  // #1815: a scheme without `//` is no URL query (SearchService#url_query?), so a local collection's id or route spelled
+  // so is answered by the plain search, with no collection, no lookup and no fetch; spelled with `//`, by the lookup.
+  it("answers a collection's address spelled without // with the plain search", async () => {
+    const { t } = await world(false);
+    const id = "500000000000000001";
+    await sql(
+      t.store,
+      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
+			VALUES (?, ?, 1, 'c', 0, 1, ?3, ?3)`,
+      id,
+      ALICE,
+      new Date(NOW).toISOString(),
+    );
+    const c = counted(t);
+    const queries = [
+      `https:kopje.test/collections/${id}`,
+      `https:kopje.test/ap/users/alice/collections/${id}`,
+      `HTTPS:kopje.test/collections/${id}`,
+      `https:/kopje.test/collections/${id}`,
+      `https:\\\\kopje.test\\collections\\${id}`,
+    ];
+    for (const q of queries) {
+      const response = await c.request(`/api/v2/search?resolve=true&q=${encodeURIComponent(q)}`);
+      expect([q, response.status, (await response.json<{ collections: unknown[] }>()).collections]).toEqual([
+        q,
+        200,
+        [],
+      ]);
+    }
+    expect(c.calls()).toEqual(queries.flatMap(() => ["instanceDomain", "search"]));
+    expect(c.records.filter((r) => r.name === "search").map((r) => (r.args[1] as { query: string }).query)).toEqual(
+      queries,
+    );
+    expect([t.web.fetched, c.dns]).toEqual([[], []]);
+    // The guarded branch: written with //, the Store's lookup answers the collection.
+    const found = await c.request(`/api/v2/search?resolve=true&q=${encodeURIComponent(`${LOCAL}/collections/${id}`)}`);
+    expect((await found.json<{ collections: { id: string }[] }>()).collections.map((x) => x.id)).toEqual([id]);
+    expect(c.calls().slice(-2)).toEqual(["instanceDomain", "resolvedCollection"]);
+  });
 });
 
 // The decision of #1458: resolution stops before any signer read, DNS check or fetch while the Store does not accept

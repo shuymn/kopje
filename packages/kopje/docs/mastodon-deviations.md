@@ -1265,6 +1265,22 @@ A pull request that fixes a gap removes the exceptions that cite it.
   backlog has room. When no such `Delete` reaches the owner and the item lies past what a read covers, the owner keeps
   showing the member until it removes or re-adds it. Accepted, 2026-11-18.
 
+- A remote Note's `FeaturedCollection` tag or a Flag's object written with an explicit default port
+  (`https://kopje.example:443/collections/500000000000000001`) names the local collection, as URL parsing drops the
+  port. Mastodon's `ActivityPub::TagManager#local_uri?` (`activitypub/tag_manager.rb:240-247`) keeps the port, so its
+  local check fails and its stored-uri lookup misses. A Flag then attaches nothing. A Note's tag goes on to a fetch, and
+  on a server with one host on the default port the fetched document's id (the collection's canonical id, with no port)
+  differs from the URL fetched, so the id check refuses it and the tag names nothing. Search and post text drop the port
+  on both servers. Reason: one parser for every URL (as in Search). Accepted, 2026-12-01.
+- A remote Note's `FeaturedCollection` tag or a Flag's object that Mastodon's Addressable cannot read as a URL on the
+  instance is read as URL parsing reads it. Written `https:///kopje.example/collections/500000000000000001`, it names
+  the local collection; Mastodon gives it an empty host and names none, and stores the Note or files the report without
+  it. Written `https://\kopje.example\collections\500000000000000001`, or with a leading space, Addressable raises in
+  `local_uri?`, which does not rescue it, so Mastodon drops the whole `Create`, `Update` or `Flag`; Kopje stores the
+  Note or files the report, and names the collection when the text, without the space, begins `http://` or `https://`
+  (any case), else none. A spelling without `//` names none on either server. Reason: as for the default port, and one
+  malformed id does not cost the activity. Accepted, 2026-12-01.
+
 ### Hosts
 
 (Mastodon's `config.hosts`, `config/initializers/1_hosts.rb`; threat model WEB-6)
@@ -1717,6 +1733,21 @@ A pull request that fixes a gap removes the exceptions that cite it.
   Mastodon casts it as Rails casts an integer, so `0123` or `123-x` finds status 123. A URL that RFC 3986 does not
   admit (a space, `|`, `\`, a character outside ASCII, a `%` without two hex digits) finds nothing, where Mastodon's
   search answers 404: its router cannot parse the URL and raises `ActionController::RoutingError`.
+- With `resolve=true`, a query that begins `http://` or `https://` in any letter case is read as a URL. Mastodon's
+  `SearchService#url_query?` (`search_service.rb:70-72`) takes the scheme in lower case only, so it answers
+  `HTTPS://kopje.example/collections/500000000000000001` with a text search, which can match accounts or statuses by
+  their text, where Kopje resolves the URL, and answers empty lists when it finds nothing or names an object of a type
+  the request did not ask for (`type`). For a query in lower case both servers take the URL and answer empty lists on a
+  miss or a type mismatch. Reason: a client that pastes a URL wants what it names, and text matches on a URL string are
+  not that. Accepted, 2026-12-01.
+- With `resolve=true`, `https:///kopje.example/collections/500000000000000001` and
+  `https://\kopje.example\collections\500000000000000001` are read as URL parsing (WHATWG) reads them, as
+  `https://kopje.example/collections/500000000000000001`, and resolve to what that URL names. Mastodon's Addressable
+  gives the first an empty host and refuses the second, so its local check fails and its fetch gets no answer; it then
+  answers from stored data as `ResolveURLService#process_url_from_db` does (`resolve_url_service.rb:38-62`): a stored
+  account whose uri is that exact string, or else nothing, as a status is looked up only after a 401, 403 or 404.
+  Reason: Kopje reads every URL with the one parser that also reads request URLs. A spelling without `//`
+  (`https:kopje.example/…`) is not a URL query on either server. Accepted, 2026-12-01.
 
 ### Polls
 
