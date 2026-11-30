@@ -1004,6 +1004,47 @@ describe("a restored body's spelling", () => {
   });
 });
 
+describe("a restored body SQLite reads otherwise than JSON.parse", () => {
+  // The stored activity's text with `member` written first: a decoy that SQLite's `$.object` reaches, longer than
+  // the id that would replace it, so the reference would be smaller.
+  async function decoyed(w: World, member: string): Promise<void> {
+    const [body] = await sql<{ body: string }>(w.store, "SELECT body FROM outbound_activities");
+    expect(body!.body.split('"activity":{')).toHaveLength(2);
+    await sql(
+      w.store,
+      `UPDATE outbound_activities SET body = replace(body, '"activity":{', '"activity":{' || ? || ',') RETURNING id`,
+      `${member}:${JSON.stringify("d".repeat(300))}`,
+    );
+    const [create] = await stored(w.store);
+    expect(create!.activity).toContain(member);
+  }
+
+  it.each([
+    ["a duplicate object key, whose first SQLite takes and JSON.parse the last", '"object"'],
+    ["an object key with an escaped NUL, which SQLite reads as object", '"object\\u0000x"'],
+  ])("gives %s up with 413, after one POST", async (_, member) => {
+    const w = await world();
+    await large(w);
+    await decoyed(w, member);
+    const { fetch, sent } = inboxes(misskey);
+    await round(w, fetch);
+    expect(steps(sent)).toEqual([["cavage", "inline", 413]]);
+    expect(await rows(w.store)).toEqual([expect.objectContaining(gaveUp413)]);
+  });
+
+  it("sends an activity that is a JSON number as its text, and gives it up with 413", async () => {
+    const w = await world();
+    await large(w);
+    await restored(w, "json_set(body, '$.activity', 5)");
+    const errors = vi.spyOn(console, "error");
+    const { fetch, sent } = inboxes(at413);
+    expect(await round(w, fetch)).toMatchObject({ settled: ["gave_up"] });
+    expect(sent.map((s) => [s.body, s.status])).toEqual([["5", 413]]);
+    expect(await rows(w.store)).toEqual([expect.objectContaining(gaveUp413)]);
+    expect(errors).not.toHaveBeenCalled();
+  });
+});
+
 describe("R9, R14: what the reference POST sends, and what stays stored", () => {
   it("sends the body its own confirmation reads, and leaves the stored intent as it is", async () => {
     const w = await world();

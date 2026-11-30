@@ -3005,8 +3005,9 @@ const LOGGED_TYPES = new Set([
 // after 413" below), or null when the activity has none. Eligibility is judged on the stored activity, before the
 // addressee is added, so a restored row's addressee cannot make a non-public Note eligible; the reference form is the
 // copy actually sent, so a personal copy keeps its addressee. A neutral copy's reference replaces only its top-level
-// object in the stored text (SQLite's json_set keeps every other member's spelling, a number past JavaScript's safe
-// integers included), so its other members are the inline copy's byte for byte; a personal copy's is serialized from
+// object in the stored text (SQLite's json_set keeps every other member's value and spelling, a number past
+// JavaScript's safe integers included, whitespace aside), so its other members are the inline copy's; a personal
+// copy's is serialized from
 // the same parse as its inline form. Either is sent only when smaller in UTF-8 bytes than its inline form. A restored
 // row's body is any JSON, or not JSON at all: the reference form never throws, whatever the body. The reference form is
 // made at every confirmation that asks for the inline copy, so the Worker knows before a 413 whether one can follow
@@ -3021,7 +3022,9 @@ function bodyFor(
     return { inline: activity, reference: null };
   }
   if (addressee === null) {
-    if (!mayBePublic(activity)) {
+    // A restored row's activity may be a JSON number or boolean, which json_extract reads as one and the copy sends
+    // as its text; it has no reference form.
+    if (typeof (activity as unknown) !== "string" || !mayBePublic(activity)) {
       return { inline: activity, reference: null };
     }
     let parsed: unknown;
@@ -3080,12 +3083,22 @@ function referenceId(activity: unknown): string | null {
   return [...uris(object.to), ...uris(object.cc)].includes(PUBLIC_COLLECTION) ? id : null;
 }
 
-// The reference form of a neutral copy (`inline`, as stored, and `parsed` from it), or null.
 // `activity` with its top-level object replaced by the string `id`, every other member kept as written, or null when
-// SQLite does not read it as JSON.
+// the result is not that: SQLite refuses the text (JSON nested past its depth limit included) or its `$.object` names
+// another member than JSON.parse's `object` (a duplicate key, whose first SQLite takes and JSON.parse the last, or a
+// key with an escaped NUL, which SQLite compares as ending there).
 function objectReplaced(db: Db, activity: string, id: string): string | null {
+  let body: string | undefined;
   try {
-    return db.first<{ body: string }>("SELECT json_set(?1, '$.object', ?2) AS body", activity, id)?.body ?? null;
+    body = db.first<{ body: string }>("SELECT json_set(?1, '$.object', ?2) AS body", activity, id)?.body;
+  } catch {
+    return null;
+  }
+  if (body === undefined) {
+    return null;
+  }
+  try {
+    return (JSON.parse(body) as { object?: unknown }).object === id ? body : null;
   } catch {
     return null;
   }
