@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { type MediaRow, presentMedia } from "../src/domain/status-presenter";
 import { VIDEO_POSTER } from "../src/platform/brand-assets";
+import { DOCUMENT_DURATION_MAX } from "../src/platform/document-dimension";
 import { bearer, json } from "./api-helpers";
 import { postAs } from "./av-posting-helpers";
 import avMeta from "./fixtures/mastodon-4.7.5-av-meta.json";
@@ -18,7 +19,7 @@ afterEach(() => {
 
 const ORIGIN = "https://kopje.test";
 
-function row(type: string, meta: unknown): MediaRow {
+function row(type: string, meta: unknown, over: Partial<MediaRow> = {}): MediaRow {
   return {
     id: "100000000000000001",
     type,
@@ -30,8 +31,10 @@ function row(type: string, meta: unknown): MediaRow {
     focus_y: 0,
     blurhash: null,
     remote: 0,
+    has_file: 1,
     cached: null,
     cached_preview: null,
+    ...over,
   };
 }
 
@@ -89,6 +92,67 @@ describe("a playable file's meta (P16)", () => {
     expect(presentMedia(row("image", { original: { width: tiny, height: 2 } }), ORIGIN).meta).toEqual({
       original: { width: tiny, height: 2, size: `${tiny}x2`, aspect: tiny / 2 },
     });
+  });
+
+  it("shows a remote attachment's declared facts by the Document rules, a local one's as the verifier's", () => {
+    const REMOTE = { remote: 1, has_file: 0 };
+    const shown = (type: string, original: unknown, over: Partial<MediaRow> = {}) =>
+      presentMedia(row(type, { original }, over), ORIGIN).meta;
+    const both = (type: string, original: unknown) => [shown(type, original, REMOTE), shown(type, original)];
+    const size = (width: number, height: number) => ({
+      width,
+      height,
+      size: `${width}x${height}`,
+      aspect: width / height,
+    });
+
+    // A playable file's edges each on its own as a Document's, up to 100,000; the local row's as the verifier's.
+    expect(both("video", { width: 70_000, height: 1080 })).toEqual([{ original: size(70_000, 1080) }, null]);
+    expect(both("gifv", { width: 100_000, height: 1 })).toEqual([{ original: size(100_000, 1) }, null]);
+    expect(both("video", { width: 100_001, height: 2 })).toEqual([{ original: { height: 2 } }, null]);
+    expect(both("video", { width: 640.5, height: 2 })).toEqual([{ original: { height: 2 } }, null]);
+    expect(both("audio", { width: 640 })).toEqual([{ original: { width: 640 } }, null]);
+    // A duration on any type, from 0 to DOCUMENT_DURATION_MAX; the local row's within the verifier's range.
+    expect(both("video", { duration: 0 })).toEqual([{ original: { duration: 0 } }, null]);
+    expect(both("audio", { duration: 1200.5 })).toEqual([{ original: { duration: 1200.5 } }, null]);
+    expect(both("audio", { duration: DOCUMENT_DURATION_MAX })).toEqual([
+      { original: { duration: DOCUMENT_DURATION_MAX } },
+      null,
+    ]);
+    expect(both("audio", { duration: DOCUMENT_DURATION_MAX + 1 })).toEqual([null, null]);
+    expect(both("audio", { duration: -1 })).toEqual([null, null]);
+    expect(both("audio", { duration: "8" })).toEqual([null, null]);
+    expect(both("image", { width: 640, height: 480, duration: 8 })).toEqual([
+      { original: { ...size(640, 480), duration: 8 } },
+      { original: size(640, 480) },
+    ]);
+    expect(both("unknown", { duration: 8 })).toEqual([{ original: { duration: 8 } }, null]);
+    // An image's or unknown file's pair isSize accepts stays shown (a converted row's), and one edge on its own too.
+    expect(both("image", { width: 0.5, height: 2 })).toEqual([{ original: size(0.5, 2) }, { original: size(0.5, 2) }]);
+    expect(both("unknown", { width: 200_000, height: 2 })).toEqual([
+      { original: size(200_000, 2) },
+      { original: size(200_000, 2) },
+    ]);
+    expect(both("image", { width: 640 })).toEqual([{ original: { width: 640 } }, null]);
+    // A playable file's frame rate and bitrate as before; none on an image. Its small as before.
+    expect(both("video", { width: 640, height: 480, frame_rate: "30/1", bitrate: 1000, duration: 8 })).toEqual([
+      { original: { ...size(640, 480), frame_rate: "30/1", duration: 8, bitrate: 1000 } },
+      { original: { ...size(640, 480), frame_rate: "30/1", duration: 8, bitrate: 1000 } },
+    ]);
+    expect(both("image", { frame_rate: "30/1", bitrate: 1000 })).toEqual([null, null]);
+    const smalls = (type: string, small: unknown) => [
+      presentMedia(row(type, { small }, REMOTE), ORIGIN).meta,
+      presentMedia(row(type, { small }), ORIGIN).meta,
+    ];
+    expect(smalls("video", { width: 65_536, height: 360 })).toEqual([null, null]);
+    expect(smalls("video", { width: 640, height: 360 })).toEqual([
+      { small: size(640, 360) },
+      { small: size(640, 360) },
+    ]);
+    // A remote row with a file of its own (an import's) is shown as a local one.
+    const imported = { remote: 1, has_file: 1 };
+    expect(shown("video", { width: 70_000, height: 1080 }, imported)).toBeNull();
+    expect(shown("image", { width: 640, height: 480, duration: 8 }, imported)).toEqual({ original: size(640, 480) });
   });
 
   it("shows no meta for a stored meta that is not an object", () => {

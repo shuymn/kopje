@@ -1092,6 +1092,7 @@ class AvUpload {
       focus_y: text.focus?.y ?? 0,
       blurhash: null,
       remote: 0,
+      has_file: 1,
       cached: null,
       cached_preview: null,
     });

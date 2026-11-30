@@ -3,7 +3,7 @@ import { ACCOUNTS_ID_INDEX, MEDIA_ID_INDEX, POLLS_STATUS_INDEX, STATUSES_ID_INDE
 import { type Db, RowCapExceeded, RowMeter } from "../db/sql";
 import { AUDIO_DURATION_LIMIT, isEdge, isFrameRate } from "../platform/av-bytes";
 import { VIDEO_POSTER } from "../platform/brand-assets";
-import { isDocumentDimension } from "../platform/document-dimension";
+import { isDocumentDimension, isDocumentDuration } from "../platform/document-dimension";
 import { boundedHref } from "../platform/http-url";
 import { FILE_TOKEN, mediaUrl } from "../platform/media-files";
 import { railsBlank } from "../platform/rails-blank";
@@ -288,6 +288,9 @@ export type MediaRow = {
   blurhash: string | null;
   // 1 when the attachment's account is remote (MEDIA_COLUMN_MAP).
   remote: number;
+  // 1 when the attachment has a file token, a file of its own (an upload's, or an import's): presentOwnMedia shows a
+  // remote one's original by the Document rules only without one.
+  has_file: number;
   // The cached copies of a remote attachment's file and icon, packed (STATUS_MEDIA_COLUMN_MAP); null for none.
   cached: string | null;
   cached_preview: string | null;
@@ -1149,7 +1152,8 @@ function statusUrl(row: StatusUrlRow): string {
 // meta carries the stored dimensions (Mastodon's original and small; a playable file's only as whole pixels within
 // av-bytes.ts isEdge, isEdgeSize), a playable file's own facts in its original
 // (playableFacts: a video's frame rate, duration and bitrate, an audio file's duration and bitrate; `small` only where a
-// still was stored) and the focal point. A remote attachment's file
+// still was stored) and the focal point; a remote attachment without a file of its own shows in its original what its
+// sender declared, by the Document rules (declaredOriginal, #1896). A remote attachment's file
 // and icon are shown from the cache on `origin` when cached (remote-media.ts cachedMediaUrls and cachedImageUrls, the one
 // decision): url its cached file, else its remote url; preview_url its cached icon, else, for an image, its cached
 // file's still (or the file itself), else its remote icon, else url for an image or an unknown file; for a video or
@@ -1260,10 +1264,13 @@ function presentOwnMedia(row: MediaRow, origin: string | null): MediaAttachment 
   const stillShown = isVideo(row.type) && file !== null && preview !== null && preview === file.still;
   const stored = storedMeta(row.meta);
   const sized = isPlayable(row.type) ? isEdgeSize : isSize;
-  const original = {
-    ...(sized(stored.original) ? mediaSize(stored.original) : {}),
-    ...(isPlayable(row.type) ? playableFacts(stored.original) : {}),
-  };
+  const original =
+    row.remote === 1 && row.has_file === 0
+      ? declaredOriginal(row.type, stored.original)
+      : {
+          ...(sized(stored.original) ? mediaSize(stored.original) : {}),
+          ...(isPlayable(row.type) ? playableFacts(stored.original) : {}),
+        };
   const meta: MediaMeta = {
     ...(Object.keys(original).length === 0 ? {} : { original }),
     ...(sized(stored.small) ? { small: mediaSize(stored.small) } : {}),
@@ -1379,8 +1386,7 @@ function isSize(value: unknown): value is Size {
   return positive(width) && positive(height);
 }
 
-// A playable file's dimensions as the verifier states them and the Store bounds them (av-bytes.ts isEdge). A converted
-// row holds a remote Document's, which Mastodon writes as whole pixels too.
+// A playable file's dimensions as the verifier states them and the Store bounds them (av-bytes.ts isEdge).
 function isEdgeSize(value: unknown): value is Size {
   return isSize(value) && isEdge(value.width) && isEdge(value.height);
 }
@@ -1389,9 +1395,37 @@ function mediaSize({ width, height }: Size): MediaSize {
   return { width, height, size: `${width}x${height}`, aspect: width / height };
 }
 
+// The original a remote attachment without a file of its own shows (#1896): what its sender declared, as Kopje's
+// receiver reads a Document (platform/document-dimension.ts), whatever the type. Each edge on its own by
+// isDocumentDimension, with size and aspect only beside both; an image's or unknown file's pair that isSize accepts as
+// it is (a converted or imported row may hold edges the receiver never writes). The duration by isDocumentDuration; a
+// playable file's frame rate and bitrate as playableFacts shows them. A remote row with a file token (only an import
+// makes one) is shown as a local one: a newer Update of its url writes another row and leaves it as it is
+// (remote-statuses.ts writeMedia).
+function declaredOriginal(type: string, original: unknown): Partial<MediaSize> & PlayableFacts {
+  if (typeof original !== "object" || original === null) {
+    return {};
+  }
+  const { width, height, duration } = original as Record<string, unknown>;
+  const edges =
+    !isPlayable(type) && isSize(original)
+      ? mediaSize(original)
+      : isDocumentDimension(width) && isDocumentDimension(height)
+        ? mediaSize({ width, height })
+        : { ...(isDocumentDimension(width) ? { width } : {}), ...(isDocumentDimension(height) ? { height } : {}) };
+  const { frame_rate: frameRate, bitrate } = isPlayable(type) ? playableFacts(original) : {};
+  return {
+    ...edges,
+    ...(frameRate === undefined ? {} : { frame_rate: frameRate }),
+    ...(isDocumentDuration(duration) ? { duration } : {}),
+    ...(bitrate === undefined ? {} : { bitrate }),
+  };
+}
+
 // The facts of a playable file's stored meta.original that may be shown, each only when it is of its kind: frame_rate a
 // rational as the verifier states it (av-bytes.ts isFrameRate), duration within the verifier's range (isDuration),
-// bitrate a positive safe integer. A stored value of another kind (an imported meta holds any JSON) is left out.
+// bitrate a positive safe integer. A stored value of another kind (an imported meta holds any JSON) is left out. A
+// remote attachment's duration is a declared one instead (declaredOriginal).
 function playableFacts(original: unknown): PlayableFacts {
   if (typeof original !== "object" || original === null) {
     return {};

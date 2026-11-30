@@ -1095,8 +1095,9 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     }
   });
 
-  // Regression witness: a stored meta that is not an object of dimensions shows no size,
-  // and the attachment is still presented; so is a live URL whose path or query holds a NUL or a control.
+  // Regression witness: a stored meta that is not an object of dimensions shows no size (a remote row's one valid edge
+  // shows alone, #1896), and the attachment is still presented; so is a live URL whose path or query holds a NUL or a
+  // control.
   it("presents stored media whose meta or URLs are malformed", async () => {
     const t = await setup();
     const metas = ["null", '{"original":null}', '{"original":{"width":0,"height":1},"small":"x"}', "[1]"];
@@ -1118,7 +1119,13 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect(media.map((m) => [m.url, m.preview_url, m.remote_url, m.preview_remote_url, m.meta])).toEqual([
       [null, null, null, null, { focus: { x: -1, y: -1 } }],
       ["https://ok.example/1", "https://ok.example/1", "https://ok.example/1", null, { focus: { x: -1, y: -1 } }],
-      ["https://ok.example/2", "https://ok.example/2", "https://ok.example/2", null, { focus: { x: -1, y: -1 } }],
+      [
+        "https://ok.example/2",
+        "https://ok.example/2",
+        "https://ok.example/2",
+        null,
+        { original: { height: 1 }, focus: { x: -1, y: -1 } },
+      ],
       ["https://ok.example/3", "https://ok.example/3", "https://ok.example/3", null, { focus: { x: -1, y: -1 } }],
     ]);
   });

@@ -1053,6 +1053,57 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     expect(await state()).toEqual(expected(null));
   });
 
+  it("shows a remote row with a file of its own (an import's) as a local one, before and after a newer Update", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    await followed(t, bob);
+    const image = (n: number, facts: Record<string, unknown>) => ({
+      type: "Document",
+      mediaType: "image/png",
+      url: `${MASTODON}/system/media/imported-${n}.png`,
+      ...facts,
+    });
+    const facts = { width: 640, height: 480, duration: "PT8.0S" };
+    const note = mastodonNote(bob, { attachment: [image(1, facts), image(2, facts)] });
+    expect(await t.post(bob, create(bob, note))).toBe(202);
+    const row = (await statusRow(t.store, note.id))!;
+    // As only a dump import makes one: the first row holds a file token.
+    await sql(
+      t.store,
+      "UPDATE media_attachments SET file_token = ? WHERE status_id = ? AND position = 0",
+      `token-${"0".repeat(17)}-remote0123456789abc`,
+      row.id,
+    );
+    const [tokened, tokenless] = (
+      await sql<{ id: string }>(
+        t.store,
+        "SELECT id FROM media_attachments WHERE status_id = ? ORDER BY position",
+        row.id,
+      )
+    ).map((m) => m.id);
+    const shown = async () => {
+      const status = await t.api<{ media_attachments: { id: string; meta: unknown }[] }>(`/api/v1/statuses/${row.id}`);
+      return Object.fromEntries(status.body.media_attachments.map((m) => [m.id, m.meta]));
+    };
+    const edges = { width: 640, height: 480, size: "640x480", aspect: 640 / 480 };
+    const before = await shown();
+    expect([before[tokened!], before[tokenless!]]).toEqual([
+      { original: edges },
+      { original: { ...edges, duration: 8 } },
+    ]);
+
+    // A newer version without the duration: the tokenless row drops it, and the tokened one, which the Update neither
+    // matches nor removes, still shows none.
+    const edit = update(
+      bob,
+      { ...note, attachment: [image(1, { width: 640, height: 480 }), image(2, { width: 640, height: 480 })] },
+      "2026-10-11T13:00:00Z",
+    );
+    expect(await t.post(bob, edit)).toBe(202);
+    const after = await shown();
+    expect([after[tokened!], after[tokenless!]]).toEqual([{ original: edges }, { original: edges }]);
+  });
+
   it("ID-6: another actor of the same origin cannot update a status; nobody remote updates a local one (ID-3)", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");

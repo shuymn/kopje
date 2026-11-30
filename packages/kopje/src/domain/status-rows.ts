@@ -139,9 +139,10 @@ function focusShownSql(m: string): string {
 
 // The columns presentMedia reads, bounded as stored (platform/stored-bounds.ts), for every query that presents media,
 // over media_attachments as `m`. remote: whether the attachment's account is remote, by key (the index named: RES-7);
-// a file token does not say, as media kept by the cutover may have none. cached and cached_preview are NULL here:
-// these answers (an upload, a scheduled post, an edit's snapshot) present no cached copy (presentMedia without an
-// origin); STATUS_MEDIA_COLUMN_MAP reads them.
+// a file token does not say, as media kept by the cutover may have none. has_file: whether it has a file token, which
+// with remote decides how its original is shown (status-presenter.ts declaredOriginal). cached and cached_preview are
+// NULL here: these answers (an upload, a scheduled post, an edit's snapshot) present no cached copy (presentMedia
+// without an origin); STATUS_MEDIA_COLUMN_MAP reads them.
 export const MEDIA_COLUMN_MAP = {
   id: "m.id",
   type: "m.type",
@@ -154,6 +155,7 @@ export const MEDIA_COLUMN_MAP = {
   focus_y: "m.focus_y",
   blurhash: "m.blurhash",
   remote: `(SELECT md.domain IS NOT NULL FROM accounts md INDEXED BY ${ACCOUNTS_ID_INDEX} WHERE md.id = m.account_id)`,
+  has_file: fixedNumeric("m.file_token IS NOT NULL"),
   cached: "NULL",
   cached_preview: "NULL",
   // A local video or audio upload's current thumbnail, each column as stored (its triggers bound it), one seek of
