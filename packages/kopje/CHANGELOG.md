@@ -24,6 +24,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Added
 
+- The log event `kopje.delivery.oversized_activity` (warn; `type`, `bytes`, `copy`) records an activity sent past
+  983,040 bytes that was not refused: once for each intent recorded (`copy` `any`), and for each personal copy to an
+  imported account whose actor id is past 2,048 bytes (`copy` `personal`). `kopje-admin deliveries` shows whether the
+  inbox answered 413 ([docs/observability.md](docs/observability.md)).
 - The admin measure `active_users` (`POST /api/v1/admin/measures`) is served: the distinct local accounts with a login
   on each UTC day of the dates as written, `previous_total` for the window before it, and one point a day, where it
   answered 422 `measure active_users is not served`. It needs both dates, counts only the days the instance activity
@@ -89,6 +93,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- A post, scheduled post or edit whose activity would come within 64 KiB of the 1 MiB that Mastodon's and Kopje's
+  inboxes accept, or pass it, is refused with the text-length error (`Validation failed: Text character limit of 500
+  exceeded`), and nothing of it is written; such a post reached no Mastodon or Kopje inbox. The bound counts the post's
+  Create, its `QuoteRequest` to a remote quoted author and an edit's `Update`, each with room for a copy addressed to
+  one more account. A quote policy change is never refused, and neither is a scheduled post's publication: a scheduled
+  post is not judged again after it is scheduled, so one that the uploads' descriptions revised since, or the author's
+  default language, carries past the bound is published, and its delivery logged
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Posting).
+- An `Accept` of a local quote whose stamp is longer than 4,096 bytes is ignored, and the quote stays pending, so
+  every later Note of the quoting status no longer carries a stamp of any length
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Quote approvals).
 - An instance domain block's rule reads at most seven suffixes of a host or an account's key, however many labels it
   has: the walk starts at the key's last eight labels, the most a block can name, where it stepped through every label
   of a long key, up to 1,012 rows per key. A remote server could choose such a name for itself and make every read

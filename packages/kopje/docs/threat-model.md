@@ -3862,7 +3862,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **RES-1: input is bounded before it is parsed.** API parameter bodies and inbox bodies stop at 1 MiB, by
   `Content-Length` or while streaming. Each text field has a raw cap before parsing or counting (status text and a local
-  bio: 10,000 code units). Media uploads have their own limit. _Enforced (main)_ for bodies: `src/platform/body.ts`,
+  bio: 10,000 code units). Media uploads have their own limit. What the author starts is sent within 1 MiB less 64 KiB
+  (`DELIVERY_BYTES`, RES-3), and only a remote server's growth (its actors' ids and handles refreshed) can carry a later
+  activity past it, sent best effort and logged. _Enforced (main)_ for bodies: `src/platform/body.ts`,
   `src/mastodon/params.ts`; `test/gate.test.ts` ("refuses an inbox body over 1 MiB", "stops reading a streamed inbox
   body"). _Enforced (main)_ for API bodies: a route's body stops at its limit (1 MiB unless the route sets one), and a
   route that reads files (`readParams`' file rule: the avatar and header of `update_credentials` and of the profile
@@ -6538,8 +6540,25 @@ with its frame. The collections it tags are `FeaturedCollection` tags of their i
 the `featured_collections` terms once. A Note's addressing (to, cc) keeps every recipient, and the Create repeats it: a
 local status addresses at most `MAX_LOCAL_ADDRESSED` (1,000) accounts, which a post's 500 characters (about 170
 mentions) never reach and the cutover's conversion refuses past, naming the status (`src/platform/identity-bounds.ts`).
-With every part at its bound and 1,000 actor ids of 2,048 bytes, the Create is 76% of `OUTBOX_BYTES`; five such Notes
-are not within 8 MiB, so the featured collection shows its Notes within `OUTBOX_BYTES` and the pins past them by uri
+What the author writes is sent within `DELIVERY_BYTES` (983,040: `INBOX_BODY_LIMIT`, the 1 MiB that Kopje's and
+Mastodon's inboxes accept, less 64 KiB): a post, a schedule and an edit that changes the content are refused with the
+text-length error, writing nothing, when the post's Create or its QuoteRequest to a remote quoted author, or the edit's
+Update, would pass it for a copy to an addressee within `ACTOR_URI_LIMIT` (`deliveredBytes` and `PERSONAL_COPY_BYTES`
+in `src/domain/deliveries.ts`; the write runs in a savepoint, and a schedule is measured by a trial that always rolls
+back, `trialPost` in `src/domain/scheduled-statuses.ts`; `test/delivery-bound.test.ts`). A converted or imported row
+is not refused: with every part at its bound and 1,000 actor ids of 2,048 bytes, its Create is 76% of
+`OUTBOX_BYTES`. What the author does not start is delivered best effort, past the bound included, and logged
+(`kopje.delivery.oversized_activity`: `copy` `any` for an intent recorded past it, `personal` for a personal copy sent
+past it to an imported addressee whose actor id is longer than `ACTOR_URI_LIMIT`), with no promise that it fits 1 MiB:
+a scheduled status's publication, which does not judge again what changed since it was scheduled (its media's
+descriptions, the author's defaults, the accounts its text mentions); a quote policy change, alone or as an edit's only
+change, which is never refused; and the Updates of a poll, a stamp, a policy, a converted row, or a status whose
+mentioned actors' ids and handles grew remotely. Two limits are older than the bound: a dump-restored status's quoted
+uri, which no length CHECK holds, can make a Create larger than a Durable Object row, whose write then fails (a
+scheduled publication's too, dropped at its fifth attempt), which projecting it with `STATUS_URI_LIMIT` in `quotable`
+and `noteQuote` would close; and the rendered-content check drops a schedule at publication when its mentioned
+accounts' urls grew. Five Notes of such a converted row are not within 8 MiB, so the featured collection shows
+its Notes within `OUTBOX_BYTES` and the pins past them by uri
 (4.52 MB with one Note whole, `test/status-bounds.test.ts`). A group's status is the owner's own (favourites and boosts
 group), so it is at most a quote. A report's statuses after the first stop at 2 MiB, so a report is at most its
 accounts, its first status (a quote) and nothing more, or a small first status and 2 MiB; its staff accounts are local,
