@@ -261,6 +261,10 @@ export function watchedCursor(cursor: SqlStorageCursor<SqlRow>, done: () => void
   };
   return {
     toArray: () => finished(cursor.toArray()),
+    // An adapter over another reads it (plannedSql over observedSql, test/search-plans.test.ts).
+    get rowsRead() {
+      return cursor.rowsRead;
+    },
     get rowsWritten() {
       const written = cursor.rowsWritten;
       finished([]);
