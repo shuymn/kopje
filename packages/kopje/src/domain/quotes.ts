@@ -8,6 +8,7 @@ import {
 import type { Db } from "../db/sql";
 import { errorFields } from "../platform/error-message";
 import { sameOrigin } from "../platform/http-url";
+import { ACTIVITY_ID_LIMIT, withinIdentityBound } from "../platform/identity-bounds";
 import { iso } from "../platform/iso-time";
 import {
   type QuoteRequestRef,
@@ -1759,9 +1760,10 @@ function recordStampUpdate(db: Db, statusId: string, authorId: string, now: numb
 // Mastodon's Accept#accept_quote! for our QuoteRequest, one compare-and-set (row 7): only from the quoted author (the
 // row's quoted_account_id, cleared by a detach, row 15), with a result on the actor's origin that the actor never
 // revoked nor retracted (rows 8, the same checks as verification), on a pending quote, and only when no other local
-// quote holds that stamp of the actor (quotes_local_stamp, row 9: the update is ignored on the unique index). Then the
-// quoting status's Update carries the stamp, and its update fan-out runs (fanOutQuoteChange; accept.rb:47-58 in
-// v4.7.5). Returns whether it applied.
+// quote holds that stamp of the actor (quotes_local_stamp, row 9: the update is ignored on the unique index). A result
+// past ACTIVITY_ID_LIMIT is ignored as well, since every later Note of the quoting status carries it (RES-3,
+// DELIVERY_BYTES). Then the quoting status's Update carries the stamp, and its update fan-out runs (fanOutQuoteChange;
+// accept.rb:47-58 in v4.7.5). Returns whether it applied.
 export function acceptOurQuote(
   db: Db,
   actor: { id: string; uri: string },
@@ -1773,6 +1775,7 @@ export function acceptOurQuote(
   if (
     quote === undefined ||
     result === null ||
+    !withinIdentityBound(result, ACTIVITY_ID_LIMIT) ||
     !sameOrigin(result, actor.uri) ||
     revoked(db, result, actor.uri) ||
     isDeleted(db, actor.uri, result, now)

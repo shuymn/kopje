@@ -3862,7 +3862,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **RES-1: input is bounded before it is parsed.** API parameter bodies and inbox bodies stop at 1 MiB, by
   `Content-Length` or while streaming. Each text field has a raw cap before parsing or counting (status text and a local
-  bio: 10,000 code units). Media uploads have their own limit. _Enforced (main)_ for bodies: `src/platform/body.ts`,
+  bio: 10,000 code units). Media uploads have their own limit. A post or an edit is admitted only while its activities
+  are within RES-3's `DELIVERY_BYTES`; that bounds admission, not every send: a personal copy to a restored addressee
+  whose actor id is past `ACTOR_URI_LIMIT` can pass it, and is sent and logged (RES-3). _Enforced (main)_ for bodies:
+  `src/platform/body.ts`,
   `src/mastodon/params.ts`; `test/gate.test.ts` ("refuses an inbox body over 1 MiB", "stops reading a streamed inbox
   body"). _Enforced (main)_ for API bodies: a route's body stops at its limit (1 MiB unless the route sets one), and a
   route that reads files (`readParams`' file rule: the avatar and header of `update_credentials` and of the profile
@@ -6526,32 +6529,47 @@ at most 310,064 bytes, and the fallback), the list's heap is at most about 20.1 
 Mentions without a stored url (the derived fill of `test/presented-maxima.ts`) read and present no more than the escaped
 fill: their url is the actor id, else a url derived from it, each within the stored bound, and '' past it.
 
-A Note shows what the Status entity shows: its hashtags and mentions are read through the same projections, its text
-and attachments as stored, and its card as a `Link` where the API shows the card (`statusFacts` in
+A Note shows what the Status entity shows: its hashtags and mentions are read through the same projections, its text and
+attachments as stored, and its card as a `Link` where the API shows the card (`statusFacts` in
 `src/domain/activities.ts`), so a converted row's hashtag past its bound is left out of both. Each attachment's
 `Document` adds its `focalPoint` (two numbers, at most 67 bytes with its name) and its `width` and `height` up to
 100,000 (`DOCUMENT_DIMENSION_MAX`), and the context gains the `focalPoint` term once (60 bytes, 97 when it brings
-`toot`). The card's URL is at most
-2,048 bytes of printable ASCII, which JSON does not escape (`cardUrlPastSql`), so the `Link` adds at most 2,074 bytes
-with its frame. The collections it tags are `FeaturedCollection` tags of their ids alone, at most four, each at most
-38 bytes and its id of `COLLECTION_URI_BYTES` JSON-escaped (16,452 bytes for four ids of `"`), and its context gains
-the `featured_collections` terms once. A Note's addressing (to, cc) keeps every recipient, and the Create repeats it: a
-local status addresses at most `MAX_LOCAL_ADDRESSED` (1,000) accounts, which a post's 500 characters (about 170
-mentions) never reach and the cutover's conversion refuses past, naming the status (`src/platform/identity-bounds.ts`).
-With every part at its bound and 1,000 actor ids of 2,048 bytes, the Create is 76% of `OUTBOX_BYTES`; five such Notes
-are not within 8 MiB, so the featured collection shows its Notes within `OUTBOX_BYTES` and the pins past them by uri
-(4.52 MB with one Note whole, `test/status-bounds.test.ts`). A group's status is the owner's own (favourites and boosts
-group), so it is at most a quote. A report's statuses after the first stop at 2 MiB, so a report is at most its
-accounts, its first status (a quote) and nothing more, or a small first status and 2 MiB; its staff accounts are local,
-and its reporter (a remote one, from a `Flag`) and its comment are at their bounds: the comment's CHECK (migration
-`0054_remote_reports`) holds 20,000 bytes, which a stored NUL followed by U+0001 makes about 120 KB of JSON (Kopje's
-writers make about 30 KB: 5,000 code points). Every shape stays within 89% of an answer of 8 MiB with filter results
-included, measured and conservative alike, and so within `STATUS_ANSWER_BYTES`, 93.2% of 8 MiB: 89% of 8 MiB is 95.5% of
-it, and the largest shape, the conversation's conservative JSON, 94.64%. So an answer that admits whole items always
-fits its first. The 89% ceiling accommodates the conversation's 14
-account arrays and four status/poll arrays, allowing 40 typical emoji per status and 20 per profile. Through the real
-Store RPC, maximal answers of plain notifications, grouped notifications, conversations, admin reports and the directory
-return 7.83, 7.82, 7.83, 7.14 and 8.30 MB of JSON (`test/rpc-budgets.test.ts`).
+`toot`). The card's URL is at most 2,048 bytes of printable ASCII, which JSON does not escape (`cardUrlPastSql`), so the
+`Link` adds at most 2,074 bytes with its frame. The collections it tags are `FeaturedCollection` tags of their ids
+alone, at most four, each at most 38 bytes and its id of `COLLECTION_URI_BYTES` JSON-escaped (16,452 bytes for four ids
+of `"`), and its context gains the `featured_collections` terms once. A Note's addressing (to, cc) keeps every
+recipient, and the Create repeats it: a local status addresses at most `MAX_LOCAL_ADDRESSED` (1,000) accounts, which a
+post's 500 characters (about 170 mentions) never reach and the cutover's conversion refuses past, naming the status
+(`src/platform/identity-bounds.ts`). What the author writes is sent within `DELIVERY_BYTES` (983,040:
+`INBOX_BODY_LIMIT`, the 1 MiB that Kopje's and Mastodon's inboxes accept, less 64 KiB): a post, a schedule and an edit
+that changes the content are refused with the text-length error, writing nothing, when the post's Create or its
+QuoteRequest to a remote quoted author, or the edit's Update, would pass it for a copy to an addressee within
+`ACTOR_URI_LIMIT` (`deliveredBytes` and `PERSONAL_COPY_BYTES` in `src/domain/deliveries.ts`; the write runs in a
+savepoint, and a schedule is measured by a trial that always rolls back, `trialPost` in `src/domain/statuses.ts`;
+`test/delivery-bound.test.ts`). A converted or imported row is not refused: with every part at its bound and 1,000 actor
+ids of 2,048 bytes, its Create is 76% of `OUTBOX_BYTES`. What the author does not start is delivered best effort, past
+the bound included, and logged (`kopje.delivery.oversized_activity`: `copy` `any` for an intent recorded past it,
+`personal` for a personal copy sent past it to an imported addressee whose actor id is longer than `ACTOR_URI_LIMIT`),
+with no promise that it fits 1 MiB: a scheduled status's publication, which does not judge again what changed since it
+was scheduled (its media's descriptions, the author's defaults, the accounts its text mentions); a quote policy change,
+alone or as an edit's only change, which is never refused; and the Updates of a poll, a stamp, a policy, a converted
+row, or a status whose mentioned actors' ids and handles grew remotely. Two limits stop a scheduled publication: a
+dump-restored status's quoted uri, which no length CHECK holds, can make a Create larger than a Durable Object row,
+whose write then fails, and the scheduled post is dropped at its fifth failed attempt; and the rendered-content check
+drops it when its mentioned accounts' urls grew. Five Notes of such a converted row are not within 8 MiB, so the
+featured collection shows its Notes within `OUTBOX_BYTES` and the pins past them by uri (4.52 MB with one Note whole,
+`test/status-bounds.test.ts`). A group's status is the owner's own (favourites and boosts group), so it is at most a
+quote. A report's statuses after the first stop at 2 MiB, so a report is at most its accounts, its first status (a
+quote) and nothing more, or a small first status and 2 MiB; its staff accounts are local, and its reporter (a remote
+one, from a `Flag`) and its comment are at their bounds: the comment's CHECK (migration `0054_remote_reports`) holds
+20,000 bytes, which a stored NUL followed by U+0001 makes about 120 KB of JSON (Kopje's writers make about 30 KB: 5,000
+code points). Every shape stays within 89% of an answer of 8 MiB with filter results included, measured and conservative
+alike, and so within `STATUS_ANSWER_BYTES`, 93.2% of 8 MiB: 89% of 8 MiB is 95.5% of it, and the largest shape, the
+conversation's conservative JSON, 94.64%. So an answer that admits whole items always fits its first. The 89% ceiling
+accommodates the conversation's 14 account arrays and four status/poll arrays, allowing 40 typical emoji per status and
+20 per profile. Through the real Store RPC, maximal answers of plain notifications, grouped notifications,
+conversations, admin reports and the directory return 7.83, 7.82, 7.83, 7.14 and 8.30 MB of JSON
+(`test/rpc-budgets.test.ts`).
 
 Heap at 8 MiB per answer. Assumptions: one request at a time per isolate; the answer's JSON is at most 8 MiB, and an
 answer that presents statuses at most `STATUS_ANSWER_BYTES` (RES-3), since every item is below them. The model:

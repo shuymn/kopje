@@ -5,7 +5,7 @@ import { base64ToBytes, bytesToBase64 } from "../security/key-wrap";
 // Inbox requests received while the Store cannot take them are spooled to the Queue and answered with 202. A request
 // must fit one message (no chunking): a larger one is answered 503 and not accepted.
 
-export const INBOX_BODY_LIMIT = 1024 * 1024;
+export { INBOX_BODY_LIMIT } from "../platform/body";
 // Queue messages are limited to 128 KB; keep room for serialization overhead.
 export const SPOOL_MESSAGE_LIMIT = 120 * 1024;
 

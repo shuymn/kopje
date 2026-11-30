@@ -24,6 +24,8 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Added
 
+- The log event `kopje.delivery.oversized_activity` (warn) records an activity sent past the delivery size limit
+  ([docs/observability.md](docs/observability.md)).
 - The admin measure `active_users` (`POST /api/v1/admin/measures`) is served: the distinct local accounts with a login
   on each UTC day of the dates as written, `previous_total` for the window before it, and one point a day, where it
   answered 422 `measure active_users is not served`. It needs both dates, counts only the days the instance activity
@@ -89,6 +91,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- Posts, schedules and content edits that would exceed the delivery size limit now return 422 with the text-length
+  error. Oversized scheduled publications and quote-policy changes still proceed
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Posting).
+- An `Accept` of a local quote whose stamp is longer than 4,096 bytes is ignored, and the quote stays pending
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Quote approvals).
 - An instance domain block's rule reads at most seven suffixes of a host or an account's key, however many labels it
   has: the walk starts at the key's last eight labels, the most a block can name, where it stepped through every label
   of a long key, up to 1,012 rows per key. A remote server could choose such a name for itself and make every read

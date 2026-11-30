@@ -1,3 +1,7 @@
+// The bytes of an inbox request's body at most (federation/spool.ts): the 1 MiB that Kopje's and Mastodon's inboxes
+// accept. This module imports nothing, so domain/answer-bytes.ts derives DELIVERY_BYTES from it.
+export const INBOX_BODY_LIMIT = 1024 * 1024;
+
 // Reads a request or response body up to a byte limit without buffering more than the limit plus one chunk. A
 // declared Content-Length over the limit is refused before reading; otherwise the stream is cancelled as soon as the
 // running total passes the limit. Every body read in the app and the document loader goes through here.

@@ -127,6 +127,36 @@ export async function describedMedia(h: ApiHarness, user: User, descriptions: re
   return ids;
 }
 
+// Posts a public status through the Store's own operation (postStatus) inside a runInDurableObject callback, with the
+// storage's savepoint as the kernel passes it (a post is written in one, statuses.ts postNow); the new status's id.
+export function postedId(
+  state: DurableObjectState,
+  tokenHash: string,
+  post: { text: string; spoilerText: string; mediaIds: readonly string[]; quoted?: string | undefined },
+): string {
+  const result = postStatus.run(
+    state.storage.sql,
+    {
+      credential: { tokenHash, scope: "write:statuses", now: NOW },
+      text: post.text,
+      spoilerText: post.spoilerText,
+      visibility: "public",
+      mediaIds: [...post.mediaIds],
+      ...(post.quoted === undefined ? {} : { quotedStatusId: post.quoted }),
+      objectId: crypto.randomUUID(),
+      now: NOW,
+      storeNow: NOW,
+      present: { origin: "https://kopje.test" },
+    },
+    (fn) => state.storage.transactionSync(fn),
+  );
+  const posted = result.status === "ok" ? result.value : result;
+  if (posted.status !== "ok" || !("value" in posted) || !("id" in posted.value)) {
+    throw new Error(`not posted: ${JSON.stringify(posted)}`);
+  }
+  return posted.value.id;
+}
+
 // A public status of `user`'s with `media`, the fill's text and warning, quoting `quoted` when given, posted by the
 // Store's own operation (postStatus), and its poll written by the poll writer in the same call: no turn starts until
 // both are written, so the event presents both.
@@ -139,23 +169,7 @@ export async function writeFilled(
 ): Promise<string> {
   const tokenHash = await sha256Hex(user.token);
   return runInDurableObject(h.store, (_instance, state) => {
-    const result = postStatus.run(state.storage.sql, {
-      credential: { tokenHash, scope: "write:statuses", now: NOW },
-      text: fill.text,
-      spoilerText: fill.spoiler,
-      visibility: "public",
-      mediaIds: [...media],
-      ...(quoted === undefined ? {} : { quotedStatusId: quoted }),
-      objectId: crypto.randomUUID(),
-      now: NOW,
-      storeNow: NOW,
-      present: { origin: "https://kopje.test" },
-    });
-    const posted = result.status === "ok" ? result.value : result;
-    if (posted.status !== "ok" || !("value" in posted) || !("id" in posted.value)) {
-      throw new Error(`not posted: ${JSON.stringify(posted)}`);
-    }
-    const { id } = posted.value;
+    const id = postedId(state, tokenHash, { text: fill.text, spoilerText: fill.spoiler, mediaIds: media, quoted });
     // Written two days back, so it has ended both by the test's clock (REST) and by the real one (the hub's).
     const options = [...fill.choices];
     const poll = { options, expiresIn: 86_400, multiple: false, hideTotals: false, sent: { options, multiple: false } };

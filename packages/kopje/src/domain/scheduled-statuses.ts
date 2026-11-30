@@ -4,6 +4,7 @@ import type { Db } from "../db/sql";
 import { iso } from "../platform/iso-time";
 import { isoTimeSql, storedApplicationId } from "../platform/stored-bounds";
 import { type Page, type PageQuery, presentFor } from "./accounts";
+import { recordOutbound } from "./activities";
 import { admit, admittedPage, ARRAY_ANSWER_BYTES } from "./answer-budget";
 import {
   type ApiVisibility,
@@ -46,6 +47,7 @@ import {
   preparePost,
   refusedPost,
   TOO_LONG,
+  trialPost,
   writePost,
 } from "./statuses";
 import { ABOVE_EVERY_ID, BELOW_EVERY_ID, statusCursor } from "./windows";
@@ -495,6 +497,21 @@ function postOrSchedule(
   if (new TextEncoder().encode(params).length > MAX_PARAMS_BYTES) {
     return { status: "invalid", error: "Record invalid" };
   }
+  if (
+    !trialPost(
+      db,
+      accountId,
+      {
+        ...post,
+        // A fresh object id, as the publication's (jobs/scheduled.ts): the trial's status is rolled back with its uri.
+        objectId: crypto.randomUUID(),
+        applicationId,
+      },
+      prepared,
+    )
+  ) {
+    return { status: "invalid", error: TOO_LONG };
+  }
   // Params past the trigger's bound are refused as the schema's are (JSON.stringify writes none).
   const row = db.first<ScheduledRow>(
     `INSERT INTO scheduled_statuses (id, account_id, scheduled_at, params, client_key, created_at)
@@ -788,7 +805,7 @@ function publish(db: Db, id: string, row: PublishRow, now: number, storeNow: num
       row.account_id,
       row.client_key,
     ) !== undefined;
-  const statusId = writePost(
+  const { id: statusId, activities } = writePost(
     db,
     row.account_id,
     {
@@ -800,5 +817,9 @@ function publish(db: Db, id: string, row: PublishRow, now: number, storeNow: num
     },
     prepared,
   );
+  // AC5 (RES-3): never refused for its size, since changes after scheduling are not checked again (trialPost).
+  for (const activity of activities) {
+    recordOutbound(db, row.account_id, activity, input.now);
+  }
   return { status: "published", statusId };
 }

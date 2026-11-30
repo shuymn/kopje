@@ -16,8 +16,10 @@ import { guardFixtures, inventoryDiff, ownerOf, parse, sources, walk, type Sourc
 
 const SOURCES = sources("src");
 
+// writeNoteRows (statuses.ts) writes a post's status for writePost, which counts it, and for a schedule's trial
+// (trialPost), whose savepoint always rolls it back.
 const EXPECTED = {
-  "src/domain/statuses.ts writePost": 1,
+  "src/domain/statuses.ts writeNoteRows": 1,
   "src/domain/statuses.ts reblog": 1,
   "src/domain/setup.ts insertLocalAccount": 1,
 };

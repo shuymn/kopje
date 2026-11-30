@@ -2468,6 +2468,14 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 
 - A form's empty `media_ids[]=` reads as no media, the same as JSON `[]` (which removes an edit's media); Mastodon
   answers 422 `Media 0 not found or already attached to another post` for the form's.
+- A post, a scheduled post or an edit that changes the content answers 422 with Mastodon's length message (`Validation
+  failed: Text character limit of 500 exceeded`) when an activity it would send passes `DELIVERY_BYTES`, 64 KiB under
+  the 1 MiB that Mastodon's and Kopje's inboxes accept (RES-3 in [threat-model.md](threat-model.md) gives what is
+  counted and the reserve for a personal copy). Mastodon sends it, and an inbox answers 413 when it passes that inbox's
+  limit, which Mastodon gives up as permanent. A scheduled post is not judged again after it is scheduled, and its
+  publication is never refused for its size: it is published and its delivery logged
+  (`kopje.delivery.oversized_activity`; RES-3 gives the publication's other failures). Refusing keeps a post that a 1
+  MiB inbox may refuse from being posted unseen. Accepted, 2026-11-30.
 - Media a scheduled status holds cannot be attached by another post (422, not found). Mastodon 4.7.5's `POST`
   attaches it (`post_status_service.rb:205` reads only `status_id`), and the scheduled post is then lost when it is
   published; its `PUT` leaves such media out, as Kopje does (`update_status_service.rb:74`). Refusing keeps the
@@ -3107,6 +3115,9 @@ and RES-2 in [threat-model.md](threat-model.md))
   that `Accept` (`accept.rb:49` checks no retraction). No quote held the stamp, so nothing records it as revoked for
   good: an `Accept` that arrives after the retraction expires applies, as in Mastodon. The refusal keeps a forged or
   replayed `Accept` naming a retracted stamp from taking effect while the retraction lasts. Accepted, 2026-11-11.
+- An `Accept` whose `result` is longer than 4,096 bytes (`ACTIVITY_ID_LIMIT`) is ignored, and the quote stays pending;
+  Mastodon stores any. Every later Note of the quoting status carries the stamp, which would carry its activities
+  toward the bound inboxes accept (RES-3). Accepted, 2026-11-30.
 
 ### Quote verification
 

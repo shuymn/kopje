@@ -42,6 +42,7 @@ import {
   deleteActivity,
   likeActivity,
   mainKeyId,
+  type OutboundEnvelope,
   quoteRequestActivity,
   recordOutbound,
   revocationRejectActivity,
@@ -67,6 +68,7 @@ import {
   STATUS_ANSWER_BYTES,
   STATUS_ARRAY_ANSWER_BYTES,
 } from "./answer-budget";
+import { DELIVERY_BYTES } from "./answer-bytes";
 import {
   type ApiVisibility,
   apiVisibility,
@@ -105,7 +107,7 @@ import {
 import { linkedCollections, writeTaggedCollections } from "./collections";
 import { addToConversation } from "./conversations";
 import { type CustomEmoji, localEmojiSnapshot, presentEmojis } from "./custom-emojis";
-import { beginRetraction, supersedeEarlier } from "./deliveries";
+import { beginRetraction, deliveredBytes, supersedeEarlier } from "./deliveries";
 import { countFeaturedTags, featuredOfStatus } from "./featured-tags";
 import { allocateLocalId, requestedId, storedIdOf } from "./ids";
 import { countStatus } from "./instance-activity";
@@ -722,19 +724,25 @@ function emojiTexts(spoilerText: string, source: string, poll: PollInput | undef
   return [spoilerText, source, ...(poll?.options ?? [])];
 }
 
-// Writes a prepared post: the status, its mentions, tags and media, its notifications and its Create (activities.ts),
-// all in the caller's transaction. The new status's id. applicationId: the app it is posted through (AUTH-6: the
-// credential's client, or the scheduled status's), as storedApplicationId keeps it; never from the request body.
-export function writePost(
+// What writePost writes from: the post, its Idempotency-Key, the id of its object and its app.
+type WritePostInput = PostInput & {
+  idempotencyKey?: string | undefined;
+  objectId: string;
+  applicationId: string | null;
+};
+
+// What writeNoteRows wrote: the new status's id, its composed text, language and reply target.
+type NoteRows = { id: string; composed: Composed; language: string | null; replyTarget: string | null };
+
+// The rows of a prepared post that its Note reads (activities.ts statusFacts): the status with its emoji snapshot, its
+// mentions, its quote (writeQuote), hashtags, media, poll and tagged collections. writePost writes them, and a
+// scheduled status's trial (trialPost) writes them to measure its activities, so the two build the same Note.
+function writeNoteRows(
   db: Db,
   accountId: string,
-  input: PostInput & {
-    idempotencyKey?: string | undefined;
-    objectId: string;
-    applicationId: string | null;
-  },
+  input: WritePostInput,
   { author, parent, media, visibility, quoted }: PreparedPost,
-): string {
+): NoteRows {
   const origin = new URL(author.uri).origin;
   const text = preparedText(input.text);
   const spoilerText = preparedText(input.spoilerText);
@@ -775,7 +783,6 @@ export function writePost(
     localEmojiSnapshot(db, emojiTexts(spoilerText, composed.source, input.poll), STATUS_EMOJIS_BYTES),
     input.applicationId,
   );
-  countStatus(db, visibility, input.now);
   writeMentions(db, id, composed.mentions);
   if (quoted !== null) {
     writeQuote(db, { id, uri: `${origin}/ap/o/${input.objectId}`, authorId: accountId }, quoted, input.now);
@@ -785,11 +792,79 @@ export function writePost(
   if (input.poll !== undefined) {
     writePoll(db, id, input.poll, input.now);
   }
+  // ProcessLinksService: the collections the text links (collections.ts), before the Create reads them.
+  writeTaggedCollections(db, id, linkedCollections(db, composed.source));
+  return { id, composed, language, replyTarget };
+}
+
+// The activities a new status sends, built from its rows: its Create and, for a quote of a remote status, the
+// QuoteRequest that follows it, to the quoted author alone (PostStatusService#postprocess_status!).
+function postActivities(db: Db, id: string, quoted: Quotable | null): OutboundEnvelope[] {
+  const facts = statusFacts(db, id, noteQuote);
+  if (facts === null) {
+    return [];
+  }
+  const create = createActivity(facts);
+  return quoted === null || quoted.local === 1
+    ? [create]
+    : [create, quoteRequestActivity(facts, { uri: quoted.uri, authorId: quoted.account_id })];
+}
+
+// RES-3's admission of what the author starts: whether the activity's largest copy to an addressee within
+// ACTOR_URI_LIMIT (deliveries.ts deliveredBytes) is within DELIVERY_BYTES.
+function withinDeliveryBound(envelope: OutboundEnvelope): boolean {
+  return deliveredBytes(envelope.activity, envelope.immutable === true) <= DELIVERY_BYTES;
+}
+
+// Thrown inside a write's savepoint to roll it back when an activity it would send passes DELIVERY_BYTES.
+class PastDeliveryBound extends Error {}
+
+// Ends a trial's savepoint, carrying its outcome.
+class TrialOutcome extends Error {
+  constructor(readonly within: boolean) {
+    super("trial");
+  }
+}
+
+// RES-3's admission of a scheduled post (AC1): whether its Create and QuoteRequest, as a publication now would send
+// them, are within DELIVERY_BYTES (withinDeliveryBound). The rows its Note reads are written as writePost writes them
+// (writeNoteRows), in a savepoint that always rolls back, with whatever they write on their own (a quote's notification,
+// the featured-tag counters); nothing is recorded or sent (no recordOutbound). It judges the author's defaults and the
+// accounts as stored now: what changes after it is not judged again, and the publication is best effort
+// (scheduled-statuses.ts publish).
+export function trialPost(db: Db, accountId: string, input: WritePostInput, prepared: PreparedPost): boolean {
+  try {
+    return db.savepoint<never>(() => {
+      const { id } = writeNoteRows(db, accountId, input, prepared);
+      throw new TrialOutcome(postActivities(db, id, prepared.quoted).every(withinDeliveryBound));
+    });
+  } catch (outcome) {
+    if (outcome instanceof TrialOutcome) {
+      return outcome.within;
+    }
+    throw outcome;
+  }
+}
+
+// Writes a prepared post: the status, its mentions, tags and media and its notifications, all in the caller's
+// transaction; the new status's id, and the activities it sends (postActivities: its Create, and a QuoteRequest), which
+// the caller records (activities.ts recordOutbound): a post the author makes now once all are within DELIVERY_BYTES
+// (postNow, RES-3), a scheduled status's publication, which no author is present to be told of, whatever their size
+// (the delivery logs what passes the bound, deliveries.ts insertIntent). applicationId: the app it is posted through
+// (AUTH-6: the credential's client, or the scheduled status's), as storedApplicationId keeps it; never from the request
+// body.
+export function writePost(
+  db: Db,
+  accountId: string,
+  input: WritePostInput,
+  prepared: PreparedPost,
+): { id: string; activities: OutboundEnvelope[] } {
+  const { author, parent, visibility, quoted } = prepared;
+  const { id, composed, language, replyTarget } = writeNoteRows(db, accountId, input, prepared);
+  countStatus(db, visibility, input.now);
   measureFilterText(db, id, iso(input.now));
   // PostStatusService#postprocess_status!'s LinkCrawlWorker.
   enqueueCard(db, id, localCardLink(composed.source, new URL(author.uri).host), input.now);
-  // ProcessLinksService: the collections the text links (collections.ts), before the Create reads them.
-  writeTaggedCollections(db, id, linkedCollections(db, composed.source));
   recountStatuses(db, accountId);
   recountStatus(db, parent?.id ?? null);
   for (const mention of composed.mentions) {
@@ -818,20 +893,7 @@ export function writePost(
       });
     }
   }
-  const facts = statusFacts(db, id, noteQuote);
-  if (facts !== null) {
-    recordOutbound(db, accountId, createActivity(facts), input.now);
-    // PostStatusService#postprocess_status!: the QuoteRequest follows the Create, to the quoted author alone.
-    if (quoted !== null && quoted.local !== 1) {
-      recordOutbound(
-        db,
-        accountId,
-        quoteRequestActivity(facts, { uri: quoted.uri, authorId: quoted.account_id }),
-        input.now,
-      );
-    }
-  }
-  return id;
+  return { id, activities: postActivities(db, id, quoted) };
 }
 
 // PostStatusService#attach_quote!: the row (quotes.ts recordLocalQuote), silent access (ensureQuotedAccess), and for
@@ -925,7 +987,26 @@ export function postNow(
   if (!isPrepared(prepared)) {
     return refusedPost(db, prepared, presentFor(input.present, accountId));
   }
-  const id = writePost(db, accountId, { ...input, applicationId }, prepared);
+  let id: string;
+  try {
+    // RES-3: written in a savepoint, and refused with nothing of it kept when an activity passes DELIVERY_BYTES,
+    // each measured before any is recorded.
+    id = db.savepoint(() => {
+      const post = writePost(db, accountId, { ...input, applicationId }, prepared);
+      if (!post.activities.every(withinDeliveryBound)) {
+        throw new PastDeliveryBound();
+      }
+      for (const activity of post.activities) {
+        recordOutbound(db, accountId, activity, input.now);
+      }
+      return post.id;
+    });
+  } catch (error) {
+    if (error instanceof PastDeliveryBound) {
+      return { status: "invalid", error: TOO_LONG };
+    }
+    throw error;
+  }
   const status = presentOwn(db, accountId, id, { ...input.present, viewer });
   if (status === null) {
     throw new Error("created status cannot be presented");
@@ -1229,69 +1310,84 @@ function edited(
     return { status: "invalid", error: TOO_LONG };
   }
   const editedAt = iso(input.now);
-  if (versions === 0) {
-    recordEdit(db, current.id, current.published_at);
-  }
-  editPoll(db, current.id, input.poll ?? null, input.now);
-  db.run(
-    `UPDATE statuses SET content = ?, source_text = ?, spoiler_text = COALESCE(?, spoiler_text), sensitive = ?,
+  // RES-3: the edit is written in a savepoint, and refused with nothing of it kept when its Update passes
+  // DELIVERY_BYTES (withinDeliveryBound); the accounts the request resolved stay stored (storeMentioned above).
+  try {
+    db.savepoint(() => {
+      if (versions === 0) {
+        recordEdit(db, current.id, current.published_at);
+      }
+      editPoll(db, current.id, input.poll ?? null, input.now);
+      db.run(
+        `UPDATE statuses SET content = ?, source_text = ?, spoiler_text = COALESCE(?, spoiler_text), sensitive = ?,
 			language = ?, edited_at = ?, search_text = ?, quote_policy = COALESCE(?, quote_policy), emojis = ?,
 			filter_text_units = NULL
 		WHERE id = ?`,
-    composed.content,
-    composed.source,
-    // A kept warning stays as stored, copied in SQL.
-    keepsWarning ? null : spoilerText,
-    sensitive ? 1 : 0,
-    language,
-    editedAt,
-    searchText(composed.source, spoilerText),
-    policy,
-    localEmojiSnapshot(db, emojiTexts(spoilerText, composed.source, input.poll), STATUS_EMOJIS_BYTES),
-    current.id,
-  );
-  const previous = db
-    .all<{ account_id: string }>("SELECT account_id FROM status_mentions WHERE status_id = ?", current.id)
-    .map((row) => row.account_id);
-  const mentions = isDistributable(current.visibility)
-    ? composed.mentions
-    : composed.mentions.filter((mention) => previous.includes(mention.id));
-  writeMentions(db, current.id, mentions);
-  // A mention of an account the author has blocked since goes, rather than staying silent (ProcessMentionsService).
-  db.run(
-    `DELETE FROM status_mentions WHERE status_id = ?1 AND ${blockedSql("?2", "status_mentions.account_id")}`,
-    current.id,
-    accountId,
-  );
-  writeTags(db, current.id, composed.tags);
-  attachMedia(db, current.id, media);
-  for (const a of attributes) {
-    db.run(
-      `UPDATE media_attachments SET description = COALESCE(?, description), focus_x = COALESCE(?, focus_x),
+        composed.content,
+        composed.source,
+        // A kept warning stays as stored, copied in SQL.
+        keepsWarning ? null : spoilerText,
+        sensitive ? 1 : 0,
+        language,
+        editedAt,
+        searchText(composed.source, spoilerText),
+        policy,
+        localEmojiSnapshot(db, emojiTexts(spoilerText, composed.source, input.poll), STATUS_EMOJIS_BYTES),
+        current.id,
+      );
+      const previous = db
+        .all<{ account_id: string }>("SELECT account_id FROM status_mentions WHERE status_id = ?", current.id)
+        .map((row) => row.account_id);
+      const mentions = isDistributable(current.visibility)
+        ? composed.mentions
+        : composed.mentions.filter((mention) => previous.includes(mention.id));
+      writeMentions(db, current.id, mentions);
+      // A mention of an account the author has blocked since goes, rather than staying silent (ProcessMentionsService).
+      db.run(
+        `DELETE FROM status_mentions WHERE status_id = ?1 AND ${blockedSql("?2", "status_mentions.account_id")}`,
+        current.id,
+        accountId,
+      );
+      writeTags(db, current.id, composed.tags);
+      attachMedia(db, current.id, media);
+      for (const a of attributes) {
+        db.run(
+          `UPDATE media_attachments SET description = COALESCE(?, description), focus_x = COALESCE(?, focus_x),
 				focus_y = COALESCE(?, focus_y), focus_given = COALESCE(?, focus_given)
 			WHERE id = ? AND account_id = ? AND status_id = ?`,
-      a.description === undefined ? null : storedMediaDescription(a.description),
-      a.focus?.x ?? null,
-      a.focus?.y ?? null,
-      a.focus === undefined ? null : 1,
-      a.id,
-      accountId,
-      current.id,
-    );
-  }
-  measureFilterText(db, current.id, editedAt);
-  // UpdateStatusService#reset_preview_card!: only when the text changed.
-  if (text !== (current.source_text ?? "")) {
-    enqueueCard(db, current.id, localCardLink(composed.source, new URL(author.uri).host), input.now);
-  }
-  // ProcessLinksService again: the set the edited text links, before the Update reads it.
-  writeTaggedCollections(db, current.id, linkedCollections(db, composed.source));
-  const editId = recordEdit(db, current.id, editedAt);
-  // UpdateStatusService#broadcast_updates!.
-  notifyEdited(db, current.id, accountId, input.now);
-  const facts = statusFacts(db, current.id, noteQuote);
-  if (facts !== null) {
-    recordOutbound(db, accountId, updateActivity(facts, editId), input.now);
+          a.description === undefined ? null : storedMediaDescription(a.description),
+          a.focus?.x ?? null,
+          a.focus?.y ?? null,
+          a.focus === undefined ? null : 1,
+          a.id,
+          accountId,
+          current.id,
+        );
+      }
+      measureFilterText(db, current.id, editedAt);
+      // UpdateStatusService#reset_preview_card!: only when the text changed.
+      if (text !== (current.source_text ?? "")) {
+        enqueueCard(db, current.id, localCardLink(composed.source, new URL(author.uri).host), input.now);
+      }
+      // ProcessLinksService again: the set the edited text links, before the Update reads it.
+      writeTaggedCollections(db, current.id, linkedCollections(db, composed.source));
+      const editId = recordEdit(db, current.id, editedAt);
+      // UpdateStatusService#broadcast_updates!.
+      notifyEdited(db, current.id, accountId, input.now);
+      const facts = statusFacts(db, current.id, noteQuote);
+      if (facts !== null) {
+        const update = updateActivity(facts, editId);
+        if (!withinDeliveryBound(update)) {
+          throw new PastDeliveryBound();
+        }
+        recordOutbound(db, accountId, update, input.now);
+      }
+    });
+  } catch (error) {
+    if (error instanceof PastDeliveryBound) {
+      return { status: "invalid", error: TOO_LONG };
+    }
+    throw error;
   }
   return status();
 }

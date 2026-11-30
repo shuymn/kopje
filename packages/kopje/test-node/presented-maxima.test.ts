@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { ANSWER_BYTES, OUTBOX_BYTES, STATUS_ANSWER_BYTES } from "../src/domain/answer-bytes.js";
+import { ANSWER_BYTES, DELIVERY_BYTES, OUTBOX_BYTES, STATUS_ANSWER_BYTES } from "../src/domain/answer-bytes.js";
+import { INBOX_BODY_LIMIT } from "../src/platform/body.js";
 import { MAX_LIVE_ANNOUNCEMENTS } from "../src/platform/stored-bounds.js";
 import {
   ANNOUNCEMENT_JSON,
@@ -388,8 +389,16 @@ JSON is at most ${answer},`.replace(/\s+/g, " "),
         `${(ANSWER_BYTES - OUTBOX_BYTES) / 1024} KiB for the page around them)`,
     );
     expect(flat(DOCUMENT)).toContain(
-      `the Create is ${Math.floor((100 * NOTE_MAXIMA.create) / OUTBOX_BYTES)}% of \`OUTBOX_BYTES\``,
+      `its Create is ${Math.floor((100 * NOTE_MAXIMA.create) / OUTBOX_BYTES)}% of \`OUTBOX_BYTES\``,
     );
+  });
+
+  // What the author writes is admitted within DELIVERY_BYTES (RES-3): the 1 MiB inbox body bound less 64 KiB, as RES-3
+  // gives its value.
+  it("states the delivery bound as the code gives it", () => {
+    expect(INBOX_BODY_LIMIT).toBe(1024 * 1024);
+    expect(DELIVERY_BYTES).toBe(INBOX_BODY_LIMIT - 64 * 1024);
+    expect(DOCUMENT).toContain(`\`DELIVERY_BYTES\` (${DELIVERY_BYTES.toLocaleString("en-US")}:`);
   });
 });
 

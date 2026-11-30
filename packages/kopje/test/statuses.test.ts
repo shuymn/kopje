@@ -1,4 +1,3 @@
-import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { postStatus, type ScheduleInput } from "../src/domain/scheduled-statuses";
@@ -27,14 +26,7 @@ import {
   started,
   T0,
 } from "./media-processing-helpers";
-import {
-  plannedRun,
-  type PlannedStatement,
-  plannedSql,
-  remoteAccounts,
-  scansOf,
-  staleStatistics,
-} from "./read-helpers";
+import { plannedRun, type PlannedStatement, remoteAccounts, scansOf, staleStatistics } from "./read-helpers";
 import {
   act,
   block,
@@ -2618,21 +2610,16 @@ async function postPlans(
   pattern: RegExp,
 ): Promise<{ result: unknown; plans: PlannedStatement[] }> {
   const tokenHash = await sha256Hex(token);
-  return runInDurableObject(h.store, (_instance, state) => {
-    const plans: PlannedStatement[] = [];
-    const capturing = plannedSql(state.storage.sql, pattern, plans);
-    const result = postStatus.run(capturing, {
-      credential: { tokenHash, scope: "write:statuses", now: NOW },
-      text: "plan",
-      spoilerText: "",
-      mediaIds: [],
-      objectId: crypto.randomUUID(),
-      now: NOW,
-      storeNow: NOW,
-      present: { origin: "https://kopje.test" },
-      ...input,
-    });
-    return { result, plans };
+  return plannedRun(h, pattern, postStatus, {
+    credential: { tokenHash, scope: "write:statuses", now: NOW },
+    text: "plan",
+    spoilerText: "",
+    mediaIds: [],
+    objectId: crypto.randomUUID(),
+    now: NOW,
+    storeNow: NOW,
+    present: { origin: "https://kopje.test" },
+    ...input,
   });
 }
 
@@ -2758,21 +2745,23 @@ describe("posting and batch reads with stale statistics (RES-7)", () => {
     expect(after.scheduled.result).toMatchObject({ status: "ok", value: { status: "scheduled" } });
     for (const name of ["now", "scheduled"] as const) {
       const plans = after[name].plans;
-      // The mentions, resolved for each text that names them, then the given media attached or held.
-      expect(plans.at(-1)!.query, name).toMatch(/^UPDATE/);
-      for (const { plan } of plans.slice(0, -1)) {
-        expect(plan, name).toContain("SEARCH a USING INDEX accounts_domain_username (domain=? AND <expr>=?)");
-      }
-      expect(
-        plans
-          .at(-1)!
-          .plan.filter((detail) =>
+      // The mentions, resolved for each text that names them, then the given media attached or held; a schedule's
+      // trial attaches them first, rolled back (statuses.ts trialPost).
+      const writes = name === "scheduled" ? 2 : 1;
+      for (const { query, plan } of plans.slice(-writes)) {
+        expect(query, name).toMatch(/^UPDATE/);
+        expect(
+          plan.filter((detail) =>
             /^SEARCH media_attachments USING (COVERING )?INDEX sqlite_autoindex_media_attachments_1 \(id=\?\)$/.test(
               detail,
             ),
           ),
-        name,
-      ).toHaveLength(1);
+          name,
+        ).toHaveLength(1);
+      }
+      for (const { plan } of plans.slice(0, -writes)) {
+        expect(plan, name).toContain("SEARCH a USING INDEX accounts_domain_username (domain=? AND <expr>=?)");
+      }
       for (const [i, { query, plan, rows }] of plans.entries()) {
         expect(scansOf(plan, ["a", "media_attachments"]), `${name}: ${query}`).toEqual([]);
         expect(rows, `${name}: ${query}`).toBe(before[name].plans[i]!.rows);
