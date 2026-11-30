@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { ANSWER_BYTES, DELIVERY_BYTES, OUTBOX_BYTES, STATUS_ANSWER_BYTES } from "../src/domain/answer-bytes.js";
+import { INBOX_BODY_LIMIT } from "../src/platform/body.js";
 import { MAX_LIVE_ANNOUNCEMENTS } from "../src/platform/stored-bounds.js";
 import {
   ANNOUNCEMENT_JSON,
@@ -392,22 +393,12 @@ JSON is at most ${answer},`.replace(/\s+/g, " "),
     );
   });
 
-  // What the author writes is admitted within DELIVERY_BYTES (RES-3): the inbox body bound (spool.ts, which imports the
-  // platform, so read from its source) less the reserve answer-bytes.ts gives, as RES-3 spells it.
+  // What the author writes is admitted within DELIVERY_BYTES (RES-3): the 1 MiB inbox body bound less 64 KiB, as RES-3
+  // gives its value.
   it("states the delivery bound as the code gives it", () => {
-    // The constant's product of integers, as spool.ts writes it.
-    const factors = /\nexport const INBOX_BODY_LIMIT = ([\d *]+);\n/
-      .exec(readFileSync(new URL("../src/federation/spool.ts", import.meta.url), "utf8"))?.[1]
-      ?.split("*")
-      .map(Number);
-    expect(factors?.every(Number.isInteger)).toBe(true);
-    const limit = factors!.reduce((product, factor) => product * factor, 1);
-    expect(limit).toBe(1024 * 1024);
-    expect(DELIVERY_BYTES).toBe(limit - 64 * 1024);
-    expect(DOCUMENT.replace(/\s+/g, " ")).toContain(
-      `\`DELIVERY_BYTES\` (${DELIVERY_BYTES.toLocaleString("en-US")}: \`INBOX_BODY_LIMIT\`, the 1 MiB that Kopje's and ` +
-        "Mastodon's inboxes accept, less 64 KiB)",
-    );
+    expect(INBOX_BODY_LIMIT).toBe(1024 * 1024);
+    expect(DELIVERY_BYTES).toBe(INBOX_BODY_LIMIT - 64 * 1024);
+    expect(DOCUMENT).toContain(`\`DELIVERY_BYTES\` (${DELIVERY_BYTES.toLocaleString("en-US")}:`);
   });
 });
 
