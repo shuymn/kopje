@@ -127,16 +127,17 @@ signed (VIS-3 in [threat-model.md](threat-model.md)); it carries no identity. Th
 (`kopje.delivery.host_unavailable`, `host_restored`, `hosts_full` and `host_evicted`) carry no host either: `kopje-admin
 hosts` lists the hosts, and `kopje-admin deliveries` the rows given up `host unavailable`.
 
-`kopje.delivery.oversized_activity` (warn) records an activity past `DELIVERY_BYTES` (983,040 bytes, 64 KiB under the
-1 MiB that Kopje's and Mastodon's inboxes accept; RES-3 in [threat-model.md](threat-model.md)) that the author did not
+`kopje.delivery.oversized_activity` (warn) records an activity past `DELIVERY_BYTES` (983,040 bytes, 64 KiB under the 1
+MiB that Kopje's and Mastodon's inboxes accept; RES-3 in [threat-model.md](threat-model.md)) that the author did not
 start, so it was not refused: a scheduled status's publication, a quote policy change, a poll's or a quote stamp's
 Update, a converted or imported status's activities. `type` is the activity's type (`other` for one Kopje does not
-write), and `copy` tells the two places apart. With `copy` `any`, `bytes` is the largest copy an addressee within
-the actor id bound receives, logged once for each intent recorded; an activity with no remote target records no intent
-and logs nothing. With `copy` `personal`, `bytes` is the body prepared for one personal copy to an imported account
-whose actor id is past that bound, logged at each confirmation before a send (a retry logs again), whether or not the
-send then happens. Neither proves a refusal: `kopje-admin deliveries` shows whether the inbox answered 413. The event
-carries no identity.
+write), and `copy` tells the two places apart. With `copy` `any`, `bytes` is the largest copy an addressee within the
+actor id bound receives, logged once for each intent recorded, after its row is written (a retraction or an update
+staged in steps when it is recorded, before its targets are); an activity with no remote target records no intent and
+logs nothing, and an operation that fails after the row was written rolls the intent back but keeps the log. With `copy`
+`personal`, `bytes` is the body prepared for one personal copy to an imported account whose actor id is past that bound,
+logged at each confirmation before a send (a retry logs again), whether or not the send then happens. Neither proves a
+refusal: `kopje-admin deliveries` shows whether the inbox answered 413. The event carries no identity.
 
 `kopje-admin hosts` (`GET /admin/hosts`, `?after=<host>&limit=<1..100>`) lists the delivery hosts in host order, 100 a
 page (`--after <host>` reads the next): each host whose deliveries failed by its own doing since its last success, with

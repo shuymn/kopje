@@ -925,14 +925,17 @@ export function beginRetraction(
   if (object !== null && superseding === "all") {
     supersede(db, signerId, object, true);
   }
-  return db.first<{ id: string }>(
+  const body = JSON.stringify(envelope);
+  const id = db.first<{ id: string }>(
     `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, staged, created_at)
 		VALUES (?, ?, ?, 1, '', ?) RETURNING CAST(id AS TEXT) AS id`,
     signerId,
-    JSON.stringify(envelope),
+    body,
     object,
     now,
   )!.id;
+  loggedOversized(envelope, body);
+  return id;
 }
 
 // The id of the retraction of `object` by `signerId` still staging its targets (the one stageRetraction stages), or
@@ -2230,14 +2233,17 @@ function insertStagedIntent(
   object: string | null,
   now: number,
 ): string {
-  return db.first<{ id: string }>(
+  const body = JSON.stringify(envelope);
+  const id = db.first<{ id: string }>(
     `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, staged, created_at)
 		VALUES (?, ?, ?, 0, '', ?) RETURNING CAST(id AS TEXT) AS id`,
     signerId,
-    JSON.stringify(envelope),
+    body,
     object,
     now,
   )!.id;
+  loggedOversized(envelope, body);
+  return id;
 }
 
 // An intent whose followers a collection job stages (domain/collection-jobs.ts): a block's Remove of an item from a
@@ -2332,19 +2338,6 @@ function insertIntent(
   }
   const { followPair, ...stored } = envelope;
   const body = JSON.stringify(stored);
-  // AC4 (RES-3): past DELIVERY_BYTES, logged and enqueued all the same. The body holds the activity, so only a body
-  // that could pass the bound has its activity measured.
-  if (utf8.encode(body).byteLength + PERSONAL_COPY_BYTES > DELIVERY_BYTES) {
-    const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
-    if (bytes > DELIVERY_BYTES) {
-      console.warn({
-        event: "kopje.delivery.oversized_activity",
-        type: loggedType(envelope.activity.type),
-        bytes,
-        copy: "any",
-      });
-    }
-  }
   const intent = db.first<{ id: string }>(
     `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, created_at, follow_pair)
 		VALUES (?, ?, ?, ?, ?, ?) RETURNING CAST(id AS TEXT) AS id`,
@@ -2355,8 +2348,27 @@ function insertIntent(
     now,
     followPair ?? null,
   )!;
+  loggedOversized(envelope, body);
   insertChunks(db, intent.id, chunks);
   return true;
+}
+
+// AC4 (RES-3): an intent recorded past DELIVERY_BYTES (an insertIntent's, a staged retraction's or update's), logged
+// once it is inserted and enqueued all the same. `body` is its stored body, which holds the activity, so only a body
+// that could pass the bound has its activity measured.
+function loggedOversized(envelope: DeliveryEnvelope, body: string): void {
+  if (utf8.encode(body).byteLength + PERSONAL_COPY_BYTES <= DELIVERY_BYTES) {
+    return;
+  }
+  const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
+  if (bytes > DELIVERY_BYTES) {
+    console.warn({
+      event: "kopje.delivery.oversized_activity",
+      type: loggedType(envelope.activity.type),
+      bytes,
+      copy: "any",
+    });
+  }
 }
 
 // Writes chunks (chunked) as the intent's targets still to expand, one row each.

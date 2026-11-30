@@ -816,6 +816,53 @@ describe("an activity the author does not start (AC4)", () => {
     );
   }, 120_000);
 
+  it("is logged once it is recorded, and not when its insert fails", async () => {
+    const w = await world(200);
+    const id = await convertedStatus(w, 200);
+    await sql(
+      w.t.store,
+      `CREATE TRIGGER refuse_outbound BEFORE INSERT ON outbound_activities BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    );
+    const warn = vi.spyOn(console, "warn");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const changed = await api(w, "PUT", `/api/v1/statuses/${id}/interaction_policy`, {
+      quote_approval_policy: "public",
+    });
+    expect(changed.status).toBe(500);
+    expect(oversized(warn)).toEqual([]);
+    // Control: without the trigger, the same change records and logs.
+    await sql(w.t.store, "DROP TRIGGER refuse_outbound");
+    expect(
+      (await api(w, "PUT", `/api/v1/statuses/${id}/interaction_policy`, { quote_approval_policy: "public" })).status,
+    ).toBe(200);
+    expect(oversized(warn).length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("is logged when a retraction staged in steps passes the bound (an unboost)", async () => {
+    const w = await world(0);
+    const author = await remoteAccount(w.t.store, "r", "restored.example");
+    const prefix = "https://restored.example/o/";
+    const quoted = await seedStatus(w.t.store, {
+      accountId: author,
+      visibility: "public",
+      uri: prefix + "x".repeat(984_000 - prefix.length),
+    });
+    expect((await api(w, "POST", `/api/v1/statuses/${quoted}/reblog`, {})).status).toBe(200);
+    const warn = vi.spyOn(console, "warn");
+    expect((await api(w, "POST", `/api/v1/statuses/${quoted}/unreblog`, {})).status).toBe(200);
+    const undo = (await storedActivities(w)).find((s) => s.activity.type === "Undo");
+    expect(undo).toBeDefined();
+    expect(oversized(warn)).toEqual([
+      {
+        event: "kopje.delivery.oversized_activity",
+        type: "Undo",
+        bytes: deliveredBytes(undo!.activity, false),
+        copy: "any",
+      },
+    ]);
+    expect(deliveredBytes(undo!.activity, false)).toBeGreaterThan(DELIVERY_BYTES);
+  }, 120_000);
+
   it("is sent to an imported addressee past ACTOR_URI_LIMIT and logged at send (P14)", async () => {
     const w = await world();
     const parent = await longAccount(w, "p", "parent.example", 3_000);
