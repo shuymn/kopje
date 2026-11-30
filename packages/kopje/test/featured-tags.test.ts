@@ -662,7 +662,7 @@ describe("the Remove of an imported featured hashtag", () => {
       await imported(h, "'badtext'", "CAST(x'61ff' AS TEXT)"),
     ];
     // The 18,001 units are within the removal read's prefilter: the Worker refuses them.
-    expect(3 * (REMOVE_SPELLING_UNITS + 1)).toBeGreaterThan(REMOVE_SPELLING_BYTES);
+    expect(REMOVE_SPELLING_UNITS + 1).toBeLessThanOrEqual(REMOVE_SPELLING_BYTES);
     for (const id of refused) {
       await deleted(h, id);
     }

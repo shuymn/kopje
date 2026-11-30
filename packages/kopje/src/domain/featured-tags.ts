@@ -364,7 +364,7 @@ export const createFeaturedTag = userWriteOperation<
 // The longest spelling of a featured hashtag a Remove names, in UTF-16 code units: the longest a released writer sent in
 // an Add (MAX_HASHTAG_NAME_LENGTH code units of a hashtag name, which NFKC expands at most 18-fold, U+FDFA, before
 // featurableName bound it), so no peer holds a longer one from Kopje. Its Remove stays within DELIVERY_BYTES
-// (test-node/featured-remove-bound.test.ts).
+// (test/featured-remove-bound.test.ts).
 export const REMOVE_SPELLING_UNITS = MAX_HASHTAG_NAME_LENGTH * 18;
 // The UTF-8 bytes of such a spelling at most (a UTF-16 code unit is at most 3 bytes): the removal read's prefilter.
 export const REMOVE_SPELLING_BYTES = 3 * REMOVE_SPELLING_UNITS;
