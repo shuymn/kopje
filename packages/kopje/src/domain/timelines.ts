@@ -915,12 +915,20 @@ export function accountStatusesWithin(
   if (accountId === null) {
     return null;
   }
+  // A `tagged` that normalizes to no name names no hashtag: Mastodon's AccountStatusesFilter#hashtag_scope finds no
+  // Tag and answers Status.none (account_statuses_filter.rb:104-112), so nothing is read and no page follows. A stored
+  // hashtag of no name (only an import holds one) is never sought. The conditions below seek this key.
+  const tagged = input.tagged === null ? null : normalizeTag(input.tagged);
+  if (tagged === "") {
+    return { page: emptyPage(), more: false };
+  }
+  const conditions = { ...input, tagged };
   const cursor = statusPage(input.page);
   // An account the rule hides as a whole from the viewer (unavailable, or blocking them), or that they block, shows
   // nothing: decided once, so its history is never read. A mute or a domain block does not hide a profile.
   const author = statusReads(viewer, { viewer: "?1" });
   if (!author.authorShown(db, "visible", { author: "?2", and: `NOT ${blocksSql("?1", "?2")}` }, viewerId, accountId)) {
-    return { page: { items: [], newest: null, oldest: null }, more: false };
+    return { page: emptyPage(), more: false };
   }
   const order = orderOf(cursor);
   const reblogs = input.excludeReblogs ? "AND s.reblog_of_id IS NULL" : "";
@@ -928,7 +936,7 @@ export function accountStatusesWithin(
     // An account pins at most a few statuses, read through their primary key: no window. ?1 the viewer, ?2 and ?3
     // the range, ?4 the limit, ?5 the account, ?6 the time, the request's conditions from ?7.
     const { values, bind } = binder(7);
-    const request = accountConditionsSql(input, bind);
+    const request = accountConditionsSql(conditions, bind);
     const rows = statusReads(viewer, { viewer: "?1", now: "?6" }).select(
       db,
       "visible",
@@ -965,7 +973,7 @@ export function accountStatusesWithin(
   const index = input.excludeReblogs ? "statuses_account_originals" : feed ? "statuses_feed" : "statuses_account";
   const kept = feed ? `AND ${listEligibleSql("s")}` : reblogs;
   const { values, bind } = binder(2);
-  const request = accountConditionsSql({ ...input, excludeDirect: input.excludeDirect && !feed }, bind);
+  const request = accountConditionsSql({ ...conditions, excludeDirect: input.excludeDirect && !feed }, bind);
   const size = readWindow(cursor.limit);
   const window = walkedWindow(
     (range, per) =>
@@ -1001,8 +1009,8 @@ export function accountStatusesWithin(
 }
 
 // An account statuses read's request conditions on the status `s` (only_media, tagged, exclude_replies and
-// exclude_direct), their parameters bound by `bind`; null for none. The pins' statement and the walk's (passingIds)
-// share them.
+// exclude_direct), their parameters bound by `bind`; null for none. `tagged` is the hashtag's key, already normalized
+// (accountStatusesWithin). The pins' statement and the walk's (passingIds) share them.
 function accountConditionsSql(
   input: Pick<AccountStatusesInput, "onlyMedia" | "tagged" | "excludeReplies" | "excludeDirect">,
   bind: (value: SqlStorageValue) => string,
@@ -1013,9 +1021,7 @@ function accountConditionsSql(
       : []),
     ...(input.tagged === null
       ? []
-      : [
-          `EXISTS (SELECT 1 FROM status_tags ut WHERE ut.status_id = s.id AND ut.name = ${bind(normalizeTag(input.tagged))})`,
-        ]),
+      : [`EXISTS (SELECT 1 FROM status_tags ut WHERE ut.status_id = s.id AND ut.name = ${bind(input.tagged)})`]),
     ...(input.excludeReplies ? [NOT_A_REPLY_TO_OTHERS] : []),
     ...(input.excludeDirect ? [listEligibleSql("s")] : []),
   ];

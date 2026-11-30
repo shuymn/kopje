@@ -272,7 +272,7 @@ time > .vh {
   .spoiler,
   .media-file,
   .counts > *,
-  .hashtags :is(a, .name)
+  .hashtags a
 ) {
   display: inline-flex;
   align-items: center;
@@ -299,7 +299,7 @@ h4,
 .media-file,
 .alt-text:popover-open,
 .opts,
-.hashtags :is(a, .name),
+.hashtags a,
 .copy .mono,
 .apps .group,
 .scopes,
@@ -356,7 +356,7 @@ h4,
 .bar .site,
 .stats strong,
 .who .name,
-.hashtags :is(a, .name) {
+.hashtags a {
   color: var(--ink);
   font-weight: 600;
 }
@@ -1115,8 +1115,7 @@ button.alt {
     padding: 0 var(--pad);
   }
 
-  & a,
-  & .name {
+  & a {
     min-width: 0;
     min-height: 44px;
   }

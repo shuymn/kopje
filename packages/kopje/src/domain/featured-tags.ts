@@ -6,6 +6,8 @@ import {
   STATUSES_ID_INDEX,
 } from "../db/indexes";
 import type { Db } from "../db/sql";
+import { textLiteral } from "../platform/dump-literals";
+import { toHex } from "../platform/hex";
 import { railsBlank } from "../platform/rails-blank";
 import { byteCut, presentedCountSql, statusPublishedSql } from "../platform/stored-bounds";
 import { rubyStrip } from "../platform/strip";
@@ -97,10 +99,41 @@ export function taggedUrl(origin: string, acct: string, name: string): string {
   return `${origin}${taggedPath(acct, name)}`;
 }
 
-// The rows of a list (LISTED_FEATURED_COLUMNS) with their names decoded, those the list bound refuses left out.
+// The stored keys no featured list shows: `.` and `..`, which only an import stores and whose url (taggedUrl) a URL
+// parser reads as a dot segment, so it would name another page.
+const DOT_SEGMENT_KEYS: readonly string[] = [".", ".."];
+
+// The stored key of a featured hashtag as every list of them reads it (the API, the Featured tab, the actor's
+// featuredTags): listedTagName's, or null also for a DOT_SEGMENT_KEYS key.
+export function listedFeaturedKey(key: string | null): string | null {
+  const name = listedTagName(key);
+  return name === null || DOT_SEGMENT_KEYS.includes(name) ? null : name;
+}
+
+// The SQL literals of DOT_SEGMENT_KEYS in both storage classes an import may hold them in: each as TEXT and as a BLOB
+// of its UTF-8 bytes. SQLite compares a TEXT and a BLOB as unequal, so each literal matches only a key of its class.
+const ENCODER = new TextEncoder();
+const DOT_SEGMENT_LITERALS = DOT_SEGMENT_KEYS.flatMap((key) => [
+  textLiteral(key),
+  `X'${toHex(ENCODER.encode(key))}'`,
+]).join(", ");
+
+// listedFeaturedKey's dot rule in SQL: whether `column` is not exactly a DOT_SEGMENT_KEYS key, TEXT or BLOB, compared
+// with literals and no function over the column, so an oversized imported key is never copied (its bound is judged
+// after the LIMIT, by the list's projection). A capped read (ACCOUNT_FEATURED_SQL) and the quota (featuresMost) apply
+// it, so such a row takes no slot; an account's keys are unique, so a capped read's index seek visits at most four
+// candidates past its `limit` (the two keys in each class). Any other key passes it: a `.` followed by NUL (decoded
+// with its NUL) and malformed bytes (which fail decoding) are refused by listedTagName after the LIMIT, as every other
+// key the list bound refuses.
+export function featuredKeyShownSql(column: string): string {
+  return `${column} NOT IN (${DOT_SEGMENT_LITERALS})`;
+}
+
+// The rows of a list (LISTED_FEATURED_COLUMNS) with their names decoded, those listedFeaturedKey and the list bound
+// refuse left out.
 function listedFeatured(rows: readonly FeaturedRow[]): FeaturedRow[] {
   return rows.flatMap((row) => {
-    const name = listedTagName(row.name);
+    const name = listedFeaturedKey(row.name);
     const display = listedTagName(row.display_name);
     return name === null || display === null ? [] : [{ ...row, name, display_name: display }];
   });
@@ -131,9 +164,12 @@ export const listFeaturedTags = userReadOperation<{ present: { origin: string } 
 
 // An account's featured hashtags in id order (?1 the account), the first ?2 of them (-1: every one), read through
 // featured_tags_account_id (migration 0078) before the hashtags' rows and the account are joined, so a read stops
-// after ?2 rows; availability and the names' bound are judged outside that LIMIT.
+// after ?2 rows; availability and the names' bound are judged outside that LIMIT, the dot keys inside it
+// (featuredKeyShownSql), so they take no slot: for a nonnegative ?2 a read returns at most ?2 rows and its index seek
+// visits at most ?2 + 4 candidates (MAX_FEATURED_TAGS + 4 for a page); the API's -1 reads every row.
 const ACCOUNT_FEATURED_SQL = `SELECT ${LISTED_FEATURED_COLUMNS}
-	FROM (SELECT id FROM featured_tags INDEXED BY featured_tags_account_id WHERE account_id = ?1 ORDER BY id LIMIT ?2) c
+	FROM (SELECT id FROM featured_tags INDEXED BY featured_tags_account_id
+		WHERE account_id = ?1 AND ${featuredKeyShownSql("name")} ORDER BY id LIMIT ?2) c
 		CROSS JOIN featured_tags f INDEXED BY ${FEATURED_TAGS_ID_INDEX} ON f.id = c.id
 		CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = f.account_id
 	WHERE ${availableSql("?1")} ORDER BY f.id`;
@@ -152,8 +188,9 @@ export const accountFeaturedTags = readOperation<
 );
 
 // The featured hashtags of the account `accountId` as accountFeaturedTags shows them, in its order
-// (ACCOUNT_FEATURED_SQL). With `limit` (a public page's MAX_FEATURED_TAGS, within which every writer keeps an account),
-// the first `limit` rows only: at most `limit`, and no more rows read, whatever an import holds.
+// (ACCOUNT_FEATURED_SQL). With `limit` (a public page's MAX_FEATURED_TAGS, within which every writer keeps an account;
+// the API passes -1, every row), the first `limit` rows only: for a nonnegative `limit`, at most `limit` returned and
+// at most `limit + 4` candidates visited in the index seek (featuredKeyShownSql), whatever an import holds.
 export function accountFeaturedTagsOf(db: Db, accountId: string, origin: string, limit = -1): FeaturedTag[] {
   return accountFeaturedRows(db, accountId, limit).map((row) => presentFeatured(row, origin));
 }
@@ -190,10 +227,10 @@ export function featuredTagNamed(db: Db, accountId: string, name: string): Featu
 }
 
 // Whether the account features MAX_FEATURED_TAGS hashtags already (FeaturedTag#validate_featured_tags_limit), counting
-// no further than that.
+// no further than that, and not counting a dot key no list shows (featuredKeyShownSql).
 export function featuresMost(db: Db, accountId: string): boolean {
   const featured = db.first<{ n: number }>(
-    "SELECT count(*) AS n FROM (SELECT 1 FROM featured_tags WHERE account_id = ? LIMIT ?)",
+    `SELECT count(*) AS n FROM (SELECT 1 FROM featured_tags WHERE account_id = ? AND ${featuredKeyShownSql("name")} LIMIT ?)`,
     accountId,
     MAX_FEATURED_TAGS,
   );

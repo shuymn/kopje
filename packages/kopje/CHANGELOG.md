@@ -43,6 +43,16 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   list of one. As in Mastodon, the scalar is read as not sent: a new status is posted without media, and an edit removes
   its media if the status it leaves is valid: an edit that would leave no text, no media and no quote answers 422
   `Validation failed: Text can't be blank` and keeps the status as it was.
+- `POST /api/v1/statuses` and `PUT` and `PATCH /api/v1/statuses/:id` no longer read a scalar `poll[options]`
+  (`poll[options]=a`, repeated or not, or `"options": "a"`) as one choice (the last, when repeated). As in Mastodon,
+  the scalar is read as not sent: when another poll field is sent, the request answers 422 `Validation failed: Choices
+  can't be blank, …`, where a non-blank scalar was read as one choice and answered 422 without `Choices can't be
+  blank`. A poll with no field Mastodon permits (`options[]`, `expires_in`, `multiple`, `hide_totals`), such as a
+  scalar `poll[options]` alone or `"poll": {"other": "a"}`, is no poll, where it answered 422: a new status is posted
+  without one, and an otherwise valid edit removes the status's (an edit that would leave no text, no media and no
+  quote answers 422 `Validation failed: Text can't be blank` and keeps the poll).
+- `GET /api/v1/statuses` no longer reads a plain `id` (`id=<id>`, repeated or not) as one id (the last, when
+  repeated). As in Mastodon, it is read as not sent and the answer is `[]`; `id[]=<id>` lists the statuses as before.
 - A status text search with `account_id` (`GET /api/v2/search?type=statuses&account_id=`) of another account now returns
   only its statuses the viewer boosted, favourited, bookmarked, voted in or is mentioned in, and its public statuses
   when the account is indexable, as Mastodon's search does. The viewer's own interactions with that account are found
@@ -129,8 +139,20 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   stored time is unreadable, instead of 422.
 - The hashtags of a profile's Featured tab (`/@user/featured`) link to the account's posts with the hashtag
   (`/@user/tagged/:name`), as the featured hashtags on Mastodon's account timeline do. The link names the hashtag by its
-  stored name, as the API's featured tag `url` does, where Mastodon's web app uses the display name. A featured hashtag
-  whose stored name that page does not serve is shown without a link.
+  stored name, as the API's featured tag `url` does, where Mastodon's web app uses the display name.
+- `/@user/tagged/:name` serves a name that is not a hashtag name, as Mastodon does, where it answered 404: the
+  account's posts with the hashtag the name normalizes to, or an empty list when there are none (`a-b` lists the posts
+  with `#ab`). So the featured tag `url` of a stored name that is not a hashtag name, such as `__`, the name stored for
+  `_` U+0301 `_`, now opens, and the Featured tab links every featured hashtag. A name of more than 1,000 UTF-16 code
+  units still answers 404, and one Rails reads as blank lists no posts
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages"). A name that normalizes to nothing
+  (`-`) reads no posts and answers an empty list with no next page, as Mastodon does: on that page, where it answered
+  404, and as `tagged` of `GET /api/v1/accounts/:id/statuses`, where it walked the account's posts and returned one a
+  restored hashtag of no name tagged.
+- A featured hashtag whose stored name is `.` or `..`, which only an import holds, is left out of
+  `GET /api/v1/featured_tags`, `GET /api/v1/accounts/:id/featured_tags`, the actor's `featuredTags` and the Featured
+  tab: its `url` would name another page, since a URL reads that name as a dot segment. It takes none of the ten
+  hashtags an account may feature or the Featured tab shows.
 - Authorizing a follow request through the API (`POST /api/v1/follow_requests/:id/authorize`) writes a `follow`
   notification from the new follower, pushed and streamed as any other, as Mastodon does. Unlocking the account still
   writes none.

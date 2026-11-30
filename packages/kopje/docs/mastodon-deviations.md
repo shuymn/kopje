@@ -392,7 +392,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   a copy is kept, and no content a peer or user sees is lost. Accepted, 2026-11-28.
 - The Profile's `featured_tags` are the account's first 10 featured hashtags in the order they were featured, as
   Kopje's writers keep at most 10; Mastodon lists every one of the association, in no stated order. Only an imported
-  account can have more, and its others stay listed by `GET /api/v1/featured_tags`.
+  account can have more, and its others stay listed by `GET /api/v1/featured_tags`. An imported hashtag whose key is
+  exactly `.` or `..` is passed over before the 10 are taken, as no list shows it (Public pages, below).
 - Unlocking accepts the pending follow requests in job rounds after the response, at most 20 per round (the 5-minute
   cron resumes them); relocking stops it. Requests from an unavailable requester, or one the account or its blocked
   domains cover, stay pending. The rounds keep one profile edit from accepting an unbounded number of requests (RES-6
@@ -1358,8 +1359,21 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `/@user/featured` (the Featured tab of Mastodon's web app, which serves its single-page app there) is an HTML page of
   a local account's featured hashtags and the accounts it endorses, as `GET /api/v1/accounts/:id/featured_tags` and
   `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
-  the page its `url` names, the account's posts with it, and has no link when that page does not serve its stored name.
-  The tab shows at most ten hashtags, the first by id, though an import may hold more.
+  the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
+  import may hold more; an imported hashtag whose key is exactly `.` or `..`, whose `url` a URL parser would read as
+  a dot segment, is passed over before the ten are taken and listed nowhere.
+- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`profilePageWithin` in
+  `src/domain/web-pages/profile.ts`), where Mastodon's route serves any segment (`config/routes.rb:167`). A segment of
+  at most 1,000 lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
+  (`account_statuses_filter.rb:104-112`). The cap is on the requested segment, which the page renders besides its
+  read: it is the page's heading and is repeated in its links. A stored key can be longer than the cap and still be
+  reached by a shorter spelling: a `#` and 100 U+FDFA store a key of 1,500 code units, and the segment of the 100
+  characters, encoded, lists its posts. Accepted, 2026-12-01.
+- `/@user/tagged/:tag` with a segment Rails reads as blank (a space) lists no posts. Mastodon's filter then applies no
+  hashtag condition and lists every post of the account (`AccountStatusesFilter#tagged?`,
+  `account_statuses_filter.rb:27,155-157`); Kopje's page is that of a name that normalizes to nothing, which names no
+  hashtag. The page is the account's tagged tab and its heading names the segment, so listing every post under it
+  would name a hashtag the posts do not carry. Accepted, 2026-12-01.
 
 ### Instance and apps
 
@@ -2528,6 +2542,21 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 - A `scheduled_at` of white space alone (a space, U+0085, U+FEFF) answers 422 `Record invalid`, an empty one reads
   as absent. Mastodon's `String#to_datetime` (`PostStatusService`) reads a value blank to Rails (a space, U+0085) as
   absent, so the status is posted at once, and refuses U+FEFF. Accepted, 2026-11-18.
+- A scheduled post that fails the validation of the status it would publish (its text length or blankness, its
+  visibility, its poll) answers the 422 an immediate post answers, such as `Validation failed: Choices can't be blank,
+  Choices must have more than one item`. Mastodon 4.7.5 validates a draft status in
+  `PostStatusService#schedule_status!` and raises `ActiveRecord::RecordInvalid` without a record
+  (`post_status_service.rb:146-166`), which answers 422 `{"error":"Record invalid"}` (`api/error_handling.rb:7-9`).
+  Its media checks and its safeguard against a direct post quoting an account it does not mention
+  (`post_status_service.rb:112-120,197-212`) answer their own detailed 422 for a scheduled post too, as Kopje's do;
+  for a scheduled post Mastodon runs that safeguard on the draft before it processes the text's mentions, where Kopje
+  resolves the mentions first. The detailed message tells the client what to correct. Accepted, 2026-11-30.
+- An edit that sends a poll without `options[]` (only `expires_in`, `multiple` or `hide_totals`, or a scalar
+  `options` beside one of them) answers 422 `Validation failed: Choices can't be blank, …` and keeps the status and
+  its poll as they were. Mastodon 4.7.5, once the edit reaches its poll handling (it may refuse the media first),
+  assigns the poll nil choices, and `Poll#reset_votes!` builds the zeroed tallies with `options.map { 0 }`
+  (`update_status_service.rb:89-100`, `poll.rb:86-87`), which raises on nil and answers 500, the edit rolled back. A
+  structured refusal states the same outcome. Accepted, 2026-11-30.
 - Both check the number of media first (`composition` in `src/mastodon/statuses.ts`; Mastodon's `POST` after reading
   `scheduled_at` and the visibility, `post_status_service.rb:82-92`). Kopje then checks the text length (a blank text's
   length after its warning becomes the text, in the Store; on an edit after the media ids, as Mastodon), the poll,

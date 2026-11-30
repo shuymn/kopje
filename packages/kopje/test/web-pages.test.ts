@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { MAX_HASHTAG_NAME_LENGTH } from "../src/domain/status-text";
 import { PROFILE_PAGE_SIZE, webProfilePage } from "../src/domain/web-pages/profile";
 import { PACKAGE_VERSION, SOFTWARE_REPOSITORY } from "../src/platform/package-version";
 import { REMOTE_HTML_RAW_LIMIT, sanitizeRemoteBio, sanitizeRemoteContent } from "../src/security/html";
@@ -11,7 +12,7 @@ import { NOW } from "./app-helpers";
 import { LEGACY } from "./federation-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
 import { bytes, mediaForm, pathOf, TestCodec, uploaded } from "./media-helpers";
-import { rowsRead } from "./read-helpers";
+import { measuredRead, rowsRead } from "./read-helpers";
 import { community, post, remoteAccount, seedStatus } from "./status-helpers";
 import { attr, closest, one, parseHtml, query, text } from "./web-dom";
 import { ICON_LINKS, iconLinksOf, olderOf, ORIGIN } from "./web-helpers";
@@ -362,8 +363,93 @@ describe("profile page", () => {
     const older = await page(h, next ?? "");
     expect(older.html).toContain("alpha");
     expect(older.html).not.toContain(`more ${PROFILE_PAGE_SIZE - 1}.`);
-    expect((await page(h, "/@alice/tagged/a-b")).response.status).toBe(404);
     expect((await page(h, "/@nobody/tagged/cats")).response.status).toBe(404);
+  });
+
+  // Mastodon's route serves any segment, and its filter lists the posts of the hashtag the segment normalizes to
+  // (account_statuses_filter.rb:104-112, Tag.find_normalized), none when no hashtag matches (#1888).
+  it("serves any segment within its bound: the posts with its normalized name, or an empty list", async () => {
+    const h = await community(["alice"]);
+    await post(h, h.users.alice, { status: "#ab alpha" });
+    await post(h, h.users.alice, { status: "#cats bravo" });
+    const cases: [string, string[]][] = [
+      // Not a hashtag name, and normalizing to ab.
+      ["a-b", ["alpha"]],
+      ["AB", ["alpha"]],
+      // Keys that are not hashtag names: __ (stored for _ U+0301 _) and digits alone.
+      ["__", []],
+      ["1".repeat(MAX_HASHTAG_NAME_LENGTH), []],
+      // Normalizing to nothing, which no hashtag is named.
+      ["-", []],
+      [encodeURIComponent("<&>\0"), []],
+    ];
+    for (const [segment, listed] of cases) {
+      const { response, html } = await page(h, `/@alice/tagged/${segment}`);
+      expect(response.status, segment).toBe(200);
+      expect(
+        ["alpha", "bravo"].filter((word) => html.includes(word)),
+        segment,
+      ).toEqual(listed);
+    }
+    // A segment Rails reads as blank (a space): Mastodon's filter then lists every post (AccountStatusesFilter#tagged?);
+    // Kopje's page is the empty list of a name that normalizes to nothing (docs/mastodon-deviations.md).
+    const blank = await page(h, "/@alice/tagged/%20");
+    expect([blank.response.status, ["alpha", "bravo"].filter((word) => blank.html.includes(word))]).toEqual([200, []]);
+    // Past the bound: not found.
+    expect((await page(h, `/@alice/tagged/${"1".repeat(MAX_HASHTAG_NAME_LENGTH + 1)}`)).response.status).toBe(404);
+  });
+
+  // Mastodon's filter answers Status.none for a name that normalizes to nothing (account_statuses_filter.rb:104-112):
+  // nothing is read, no page follows, and a restored hashtag row of no name is never sought (#1888).
+  it("reads nothing for a tagged segment that normalizes to no name, on the page and the API", async () => {
+    const measure = async (posts: number) => {
+      const h = await community(["alice"]);
+      const { alice } = h.users;
+      await sql(
+        h.store,
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2)
+				INSERT INTO statuses (id, uri, account_id, visibility, published_at)
+				SELECT CAST(800000000000000000 + i AS TEXT), 'https://kopje.test/s/' || i, ?1, 'public', '2026-01-01T00:00:00.000Z'
+				FROM n`,
+        alice.id,
+        posts,
+      );
+      // A restored row naming the newest status's hashtag with no name.
+      await sql(
+        h.store,
+        "INSERT INTO status_tags (status_id, name, public) SELECT max(id), '', 1 FROM statuses WHERE account_id = ?",
+        alice.id,
+      );
+      const input = { handle: "alice", tab: { kind: "tagged", tag: "-" } as const, cursor: null, now: NOW };
+      const { output, rows } = await measuredRead(h, webProfilePage, input);
+      expect(output.status === "ok" ? [output.statuses, output.paging] : output).toEqual([
+        [],
+        { newest: null, oldest: null, more: false },
+      ]);
+      const { html } = await page(h, "/@alice/tagged/-");
+      expect(html).not.toContain("max_id=");
+      expect(html).not.toContain("min_id=");
+      const api = await h.request(`/api/v1/accounts/${alice.id}/statuses?tagged=-`);
+      expect([await api.json(), api.headers.get("link")]).toEqual([[], null]);
+      return rows;
+    };
+    // Past the window a page walks (readWindow), read the same as a few.
+    expect(await measure(2040)).toBe(await measure(1));
+  }, 60_000);
+
+  it("lists the posts with a featured key that is not a hashtag name at its url (#1888)", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    await post(h, alice, { status: "#_\u0301_ zulucheck" });
+    await post(h, alice, { status: "#cats yankeeother" });
+    const featured = await h.request("/api/v1/featured_tags", bearer(alice.token, json({ name: "_\u0301_" })));
+    expect(featured.status).toBe(200);
+    const url = new URL((await featured.json<{ url: string }>()).url);
+    expect(url.pathname).toBe("/@alice/tagged/__");
+    const { response, html } = await page(h, url.pathname);
+    expect(response.status).toBe(200);
+    expect(html).toContain("zulucheck");
+    expect(html).not.toContain("yankeeother");
   });
 
   it("reads the account’s own posts for a tagged page, not other accounts’ posts with the hashtag (RES-7)", async () => {

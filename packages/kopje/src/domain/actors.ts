@@ -15,7 +15,7 @@ import { ACTOR_ROW_COLUMN_MAP, actorPublished, type ActorRow } from "./actor-row
 import { accessAdminRefusal } from "./admin-authority";
 import { availableLocalSql, availableSql, followListsShownSql } from "./audience";
 import { type EmojiTag, localEmojiTags } from "./custom-emojis";
-import { taggedUrl } from "./featured-tags";
+import { listedFeaturedKey, taggedUrl } from "./featured-tags";
 import type { FollowerSigner } from "./follower-signer";
 import { ACTIVE_HALFYEAR_DAYS, activeCountSql, activeWindow } from "./instance";
 import { instanceDomainOf } from "./instance-domain";
@@ -370,7 +370,7 @@ export const featuredTagsOfActor = readOperation<
   if (owner === undefined) {
     return null;
   }
-  // Names read as list keys (tag-bounds.ts): a row either refuses (an import's) is left out.
+  // Names read as list keys (listedFeaturedKey, tag-bounds.ts): a row either refuses (an import's) is left out.
   return db
     .all<{ name: string | null; display_name: string | null }>(
       `SELECT ${listedTagNameSql("name")} AS name, ${listedTagNameSql("display_name")} AS display_name
@@ -378,7 +378,7 @@ export const featuredTagsOfActor = readOperation<
       owner.id,
     )
     .flatMap((row) => {
-      const name = listedTagName(row.name);
+      const name = listedFeaturedKey(row.name);
       const display = listedTagName(row.display_name);
       return name === null || display === null
         ? []

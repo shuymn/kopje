@@ -103,11 +103,13 @@ both paging ends at 19 digits (`LONGEST_PAGING`), the site facts and one stub at
   pages read through the Store RPC, their members at their profile caps but not every column at its bound, are a
   measurement beside it.
 - **The Featured tab's head** is the account and its featured hashtags, at most `MAX_FEATURED_TAGS` (10, the first by
-  id through `featured_tags_account_id`; a page reads no more rows than that, whatever an import holds; each count and
-  time read within its bound, RES-2); its endorsed accounts (at most `ENDORSEMENTS_PAGE_SIZE`, 40) are admitted
-  strictly after them, with no stub, by the same ceiling: the frame, the account, ten hashtags at their derived
-  maximum and one account at the account maximum fit `WEB_PAGE_BYTES` (`test/web-featured-page.test.ts`, "fits ten
-  hashtags and an account at their maxima beside the account").
+  id through `featured_tags_account_id`, passing over the imported keys that are exactly `.` or `..`, as TEXT or as a
+  BLOB, which no list shows; a page returns at most `MAX_FEATURED_TAGS` and its index seek visits at most
+  `MAX_FEATURED_TAGS + 4` candidates, whatever an import holds; each
+  count and time read within its bound, RES-2); its endorsed accounts (at most `ENDORSEMENTS_PAGE_SIZE`, 40) are
+  admitted strictly after them, with no stub, by the same ceiling: the frame, the account, ten hashtags at their
+  derived maximum and one account at the account maximum fit `WEB_PAGE_BYTES` (`test/web-featured-page.test.ts`, "fits
+  ten hashtags and an account at their maxima beside the account").
 - **The status page's thread** (none in the embed) follows its head, the status and its parent link: its first direct
   reply admitted or stubbed as a list's first item, then its ancestors (at most 40, the walk's cap), nearest first,
   strictly within half of what remains, so the farthest are left out first, then the rest of the replies (at most
