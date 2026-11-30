@@ -915,6 +915,12 @@ export function accountStatusesWithin(
   if (accountId === null) {
     return null;
   }
+  // A `tagged` that normalizes to no name names no hashtag: Mastodon's AccountStatusesFilter#hashtag_scope finds no
+  // Tag and answers Status.none (account_statuses_filter.rb:104-112), so nothing is read and no page follows. A stored
+  // hashtag of no name (only an import holds one) is never sought.
+  if (input.tagged !== null && normalizeTag(input.tagged) === "") {
+    return { page: { items: [], newest: null, oldest: null }, more: false };
+  }
   const cursor = statusPage(input.page);
   // An account the rule hides as a whole from the viewer (unavailable, or blocking them), or that they block, shows
   // nothing: decided once, so its history is never read. A mute or a domain block does not hide a profile.
