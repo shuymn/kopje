@@ -128,16 +128,19 @@ signed (VIS-3 in [threat-model.md](threat-model.md)); it carries no identity. Th
 hosts` lists the hosts, and `kopje-admin deliveries` the rows given up `host unavailable`.
 
 The oversized activity warning records an activity past `DELIVERY_BYTES` (983,040 bytes) that was delivered best effort
-rather than refused (RES-3 in [threat-model.md](threat-model.md) lists those activities). `type` is the activity's type
-(`other` for one Kopje does not write), and `copy` tells the two places apart. With `copy` `any`, `bytes` is the largest
-copy an addressee within the actor id bound receives, logged each time an intent's body is written past it: once it is
-recorded, and again when a profile Update still staging takes a newer document. An activity sent to its targets at once
-records no intent when it has none, and logs nothing; a retraction or an update staged in steps is recorded, and logged,
-before its targets are known, so it may log with none. An operation that fails after the row was written rolls the
-intent back but keeps the log. With `copy` `personal`, `bytes` is the body prepared for one personal copy to an imported
-account whose actor id is past that bound, logged at each confirmation before a send (a retry logs again), whether or
-not the send then happens. Neither proves a refusal: `kopje-admin deliveries` shows whether the inbox answered 413. The
-event carries no identity.
+rather than refused (RES-3 in [threat-model.md](threat-model.md) lists those activities). The log itself is best effort
+and never affects the write it follows. `type` is the activity's type (`other` for one Kopje does not write), and `copy`
+tells the two places apart. With `copy` `any`, `bytes` is the largest copy an addressee within the actor id bound
+receives, measured on the activity as parsed and written again, and logged once, when the intent is recorded. A profile
+Update that overwrites the document of one still staging is not logged again; the record-time log of that intent and its
+delivery status remain. A restored row whose stored JSON spells characters as escapes (`\u0061` for `a`) is measured
+smaller than it is stored, so it may pass the bound unlogged. An activity sent to its targets at once records no intent
+when it has none, and logs nothing; a retraction or an update staged in steps is recorded, and logged, before its
+targets are known, so it may log with none. An operation that fails after the row was written rolls the intent back but
+keeps the log. With `copy` `personal`, `bytes` is the body prepared for one personal copy to an imported account whose
+actor id is past that bound, logged at each confirmation before a send (a retry logs again), whether or not the send
+then happens. Neither proves a refusal: `kopje-admin deliveries` shows whether the inbox answered 413. The event carries
+no identity.
 
 `kopje-admin hosts` (`GET /admin/hosts`, `?after=<host>&limit=<1..100>`) lists the delivery hosts in host order, 100 a
 page (`--after <host>` reads the next): each host whose deliveries failed by its own doing since its last success, with
