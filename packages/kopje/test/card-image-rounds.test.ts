@@ -29,7 +29,7 @@ import { storeMaintenanceError } from "../src/platform/store-errors";
 import { CARD_IMAGE_BODY_LIMIT } from "../src/platform/stored-bounds";
 import { bearer, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { cardWorld, type CardWorld, pageWith } from "./card-image-helpers";
+import { bypassingBounds, cardWorld, type CardWorld, deleteStoredObjects, pageWith } from "./card-image-helpers";
 import { BUILD, deferred } from "./helpers";
 import { localRgba } from "./images-binding";
 import { atStoreTime, r2Keys } from "./media-helpers";
@@ -392,9 +392,7 @@ describe("the card image round", () => {
     // The backlog's rows share one rank (by id, test/card-images.test.ts); only the first request matters.
     expect(w.requests[0]).toBe(`GET ${fresh}`);
     expect(await presentedImage(w, id)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   it("gives the next round to a fresh image despite three refunds before their GET", async () => {
@@ -419,9 +417,7 @@ describe("the card image round", () => {
     w.clock.t = NOW + TICK + 1_000;
     expect(await w.imageRound({ store: () => store })).toMatchObject({ stored: 1 });
     expect(await presentedImage(w, fresh)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   it("keeps an already-due image claimable across a concurrent card record", async () => {
@@ -469,9 +465,7 @@ describe("the card image round", () => {
       w.clock.t = next;
       expect(await w.imageRound({ store: () => store })).toMatchObject({ claimed: 1, stored: 1 });
       expect(await presentedImage(w, fresh)).toMatch(STORED_IMAGE);
-      for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-        await env.MEDIA.delete(`files/${row.token}/full`);
-      }
+      await deleteStoredObjects(w);
     },
   );
 
@@ -490,17 +484,15 @@ describe("the card image round", () => {
     }
     w.clock.t = NOW - 1;
     const copy = await postWithImage(w, `${SITE}copy`, IMAGE);
+    // The refund was due at once (its day nearly over then), and the join keeps that due time.
     w.clock.t = NOW;
     await w.imageRound();
     w.clock.t = NOW + TICK;
     await w.imageRound();
-    // The refunded row is due a hold after its claim's hold end.
     w.clock.t = NOW + 2 * TICK;
     await w.imageRound();
     expect(await presentedImage(w, copy)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   it("gives an older healthy image a slot despite two cohorts of newer refunds, within the rounds the backoff allows", async () => {
@@ -538,9 +530,7 @@ describe("the card image round", () => {
       expect(round.stored, `round ${k}`).toBe(k === bound ? 1 : 0);
     }
     expect(await presentedImage(w, healthy)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   it("lets an unstarted healthy image run in the next round despite a newer image whose put stops every round", async () => {
@@ -554,9 +544,7 @@ describe("the card image round", () => {
     w.clock.t = NOW + 1 + TICK;
     expect(await w.imageRound(deps)).toMatchObject({ stored: 1 });
     expect(await presentedImage(w, healthy)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   it("stores an unstarted image on the last tick of its day after one stopped round", async () => {
@@ -575,9 +563,7 @@ describe("the card image round", () => {
     w.clock.t = NOW + TICK;
     await w.imageRound(deps);
     expect(await presentedImage(w, healthy)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   // The image's day ends `end` after NOW; one transient policy failure refunds the first claim, at `first`; the later
@@ -605,9 +591,7 @@ describe("the card image round", () => {
     }
     expect(stored).toBe(1);
     expect(await presentedImage(w, healthy!)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
-    }
+    await deleteStoredObjects(w);
   });
 
   it("stores older healthy images despite a newer malformed pending row", async () => {
@@ -615,16 +599,9 @@ describe("the card image round", () => {
     await withImages(w, CARD_IMAGE_ROUND_CLAIMS + 1);
     // The rows share one rank, so the highest id comes first: it is past a bound no other term reads.
     const rows = await w.images();
-    const [trigger] = await sql<{ sql: string }>(
-      w.h.store,
-      "SELECT sql FROM sqlite_master WHERE name = 'card_images_bounds_update'",
+    await bypassingBounds(w, "card_images_bounds_update", () =>
+      sql(w.h.store, "UPDATE card_images SET width = 0 WHERE id = ?", rows.at(-1)!.id),
     );
-    await sql(w.h.store, "DROP TRIGGER card_images_bounds_update");
-    try {
-      await sql(w.h.store, "UPDATE card_images SET width = 0 WHERE id = ?", rows.at(-1)!.id);
-    } finally {
-      await sql(w.h.store, trigger!.sql);
-    }
     expect(await w.imageRound()).toMatchObject({ claimed: CARD_IMAGE_ROUND_CLAIMS, stored: CARD_IMAGE_ROUND_CLAIMS });
     const left = await w.images();
     expect(left.map((row) => row.id)).not.toContain(rows.at(-1)!.id);

@@ -5229,8 +5229,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer malformed pending row", "fetches a
   fresh image despite three re-shares", "gives an older healthy image a slot despite two cohorts", "lets an unstarted
   healthy image run in the next round", "stores an unstarted image on the last tick of its day", "retries an image
-  refunded once on the last tick of its day", "stores a recovered
-  image a fresh card joins just before its day ends", "9422
+  refunded once", "stores a recovered image a fresh card joins just before its day ends", "9422
   leaves the claim unattempted", "9422 from the RGBA output keeps the
   image without a blurhash", "stores an image without a blurhash, and stops the round, when the share runs out between
   its outputs", "an RGBA output given up keeps its slot", "cancels an RGBA read given up", "a stalled

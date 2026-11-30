@@ -200,21 +200,21 @@ const WALKED = `${ID_SQL} AS id, CASE WHEN NOT (${cardUrlPastSql("source_url", f
 	${storedCountSql("attempts", CARD_IMAGE_MAX_ATTEMPTS)} AS attempts, ${storedCountSql("claim")} AS claim,
 	${storedCountSql("enqueued_at")} AS enqueued`;
 
-// The walk's rows: the pending ones within their day (enqueued at or after ?1, the expiry's cutoff; the expiry takes
+// The walk's rows (the clause after FROM card_images): the pending ones within their day (enqueued at or after ?1, the expiry's cutoff; the expiry takes
 // the older ones), the one a card needed last first, ties by the higher id: a backward range of card_images_expiry,
 // whose entries hold (enqueued_at, id) (card_images has no rowid; its key is id), without a sort. The id is qualified,
 // since a bare one would name WALKED's projection, which the index does not order. Both statements that read it (the
 // walk and the delete of the rows whose id fails its projection, before the loop changes any) take this tail, so with
 // the same ?1 in one transaction they pick the same rows. At most CARD_IMAGE_CLAIM_WALK rows are read, rows not due
 // (open holds) among them.
-const WALK_SQL = `FROM card_images INDEXED BY ${CARD_IMAGE_EXPIRY_INDEX} WHERE due_at IS NOT NULL AND enqueued_at >= ?1
+const WALK_SQL = `INDEXED BY ${CARD_IMAGE_EXPIRY_INDEX} WHERE due_at IS NOT NULL AND enqueued_at >= ?1
 	ORDER BY enqueued_at DESC, card_images.id DESC LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
 
-// The fallback's rows, when the ranked walk read a full window and found none it could claim (every row held, waiting
+// The fallback's rows (the clause after FROM card_images), when the ranked walk read a full window and found none it could claim (every row held, waiting
 // or dropped): the due ones by (due_at, id), the order main walks, at most CARD_IMAGE_CLAIM_WALK, a forward range of
 // card_images_due without a sort (?2: now; ?1 unused, so it binds as the walk does). Held and waiting rows are not in
 // the range, so it reads none the window skipped; one past its day is dropped, as the expiry would.
-const DUE_SQL = `FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at IS NOT NULL AND due_at <= ?2
+const DUE_SQL = `INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at IS NOT NULL AND due_at <= ?2
 	AND ?1 IS NOT NULL ORDER BY due_at, card_images.id LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
 
 // Whether no status_cards row names the image ?1: one seek of the link index.
@@ -297,19 +297,24 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   out.collected = collected ?? 0;
   const shareLeft = Number.isSafeInteger(share) && share > 0 ? Math.max(0, share - used(db, now)) : 0;
   const given: unknown[] = (Array.isArray(tokens) ? tokens : []).slice(0, CARD_IMAGE_ROUND_CLAIMS);
-  const claimable = Math.min(CARD_IMAGE_ROUND_CLAIMS, given.length, shareLeft);
+  const claimable = Math.min(given.length, shareLeft);
   // C2: with no share left, nothing is walked or claimed.
   if (claimable === 0) {
     return out;
   }
-  // `select`: the rows' projections over `rows` (the window's or the fallback's).
-  const read = (select: string, rows: string): Walked[] => {
-    const walked = db.all<Walked>(select, cutoff, now);
+  // The projections of `rows` (WALK_SQL or DUE_SQL), each row classified in SQL as the loop reads it.
+  const read = (rows: string): Walked[] => {
+    const walked = db.all<Walked>(
+      `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
+		${cardImagePastBoundSql("card_images")} AS past FROM card_images ${rows}`,
+      cutoff,
+      now,
+    );
     // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same rows, before the
     // loop changes any of them, unless it is an open hold.
     if (walked.some((row) => row.id === null && row.held !== 1)) {
       db.run(
-        `DELETE FROM card_images WHERE id IN (SELECT id ${rows}) AND ${ID_SQL} IS NULL AND NOT ${OPEN_HOLD_SQL}`,
+        `DELETE FROM card_images WHERE id IN (SELECT id FROM card_images ${rows}) AND ${ID_SQL} IS NULL AND NOT ${OPEN_HOLD_SQL}`,
         cutoff,
         now,
       );
@@ -372,18 +377,10 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
     out.claims.push({ id, claim: claimed, token, sourceUrl: url });
     return out.claims.length < claimable && next < given.length;
   };
-  const walk = read(
-    `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
-		${cardImagePastBoundSql("card_images")} AS past ${WALK_SQL}`,
-    WALK_SQL,
-  );
+  const walk = read(WALK_SQL);
   if (walk.every(consider) && walk.length === CARD_IMAGE_CLAIM_WALK && next === 0) {
-    // E2: a full window with no row to claim; the due rows behind it, as main walks them.
-    read(
-      `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
-		${cardImagePastBoundSql("card_images")} AS past ${DUE_SQL}`,
-      DUE_SQL,
-    ).every(consider);
+    // A full ranked window that reached no token: the due rows behind it, as main walks them.
+    read(DUE_SQL).every(consider);
   }
   return out;
 });

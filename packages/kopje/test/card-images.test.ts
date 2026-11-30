@@ -22,7 +22,7 @@ import { ORPHAN_GRACE_MS, RECONCILE_BATCH } from "../src/domain/media";
 import { SAFE_INTEGER_MAX } from "../src/platform/stored-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { cardWorld, type CardWorld, pageWith } from "./card-image-helpers";
+import { bypassingBounds, cardWorld, type CardWorld, pageWith } from "./card-image-helpers";
 import { BUILD } from "./helpers";
 import { atStoreTime } from "./media-helpers";
 import { type PlannedStatement, plannedRun, scansOf, staleStatistics } from "./read-helpers";
@@ -116,8 +116,8 @@ async function rankOpposite(w: CardWorld, ids: readonly string[]) {
 // The walk's index grown on both sides of its window: 5,000 unreferenced pending rows within their day but enqueued
 // before every other row, all at one time (ids 5…, a group of equal rank ordered by id), and 5,000 past their day
 // (ids 8…, enqueued at 0, due far later: only the expiry takes them, at most CARD_IMAGE_EXPIRE_BATCH a claim).
-const GROWN_AT = NOW - 10_000;
 async function grownImages(w: CardWorld) {
+  const GROWN_AT = NOW - 10_000;
   await sql(
     w.h.store,
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
@@ -127,15 +127,6 @@ async function grownImages(w: CardWorld) {
     GROWN_AT,
     NOW + CARD_IMAGE_EXPIRE_MS,
   );
-}
-
-// Runs `write` with the trigger `name` dropped, then creates it again as it was: a row past its stored bound, as an
-// import with the triggers bypassed leaves it.
-async function bypassingBounds(w: CardWorld, name: string, write: () => Promise<unknown>) {
-  const [trigger] = await sql<{ sql: string }>(w.h.store, "SELECT sql FROM sqlite_master WHERE name = ?", name);
-  await sql(w.h.store, `DROP TRIGGER ${name}`);
-  await write();
-  await sql(w.h.store, trigger!.sql);
 }
 
 const imageRow = async (w: CardWorld, id: string) => (await w.images()).find((row) => row.id === id);
@@ -754,6 +745,27 @@ describe("the claim (claimCardImages)", () => {
     },
   );
 
+  it("deletes a fallback row whose id fails its projection among the rows the fallback read, and claims the next", async () => {
+    const w = await cardWorld();
+    const [bad, healthy, ...waiting] = await seedPending(w, 1, CARD_IMAGE_CLAIM_WALK + 2);
+    // The 64 newer rows each waiting out a refund; behind them two due rows, the earlier due one's id past its rule.
+    await ranked(w, [bad!, healthy!, ...waiting], [NOW - 2000, NOW - 1000, ...waiting.map((_, k) => NOW - k)]);
+    await dueImages(
+      w,
+      [bad!, healthy!, ...waiting],
+      [NOW - 30_000, NOW - 20_000, ...waiting.map(() => NOW + CARD_IMAGE_HOLD_MS)],
+    );
+    await bypassingBounds(w, "card_images_bounds_update", () =>
+      sql(w.h.store, "UPDATE card_images SET id = id || 'x' WHERE id = ?", bad!),
+    );
+    const result = await claim(w, [token(1)]);
+    expect(result.claims.map((c) => c.id)).toEqual([healthy]);
+    expect(await sql(w.h.store, "SELECT id FROM card_images WHERE id = ?", `${bad!}x`)).toEqual([]);
+    expect(await sql(w.h.store, "SELECT count(*) AS n FROM card_images WHERE due_at > ?", NOW)).toEqual([
+      { n: CARD_IMAGE_CLAIM_WALK + 1 },
+    ]);
+  });
+
   it(
     "deletes a walked row whose id fails its projection among the same rows the walk read, by the expiry index backward",
     { timeout: 120_000 },
@@ -1255,7 +1267,7 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
     expect(await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 5 })).toEqual({
       held: true,
     });
-    // The attempt given back; due one hold after the claim's hold end, and not walked before it, nor at the hold end.
+    // The attempt given back; due one hold after the claim's hold end: the ranked walk skips it until then.
     expect((await w.images())[0]).toMatchObject({ due_at: NOW + 2 * CARD_IMAGE_HOLD_MS, attempts: 0, claim: 1 });
     w.clock.t = NOW + 10;
     expect((await claim(w, [token(2)])).claims).toEqual([]);
