@@ -70,15 +70,17 @@ function tabFilters(
   }
 }
 
-// Whether /@username/tagged/:tag serves the segment `tag`, the one rule of the route and of the Featured tab's links
-// (featured.ts): any segment of at most MAX_HASHTAG_NAME_LENGTH UTF-16 code units. Its page lists the account's posts
-// with the segment's normalized name (normalizeTag, as the read seeks it), an empty list when there are none, also for
-// a segment that normalizes to nothing: Mastodon's route serves any segment (config/routes.rb:167), and its filter
-// reads the posts of Tag.find_normalized, none when no hashtag matches (account_statuses_filter.rb:104-112). Every
-// featured key is within the bound (withinTagNameBound), so the tab links each. The bound holds the page's heading, the
-// segment as typed, to that many code units: at most 5 bytes each once HTML-escaped (`&amp;`), within the rendering
-// allowance of WEB_PAGE_BYTES.
-export function taggedTabServes(tag: string): boolean {
+// Whether /@username/tagged/:tag serves the segment `tag`: any segment of at most MAX_HASHTAG_NAME_LENGTH UTF-16 code
+// units. Its page lists the account's posts with the segment's normalized name (normalizeTag, as the read seeks it),
+// an empty list when there are none, also for a segment that normalizes to nothing: Mastodon's route serves any
+// segment (config/routes.rb:167), and its filter reads the posts of Tag.find_normalized, none when no hashtag matches
+// (account_statuses_filter.rb:104-112); the read reads nothing then (timelines.ts accountStatusesWithin). Every
+// featured key a list reads is within the bound (listedFeaturedKey, withinTagNameBound), so the Featured tab
+// (featured.ts) links each. The bound is an input bound on what the page renders besides its read: the heading, the
+// segment as typed, at most 6 bytes a code unit once HTML-escaped (`&quot;`), and four percent-encoded copies in its
+// links (canonical, og:url and the pager's two), at most 9 bytes a code unit each, some 42 KB within the markup
+// allowance of a page's HTML (test/web-page-maxima.test.ts).
+function taggedTabServes(tag: string): boolean {
   return tag.length <= MAX_HASHTAG_NAME_LENGTH;
 }
 

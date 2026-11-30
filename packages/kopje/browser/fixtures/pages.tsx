@@ -482,8 +482,8 @@ const ELEMENTS: Record<PageName, Child> = {
       site={site}
     />
   ),
-  // The Featured tab: a hashtag with its page, an imported name that has none, two endorsed accounts (one on another
-  // server) and a page past them.
+  // The Featured tab: two hashtags (one an imported display name that is not a hashtag), two endorsed accounts (one on
+  // another server) and a page past them.
   featured: (
     <FeaturedPage
       shell={false}
@@ -495,7 +495,7 @@ const ELEMENTS: Record<PageName, Child> = {
         },
         {
           featured: { name: "a-b", statuses_count: "1" },
-          key: null,
+          key: "ab",
         },
       ]}
       accounts={[

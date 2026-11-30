@@ -4,7 +4,7 @@ import { accountEndorsementsWithin } from "../endorsements";
 import { accountFeaturedKeysOf, type FeaturedTag, MAX_FEATURED_TAGS } from "../featured-tags";
 import { admitMandatory, admitStrict, pageBudget, WEB_PAGE_BYTES } from "./budget";
 import { type PageCursor, type Paging, LONGEST_PAGING, pagingOf } from "./paging";
-import { localPageAccount, taggedTabServes } from "./profile";
+import { localPageAccount } from "./profile";
 import { localUsername, pagePresent, pageRead, type Site } from "./site";
 
 // The endorsed accounts a page lists at a time: the API's default page, as for the follow lists.
@@ -12,9 +12,9 @@ export const ENDORSEMENTS_PAGE_SIZE = 40;
 
 export type FeaturedInput = { handle: string; cursor: PageCursor };
 
-// A featured hashtag as the API presents it, and its stored key when the account's tagged route accepts it
-// (taggedTabServes), else null.
-export type FeaturedTagLink = { featured: FeaturedTag; key: string | null };
+// A featured hashtag as the API presents it, and its stored key, which names its link: the account's tagged page
+// serves every key a featured list reads (listedFeaturedKey, within taggedTabServes' bound).
+export type FeaturedTagLink = { featured: FeaturedTag; key: string };
 
 export type FeaturedPage =
   | {
@@ -66,10 +66,7 @@ export function featuredPageWithin(db: Db, input: FeaturedInput, site: Site, ans
     answerBytes,
   );
   admitMandatory(budget, account);
-  const tags = accountFeaturedKeysOf(db, row.id, present.origin, MAX_FEATURED_TAGS).map(({ featured, key }) => ({
-    featured,
-    key: taggedTabServes(key) ? key : null,
-  }));
+  const tags = accountFeaturedKeysOf(db, row.id, present.origin, MAX_FEATURED_TAGS);
   admitMandatory(budget, tags);
   const list = accountEndorsementsWithin(
     db,

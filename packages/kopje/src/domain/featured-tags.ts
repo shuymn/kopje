@@ -97,10 +97,19 @@ export function taggedUrl(origin: string, acct: string, name: string): string {
   return `${origin}${taggedPath(acct, name)}`;
 }
 
-// The rows of a list (LISTED_FEATURED_COLUMNS) with their names decoded, those the list bound refuses left out.
+// The stored key of a featured hashtag as every list of them reads it (the API, the Featured tab, the actor's
+// featuredTags): listedTagName's, or null also for `.` and `..`, which only an import stores and whose url
+// (taggedUrl) a URL parser reads as a dot segment, so it would name another page.
+export function listedFeaturedKey(key: string | null): string | null {
+  const name = listedTagName(key);
+  return name === "." || name === ".." ? null : name;
+}
+
+// The rows of a list (LISTED_FEATURED_COLUMNS) with their names decoded, those listedFeaturedKey and the list bound
+// refuse left out.
 function listedFeatured(rows: readonly FeaturedRow[]): FeaturedRow[] {
   return rows.flatMap((row) => {
-    const name = listedTagName(row.name);
+    const name = listedFeaturedKey(row.name);
     const display = listedTagName(row.display_name);
     return name === null || display === null ? [] : [{ ...row, name, display_name: display }];
   });

@@ -69,7 +69,7 @@ export const FeaturedPage: FC<FeaturedView> = ({ account, tags, accounts, cursor
             <FeaturedTags
               tags={tags.map(({ featured, key }) => ({
                 name: featured.name,
-                href: key === null ? null : taggedPath(account.username, key),
+                href: taggedPath(account.username, key),
                 count: Number(featured.statuses_count),
               }))}
             />

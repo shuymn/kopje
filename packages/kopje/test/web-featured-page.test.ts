@@ -29,7 +29,7 @@ import {
 } from "../src/platform/stored-bounds";
 import { FeaturedPage } from "../src/web/pages/featured";
 import { STRINGS } from "../src/web/strings";
-import { setSetting, sql } from "./api-helpers";
+import { bearer, setSetting, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { C } from "./budget-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -423,8 +423,8 @@ describe("the Featured tab’s hashtags", () => {
       content: "<p>a cat post</p>",
       tags: ["cats"],
     });
-    // Per account, its featured rows and, for each, its label, the path of its API url, whether the page links it and
-    // the status that path answers. alice: a written key, a key that needs encoding, one with no post, and two keys
+    // Per account, its featured rows and, for each, its label, the path of its API url, which the page links, and the
+    // status that path answers. alice: a written key, a key that needs encoding, one with no post, and two keys
     // that are not hashtag names: __, the key a writer stores for _\u0301_, and an imported a-b, which no writer stores
     // and whose page lists the posts with ab, its normalized name, as Mastodon's (#1888). bob: an imported key
     // under another display name, the same key as alice's (keys are per account, migrations/0016_tags.sql). carol: an
@@ -434,22 +434,22 @@ describe("the Featured tab’s hashtags", () => {
         username: "alice",
         id: alice.id,
         rows: [
-          { name: "cats", display: "Cats", path: "/@alice/tagged/cats", linked: true, status: 200 },
-          { name: "猫", display: "猫", path: "/@alice/tagged/%E7%8C%AB", linked: true, status: 200 },
-          { name: "walks", display: "walks", path: "/@alice/tagged/walks", linked: true, status: 200 },
-          { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b", linked: true, status: 200 },
-          { name: "__", display: "_\u0301_", path: "/@alice/tagged/__", linked: true, status: 200 },
+          { name: "cats", display: "Cats", path: "/@alice/tagged/cats", status: 200 },
+          { name: "猫", display: "猫", path: "/@alice/tagged/%E7%8C%AB", status: 200 },
+          { name: "walks", display: "walks", path: "/@alice/tagged/walks", status: 200 },
+          { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b", status: 200 },
+          { name: "__", display: "_\u0301_", path: "/@alice/tagged/__", status: 200 },
         ],
       },
       {
         username: "bob",
         id: bob.id,
-        rows: [{ name: "cats", display: "Dogs", path: "/@bob/tagged/cats", linked: true, status: 200 }],
+        rows: [{ name: "cats", display: "Dogs", path: "/@bob/tagged/cats", status: 200 }],
       },
       {
         username: "carol",
         id: carol.id,
-        rows: [{ name: "dogs", display: "a-b", path: "/@carol/tagged/dogs", linked: true, status: 200 }],
+        rows: [{ name: "dogs", display: "a-b", path: "/@carol/tagged/dogs", status: 200 }],
       },
     ];
     let next = 0;
@@ -463,7 +463,7 @@ describe("the Featured tab’s hashtags", () => {
       expect(api.map((tag) => new URL(tag.url).pathname)).toEqual(rows.map((row) => row.path));
       const page = shown(await (await h.request(`/@${username}/featured`)).text());
       expect(page.tags.map(({ name, href }) => ({ name, href }))).toEqual(
-        rows.map((row) => ({ name: `#${row.display}`, href: row.linked ? row.path : null })),
+        rows.map((row) => ({ name: `#${row.display}`, href: row.path })),
       );
       // Each linked path answers 200, an empty list for a hashtag with no post.
       for (const row of rows) {
@@ -471,6 +471,29 @@ describe("the Featured tab’s hashtags", () => {
       }
     }
     expect(await (await h.request("/@alice/tagged/cats")).text()).toContain("a cat post");
+  });
+
+  // A URL parser reads /@alice/tagged/. and /@alice/tagged/.. as dot segments (/@alice/tagged/ and /@alice/), so a
+  // featured hashtag of such a key (only an import stores one) has no url of its own: the lists leave it out (#1888).
+  it("leaves out an imported key of . or .., from the API and the tab", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    expect(new URL("https://kopje.test/@alice/tagged/..").pathname).toBe("/@alice/");
+    const rows = [
+      { name: ".", display: "Dot" },
+      { name: "cats", display: "Cats" },
+      { name: "..", display: "Dots" },
+      { name: "...", display: "More" },
+    ];
+    for (const [i, row] of rows.entries()) {
+      await feature(h, alice.id, i + 1, row);
+    }
+    const api = await (await h.request(`/api/v1/accounts/${alice.id}/featured_tags`)).json<{ url: string }[]>();
+    const own = await (await h.request("/api/v1/featured_tags", bearer(alice.token))).json<{ url: string }[]>();
+    const paths = ["/@alice/tagged/cats", "/@alice/tagged/..."];
+    expect(api.map((tag) => new URL(tag.url).pathname)).toEqual(paths);
+    expect(own.map((tag) => new URL(tag.url).pathname).toSorted()).toEqual(paths.toSorted());
+    expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.href)).toEqual(paths);
   });
 });
 

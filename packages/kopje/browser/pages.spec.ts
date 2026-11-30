@@ -354,7 +354,7 @@ const HOLDS: [page: PageName, selector: string, count: number][] = [
   // The Featured tab: the current tab, a hashtag linked and one that is not, endorsed accounts and their pager.
   ["featured", 'nav.tabs > a[aria-current="page"]', 1],
   ["featured", 'ul.hashtags > li > a[href="/@alice/tagged/walks"]', 1],
-  ["featured", "ul.hashtags > li > span.name", 1],
+  ["featured", "ul.hashtags > li > a", 2],
   ["featured", "ul.accounts > li .who", 2],
   ["featured", ".pager a.btn", 1],
   // A collection's page: its heading above the owner's row, its hashtag linked, its members as rows in one card and
