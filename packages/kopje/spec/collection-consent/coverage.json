@@ -1,12 +1,12 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "4cc0957a0a43346849b44d92a894c4f5a3651e5a",
+  "confirmed": "253e1328d31c48d85a8481a95a0eb59190e43495",
   "files": [
     {
       "path": "src/store.ts",
       "functions": ["Store.receiveActivity"],
       "spec": "CollectionConsent.tla KRecv: one inbound activity, one Store transaction",
-      "blob": "54cf241aff1fb2e0f65e1d97978897727a409d14"
+      "blob": "745b089fab8cd61f4d94a096e5c81b08a8ed6a40"
     },
     {
       "path": "src/domain/inbox.ts",
@@ -69,7 +69,7 @@
       "path": "src/domain/collections.ts",
       "functions": ["severCollections", "pruneCollectionItems"],
       "spec": "CollectionConsentKopje.tla Block (K8, an ordinary Block with the row's Delete), Cleanup (K10) and Evict; MemberGone (K9) is model-only",
-      "blob": "5ae96e09254ea7d72b4f198e20e1b67cd2975219"
+      "blob": "bfb717790f34538d36dcfc23965670fc7571a477"
     },
     {
       "path": "src/domain/collection-documents.ts",
