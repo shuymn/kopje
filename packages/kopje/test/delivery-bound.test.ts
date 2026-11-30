@@ -15,14 +15,15 @@ import { deliveredBytes, PERSONAL_COPY_BYTES } from "../src/domain/deliveries";
 import { noteQuote } from "../src/domain/quotes";
 import { DELIVERY_ADMISSION, isPrepared, preparePost, writeNoteRows } from "../src/domain/statuses";
 import { deliveryRound } from "../src/jobs/deliver";
-import { ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
+import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { LEGACY_EMPTY_KEK } from "./federation-helpers";
 import { BUILD } from "./helpers";
-import { ALICE, DAVE, PUBLIC } from "./inbox-status-helpers";
+import { mastodonActor } from "./inbox-helpers";
+import { ALICE, AS, create, DAVE, followed, mastodonNote, nextId, PUBLIC, statusRow } from "./inbox-status-helpers";
 import { mentionWorld, type MentionWorld, plainActor } from "./mention-helpers";
-import { deliveryDeps } from "./quote-helpers";
+import { deliveryDeps, quoteAccept } from "./quote-helpers";
 import { remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
 // RES-3's DELIVERY_BYTES (src/domain/answer-bytes.ts): what the author starts (a post, a schedule, a content edit) is
@@ -628,6 +629,39 @@ describe("a schedule's trial (AC1, D5)", () => {
     expect(await publishRound(w)).toMatchObject({ published: 1, dropped: 0, failed: 0 });
     const [create] = await storedActivities(w);
     expect(deliveredBytes(create!.activity, false)).toBe(trial!.bytes);
+  }, 120_000);
+});
+
+describe("an Accept of our QuoteRequest (AC6)", () => {
+  it("is ignored with a result past ACTIVITY_ID_LIMIT, and applied at it (P16)", async () => {
+    const w = await world();
+    const bob = await mastodonActor(w.t.web, "bob");
+    await followed(w.t, bob);
+    const theirs = mastodonNote(bob, { interactionPolicy: { canQuote: { automaticApproval: [PUBLIC] } } });
+    expect(await w.t.post(bob, create(bob, theirs))).toBe(202);
+    w.t.web.serve(theirs.id, { "@context": AS, ...theirs });
+    const quoted = (await statusRow(w.t.store, theirs.id))!.id;
+    const mine = await answer(w.post({ status: "look", visibility: "public", quoted_status_id: quoted }));
+    expect(mine.status).toBe(200);
+    const quote = () =>
+      sql<{ state: string; approval_uri: string | null }>(
+        w.t.store,
+        "SELECT state, approval_uri FROM quotes WHERE status_id = ?",
+        mine.body.id as string,
+      );
+    expect(await quote()).toEqual([{ state: "pending", approval_uri: null }]);
+    const updates = async () => (await storedActivities(w)).filter((s) => s.activity.type === "Update");
+    const stamp = (bytes: number) => {
+      const prefix = `${bob.uri}/quote_authorizations/${nextId()}-`;
+      return prefix + "s".repeat(bytes - prefix.length);
+    };
+    expect(await w.t.post(bob, quoteAccept(bob, mine.body.uri as string, stamp(ACTIVITY_ID_LIMIT + 1)))).toBe(202);
+    expect(await quote()).toEqual([{ state: "pending", approval_uri: null }]);
+    expect(await updates()).toEqual([]);
+    const within = stamp(ACTIVITY_ID_LIMIT);
+    expect(await w.t.post(bob, quoteAccept(bob, mine.body.uri as string, within))).toBe(202);
+    expect(await quote()).toEqual([{ state: "accepted", approval_uri: within }]);
+    expect(await updates()).toHaveLength(1);
   }, 120_000);
 });
 
