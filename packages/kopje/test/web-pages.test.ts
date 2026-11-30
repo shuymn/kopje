@@ -384,6 +384,21 @@ describe("profile page", () => {
     }
   });
 
+  it("lists the posts with a featured key that is not a hashtag name at its url (#1888)", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    await post(h, alice, { status: "#_\u0301_ zulucheck" });
+    await post(h, alice, { status: "#cats yankeeother" });
+    const featured = await h.request("/api/v1/featured_tags", bearer(alice.token, json({ name: "_\u0301_" })));
+    expect(featured.status).toBe(200);
+    const url = new URL((await featured.json<{ url: string }>()).url);
+    expect(url.pathname).toBe("/@alice/tagged/__");
+    const { response, html } = await page(h, url.pathname);
+    expect(response.status).toBe(200);
+    expect(html).toContain("zulucheck");
+    expect(html).not.toContain("yankeeother");
+  });
+
   it("reads the account’s own posts for a tagged page, not other accounts’ posts with the hashtag (RES-7)", async () => {
     const measure = async (others: number) => {
       const h = await community(["alice"]);
