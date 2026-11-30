@@ -15,7 +15,7 @@ export function registerStoreSql(sql: SqlStorage): void {
 }
 
 // The part of a cursor Db uses: toArray (all, unmetered), rowsWritten (run) and iteration (iterate).
-export type DbCursor = { toArray(): Row[]; readonly rowsWritten: number; [Symbol.iterator](): Iterator<Row> };
+type DbCursor = { toArray(): Row[]; readonly rowsWritten: number; [Symbol.iterator](): Iterator<Row> };
 
 // A registered handle whose statements run through `exec`, for a test that observes the Store's statements over its
 // own handle `real`; throws unless `real` is registered. It gives nothing a holder of `real` lacks: that holder can

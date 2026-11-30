@@ -1,15 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import {
-  Db,
-  Db as Database,
-  RowCapExceeded,
-  RowMeter,
-  rowHeapBytes,
-  STORE_DOMAIN_SQL,
-  storeSqlView,
-} from "../src/db/sql";
+import { Db, RowCapExceeded, RowMeter, rowHeapBytes, STORE_DOMAIN_SQL, storeSqlView } from "../src/db/sql";
 import {
   type ConfiguredDomain,
   configuredDomain,
@@ -122,7 +114,6 @@ describe("the configured domain's source (#1815)", () => {
     const refusals = await runInDurableObject(store, (_instance, state) => {
       const attempts = {
         direct: () => configuredDomain(new Db(lyingSql())),
-        aliased: () => configuredDomain(new Database(lyingSql())),
         operation: () => decide.run(lyingSql(), null, (fn) => state.storage.transactionSync(fn)),
       };
       const outcome = (attempt: () => ConfiguredDomain): string => {
@@ -134,7 +125,6 @@ describe("the configured domain's source (#1815)", () => {
       };
       return {
         direct: outcome(attempts.direct),
-        aliased: outcome(attempts.aliased),
         operation: outcome(attempts.operation),
       };
     });
@@ -142,7 +132,7 @@ describe("the configured domain's source (#1815)", () => {
       namesOf(decide.run(state.storage.sql, null, (fn) => state.storage.transactionSync(fn))),
     );
     expect({ refusals, before }).toEqual({
-      refusals: { direct: "TypeError", aliased: "TypeError", operation: "TypeError" },
+      refusals: { direct: "TypeError", operation: "TypeError" },
       before: { kopje: false, evil: false },
     });
   });

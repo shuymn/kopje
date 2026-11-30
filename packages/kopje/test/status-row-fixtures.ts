@@ -408,7 +408,7 @@ export function recordingSql(real: SqlStorage): { sql: SqlStorage; reads: string
   const reads: string[] = [];
   const sql = storeSqlView(real, (query, ...params) => {
     reads.push(query);
-    return watchedCursor(real.exec(query, ...params), () => {});
+    return real.exec(query, ...params);
   });
   return { sql, reads };
 }

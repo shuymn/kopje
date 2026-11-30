@@ -245,18 +245,14 @@ export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[],
   );
 }
 
-// A cursor for a test's SqlStorage wrapper, over `cursor`: toArray, one and row-by-row iteration (Db.iterate), with
-// `done` called once per statement after its read (once a stepped statement is done or abandoned) and `seen` given
-// the rows it returned. A write's statement (Db.run, which reads only rowsWritten: workerd runs it to completion at
+// A cursor for a test's SqlStorage wrapper, over `cursor`: toArray and row-by-row iteration (Db.iterate), with `done`
+// called once per statement after its read (once a stepped statement is done or abandoned) and `seen`, when given, the
+// rows it returned (a stepped statement's buffered only then). A write's statement (Db.run, which reads only rowsWritten: workerd runs it to completion at
 // exec) is done when rowsWritten is read, so its reads (subqueries, triggers) are counted too.
-export function watchedCursor(
-  cursor: SqlStorageCursor<SqlRow>,
-  done: () => void,
-  seen: (rows: SqlRow[]) => void = () => {},
-) {
+export function watchedCursor(cursor: SqlStorageCursor<SqlRow>, done: () => void, seen?: (rows: SqlRow[]) => void) {
   let counted = false;
   const finished = (rows: SqlRow[]) => {
-    seen(rows);
+    seen?.(rows);
     if (!counted) {
       counted = true;
       done();
@@ -265,10 +261,6 @@ export function watchedCursor(
   };
   return {
     toArray: () => finished(cursor.toArray()),
-    one: () => finished([cursor.one()])[0]!,
-    get rowsRead() {
-      return cursor.rowsRead;
-    },
     get rowsWritten() {
       const written = cursor.rowsWritten;
       finished([]);
@@ -288,7 +280,7 @@ export function watchedCursor(
           const step = cursor.next();
           if (step.done === true) {
             close();
-          } else {
+          } else if (seen !== undefined) {
             rows.push(step.value);
           }
           return step;

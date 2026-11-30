@@ -2,10 +2,10 @@ import { packagePath } from "./paths.js";
 
 // Only the Store's own SQLite decides the instance's domain (src/db/sql.ts storeDomainRow; #1815, VIS-33): the handle
 // the Store's constructor registers, and views a test derives from it. So only src/store.ts imports registerStoreSql,
-// and no module under src/ imports storeSqlView. A binding counts by the name it imports, whatever its local name; a
-// namespace import, a literal import() or require() and a re-export (`export *`, or one naming either) of src/db/sql
-// are refused too, as each hands the module's every export on. A computed import() is kopje/layering's refusal, on
-// the same modules. The root .oxlintrc.json turns both on for every source module under packages/kopje/src, and
+// and no module under src/ imports storeSqlView. A binding counts by the name it imports, whatever its local name. A
+// namespace import, a literal import() or require() and `export *` of src/db/sql are refused too, as each hands on the
+// whole module, and so is a named re-export of either binding, which hands that binding on. A computed import() is
+// kopje/layering's refusal, on the same modules. The root .oxlintrc.json turns both on for every source module under packages/kopje/src, and
 // test-node/store-sql-registration.test.ts pins this rule and that wiring.
 const SQL_MODULE = "src/db/sql";
 const STORE = "src/store.ts";

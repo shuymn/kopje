@@ -373,7 +373,6 @@ export function measuringStore(t: Setup): { stub: StoreStub; calls: MeasuredCall
           }
           return {
             toArray: () => rows,
-            one: () => rows[0],
             rowsWritten: cursor.rowsWritten,
             [Symbol.iterator]: () => rows[Symbol.iterator](),
           };
