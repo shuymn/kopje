@@ -5867,7 +5867,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   measure of the 254 KiB past which it is skipped and logged with no string made (254 KiB keeps the largest frame and
   its terminating byte within 256 KiB). A unit within it is encoded once and
   sent one stream's envelope at a time, so a unit's isolate peak is its rows, its presented object and four frames of
-  the largest at most, 48,555,031.5 bytes ("Heap at 8 MiB per answer", the stream unit's table). A unit is charged its
+  the largest at most, 48,559,771.5 bytes ("Heap at 8 MiB per answer", the stream unit's table). A unit is charged its
   whole payload once presented, sent or skipped, so 4 MiB of payload is the threshold past which a turn starts no unit:
   a turn presents at most 18,727,856 bytes, 4 MiB less 254 KiB plus 2S + 2 for the unit that crosses it (encoding the
   JSON again at most doubles it), S = 7,396,823 being the most JSON a streamed subject presents, the quote
@@ -6363,10 +6363,13 @@ type `unknown`, without a file token, and their meta, `MAX_META`, carries the lo
 longest duration a remote attachment presents: so at that focus they present more type and meta JSON than each other
 row kind the test builds at its longest (a local and a remote playable file, with and without a thumbnail, and each
 withheld). The raw fill's are videos with a file token and a thumbnail, both at `MAX_META`, for the most SQLite bytes
-they read. The emoji-cache fill's, whose nodes the table states, are videos without a file token whose meta
-(`MAX_PLAYABLE_META`) carries every fact a playable file presents, its frame rate a string `MAX_META` cannot show: at
-that focus they present at least as many type and meta nodes as each of those row kinds (`test/status-bounds.test.ts`
-("the REST maxima's media dominate every row kind")).
+they read: a row holds a thumbnail or the cached copies of its file and icon, never both (a thumbnail needs a file
+token, a cached copy its absence), and the thumbnail reads more, which the raw fill's attachments measured again as
+remote rows without a file token, each with both cached, show (`test/status-bounds.test.ts` ("reads more from SQLite
+with thumbnails than with cached attachments")). The emoji-cache fill's, whose nodes the table states, are videos
+without a file token whose meta (`MAX_PLAYABLE_META`) carries every fact a playable file presents, its frame rate a
+string `MAX_META` cannot show: at that focus they present at least as many type and meta nodes as each of those row
+kinds (`test/status-bounds.test.ts` ("the REST maxima's media dominate every row kind")).
 A status's tagged collections are read before any is judged, so the raw fill holds them as a restored dump may, each
 text the read takes at its widest decoded: the name, description and tag at their CHECKs' bytes (1,024, 8,192 and
 1,024), and the owner's actor id at `ACTOR_URI_LIMIT` (`actorUriSql`), each a byte 0xC0 and continuation bytes, which
@@ -6712,8 +6715,8 @@ two Store tables below (the rows, the rejected items and the answers' peaks) and
 
 | Item                                           | Rows, with 25% headroom | Rejected-item objects |
 | ---------------------------------------------- | ----------------------- | --------------------- |
-| Boost of a quote (the largest timeline item)   | 20.33 MB                | 18.18 MB              |
-| Group: its status (a quote), 8 sample accounts | 22.39 MB                | 20.44 MB              |
+| Boost of a quote (the largest timeline item)   | 20.34 MB                | 18.18 MB              |
+| Group: its status (a quote), 8 sample accounts | 22.40 MB                | 20.44 MB              |
 | Report: its status and 4 accounts              | 20.57 MB                | 18.76 MB              |
 
 Groups and reports also keep the presentation's state: the compiled filters (50 filters of 20 keywords, about
@@ -6726,14 +6729,14 @@ pass, and the passes are at most four), 200 for a page of reports (its at most 1
 | Answer (Store isolate)                      | Normal   | Backstop fired, the dropped chunk still live | A single item |
 | ------------------------------------------- | -------- | -------------------------------------------- | ------------- |
 | Timelines (largest item a boost of a quote) | 61.98 MB | 63.99 MB                                     | 61.98 MB      |
-| Groups                                      | 76.39 MB | 79.21 MB                                     | 76.39 MB      |
-| Reports                                     | 75.29 MB | 78.11 MB                                     | 75.29 MB      |
+| Groups                                      | 76.40 MB | 79.21 MB                                     | 76.40 MB      |
+| Reports                                     | 75.30 MB | 78.12 MB                                     | 75.30 MB      |
 
 A chunk of several takes at most its target of heap: 392 KiB (0.40 MB) for timelines, 1 MiB (1.05 MB) for groups and
 reports. Normal: the rows are the larger of 1.25 × the target and the item's rows, plus the admitted answer, the
 rejected item and, for groups and reports, their state. With the backstop fired, 1.25 × (the target + 1.20 MB) of
 dropped rows more. The 392 KiB timeline cap and `STATUS_ANSWER_BYTES`, the largest multiple of 8 KiB that does with that
-cap (each byte of budget is three of heap, so 8 KiB more would pass half by 9,831.5 bytes), keep the
+cap (each byte of budget is three of heap, so 8 KiB more would pass half by 14,571.5 bytes), keep the
 fallback below half the isolate's memory even while the dropped chunk remains live, with at least 4,096 bytes to spare
 under 64 MB (asserted, as above, and exact in `HEAP_PEAKS`; the conversation's JSON keeps 69,038 under its
 ceiling): each remote account row's and moved-to account's cached profile images (two rows at their caps, MEDIA-7),
@@ -6744,10 +6747,11 @@ its embed's src and dimensions and its stored image's token, size, blurhash and 
 not read), each account row's static images count at their stored bound (1,056 bytes of heap each, whatever the fills
 hold), each status row's app name and website at their raw bounds (4,544 bytes of heap), each attachment row's blurhash
 at 140 bytes, whether it is remote at 32 and its cached file and icon (two slots at the packed cap, read with the row:
-`mediaCacheSql`; the raw fill caches both of every remote attachment), each presented attachment's four URLs at 4,098
-JSON bytes and its blurhash at 56, each moved-to account's row at its 25,696-byte heap cap and its JSON at 11,340 bytes,
-and its emojis' presentation holds one entry past those it admits at a time (18,060 bytes at three times its literals,
-decoded strings and the larger of its entity and an href normalization makes before rejecting it: `referencedEmojis` in
+`mediaCacheSql`; the raw fill's attachments measured as remote rows cache both, and their maxima per column count with
+the thumbnails' though no row holds both), each presented attachment's four URLs at 4,098 JSON bytes and its blurhash
+at 56, each moved-to account's row at its 25,696-byte heap cap and its JSON at 11,340 bytes, and its emojis'
+presentation holds one entry past those it admits at a time (18,060 bytes at three times its literals, decoded strings
+and the larger of its entity and an href normalization makes before rejecting it: `referencedEmojis` in
 `src/domain/custom-emojis.ts`), counted once per answer. Every row term carries 25% headroom; the peak test rejects
 growth past that boundary. The backstop-fired figures bound the fallback whenever the dropped rows are collected. A
 boost that showed a quote, attachments, mentions, hashtags or a poll of its own (a legacy row may hold them) would make
@@ -6786,9 +6790,9 @@ within half of the Store isolate's 128 MB, and pins them (`STREAM_UNIT_PEAKS` an
 
 | Stream unit (Store isolate)                            | Rows, with 25% headroom | Presented objects | Strings and scratch | Peak     |
 | ------------------------------------------------------ | ----------------------- | ----------------- | ------------------- | -------- |
-| Status (`update`, `status.update`: a boost of a quote) | 20.33 MB                | 18.18 MB          | 1.06 MB             | 39.58 MB |
+| Status (`update`, `status.update`: a boost of a quote) | 20.34 MB                | 18.18 MB          | 1.06 MB             | 39.58 MB |
 | Conversation (its last status a quote)                 | 24.02 MB                | 22.19 MB          | 1.06 MB             | 47.28 MB |
-| Notification (its status, report and warning together) | 26.88 MB                | 20.61 MB          | 1.06 MB             | 48.56 MB |
+| Notification (its status, report and warning together) | 26.89 MB                | 20.61 MB          | 1.06 MB             | 48.56 MB |
 | Announcement                                           | 7.28 MB                 | 0.75 MB           | 1.92 MB             | 9.95 MB  |
 
 Held stream output (RES-6) is charged within `instanceBytes`, which leaves the measured idle isolate with 25% headroom,
