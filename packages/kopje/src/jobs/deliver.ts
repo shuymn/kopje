@@ -108,9 +108,11 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
       let withheld: Dropped | "stale" | "unconfirmed" | null = null;
       // Key loading counts against the delivery's budget like the DNS check and the POST. After it, and after the
       // host check, the Store confirms the row under its lease and hands over the body to sign and send (VIS-30,
-      // confirmDelivery): nothing is sent unless it does. The RFC 9421 retry of a POST answered 400 or 401 is
-      // confirmed again the same way, and sends the body that confirmation returns.
-      const confirmed = async (pick: (signing: RequestSigning) => RequestSigning["sign"]) => {
+      // confirmDelivery): nothing is sent unless it does. The RFC 9421 retry of a POST answered 400 or 401, and the
+      // reference form after a 413 (`form: "reference"`), are confirmed again the same way, and send the body that
+      // confirmation returns. A copy the Store finds without a reference form at that moment keeps the 413.
+      let referable = false;
+      const confirmed = async (pick: (signing: RequestSigning) => RequestSigning["sign"], form?: "reference") => {
         const signer = await signerOf(delivery.signer);
         if (signer === null) {
           return null;
@@ -119,7 +121,12 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
         try {
           confirmation = await callStore(
             async (): Promise<Confirmation> =>
-              await store.confirmDelivery(build, { id: delivery.id, leaseToken: claim.leaseToken, now: deps.now() }),
+              await store.confirmDelivery(build, {
+                id: delivery.id,
+                leaseToken: claim.leaseToken,
+                now: deps.now(),
+                ...(form === undefined ? {} : { form }),
+              }),
           );
         } catch (error) {
           // The lease expires and the row is claimed again.
@@ -127,9 +134,15 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
           withheld = "unconfirmed";
           return null;
         }
+        if (confirmation.status === "inline_only") {
+          return null;
+        }
         if (confirmation.status !== "send") {
           withheld = confirmation.status === "stale" ? "stale" : confirmation;
           return null;
+        }
+        if (form === undefined) {
+          referable = confirmation.referable;
         }
         const body = confirmation.body;
         const sign = pick(signer);
@@ -140,6 +153,10 @@ export async function deliveryRound(env: Env, deps: DeliveryDeps): Promise<Round
         body: "",
         signer: () => confirmed((signing) => signing.sign),
         retry: () => confirmed((signing) => signing.retry),
+        reference: {
+          ready: () => referable,
+          signer: (scheme) => confirmed((signing) => (scheme === "cavage" ? signing.sign : signing.retry), "reference"),
+        },
         deadline,
       });
       if (withheld !== null) {
