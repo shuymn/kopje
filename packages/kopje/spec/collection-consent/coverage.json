@@ -1,12 +1,12 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "253e1328d31c48d85a8481a95a0eb59190e43495",
+  "confirmed": "614b9e66ab658a50ca997a472802b1eb2f3d3e53",
   "files": [
     {
       "path": "src/store.ts",
       "functions": ["Store.receiveActivity"],
       "spec": "CollectionConsent.tla KRecv: one inbound activity, one Store transaction",
-      "blob": "745b089fab8cd61f4d94a096e5c81b08a8ed6a40"
+      "blob": "c69dfb38189bda5c5e6be2c6d129ae1bf07e2bd9"
     },
     {
       "path": "src/domain/inbox.ts",
