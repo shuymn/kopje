@@ -3862,8 +3862,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **RES-1: input is bounded before it is parsed.** API parameter bodies and inbox bodies stop at 1 MiB, by
   `Content-Length` or while streaming. Each text field has a raw cap before parsing or counting (status text and a local
-  bio: 10,000 code units). Media uploads have their own limit. What a post or an edit sends is bounded by RES-3's
-  `DELIVERY_BYTES`. _Enforced (main)_ for bodies: `src/platform/body.ts`,
+  bio: 10,000 code units). Media uploads have their own limit. A post or an edit is admitted only while its activities
+  are within RES-3's `DELIVERY_BYTES`; that bounds admission, not every send: a personal copy to a restored addressee
+  whose actor id is past `ACTOR_URI_LIMIT` can pass it, and is sent and logged (RES-3). _Enforced (main)_ for bodies:
+  `src/platform/body.ts`,
   `src/mastodon/params.ts`; `test/gate.test.ts` ("refuses an inbox body over 1 MiB", "stops reading a streamed inbox
   body"). _Enforced (main)_ for API bodies: a route's body stops at its limit (1 MiB unless the route sets one), and a
   route that reads files (`readParams`' file rule: the avatar and header of `update_credentials` and of the profile
