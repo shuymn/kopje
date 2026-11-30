@@ -22,7 +22,14 @@ import {
 //     delivery) run again before it, and the first answer's body is cancelled unread. Fedify's own sending path
 //     (sendActivity, its queue, doubleKnock) is not used: it follows redirects and owns retries and keys (the
 //     kopje/fedify-usage lint rule).
-//   - The whole path from the claim (key loading, DNS, signing, both POSTs, responses) is budgeted: it ends after
+//   - By reference after 413: when the last answer to the inline body is 413 and the target has a reference form
+//     (PostTarget.reference, a Create or Update of a public or unlisted local Note: domain/deliveries.ts), the same
+//     copy is POSTed once more with its object given by id, signed with the scheme that got the 413, after the same
+//     deadline, host and target checks; a draft-cavage reference answered 400 or 401 gets its RFC 9421 retry. Misskey
+//     refuses an inbox body over 64 KiB with 413 and fetches the Note instead. So an attempt sends at most three POSTs
+//     (cavage 413, cavage reference, RFC 9421 reference; or cavage 401, RFC 9421 413, RFC 9421 reference), and each
+//     attempt starts inline again. A copy without a reference form keeps the 413, decided before any further step.
+//   - The whole path from the claim (key loading, DNS, signing, every POST, responses) is budgeted: it ends after
 //     DELIVERY_TIMEOUT_MS or at the round's deadline inside the lease, whichever is first, and sends nothing after; a
 //     retry it leaves no time for is a transient failure, never the first answer's.
 //   - The last answer is classified as Mastodon's DeliveryWorker does: 2xx delivered; 401, 408, 429, other 4xx is
@@ -52,14 +59,21 @@ export type PostDeps = {
 // One delivery: the stored inbox and body, the author's signer (loaded lazily, inside the budget), and the time by
 // which the POST must have been sent, which leaves the completion room inside the lease. retry, when given, is the
 // signer of the one more POST of an answer in RETRY_STATUSES, loaded right before it: null sends nothing more and
-// keeps the first answer. Without it (Web Push), every POST is sent once.
+// keeps the first answer. Without it (Web Push), every POST is sent once. reference, when given, is asked after a last
+// answer of 413: `ready` says at once whether the copy has a reference form (false keeps the 413, before any further
+// step), and `signer` is the reference POST's signer of a scheme, loaded right before it (null keeps the answer before).
 export type PostTarget = {
   inbox: string;
   body: string;
   signer: () => Promise<RequestSigner | null>;
   retry?: (() => Promise<RequestSigner | null>) | undefined;
+  reference?: { ready: () => boolean; signer: (scheme: SignatureScheme) => Promise<RequestSigner | null> } | undefined;
   deadline: number;
 };
+
+type SignatureScheme = "cavage" | "rfc9421";
+
+const TOO_LARGE = 413;
 
 const SALVAGEABLE_4XX = new Set([401, 408, 429]);
 
@@ -180,12 +194,29 @@ export async function postActivity(deps: PostDeps, target: PostTarget): Promise<
     if (typeof first !== "number") {
       return first;
     }
-    const answer = answered(first);
-    if (target.retry === undefined || !RETRY_STATUSES.has(first)) {
-      return answer;
+    let last = first;
+    let scheme: SignatureScheme = "cavage";
+    if (target.retry !== undefined && RETRY_STATUSES.has(first)) {
+      const second = await post(target.retry, answered(first));
+      if (typeof second !== "number") {
+        return second;
+      }
+      last = second;
+      scheme = "rfc9421";
     }
-    const second = await post(target.retry, answer);
-    return typeof second === "number" ? answered(second) : second;
+    const reference = target.reference;
+    if (last !== TOO_LARGE || reference === undefined || !reference.ready()) {
+      return answered(last);
+    }
+    const third = await post(() => reference.signer(scheme), answered(last));
+    if (typeof third !== "number") {
+      return third;
+    }
+    if (scheme === "rfc9421" || target.retry === undefined || !RETRY_STATUSES.has(third)) {
+      return answered(third);
+    }
+    const fourth = await post(() => reference.signer("rfc9421"), answered(third));
+    return typeof fourth === "number" ? answered(fourth) : fourth;
   })();
   sending.catch(() => {});
   try {

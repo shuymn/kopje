@@ -8,7 +8,7 @@ import {
 import type { Db } from "../db/sql";
 import { localCollectionKey } from "../platform/collection-address";
 import { hostDomain } from "../platform/domain-name";
-import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT, withinIdentityBound } from "../platform/identity-bounds";
+import { ACTIVITY_ID_LIMIT, ACTOR_URI_LIMIT, LOCAL_OBJECT_ID, withinIdentityBound } from "../platform/identity-bounds";
 import { drainCursorSql, LANE_BYTES, laneHostSql, withinDeliveryHostBound } from "../platform/stored-bounds";
 import { DELIVERY_BYTES } from "./answer-bytes";
 import {
@@ -96,6 +96,14 @@ import { MAX_STATUS_MENTION_ROWS } from "./status-bounds";
 //   - Send-time check (VIS-30): each target's Provenance is copied onto its row; sendRefused and confirmDelivery below.
 //     A refused row that is its follow's owed Follow or Accept holds that follow (holdHandshake), which
 //     handshake-replays.ts records again once the recipient is available.
+//   - By reference after 413: every copy is sent inline. A copy whose stored activity is a Create or Update of a
+//     public or unlisted local Note (referenceId) has a reference form, the same copy with its object given by id,
+//     which the Worker sends only when an inbox answers 413 to the inline copy (federation/delivery.ts), confirmed
+//     again with `form: "reference"`. Whether a copy has one is judged at each confirmation of the inline copy
+//     (`referable`), so an ineligible 413 settles before any further step. Misskey refuses an inbox body over 64 KiB
+//     and fetches an object given by id from /ap/o/:uuid, which serves only public and unlisted Notes (VIS-4), as they
+//     are at that moment. Nothing about it is stored: each attempt starts inline again, and the stored intent is never
+//     rewritten.
 //   - Signer: an activity is signed by its lane's account, its author, except one recorded as signed by the instance
 //     actor (signedBy 'instance', DATA-7): a forwarded report's Flag (reports.ts), which Mastodon sends from
 //     Account.representative. Its lane is still the reporter's, which owns the intent and orders it with the reporter's
@@ -2352,8 +2360,9 @@ function insertIntent(
 // sent all the same. `copy` 'any': `body` is an intent's stored body (an insertIntent's, a staged retraction's or
 // update's), logged once it is recorded, measured as deliveredBytes measures its activity (a staged profile Update's
 // body that a later Update overwrites is not measured, docs/observability.md); 'personal': `body` is a personal copy as
-// bodyFor writes it, measured as it is. Only a body that could pass the bound is read. A restored row's body is any JSON, so this never throws and assumes only a string: a body
-// with no activity object is measured by its own bytes, and a type that is not one of LOGGED_TYPES is `other`.
+// confirmDelivery sends it (bodyFor, either form), measured as it is. Only a body that could pass the bound is read. A
+// restored row's body is any JSON, so this never throws and assumes only a string: a body with no activity object is
+// measured by its own bytes, and a type that is not one of LOGGED_TYPES is `other`.
 function loggedOversized(body: string, copy: "any" | "personal"): void {
   const length = utf8.encode(body).byteLength;
   if (length + (copy === "any" ? PERSONAL_COPY_BYTES : 0) <= DELIVERY_BYTES) {
@@ -2989,14 +2998,46 @@ const LOGGED_TYPES = new Set([
   "Update",
 ]);
 
-// The activity as sent to one row: a personal copy adds its addressee to to, and to the object's to, unless the
-// activity is immutable. A personal copy can pass what deliveredBytes admitted only for an addressee past
+// The activity as sent to one row (`inline`): a personal copy adds its addressee to to, and to the object's to, unless
+// the activity is immutable. A personal copy can pass what deliveredBytes admitted only for an addressee past
 // ACTOR_URI_LIMIT (an imported account); it is sent all the same, and logged for each confirmation (AC4, RES-3).
-function bodyFor(activity: string, addressee: string | null, immutable: boolean): string {
-  if (addressee === null || immutable) {
-    return activity;
+// `reference`: the same copy with its object given by id, sent only after an inbox answers 413 (see "By reference
+// after 413" below), or null when the activity has none. Eligibility is judged on the stored activity, before the
+// addressee is added, so a restored row's addressee cannot make a non-public Note eligible; the reference form is the
+// copy actually sent, so a personal copy keeps its addressee. A neutral copy's reference replaces only its top-level
+// object in the stored text (SQLite's json_set keeps every other member's value and spelling, a number past
+// JavaScript's safe integers included, whitespace aside), so its other members are the inline copy's; a personal
+// copy's is serialized from
+// the same parse as its inline form. Either is sent only when smaller in UTF-8 bytes than its inline form. A restored
+// row's body is any JSON, or not JSON at all: the reference form never throws, whatever the body. The reference form is
+// made at every confirmation that asks for the inline copy, so the Worker knows before a 413 whether one can follow
+// (B2 of the design); a neutral copy is parsed for it only when its text may name the Public collection (mayBePublic).
+function bodyFor(
+  db: Db,
+  activity: string,
+  addressee: string | null,
+  immutable: boolean,
+): { inline: string; reference: string | null } {
+  if (immutable) {
+    return { inline: activity, reference: null };
+  }
+  if (addressee === null) {
+    // A restored row's activity may be a JSON number or boolean, which json_extract reads as one and the copy sends
+    // as its text; it has no reference form.
+    if (typeof (activity as unknown) !== "string" || !mayBePublic(activity)) {
+      return { inline: activity, reference: null };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(activity);
+    } catch {
+      return { inline: activity, reference: null };
+    }
+    const id = referenceId(parsed);
+    return { inline: activity, reference: id === null ? null : smaller(objectReplaced(db, activity, id), activity) };
   }
   const parsed = JSON.parse(activity) as Activity;
+  const id = referenceId(parsed);
   const addTo = (target: Activity) => {
     target.to = [...uris(target.to).filter((uri) => uri !== addressee), addressee];
   };
@@ -3004,11 +3045,84 @@ function bodyFor(activity: string, addressee: string | null, immutable: boolean)
   if (typeof parsed.object === "object" && parsed.object !== null && Array.isArray((parsed.object as Activity).to)) {
     addTo(parsed.object as Activity);
   }
-  const body = JSON.stringify(parsed);
-  if (!withinIdentityBound(addressee, ACTOR_URI_LIMIT)) {
-    loggedOversized(body, "personal");
+  const inline = JSON.stringify(parsed);
+  return { inline, reference: id === null ? null : smaller(JSON.stringify({ ...parsed, object: id }), inline) };
+}
+
+// By reference after 413: the object's id of an activity whose copies may be sent with the object given by id, or
+// null. It is a Create or Update (a companion Create, an edit, a poll's tallies) of a Note or Question attributed to
+// the activity's https actor, whose id is a local status's object URI on the actor's origin (LOCAL_OBJECT_ID, which
+// /ap/o/:uuid serves) and which addresses Public in its to or cc: public or unlisted (addressingOf), so the receiver
+// can fetch it (VIS-4). Followers-only, direct and limited Notes never qualify (VIS-2).
+function referenceId(activity: unknown): string | null {
+  if (!isObject(activity) || (activity.type !== "Create" && activity.type !== "Update")) {
+    return null;
   }
-  return body;
+  const { actor, object } = activity;
+  if (!isObject(object) || (object.type !== "Note" && object.type !== "Question")) {
+    return null;
+  }
+  if (typeof actor !== "string" || object.attributedTo !== actor) {
+    return null;
+  }
+  let origin: string;
+  try {
+    const url = new URL(actor);
+    if (url.protocol !== "https:") {
+      return null;
+    }
+    origin = url.origin;
+  } catch {
+    return null;
+  }
+  const prefix = `${origin}/ap/o/`;
+  const { id } = object;
+  if (typeof id !== "string" || !id.startsWith(prefix) || !LOCAL_OBJECT_ID.test(id.slice(prefix.length))) {
+    return null;
+  }
+  return [...uris(object.to), ...uris(object.cc)].includes(PUBLIC_COLLECTION) ? id : null;
+}
+
+// `activity` with its top-level object replaced by the string `id`, every other member kept as written, or null when
+// the result is not that: SQLite refuses the text (JSON nested past its depth limit included) or its `$.object` names
+// another member than JSON.parse's `object` (a duplicate key, whose first SQLite takes and JSON.parse the last, or a
+// key with an escaped NUL, which SQLite compares as ending there).
+function objectReplaced(db: Db, activity: string, id: string): string | null {
+  try {
+    const body = db.first<{ body: string | null }>("SELECT json_set(?1, '$.object', ?2) AS body", activity, id)?.body;
+    if (typeof body !== "string") {
+      return null;
+    }
+    return (JSON.parse(body) as { object?: unknown }).object === id ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+// A string's UTF-8 bytes are at least its UTF-16 length, so a reference shorter in bytes than the inline copy's length
+// is smaller without encoding the inline copy.
+function smaller(reference: string | null, inline: string): string | null {
+  if (reference === null) {
+    return null;
+  }
+  const bytes = utf8.encode(reference).byteLength;
+  return bytes < inline.length || bytes < utf8.encode(inline).byteLength ? reference : null;
+}
+
+// Whether JSON text may name PUBLIC_COLLECTION: it holds PUBLIC_MARK as Kopje and JSON.stringify write it (JSON may
+// escape the slashes before it, never these characters but by a \u escape), or it holds a \u escape, which may spell
+// any of them. Text without either cannot, so a neutral copy without either is not parsed for a reference form.
+const PUBLIC_MARK = "activitystreams#Public";
+if (!PUBLIC_COLLECTION.endsWith(PUBLIC_MARK)) {
+  throw new Error("PUBLIC_MARK must be part of PUBLIC_COLLECTION");
+}
+
+function mayBePublic(text: string): boolean {
+  return text.includes(PUBLIC_MARK) || text.includes("\\u");
+}
+
+function isObject(value: unknown): value is Activity {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // The signer of a delivery the instance actor signs: no account id, which is 18 digits, can be it. Its key is not in
@@ -3337,7 +3451,10 @@ export const claimDeliveries = writeOperation<{ now: number; leaseToken: string;
 );
 
 export type Confirmation =
-  | { status: "send"; body: string }
+  // referable: whether the copy has a reference form, which a POST answered 413 asks for (`form: "reference"`).
+  | { status: "send"; body: string; referable: boolean }
+  // Asked for the reference form of a copy that has none: the 413 stands.
+  | { status: "inline_only" }
   // The send-time check refused the row, or it is a superseded answer (STALE_ANSWER): deleted, its lane promoted.
   | { status: "dropped"; nextDueAt: number | null }
   // The lease is no longer this one's: send nothing.
@@ -3346,31 +3463,42 @@ export type Confirmation =
 // VIS-30's send boundary: called after the signer is loaded and the host checked, right before signing and the POST,
 // with the claim's lease (as confirmPush is). It runs the claim's check again (sendRefused) and, when the row may still
 // be sent, writes nothing and returns what to send, read now and never from the claim (a staged restoration Update is
-// rewritten in place while it stages). A change that commits after it does not stop that POST.
-export const confirmDelivery = writeOperation<{ id: string; leaseToken: string; now: number }, Confirmation>(
-  (db, { id, leaseToken, now }) => {
-    const row = db.first<DueRow & { activity: string | null; immutable: number | null }>(
-      `SELECT ${DUE_ROW}, json_extract(o.body, '$.activity') AS activity, json_extract(o.body, '$.immutable') AS immutable
+// rewritten in place while it stages). A change that commits after it does not stop that POST. `form: "reference"`
+// asks for the copy's reference form (bodyFor) after a 413, under the same checks.
+export const confirmDelivery = writeOperation<
+  { id: string; leaseToken: string; now: number; form?: "reference" },
+  Confirmation
+>((db, { id, leaseToken, now, form }) => {
+  const row = db.first<DueRow & { activity: string | null; immutable: number | null }>(
+    `SELECT ${DUE_ROW}, json_extract(o.body, '$.activity') AS activity, json_extract(o.body, '$.immutable') AS immutable
 			FROM ${DUE_FROM} WHERE d.id = CAST(? AS INTEGER) AND d.state = 'leased' AND d.lease_token = ?`,
-      id,
-      leaseToken,
-    );
-    if (row === undefined) {
-      return { status: "stale" };
-    }
-    const gone = row.found === 0 || row.activity === null || row.stale_answer !== null;
-    const refused = !gone && sendRefused(db, row);
-    if (refused) {
-      holdHandshake(db, row, now);
-    }
-    if (gone || refused || row.activity === null) {
-      dropRow(db, row, now);
-      droppedAnswer(row, "confirm");
-      return { status: "dropped", nextDueAt: nextDueAt(db, now, leaseToken) };
-    }
-    return { status: "send", body: bodyFor(row.activity, row.addressee, row.immutable === 1) };
-  },
-);
+    id,
+    leaseToken,
+  );
+  if (row === undefined) {
+    return { status: "stale" };
+  }
+  const gone = row.found === 0 || row.activity === null || row.stale_answer !== null;
+  const refused = !gone && sendRefused(db, row);
+  if (refused) {
+    holdHandshake(db, row, now);
+  }
+  if (gone || refused || row.activity === null) {
+    dropRow(db, row, now);
+    droppedAnswer(row, "confirm");
+    return { status: "dropped", nextDueAt: nextDueAt(db, now, leaseToken) };
+  }
+  const copy = bodyFor(db, row.activity, row.addressee, row.immutable === 1);
+  const body = form === "reference" ? copy.reference : copy.inline;
+  if (body === null) {
+    return { status: "inline_only" };
+  }
+  // The copy this confirmation sends is the one measured (AC4, RES-3).
+  if (row.addressee !== null && row.immutable !== 1 && !withinIdentityBound(row.addressee, ACTOR_URI_LIMIT)) {
+    loggedOversized(body, "personal");
+  }
+  return { status: "send", body, referable: copy.reference !== null };
+});
 
 // failure: where the attempt stopped, which decides whether it counts toward its host (delivery-hosts.ts hostCaused);
 // absent, it counts nothing.
