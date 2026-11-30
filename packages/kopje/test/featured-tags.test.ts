@@ -398,8 +398,9 @@ describe("a remote account's featured hashtags with stale statistics (RES-7)", (
     expect(
       plan.filter((d) => /^SEARCH statuses USING (COVERING )?INDEX statuses_account \(account_id=\?\)$/.test(d)),
     ).toHaveLength(2);
-    // The account's hashtags in id order through featured_tags_account_id, then each row by its id.
-    expect(plan).toContain("SEARCH featured_tags USING COVERING INDEX featured_tags_account_id (account_id=?)");
+    // The account's hashtags in id order through featured_tags_account_id, each candidate's row read for its key
+    // (featuredKeyShownSql), then each row by its id.
+    expect(plan).toContain("SEARCH featured_tags USING INDEX featured_tags_account_id (account_id=?)");
     expect(plan).toContain("SEARCH f USING INDEX sqlite_autoindex_featured_tags_1 (id=?)");
     expect(scansOf(plan, ["f", "a", "s", "statuses"])).toEqual([]);
     // One entry past the account's own in each index at most.

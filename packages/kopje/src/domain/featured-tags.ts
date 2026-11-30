@@ -97,12 +97,26 @@ export function taggedUrl(origin: string, acct: string, name: string): string {
   return `${origin}${taggedPath(acct, name)}`;
 }
 
+// The stored keys no featured list shows: `.` and `..`, which only an import stores and whose url (taggedUrl) a URL
+// parser reads as a dot segment, so it would name another page. With the hex of their UTF-8 bytes, as SQL judges them
+// (featuredKeyShownSql).
+const DOT_SEGMENT_KEYS: ReadonlyMap<string, string> = new Map([
+  [".", "2E"],
+  ["..", "2E2E"],
+]);
+
 // The stored key of a featured hashtag as every list of them reads it (the API, the Featured tab, the actor's
-// featuredTags): listedTagName's, or null also for `.` and `..`, which only an import stores and whose url
-// (taggedUrl) a URL parser reads as a dot segment, so it would name another page.
+// featuredTags): listedTagName's, or null also for a DOT_SEGMENT_KEYS key.
 export function listedFeaturedKey(key: string | null): string | null {
   const name = listedTagName(key);
-  return name === "." || name === ".." ? null : name;
+  return name === null || DOT_SEGMENT_KEYS.has(name) ? null : name;
+}
+
+// listedFeaturedKey's dot rule in SQL, by the stored bytes of `column`: whether its key is not a DOT_SEGMENT_KEYS key.
+// A capped read (ACCOUNT_FEATURED_SQL) and the quota (featuresMost) apply it, so such a row takes no slot; an
+// account's keys are unique, so it passes over at most two rows.
+export function featuredKeyShownSql(column: string): string {
+  return `hex(${column}) NOT IN (${[...DOT_SEGMENT_KEYS.values()].map((hex) => `'${hex}'`).join(", ")})`;
 }
 
 // The rows of a list (LISTED_FEATURED_COLUMNS) with their names decoded, those listedFeaturedKey and the list bound
@@ -140,9 +154,11 @@ export const listFeaturedTags = userReadOperation<{ present: { origin: string } 
 
 // An account's featured hashtags in id order (?1 the account), the first ?2 of them (-1: every one), read through
 // featured_tags_account_id (migration 0078) before the hashtags' rows and the account are joined, so a read stops
-// after ?2 rows; availability and the names' bound are judged outside that LIMIT.
+// after ?2 rows; availability and the names' bound are judged outside that LIMIT, the dot keys inside it
+// (featuredKeyShownSql), so they take no slot.
 const ACCOUNT_FEATURED_SQL = `SELECT ${LISTED_FEATURED_COLUMNS}
-	FROM (SELECT id FROM featured_tags INDEXED BY featured_tags_account_id WHERE account_id = ?1 ORDER BY id LIMIT ?2) c
+	FROM (SELECT id FROM featured_tags INDEXED BY featured_tags_account_id
+		WHERE account_id = ?1 AND ${featuredKeyShownSql("name")} ORDER BY id LIMIT ?2) c
 		CROSS JOIN featured_tags f INDEXED BY ${FEATURED_TAGS_ID_INDEX} ON f.id = c.id
 		CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = f.account_id
 	WHERE ${availableSql("?1")} ORDER BY f.id`;
@@ -199,10 +215,10 @@ export function featuredTagNamed(db: Db, accountId: string, name: string): Featu
 }
 
 // Whether the account features MAX_FEATURED_TAGS hashtags already (FeaturedTag#validate_featured_tags_limit), counting
-// no further than that.
+// no further than that, and not counting a dot key no list shows (featuredKeyShownSql).
 export function featuresMost(db: Db, accountId: string): boolean {
   const featured = db.first<{ n: number }>(
-    "SELECT count(*) AS n FROM (SELECT 1 FROM featured_tags WHERE account_id = ? LIMIT ?)",
+    `SELECT count(*) AS n FROM (SELECT 1 FROM featured_tags WHERE account_id = ? AND ${featuredKeyShownSql("name")} LIMIT ?)`,
     accountId,
     MAX_FEATURED_TAGS,
   );

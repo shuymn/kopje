@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { ANSWER_BYTES, jsonBytes } from "../src/domain/answer-budget";
-import { MAX_FEATURED_TAGS } from "../src/domain/featured-tags";
+import { featuredKeyShownSql, listedFeaturedKey, MAX_FEATURED_TAGS } from "../src/domain/featured-tags";
 import { USERNAME_LIMIT } from "../src/domain/profile-bounds";
-import { TAG_NAME_JSON_BYTES } from "../src/domain/tag-bounds";
+import { listedTagName, TAG_NAME_JSON_BYTES } from "../src/domain/tag-bounds";
 import { WEB_PAGE_BYTES } from "../src/domain/web-pages/budget";
 import {
   ENDORSEMENTS_PAGE_SIZE,
@@ -29,7 +29,7 @@ import {
 } from "../src/platform/stored-bounds";
 import { FeaturedPage } from "../src/web/pages/featured";
 import { STRINGS } from "../src/web/strings";
-import { bearer, setSetting, sql } from "./api-helpers";
+import { bearer, json, setSetting, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { C } from "./budget-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -495,6 +495,58 @@ describe("the Featured tab’s hashtags", () => {
     expect(own.map((tag) => new URL(tag.url).pathname).toSorted()).toEqual(paths.toSorted());
     expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.href)).toEqual(paths);
   });
+
+  // The capped read and the quota leave the dot keys out before they count, so such a row takes no slot.
+  it("gives an imported key of . or .. no slot, in the capped lists and the quota", async () => {
+    const h = await community(["alice", "bob"]);
+    const { alice, bob } = h.users;
+    const valid = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `t${i}`, display: `T${i}` }));
+    // alice: the dot keys first by id, then MAX_FEATURED_TAGS valid ones.
+    for (const [i, row] of [{ name: ".", display: "Dot" }, { name: "..", display: "Dots" }, ...valid(10)].entries()) {
+      await feature(h, alice.id, i + 1, row);
+    }
+    const names = valid(10).map((row) => row.display);
+    const api = await (await h.request(`/api/v1/accounts/${alice.id}/featured_tags`)).json<{ name: string }[]>();
+    expect(api.map((tag) => tag.name)).toEqual(names);
+    expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.name)).toEqual(
+      names.map((name) => `#${name}`),
+    );
+    const collection = await (
+      await h.request("/ap/users/alice/collections/tags", { headers: { accept: "application/activity+json" } })
+    ).json<{ orderedItems: { name: string }[] }>();
+    expect(collection.orderedItems.map((item) => item.name)).toEqual(names.map((name) => `#${name}`));
+    // bob: a dot key and nine valid ones; a tenth is accepted, an eleventh refused (the quota ran).
+    for (const [i, row] of [{ name: ".", display: "Dot" }, ...valid(9)].entries()) {
+      await feature(h, bob.id, 100 + i, row);
+    }
+    const create = (name: string) => h.request("/api/v1/featured_tags", bearer(bob.token, json({ name })));
+    expect((await create("tenth")).status).toBe(200);
+    expect((await create("eleventh")).status).toBe(422);
+  });
+
+  // featuredKeyShownSql judges by bytes what listedFeaturedKey judges on the decoded key: they agree on every key a
+  // list reads.
+  it("leaves out the same keys in SQL as listedFeaturedKey", async () => {
+    const h = await community(["alice"]);
+    const keys = [".", "..", "...", " .", ". ", "cats", "․", "．"];
+    for (const [i, name] of keys.entries()) {
+      await feature(h, h.users.alice.id, i + 1, { name, display: `D${i}` });
+    }
+    await sql(
+      h.store,
+      "INSERT INTO featured_tags (id, account_id, name, display_name) VALUES ('800000000000000099', ?, CAST(x'2e2e' AS BLOB), 'Blob')",
+      h.users.alice.id,
+    );
+    const rows = await sql<{ key: string; shown: number }>(
+      h.store,
+      `SELECT hex(name) AS key, ${featuredKeyShownSql("name")} AS shown FROM featured_tags ORDER BY id`,
+    );
+    expect(rows).toHaveLength(keys.length + 1);
+    expect(rows.map((row) => [listedTagName(row.key), row.shown === 1])).toEqual(
+      rows.map((row) => [listedTagName(row.key), listedFeaturedKey(row.key) !== null]),
+    );
+    expect(rows.filter((row) => row.shown === 0)).toHaveLength(3);
+  });
 });
 
 describe("the Featured tab as a page", () => {
@@ -877,7 +929,8 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
       );
       expect(run.plans).toHaveLength(1);
       const [{ plan, rows }] = run.plans as [PlannedStatement];
-      expect(plan).toContain("SEARCH featured_tags USING COVERING INDEX featured_tags_account_id (account_id=?)");
+      // In id order through featured_tags_account_id, each candidate's row read for its key (featuredKeyShownSql).
+      expect(plan).toContain("SEARCH featured_tags USING INDEX featured_tags_account_id (account_id=?)");
       expect(scansOf(plan, ["f", "featured_tags", "a", "accounts"])).toEqual([]);
       return rows;
     };
