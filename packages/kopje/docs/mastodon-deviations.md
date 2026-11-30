@@ -2388,29 +2388,35 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   (`src/platform/remote-media-bytes.ts`). The Worker decodes no remote image (NET-3), so it caches only what it can
   check and strip by its bytes. The cache's bytes are capped by `REMOTE_MEDIA_CACHE_BYTES` with the other remote media.
   Accepted, 2026-11-29.
-- A remote attachment's `meta` is built only from what its sender declared, never from the cached file (`mediaOf` in
-  `src/federation/remote-status.ts`, `mediaMeta` in `src/domain/remote-statuses.ts`), so it is null when nothing was
-  declared and never holds `small`, a frame rate or a bitrate: `width` and `height`, each a whole number from 1 to
-  100,000; `duration`, whatever the type, in the fixed-length subset of XSD `duration` (days, hours, minutes and seconds
+- A remote attachment's dimensions, duration and focus come only from what its sender declared, never from the cached
+  file (`mediaOf` in `src/federation/remote-status.ts`, `mediaMeta` in `src/domain/remote-statuses.ts`). On receipt
+  Kopje stores in `meta.original` each accepted `width` and `height`, each a whole number from 1 to 100,000, and an
+  accepted `duration`, whatever the type, in the fixed-length subset of XSD `duration` (days, hours, minutes and seconds
   of up to 9 digits each, the seconds with up to 9 fraction digits; no years, months or weeks, no sign and no exponent,
-  so the `PT1.0e-05S` Mastodon's serializer writes for stored seconds below 1e-4 is read as none), shown in seconds; and
-  `focalPoint`. Each accepted explicit `Update` reassigns them from what that version declares, except that one
-  declaring no `focalPoint` keeps the stored focus; a change to them alone records no edit, as Mastodon's
-  `significantly_changes?`. The API shows a remote video's or audio file's edges up to 100,000 and any remote
-  attachment's duration, where a local upload's follow the verifier (above); an image's or unknown file's pair of
-  positive numbers, as a converted row may hold, is shown as before. The edges are shown only as a pair, with `size` and
-  `aspect`: a lone declared edge is stored but not shown (a later `Update` shows a pair only when it declares both
-  edges), since Mastodon's web client offers zoom from one edge and computes its scale from both
-  (`media_modal.tsx:187-223`, `zoomable_image.tsx:23-45`), which collapses the image with the other missing. A remote
-  attachment with a file token, which only an import makes, is shown as a local one, and metadata restored from a dump
-  is shown as restored until an accepted `Update` replaces it, so it may differ from the latest Document its sender
-  declared (a dump is the Store's own state, restored as such). Mastodon 4.7.5 ignores the declared dimensions and
-  duration and reads them from the file it downloads, beside the declared focus (`media_attachment.rb:263-271,384-427`,
-  `activity/create.rb:317-324`), so before or without a download its `meta` holds only the focus, and it never shows a
-  duration on an image or an unknown file. The Worker decodes no remote file (NET-3). An `original` that holds only a
-  duration, without edges, `size` or `aspect`, is a shape Mastodon's API never gives; Mastodon's web client chooses the
-  player by `type`, not by a duration (its audio player still needs the `colors` Kopje never gives, as with a null
-  `meta`), and other clients may read it otherwise. Accepted, 2026-11-30.
+  so the `PT1.0e-05S` Mastodon's serializer writes for stored seconds below 1e-4 is read as none), as seconds; it stores
+  the `focalPoint` apart, and a received row's `meta` is null when none of the three is accepted and never holds
+  `small`, a frame rate or a bitrate. Each accepted explicit `Update` writes the three anew for the attachments it
+  matches (nothing is merged), except that one with no accepted `focalPoint` keeps the stored focus; a change to them
+  alone records no edit, as Mastodon's `significantly_changes?`. For a remote attachment without a file token, the API
+  shows a video's, gifv's or audio file's edges up to 100,000 and a valid stored duration on any type, where a local
+  upload's follow the verifier (above); an image's or unknown file's pair of positive numbers, as a converted row may
+  hold, is shown as before. The edges are shown only as a pair, with `size` and `aspect`: a lone declared edge is stored
+  but not shown (a later `Update` shows a pair only when it declares both edges), since Mastodon's web client offers
+  zoom from one edge and computes its scale from both (`media_modal.tsx:187-223`, `zoomable_image.tsx:23-45`), which
+  collapses the image with the other missing. When it presents an attachment row, the API returns `meta: null` if it has
+  no original fact, `small` or focus to show, and omits `meta.colors` (an edit history shows a restored snapshot's
+  `meta` as stored). A remote attachment with a file token, which only an import makes, is checked by the local rules
+  and keeps its remote URLs, and an `Update` leaves that row in place. Metadata restored from a dump is presented by
+  these rules as stored (including a stored `small`, frame rate or bitrate), so the facts shown may differ from the
+  latest Document its sender declared (a dump is the Store's own state, restored as such); an accepted explicit `Update`
+  writes the tokenless rows it matches anew, removes the tokenless rows it does not, and leaves tokened rows in place.
+  Mastodon 4.7.5 ignores the declared dimensions and duration and reads them from the files it downloads
+  (`media_attachment.rb:263-271,384-427`, `activity/create.rb:312-332`): a new attachment starts with the declared
+  focus, if any, processing the original adds its measured facts, and processing a thumbnail can add `small` and
+  `colors` on its own, and it never shows a duration on an image or an unknown file. The Worker decodes no remote file
+  (NET-3). An `original` that holds only a duration, without edges, `size` or `aspect`, is a shape Mastodon's API never
+  gives; Mastodon's web client chooses the player by `type`, not by a duration (its audio player uses its default
+  colours without `meta.colors`, as with a null `meta`), and other clients may read it otherwise. Accepted, 2026-11-30.
 - A domain block with `reject_media` caches nothing of the accounts it rules (their profile images and attachments)
   or of the emoji named for its domains. Its rule is the longest matching block, so a nearer block without
   `reject_media` keeps its subdomains cached and shown, also when the parent gains the flag after it; Mastodon's

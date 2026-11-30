@@ -6509,7 +6509,7 @@ CHECK of migration `0011_scheduled_statuses`) parsed and presented again, which 
 22/5 of the stored bytes (a four-character number such as `1e20` prints as 21 characters, each with its separator; a
 longer one prints at most 25), so 576,716 bytes; and at most `MAX_STATUS_MEDIA` held attachments (the media read's
 `LIMIT`, and the cap of `0109_scheduled_media_cap`), each with an 18-digit id, the longest type, its four URLs at 4,098
-JSON bytes, every number of its meta (a remote attachment's original with the duration its sender declared) and
+JSON bytes, every number of its meta (a remote attachment's original with a valid stored duration) and
 focus at the longest a double prints (24 characters, 25 with a sign), a description of 10,000 control characters and
 a 54-byte blurhash. The witness, a restored row at those caps (params of `1e20`s, four attachments of a remote account
 with URLs of backslashes), presents 884,489 bytes from 5 rows.
