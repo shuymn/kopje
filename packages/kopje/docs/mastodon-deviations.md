@@ -1360,6 +1360,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
   `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
   the page its `url` names, the account's posts with it, and has no link when that page does not serve its stored name.
   The tab shows at most ten hashtags, the first by id, though an import may hold more.
+- `/@user/tagged/:tag` serves a segment that is a hashtag name or a name a featured hashtag's writer stores (its own
+  normalized name, within the bound of a hashtag name, "Hashtags", below), such as `__`, stored for `_` U+0301 `_`; the
+  page lists the account's posts with the segment's normalized name, an empty list when there are none. Any other
+  segment (`a-b`) answers 404 (`taggedTabServes` in `src/domain/web-pages/profile.ts`), as `/tags/:name` does for a
+  name that is not a hashtag: it names no hashtag and no name a featured hashtag's writer stores (an imported featured
+  hashtag may hold one; its `url` answers 404, and the Featured tab leaves it unlinked). Mastodon's route serves its
+  web app for any segment (`config/routes.rb:167`), which lists the account's posts with the hashtag the segment
+  normalizes to (`ab`), or none. Accepted, 2026-11-30.
 
 ### Instance and apps
 

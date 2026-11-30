@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { MAX_TAG_LENGTH } from "../src/domain/status-bounds";
 import { PROFILE_PAGE_SIZE, webProfilePage } from "../src/domain/web-pages/profile";
 import { PACKAGE_VERSION, SOFTWARE_REPOSITORY } from "../src/platform/package-version";
 import { REMOTE_HTML_RAW_LIMIT, sanitizeRemoteBio, sanitizeRemoteContent } from "../src/security/html";
@@ -364,6 +365,23 @@ describe("profile page", () => {
     expect(older.html).not.toContain(`more ${PROFILE_PAGE_SIZE - 1}.`);
     expect((await page(h, "/@alice/tagged/a-b")).response.status).toBe(404);
     expect((await page(h, "/@nobody/tagged/cats")).response.status).toBe(404);
+  });
+
+  it("serves a segment a featured hashtag can store as its key, a hashtag name or not, within its bound (#1888)", async () => {
+    const h = await community(["alice"]);
+    await post(h, h.users.alice, { status: "#cats alpha" });
+    // __ is the key a writer stores for _ U+0301 _, and digits alone are a key too; neither is a hashtag name (one needs
+    // a letter, or a separator between its ends). Mastodon's route serves any segment: the page is an empty list.
+    const stored = "1".repeat(MAX_TAG_LENGTH);
+    for (const segment of ["__", stored]) {
+      const { response, html } = await page(h, `/@alice/tagged/${segment}`);
+      expect(response.status, segment).toBe(200);
+      expect(html).not.toContain("alpha");
+    }
+    // A key past the bound of a hashtag name is stored by no writer, and a-b by none either (it normalizes to ab).
+    for (const segment of [`${stored}_`, "a-b"]) {
+      expect((await page(h, `/@alice/tagged/${segment}`)).response.status, segment).toBe(404);
+    }
   });
 
   it("reads the account’s own posts for a tagged page, not other accounts’ posts with the hashtag (RES-7)", async () => {

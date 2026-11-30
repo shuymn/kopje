@@ -425,7 +425,8 @@ describe("the Featured tab’s hashtags", () => {
     });
     // Per account, its featured rows and, for each, its label, the path of its API url, whether the page links it and
     // the status that path answers. alice: a written key, a key that needs encoding, one with no post, and two keys
-    // that are not hashtag names (an imported a-b, and __, the key a writer stores for _\u0301_). bob: an imported key
+    // that are not hashtag names: __, the key a writer stores for _\u0301_, whose page is an empty list as Mastodon's
+    // (#1888), and an imported a-b, which no writer stores (it normalizes to ab) and is not found. bob: an imported key
     // under another display name, the same key as alice's (keys are per account, migrations/0016_tags.sql). carol: an
     // imported key that is a hashtag name under a display name that is not.
     const accounts = [
@@ -437,7 +438,7 @@ describe("the Featured tab’s hashtags", () => {
           { name: "猫", display: "猫", path: "/@alice/tagged/%E7%8C%AB", linked: true, status: 200 },
           { name: "walks", display: "walks", path: "/@alice/tagged/walks", linked: true, status: 200 },
           { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b", linked: false, status: 404 },
-          { name: "__", display: "_\u0301_", path: "/@alice/tagged/__", linked: false, status: 404 },
+          { name: "__", display: "_\u0301_", path: "/@alice/tagged/__", linked: true, status: 200 },
         ],
       },
       {

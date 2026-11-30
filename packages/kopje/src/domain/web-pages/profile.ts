@@ -7,6 +7,8 @@ import { PIN_LIMIT } from "../activities";
 import { availableJoinedSql } from "../audience";
 import type { Status } from "../status-presenter";
 import { isHashtagName } from "../status-text";
+import { withinTagNameBound } from "../tag-bounds";
+import { normalizeTag } from "../tag-name";
 import { type AccountStatusesInput, accountStatusesWithin } from "../timelines";
 import {
   admitMandatory,
@@ -70,9 +72,21 @@ function tabFilters(
   }
 }
 
+// Whether /@username/tagged/:tag serves the segment `tag`, the one rule of the route and of the Featured tab's links
+// (featured.ts): a hashtag name (Tag::HASHTAG_NAME_RE), or a key a featured hashtag's writer stores (featured-tags.ts
+// writeFeatured: the normalized name, within withinTagNameBound), which normalizes to itself, so the read seeks that
+// key. Such a key need not be a hashtag name (`_` U+0301 `_` stores `__`), and the API's featured tag url names it.
+// Mastodon's route serves any segment (accounts#show, an empty list for a hashtag it has none of); a segment that is
+// neither names no hashtag and no key a writer stores, and is not found. The second branch adds no longer segment than
+// the first admits (TAG_NAME_BYTES UTF-8 bytes against MAX_HASHTAG_NAME_LENGTH code units), so the page's heading, the
+// segment, keeps its bound.
+export function taggedTabServes(tag: string): boolean {
+  return isHashtagName(tag) || (withinTagNameBound(tag) && normalizeTag(tag) === tag);
+}
+
 // A local account's profile tab as Mastodon's web client shows it to a signed-out visitor, newest first, paged both
 // ways by status id. The Posts tab's first page shows the account's pins first, which stay in the list too. A tagged
-// tab whose name is not a hashtag is not found. A suspended account is gone (410).
+// tab whose segment taggedTabServes refuses is not found. A suspended account is gone (410).
 export const webProfilePage = pageRead<ProfileInput, ProfilePage>((db, input, site) =>
   profilePageWithin(db, input, site, WEB_PAGE_BYTES),
 );
@@ -84,7 +98,7 @@ export function profilePageWithin(db: Db, input: ProfileInput, site: Site, answe
   if (username === null) {
     return tab.kind === "tagged" ? remoteTagged(db, handle, site) : { status: "not_found" };
   }
-  if (username === "" || (tab.kind === "tagged" && !isHashtagName(tab.tag))) {
+  if (username === "" || (tab.kind === "tagged" && !taggedTabServes(tab.tag))) {
     return { status: "not_found" };
   }
   const row = localPageAccount(db, username, site);
