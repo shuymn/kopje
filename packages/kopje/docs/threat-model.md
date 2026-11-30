@@ -2053,15 +2053,29 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   kept from an earlier domain) has collections no more and no less reachable than itself, and the API creates and
   updates its collections as any owner's; an actor id the account presenter does not show (past `ACTOR_URI_LIMIT` as
   JSON) gives none. A search with `resolve=true`, a link, a Note's tag and a Flag's object name a collection through one
-  resolver (`namedCollection`), with the instance's domain read once for the whole resolution: a local collection by
-  that id exactly, or, over http or https on the instance's domain, by an address whose GET serves it, read by the
-  routes' one parser (`servedCollectionAddress`: the page's id as the router decodes the path, whatever the query; the
-  `FeaturedCollection`'s raw path under its owner's username, with a format the route answers with), never by the
-  request's host; any other URL on that domain names none, a stored remote row's id included. It decides before any
-  caller's filter, so a URL that names a local collection no status can tag tags nothing, never a remote row under the
-  same id. The domain is a value only `configuredDomain` makes, whose name only `onConfiguredDomain` reads (a private
-  field: a literal, a spread or a cast object has none, and the class's constructor makes one with none). The owner's
-  `featured_collections` lists its local collections alone,
+  resolver (`namedCollection`), each taken only when it is not written, read after the whitespace and controls URL
+  parsing strips (`urlPreprocessed`), as an `http:` or `https:` scheme (in any case) not followed by `//`
+  (`lookedUpUrl`): such a spelling names none, as Mastodon's Addressable reads it with no host, though URL parsing would
+  read it as a URL on that host, while a stored actor id is compared as URL parsing reads it. The instance's domain is
+  read once for the whole resolution: a local collection by that id exactly, or, over http or https on the instance's
+  domain, by an address whose GET serves it, read by the routes' one parser (`servedCollectionAddress`: the page's id as
+  the router decodes the path, whatever the query; the `FeaturedCollection`'s raw path under its owner's username, with
+  a format the route answers with), never by the request's host; any other URL on that domain names none, a stored
+  remote row's id included. It decides before any caller's filter, so a URL that names a local collection no status can
+  tag tags nothing, never a remote row under the same id. The domain is a value only `configuredDomain` makes, whose
+  name only `onConfiguredDomain` reads (a private field: a literal, a spread or a cast object has none, and the class's
+  constructor makes one with none). `configuredDomain` reads it only from the Store's own SQLite handle, the one object
+  the Store's constructor registers (`registerStoreSql`, which only `src/store.ts` imports:
+  `lint/store-sql-registration.js`), or a test's view derived from it (`storeSqlView`, which no module under `src/`
+  imports). It reads through a `Db` of its own (`storeFirst`), so no override of a `Db`'s methods changes what it reads,
+  and only a meter the caller supplies receives a copy of the row: it can refuse the read but not change the answer; a
+  savepoint callback the caller supplies can only return an answer it already holds. Over any other handle (a hand-built
+  one, the offline maintenance renderer's node:sqlite, which takes its domain from its input and never reaches the
+  decision, or another Durable Object's) it throws. Only code that already holds the Store's handle, that writes the
+  setting through a Store `Db`, or that patches `Db.prototype` or a builtin, can make it answer another. The lint covers
+  the modules under `packages/kopje/src` (every source extension); the test harness (`test/`, `test-node/`) is trusted
+  and may register adapters, and a module outside `src/` that production code imported would be outside the rule
+  (layering governs that; none is imported today). The owner's `featured_collections` lists its local collections alone,
   under its stored actor id, wherever the actor route serves the owner. So a restored dump's malformed text is presented
   nowhere, and a restored row stored as remote under a local id is neither listed, tagged nor authorized. The writer
   applies the same decision to a post's links and a Note's tags before it takes the first four, so a collection no
@@ -2084,20 +2098,20 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `taggedCollectionsOf` (read by the status presenter's `hydrate` unless `Present.page`, which `pagePresent` in
   `src/domain/web-pages/site.ts`, oEmbed and `/authorize_interaction` set), `taggableCollections`, `localCollectionUri`
   and `shownItems` (`src/domain/collection-presenter.ts`), `configuredDomain` and `onConfiguredDomain`
-  (`src/domain/instance-domain.ts`), `onDomain` (`src/platform/instance-host.ts`), `collectionPageId`,
-  `collectionDocumentAddress`, `servedCollectionAddress` and `localCollectionKey` (`src/platform/collection-address.ts`,
-  read by the page's route in `src/app/public-pages.tsx`, the `FeaturedCollection`'s in `src/federation/routes.ts`,
-  `namedCollection` and search's `ownCollectionRoute`),
-  `namedCollection`, `namesLocalCollection`, `resolvedCollection` and `flaggedCollections`
-  (`src/domain/collections.ts`),
-  `severCollections` (`src/domain/collections.ts`, run by a local block in `src/domain/blocks.ts`), the documents and
-  activities in `src/domain/collection-documents.ts` (served by `src/federation/routes.ts`); `test/collections.test.ts`
-  ("shows a collection and its items only as R45 allows", "asks the member's consent: discoverable, and unlocked or
-  followed, no block either way, local", "lets only the item's account revoke it, which keeps the row and the membership
-  listed"), `test/blocks.test.ts` ("revokes and deletes the collection memberships a block severs", "delivers a block's
-  collection Removes to every follower in bounded rounds (RES-6)"), `test/collection-notifications.test.ts` ("presents
-  the collection to its recipient, with the items R45 shows the recipient, on v1 and v2"),
-  `test/feature-approval.test.ts`, `test/federation-collections.test.ts` ("refuses
+  (`src/domain/instance-domain.ts`), `isHttpUrlText` and `urlPreprocessed` (`src/platform/http-url.ts`),
+  `registerStoreSql`, `storeSqlView` and `storeFirst` (`src/db/sql.ts`), `lint/store-sql-registration.js`, `onDomain`
+  (`src/platform/instance-host.ts`), `collectionPageId`, `collectionDocumentAddress`, `servedCollectionAddress` and
+  `localCollectionKey` (`src/platform/collection-address.ts`, read by the page's route in `src/app/public-pages.tsx`,
+  the `FeaturedCollection`'s in `src/federation/routes.ts`, `namedCollection` and search's `ownCollectionRoute`),
+  `namedCollection`, `namesLocalCollection`, `lookedUpUrl`, `resolvedCollection` and `flaggedCollections`
+  (`src/domain/collections.ts`), `severCollections` (`src/domain/collections.ts`, run by a local block in
+  `src/domain/blocks.ts`), the documents and activities in `src/domain/collection-documents.ts` (served by
+  `src/federation/routes.ts`); `test/collections.test.ts` ("shows a collection and its items only as R45 allows", "asks
+  the member's consent: discoverable, and unlocked or followed, no block either way, local", "lets only the item's
+  account revoke it, which keeps the row and the membership listed"), `test/blocks.test.ts` ("revokes and deletes the
+  collection memberships a block severs", "delivers a block's collection Removes to every follower in bounded rounds
+  (RES-6)"), `test/collection-notifications.test.ts` ("presents the collection to its recipient, with the items R45
+  shows the recipient, on v1 and v2"), `test/feature-approval.test.ts`, `test/federation-collections.test.ts` ("refuses
   a fetcher the owner blocks or domain-blocks, and an authorization to one its member blocks", "leaves a suspended
   member out of every document, and its FeaturedItem 404, as REST and the page do", "sends a collection's Add, Update
   and Remove and its items' Add and Remove to followers and members", "sends the owner's Remove of an item a block or
@@ -2114,20 +2128,25 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   actor id on every surface, whatever the host", "names a local collection by the instance's domain, whatever the
   author's actor id's", "finds a local collection by the uri and url the API returns and by its route, over http and
   after a domain change", "names a local collection by its id as emitted, or by its route with its owner's username",
-  "names a local collection by a URL exactly when its GET serves it", "tags nothing by a local collection's id when no
-  status can tag it, whatever remote row shares the id",
-  "reads the instance's domain once for a post's links", "references a local collection alike from a Note resolved over
-  HTTPS or HTTP", "references a local collection by its route or web page over http, from a Create and an Update",
-  "references a local collection by its id padded past COLLECTION_URI_BYTES by its fragment alone",
-  "neither lists nor tags a remote row whose id is on the instance's origin", "gives a post's slots only
-  to collections whose owner is available, before it takes the first four", "gives no slot to a collection whose
-  restored text is malformed", "names each collection by its id alone, after the other tags, under the
-  featured_collections terms", "lets S's Note name Y alone, by its id", "leaves out a
-  collection whose owner's id is past ACTOR_URI_LIMIT, and references none"), `test/inbox-flag.test.ts` ("names only
-  local collections on the instance's domain, as a status's links do"), `test/search-resolution-store-calls.test.ts`
-  ("is answered by the Store's lookup alone, for every address a collection route serves"),
-  `test/instance-domain.test.ts`,
-  `test-node/tagged-collection-reads.test.ts`.
+  "names a local collection by a URL exactly when its GET serves it", "tags nothing by text whose scheme has no //,
+  which it shows as text, after a post or an edit", "references no collection by an id whose scheme has no //, as
+  Mastodon reads it", "tags nothing by a local collection's id when no status can tag it, whatever remote row shares the
+  id", "reads the instance's domain once for a post's links", "reads the instance's domain once for a Note's tags",
+  "references a local collection alike from a Note resolved over HTTPS or HTTP", "references a local collection by its
+  route or web page over http, from a Create and an Update", "references a local collection by its id padded past
+  COLLECTION_URI_BYTES by its fragment alone", "neither lists nor tags a remote row whose id is on the instance's
+  origin", "gives a post's slots only to collections whose owner is available, before it takes the first four", "gives
+  no slot to a collection whose restored text is malformed", "names each collection by its id alone, after the other
+  tags, under the featured_collections terms", "lets S's Note name Y alone, by its id", "leaves out a collection whose
+  owner's id is past ACTOR_URI_LIMIT, and references none"), `test/inbox-flag.test.ts` ("names only local collections on
+  the instance's domain, as a status's links do", "attaches no local collection by an object whose scheme has no //,
+  filing the report", "reads the instance's domain once for a Flag's objects"),
+  `test/search-resolution-store-calls.test.ts` ("is answered by the Store's lookup alone, for every address a collection
+  route serves", "answers a collection's address spelled without // with the plain search"),
+  `test/collection-url-spelling.test.ts`, `test/federation-collections.test.ts` ("is answered as its canonical spelling:
+  the page and the FeaturedCollection, 200 and the same body"), `test/instance-domain.test.ts`,
+  `test/status-rows.test.ts` ("decides the tagged collections over an observed handle as the Store does"),
+  `test-node/store-sql-registration.test.ts`, `test-node/tagged-collection-reads.test.ts`.
 
 ### Authorization (AUTH)
 

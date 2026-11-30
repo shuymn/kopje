@@ -181,6 +181,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   are kept each on its own and shown as a pair up to 100,000 pixels for video and audio (they were dropped past
   65,535), so posts from Kopje and Mastodon servers show their media's length and size
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Media).
+- A remote post's collection tag or a report's object written with `https:` but no `//`
+  (`https:kopje.example/collections/500000000000000001`) no longer names a local collection when it arrives, as Mastodon
+  reads such an id. References stored before the upgrade remain until the post is edited or refetched with a newer
+  version, and filed reports keep theirs. Search and post text already read such text as text.
 
 ## [0.9.0] - 2026-11-28
 
