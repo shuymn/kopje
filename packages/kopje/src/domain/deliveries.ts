@@ -2915,6 +2915,20 @@ function giveUp(db: Db, row: LaneRow, now: number, status: number | null, error:
   promoteLane(db, row.account_id, row.lane, now);
 }
 
+// What a personal copy (bodyFor) adds at most for an addressee within ACTOR_URI_LIMIT: the addressee, its quotes and a
+// comma, in the activity's to and in its object's.
+export const PERSONAL_COPY_BYTES = 2 * (ACTOR_URI_LIMIT + 3);
+
+// The UTF-8 bytes of the largest copy of `activity` an inbox receives for an addressee within ACTOR_URI_LIMIT (RES-3,
+// DELIVERY_BYTES): the activity as recorded, and PERSONAL_COPY_BYTES where a personal copy can be made of it
+// (placement's condition: an addressed activity that is not immutable).
+export function deliveredBytes(activity: Activity, immutable: boolean): number {
+  return (
+    utf8.encode(JSON.stringify(activity)).byteLength +
+    (!immutable && Array.isArray(activity.to) ? PERSONAL_COPY_BYTES : 0)
+  );
+}
+
 // The activity as sent to one row: a personal copy adds its addressee to to, and to the object's to, unless the
 // activity is immutable.
 function bodyFor(activity: string, addressee: string | null, immutable: boolean): string {

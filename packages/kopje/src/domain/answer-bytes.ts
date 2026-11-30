@@ -17,3 +17,10 @@ export const STATUS_ANSWER_BYTES = 7_815_168;
 // The bytes of an outbox page's serialized activities at most (RES-3): ANSWER_BYTES less a reserve for the
 // collection page around them, which the Worker builds (local-notes.ts getOutbox).
 export const OUTBOX_BYTES = ANSWER_BYTES - 64 * 1024;
+
+// The UTF-8 bytes of an activity as one inbox receives it (deliveries.ts deliveredBytes: its largest copy to an
+// addressee within ACTOR_URI_LIMIT) at most, for what the author starts (RES-3): a post, a schedule and a content edit
+// are refused past it (statuses.ts). INBOX_BODY_LIMIT (federation/spool.ts), the 1 MiB that Kopje's and Mastodon's
+// inboxes accept, less a reserve of 64 KiB, as OUTBOX_BYTES keeps one, for the later growth of an admitted status's
+// activities (docs/threat-model.md RES-3).
+export const DELIVERY_BYTES = 1024 * 1024 - 64 * 1024;

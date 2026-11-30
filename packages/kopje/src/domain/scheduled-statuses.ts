@@ -799,6 +799,8 @@ function publish(db: Db, id: string, row: PublishRow, now: number, storeNow: num
       applicationId: storedApplicationId(params.application_id),
     },
     prepared,
+    // AC5 (RES-3): never refused for its size.
+    "best_effort",
   );
   return { status: "published", statusId };
 }

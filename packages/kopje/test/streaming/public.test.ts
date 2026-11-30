@@ -917,18 +917,23 @@ describe("payloads with tagged collections at their maxima (D26)", () => {
   async function postTagged(h: ApiHarness, token: string, collections: readonly string[], quoted?: string) {
     const tokenHash = await sha256Hex(token);
     return runInDurableObject(h.store, (_instance, state) => {
-      const result = postStatus.run(state.storage.sql, {
-        credential: { tokenHash, scope: "write:statuses", now: NOW },
-        text: "a".repeat(500),
-        spoilerText: "",
-        visibility: "public",
-        mediaIds: [],
-        ...(quoted === undefined ? {} : { quotedStatusId: quoted }),
-        objectId: crypto.randomUUID(),
-        now: NOW,
-        storeNow: NOW,
-        present: { origin: "https://kopje.test" },
-      });
+      // The storage's savepoint, as the kernel passes it (a post is written in one, statuses.ts writePost).
+      const result = postStatus.run(
+        state.storage.sql,
+        {
+          credential: { tokenHash, scope: "write:statuses", now: NOW },
+          text: "a".repeat(500),
+          spoilerText: "",
+          visibility: "public",
+          mediaIds: [],
+          ...(quoted === undefined ? {} : { quotedStatusId: quoted }),
+          objectId: crypto.randomUUID(),
+          now: NOW,
+          storeNow: NOW,
+          present: { origin: "https://kopje.test" },
+        },
+        (fn) => state.storage.transactionSync(fn),
+      );
       const posted = result.status === "ok" ? result.value : result;
       if (posted.status !== "ok" || !("value" in posted) || !("id" in posted.value)) {
         throw new Error(`not posted: ${JSON.stringify(posted)}`);

@@ -968,10 +968,19 @@ describe("an unboost’s reads under stale statistics (RES-7)", () => {
     const dave = await credential(t, "dave");
     const scans: string[] = [];
     const seen = new Map<string, string[]>();
-    const planned = async <I>(name: string, operation: { run: (sql: SqlStorage, input: I) => unknown }, input: I) =>
+    const planned = async <I>(
+      name: string,
+      operation: { run: (sql: SqlStorage, input: I, savepoint?: <T>(fn: () => T) => T) => unknown },
+      input: I,
+    ) =>
       runInDurableObject(t.store, (_instance, state) => {
         const plans: PlannedStatement[] = [];
-        state.storage.transactionSync(() => operation.run(plannedSql(state.storage.sql, CHANGED, plans), input));
+        // The storage's savepoint, as the kernel passes it (an edit is written in one, statuses.ts editStatus).
+        state.storage.transactionSync(() =>
+          operation.run(plannedSql(state.storage.sql, CHANGED, plans), input, (fn) =>
+            state.storage.transactionSync(fn),
+          ),
+        );
         for (const { query, plan } of plans) {
           const flat = query.replace(/\s+/g, " ");
           seen.set(flat, plan);

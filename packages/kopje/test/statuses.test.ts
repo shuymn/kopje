@@ -2621,17 +2621,22 @@ async function postPlans(
   return runInDurableObject(h.store, (_instance, state) => {
     const plans: PlannedStatement[] = [];
     const capturing = plannedSql(state.storage.sql, pattern, plans);
-    const result = postStatus.run(capturing, {
-      credential: { tokenHash, scope: "write:statuses", now: NOW },
-      text: "plan",
-      spoilerText: "",
-      mediaIds: [],
-      objectId: crypto.randomUUID(),
-      now: NOW,
-      storeNow: NOW,
-      present: { origin: "https://kopje.test" },
-      ...input,
-    });
+    // The storage's savepoint, as the kernel passes it (a post is written in one, statuses.ts writePost).
+    const result = postStatus.run(
+      capturing,
+      {
+        credential: { tokenHash, scope: "write:statuses", now: NOW },
+        text: "plan",
+        spoilerText: "",
+        mediaIds: [],
+        objectId: crypto.randomUUID(),
+        now: NOW,
+        storeNow: NOW,
+        present: { origin: "https://kopje.test" },
+        ...input,
+      },
+      (fn) => state.storage.transactionSync(fn),
+    );
     return { result, plans };
   });
 }

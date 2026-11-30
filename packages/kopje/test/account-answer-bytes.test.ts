@@ -352,7 +352,11 @@ describe("one account has a known size (RES-2)", () => {
         const counting = observedSql(real, (rows) => {
           most = Math.max(most, longestString(rows));
         });
-        let answer = operation.run(counting, input as never) as Record<string, unknown>;
+        // The storage's savepoint, as the kernel passes it (a post is written in one, statuses.ts writePost).
+        let answer = operation.run(counting, input as never, (fn) => state.storage.transactionSync(fn)) as Record<
+          string,
+          unknown
+        >;
         while (answer.status === "ok" && "value" in answer) {
           answer = answer.value as Record<string, unknown>;
         }
