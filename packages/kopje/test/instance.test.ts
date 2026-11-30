@@ -5,10 +5,14 @@ import { PIN_LIMIT } from "../src/domain/activities";
 import { MAX_FEATURED_TAGS } from "../src/domain/featured-tags";
 import { type ApiHarness, apiHarness, bearer, json, seedAccount, setSetting, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { fixtureKeyGen } from "./federation-helpers";
 import { BUILD } from "./helpers";
 import { passProbe } from "./media-processing-helpers";
+import { ACCESS } from "./ops-helpers";
 import { DAY_MS } from "./read-helpers";
+import { completeWizard, setupHarness, setupLogin } from "./setup-helpers";
 import { act, community, post } from "./status-helpers";
+import { signIn } from "./web-helpers";
 
 // A fixed P-256 key; only its public half appears in responses.
 const VAPID_JWK = JSON.stringify({
@@ -313,7 +317,7 @@ describe("instance contact account (contact_username)", () => {
 });
 
 describe("instance usage.users.active_month", () => {
-  const activeMonth = async (h: ApiHarness) =>
+  const activeMonth = async (h: Pick<ApiHarness, "request">) =>
     (await (await h.request("/api/v2/instance")).json<{ usage: { users: { active_month: number } } }>()).usage.users
       .active_month;
   const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -359,6 +363,28 @@ describe("instance usage.users.active_month", () => {
     expect(await activeMonth(h)).toBe(1);
     h.now.mockReturnValue(NOW + DAY_MS - 1);
     expect(await activeMonth(h)).toBe(0);
+  });
+
+  // User#prepare_new_user!: the account's creation is its first login, so the setup's admin and an invited identity's
+  // account (insertLocalAccount) count from that day, before any request of their own. NodeInfo is read here for the
+  // first time on each Store, so it is rendered from the Store, not served from a kept snapshot.
+  it("counts an account from its creation, before any request of its own, as NodeInfo does", async () => {
+    const counts = async (h: Pick<ApiHarness, "request">) => ({
+      activeMonth: await activeMonth(h),
+      nodeInfo: (await (await h.request("/nodeinfo/2.1")).json<{ usage: { users: object } }>()).usage.users,
+    });
+    const setup = await setupHarness();
+    expect((await completeWizard(setup, await setupLogin(setup))).status).toBe(303);
+    const invited = await apiHarness({}, { federation: { keygen: fixtureKeyGen } });
+    await setSetting(invited.store, "access_admin_aud", ACCESS.aud);
+    await setSetting(invited.store, "admin_email", ACCESS.email);
+    const admin = { ...ACCESS, teamDomain: invited.team.teamDomain };
+    await invited.store.addInvitation(BUILD, { authority: admin, email: "bob@example.com", username: "bob", now: NOW });
+    expect((await signIn(invited, "bob@example.com")).session).toBeTruthy();
+    for (const h of [setup, invited]) {
+      expect(await counts(h)).toEqual({ activeMonth: 1, nodeInfo: { total: 1, activeMonth: 1, activeHalfyear: 1 } });
+      expect(await sql(h.store, "SELECT active_on FROM local_accounts")).toEqual([{ active_on: day(NOW) }]);
+    }
   });
 });
 

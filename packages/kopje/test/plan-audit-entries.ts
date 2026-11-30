@@ -1407,7 +1407,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     witness: "test/other-request-plans.test.ts",
   },
   {
-    id: "883afee3d9b87bd9",
+    id: "7411e17c1c6fb662",
     scans: [
       "?: SCAN collection_jobs",
       "?: SCAN quotes",

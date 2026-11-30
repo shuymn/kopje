@@ -91,6 +91,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- A new local account, the setup's admin or an invited identity's, counts as active from the UTC day it is made in
+  `/api/v2/instance`'s `usage.users.active_month` and NodeInfo's `activeMonth` and `activeHalfyear`, as Mastodon counts
+  the sign-up's login. Earlier it counted only from its first authenticated request. An account made before this
+  version without such a request still counts from its next recorded activity (a request answered 400 or above, or
+  one made while a dump holds the Store, is not recorded).
 - A public or unlisted post that an inbox refuses as too large (413), such as Misskey's for activities over 64 KiB, is
   sent again in the same attempt with the post given by its id, which the server fetches. Followers-only and direct
   posts are still refused. Deliveries given up with 413 before the upgrade can be sent again with

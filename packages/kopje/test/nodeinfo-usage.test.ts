@@ -16,8 +16,9 @@ const usageAt = (store: StoreStub, now: number) =>
   runInDurableObject(store, (_instance, state) => nodeInfoUsageOf(new Db(state.storage.sql), now));
 
 describe("NodeInfo usage", () => {
-  // The active counts are the available local accounts whose active_on (an authenticated request's day) is in the
-  // window, whether or not they posted: a reader counts, a poster with no recorded request does not.
+  // The active counts are the available local accounts whose active_on (the latest UTC day the account was made or had
+  // recorded activity) is in the window, whether or not they posted: a reader counts, a poster with no recorded
+  // activity does not.
   it("counts an account that signed in today and never posted as active", async () => {
     const reader = await migratedStore();
     await activeAccounts(reader, [{ activeOn: "2026-06-01" }]);
