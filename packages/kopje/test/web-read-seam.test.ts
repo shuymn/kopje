@@ -247,7 +247,7 @@ describe("the HTML 404", () => {
       statusPath(hidden),
       `${statusPath(hidden)}/embed`,
       `/@alice/${remote}`,
-      "/@alice/tagged/a-b",
+      `/@alice/tagged/${"1".repeat(1001)}`,
       "/@nobody/tagged/cats",
       "/@nobody/with_replies",
       "/@nobody/media",

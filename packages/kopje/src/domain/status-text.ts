@@ -136,8 +136,9 @@ export function mentionKey(mention: MentionRef): string {
 }
 
 // Tag::HASHTAG_NAME_RE: whether `name` (without #) is a hashtag name. A status holds at most 500 characters, so no
-// hashtag is longer than 1,000 UTF-16 code units, and the pattern never runs on more than that (RES-2).
-const MAX_HASHTAG_NAME_LENGTH = 1000;
+// hashtag is longer than 1,000 UTF-16 code units, and the pattern never runs on more than that (RES-2). The profile's
+// tagged tab takes a segment of at most as many (web-pages/profile.ts taggedTabServes).
+export const MAX_HASHTAG_NAME_LENGTH = 1000;
 
 export function isHashtagName(name: string): boolean {
   return name.length <= MAX_HASHTAG_NAME_LENGTH && HASHTAG_NAME_ONLY.test(name);

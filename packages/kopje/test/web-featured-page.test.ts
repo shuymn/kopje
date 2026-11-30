@@ -414,7 +414,7 @@ describe("the Featured tab’s hashtags", () => {
     expect((await h.request("/@alice/tagged/ab")).status).toBe(200);
   });
 
-  it("links the path of the API’s url, by the stored key, and no link for a key that page refuses", async () => {
+  it("links the path of the API’s url, by the stored key, which that page serves", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
     await seedStatus(h.store, {
@@ -425,8 +425,8 @@ describe("the Featured tab’s hashtags", () => {
     });
     // Per account, its featured rows and, for each, its label, the path of its API url, whether the page links it and
     // the status that path answers. alice: a written key, a key that needs encoding, one with no post, and two keys
-    // that are not hashtag names: __, the key a writer stores for _\u0301_, whose page is an empty list as Mastodon's
-    // (#1888), and an imported a-b, which no writer stores (it normalizes to ab) and is not found. bob: an imported key
+    // that are not hashtag names: __, the key a writer stores for _\u0301_, and an imported a-b, which no writer stores
+    // and whose page lists the posts with ab, its normalized name, as Mastodon's (#1888). bob: an imported key
     // under another display name, the same key as alice's (keys are per account, migrations/0016_tags.sql). carol: an
     // imported key that is a hashtag name under a display name that is not.
     const accounts = [
@@ -437,7 +437,7 @@ describe("the Featured tab’s hashtags", () => {
           { name: "cats", display: "Cats", path: "/@alice/tagged/cats", linked: true, status: 200 },
           { name: "猫", display: "猫", path: "/@alice/tagged/%E7%8C%AB", linked: true, status: 200 },
           { name: "walks", display: "walks", path: "/@alice/tagged/walks", linked: true, status: 200 },
-          { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b", linked: false, status: 404 },
+          { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b", linked: true, status: 200 },
           { name: "__", display: "_\u0301_", path: "/@alice/tagged/__", linked: true, status: 200 },
         ],
       },
@@ -465,8 +465,7 @@ describe("the Featured tab’s hashtags", () => {
       expect(page.tags.map(({ name, href }) => ({ name, href }))).toEqual(
         rows.map((row) => ({ name: `#${row.display}`, href: row.linked ? row.path : null })),
       );
-      // Each linked path answers 200, an empty list for a hashtag with no post; the unlinked keys' paths answer 404
-      // (the guarded branch ran).
+      // Each linked path answers 200, an empty list for a hashtag with no post.
       for (const row of rows) {
         expect((await h.request(row.path)).status, row.path).toBe(row.status);
       }

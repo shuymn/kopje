@@ -6,9 +6,7 @@ import { type Account, accountByLookup, presentAccountById } from "../accounts";
 import { PIN_LIMIT } from "../activities";
 import { availableJoinedSql } from "../audience";
 import type { Status } from "../status-presenter";
-import { isHashtagName } from "../status-text";
-import { withinTagNameBound } from "../tag-bounds";
-import { normalizeTag } from "../tag-name";
+import { MAX_HASHTAG_NAME_LENGTH } from "../status-text";
 import { type AccountStatusesInput, accountStatusesWithin } from "../timelines";
 import {
   admitMandatory,
@@ -73,15 +71,15 @@ function tabFilters(
 }
 
 // Whether /@username/tagged/:tag serves the segment `tag`, the one rule of the route and of the Featured tab's links
-// (featured.ts): a hashtag name (Tag::HASHTAG_NAME_RE), or a key a featured hashtag's writer stores (featured-tags.ts
-// writeFeatured: the normalized name, within withinTagNameBound), which normalizes to itself, so the read seeks that
-// key. Such a key need not be a hashtag name (`_` U+0301 `_` stores `__`), and the API's featured tag url names it.
-// Mastodon's route serves any segment (accounts#show, an empty list for a hashtag it has none of); a segment that is
-// neither names no hashtag and no key a writer stores, and is not found. The second branch adds no longer segment than
-// the first admits (TAG_NAME_BYTES UTF-8 bytes against MAX_HASHTAG_NAME_LENGTH code units), so the page's heading, the
-// segment, keeps its bound.
+// (featured.ts): any segment of at most MAX_HASHTAG_NAME_LENGTH UTF-16 code units. Its page lists the account's posts
+// with the segment's normalized name (normalizeTag, as the read seeks it), an empty list when there are none, also for
+// a segment that normalizes to nothing: Mastodon's route serves any segment (config/routes.rb:167), and its filter
+// reads the posts of Tag.find_normalized, none when no hashtag matches (account_statuses_filter.rb:104-112). Every
+// featured key is within the bound (withinTagNameBound), so the tab links each. The bound holds the page's heading, the
+// segment as typed, to that many code units: at most 5 bytes each once HTML-escaped (`&amp;`), within the rendering
+// allowance of WEB_PAGE_BYTES.
 export function taggedTabServes(tag: string): boolean {
-  return isHashtagName(tag) || (withinTagNameBound(tag) && normalizeTag(tag) === tag);
+  return tag.length <= MAX_HASHTAG_NAME_LENGTH;
 }
 
 // A local account's profile tab as Mastodon's web client shows it to a signed-out visitor, newest first, paged both

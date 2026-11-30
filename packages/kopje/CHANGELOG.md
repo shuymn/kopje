@@ -137,13 +137,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   stored time is unreadable, instead of 422.
 - The hashtags of a profile's Featured tab (`/@user/featured`) link to the account's posts with the hashtag
   (`/@user/tagged/:name`), as the featured hashtags on Mastodon's account timeline do. The link names the hashtag by its
-  stored name, as the API's featured tag `url` does, where Mastodon's web app uses the display name. A featured hashtag
-  whose stored name that page does not serve is shown without a link.
-- `/@user/tagged/:name` serves a featured hashtag's stored name that is not itself a hashtag name, such as `__`, the
-  name stored for `_` U+0301 `_`: the account's posts with that hashtag, or an empty list when there are none, as
-  Mastodon does, where it answered 404; that hashtag's featured tag `url` now opens, and the Featured tab links it. A
-  name that is neither a hashtag name nor a stored name Kopje writes still answers 404
-  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages").
+  stored name, as the API's featured tag `url` does, where Mastodon's web app uses the display name.
+- `/@user/tagged/:name` serves a name that is not a hashtag name, as Mastodon does, where it answered 404: the
+  account's posts with the hashtag the name normalizes to, or an empty list when there are none (`a-b` lists the posts
+  with `#ab`). So the featured tag `url` of a stored name that is not a hashtag name, such as `__`, the name stored for
+  `_` U+0301 `_`, now opens, and the Featured tab links every featured hashtag. A name of more than 1,000 UTF-16 code
+  units still answers 404 ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages").
 - Authorizing a follow request through the API (`POST /api/v1/follow_requests/:id/authorize`) writes a `follow`
   notification from the new follower, pushed and streamed as any other, as Mastodon does. Unlocking the account still
   writes none.

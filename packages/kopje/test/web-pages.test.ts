@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { MAX_TAG_LENGTH } from "../src/domain/status-bounds";
+import { MAX_HASHTAG_NAME_LENGTH } from "../src/domain/status-text";
 import { PROFILE_PAGE_SIZE, webProfilePage } from "../src/domain/web-pages/profile";
 import { PACKAGE_VERSION, SOFTWARE_REPOSITORY } from "../src/platform/package-version";
 import { REMOTE_HTML_RAW_LIMIT, sanitizeRemoteBio, sanitizeRemoteContent } from "../src/security/html";
@@ -363,25 +363,36 @@ describe("profile page", () => {
     const older = await page(h, next ?? "");
     expect(older.html).toContain("alpha");
     expect(older.html).not.toContain(`more ${PROFILE_PAGE_SIZE - 1}.`);
-    expect((await page(h, "/@alice/tagged/a-b")).response.status).toBe(404);
     expect((await page(h, "/@nobody/tagged/cats")).response.status).toBe(404);
   });
 
-  it("serves a segment a featured hashtag can store as its key, a hashtag name or not, within its bound (#1888)", async () => {
+  // Mastodon's route serves any segment, and its filter lists the posts of the hashtag the segment normalizes to
+  // (account_statuses_filter.rb:104-112, Tag.find_normalized), none when no hashtag matches (#1888).
+  it("serves any segment within its bound: the posts with its normalized name, or an empty list", async () => {
     const h = await community(["alice"]);
-    await post(h, h.users.alice, { status: "#cats alpha" });
-    // __ is the key a writer stores for _ U+0301 _, and digits alone are a key too; neither is a hashtag name (one needs
-    // a letter, or a separator between its ends). Mastodon's route serves any segment: the page is an empty list.
-    const stored = "1".repeat(MAX_TAG_LENGTH);
-    for (const segment of ["__", stored]) {
+    await post(h, h.users.alice, { status: "#ab alpha" });
+    await post(h, h.users.alice, { status: "#cats bravo" });
+    const cases: [string, string[]][] = [
+      // Not a hashtag name, and normalizing to ab.
+      ["a-b", ["alpha"]],
+      ["AB", ["alpha"]],
+      // Keys that are not hashtag names: __ (stored for _ U+0301 _) and digits alone.
+      ["__", []],
+      ["1".repeat(MAX_HASHTAG_NAME_LENGTH), []],
+      // Normalizing to nothing, which no hashtag is named.
+      ["-", []],
+      [encodeURIComponent("<&>\0"), []],
+    ];
+    for (const [segment, listed] of cases) {
       const { response, html } = await page(h, `/@alice/tagged/${segment}`);
       expect(response.status, segment).toBe(200);
-      expect(html).not.toContain("alpha");
+      expect(
+        ["alpha", "bravo"].filter((word) => html.includes(word)),
+        segment,
+      ).toEqual(listed);
     }
-    // A key past the bound of a hashtag name is stored by no writer, and a-b by none either (it normalizes to ab).
-    for (const segment of [`${stored}_`, "a-b"]) {
-      expect((await page(h, `/@alice/tagged/${segment}`)).response.status, segment).toBe(404);
-    }
+    // Past the bound: not found.
+    expect((await page(h, `/@alice/tagged/${"1".repeat(MAX_HASHTAG_NAME_LENGTH + 1)}`)).response.status).toBe(404);
   });
 
   it("lists the posts with a featured key that is not a hashtag name at its url (#1888)", async () => {

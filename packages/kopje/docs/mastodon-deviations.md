@@ -1358,16 +1358,13 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `/@user/featured` (the Featured tab of Mastodon's web app, which serves its single-page app there) is an HTML page of
   a local account's featured hashtags and the accounts it endorses, as `GET /api/v1/accounts/:id/featured_tags` and
   `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
-  the page its `url` names, the account's posts with it, and has no link when that page does not serve its stored name.
-  The tab shows at most ten hashtags, the first by id, though an import may hold more.
-- `/@user/tagged/:tag` serves a segment that is a hashtag name or a name a featured hashtag's writer stores (its own
-  normalized name, within the bound of a hashtag name, "Hashtags", below), such as `__`, stored for `_` U+0301 `_`; the
-  page lists the account's posts with the segment's normalized name, an empty list when there are none. Any other
-  segment (`a-b`) answers 404 (`taggedTabServes` in `src/domain/web-pages/profile.ts`), as `/tags/:name` does for a
-  name that is not a hashtag: it names no hashtag and no name a featured hashtag's writer stores (an imported featured
-  hashtag may hold one; its `url` answers 404, and the Featured tab leaves it unlinked). Mastodon's route serves its
-  web app for any segment (`config/routes.rb:167`), which lists the account's posts with the hashtag the segment
-  normalizes to (`ab`), or none. Accepted, 2026-11-30.
+  the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
+  import may hold more.
+- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedTabServes` in
+  `src/domain/web-pages/profile.ts`). Mastodon's route serves any segment (`config/routes.rb:167`). Any shorter
+  segment lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
+  (`account_statuses_filter.rb:104-112`). No hashtag name of a post is longer, and the page shows the segment as its
+  heading, so the bound keeps that heading within the page's rendering allowance. Accepted, 2026-12-01.
 
 ### Instance and apps
 
