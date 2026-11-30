@@ -44,6 +44,7 @@ import { listGroupedNotifications } from "../src/domain/notification-groups";
 import { listNotifications } from "../src/domain/notifications";
 import { ACTOR_URI_LIMIT, PROFILE_URL_LIMIT, USERNAME_LIMIT } from "../src/domain/profile-bounds";
 import { noteQuote } from "../src/domain/quotes";
+import { CACHED_IMAGE_BYTES, CACHED_MEDIA_BYTES } from "../src/domain/remote-media";
 import { getAdminReport } from "../src/domain/reports";
 import {
   MAX_MEDIA_DESCRIPTION_LENGTH,
@@ -580,9 +581,9 @@ const padded = (base: Record<string, unknown>) =>
 // one's by isDocumentDimension), shorter, and its facts (a frame rate, a bitrate) add less than these take, so the
 // REST maxima's media have an image's geometry: of type 'unknown' (an import keeps it; its name is two bytes past
 // 'image', the most JSON), remote and without a file token, so their original also shows the longest duration a
-// remote attachment presents (LONGEST_DURATION, #1896); but videos with a thumbnail in the raw fill, whose cached files
-// read the most from SQLite (their tokens). "the REST maxima's media dominate every row kind" compares each other kind
-// at equal focus.
+// remote attachment presents (LONGEST_DURATION, #1896); but in the raw fill videos with a file token and a thumbnail,
+// which read the most from SQLite (RawMedia). "the REST maxima's media dominate every row kind" compares each other
+// kind at equal focus.
 const LONGEST_SIZE = { width: 0.0000012345678901234567, height: 1.2345678901234567e100 };
 const mediaSizeOf = ({ width, height }: { width: number; height: number }) => ({
   width,
@@ -652,8 +653,14 @@ const maxTag = (i: number) => `${String.fromCodePoint(0x20000 + i)}${"𠀀".repe
 // A status with every part at its bound: content and source text of STATUS_CONTENT_BYTES and a warning of
 // SPOILER_BYTES as JSON strings (each the largest value its stored-bound trigger accepts), MAX_STATUS_MEDIA
 // attachments at theirs, MAX_STATUS_MENTION_ROWS mentions of accounts at theirs, MAX_STATUS_TAGS tags and a poll of
-// MAX_REMOTE_OPTIONS choices of MAX_REMOTE_OPTION_LENGTH escaping characters.
-async function maximalParts(t: Setup, fill: Fill, kind: "rest" | "note" = "rest"): Promise<Parts> {
+// MAX_REMOTE_OPTIONS choices of MAX_REMOTE_OPTION_LENGTH escaping characters. The raw fill's REST attachments are as
+// `media` gives.
+async function maximalParts(
+  t: Setup,
+  fill: Fill,
+  kind: "rest" | "note" = "rest",
+  media: RawMedia = "thumbnails",
+): Promise<Parts> {
   const mentions: string[] = [];
   for (let i = 0; i < MAX_STATUS_MENTION_ROWS; i++) {
     mentions.push(await maximalAccount(t, true, fill));
@@ -680,9 +687,10 @@ async function maximalParts(t: Setup, fill: Fill, kind: "rest" | "note" = "rest"
       meta: kind === "note" ? MAX_NOTE_META : fill === "emoji-cache" ? MAX_PLAYABLE_META : MAX_META,
       focus: [LONGEST_FOCUS, LONGEST_FOCUS, 1] as [number, number, 1],
       blurhash: blurhashOf(5, 5, "~"),
-      // A Note's videos, and the raw fill's, each have a thumbnail at its bounds (#1828 PR6), which the Document writes
-      // as its icon and REST shows as the preview: a local upload's, as only an import seeds beside remote parts.
-      ...(kind === "note" || fill === "raw"
+      // A Note's videos, and the raw fill's unless cached, each have a thumbnail at its bounds (#1828 PR6), which the
+      // Document writes as its icon and REST shows as the preview: a local upload's, as only an import seeds beside
+      // remote parts.
+      ...(kind === "note" || (fill === "raw" && media === "thumbnails")
         ? {
             thumbnail: {
               preview:
@@ -1484,7 +1492,8 @@ async function maximalFilters(t: Setup, fill: Fill, statuses: readonly string[])
 // and triggers accept (all but content), and attachments, mentions, hashtags and a poll of its own, which the presenter
 // neither reads nor shows. Each original tags four remote collections at their maxima (maximalCollections), in the
 // raw fill as a restored dump may hold them, malformed at their stored byte bounds, which a tag reads and leaves out.
-async function maximalStatuses(fill: Fill) {
+// The raw fill's attachments are as `media` gives (RawMedia).
+async function maximalStatuses(fill: Fill, media: RawMedia = "thumbnails") {
   const t = await setup();
   await sql(
     t.store,
@@ -1505,10 +1514,10 @@ async function maximalStatuses(fill: Fill) {
     await maximalAccount(t, false, fill),
     await maximalAccount(t, false, fill),
   ];
-  const quoted = await storedStatus(t, quotedAuthor, await maximalParts(t, fill));
-  const quote = await storedStatus(t, quoter, await maximalParts(t, fill));
+  const quoted = await storedStatus(t, quotedAuthor, await maximalParts(t, fill, "rest", media));
+  const quote = await storedStatus(t, quoter, await maximalParts(t, fill, "rest", media));
   await acceptQuote(t, quote, quoted);
-  const boost = await storedStatus(t, booster, { ...(await maximalParts(t, fill)), reblogOf: quote });
+  const boost = await storedStatus(t, booster, { ...(await maximalParts(t, fill, "rest", media)), reblogOf: quote });
   await maximalCollections(t.store, fill === "raw" ? W : C, [quoted, quote], fill === "raw");
   // A card on each, the boost's own row too (an imported row: the presenter never reads a boost's).
   for (const id of [quoted, quote, boost]) {
@@ -1665,17 +1674,31 @@ async function cachedEmojis(t: Setup, fill: Fill): Promise<void> {
   );
 }
 
-// The raw fill's cached attachments (remote-media.ts): each remote attachment's file and icon cached at the packed cap,
+// The raw fill's attachments, each a video of the same parts: "thumbnails", the fill the table states, imports with a
+// file token and a thumbnail (maximalParts); or "cached", remote without a file token, each with its file and icon
+// cached (cachedMedia). A row holds a thumbnail or cached copies, never both: a thumbnail needs a file token
+// (media-thumbnails.ts thumbnailOfSql), a cached copy its absence (stored-bounds.ts mediaSlotOwnsSql). The thumbnails
+// read more from SQLite ("reads more from SQLite with thumbnails than with cached attachments"), so the raw fill's
+// SQLite column is theirs; the cached arrangement is measured too for the heap model's per-column maxima (peaks), so
+// that they count an attachment's cached file and icon beside its thumbnail.
+type RawMedia = "thumbnails" | "cached";
+let rawCached: Promise<FillMeasure> | undefined;
+function measureRawCached(): Promise<FillMeasure> {
+  rawCached ??= measureShapes("raw", "cached");
+  return rawCached;
+}
+// Every fill's measure, and the raw fill's cached arrangement: what the heap model takes its maxima per column from.
+const heapMeasures = () => Promise.all([...FILLS.map(measureFill), measureRawCached()]);
+
+// The cached arrangement's copies (remote-media.ts): each remote attachment's file and icon cached at the packed cap,
 // for its current URLs and category, each file with a named still and a blurhash of BLURHASH_BYTES holding ':' (the
 // packed file at CACHED_MEDIA_BYTES). As cachedEmojis, the slot's insert trigger is dropped for this fixture's Store
-// (the fixtures' URLs pass the slot's stored bounds, which nothing read here depends on).
+// (the fixtures' URLs pass the slot's stored bounds, which nothing read here depends on). It caches both of the
+// MAX_STATUS_MEDIA attachments of each of maximalStatuses' three statuses, and asserts so.
 // A blurhash of 5 × 5 components, BLURHASH_BYTES long, of ':' after its size flag and quantization.
 const STILL_BLURHASH = `e0${":".repeat(52)}`;
 
-async function cachedMedia(t: Setup, fill: Fill): Promise<void> {
-  if (fill !== "raw") {
-    return;
-  }
+async function cachedMedia(t: Setup): Promise<void> {
   await sql(t.store, "DROP TRIGGER IF EXISTS remote_media_bounds_insert");
   for (const [kind, url, category] of [
     ["attachment", "m.url", mediaCategorySql("m.type")],
@@ -1691,12 +1714,23 @@ async function cachedMedia(t: Setup, fill: Fill): Promise<void> {
 			WHERE a.domain IS NOT NULL AND m.file_token IS NULL AND ${url} IS NOT NULL AND ${category} IS NOT NULL`,
     );
   }
+  const cached = await sql<{ kind: string; n: number }>(
+    t.store,
+    `SELECT kind, count(*) AS n FROM remote_media WHERE kind IN ('attachment', 'thumbnail') AND token IS NOT NULL
+		GROUP BY kind ORDER BY kind`,
+  );
+  expect(cached).toEqual([
+    { kind: "attachment", n: 3 * MAX_STATUS_MEDIA },
+    { kind: "thumbnail", n: 3 * MAX_STATUS_MEDIA },
+  ]);
 }
 
-async function measureShapes(fill: Fill): Promise<FillMeasure> {
-  const { t, quoted, quote, boost } = await maximalStatuses(fill);
+async function measureShapes(fill: Fill, media: RawMedia = "thumbnails"): Promise<FillMeasure> {
+  const { t, quoted, quote, boost } = await maximalStatuses(fill, media);
   await cachedEmojis(t, fill);
-  await cachedMedia(t, fill);
+  if (media === "cached") {
+    await cachedMedia(t);
+  }
   const shape = (m: Measure): Shape => ({
     sqlite: m.sqliteBytes,
     json: jsonBytes(m.answer),
@@ -1709,9 +1743,15 @@ async function measureShapes(fill: Fill): Promise<FillMeasure> {
   const shown = one.answer as Presented & { filtered: { keyword_matches: string[]; status_matches: string[] }[] };
   expect(shown.media_attachments).toHaveLength(MAX_STATUS_MEDIA);
   if (fill === "raw") {
-    // Each attachment shows its thumbnail as its preview.
-    const previews = shown.media_attachments.map((m) => (m as { preview_url: string }).preview_url);
-    expect(previews.map((preview, i) => preview.includes(`/t/${i}/`))).toEqual(Array(MAX_STATUS_MEDIA).fill(true));
+    // Each attachment shows its thumbnail as its preview, or its cached file and icon from the origin.
+    const urls = shown.media_attachments.map((m) => m as { url: string; preview_url: string });
+    expect(
+      urls.map(({ url, preview_url }, i) =>
+        media === "thumbnails"
+          ? preview_url.includes(`/t/${i}/`)
+          : url.startsWith(`${ORIGIN}/`) && preview_url.startsWith(`${ORIGIN}/`),
+      ),
+    ).toEqual(Array(MAX_STATUS_MEDIA).fill(true));
   }
   expect(shown.mentions).toHaveLength(MAX_STATUS_MENTION_ROWS);
   expect(shown.tags).toHaveLength(MAX_PRESENTED_TAGS);
@@ -1727,7 +1767,6 @@ async function measureShapes(fill: Fill): Promise<FillMeasure> {
     participants.push(await maximalAccount(t, false, fill));
   }
   await cachedEmojis(t, fill);
-  await cachedMedia(t, fill);
   await sql(
     t.store,
     "INSERT INTO conversations (account_id, thread, participants, last_status_id) VALUES (?, 'th', ?, ?)",
@@ -2297,10 +2336,11 @@ function presentedStatuses(value: unknown): Record<string, unknown>[] {
   return [...own, ...Object.values(value).flatMap(presentedStatuses)];
 }
 
-// An item's rows at their per-column maxima: for each query and column, the most any fill read (each fill puts a column
-// at the bound in the unit that reads the most heap for it or the most JSON), summed, so a combination of columns no
-// single fill holds is counted; a static image column at STATIC_COLUMN_HEAP and an app column at its
-// APPLICATION_COLUMN_HEAP on every row. Returns their heap and the largest single row such a combination makes.
+// An item's rows at their per-column maxima: for each query and column, the most any measure read (heapMeasures: each
+// fill puts a column at the bound in the unit that reads the most heap for it or the most JSON), summed, so a
+// combination of columns no single fill holds is counted (an attachment's thumbnail and its cached copies among them);
+// a static image column at STATIC_COLUMN_HEAP and an app column at its APPLICATION_COLUMN_HEAP on every row. Returns
+// their heap and the largest single row such a combination makes.
 function perColumn(measures: readonly Heaps[]): { heap: number; largestRow: number } {
   const queries = new Map<string, { rows: number; columns: Map<string, ColumnHeap> }>();
   for (const heaps of measures) {
@@ -2428,7 +2468,7 @@ async function streamedKinds(): Promise<Record<"status" | "conversation" | "noti
 // its conservative bound. A single item is read alone, in no chunk. Each is an answer that presents statuses, admitted
 // within STATUS_ANSWER_BYTES.
 async function peaks(items: readonly string[], chunks: ChunkPlan, state: number): Promise<Peaks> {
-  const measures = await Promise.all(FILLS.map(measureFill));
+  const measures = await heapMeasures();
   const each = items.map((item) => perColumn(measures.map((m) => m.heaps[item]!)));
   const rows = 1.25 * Math.max(...each.map((e) => e.heap));
   const largestRow = Math.max(...each.map((e) => e.largestRow));
@@ -3311,6 +3351,25 @@ describe("the table of maxima (RES-3)", () => {
     300_000,
   );
 
+  // The raw fill's two arrangements of its attachments (RawMedia): each attachment a shape shows reads its thumbnail's
+  // preview URL, meta and blurhash with a thumbnail, and its packed file and icon (CACHED_MEDIA_BYTES and
+  // CACHED_IMAGE_BYTES) when cached, the other arrangement's columns NULL (8 bytes each, as measured counts a value
+  // that is not text), and nothing else differs; so the thumbnails' SQLite bytes are the raw fill's. The cached
+  // arrangement presents within each shape's conservative JSON.
+  it("reads more from SQLite with thumbnails than with cached attachments", async () => {
+    const [raw, cached, conservative] = await Promise.all([measureFill("raw"), measureRawCached(), conservativeJson()]);
+    const thumbnail = MEDIA_URL_LIMIT + MEDIA_META_BYTES + blurhashOf(5, 5, "~").length + 2 * 8;
+    const copies = CACHED_MEDIA_BYTES + CACHED_IMAGE_BYTES + 3 * 8;
+    expect(thumbnail).toBeGreaterThan(copies);
+    for (const [name, shape] of Object.entries(raw.shapes)) {
+      const count = raw.media[name]?.count ?? 0;
+      expect([name, shape.sqlite - cached.shapes[name]!.sqlite]).toEqual([name, count * (thumbnail - copies)]);
+      expect([name, cached.shapes[name]!.rows]).toEqual([name, shape.rows]);
+      expect(cached.shapes[name]!.json).toBeLessThanOrEqual(conservative[name]!);
+    }
+    expect(raw.media.boostOfQuote!.count).toBeGreaterThan(0);
+  }, 300_000);
+
   // An invalidated handle (accounts.ts shownHandle) shows the 18-digit id as username and `<id>@handle.invalid` (33
   // bytes) as acct, where the occurrence shows a username and an acct at their bounds, and its url (the stored one, else
   // the actor id) through the same href bound: an account with every other column at its bound stays within the
@@ -3526,7 +3585,7 @@ describe("the table of maxima (RES-3)", () => {
       longestStream: 1556,
       messageMax: MESSAGE_MAX,
     });
-    const measures = await Promise.all(FILLS.map(measureFill));
+    const measures = await heapMeasures();
     const rows = (item: string) => perColumn(measures.map((m) => m.heaps[item]!)).heap;
     const kinds = await streamedKinds();
     const unit = (rowHeap: number, json: number, scratch: number) => {

@@ -170,28 +170,28 @@ export type Peaks = {
 };
 export const HEAP_PEAKS: Record<"timelines" | "groups" | "reports", Peaks> = {
   timelines: {
-    rows: 20_334_702.5,
+    rows: 20_339_442.5,
     largestRow: 1_204_476,
     rejected: 18_179_634,
-    normal: 61_977_900.5,
-    backstop: 63_985_255.5,
-    single: 61_977_900.5,
+    normal: 61_982_640.5,
+    backstop: 63_989_995.5,
+    single: 61_982_640.5,
   },
   groups: {
-    rows: 22_392_360,
+    rows: 22_397_100,
     largestRow: 1_204_476,
     rejected: 20_437_758,
-    normal: 76_393_682,
-    backstop: 79_209_997,
-    single: 76_393_682,
+    normal: 76_398_422,
+    backstop: 79_214_737,
+    single: 76_398_422,
   },
   reports: {
-    rows: 20_566_062.5,
+    rows: 20_570_802.5,
     largestRow: 1_204_476,
     rejected: 18_764_937,
-    normal: 75_294_563.5,
-    backstop: 78_110_878.5,
-    single: 75_294_563.5,
+    normal: 75_299_303.5,
+    backstop: 78_115_618.5,
+    single: 75_299_303.5,
   },
 };
 
@@ -208,8 +208,8 @@ export const ANNOUNCEMENT_JSON = 248_997;
 export const MESSAGE_MAX = 261_706;
 export type UnitPeak = { rows: number; objects: number; transient: number; peak: number };
 export const STREAM_UNIT_PEAKS: Record<"status" | "conversation" | "notification" | "announcement", UnitPeak> = {
-  status: { rows: 20_334_702.5, objects: 18_179_634, transient: 1_064_884, peak: 39_579_220.5 },
-  conversation: { rows: 24_020_035, objects: 22_190_469, transient: 1_064_884, peak: 47_275_388 },
-  notification: { rows: 26_882_562.5, objects: 20_607_585, transient: 1_064_884, peak: 48_555_031.5 },
+  status: { rows: 20_339_442.5, objects: 18_179_634, transient: 1_064_884, peak: 39_583_960.5 },
+  conversation: { rows: 24_024_775, objects: 22_190_469, transient: 1_064_884, peak: 47_280_128 },
+  notification: { rows: 26_887_302.5, objects: 20_607_585, transient: 1_064_884, peak: 48_559_771.5 },
   announcement: { rows: 7_283_520, objects: 746_991, transient: 1_918_042, peak: 9_948_553 },
 };
