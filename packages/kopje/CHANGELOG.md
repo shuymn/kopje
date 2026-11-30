@@ -70,10 +70,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   near its day when newer ones arrive can be dropped where it was fetched late before. A link dropped this way gets
   another status's card of the same URL when one fetched within 14 days qualifies.
 - The card image round fetches the images that cards needed most recently first: an image ranks by when it was queued or
-  last named by a new card, and a retry keeps its rank. When the 64 newest pending images hold none to fetch, the round
-  fetches the due ones oldest first, as before. A fetch given back for a reason that is not the image's (a policy read,
-  a budget, a deadline, Images' quota, a storage put) now waits one more 5-minute hold, doubled at each further claim of
-  the image up to 256 holds, but never past two holds before the image's day ends; a claim the round did not start is
+  last named by a new card, and a retry keeps its rank. When the 64 newest pending images hold none it can claim, the
+  round fetches from at most 64 more in due-time order, as before. A fetch given back for a reason that is not the
+  image's (a policy read, a budget, a deadline, Images' quota, a storage put) now waits past its 5-minute hold one more
+  hold, doubled at each further claim of the image up to 256 holds, but never past two holds before the image's day
+  ends (or the refund, when later); a claim the round did not start is
   due again at once, as before. A pending image is now dropped a day after the last new card that named it, not a day
   after it was first queued. Newer images given back at every claim can delay an older one by a bounded number of rounds
   where fetching oldest first would have fetched it sooner. A pending image row whose stored values are past their

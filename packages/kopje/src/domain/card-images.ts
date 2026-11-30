@@ -51,8 +51,9 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   from IMAGES_MONTHLY_TRANSFORMS), once before each of a claim's two Images outputs (its WebP and its RGBA, which
 //   Images may bill as one: the counter is a ceiling), recordCardImage records: stored, none (the row deleted, copies
 //   keep their dangling id), released (a claim the round never started: its attempt given back, due at once) or
-//   unattempted (started and refunded: its attempt given back, due cardImageBackoffMs(claim) past its hold end, cut to
-//   two holds before the row's day ends but not before the record). A refunded claim's fence still holds while an
+//   unattempted (started and refunded: its attempt given back, due cardImageBackoffMs(claim) past its hold end, or two
+//   holds before the row's day ends when earlier, that cut never before the record). A refunded claim's fence still
+//   holds while an
 //   earlier lost attempt keeps attempts > 0 and its tombstone matches, until the next claim or the row's deletion; only
 //   that claim's Worker holds it and records once, and a late put goes through the claim's tombstone. The expiry keeps
 //   a row only while attempts > 0 and due_at > now.
@@ -459,7 +460,8 @@ export const recordCardImage = writeOperation<
   if (outcome.kind === "unattempted") {
     // Started and refunded: the attempt given back, due cardImageBackoffMs(claim) past the claim's hold end, so a row
     // that keeps being refunded takes geometrically fewer rounds, but never later than two holds before its day ends,
-    // or the record's own time when that is later: the wait never skips its last tick, within a hold of jitter.
+    // or the record's own time when that is later: a refund recorded before its day's last tick is due by then,
+    // within a hold of jitter.
     // Capped at the safe integer.
     db.run(
       `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ?2,

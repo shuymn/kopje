@@ -4613,8 +4613,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   images
   (`card_images`, migration `0070_card_images`): one row per image URL a card names; a record writes one row, an insert
   or the join of the pending row it names (its `enqueued_at` moved to now, its hold, due time and attempts kept); a
-  pending row is dropped a day after the last card that named it (at most 500 a claim, never one whose hold is open by
-  its typed values), when no card names it, past a stored bound, or after 2 claims never finished (whose attempt was not
+  pending row is dropped a day after the last card that named it (at most 500 a claim by the expiry batch, plus those
+  the due-time fallback meets past their day, never one whose hold is open by its typed values), when no card names it,
+  past a stored bound, or after 2 claims never finished (whose attempt was not
   given back); a refunded claim's fence still holds while an earlier lost attempt keeps `attempts > 0` and its tombstone
   matches, until the next claim or the row's deletion (only that claim's Worker holds it and records once, and a late
   put is reconciled through its tombstone), and the expiry keeps a row only while `attempts > 0` and its due time is
@@ -5184,7 +5185,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   its typed values kept) take one tail, a backward range of `card_images_expiry` without a sort, the delete re-reading
   at most 64 index entries only when such a row is seen. The walked rows are classified in one order: an open hold (by
   its typed values) skipped and never dropped, a row past a stored bound dropped before any update, a row whose due time
-  is ahead (a refund's wait, at most 256 holds and never past two holds before its day ends) skipped; a claim the round
+  is ahead (a refund's wait, at most 256 holds past its hold end and never past two holds before its day ends, or the
+  refund when later) skipped; a claim the round
   did not start is released due at once. A full ranked window that reached no token is followed by at most 64 due rows
   by `(due_at, id)`, a forward range of `card_images_due` without a sort, by the same rules. A claim reads at most 128
   pending rows (each re-read at most once by the delete of those whose id fails its projection) and writes at most 759
