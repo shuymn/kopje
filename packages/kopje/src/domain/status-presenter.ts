@@ -1396,23 +1396,25 @@ function mediaSize({ width, height }: Size): MediaSize {
 }
 
 // The original a remote attachment without a file of its own shows (#1896): what its sender declared, as Kopje's
-// receiver reads a Document (platform/document-dimension.ts), whatever the type. Each edge on its own by
-// isDocumentDimension, with size and aspect only beside both; an image's or unknown file's pair that isSize accepts as
-// it is (a converted or imported row may hold edges the receiver never writes). The duration by isDocumentDuration; a
-// playable file's frame rate and bitrate as playableFacts shows them. A remote row with a file token (only an import
-// makes one) is shown as a local one: a newer Update of its url writes another row and leaves it as it is
-// (remote-statuses.ts writeMedia).
+// receiver reads a Document (platform/document-dimension.ts), whatever the type. Its edges only as a pair, with size and
+// aspect: a playable file's each by isDocumentDimension, an image's or unknown file's as isSize accepts them (a
+// converted or imported row may hold edges the receiver never writes). A lone stored edge is shown as none: Mastodon's
+// web client offers zoom from one edge and computes its scale from both (media_modal.tsx, zoomable_image.tsx, v4.7.5).
+// The duration by isDocumentDuration; a playable file's frame rate and bitrate as playableFacts shows them. A remote
+// row with a file token (only an import makes one) is shown as a local one: a newer Update of its url writes another
+// row and leaves it as it is (remote-statuses.ts writeMedia).
 function declaredOriginal(type: string, original: unknown): Partial<MediaSize> & PlayableFacts {
   if (typeof original !== "object" || original === null) {
     return {};
   }
   const { width, height, duration } = original as Record<string, unknown>;
-  const edges =
-    !isPlayable(type) && isSize(original)
+  const edges = isPlayable(type)
+    ? isDocumentDimension(width) && isDocumentDimension(height)
+      ? mediaSize({ width, height })
+      : {}
+    : isSize(original)
       ? mediaSize(original)
-      : isDocumentDimension(width) && isDocumentDimension(height)
-        ? mediaSize({ width, height })
-        : { ...(isDocumentDimension(width) ? { width } : {}), ...(isDocumentDimension(height) ? { height } : {}) };
+      : {};
   const { frame_rate: frameRate, bitrate } = isPlayable(type) ? playableFacts(original) : {};
   return {
     ...edges,

@@ -1110,9 +1110,8 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     }
   });
 
-  // Regression witness: a stored meta that is not an object of dimensions shows no size (a remote row's one valid edge
-  // shows alone, #1896), and the attachment is still presented; so is a live URL whose path or query holds a NUL or a
-  // control.
+  // Regression witness: a stored meta that is not an object of dimensions shows no size,
+  // and the attachment is still presented; so is a live URL whose path or query holds a NUL or a control.
   it("presents stored media whose meta or URLs are malformed", async () => {
     const t = await setup();
     const metas = ["null", '{"original":null}', '{"original":{"width":0,"height":1},"small":"x"}', "[1]"];
@@ -1134,13 +1133,7 @@ describe("a stored status is read within its bounds (RES-2)", () => {
     expect(media.map((m) => [m.url, m.preview_url, m.remote_url, m.preview_remote_url, m.meta])).toEqual([
       [null, null, null, null, { focus: { x: -1, y: -1 } }],
       ["https://ok.example/1", "https://ok.example/1", "https://ok.example/1", null, { focus: { x: -1, y: -1 } }],
-      [
-        "https://ok.example/2",
-        "https://ok.example/2",
-        "https://ok.example/2",
-        null,
-        { original: { height: 1 }, focus: { x: -1, y: -1 } },
-      ],
+      ["https://ok.example/2", "https://ok.example/2", "https://ok.example/2", null, { focus: { x: -1, y: -1 } }],
       ["https://ok.example/3", "https://ok.example/3", "https://ok.example/3", null, { focus: { x: -1, y: -1 } }],
     ]);
   });
@@ -3177,7 +3170,9 @@ describe("the table of maxima (RES-3)", () => {
   // The fills' attachments (maximalParts: remote, 'unknown', MAX_META, the longest focus) present the most type and meta
   // JSON of every row kind at the same focus, withheld or not (#1896): a local playable file's own facts at their
   // longest, with an imported thumbnail's small at LONGEST_SIZE, a remote playable file's declared facts at theirs, and
-  // a remote row with a file token (an import's, shown as a local one) with a thumbnail.
+  // a remote row with a file token (an import's, shown as a local one) with a thumbnail. No row is shown by the Document
+  // rules with a thumbnail overlay: a thumbnail needs a file token (media-thumbnails.ts thumbnailOfSql), and a remote
+  // row with one is shown as a local one.
   it("the REST maxima's media dominate every row kind", () => {
     const row = (over: Partial<MediaRow>): MediaRow => ({
       id: "100000000000000001",
@@ -3266,7 +3261,7 @@ describe("the table of maxima (RES-3)", () => {
     }
     // The meta of each, in JSON bytes: the closest, a playable file with a thumbnail, 3 bytes short of the fixture's.
     expect([jsonBytes(fixture.meta), ...kinds.map((kind) => jsonBytes(presentMedia(kind).meta))]).toEqual([
-      444, 363, 441, 365, 211, 441, 444,
+      444, 363, 441, 365, 196, 441, 444,
     ]);
   });
 

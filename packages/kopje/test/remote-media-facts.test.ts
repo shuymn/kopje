@@ -194,7 +194,8 @@ describe("a served Kopje Note's media facts, received again (#1896)", () => {
         row: { type: "video", contentType: "video/mp4", meta: { width: 640, height: 640.5 } },
         document: { mediaType: "video/mp4", width: 640 },
         stored: { type: "video", meta: { original: { width: 640 } } },
-        shown: { original: { width: 640 } },
+        // Stored, but a lone edge is shown as none (status-presenter.ts declaredOriginal).
+        shown: null,
       },
       {
         row: { type: "audio", contentType: "audio/mpeg", meta: { duration: 0.0001 } },

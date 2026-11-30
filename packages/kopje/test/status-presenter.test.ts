@@ -106,12 +106,17 @@ describe("a playable file's meta (P16)", () => {
       aspect: width / height,
     });
 
-    // A playable file's edges each on its own as a Document's, up to 100,000; the local row's as the verifier's.
+    // A playable file's edges as a pair of a Document's, up to 100,000; the local row's as the verifier's. One edge that
+    // is none, or a lone stored edge, shows no edge (Mastodon's web client computes its zoom from both).
     expect(both("video", { width: 70_000, height: 1080 })).toEqual([{ original: size(70_000, 1080) }, null]);
     expect(both("gifv", { width: 100_000, height: 1 })).toEqual([{ original: size(100_000, 1) }, null]);
-    expect(both("video", { width: 100_001, height: 2 })).toEqual([{ original: { height: 2 } }, null]);
-    expect(both("video", { width: 640.5, height: 2 })).toEqual([{ original: { height: 2 } }, null]);
-    expect(both("audio", { width: 640 })).toEqual([{ original: { width: 640 } }, null]);
+    expect(both("video", { width: 100_001, height: 2 })).toEqual([null, null]);
+    expect(both("video", { width: 640.5, height: 2 })).toEqual([null, null]);
+    expect(both("audio", { width: 640 })).toEqual([null, null]);
+    expect(both("video", { height: 480, duration: 8 })).toEqual([
+      { original: { duration: 8 } },
+      { original: { duration: 8 } },
+    ]);
     // A duration on any type, from 0 to DOCUMENT_DURATION_MAX; the local row's within the verifier's range.
     expect(both("video", { duration: 0 })).toEqual([{ original: { duration: 0 } }, null]);
     expect(both("audio", { duration: 1200.5 })).toEqual([{ original: { duration: 1200.5 } }, null]);
@@ -127,13 +132,14 @@ describe("a playable file's meta (P16)", () => {
       { original: size(640, 480) },
     ]);
     expect(both("unknown", { duration: 8 })).toEqual([{ original: { duration: 8 } }, null]);
-    // An image's or unknown file's pair isSize accepts stays shown (a converted row's), and one edge on its own too.
+    // An image's or unknown file's pair isSize accepts stays shown (a converted row's); one edge alone shows none.
     expect(both("image", { width: 0.5, height: 2 })).toEqual([{ original: size(0.5, 2) }, { original: size(0.5, 2) }]);
     expect(both("unknown", { width: 200_000, height: 2 })).toEqual([
       { original: size(200_000, 2) },
       { original: size(200_000, 2) },
     ]);
-    expect(both("image", { width: 640 })).toEqual([{ original: { width: 640 } }, null]);
+    expect(both("image", { width: 640 })).toEqual([null, null]);
+    expect(both("unknown", { height: 480, duration: 8 })).toEqual([{ original: { duration: 8 } }, null]);
     // A playable file's frame rate and bitrate as before; none on an image. Its small as before.
     expect(both("video", { width: 640, height: 480, frame_rate: "30/1", bitrate: 1000, duration: 8 })).toEqual([
       { original: { ...size(640, 480), frame_rate: "30/1", duration: 8, bitrate: 1000 } },
