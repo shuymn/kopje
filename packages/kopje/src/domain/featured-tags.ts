@@ -23,7 +23,7 @@ import { MAX_TAG_LENGTH, TAG_NAME_BYTES } from "./status-bounds";
 import { isHashtagName, MAX_HASHTAG_NAME_LENGTH } from "./status-text";
 import { listedTagName, listedTagNameSql, TAG_NAME_TOO_LONG, withinTagNameBound } from "./tag-bounds";
 import { normalizeTag } from "./tag-name";
-import { taggedPath, taggedRouteSafe } from "./tagged-path";
+import { taggedPath, taggedRouteUrl } from "./tagged-path";
 
 // Featured hashtags (Mastodon 4.5's FeaturedTag, CreateFeaturedTagService and RemoveFeaturedTagService,
 // Api::V1::FeaturedTagsController and Accounts::FeaturedTagsController). A local account features up to
@@ -423,7 +423,8 @@ export const deleteFeaturedTag = userWriteOperation<{ id: string; now: number },
 // Deletes the featured hashtag and records its Remove, unless its spelling is one no Add named (removalSpelling) or
 // another featured hashtag of the account still presents the same hashtag to a peer: Mastodon's receiver removes the
 // featured tag whose tag is the normalized name (FeaturedTag.by_name), and every writer stores that as the key, so a
-// probe of (account_id, name) finds it (migration 0019 drops the same duplicate Remove).
+// probe of (account_id, name), run once this row is deleted, finds only another (migration 0019 drops the same duplicate
+// Remove).
 function removeFeatured(db: Db, accountId: string, row: RemovalRow, now: number): void {
   db.run("DELETE FROM featured_tags WHERE id = ?", row.id);
   const spelling = removalSpelling(row.spelling);
@@ -435,10 +436,9 @@ function removeFeatured(db: Db, accountId: string, row: RemovalRow, now: number)
     presented !== "" &&
     db.first(
       `SELECT 1 AS x FROM featured_tags INDEXED BY ${FEATURED_TAGS_ACCOUNT_INDEX}
-			WHERE account_id = ?1 AND name = ?2 AND id <> ?3 LIMIT 1`,
+			WHERE account_id = ?1 AND name = ?2 LIMIT 1`,
       accountId,
       presented,
-      row.id,
     ) !== undefined
   ) {
     return;
@@ -448,13 +448,12 @@ function removeFeatured(db: Db, accountId: string, row: RemovalRow, now: number)
     // its name alone, which is all Mastodon's and Kopje's receivers read (remove.rb), under the subject an Add of the
     // same hashtag has (OutboundOptions.member), so either supersedes the other.
     const key = listedFeaturedKey(row.key);
-    if (key !== null && taggedRouteSafe(origin, row.username, key)) {
-      return { object: { type: "Hashtag", href: taggedUrl(origin, row.username, key), name: `#${spelling}` } };
+    const href = key === null ? undefined : taggedRouteUrl(origin, row.username, key);
+    if (href !== undefined) {
+      return { object: { type: "Hashtag", href, name: `#${spelling}` } };
     }
     const member =
-      presented !== "" && withinTagNameBound(presented) && taggedRouteSafe(origin, row.username, presented)
-        ? taggedUrl(origin, row.username, presented)
-        : undefined;
+      presented !== "" && withinTagNameBound(presented) ? taggedRouteUrl(origin, row.username, presented) : undefined;
     return { object: { type: "Hashtag", name: `#${spelling}` }, member };
   });
 }
@@ -523,7 +522,7 @@ function recordFeaturedChange(
   );
 }
 
-export type FeaturedHashtag = { type: "Hashtag"; href?: string; name: string };
+type FeaturedHashtag = { type: "Hashtag"; href?: string; name: string };
 
 // The envelope recordFeaturedChange records: the activity `id` of `type` by `actor` about `object`, to the followers.
 export function featuredChangeEnvelope(actor: string, id: string, type: "Add" | "Remove", object: FeaturedHashtag) {

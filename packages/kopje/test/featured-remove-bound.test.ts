@@ -9,9 +9,8 @@ import { ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 // C20 (#1888): the Remove of a featured hashtag (featured-tags.ts removeFeatured) stays within DELIVERY_BYTES, the bound
 // of what an inbox accepts, with every field at its cap at once: the spelling at REMOVE_SPELLING_UNITS code units of
 // the character JSON escapes longest (U+0001, six bytes), the actor and its origin at ACTOR_URI_LIMIT, the username at
-// USERNAME_LIMIT, and the href's key at TAG_NAME_BYTES bytes, each percent-encoded to three (a Remove carries an href or
-// no such spelling's subject, never both at their caps; both are counted). The body is the envelope recordOutbound
-// stores (insertIntent).
+// USERNAME_LIMIT, and the href's key at TAG_NAME_BYTES bytes, each percent-encoded to three. The body is the envelope
+// recordOutbound stores (insertIntent); a name-only Remove's delivery subject is stored apart from it (object_uri).
 const utf8 = new TextEncoder();
 
 describe("the Remove of a featured hashtag at its caps", () => {

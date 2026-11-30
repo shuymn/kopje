@@ -683,7 +683,24 @@ describe("the Remove of an imported featured hashtag", () => {
     await feature(h, h.users.alice, "cats");
     const [cats] = await featured(h, h.users.alice);
     const imports = await imported(h, "'Cats'", "'Cats'");
-    await deleted(h, imports);
+    // The probe seeks the account's other rows by (account_id, name), once this row is deleted.
+    const credential = { tokenHash: await sha256Hex(h.users.alice.token), scope: "write:accounts" as const, now: NOW };
+    const run = await plannedRun(
+      h,
+      /SELECT 1 AS x FROM featured_tags/,
+      deleteFeaturedTag,
+      { id: imports, now: NOW, credential },
+      true,
+    );
+    expect(run.result).toEqual({ status: "ok", value: true });
+    expect(run.plans.map((statement) => statement.plan)).toEqual([
+      [
+        expect.stringMatching(
+          /^SEARCH featured_tags USING (COVERING )?INDEX sqlite_autoindex_featured_tags_2 \(account_id=\? AND name=\?\)$/,
+        ),
+      ],
+    ]);
+    expect(await sql(h.store, "SELECT id FROM featured_tags WHERE id = ?", imports)).toEqual([]);
     expect(await removes(h)).toEqual([]);
     await deleted(h, cats!.id);
     expect(await removes(h)).toEqual([

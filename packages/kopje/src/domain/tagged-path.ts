@@ -16,19 +16,18 @@ export function taggedSegmentServes(segment: string): boolean {
   return segment.length <= MAX_HASHTAG_NAME_LENGTH;
 }
 
-// Whether taggedPath(acct, tag) names the tagged route of `acct` once a URL parser reads it on `origin`: exactly four
-// `/`-separated segments ('', `@acct` with `acct` non-empty, `tagged`, the encoded hashtag) and a pathname that parses
-// back unchanged. A stored username such as `u/../v` or one holding `?` or `#`, or a hashtag `.` or `..` (a dot
-// segment), fails it.
-export function taggedRouteSafe(origin: string, acct: string, tag: string): boolean {
-  const path = taggedPath(acct, tag);
-  const segments = path.split("/");
-  if (acct === "" || segments.length !== 4 || segments[1] !== `@${acct}` || segments[2] !== "tagged") {
-    return false;
+// The URL of taggedPath(acct, tag) on `origin` when a URL parser reads it back as the tagged route of `acct`, else
+// undefined: `acct` non-empty and without a `/` (taggedPath percent-encodes one in the hashtag, so the path keeps its
+// four segments), and a pathname that parses back unchanged. A stored username such as `u/../v` or one holding `?` or
+// `#`, or a hashtag `.` or `..` (a dot segment), fails it.
+export function taggedRouteUrl(origin: string, acct: string, tag: string): string | undefined {
+  if (acct === "" || acct.includes("/")) {
+    return undefined;
   }
+  const path = taggedPath(acct, tag);
   try {
-    return new URL(origin + path).pathname === path;
+    return new URL(origin + path).pathname === path ? `${origin}${path}` : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
