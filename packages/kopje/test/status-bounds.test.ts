@@ -3211,12 +3211,15 @@ describe("the table of maxima (RES-3)", () => {
       thumbnail_blurhash: null,
     };
     const local = { remote: 0, has_file: 1 };
+    // A local playable file's original at its longest: edges by isEdge, a duration of 23 characters within the
+    // verifier's range.
+    const localOriginal = { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts };
     const kinds: MediaRow[] = [
       row({
         type: "video",
         ...local,
         meta: JSON.stringify({
-          original: { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts },
+          original: localOriginal,
           small: { width: 10_000, height: 65_535 },
         }),
       }),
@@ -3224,9 +3227,7 @@ describe("the table of maxima (RES-3)", () => {
         type: "video",
         ...local,
         ...thumbnail,
-        meta: JSON.stringify({
-          original: { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts },
-        }),
+        meta: JSON.stringify({ original: localOriginal }),
       }),
       row({
         type: "gifv",
@@ -3244,25 +3245,25 @@ describe("the table of maxima (RES-3)", () => {
         remote: 1,
         has_file: 1,
         ...thumbnail,
-        meta: JSON.stringify({
-          original: { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts },
-        }),
+        meta: JSON.stringify({ original: localOriginal }),
       }),
       row({ type: "image" }),
     ];
-    const bytes = (media: { type: string; meta: unknown }) => jsonBytes(media);
-    for (const kind of kinds) {
+    const metaBytes = kinds.map((kind) => {
       const presented = presentMedia(kind);
       const withheld = withheldMedia(presented, null, { id: null, page: false });
       for (const media of [presented, withheld]) {
-        expect([kind.type, kind.meta, bytes(shown(media)) <= bytes(fixture)]).toEqual([kind.type, kind.meta, true]);
+        expect([kind.type, kind.meta, jsonBytes(shown(media)) <= jsonBytes(fixture)]).toEqual([
+          kind.type,
+          kind.meta,
+          true,
+        ]);
         expect(jsonBytes(media.meta)).toBeLessThanOrEqual(jsonBytes(fixture.meta));
       }
-    }
+      return jsonBytes(presented.meta);
+    });
     // The meta of each, in JSON bytes: the closest, a playable file with a thumbnail, 3 bytes short of the fixture's.
-    expect([jsonBytes(fixture.meta), ...kinds.map((kind) => jsonBytes(presentMedia(kind).meta))]).toEqual([
-      444, 363, 441, 365, 196, 441, 444,
-    ]);
+    expect([jsonBytes(fixture.meta), ...metaBytes]).toEqual([444, 363, 441, 365, 196, 441, 444]);
   });
 
   it.each<[string, Fill]>([
