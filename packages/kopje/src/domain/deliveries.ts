@@ -763,15 +763,20 @@ export function enqueueActivity(
     // A restoration Update still staging its audience carries the new document too, so a server it reaches after
     // this Update is not left with the older profile. (No profile changes while the account is suspended, so a
     // suspension's Update is never rewritten.)
-    db.run(
+    const rewritten = db.all<{ body: string }>(
       `UPDATE outbound_activities INDEXED BY outbound_activities_object
 			SET body = json_set(body, '$.activity.object', json(?3))
 			WHERE account_id = ?1 AND object_uri = ?2 AND retracts = 0 AND staged IS NOT NULL
-				AND json_extract(body, '$.activity.object.suspended') IS NOT 1`,
+				AND json_extract(body, '$.activity.object.suspended') IS NOT 1
+			RETURNING body`,
       signerId,
       object,
       JSON.stringify(envelope.activity.object),
     );
+    // The rewritten body is a write of its intent like any other (loggedOversized).
+    for (const { body } of rewritten) {
+      loggedOversized(body);
+    }
     replaceWaiting(
       db,
       signerId,
@@ -934,7 +939,7 @@ export function beginRetraction(
     object,
     now,
   )!.id;
-  loggedOversized(envelope, body);
+  loggedOversized(body, envelope);
   return id;
 }
 
@@ -2242,7 +2247,7 @@ function insertStagedIntent(
     object,
     now,
   )!.id;
-  loggedOversized(envelope, body);
+  loggedOversized(body, envelope);
   return id;
 }
 
@@ -2348,18 +2353,20 @@ function insertIntent(
     now,
     followPair ?? null,
   )!;
-  loggedOversized(envelope, body);
+  loggedOversized(body, envelope);
   insertChunks(db, intent.id, chunks);
   return true;
 }
 
-// AC4 (RES-3): an intent recorded past DELIVERY_BYTES (an insertIntent's, a staged retraction's or update's), logged
-// once it is inserted and enqueued all the same. `body` is its stored body, which holds the activity, so only a body
-// that could pass the bound has its activity measured.
-function loggedOversized(envelope: DeliveryEnvelope, body: string): void {
+// AC4 (RES-3): an intent's body written past DELIVERY_BYTES (an insertIntent's, a staged retraction's or update's, and a
+// staged update's rewritten document), logged once it is written and enqueued all the same. `body` is the stored body,
+// which holds the activity, so only a body that could pass the bound has its activity measured; `envelope` is the body
+// as parsed, read from it when not given.
+function loggedOversized(body: string, given?: DeliveryEnvelope): void {
   if (utf8.encode(body).byteLength + PERSONAL_COPY_BYTES <= DELIVERY_BYTES) {
     return;
   }
+  const envelope = given ?? (JSON.parse(body) as DeliveryEnvelope);
   const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
   if (bytes > DELIVERY_BYTES) {
     console.warn({
