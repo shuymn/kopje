@@ -328,7 +328,7 @@ describe("the pages at the maxima", () => {
         now: NOW,
       });
       const tagRead = await h.store.webTagPage(BUILD, { name: "walks", cursor: null, now: NOW });
-      // The profile's tagged tab at its segment's bound (taggedTabServes), whose heading and links repeat it: `walks`
+      // The profile's tagged tab at its segment's bound (profilePageWithin), whose heading and links repeat it: `walks`
       // padded with U+200B, which the read's normalization drops, so the feed is the capped posts' and pages on; and
       // double quotes, the character the heading escapes the most (`&quot;`), with no post.
       const longTag = "walks".padEnd(MAX_HASHTAG_NAME_LENGTH, "\u200b");

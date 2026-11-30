@@ -1362,7 +1362,7 @@ A pull request that fixes a gap removes the exceptions that cite it.
   the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
   import may hold more; an imported hashtag whose key is exactly `.` or `..`, whose `url` a URL parser would read as
   a dot segment, is passed over before the ten are taken and listed nowhere.
-- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedTabServes` in
+- `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`profilePageWithin` in
   `src/domain/web-pages/profile.ts`), where Mastodon's route serves any segment (`config/routes.rb:167`). A segment of
   at most 1,000 lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
   (`account_statuses_filter.rb:104-112`). The cap is on the requested segment, which the page renders besides its

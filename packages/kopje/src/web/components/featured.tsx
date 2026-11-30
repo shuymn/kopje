@@ -2,7 +2,7 @@ import type { FC } from "hono/jsx";
 
 import { useUi } from "../ui";
 
-export type FeaturedTagView = { name: string; href: string; count: number };
+type FeaturedTagView = { name: string; href: string; count: number };
 
 // An account's featured hashtags: a row each, its name linked to the account's posts with it, and its count of posts
 // as the API reports it.

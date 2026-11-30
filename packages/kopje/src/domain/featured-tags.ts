@@ -6,6 +6,8 @@ import {
   STATUSES_ID_INDEX,
 } from "../db/indexes";
 import type { Db } from "../db/sql";
+import { textLiteral } from "../platform/dump-literals";
+import { toHex } from "../platform/hex";
 import { railsBlank } from "../platform/rails-blank";
 import { byteCut, presentedCountSql, statusPublishedSql } from "../platform/stored-bounds";
 import { rubyStrip } from "../platform/strip";
@@ -110,17 +112,18 @@ export function listedFeaturedKey(key: string | null): string | null {
 
 // The SQL literals of DOT_SEGMENT_KEYS in both storage classes an import may hold them in: each as TEXT and as a BLOB
 // of its UTF-8 bytes. SQLite compares a TEXT and a BLOB as unequal, so each literal matches only a key of its class.
+const ENCODER = new TextEncoder();
 const DOT_SEGMENT_LITERALS = DOT_SEGMENT_KEYS.flatMap((key) => [
-  `'${key}'`,
-  `X'${[...new TextEncoder().encode(key)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}'`,
+  textLiteral(key),
+  `X'${toHex(ENCODER.encode(key))}'`,
 ]).join(", ");
 
 // listedFeaturedKey's dot rule in SQL: whether `column` is not exactly a DOT_SEGMENT_KEYS key, TEXT or BLOB, compared
 // with literals and no function over the column, so an oversized imported key is never copied (its bound is judged
 // after the LIMIT, by the list's projection). A capped read (ACCOUNT_FEATURED_SQL) and the quota (featuresMost) apply
-// it, so such a row takes no slot; an account's keys are unique, so a read passes over at most four rows (the two keys
-// in each class). A key that only decodes to one (`.` followed by NUL, malformed bytes) is left to listedTagName after
-// the LIMIT, as every other key the list bound refuses.
+// it, so such a row takes no slot; an account's keys are unique, so a capped read's index seek visits at most four
+// candidates past its `limit` (the two keys in each class). A key that only decodes to one (`.` followed by NUL,
+// malformed bytes) is left to listedTagName after the LIMIT, as every other key the list bound refuses.
 export function featuredKeyShownSql(column: string): string {
   return `${column} NOT IN (${DOT_SEGMENT_LITERALS})`;
 }
@@ -161,7 +164,8 @@ export const listFeaturedTags = userReadOperation<{ present: { origin: string } 
 // An account's featured hashtags in id order (?1 the account), the first ?2 of them (-1: every one), read through
 // featured_tags_account_id (migration 0078) before the hashtags' rows and the account are joined, so a read stops
 // after ?2 rows; availability and the names' bound are judged outside that LIMIT, the dot keys inside it
-// (featuredKeyShownSql), so they take no slot: a read visits at most ?2 + 4 rows (MAX_FEATURED_TAGS + 4 for a page).
+// (featuredKeyShownSql), so they take no slot: a read returns at most ?2 rows and its index seek visits at most ?2 + 4
+// candidates (MAX_FEATURED_TAGS + 4 for a page; the API's -1 reads every row).
 const ACCOUNT_FEATURED_SQL = `SELECT ${LISTED_FEATURED_COLUMNS}
 	FROM (SELECT id FROM featured_tags INDEXED BY featured_tags_account_id
 		WHERE account_id = ?1 AND ${featuredKeyShownSql("name")} ORDER BY id LIMIT ?2) c
@@ -183,8 +187,9 @@ export const accountFeaturedTags = readOperation<
 );
 
 // The featured hashtags of the account `accountId` as accountFeaturedTags shows them, in its order
-// (ACCOUNT_FEATURED_SQL). With `limit` (a public page's MAX_FEATURED_TAGS, within which every writer keeps an account),
-// the first `limit` rows only: at most `limit`, and no more rows read, whatever an import holds.
+// (ACCOUNT_FEATURED_SQL). With `limit` (a public page's MAX_FEATURED_TAGS, within which every writer keeps an account;
+// the API passes -1, every row), the first `limit` rows only: at most `limit` returned, and at most `limit + 4`
+// candidates visited in the index seek (featuredKeyShownSql), whatever an import holds.
 export function accountFeaturedTagsOf(db: Db, accountId: string, origin: string, limit = -1): FeaturedTag[] {
   return accountFeaturedRows(db, accountId, limit).map((row) => presentFeatured(row, origin));
 }

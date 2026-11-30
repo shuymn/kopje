@@ -13,7 +13,7 @@ export const ENDORSEMENTS_PAGE_SIZE = 40;
 export type FeaturedInput = { handle: string; cursor: PageCursor };
 
 // A featured hashtag as the API presents it, and its stored key, which names its link: the account's tagged page
-// serves every key a featured list reads (listedFeaturedKey, within taggedTabServes' bound).
+// serves every key a featured list reads (listedFeaturedKey, within the tab's segment bound).
 export type FeaturedTagLink = { featured: FeaturedTag; key: string };
 
 export type FeaturedPage =

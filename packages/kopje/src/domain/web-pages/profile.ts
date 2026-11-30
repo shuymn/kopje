@@ -70,23 +70,9 @@ function tabFilters(
   }
 }
 
-// Whether /@username/tagged/:tag serves the segment `tag`: any segment of at most MAX_HASHTAG_NAME_LENGTH UTF-16 code
-// units. Its page lists the account's posts with the segment's normalized name (normalizeTag, as the read seeks it),
-// an empty list when there are none, also for a segment that normalizes to nothing: Mastodon's route serves any
-// segment (config/routes.rb:167), and its filter reads the posts of Tag.find_normalized, none when no hashtag matches
-// (account_statuses_filter.rb:104-112); the read reads nothing then (timelines.ts accountStatusesWithin). Every
-// featured key a list reads is within the bound (listedFeaturedKey, withinTagNameBound), so the Featured tab
-// (featured.ts) links each. The bound is an input bound on what the page renders besides its read: the heading, the
-// segment as typed, at most 6 bytes a code unit once HTML-escaped (`&quot;`), and four percent-encoded copies in its
-// links (canonical, og:url and the pager's two), at most 9 bytes a code unit each, some 42 KB within the markup
-// allowance of a page's HTML (test/web-page-maxima.test.ts).
-function taggedTabServes(tag: string): boolean {
-  return tag.length <= MAX_HASHTAG_NAME_LENGTH;
-}
-
 // A local account's profile tab as Mastodon's web client shows it to a signed-out visitor, newest first, paged both
 // ways by status id. The Posts tab's first page shows the account's pins first, which stay in the list too. A tagged
-// tab whose segment taggedTabServes refuses is not found. A suspended account is gone (410).
+// tab whose segment is longer than MAX_HASHTAG_NAME_LENGTH is not found. A suspended account is gone (410).
 export const webProfilePage = pageRead<ProfileInput, ProfilePage>((db, input, site) =>
   profilePageWithin(db, input, site, WEB_PAGE_BYTES),
 );
@@ -98,7 +84,10 @@ export function profilePageWithin(db: Db, input: ProfileInput, site: Site, answe
   if (username === null) {
     return tab.kind === "tagged" ? remoteTagged(db, handle, site) : { status: "not_found" };
   }
-  if (username === "" || (tab.kind === "tagged" && !taggedTabServes(tab.tag))) {
+  // Any tagged segment is served, as Mastodon does (config/routes.rb:167), up to MAX_HASHTAG_NAME_LENGTH UTF-16 code
+  // units of the requested segment, not its normalized key: the page repeats the segment as typed in its heading and
+  // four links, which stay within the markup allowance only for a bounded segment (test/web-page-maxima.test.ts).
+  if (username === "" || (tab.kind === "tagged" && tab.tag.length > MAX_HASHTAG_NAME_LENGTH)) {
     return { status: "not_found" };
   }
   const row = localPageAccount(db, username, site);

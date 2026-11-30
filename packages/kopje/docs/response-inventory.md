@@ -104,7 +104,8 @@ both paging ends at 19 digits (`LONGEST_PAGING`), the site facts and one stub at
   measurement beside it.
 - **The Featured tab's head** is the account and its featured hashtags, at most `MAX_FEATURED_TAGS` (10, the first by
   id through `featured_tags_account_id`, passing over the imported keys that are exactly `.` or `..`, as TEXT or as a
-  BLOB, which no list shows; a page reads no more rows than `MAX_FEATURED_TAGS + 4`, whatever an import holds; each
+  BLOB, which no list shows; a page returns at most `MAX_FEATURED_TAGS` and its index seek visits at most
+  `MAX_FEATURED_TAGS + 4` candidates, whatever an import holds; each
   count and time read within its bound, RES-2); its endorsed accounts (at most `ENDORSEMENTS_PAGE_SIZE`, 40) are
   admitted strictly after them, with no stub, by the same ceiling: the frame, the account, ten hashtags at their
   derived maximum and one account at the account maximum fit `WEB_PAGE_BYTES` (`test/web-featured-page.test.ts`, "fits

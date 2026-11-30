@@ -920,7 +920,7 @@ export function accountStatusesWithin(
   // hashtag of no name (only an import holds one) is never sought. The conditions below seek this key.
   const tagged = input.tagged === null ? null : normalizeTag(input.tagged);
   if (tagged === "") {
-    return { page: { items: [], newest: null, oldest: null }, more: false };
+    return { page: emptyPage(), more: false };
   }
   const conditions = { ...input, tagged };
   const cursor = statusPage(input.page);
@@ -928,7 +928,7 @@ export function accountStatusesWithin(
   // nothing: decided once, so its history is never read. A mute or a domain block does not hide a profile.
   const author = statusReads(viewer, { viewer: "?1" });
   if (!author.authorShown(db, "visible", { author: "?2", and: `NOT ${blocksSql("?1", "?2")}` }, viewerId, accountId)) {
-    return { page: { items: [], newest: null, oldest: null }, more: false };
+    return { page: emptyPage(), more: false };
   }
   const order = orderOf(cursor);
   const reblogs = input.excludeReblogs ? "AND s.reblog_of_id IS NULL" : "";
