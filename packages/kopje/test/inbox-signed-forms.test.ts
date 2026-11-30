@@ -18,6 +18,7 @@ import { handleQueue } from "../src/jobs/queue";
 import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
 import { settle, settleDeliveries, sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
+import { MASTODON_47_FORWARDED_CONTEXT, mastodonSigned } from "./author-proof-helpers";
 import { fixtureKeyGen } from "./federation-helpers";
 import contextMaps from "./fixtures/ld-signed/context-maps.json";
 import corpusFixture from "./fixtures/ld-signed/corpus.json";
@@ -1810,6 +1811,40 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(await t.post(bob, body("Delete object as a one-element array", status))).toBe(202);
     expect(await statusRow(t.store, deleted)).toBeDefined();
     expect(applied("Delete object as a one-element array").effect).toEqual({});
+  });
+
+  // #1896, C8: `width` and `height` are untyped terms of full_context and `duration` the ActivityStreams term typed
+  // xsd:duration, so Mastodon's compaction writes each under its name, the duration as its string, and Kopje reads them
+  // as it reads an unsigned body.
+  it("reads an LD-signed Mastodon Document's width, height and duration", async () => {
+    const { t, bob } = await world();
+    const document = (n: number, facts: Record<string, unknown>) => ({
+      type: "Document",
+      mediaType: n === 1 ? "video/mp4" : "audio/mpeg",
+      url: `https://mastodon.example/system/media_attachments/files/${n}/original/${n}.${n === 1 ? "mp4" : "mp3"}`,
+      name: null,
+      blurhash: null,
+      ...facts,
+    });
+    const note = mastodonNote(bob, {
+      attachment: [
+        document(1, { width: 1920, height: 1080, duration: "PT8.0S" }),
+        document(2, { duration: "PT1500.5S" }),
+      ],
+    });
+    const signed = await mastodonSigned(create(bob, note, MASTODON_47_FORWARDED_CONTEXT), bob);
+    expect(signed.signature).toBeDefined();
+    expect(await t.post(bob, signed)).toBe(202);
+    const row = (await statusRow(t.store, note.id))!;
+    const stored = await sql<{ meta: string | null }>(
+      t.store,
+      "SELECT meta FROM media_attachments WHERE status_id = ? ORDER BY position",
+      row.id,
+    );
+    expect(stored.map((m) => (m.meta === null ? null : (JSON.parse(m.meta) as unknown)))).toEqual([
+      { original: { width: 1920, height: 1080, duration: 8 } },
+      { original: { duration: 1500.5 } },
+    ]);
   });
 });
 

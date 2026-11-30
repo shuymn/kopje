@@ -7,6 +7,9 @@ import {
   documentDuration,
   isDocumentDimension,
 } from "../src/platform/document-dimension";
+import { sql } from "./api-helpers";
+import { AP, mastodonActor } from "./inbox-helpers";
+import { ALICE, create, followed, mastodonNote, setup, type Setup, statusRow } from "./inbox-status-helpers";
 
 // A remote Document's width, height and duration as Kopje's receiver reads them (#1896; platform/document-dimension.ts),
 // and the round trip of a served Kopje Note's Documents.
@@ -106,6 +109,134 @@ describe("a Document's facts as Kopje reads them (#1896)", () => {
         expect(facts).toEqual({ [key]: edge });
         expect(isDocumentDimension(facts[key])).toBe(true);
       }
+    }
+  });
+});
+
+// P6, C6: a Kopje Note's Documents, served by the object endpoint, keep every width, height and duration through the
+// signed inbox to the stored row and the REST answer, whatever the type. One attachment a Note, as the post route
+// takes a video or audio file alone, seeded as test/media.test.ts does: posted as an image, then given its facts.
+describe("a served Kopje Note's media facts, received again (#1896)", () => {
+  type Served = { attachment: Record<string, unknown>[]; "@context": unknown };
+  let next = 0;
+
+  async function served(
+    t: Setup,
+    row: { type: string; contentType: string | null; meta: Record<string, unknown>; focus?: [number, number] },
+  ): Promise<Served> {
+    const id = `1896000000000${String(++next).padStart(5, "0")}`;
+    await sql(
+      t.store,
+      "INSERT INTO media_attachments (id, account_id, type, url) VALUES (?, ?, 'image', 'https://kopje.test/m/' || ?)",
+      id,
+      ALICE,
+      id,
+    );
+    const posted = await t.request("/api/v1/statuses", {
+      method: "POST",
+      headers: { authorization: `Bearer ${t.tokens.alice}`, "content-type": "application/json" },
+      body: JSON.stringify({ status: "facts", media_ids: [id] }),
+    });
+    expect(posted.status).toBe(200);
+    const { uri } = await posted.json<{ uri: string }>();
+    const [x, y] = row.focus ?? [0, 0];
+    await sql(
+      t.store,
+      `UPDATE media_attachments SET type = ?, content_type = ?, meta = ?, focus_x = ?, focus_y = ?, focus_given = ?
+				WHERE id = ?`,
+      row.type,
+      row.contentType,
+      JSON.stringify({ original: row.meta }),
+      x,
+      y,
+      row.focus === undefined ? 0 : 1,
+      id,
+    );
+    const response = await t.request(new URL(uri).pathname, { headers: { accept: AP } });
+    expect(response.status).toBe(200);
+    return response.json<Served>();
+  }
+
+  it("keeps the facts a served Kopje Note's Documents carry, through the signed inbox to SQL and REST", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    await followed(t, bob);
+    const size = (width: number, height: number) => ({
+      width,
+      height,
+      size: `${width}x${height}`,
+      aspect: width / height,
+    });
+    const cases: {
+      row: Parameters<typeof served>[1];
+      document: Record<string, unknown>;
+      stored: { type: string; meta: unknown };
+      shown: unknown;
+    }[] = [
+      {
+        row: {
+          type: "video",
+          contentType: "video/mp4",
+          meta: { width: 70_000, height: 1080, duration: 29.963854166666668 },
+          focus: [0.5, -0.25],
+        },
+        document: {
+          mediaType: "video/mp4",
+          width: 70_000,
+          height: 1080,
+          duration: "PT29.964S",
+          focalPoint: [0.5, -0.25],
+        },
+        stored: { type: "video", meta: { original: { width: 70_000, height: 1080, duration: 29.964 } } },
+        shown: { original: { ...size(70_000, 1080), duration: 29.964 }, focus: { x: 0.5, y: -0.25 } },
+      },
+      {
+        row: { type: "video", contentType: "video/mp4", meta: { width: 640, height: 640.5 } },
+        document: { mediaType: "video/mp4", width: 640 },
+        stored: { type: "video", meta: { original: { width: 640 } } },
+        shown: { original: { width: 640 } },
+      },
+      {
+        row: { type: "audio", contentType: "audio/mpeg", meta: { duration: 0.0001 } },
+        document: { mediaType: "audio/mpeg", duration: "PT0.0S" },
+        stored: { type: "audio", meta: { original: { duration: 0 } } },
+        shown: { original: { duration: 0 } },
+      },
+      {
+        row: { type: "image", contentType: "image/webp", meta: { width: 65_536, height: 1, duration: 8 } },
+        document: { mediaType: "image/webp", width: 65_536, height: 1, duration: "PT8.0S" },
+        stored: { type: "image", meta: { original: { width: 65_536, height: 1, duration: 8 } } },
+        shown: { original: { ...size(65_536, 1), duration: 8 } },
+      },
+      {
+        row: { type: "video", contentType: null, meta: { duration: 8 } },
+        document: { mediaType: null, duration: "PT8.0S" },
+        stored: { type: "unknown", meta: { original: { duration: 8 } } },
+        shown: { original: { duration: 8 } },
+      },
+    ];
+    for (const { row, document, stored, shown } of cases) {
+      const note = await served(t, row);
+      const [attachment] = note.attachment;
+      const { type, url, name, ...facts } = attachment!;
+      expect([type, url, name, facts]).toEqual([
+        "Document",
+        expect.stringMatching(/^https:\/\/kopje\.test\/m\//),
+        null,
+        document,
+      ]);
+
+      const received = mastodonNote(bob, { attachment: note.attachment });
+      expect(await t.post(bob, create(bob, received, note["@context"]))).toBe(202);
+      const status = (await statusRow(t.store, received.id))!;
+      const rows = await sql<{ type: string; meta: string | null }>(
+        t.store,
+        "SELECT type, meta FROM media_attachments WHERE status_id = ?",
+        status.id,
+      );
+      expect(rows.map((m) => ({ type: m.type, meta: m.meta === null ? null : JSON.parse(m.meta) }))).toEqual([stored]);
+      const answer = await t.api<{ media_attachments: { meta: unknown }[] }>(`/api/v1/statuses/${status.id}`);
+      expect(answer.body.media_attachments.map((m) => m.meta)).toEqual([shown]);
     }
   });
 });
