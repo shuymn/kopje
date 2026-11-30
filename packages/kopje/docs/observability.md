@@ -141,9 +141,8 @@ so it may log with none. An operation that fails after the row was written rolls
 `copy` `personal`, `bytes` is the body prepared for one personal copy of an activity that is not immutable to an
 imported account whose actor id is past that bound, measured when a confirmation prepares that copy and logged then,
 before signing, if the copy is past `DELIVERY_BYTES` (a retry that prepares it again logs again), whether or not the
-send then happens. Neither proves a refusal: `kopje-admin deliveries` shows the last answer, 413 included: for a
-public or unlisted post that is the answer to its reference form when one was sent, and the inline copy's for a row
-whose reference form would not be smaller or that was given up before this version
+send then happens. Neither proves a refusal: `kopje-admin deliveries` shows the stored last status, 413 included,
+and does not record whether it answered the inline copy or its reference form
 ([mastodon-deviations.md](mastodon-deviations.md), Delivery bodies). The event carries no identity.
 
 `kopje-admin hosts` (`GET /admin/hosts`, `?after=<host>&limit=<1..100>`) lists the delivery hosts in host order, 100 a
