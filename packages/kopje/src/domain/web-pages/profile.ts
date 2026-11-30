@@ -6,7 +6,7 @@ import { type Account, accountByLookup, presentAccountById } from "../accounts";
 import { PIN_LIMIT } from "../activities";
 import { availableJoinedSql } from "../audience";
 import type { Status } from "../status-presenter";
-import { MAX_HASHTAG_NAME_LENGTH } from "../status-text";
+import { taggedSegmentServes } from "../tagged-path";
 import { type AccountStatusesInput, accountStatusesWithin } from "../timelines";
 import {
   admitMandatory,
@@ -72,7 +72,7 @@ function tabFilters(
 
 // A local account's profile tab as Mastodon's web client shows it to a signed-out visitor, newest first, paged both
 // ways by status id. The Posts tab's first page shows the account's pins first, which stay in the list too. A tagged
-// tab whose segment is longer than MAX_HASHTAG_NAME_LENGTH is not found. A suspended account is gone (410).
+// tab whose segment the tagged route does not serve (taggedSegmentServes) is not found. A suspended account is gone (410).
 export const webProfilePage = pageRead<ProfileInput, ProfilePage>((db, input, site) =>
   profilePageWithin(db, input, site, WEB_PAGE_BYTES),
 );
@@ -84,10 +84,8 @@ export function profilePageWithin(db: Db, input: ProfileInput, site: Site, answe
   if (username === null) {
     return tab.kind === "tagged" ? remoteTagged(db, handle, site) : { status: "not_found" };
   }
-  // Any tagged segment is served, as Mastodon does (config/routes.rb:167), up to MAX_HASHTAG_NAME_LENGTH UTF-16 code
-  // units of the requested segment, not its normalized key: the page repeats the segment as typed in its heading and
-  // four links, which stay within the markup allowance only for a bounded segment (test/web-page-maxima.test.ts).
-  if (username === "" || (tab.kind === "tagged" && tab.tag.length > MAX_HASHTAG_NAME_LENGTH)) {
+  // Any tagged segment within the bound it shares with the hashtag page is served (tagged-path.ts).
+  if (username === "" || (tab.kind === "tagged" && !taggedSegmentServes(tab.tag))) {
     return { status: "not_found" };
   }
   const row = localPageAccount(db, username, site);

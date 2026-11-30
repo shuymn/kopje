@@ -1,7 +1,6 @@
 import type { Db } from "../../db/sql";
 import type { Status } from "../status-presenter";
-import { withinTagNameBound } from "../tag-bounds";
-import { tagName } from "../tags";
+import { tagPageName } from "../tag-page-name";
 import { tagTimelineWithin } from "../timelines";
 import { LONGEST_STATUS_STUB, pageBudget, type StatusStub, statusList, WEB_PAGE_BYTES } from "./budget";
 import { type PageCursor, type Paging, LONGEST_PAGING, pagingOf } from "./paging";
@@ -27,26 +26,30 @@ export type TagPage =
 
 // /tags/:name: the hashtag's local public posts, replies included and boosts not, as the hashtag timeline
 // lists them for an anonymous viewer with `local` (VIS-4; no remote posts, and no any, all or none), newest first,
-// paged both ways by status id. A name that is not a hashtag, or whose normalized name passes the bound every
-// hashtag Kopje lists is read by (tag-bounds.ts withinTagNameBound), is not found: no stored status presents such a
-// hashtag (tagNameSql). A hashtag with no posts is an empty page, as Kopje keeps no table of hashtags.
+// paged both ways by status id. The page of the segment's normalized name, when tagPageName serves it (with the probe
+// publicTagKeyCarried), else not found. A hashtag name with no posts is an empty page, as Kopje keeps no table of
+// hashtags.
 export const webTagPage = pageRead<TagPageInput, TagPage>((db, input, site) =>
   tagPageWithin(db, input, site, WEB_PAGE_BYTES),
 );
 
-// The normalized name of the hashtag page `name` names, or null when no page serves it: a name that is not a hashtag,
-// or whose normalized name passes the bound every hashtag Kopje lists is read by. The one rule of the page and of the
-// links to it (a collection's hashtag).
-export function tagPageName(name: string): string | null {
-  const tag = tagName(name);
-  return tag === null || !withinTagNameBound(tag) ? null : tag;
+// Whether a public status, local or remote, carries the hashtag `key` (a normalized name): one seek of the public
+// hashtags' index (status_tags_public). Never an unlisted, private or direct status's, so a page it admits tells an
+// anonymous visitor nothing about those.
+export function publicTagKeyCarried(db: Db, key: string): boolean {
+  return (
+    db.first(
+      "SELECT 1 AS x FROM status_tags INDEXED BY status_tags_public WHERE name = ?1 AND public = 1 LIMIT 1",
+      key,
+    ) !== undefined
+  );
 }
 
 // The read, within `answerBytes` (tests pass less to reach the stub at a small size).
 export function tagPageWithin(db: Db, input: TagPageInput, site: Site, answerBytes: number): TagPage {
-  // The request's name normalized once, as the hashtag timeline normalizes it and as posting stores a hashtag's key:
-  // the key the read below seeks, the heading and the canonical path.
-  const tag = tagPageName(input.name);
+  // The request's name normalized, as posting stores a hashtag's key: the key the read below seeks (the timeline
+  // normalizes it again, a fixed point), the heading and the canonical path.
+  const tag = tagPageName(input.name, (key) => publicTagKeyCarried(db, key));
   if (tag === null) {
     return { status: "not_found" };
   }
@@ -67,7 +70,7 @@ export function tagPageWithin(db: Db, input: TagPageInput, site: Site, answerByt
   const read = tagTimelineWithin(
     db,
     {
-      tag: input.name,
+      tag,
       any: [],
       all: [],
       none: [],
