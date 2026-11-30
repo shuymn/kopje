@@ -775,7 +775,7 @@ export function enqueueActivity(
     );
     // The rewritten body is a write of its intent like any other (loggedOversized).
     for (const { body } of rewritten) {
-      loggedOversized(body);
+      loggedOversized(body, "any");
     }
     replaceWaiting(
       db,
@@ -2242,7 +2242,7 @@ function insertStagedIntent(
     object,
     now,
   )!.id;
-  loggedOversized(body, envelope);
+  loggedOversized(body, "any");
   return id;
 }
 
@@ -2348,23 +2348,44 @@ function insertIntent(
     now,
     followPair ?? null,
   )!;
-  loggedOversized(body, envelope);
+  loggedOversized(body, "any");
   insertChunks(db, intent.id, chunks);
   return true;
 }
 
-// AC4 (RES-3): an intent's body written past DELIVERY_BYTES (an insertIntent's, a staged retraction's or update's, and a
-// staged update's rewritten document), logged once it is written and enqueued all the same. `body` is the stored body,
-// which holds the activity, so only a body that could pass the bound has its activity measured; `envelope` is the body
-// as parsed, read from it when not given.
-function loggedOversized(body: string, given?: DeliveryEnvelope): void {
-  if (utf8.encode(body).byteLength + PERSONAL_COPY_BYTES <= DELIVERY_BYTES) {
+// AC4 (RES-3): kopje.delivery.oversized_activity, the one place that logs an activity past DELIVERY_BYTES, enqueued or
+// sent all the same. `copy` 'any': `body` is an intent's stored body (an insertIntent's, a staged retraction's or
+// update's, and a staged update's rewritten document), logged once it is written, measured as deliveredBytes measures
+// its activity; 'personal': `body` is a personal copy as bodyFor writes it, measured as it is. Only a body that could
+// pass the bound is read. A restored row's body is any JSON, so this never throws and assumes only a string: a body
+// with no activity object is measured by its own bytes, and a type that is not one of LOGGED_TYPES is `other`.
+function loggedOversized(body: string, copy: "any" | "personal"): void {
+  const length = utf8.encode(body).byteLength;
+  if (length + (copy === "any" ? PERSONAL_COPY_BYTES : 0) <= DELIVERY_BYTES) {
     return;
   }
-  const envelope = given ?? (JSON.parse(body) as DeliveryEnvelope);
-  const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    parsed = undefined;
+  }
+  const field = (value: unknown, key: string): unknown =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)[key]
+      : undefined;
+  const activity = copy === "any" ? field(parsed, "activity") : parsed;
+  const measurable = typeof activity === "object" && activity !== null && !Array.isArray(activity);
+  const bytes =
+    copy === "any" && measurable ? deliveredBytes(activity as Activity, field(parsed, "immutable") === true) : length;
   if (bytes > DELIVERY_BYTES) {
-    warnOversized(envelope.activity.type, bytes, "any");
+    const type = field(activity, "type");
+    console.warn({
+      event: "kopje.delivery.oversized_activity",
+      type: typeof type === "string" && LOGGED_TYPES.has(type) ? type : "other",
+      bytes,
+      copy,
+    });
   }
 }
 
@@ -2973,17 +2994,6 @@ const LOGGED_TYPES = new Set([
   "Update",
 ]);
 
-// AC4 (RES-3): kopje.delivery.oversized_activity, for an intent's body (loggedOversized, copy 'any') or a personal copy
-// (bodyFor, copy 'personal') past DELIVERY_BYTES.
-function warnOversized(type: unknown, bytes: number, copy: "any" | "personal"): void {
-  console.warn({
-    event: "kopje.delivery.oversized_activity",
-    type: typeof type === "string" && LOGGED_TYPES.has(type) ? type : "other",
-    bytes,
-    copy,
-  });
-}
-
 // The activity as sent to one row: a personal copy adds its addressee to to, and to the object's to, unless the
 // activity is immutable. A personal copy can pass what deliveredBytes admitted only for an addressee past
 // ACTOR_URI_LIMIT (an imported account); it is sent all the same, and logged for each confirmation (AC4, RES-3).
@@ -3001,10 +3011,7 @@ function bodyFor(activity: string, addressee: string | null, immutable: boolean)
   }
   const body = JSON.stringify(parsed);
   if (!withinIdentityBound(addressee, ACTOR_URI_LIMIT)) {
-    const bytes = utf8.encode(body).byteLength;
-    if (bytes > DELIVERY_BYTES) {
-      warnOversized(parsed.type, bytes, "personal");
-    }
+    loggedOversized(body, "personal");
   }
   return body;
 }

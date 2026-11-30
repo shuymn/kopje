@@ -330,6 +330,10 @@ describe("a post (AC1)", () => {
       [PUBLIC, parent.uri],
       [PUBLIC, parent.uri],
     ]);
+    const expected = JSON.parse(neutral!.body) as { to: string[]; object: { to: string[] } };
+    expected.to.push(parent.uri);
+    expected.object.to.push(parent.uri);
+    expect(personal!.body).toBe(JSON.stringify(expected));
     expect(bytesOf(personal!.body)).toBe(bytesOf(neutral!.body) + PERSONAL_COPY_BYTES);
     expect(bytesOf(personal!.body)).toBeLessThanOrEqual(DELIVERY_BYTES);
   }, 300_000);
@@ -855,6 +859,28 @@ describe("an activity the author does not start (AC4)", () => {
         bytes: deliveredBytes(stored!.activity, false),
         copy: "any",
       },
+    ]);
+  }, 120_000);
+
+  // A restored row's body is any JSON: the log reads it as a string of some bytes, and never fails the write it follows.
+  it("is logged as other, never failing the write, for a staged intent whose body is not an envelope", async () => {
+    const w = await world(0);
+    const body = JSON.stringify(["x".repeat(984_000)]);
+    await sql(
+      w.t.store,
+      `INSERT INTO outbound_activities (account_id, body, object_uri, staged, created_at)
+			SELECT id, ?, uri, '', ? FROM accounts WHERE id = ?`,
+      body,
+      NOW,
+      ALICE,
+    );
+    const warn = vi.spyOn(console, "warn");
+    const edited = await api(w, "PATCH", "/api/v1/accounts/update_credentials", { display_name: "New name" });
+    expect(edited.status).toBe(200);
+    expect(edited.body.display_name).toBe("New name");
+    // The rewritten body, measured by its own bytes: it holds no activity.
+    expect(oversized(warn)).toEqual([
+      { event: "kopje.delivery.oversized_activity", type: "other", bytes: bytesOf(body), copy: "any" },
     ]);
   }, 120_000);
 
