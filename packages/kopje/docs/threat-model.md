@@ -6348,8 +6348,9 @@ An imported attachment description of malformed UTF-8 at its stored bound (0xFF 
 such attachments reads within R (`test/status-bounds.test.ts` ("an attachment of malformed imported text")).
 Each fill's four attachments are remote, of type `unknown`, without a file token and with the longest focus, and their
 meta, `MAX_META`, carries the longest geometry an image presents and the longest duration a remote attachment presents:
-so they present the most type and meta JSON of every row kind at that focus, a playable file with a thumbnail and a
-withheld attachment included (`test/status-bounds.test.ts` ("the REST maxima's media dominate every row kind")).
+so at that focus they present more type and meta JSON than each other row kind the test builds at its longest (a
+local and a remote playable file, with and without a thumbnail, and each withheld) (`test/status-bounds.test.ts`
+("the REST maxima's media dominate every row kind")).
 A status's tagged collections are read before any is judged, so the raw fill holds them as a restored dump may, each
 text the read takes at its widest decoded: the name, description and tag at their CHECKs' bytes (1,024, 8,192 and
 1,024), and the owner's actor id at `ACTOR_URI_LIMIT` (`actorUriSql`), each a byte 0xC0 and continuation bytes, which
