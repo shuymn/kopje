@@ -4615,12 +4615,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   or the join of the pending row it names (its `enqueued_at` moved to now, its hold, due time and attempts kept); a
   pending row is dropped a day after the last card that named it (at most 500 a claim, never one whose hold is open by
   its typed values), when no card names it, past a stored bound, or after 2 claims never finished (whose attempt was not
-  given back); a refunded claim's fence stays open until the next claim, as on main (one tick there; the wait only
-  delays that claim), and after a lost claim and a refunded one the row reads as an open hold (an attempt left, a due
-  time ahead), so the expiry keeps it, until the refund's wait ends, which is new with the wait and ends a hold before
-  the row's day does, or at the refund when that is later; only the claim's own Worker holds that fence and records
-  once, and a late put is reconciled
-  through the claim's tombstone; a stored
+  given back); a refunded claim's fence still holds while an earlier lost attempt keeps `attempts > 0` and its tombstone
+  matches, until the next claim or the row's deletion (only that claim's Worker holds it and records once, and a late
+  put is reconciled through its tombstone), and the expiry keeps a row only while `attempts > 0` and its due time is
+  ahead, which a refund's wait ends at most two holds before the row's day does, or at the refund when later; a stored
   row no card names is collected by the claim's GC, at most 64 a claim from a cursor, each given a tombstone due at
   once, and only while fewer than 100 tombstones are due (the reconciliation's batch), so the GC never holds the due
   backlog past 163 of its own and never delays an upload's tombstone by more than its
@@ -5184,21 +5182,16 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   their day by `(enqueued_at, id)` from the latest and stops at 3 claims, the tokens or the month's share; the walk
   and the delete of the walked rows whose id fails its projection (before any is claimed, a row whose hold is open by
   its typed values kept) take one tail, a backward range of `card_images_expiry` without a sort, the delete re-reading
-  at most 64 index entries only when such a row is seen. Of the walked rows, one whose hold is open by its typed values
-  is skipped and never dropped, then one past a stored bound is dropped before any update, then one whose due time is
-  ahead (a refunded claim's wait: `CARD_IMAGE_HOLD_MS` doubled for each earlier claim, at most 256 holds, past its hold
-  end, and never past a hold before the row's day ends, or the refund's own time when later) is skipped; a claim the
-  round did not start is released due at
-  once. When the window read 64 rows and none could be claimed, the claim walks the due rows by `(due_at, id)`, a
-  forward range of `card_images_due` without a sort, for at most 64 more by the same rules (one past its day dropped),
-  so rows held or waiting do not keep a due row from a claim. A claim reads at most 128 pending rows (each re-read at
-  most once by the delete of those whose id fails its projection) and writes at most 759 rows (500 expired, 128 by the
-  GC, 128 dropped or claimed, 3 tombstones) and the cursor. Newer rows refunded at every claim, each claimed at most 10
-  times within 24 hours and an 11th at its day's exact end, can still delay an older due row by a bounded number of
-  rounds. Each claim runs alone within 16
-  seconds (3 ×
-  16 within the fetches' 50), every Store call and binding call and every output read under its deadline: one GET of
-  at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free preflight
+  at most 64 index entries only when such a row is seen. The walked rows are classified in one order: an open hold (by
+  its typed values) skipped and never dropped, a row past a stored bound dropped before any update, a row whose due time
+  is ahead (a refund's wait, at most 256 holds and never past two holds before its day ends) skipped; a claim the round
+  did not start is released due at once. A full ranked window that reached no token is followed by at most 64 due rows
+  by `(due_at, id)`, a forward range of `card_images_due` without a sort, by the same rules. A claim reads at most 128
+  pending rows (each re-read at most once by the delete of those whose id fails its projection) and writes at most 759
+  rows (500 expired, 128 by the GC, 128 dropped or claimed, 3 tombstones) and the cursor. Each claim runs alone within
+  16 seconds (3 × 16 within the fetches' 50), every Store call and binding call and every output read under its
+  deadline: one GET of at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free
+  preflight
   `info()`, the WebP output, its `info()`, and the RGBA output of the same input and transformation for the blurhash),
   one R2 put and five own Store calls (an admission before the preflight, a charge right before each output, one
   before the put, and the record, each a write the Store refuses in maintenance, the env's maintenance checked first).
@@ -5225,7 +5218,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   rows whose due time is past its stored rule", "keeps a row whose key is past its stored rule while its hold is open",
   "keeps a refunded row's rank: a row queued after it comes first", "caps an unattempted record's due time", "releases
   an unstarted claim due at once", "waits a refunded claim", "expires past malformed due times", "claims a due image
-  behind 64 newer images", "falls back to the due rows by due time", "cuts a refund's wait"),
+  behind 64 newer images", "falls back to the due rows by due time", "deletes a fallback row whose id fails its
+  projection", "cuts a refund's wait"),
   `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer malformed pending row", "fetches a
   fresh image despite three re-shares", "gives an older healthy image a slot despite two cohorts", "lets an unstarted
   healthy image run in the next round", "stores an unstarted image on the last tick of its day", "retries an image

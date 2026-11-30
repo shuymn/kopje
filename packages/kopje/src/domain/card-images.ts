@@ -31,24 +31,17 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   stored within CARD_FRESH_MS, else a pending one, whose enqueued_at moves to now (joinCardImage, also called by the
 //   link-card walk's donor copy: its rank and its day run from the last card that needs it), else a new pending row:
 //   at most one row written.
-// - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) first expires at most
-//   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued (or last joined) more than CARD_IMAGE_EXPIRE_MS ago (never one whose
-//   hold is open by its typed values), then, only while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects
-//   at most CARD_IMAGE_GC_WALK stored rows from its cursor (a row no status_cards row names gets a tombstone due at
-//   once and is deleted), then walks at most CARD_IMAGE_CLAIM_WALK pending rows within their day by (enqueued_at, id)
-//   from the latest. Among them, a row whose id fails its projection is deleted first unless its hold is open by its
-//   typed values; then a row with an open hold is skipped, a row past a stored bound is deleted (C1), a row whose
-//   due_at is still ahead (a refunded claim's wait) is skipped, and each other is deleted (unreferenced: C0; given up
-//   or a counter past its range: C1) or claimed with one of the Worker's tokens, until the round's claims, the tokens
-//   or the month's share (C2, read at the claim) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its
-//   row due. When that window was full and held no row to claim, the claim walks at most CARD_IMAGE_CLAIM_WALK more
-//   rows, the due ones by (due_at, id) as main walks them, by the same rules (one past its day dropped). Apart from
-//   those deletes, the rows after that point are untouched. The latest first: a due row is claimed in a round that
-//   starts no claim after a stopping one and has a claim, a token and share left once the due rows of the window above
-//   it take theirs, or by the fallback once none of them can be claimed; a release or refund never changes a row's
-//   rank. Under a backlog the oldest rows wait and expire instead, and newer rows refunded at every claim delay an
-//   older one by a bounded number of rounds, which can outlast a row near the end of its day
-//   (docs/mastodon-deviations.md, the card image entry).
+// - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) expires at most
+//   CARD_IMAGE_EXPIRE_BATCH pending rows past their day (never an open hold, by its typed values), collects at most
+//   CARD_IMAGE_GC_WALK stored rows from its cursor while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due (an
+//   unreferenced one gets a tombstone due at once and is deleted), then walks at most CARD_IMAGE_CLAIM_WALK pending
+//   rows of their day from the one a card needed last (WALK_SQL) and, when that full ranked window reached no token, at
+//   most as many due rows by due time (DUE_SQL). Each row is classified in one order: an open hold skipped, a stored
+//   value past its bound dropped (C1), a row not yet due skipped, then one given up, past its day or unreferenced
+//   dropped (C0, C1), else claimed with one of the Worker's tokens, until the round's claims, the tokens or the month's
+//   share (C2) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. Apart from the delete of
+//   the rows whose id fails its projection, rows the claim does not reach are untouched, and no release or refund moves
+//   a rank (docs/mastodon-deviations.md, the card image entry, has the order and its delays).
 // - A claim inserts its tombstone (media_orphans: token, id, due CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS after it), so a
 //   put that lands after the claim ends is deleted by reconciliation (mastodon/media.ts reconcileMedia); a stored
 //   record moves the token to the row and deletes the tombstone in one transaction.
@@ -57,16 +50,12 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   the put), startCardImage also charges one transformation to the month's card counter (images_card_transforms, apart
 //   from IMAGES_MONTHLY_TRANSFORMS), once before each of a claim's two Images outputs (its WebP and its RGBA, which
 //   Images may bill as one: the counter is a ceiling), recordCardImage records: stored, none (the row deleted, copies
-//   keep their dangling id), released (a claim the round never started: its attempt given back and due_at now, as if
-//   unclaimed) or unattempted (started and refunded: its attempt given back and due_at cardImageBackoffMs(claim) past
-//   the claim's hold end, but never later than a hold before the row's day ends, or the record's own time when that is
-//   later, capped at the safe integer, so a row whose every claim is started and refunded, with rounds a hold apart, is
-//   claimed 10 times within 24 hours and an 11th at the day's exact end, as test/card-images.test.ts derives). A
-//   refunded claim's fence stays open until the next claim, as on main, where the next tick's claim closes it; the wait
-//   only delays that claim. After a lost claim and a refunded one, the row has an attempt left and a due_at ahead, so
-//   it reads as an open hold and the expiry keeps it until its wait ends: new with the wait (a refund on main is due at
-//   once), and ended a hold before the row's day ends, or at the record when that is later. Only the claim's own Worker
-//   holds that fence and records once, and a late put goes through the claim's tombstone.
+//   keep their dangling id), released (a claim the round never started: its attempt given back, due at once) or
+//   unattempted (started and refunded: its attempt given back, due cardImageBackoffMs(claim) past its hold end, cut to
+//   two holds before the row's day ends but not before the record). A refunded claim's fence still holds while an
+//   earlier lost attempt keeps attempts > 0 and its tombstone matches, until the next claim or the row's deletion; only
+//   that claim's Worker holds it and records once, and a late put goes through the claim's tombstone. The expiry keeps
+//   a row only while attempts > 0 and due_at > now.
 
 export const CARD_IMAGE_HOLD_MS = 5 * 60 * 1000;
 export const CARD_IMAGE_EXPIRE_MS = 24 * 60 * 60 * 1000;
@@ -145,10 +134,10 @@ export function linkCardImage(db: Db, statusId: string, fresh: number, now: numb
 // A fresh card of status ?1 needs its pending image at ?2: the row's enqueued_at (its rank and the start of its day)
 // moves to ?2. due_at, attempts and claim are kept, so a hold stays open, a refunded row keeps its wait (due_at,
 // however often it is re-shared), and the attempts still cap its claims: a pending image lives while cards keep naming
-// it within a day, at most one started claim per hold of it (a released one is due at once). Never moved back (an
-// enqueued_at at or after ?2 stays). A row whose stored values fail the bounds trigger's predicate is skipped, never
-// updated (the trigger would abort the card's record or copy). Called for a fresh card only (a record, the link-card
-// walk's donor copy), never by an expiry. One key seek of status_cards and one of card_images.
+// it within a day. Never moved back (an enqueued_at at or after ?2 stays). A row whose stored values fail the bounds
+// trigger's predicate is skipped, never updated (the trigger would abort the card's record or copy). Called for a fresh
+// card only (a record, the link-card walk's donor copy), never by an expiry. One key seek of status_cards and one of
+// card_images.
 export function joinCardImage(db: Db, statusId: string, now: number): void {
   db.run(
     `UPDATE card_images SET enqueued_at = ?2
