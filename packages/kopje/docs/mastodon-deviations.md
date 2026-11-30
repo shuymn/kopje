@@ -2468,17 +2468,18 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 
 - A form's empty `media_ids[]=` reads as no media, the same as JSON `[]` (which removes an edit's media); Mastodon
   answers 422 `Media 0 not found or already attached to another post` for the form's.
-- A post, a scheduled post or an edit that changes the content answers 422 with Mastodon's length message
-  (`Validation failed: Text character limit of 500 exceeded`) when its activity would come within 64 KiB of the
-  1 MiB that Mastodon's and Kopje's inboxes accept, or pass it (`DELIVERY_BYTES`, RES-3 in
-  [threat-model.md](threat-model.md)): its Create, its `QuoteRequest` to a remote quoted author, or the edit's
-  `Update`. Mastodon sends it, and an inbox answers 413 when it passes that inbox's limit, which Mastodon gives up as
-  permanent. A post within 500 characters reaches the bound only with about 115 mentions of 2 KB actor ids. A scheduled
-  post is not judged again after it is scheduled, and its publication is never refused for its size: it is published
-  and its delivery logged (`kopje.delivery.oversized_activity`). The publication's other refusals still apply: the
+- A post, a scheduled post or an edit that changes the content answers 422 with Mastodon's length message (`Validation
+  failed: Text character limit of 500 exceeded`) when its activity would come within 64 KiB of the 1 MiB that Mastodon's
+  and Kopje's inboxes accept, or pass it (`DELIVERY_BYTES`, RES-3 in [threat-model.md](threat-model.md)): its Create,
+  its `QuoteRequest` to a remote quoted author, or the edit's `Update`, the Create and the `Update` with room for a copy
+  addressed to one more account (the `QuoteRequest` names no addressee), so a post a little under 1 MiB is refused too.
+  Mastodon sends it, and an inbox answers 413 when it passes that inbox's limit, which Mastodon gives up as permanent. A
+  post within 500 characters reaches the bound only with about 115 mentions of 2 KB actor ids. A scheduled post is not
+  judged again after it is scheduled, and its publication is never refused for its size: it is published and its
+  delivery logged (`kopje.delivery.oversized_activity`). The publication's other refusals still apply: the
   rendered-content check after its mentioned accounts' urls grew, and an outbound row too large to write, which drops
-  the scheduled post at its fifth failed attempt. Refusing keeps a post that no 1 MiB inbox would accept from being
-  posted unseen. Accepted, 2026-11-30.
+  the scheduled post at its fifth failed attempt. Refusing keeps a post that a 1 MiB inbox may refuse from being posted
+  unseen. Accepted, 2026-11-30.
 - Media a scheduled status holds cannot be attached by another post (422, not found). Mastodon 4.7.5's `POST`
   attaches it (`post_status_service.rb:205` reads only `status_id`), and the scheduled post is then lost when it is
   published; its `PUT` leaves such media out, as Kopje does (`update_status_service.rb:74`). Refusing keeps the

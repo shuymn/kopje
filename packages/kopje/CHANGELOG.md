@@ -95,11 +95,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 - A post, scheduled post or edit whose activity would come within 64 KiB of the 1 MiB that Mastodon's and Kopje's
   inboxes accept, or pass it, is refused with the text-length error (`Validation failed: Text character limit of 500
-  exceeded`), and nothing of it is written; such a post reached no Mastodon or Kopje inbox. The bound counts the post's
-  Create, its `QuoteRequest` to a remote quoted author and an edit's `Update`, each with room for a copy addressed to
-  one more account. A quote policy change is never refused, and neither is a scheduled post's publication: a scheduled
-  post is not judged again after it is scheduled, so one that the uploads' descriptions revised since, or the author's
-  default language, carries past the bound is published, and its delivery logged
+  exceeded`), and nothing of it is written. The bound counts the post's Create, its `QuoteRequest` to a remote quoted
+  author and an edit's `Update`, the Create and the `Update` with room for a copy addressed to one more account, so a
+  post a little under 1 MiB is refused too. A quote policy change is never refused, and neither is a scheduled post's
+  publication: a scheduled post is not judged again after it is scheduled, so one that the uploads' descriptions revised
+  since, or the author's default language, carries past the bound is published, and its delivery logged
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Posting).
 - An `Accept` of a local quote whose stamp is longer than 4,096 bytes is ignored, and the quote stays pending, so
   every later Note of the quoting status no longer carries a stamp of any length
