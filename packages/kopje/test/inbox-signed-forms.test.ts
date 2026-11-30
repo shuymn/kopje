@@ -18,7 +18,7 @@ import { handleQueue } from "../src/jobs/queue";
 import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
 import { settle, settleDeliveries, sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
-import { MASTODON_47_FORWARDED_CONTEXT, mastodonSigned } from "./author-proof-helpers";
+import { MASTODON_47_FORWARDED_CONTEXT, mastodon47Signed } from "./author-proof-helpers";
 import { fixtureKeyGen } from "./federation-helpers";
 import contextMaps from "./fixtures/ld-signed/context-maps.json";
 import corpusFixture from "./fixtures/ld-signed/corpus.json";
@@ -1832,7 +1832,7 @@ describe("D1 through the inbox: what the received form stores", () => {
         document(2, { duration: "PT1500.5S" }),
       ],
     });
-    const signed = await mastodonSigned(create(bob, note, MASTODON_47_FORWARDED_CONTEXT), bob);
+    const signed = await mastodon47Signed(create(bob, note, MASTODON_47_FORWARDED_CONTEXT), bob);
     expect(signed.signature).toBeDefined();
     expect(await t.post(bob, signed)).toBe(202);
     const row = (await statusRow(t.store, note.id))!;
