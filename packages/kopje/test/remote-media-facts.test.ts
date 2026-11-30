@@ -7,7 +7,7 @@ import {
   documentDuration,
   isDocumentDimension,
 } from "../src/platform/document-dimension";
-import { sql } from "./api-helpers";
+import { bearer, json, sql } from "./api-helpers";
 import { AP, mastodonActor } from "./inbox-helpers";
 import { ALICE, create, followed, mastodonNote, setup, type Setup, statusRow } from "./inbox-status-helpers";
 
@@ -22,6 +22,7 @@ describe("a Document's facts as Kopje reads them (#1896)", () => {
       ["PT0S", 0],
       ["PT0.0S", 0],
       ["PT8.0S", 8],
+      // One decimal string, never the sum of its parts (1 + 0.14 is 1.1400000000000001).
       ["PT29.964S", 29.964],
       ["PT1.14S", 1.14],
       ["PT1H0.1S", 3600.1],
@@ -38,9 +39,6 @@ describe("a Document's facts as Kopje reads them (#1896)", () => {
       expect([text, documentDuration(text)]).toEqual([text, seconds]);
     }
     expect(documentDuration(longest)).toBe(DOCUMENT_DURATION_MAX);
-    // One decimal string, never the sum of its parts (1 + 0.14 is 1.1400000000000001).
-    expect(documentDuration("PT1.14S")).toBe(1.14);
-    expect(documentDuration("PT29.964S")).toBe(29.964);
 
     const refused: unknown[] = [
       "PT1234567890S",
@@ -132,11 +130,10 @@ describe("a served Kopje Note's media facts, received again (#1896)", () => {
       ALICE,
       id,
     );
-    const posted = await t.request("/api/v1/statuses", {
-      method: "POST",
-      headers: { authorization: `Bearer ${t.tokens.alice}`, "content-type": "application/json" },
-      body: JSON.stringify({ status: "facts", media_ids: [id] }),
-    });
+    const posted = await t.request(
+      "/api/v1/statuses",
+      bearer(t.tokens.alice, json({ status: "facts", media_ids: [id] })),
+    );
     expect(posted.status).toBe(200);
     const { uri } = await posted.json<{ uri: string }>();
     const [x, y] = row.focus ?? [0, 0];
