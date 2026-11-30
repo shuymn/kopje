@@ -233,7 +233,7 @@ export const ACTIVE_EDGES: readonly ActiveAccount[] = [
 export type SqlRow = Record<string, SqlStorageValue>;
 
 // A SqlStorage over `real` that hands the rows each statement returns to `observe` (with the statement), as they leave
-// SQLite: all at once for toArray, and once the statement is done or abandoned when Db.iterate steps it. A
+// SQLite: all at once for toArray and one, and once the statement is done or abandoned when Db.iterate steps it. A
 // view of the Store's handle (storeSqlView), so the domain code decides over it as it does over the Store's.
 export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[], query: string) => void): SqlStorage {
   return storeSqlView(real, (query, ...params) =>
@@ -245,10 +245,11 @@ export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[],
   );
 }
 
-// A cursor for a test's SqlStorage wrapper, over `cursor`: toArray and row-by-row iteration (Db.iterate), with `done`
-// called once per statement after its read (once a stepped statement is done or abandoned) and `seen`, when given, the
-// rows it returned (a stepped statement's buffered only then). A write's statement (Db.run, which reads only rowsWritten: workerd runs it to completion at
-// exec) is done when rowsWritten is read, so its reads (subqueries, triggers) are counted too.
+// A cursor for a test's SqlStorage wrapper, over `cursor`: toArray, one (an operation that runs on the raw handle,
+// test/read-helpers.test.ts) and row-by-row iteration (Db.iterate), with `done` called once per statement after its
+// read (once a stepped statement is done or abandoned) and `seen`, when given, the rows it returned (a stepped
+// statement's buffered only then). A write's statement (Db.run, which reads only rowsWritten: workerd runs it to
+// completion at exec) is done when rowsWritten is read, so its reads (subqueries, triggers) are counted too.
 export function watchedCursor(cursor: SqlStorageCursor<SqlRow>, done: () => void, seen?: (rows: SqlRow[]) => void) {
   let counted = false;
   const finished = (rows: SqlRow[]) => {
@@ -261,6 +262,7 @@ export function watchedCursor(cursor: SqlStorageCursor<SqlRow>, done: () => void
   };
   return {
     toArray: () => finished(cursor.toArray()),
+    one: () => finished([cursor.one()])[0]!,
     // An adapter over another reads it (plannedSql over observedSql, test/search-plans.test.ts).
     get rowsRead() {
       return cursor.rowsRead;
