@@ -99,9 +99,11 @@ import { MAX_STATUS_MENTION_ROWS } from "./status-bounds";
 //   - By reference after 413: every copy is sent inline. A copy whose stored activity is a Create or Update of a
 //     public or unlisted local Note (referenceId) has a reference form, the same copy with its object given by id,
 //     which the Worker sends only when an inbox answers 413 to the inline copy (federation/delivery.ts), confirmed
-//     again with `form: "reference"`. Misskey refuses an inbox body over 64 KiB and fetches an object given by id from
-//     /ap/o/:uuid, which serves only public and unlisted Notes (VIS-4), as they are at that moment. Nothing about it is
-//     stored: each attempt starts inline again, and the stored intent is never rewritten.
+//     again with `form: "reference"`. Whether a copy has one is judged at each confirmation of the inline copy
+//     (`referable`), so an ineligible 413 settles before any further step. Misskey refuses an inbox body over 64 KiB
+//     and fetches an object given by id from /ap/o/:uuid, which serves only public and unlisted Notes (VIS-4), as they
+//     are at that moment. Nothing about it is stored: each attempt starts inline again, and the stored intent is never
+//     rewritten.
 //   - Signer: an activity is signed by its lane's account, its author, except one recorded as signed by the instance
 //     actor (signedBy 'instance', DATA-7): a forwarded report's Flag (reports.ts), which Mastodon sends from
 //     Account.representative. Its lane is still the reporter's, which owns the intent and orders it with the reporter's
@@ -3004,7 +3006,10 @@ const LOGGED_TYPES = new Set([
 // addressee is added, so a restored row's addressee cannot make a non-public Note eligible; the reference form is the
 // copy actually sent, so a personal copy keeps its addressee. It must be smaller in UTF-8 bytes than the inline copy
 // (a restored body whose numbers JSON.stringify spells longer could grow). A restored row's body is any JSON, or not
-// JSON at all: the reference form never throws, whatever the body.
+// JSON at all: the reference form never throws, whatever the body. The reference form is made at every confirmation
+// that asks for the inline copy, so the Worker knows before a 413 whether one can follow (B2 of the design); a neutral
+// copy is parsed for it only when its text names the Public collection (PUBLIC_MARK), and its envelope without the
+// object is serialized once more, the inline copy never re-encoded unless the reference is not already shorter than it.
 function bodyFor(
   activity: string,
   addressee: string | null,
@@ -3014,6 +3019,9 @@ function bodyFor(
     return { inline: activity, reference: null };
   }
   if (addressee === null) {
+    if (!activity.includes(PUBLIC_MARK)) {
+      return { inline: activity, reference: null };
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(activity);
@@ -3075,9 +3083,20 @@ function referenceForm(parsed: unknown, inline: string): string | null {
   return id === null ? null : smaller({ ...(parsed as Activity), object: id }, inline);
 }
 
+// A string's UTF-8 bytes are at least its UTF-16 length, so a reference shorter in bytes than the inline copy's length
+// is smaller without encoding the inline copy.
 function smaller(reference: Activity, inline: string): string | null {
   const body = JSON.stringify(reference);
-  return utf8.encode(body).byteLength < utf8.encode(inline).byteLength ? body : null;
+  const bytes = utf8.encode(body).byteLength;
+  return bytes < inline.length || bytes < utf8.encode(inline).byteLength ? body : null;
+}
+
+// What every spelling of PUBLIC_COLLECTION in JSON text holds (JSON may escape its slashes, never these characters as
+// Kopje and JSON.stringify write them): a neutral copy without it has no reference form, and is not parsed for one.
+// A restored body that escapes them only loses the fallback.
+const PUBLIC_MARK = "activitystreams#Public";
+if (!PUBLIC_COLLECTION.endsWith(PUBLIC_MARK)) {
+  throw new Error("PUBLIC_MARK must be part of PUBLIC_COLLECTION");
 }
 
 function isObject(value: unknown): value is Activity {
