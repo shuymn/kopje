@@ -133,8 +133,8 @@ and never affects the write it follows. `type` is the activity's type (`other` f
 tells the two places apart. With `copy` `any`, `bytes` is the largest copy an addressee within the actor id bound
 receives, measured on the activity as parsed and written again, and logged once, when the intent is recorded. A profile
 Update that overwrites the document of one still staging is not logged again; the record-time log of that intent and its
-delivery status remain. A restored row whose stored JSON spells characters as escapes (`\u0061` for `a`) is measured
-smaller than it is stored, so it may pass the bound unlogged. An activity sent to its targets at once records no intent
+delivery status remain. An intent restored from a dump was not recorded by this Store, so it is never measured and may
+pass the bound unlogged. An activity sent to its targets at once records no intent
 when it has none, and logs nothing; a retraction or an update staged in steps is recorded, and logged, before its
 targets are known, so it may log with none. An operation that fails after the row was written rolls the intent back but
 keeps the log. With `copy` `personal`, `bytes` is the body prepared for one personal copy to an imported account whose
