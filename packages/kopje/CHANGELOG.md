@@ -44,11 +44,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   its media if the status it leaves is valid: an edit that would leave no text, no media and no quote answers 422
   `Validation failed: Text can't be blank` and keeps the status as it was.
 - `POST` and `PUT /api/v1/statuses` no longer read a scalar `poll[options]` (`poll[options]=a`, repeated or not, or
-  `"options": "a"`) as a list of choices. As in Mastodon, the scalar is read as not sent: beside another poll field
-  the request answers 422 `Validation failed: Choices can't be blank, Choices must have more than one item`, where a
-  repeated one made a poll. A poll with no field Mastodon permits (`options[]`, `expires_in`, `multiple`,
-  `hide_totals`), such as a scalar `poll[options]` alone or `"poll": {"other": "a"}`, is no poll, where it answered 422:
-  a new status is posted without one, and an edit removes the status's.
+  `"options": "a"`) as one choice (the last, when repeated). As in Mastodon, the scalar is read as not sent: when
+  another poll field is sent, the request answers 422 `Validation failed: Choices can't be blank, …`, where it read one
+  choice and answered 422 without `Choices can't be blank`. A poll with no field Mastodon permits (`options[]`,
+  `expires_in`, `multiple`, `hide_totals`), such as a scalar `poll[options]` alone or `"poll": {"other": "a"}`, is no
+  poll, where it answered 422: a new status is posted without one, and an edit removes the status's.
 - `GET /api/v1/statuses` no longer reads a scalar `id` (`id=<id>`, repeated or not) as a list. As in Mastodon, the
   scalar is read as not sent and the answer is `[]`; `id[]=<id>` lists the statuses as before.
 - A status text search with `account_id` (`GET /api/v2/search?type=statuses&account_id=`) of another account now returns
@@ -140,9 +140,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   stored name, as the API's featured tag `url` does, where Mastodon's web app uses the display name. A featured hashtag
   whose stored name that page does not serve is shown without a link.
 - `/@user/tagged/:name` serves a featured hashtag's stored name that is not itself a hashtag name, such as `__`, the
-  name stored for `_` U+0301 `_`, as an empty list, as Mastodon does, where it answered 404; that hashtag's featured
-  tag `url` now opens, and the Featured tab links it. A name that is neither a hashtag name nor a stored name Kopje
-  writes still answers 404 ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages").
+  name stored for `_` U+0301 `_`: the account's posts with that hashtag, or an empty list when there are none, as
+  Mastodon does, where it answered 404; that hashtag's featured tag `url` now opens, and the Featured tab links it. A
+  name that is neither a hashtag name nor a stored name Kopje writes still answers 404
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Public pages").
 - Authorizing a follow request through the API (`POST /api/v1/follow_requests/:id/authorize`) writes a `follow`
   notification from the new follower, pushed and streamed as any other, as Mastodon does. Unlocking the account still
   writes none.
