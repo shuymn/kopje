@@ -1693,7 +1693,7 @@ const heapMeasures = () => Promise.all([...FILLS.map(measureFill), measureRawCac
 // The cached arrangement's copies (remote-media.ts): each remote attachment's file and icon cached at the packed cap,
 // for its current URLs and category, each file with a named still and a blurhash of BLURHASH_BYTES holding ':' (the
 // packed file at CACHED_MEDIA_BYTES). As cachedEmojis, the slot's insert trigger is dropped for this fixture's Store
-// (the fixtures' URLs pass the slot's stored bounds, which nothing read here depends on). It caches both of the
+// (the fixtures' URLs pass the slot's stored bounds, which nothing read here depends on). It caches all four of the
 // MAX_STATUS_MEDIA attachments of each of maximalStatuses' three statuses, and asserts so.
 // A blurhash of 5 × 5 components, BLURHASH_BYTES long, of ':' after its size flag and quantization.
 const STILL_BLURHASH = `e0${":".repeat(52)}`;
