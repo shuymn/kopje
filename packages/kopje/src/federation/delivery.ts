@@ -71,7 +71,7 @@ export type PostTarget = {
   deadline: number;
 };
 
-export type SignatureScheme = "cavage" | "rfc9421";
+type SignatureScheme = "cavage" | "rfc9421";
 
 const TOO_LARGE = 413;
 
