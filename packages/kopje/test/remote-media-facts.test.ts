@@ -114,7 +114,7 @@ describe("a Document's facts as Kopje reads them (#1896)", () => {
 });
 
 // P6, C6: a Kopje Note's Documents, served by the object endpoint, keep every width, height and duration through the
-// signed inbox to the stored row and the REST answer, whatever the type. One attachment a Note, as the post route
+// signed inbox to the stored row, whatever the type; the REST answer shows the duration and the edges only as a pair. One attachment a Note, as the post route
 // takes a video or audio file alone, seeded as test/media.test.ts does: posted as an image, then given its facts.
 describe("a served Kopje Note's media facts, received again (#1896)", () => {
   type Served = { attachment: Record<string, unknown>[]; "@context": unknown };

@@ -1427,7 +1427,7 @@ function declaredOriginal(type: string, original: unknown): Partial<MediaSize> &
 // The facts of a playable file's stored meta.original that may be shown, each only when it is of its kind: frame_rate a
 // rational as the verifier states it (av-bytes.ts isFrameRate), duration within the verifier's range (isDuration),
 // bitrate a positive safe integer. A stored value of another kind (an imported meta holds any JSON) is left out. A
-// remote attachment's duration is a declared one instead (declaredOriginal).
+// remote attachment without a file token shows a declared duration instead (declaredOriginal).
 function playableFacts(original: unknown): PlayableFacts {
   if (typeof original !== "object" || original === null) {
     return {};
