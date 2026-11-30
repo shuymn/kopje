@@ -1735,17 +1735,19 @@ A pull request that fixes a gap removes the exceptions that cite it.
   search answers 404: its router cannot parse the URL and raises `ActionController::RoutingError`.
 - With `resolve=true`, a query that begins `http://` or `https://` in any letter case is read as a URL. Mastodon's
   `SearchService#url_query?` (`search_service.rb:70-72`) takes the scheme in lower case only, so it answers
-  `HTTPS://kopje.example/collections/500000000000000001` with a text search, where Kopje resolves it. When the URL finds
-  nothing, or names an object of a type the request did not ask for (`type`), Kopje answers empty lists where Mastodon
-  would text-search the URL string, which can match accounts or statuses by their text. Reason: a client that pastes a
-  URL wants what it names, and text matches on a URL string are not that. Accepted, 2026-12-01.
+  `HTTPS://kopje.example/collections/500000000000000001` with a text search, which can match accounts or statuses by
+  their text, where Kopje resolves the URL, and answers empty lists when it finds nothing or names an object of a type
+  the request did not ask for (`type`). For a query in lower case both servers take the URL and answer empty lists on a
+  miss or a type mismatch. Reason: a client that pastes a URL wants what it names, and text matches on a URL string are
+  not that. Accepted, 2026-12-01.
 - With `resolve=true`, `https:///kopje.example/collections/500000000000000001` and
   `https://\kopje.example\collections\500000000000000001` are read as URL parsing (WHATWG) reads them, as
   `https://kopje.example/collections/500000000000000001`, and resolve to what that URL names. Mastodon's Addressable
-  gives the first an empty host and refuses the second, so its local check fails and its fetch fails; unless a stored
-  account or status has that exact string as its URI or URL, it answers nothing. Reason: Kopje reads every URL with the
-  one parser that also reads request URLs. A spelling without `//` (`https:kopje.example/…`) is not a URL query on
-  either server. Accepted, 2026-12-01.
+  gives the first an empty host and refuses the second, so its local check fails and its fetch gets no answer; it then
+  answers from stored data as `ResolveURLService#process_url_from_db` does (`resolve_url_service.rb:38-62`): a stored
+  account whose uri is that exact string, or else nothing, as a status is looked up only after a 401, 403 or 404.
+  Reason: Kopje reads every URL with the one parser that also reads request URLs. A spelling without `//`
+  (`https:kopje.example/…`) is not a URL query on either server. Accepted, 2026-12-01.
 
 ### Polls
 
