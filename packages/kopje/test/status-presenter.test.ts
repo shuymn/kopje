@@ -9,7 +9,7 @@ import avMeta from "./fixtures/mastodon-4.7.5-av-meta.json";
 import { avWorld, clock, completed, SECOND, T0, VIDEO_NO_STILL } from "./media-processing-helpers";
 
 // A playable attachment's meta as REST::MediaAttachmentSerializer shows it (#1828 P16, status-presenter.ts
-// playableFacts): a video's original with its frame rate as Mastodon's string, duration and bitrate, its small only with
+// presentedOriginal): a video's original with its frame rate as Mastodon's string, duration and bitrate, its small only with
 // a still, an audio file's original with its duration and bitrate; an image's as before. And one attachment without a
 // still shown alike wherever its owner sees it.
 

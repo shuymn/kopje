@@ -590,7 +590,7 @@ const mediaSizeOf = ({ width, height }: { width: number; height: number }) => ({
   size: `${width}x${height}`,
   aspect: width / height,
 });
-// The longest duration a remote attachment presents (status-presenter.ts declaredOriginal: isDocumentDuration, any
+// The longest duration a remote attachment presents (status-presenter.ts presentedOriginal: isDocumentDuration, any
 // finite number from 0, which an import may hold): 24 characters, 17 significant digits below 1e-5.
 const LONGEST_DURATION = 0.0000012345678901234567;
 const MAX_META = padded({ original: { ...LONGEST_SIZE, duration: LONGEST_DURATION }, small: LONGEST_SIZE });
