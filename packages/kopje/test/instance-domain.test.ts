@@ -216,11 +216,12 @@ describe("the configured domain's source (#1815)", () => {
   });
 
   // Only the first row is taken from the cursor, the one the meter is charged with: a view answering two rows (which the
-  // primary key rules out in the Store) has one stepped out of it.
+  // primary key rules out in the Store) has one stepped out of it, and the cursor is closed before the meter is charged.
   it("takes one row from the cursor and charges the meter with it alone", async () => {
     const store = await configured();
     const seen = await runInDurableObject(store, (_instance, state) => {
       let taken = 0;
+      const order: string[] = [];
       const rows = [{ value: "kopje.test" }, { value: EVIL }];
       const view = storeSqlView(state.storage.sql, () => ({
         toArray: () => {
@@ -229,17 +230,31 @@ describe("the configured domain's source (#1815)", () => {
         },
         rowsWritten: 0,
         *[Symbol.iterator]() {
-          for (const row of rows) {
-            taken++;
-            yield row;
+          try {
+            for (const row of rows) {
+              taken++;
+              yield row;
+            }
+          } finally {
+            order.push("closed");
           }
         },
       }));
-      const meter = new RowMeter(Infinity);
+      const meter = new (class extends RowMeter {
+        override add(row: Row): void {
+          order.push("charged");
+          super.add(row);
+        }
+      })(Infinity);
       const names = namesOf(configuredDomain(new Db(view).metered(meter)));
-      return { names, taken, charged: meter.total };
+      return { names, taken, order, charged: meter.total };
     });
-    expect(seen).toEqual({ names: KOPJE, taken: 1, charged: rowHeapBytes({ value: "kopje.test" }) });
+    expect(seen).toEqual({
+      names: KOPJE,
+      taken: 1,
+      order: ["closed", "charged"],
+      charged: rowHeapBytes({ value: "kopje.test" }),
+    });
   });
 
   // The SQL recorder (test/sql-depth-setup.ts) wraps Db.prototype, so the read is planned and depth-checked with the
