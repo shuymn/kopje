@@ -63,11 +63,14 @@ import {
   CARD_JSON_MAX,
   type ChunkPlan,
   LARGE_ITEM_CHUNKS,
+  type MediaRow,
   PAGE_CHUNKS,
   presentation,
   presentedMediaUrl,
+  presentMedia,
   presentStatusesWithin,
   storedSearchableText,
+  withheldMedia,
 } from "../src/domain/status-presenter";
 import { STATUS_COLUMN_MAP, STATUS_FROM, statusRowBoundSql } from "../src/domain/status-rows";
 import { renderFieldValue } from "../src/domain/status-text";
@@ -573,12 +576,24 @@ const padded = (base: Record<string, unknown>) =>
 
 // The longest dimensions presentMedia shows (an image's: any positive finite numbers, status-presenter.ts isSize), as
 // their size and aspect too: a width of 24 characters (17 significant digits below 1e-5), a height of 23 (with an
-// exponent) and so an aspect of 23 (code review r2 M2). A playable file's are whole pixels within 65,535 (isEdgeSize),
-// shorter, and its facts add less than these take, so the REST maxima's media have an image's geometry: of type
-// 'unknown' (an import keeps it; its name is two bytes past 'image', the most JSON), but videos with a thumbnail in the
-// raw fill, whose cached files read the most from SQLite (their tokens).
+// exponent) and so an aspect of 23 (code review r2 M2). A playable file's are whole pixels (isEdgeSize, or a remote
+// one's by isDocumentDimension), shorter, and its facts (a frame rate, a bitrate) add less than these take, so the
+// REST maxima's media have an image's geometry: of type 'unknown' (an import keeps it; its name is two bytes past
+// 'image', the most JSON), remote and without a file token, so their original also shows the longest duration a
+// remote attachment presents (LONGEST_DURATION, #1896); but videos with a thumbnail in the raw fill, whose cached files
+// read the most from SQLite (their tokens). "the REST maxima's media dominate every row kind" compares each other kind
+// at equal focus.
 const LONGEST_SIZE = { width: 0.0000012345678901234567, height: 1.2345678901234567e100 };
-const MAX_META = padded({ original: LONGEST_SIZE, small: LONGEST_SIZE });
+const mediaSizeOf = ({ width, height }: { width: number; height: number }) => ({
+  width,
+  height,
+  size: `${width}x${height}`,
+  aspect: width / height,
+});
+// The longest duration a remote attachment presents (status-presenter.ts declaredOriginal: isDocumentDuration, any
+// finite number from 0, which an import may hold): 24 characters, 17 significant digits below 1e-5.
+const LONGEST_DURATION = 0.0000012345678901234567;
+const MAX_META = padded({ original: { ...LONGEST_SIZE, duration: LONGEST_DURATION }, small: LONGEST_SIZE });
 
 // The most a Document carries of its meta (status-presenter.ts documentFacts, which reads nothing else of it): width
 // and height at DOCUMENT_DIMENSION_MAX and the longest duration it writes, to the millisecond within the verifier's
@@ -637,9 +652,9 @@ async function maximalParts(t: Setup, fill: Fill, kind: "rest" | "note" = "rest"
     source: content,
     spoiler: fill === "raw" ? "x".repeat(SPOILER_BYTES - 2) : C.repeat(Math.floor((SPOILER_BYTES - 2) / 6)),
     // Files of an image's geometry at the longest presented meta (MAX_META: 'unknown', or videos in the raw fill), or
-    // for a Note MP4 videos with their facts and focus (MAX_NOTE_META: the cutover may keep four in one status, and the
-    // Document writes its mediaType), URLs at their byte bound, of ASCII (raw) or of backslashes JSON escapes (the others); a
-    // 5x5 blurhash.
+    // for a Note MP4 videos with their facts (MAX_NOTE_META: the cutover may keep four in one status, and the Document
+    // writes its mediaType), each with the longest focus, URLs at their byte bound, of ASCII (raw) or of backslashes JSON
+    // escapes (the others); a 5x5 blurhash.
     media: Array.from({ length: MAX_STATUS_MEDIA }, (_, i) => ({
       type: kind === "note" || fill === "raw" ? "video" : "unknown",
       contentType: kind === "note" ? "video/mp4" : null,
@@ -649,7 +664,7 @@ async function maximalParts(t: Setup, fill: Fill, kind: "rest" | "note" = "rest"
         fill === "raw" ? atLimit(`https://${HOST}/p/${i}/`, MEDIA_URL_LIMIT) : escapingUrl(`https://p.example/${i}/?`),
       description: counted.repeat(MAX_MEDIA_DESCRIPTION_LENGTH),
       meta: kind === "note" ? MAX_NOTE_META : MAX_META,
-      ...(kind === "note" ? { focus: [LONGEST_FOCUS, LONGEST_FOCUS, 1] as [number, number, 1] } : {}),
+      focus: [LONGEST_FOCUS, LONGEST_FOCUS, 1] as [number, number, 1],
       blurhash: blurhashOf(5, 5, "~"),
       // A Note's videos, and the raw fill's, each have a thumbnail at its bounds (#1828 PR6), which the Document writes
       // as its icon and REST shows as the preview: a local upload's, as only an import seeds beside remote parts.
@@ -3159,6 +3174,102 @@ describe("the table of maxima (RES-3)", () => {
   const ceiling = (percent: number) => Math.floor((ANSWER_BYTES * percent) / 100);
   const LIMIT = ceiling(SHAPE_CEILING_PERCENT);
 
+  // The fills' attachments (maximalParts: remote, 'unknown', MAX_META, the longest focus) present the most type and meta
+  // JSON of every row kind at the same focus, withheld or not (#1896): a local playable file's own facts at their
+  // longest, with an imported thumbnail's small at LONGEST_SIZE, a remote playable file's declared facts at theirs, and
+  // a remote row with a file token (an import's, shown as a local one) with a thumbnail.
+  it("the REST maxima's media dominate every row kind", () => {
+    const row = (over: Partial<MediaRow>): MediaRow => ({
+      id: "100000000000000001",
+      type: "unknown",
+      url: "https://m.example/0",
+      preview_url: null,
+      description: "",
+      meta: MAX_META,
+      focus_x: LONGEST_FOCUS,
+      focus_y: LONGEST_FOCUS,
+      blurhash: null,
+      remote: 1,
+      has_file: 0,
+      cached: null,
+      cached_preview: null,
+      ...over,
+    });
+    const shown = (media: { type: string; meta: unknown }) => ({ type: media.type, meta: media.meta });
+    const fixture = shown(presentMedia(row({})));
+    const focus = { x: LONGEST_FOCUS, y: LONGEST_FOCUS };
+    expect(fixture.meta).toEqual({
+      original: { ...mediaSizeOf(LONGEST_SIZE), duration: LONGEST_DURATION },
+      small: mediaSizeOf(LONGEST_SIZE),
+      focus,
+    });
+    // A Document's dimensions are no remote playable file's, so its original shows only the duration.
+    expect(presentMedia(row({ type: "video" })).meta).toEqual({ original: { duration: LONGEST_DURATION }, focus });
+
+    const longestFacts = {
+      frame_rate: `${Number.MAX_SAFE_INTEGER}/${Number.MAX_SAFE_INTEGER}`,
+      bitrate: Number.MAX_SAFE_INTEGER,
+    };
+    const thumbnail = {
+      thumbnail_preview: "https://t.example/0",
+      thumbnail_meta: MAX_META,
+      thumbnail_blurhash: null,
+    };
+    const local = { remote: 0, has_file: 1 };
+    const kinds: MediaRow[] = [
+      row({
+        type: "video",
+        ...local,
+        meta: JSON.stringify({
+          original: { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts },
+          small: { width: 10_000, height: 65_535 },
+        }),
+      }),
+      row({
+        type: "video",
+        ...local,
+        ...thumbnail,
+        meta: JSON.stringify({
+          original: { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts },
+        }),
+      }),
+      row({
+        type: "gifv",
+        meta: JSON.stringify({
+          original: { width: 100_000, height: 99_991, duration: LONGEST_DURATION, ...longestFacts },
+          small: { width: 10_000, height: 65_535 },
+        }),
+      }),
+      row({
+        type: "video",
+        meta: JSON.stringify({ original: { width: 100_000, duration: LONGEST_DURATION, ...longestFacts } }),
+      }),
+      row({
+        type: "audio",
+        remote: 1,
+        has_file: 1,
+        ...thumbnail,
+        meta: JSON.stringify({
+          original: { width: 10_000, height: 65_535, duration: 0.000020833333333333333, ...longestFacts },
+        }),
+      }),
+      row({ type: "image" }),
+    ];
+    const bytes = (media: { type: string; meta: unknown }) => jsonBytes(media);
+    for (const kind of kinds) {
+      const presented = presentMedia(kind);
+      const withheld = withheldMedia(presented, null, { id: null, page: false });
+      for (const media of [presented, withheld]) {
+        expect([kind.type, kind.meta, bytes(shown(media)) <= bytes(fixture)]).toEqual([kind.type, kind.meta, true]);
+        expect(jsonBytes(media.meta)).toBeLessThanOrEqual(jsonBytes(fixture.meta));
+      }
+    }
+    // The meta of each, in JSON bytes: the closest, a playable file with a thumbnail, 3 bytes short of the fixture's.
+    expect([jsonBytes(fixture.meta), ...kinds.map((kind) => jsonBytes(presentMedia(kind).meta))]).toEqual([
+      444, 363, 441, 365, 211, 441, 444,
+    ]);
+  });
+
   it.each<[string, Fill]>([
     ["the escaped worst case: the most JSON", "escaped"],
     ["mentions without a stored url, shown by their actor id", "derived"],
@@ -3241,7 +3352,7 @@ describe("the table of maxima (RES-3)", () => {
     // The conversation's spare under the ceiling (one card in that shape): at least SPARE_FLOOR (#1142), and
     // SHAPE_CEILING_PERCENT is the least whole percent that keeps it.
     const spare = LIMIT - conservative.conversation!;
-    expect(spare).toBe(69_694);
+    expect(spare).toBe(69_038);
     expect(spare).toBeGreaterThanOrEqual(SPARE_FLOOR);
     expect(ceiling(SHAPE_CEILING_PERCENT - 1) - conservative.conversation!).toBeLessThan(SPARE_FLOOR);
     expect(conservative).toEqual(CONSERVATIVE_JSON);
@@ -3315,15 +3426,15 @@ describe("the table of maxima (RES-3)", () => {
     const kinds = await streamedKinds();
     const most = Math.max(...Object.values(kinds));
     expect({ ...kinds, most }).toEqual({
-      status: 6_059_222,
-      conversation: 7_396_167,
-      notification: 6_868_539,
+      status: 6_059_878,
+      conversation: 7_396_823,
+      notification: 6_869_195,
       announcement: ANNOUNCEMENT_JSON,
-      most: 7_396_167,
+      most: 7_396_823,
     });
-    expect(TURN_BUDGET.bytes - UNIT_WORST.bytes + 2 * most + 2).toBe(18_726_544);
+    expect(TURN_BUDGET.bytes - UNIT_WORST.bytes + 2 * most + 2).toBe(18_727_856);
     const { streamed } = await measureFill("escaped");
-    expect(streamed).toEqual({ conversation: 7_313_820, conversationPayload: 8_162_332, notification: 6_156_409 });
+    expect(streamed).toEqual({ conversation: 7_314_476, conversationPayload: 8_163_004, notification: 6_157_065 });
     expect(streamed!.conversation).toBeLessThanOrEqual(kinds.conversation);
     expect(streamed!.conversationPayload).toBeLessThanOrEqual(2 * most + 2);
     expect(streamed!.notification).toBeLessThanOrEqual(kinds.notification);
