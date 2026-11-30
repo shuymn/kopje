@@ -139,8 +139,9 @@ follow the `copy` `personal` rule below. An activity sent to its targets at once
 logs nothing; a retraction or an update staged in steps is recorded, and logged, before its targets are known, so it may
 log with none. An operation that fails after the row was written rolls the intent back but keeps the log. With `copy`
 `personal`, `bytes` is the body prepared for one personal copy of an activity that is not immutable to an imported
-account whose actor id is past that bound, logged when a confirmation prepares that copy, before signing (a retry that
-prepares it again logs again), whether or not the send then happens. Neither proves a refusal: `kopje-admin deliveries`
+account whose actor id is past that bound, measured when a confirmation prepares that copy and logged then, before
+signing, if the copy is past `DELIVERY_BYTES` (a retry that prepares it again logs again), whether or not the send then
+happens. Neither proves a refusal: `kopje-admin deliveries`
 shows whether the inbox answered 413. The event carries no identity.
 
 `kopje-admin hosts` (`GET /admin/hosts`, `?after=<host>&limit=<1..100>`) lists the delivery hosts in host order, 100 a
