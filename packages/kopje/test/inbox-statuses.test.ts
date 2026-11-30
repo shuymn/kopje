@@ -914,6 +914,145 @@ describe("Update of a status (ID-6, ID-7, VIS-2)", () => {
     expect(status.body.media_attachments.map((m) => m.meta)).toEqual([null, { focus: { x: 0.25, y: 0.5 } }]);
   });
 
+  it("stores each declared fact on its own, whatever the type", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    await followed(t, bob);
+    // Each Document with the meta stored for it, by SQL: REST could hide a stored field.
+    const cases: { document: Record<string, unknown>; type: string; meta: unknown }[] = [
+      { document: { mediaType: "video/mp4", width: 640 }, type: "video", meta: { original: { width: 640 } } },
+      { document: { mediaType: "video/mp4", height: 480 }, type: "video", meta: { original: { height: 480 } } },
+      {
+        document: { mediaType: "audio/mpeg", duration: "PT1500.5S" },
+        type: "audio",
+        meta: { original: { duration: 1500.5 } },
+      },
+      {
+        document: { mediaType: "image/png", width: 640, height: 480, duration: "PT8.0S" },
+        type: "image",
+        meta: { original: { width: 640, height: 480, duration: 8 } },
+      },
+      // No mediaType: an unknown file (mediaType), its duration kept.
+      { document: { mediaType: null, duration: "PT8.0S" }, type: "unknown", meta: { original: { duration: 8 } } },
+      {
+        document: { mediaType: "video/mp4", width: 1920, height: 1080, duration: "PT29.964S" },
+        type: "video",
+        meta: { original: { width: 1920, height: 1080, duration: 29.964 } },
+      },
+      { document: { mediaType: "video/mp4", duration: "PT0S" }, type: "video", meta: { original: { duration: 0 } } },
+      {
+        document: { mediaType: "audio/mpeg", duration: "P1D" },
+        type: "audio",
+        meta: { original: { duration: 86400 } },
+      },
+      // An unreadable fact is none, and the readable ones stay.
+      {
+        document: { mediaType: "video/mp4", width: 640, height: 0 },
+        type: "video",
+        meta: { original: { width: 640 } },
+      },
+      {
+        document: { mediaType: "video/mp4", width: 640, height: 100_001 },
+        type: "video",
+        meta: { original: { width: 640 } },
+      },
+      {
+        document: { mediaType: "video/mp4", width: 640, height: 640.5 },
+        type: "video",
+        meta: { original: { width: 640 } },
+      },
+      {
+        document: { mediaType: "video/mp4", width: 640, height: "640" },
+        type: "video",
+        meta: { original: { width: 640 } },
+      },
+      {
+        document: { mediaType: "video/mp4", width: 640, height: 480, duration: "PT1.5M" },
+        type: "video",
+        meta: { original: { width: 640, height: 480 } },
+      },
+      { document: { mediaType: "audio/mpeg", duration: "PT1.0e-05S" }, type: "audio", meta: null },
+      { document: { mediaType: "video/mp4", duration: 8 }, type: "video", meta: null },
+      { document: { mediaType: "video/mp4" }, type: "video", meta: null },
+    ];
+    const rows: unknown[] = [];
+    for (let at = 0; at < cases.length; at += MAX_STATUS_MEDIA) {
+      const chunk = cases.slice(at, at + MAX_STATUS_MEDIA);
+      const note = mastodonNote(bob, {
+        attachment: chunk.map(({ document }, n) => ({
+          type: "Document",
+          url: `${MASTODON}/system/media/facts-${at + n}`,
+          ...document,
+        })),
+      });
+      expect(await t.post(bob, create(bob, note))).toBe(202);
+      const row = (await statusRow(t.store, note.id))!;
+      const stored = await sql<{ type: string; meta: string | null }>(
+        t.store,
+        "SELECT type, meta FROM media_attachments WHERE status_id = ? ORDER BY position",
+        row.id,
+      );
+      rows.push(...stored.map((m) => ({ type: m.type, meta: m.meta === null ? null : JSON.parse(m.meta) })));
+    }
+    expect(rows).toEqual(cases.map(({ type, meta }) => ({ type, meta })));
+  });
+
+  it("an explicit Update reassigns the declared facts; one not newer leaves them, and none records an edit", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    await followed(t, bob);
+    const video = (facts: Record<string, unknown>, focalPoint?: unknown) => ({
+      type: "Document",
+      mediaType: "video/mp4",
+      url: `${MASTODON}/system/media/reassigned.mp4`,
+      ...facts,
+      ...(focalPoint === undefined ? {} : { focalPoint }),
+    });
+    const note = mastodonNote(bob, {
+      attachment: [video({ width: 1920, height: 1080, duration: "PT8.0S" }, [0.5, -0.25])],
+    });
+    expect(await t.post(bob, create(bob, note))).toBe(202);
+    const row = (await statusRow(t.store, note.id))!;
+    const state = async () => ({
+      media: (
+        await sql<{ meta: string | null; focus_x: number; focus_y: number; focus_given: number }>(
+          t.store,
+          "SELECT meta, focus_x, focus_y, focus_given FROM media_attachments WHERE status_id = ?",
+          row.id,
+        )
+      ).map((m) => ({ ...m, meta: m.meta === null ? null : JSON.parse(m.meta) })),
+      edits: (
+        await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM status_edits WHERE status_id = ?", row.id)
+      )[0]!.n,
+    });
+    const focus = { focus_x: 0.5, focus_y: -0.25, focus_given: 1 };
+    const expected = (meta: unknown) => ({ media: [{ meta, ...focus }], edits: 0 });
+    expect(await state()).toEqual(expected({ original: { width: 1920, height: 1080, duration: 8 } }));
+
+    // Each newer version declares the facts anew, without a focalPoint, which keeps the focus.
+    const edit = (facts: Record<string, unknown>, updated: string) =>
+      update(bob, { ...note, attachment: [video(facts)] }, updated);
+    expect(await t.post(bob, edit({ width: 1920, height: 1080, duration: "PT10.0S" }, "2026-10-11T13:00:00Z"))).toBe(
+      202,
+    );
+    expect(await state()).toEqual(expected({ original: { width: 1920, height: 1080, duration: 10 } }));
+    expect(await t.post(bob, edit({ width: 1920, height: 1080 }, "2026-10-11T14:00:00Z"))).toBe(202);
+    expect(await state()).toEqual(expected({ original: { width: 1920, height: 1080 } }));
+    expect(await t.post(bob, edit({ width: 1920 }, "2026-10-11T14:30:00Z"))).toBe(202);
+    expect(await state()).toEqual(expected({ original: { width: 1920 } }));
+    expect(await t.post(bob, edit({}, "2026-10-11T15:00:00Z"))).toBe(202);
+    expect(await state()).toEqual(expected(null));
+
+    // The same version again (its own activity id), and an older one: the media stay as they are.
+    const same = edit({ width: 1920, height: 1080, duration: "PT5.0S" }, "2026-10-11T15:00:00Z");
+    expect(await t.post(bob, { ...same, id: `${same.id}-again` })).toBe(202);
+    expect(await state()).toEqual(expected(null));
+    expect(await t.post(bob, edit({ width: 1920, height: 1080, duration: "PT9.0S" }, "2026-10-11T12:30:00Z"))).toBe(
+      202,
+    );
+    expect(await state()).toEqual(expected(null));
+  });
+
   it("ID-6: another actor of the same origin cannot update a status; nobody remote updates a local one (ID-3)", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");

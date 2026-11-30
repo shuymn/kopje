@@ -15,8 +15,12 @@ export type RemoteMediaInput = {
   previewUrl: string | null;
   description: string;
   focus: { x: number; y: number } | null;
+  // Each fact as declared (platform/document-dimension.ts): a width or height by isDocumentDimension, the duration in
+  // seconds by documentDuration; null for none. Required: an input from another build never reaches the Store, which
+  // refuses a Worker of another build and whose queue replays the request's bytes for this build to parse (OPS-1).
   width: number | null;
   height: number | null;
+  duration: number | null;
   // media_attachments.blurhash as stored (stored-bounds.ts storedBlurhash).
   blurhash: string | null;
 };
