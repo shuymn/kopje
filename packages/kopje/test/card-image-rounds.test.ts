@@ -580,38 +580,30 @@ describe("the card image round", () => {
     }
   });
 
-  it("retries an image refunded once on the last tick of its day, with no backlog", async () => {
+  // The image's day ends `end` after NOW; one transient policy failure refunds the first claim, at `first`; the later
+  // ticks run healthy. The refund is due a tick of jitter before the last tick of its day.
+  it.each([
+    { when: "on the last tick of its day, with no backlog", end: TICK + 60_000, first: 0, ticks: [TICK] },
+    { when: "after a first tick a second late", end: TICK + 60_000, first: 1_000, ticks: [TICK] },
+    {
+      when: "when its day ends half a second after a tick and the next tick is a second late",
+      end: 2 * TICK + 500,
+      first: 0,
+      ticks: [TICK, 2 * TICK + 1_000],
+    },
+  ])("retries an image refunded once $when", async ({ end, first, ticks }) => {
     const w = await cardWorld(SHARE);
     const [healthy] = await withImages(w);
-    // Its day ends a minute after the next tick: the refund's wait is cut to its hold end.
-    await sql(
-      w.h.store,
-      "UPDATE card_images SET due_at = ?1, enqueued_at = ?1",
-      NOW - CARD_IMAGE_EXPIRE_MS + TICK + 60_000,
-    );
+    await sql(w.h.store, "UPDATE card_images SET due_at = ?1, enqueued_at = ?1", NOW - CARD_IMAGE_EXPIRE_MS + end);
     const refuse = wrapped(w.h.store, "webHopRefused", () => Promise.reject(new Error("one transient policy failure")));
+    w.clock.t = NOW + first;
     expect(await w.imageRound({ store: () => refuse })).toMatchObject({ claimed: 1, unattempted: 1 });
-    w.clock.t = NOW + TICK;
-    expect(await w.imageRound()).toMatchObject({ stored: 1 });
-    expect(await presentedImage(w, healthy!)).toMatch(STORED_IMAGE);
-    for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
-      await env.MEDIA.delete(`files/${row.token}/full`);
+    let stored = 0;
+    for (const tick of ticks) {
+      w.clock.t = NOW + tick;
+      stored += (await w.imageRound()).stored;
     }
-  });
-
-  it("retries an image refunded once after a first tick a second late, on the next tick before its day ends", async () => {
-    const w = await cardWorld(SHARE);
-    const [healthy] = await withImages(w);
-    await sql(
-      w.h.store,
-      "UPDATE card_images SET due_at = ?1, enqueued_at = ?1",
-      NOW - CARD_IMAGE_EXPIRE_MS + TICK + 60_000,
-    );
-    const refuse = wrapped(w.h.store, "webHopRefused", () => Promise.reject(new Error("one transient policy failure")));
-    w.clock.t = NOW + 1_000;
-    expect(await w.imageRound({ store: () => refuse })).toMatchObject({ unattempted: 1 });
-    w.clock.t = NOW + TICK;
-    expect(await w.imageRound()).toMatchObject({ stored: 1 });
+    expect(stored).toBe(1);
     expect(await presentedImage(w, healthy!)).toMatch(STORED_IMAGE);
     for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
       await env.MEDIA.delete(`files/${row.token}/full`);

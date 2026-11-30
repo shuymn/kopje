@@ -1183,7 +1183,7 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
     expect(longest(CARD_IMAGE_BACKOFF_STEPS)).toBeLessThan(CARD_IMAGE_EXPIRE_MS);
     expect(longest(CARD_IMAGE_BACKOFF_STEPS + 1)).toBeGreaterThanOrEqual(CARD_IMAGE_EXPIRE_MS);
     // The claims of a row whose every claim is started and refunded at once, one round a hold from its enqueue at 0:
-    // each refund due cardImageBackoffMs past its hold end, cut to a hold before the day ends (never before the
+    // each refund due cardImageBackoffMs past its hold end, cut to two holds before the day ends (never before the
     // record); a claim is possible through the day's exact end (the walk takes enqueued_at >= now - the day).
     const starts: number[] = [];
     for (let t = 0, due = 0, n = 0; t <= CARD_IMAGE_EXPIRE_MS; t += CARD_IMAGE_HOLD_MS) {
@@ -1192,14 +1192,14 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
         starts.push(t);
         due = Math.min(
           t + CARD_IMAGE_HOLD_MS + cardImageBackoffMs(n),
-          Math.max(t, CARD_IMAGE_EXPIRE_MS - CARD_IMAGE_HOLD_MS),
+          Math.max(t, CARD_IMAGE_EXPIRE_MS - 2 * CARD_IMAGE_HOLD_MS),
         );
       }
     }
-    // 10 claims within 24 hours and an 11th at its exact end.
-    expect(starts.filter((t) => t < CARD_IMAGE_EXPIRE_MS)).toHaveLength(10);
+    // 11 claims within 24 hours (the last two holds of the day take one a round) and a 12th at its exact end.
+    expect(starts.filter((t) => t < CARD_IMAGE_EXPIRE_MS)).toHaveLength(11);
     expect(starts.at(-1)).toBe(CARD_IMAGE_EXPIRE_MS);
-    expect(starts).toHaveLength(11);
+    expect(starts).toHaveLength(12);
   });
 
   it("waits a refunded claim CARD_IMAGE_HOLD_MS × 2^min(claim − 1, CARD_IMAGE_BACKOFF_STEPS) past its hold end", async () => {
@@ -1221,13 +1221,13 @@ describe("the fence of a claim (admitCardImage, startCardImage, recordCardImage)
     }
   });
 
-  it("cuts a refund's wait to a hold before the row's day ends, never before the record's own time", async () => {
+  it("cuts a refund's wait to two holds before the row's day ends, never before the record's own time", async () => {
     const w = await cardWorld();
     const fence = await claimed(w);
-    // A day ending two holds and a second after the claim: the wait (one hold past the hold end) is cut to a hold
+    // A day ending three holds and a second after the claim: the wait (one hold past the hold end) is cut to two holds
     // before it.
     const at = (end: number) => sql(w.h.store, "UPDATE card_images SET enqueued_at = ?1", end - CARD_IMAGE_EXPIRE_MS);
-    await at(NOW + 2 * CARD_IMAGE_HOLD_MS + 1000);
+    await at(NOW + 3 * CARD_IMAGE_HOLD_MS + 1000);
     await w.op(recordCardImage, { ...fence, outcome: { kind: "unattempted" }, now: NOW + 5 });
     expect((await w.images())[0]).toMatchObject({ due_at: NOW + CARD_IMAGE_HOLD_MS + 1000, attempts: 0 });
     // A day ending within the hold, recorded a second after the claim: due at the record, not at the hold end.
