@@ -233,7 +233,7 @@ export const ACTIVE_EDGES: readonly ActiveAccount[] = [
 export type SqlRow = Record<string, SqlStorageValue>;
 
 // A SqlStorage over `real` that hands the rows each statement returns to `observe` (with the statement), as they leave
-// SQLite: all at once for toArray and one, and once the statement is done or abandoned when Db.iterate steps it. A
+// SQLite: all at once for toArray, and once the statement is done or abandoned when Db.iterate steps it. A
 // view of the Store's handle (storeSqlView), so the domain code decides over it as it does over the Store's.
 export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[], query: string) => void): SqlStorage {
   return storeSqlView(real, (query, ...params) =>
