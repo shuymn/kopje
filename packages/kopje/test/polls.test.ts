@@ -339,6 +339,14 @@ describe("posting a poll", () => {
           body: { error: `Validation failed: Choices can't be blank${extra}, Choices must have more than one item` },
         });
       }
+      // A refused edit keeps the status's poll as it was (Mastodon answers 500 here, docs/mastodon-deviations.md).
+      if (method === "PUT") {
+        const kept = await getJson<PolledStatus>(h, `/api/v1/statuses/${own.id}`, alice.token);
+        expect([kept.body.poll?.options.map((o) => o.title), kept.body.poll?.expires_at]).toEqual([
+          ["a", "b"],
+          at(NOW + 300_000),
+        ]);
+      }
       // A scalar alone, or a field not permitted, leaves no field: no poll at all, so a post has none and an edit
       // removes the status's.
       for (const response of [
