@@ -915,8 +915,9 @@ describe("the Featured tab’s hashtags as imported (RES-2, RES-7)", () => {
   });
 
   // The page's hashtag read with statistics taken before the owner's hashtags grew: it seeks featured_tags_account_id
-  // from the owner and stops after MAX_FEATURED_TAGS, so it reads the same rows with 12 or 2,012 hashtags of the same
-  // owner (an import's; a writer keeps ten), all of them after the first ten in id order.
+  // from the owner and stops after MAX_FEATURED_TAGS qualifying keys, so it reads the same rows with 12 or 2,012
+  // ordinary hashtags of the same owner plus the four dot keys (an import's; a writer keeps ten), the ordinary ones
+  // after the first ten in id order.
   it("reads no more rows as the same owner’s imported hashtags grow, with stale statistics", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
