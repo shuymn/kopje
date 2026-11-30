@@ -936,7 +936,7 @@ describe("R13: the Note a reference names dereferences", () => {
   });
 });
 
-// Another Kopje instance at REMOTE_ORIGIN, where alice is followed, receives `activity` from her, a reference to
+// Another Kopje instance, where alice at REMOTE_ORIGIN is followed, receives `activity` from her, a reference to
 // `uri`, which it fetches and is answered `document`: its Store.
 async function receiveReference(uri: string, activity: string, document: string): Promise<StoreStub> {
   const t = await setup();
