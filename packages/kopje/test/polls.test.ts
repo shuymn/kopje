@@ -339,7 +339,8 @@ describe("posting a poll", () => {
           body: { error: `Validation failed: Choices can't be blank${extra}, Choices must have more than one item` },
         });
       }
-      // A refused edit keeps the status's poll as it was (Mastodon answers 500 here, docs/mastodon-deviations.md).
+      // A refused edit keeps the status's poll as it was. Mastodon answers 500 for the edits above that send no
+      // options[] at all, and 422 for `options: []`, which reaches its validation (docs/mastodon-deviations.md).
       if (method === "PUT") {
         const kept = await getJson<PolledStatus>(h, `/api/v1/statuses/${own.id}`, alice.token);
         expect([kept.body.poll?.options.map((o) => o.title), kept.body.poll?.expires_at]).toEqual([

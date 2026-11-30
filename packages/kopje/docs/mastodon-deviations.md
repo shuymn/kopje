@@ -2533,16 +2533,19 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
 - A `scheduled_at` of white space alone (a space, U+0085, U+FEFF) answers 422 `Record invalid`, an empty one reads
   as absent. Mastodon's `String#to_datetime` (`PostStatusService`) reads a value blank to Rails (a space, U+0085) as
   absent, so the status is posted at once, and refuses U+FEFF. Accepted, 2026-11-18.
-- A scheduled post that fails a check of the status it would publish (its text, visibility or poll) answers the 422
-  an immediate post answers, such as `Validation failed: Choices can't be blank, Choices must have more than one
-  item`. Mastodon 4.7.5 validates the status in `PostStatusService#schedule_status!` and raises
-  `ActiveRecord::RecordInvalid` without a record (`post_status_service.rb:146-166`), which answers 422
-  `{"error":"Record invalid"}` (`api/error_handling.rb:7-9`). The detailed message tells the client what to correct.
-  Accepted, 2026-11-30.
+- A scheduled post that fails the validation of the status it would publish (its text length or blankness, its
+  visibility, its poll) answers the 422 an immediate post answers, such as `Validation failed: Choices can't be blank,
+  Choices must have more than one item`. Mastodon 4.7.5 validates a draft status in
+  `PostStatusService#schedule_status!` and raises `ActiveRecord::RecordInvalid` without a record
+  (`post_status_service.rb:146-166`), which answers 422 `{"error":"Record invalid"}` (`api/error_handling.rb:7-9`).
+  Its media checks and its safeguard against a direct post quoting an account it does not mention
+  (`post_status_service.rb:112-120,197-212`) answer their own detailed 422 for a scheduled post too, as Kopje's do.
+  The detailed message tells the client what to correct. Accepted, 2026-11-30.
 - An edit that sends a poll without `options[]` (only `expires_in`, `multiple` or `hide_totals`, or a scalar
   `options` beside one of them) answers 422 `Validation failed: Choices can't be blank, …` and keeps the status and
-  its poll as they were. Mastodon 4.7.5 assigns the poll nil choices and counts them in `Poll#reset_votes!`
-  (`update_status_service.rb:89-100`, `poll.rb:86-87`), which fails on nil and answers 500, the edit rolled back. A
+  its poll as they were. Mastodon 4.7.5, once the edit reaches its poll handling (it may refuse the media first),
+  assigns the poll nil choices, and `Poll#reset_votes!` builds the zeroed tallies with `options.map { 0 }`
+  (`update_status_service.rb:89-100`, `poll.rb:86-87`), which raises on nil and answers 500, the edit rolled back. A
   structured refusal states the same outcome. Accepted, 2026-11-30.
 - Both check the number of media first (`composition` in `src/mastodon/statuses.ts`; Mastodon's `POST` after reading
   `scheduled_at` and the visibility, `post_status_service.rb:82-92`). Kopje then checks the text length (a blank text's

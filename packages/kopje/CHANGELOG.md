@@ -43,14 +43,16 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   list of one. As in Mastodon, the scalar is read as not sent: a new status is posted without media, and an edit removes
   its media if the status it leaves is valid: an edit that would leave no text, no media and no quote answers 422
   `Validation failed: Text can't be blank` and keeps the status as it was.
-- `POST` and `PUT /api/v1/statuses` no longer read a scalar `poll[options]` (`poll[options]=a`, repeated or not, or
-  `"options": "a"`) as one choice (the last, when repeated). As in Mastodon, the scalar is read as not sent: when
-  another poll field is sent, the request answers 422 `Validation failed: Choices can't be blank, …`, where it read one
-  choice and answered 422 without `Choices can't be blank`. A poll with no field Mastodon permits (`options[]`,
-  `expires_in`, `multiple`, `hide_totals`), such as a scalar `poll[options]` alone or `"poll": {"other": "a"}`, is no
-  poll, where it answered 422: a new status is posted without one, and an edit removes the status's.
-- `GET /api/v1/statuses` no longer reads a scalar `id` (`id=<id>`, repeated or not) as a list. As in Mastodon, the
-  scalar is read as not sent and the answer is `[]`; `id[]=<id>` lists the statuses as before.
+- `POST /api/v1/statuses` and `PUT` and `PATCH /api/v1/statuses/:id` no longer read a scalar `poll[options]`
+  (`poll[options]=a`, repeated or not, or `"options": "a"`) as one choice (the last, when repeated). As in Mastodon,
+  the scalar is read as not sent: when another poll field is sent, the request answers 422 `Validation failed: Choices
+  can't be blank, …`, where a non-blank scalar was read as one choice and answered 422 without `Choices can't be
+  blank`. A poll with no field Mastodon permits (`options[]`, `expires_in`, `multiple`, `hide_totals`), such as a
+  scalar `poll[options]` alone or `"poll": {"other": "a"}`, is no poll, where it answered 422: a new status is posted
+  without one, and an otherwise valid edit removes the status's (an edit that would leave no text, no media and no
+  quote answers 422 `Validation failed: Text can't be blank` and keeps the poll).
+- `GET /api/v1/statuses` no longer reads a plain `id` (`id=<id>`, repeated or not) as one id (the last, when
+  repeated). As in Mastodon, it is read as not sent and the answer is `[]`; `id[]=<id>` lists the statuses as before.
 - A status text search with `account_id` (`GET /api/v2/search?type=statuses&account_id=`) of another account now returns
   only its statuses the viewer boosted, favourited, bookmarked, voted in or is mentioned in, and its public statuses
   when the account is indexable, as Mastodon's search does. The viewer's own interactions with that account are found
