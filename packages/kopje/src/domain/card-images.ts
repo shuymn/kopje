@@ -11,6 +11,7 @@ import {
   CARD_IMAGE_STORED_ID_INDEX,
   CARD_IMAGE_STORED_INDEX,
   cardImageEdgeSql,
+  cardImagePastBoundSql,
   cardUrlPastSql,
   SAFE_INTEGER_MAX,
   storedCountSql,
@@ -20,21 +21,27 @@ import { setState, state } from "./kopje-state";
 import { MEDIA_TOKEN_FREE_SQL, ORPHAN_GRACE_MS } from "./media";
 import { mediaDeleteOperation, writeOperation } from "./operation";
 
-// Card images (Mastodon's PreviewCard image, app/models/preview_card.rb, v4.5.11): the Store's part, the only module
-// that writes card_images (migration 0070_card_images). The Worker's part, a cron round that fetches, re-encodes and
-// stores each image, is federation/card-images.ts. A row holds one image source URL, pending or stored; status_cards
-// rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts recordCard, the donor copy):
+// Card images (Mastodon's PreviewCard image, app/models/preview_card.rb remotable_attachment :image, LIMIT, v4.7.5):
+// the Store's part, the only module that writes card_images (migration 0070_card_images). The Worker's part, a cron
+// round that fetches, re-encodes and stores each image, is federation/card-images.ts. A row holds one image source
+// URL, pending or stored; status_cards rows name it (image_id, no foreign key) as copies do (domain/link-cards.ts
+// recordCard, the donor copy):
 //
 // - Record (link-cards.ts recordCard, linkCardImage): an attached card with an image_url takes a stored row of that URL
-//   stored within CARD_FRESH_MS, else a pending one, else a new pending row: at most one row written.
-// - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) first expires at most
-//   CARD_IMAGE_EXPIRE_BATCH pending rows enqueued more than CARD_IMAGE_EXPIRE_MS ago (never an open hold), then, only
-//   while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due, collects at most CARD_IMAGE_GC_WALK stored rows from its
-//   cursor (a row no status_cards row names gets a tombstone due at once and is deleted), then walks at most
-//   CARD_IMAGE_CLAIM_WALK due rows by (due_at, id): each is deleted (unreferenced: C0; given up, expired or a counter
-//   past its range: C1) or claimed with one of the Worker's tokens, until the round's claims, the tokens or the month's
-//   share (C2) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. The rows after that
-//   point are untouched.
+//   stored within CARD_FRESH_MS, else a pending one, whose enqueued_at moves to now (joinCardImage, also called by the
+//   link-card walk's donor copy: its rank and its day run from the last card that needs it), else a new pending row:
+//   at most one row written.
+// - A claim (claimCardImages, one per round, at every share, so the expiry and GC run at 0 too) expires at most
+//   CARD_IMAGE_EXPIRE_BATCH pending rows past their day (never an open hold, by its typed values), collects at most
+//   CARD_IMAGE_GC_WALK stored rows from its cursor while fewer than CARD_IMAGE_GC_BACKLOG tombstones are due (an
+//   unreferenced one gets a tombstone due at once and is deleted), then walks at most CARD_IMAGE_CLAIM_WALK pending
+//   rows of their day from the one a card needed last (WALK_SQL) and, when that full ranked window reached no token, at
+//   most as many due rows by due time (DUE_SQL). Each row is classified in one order: an open hold skipped, a stored
+//   value past its bound dropped (C1), a row not yet due skipped, then one given up, past its day or unreferenced
+//   dropped (C0, C1), else claimed with one of the Worker's tokens, until the round's claims, the tokens or the month's
+//   share (C2) run out; a token any owner holds (MEDIA_TOKEN_FREE_SQL, C3) leaves its row due. Apart from the delete of
+//   the rows whose id fails its projection, rows the claim does not reach are untouched, and no release or refund moves
+//   a rank (docs/mastodon-deviations.md, the card image entry, has the order and its delays).
 // - A claim inserts its tombstone (media_orphans: token, id, due CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS after it), so a
 //   put that lands after the claim ends is deleted by reconciliation (mastodon/media.ts reconcileMedia); a stored
 //   record moves the token to the row and deletes the tombstone in one transaction.
@@ -43,7 +50,13 @@ import { mediaDeleteOperation, writeOperation } from "./operation";
 //   the put), startCardImage also charges one transformation to the month's card counter (images_card_transforms, apart
 //   from IMAGES_MONTHLY_TRANSFORMS), once before each of a claim's two Images outputs (its WebP and its RGBA, which
 //   Images may bill as one: the counter is a ceiling), recordCardImage records: stored, none (the row deleted, copies
-//   keep their dangling id) or unattempted (released, its attempt given back).
+//   keep their dangling id), released (a claim the round never started: its attempt given back, due at once) or
+//   unattempted (started and refunded: its attempt given back, due cardImageBackoffMs(claim) past its hold end, or two
+//   holds before the row's day ends when earlier, that cut never before the record). A refunded claim's fence still
+//   holds while an
+//   earlier lost attempt keeps attempts > 0 and its tombstone matches, until the next claim or the row's deletion; only
+//   that claim's Worker holds it and records once, and a late put goes through the claim's tombstone. The expiry keeps
+//   a row only while attempts > 0 and due_at > now.
 
 export const CARD_IMAGE_HOLD_MS = 5 * 60 * 1000;
 export const CARD_IMAGE_EXPIRE_MS = 24 * 60 * 60 * 1000;
@@ -53,6 +66,10 @@ export const CARD_IMAGE_GC_WALK = 64;
 // Equal to media.ts RECONCILE_BATCH, one reconciliation run's tombstones (test/card-images.test.ts pins them equal).
 export const CARD_IMAGE_GC_BACKLOG = 100;
 export const CARD_IMAGE_ROUND_CLAIMS = 3;
+// The doublings of a refunded claim's wait: the claim-th refund of a row waits CARD_IMAGE_HOLD_MS × 2^min(claim − 1,
+// CARD_IMAGE_BACKOFF_STEPS) past its hold end, the longest with its hold under CARD_IMAGE_EXPIRE_MS
+// (test/card-images.test.ts derives it).
+export const CARD_IMAGE_BACKOFF_STEPS = 8;
 
 const GC_CURSOR = "card_images_gc_cursor";
 const CARD_TRANSFORMS = "images_card_transforms:";
@@ -111,6 +128,25 @@ export function linkCardImage(db: Db, statusId: string, fresh: number, now: numb
     );
   }
   db.run("UPDATE status_cards SET image_id = ?2 WHERE status_id = ?1 AND image_url <> ''", statusId, id);
+  // A stored row found, or a row inserted above (enqueued at now), is not written.
+  joinCardImage(db, statusId, now);
+}
+
+// A fresh card of status ?1 needs its pending image at ?2: the row's enqueued_at (its rank and the start of its day)
+// moves to ?2. due_at, attempts and claim are kept, so a hold stays open, a refunded row keeps its wait (due_at,
+// however often it is re-shared), and the attempts still cap its claims: a pending image lives while cards keep naming
+// it within a day. Never moved back (an enqueued_at at or after ?2 stays). A row whose stored values fail the bounds
+// trigger's predicate is skipped, never updated (the trigger would abort the card's record or copy). Called for a fresh
+// card only (a record, the link-card walk's donor copy), never by an expiry. One key seek of status_cards and one of
+// card_images.
+export function joinCardImage(db: Db, statusId: string, now: number): void {
+  db.run(
+    `UPDATE card_images SET enqueued_at = ?2
+		WHERE id = (SELECT image_id FROM status_cards WHERE status_id = ?1) AND due_at IS NOT NULL
+			AND enqueued_at < ?2 AND NOT (${cardImagePastBoundSql("card_images")})`,
+    statusId,
+    now,
+  );
 }
 
 // ---- The round's operations
@@ -133,16 +169,43 @@ const ID_SQL = `CASE WHEN typeof(id) = 'text' AND length(CAST(id AS BLOB)) = 18 
 
 type Walked = {
   id: string | null;
+  // 1 when the row is an open hold, judged by its typed values (OPEN_HOLD_SQL).
+  held: number;
+  // 1 when the row is due.
+  due: number;
+  // 1 when a stored value of the row is past its bound (card_images_bounds_update's predicate).
+  past: number;
   url: string | null;
   attempts: number | null;
   claim: number | null;
   enqueued: number | null;
 };
 
+// Whether the row is an open hold at ?2, by its typed values: an integer attempt open and an integer due time later than
+// now. Such a row is never dropped, whatever else it holds, so its claim's record may still store over it.
+const OPEN_HOLD_SQL = `(typeof(attempts) = 'integer' AND attempts > 0 AND typeof(due_at) = 'integer' AND due_at > ?2)`;
+
 // The walk's projections: each NULL past its stored bound.
 const WALKED = `${ID_SQL} AS id, CASE WHEN NOT (${cardUrlPastSql("source_url", false)}) THEN source_url END AS url,
 	${storedCountSql("attempts", CARD_IMAGE_MAX_ATTEMPTS)} AS attempts, ${storedCountSql("claim")} AS claim,
 	${storedCountSql("enqueued_at")} AS enqueued`;
+
+// The walk's rows (the clause after FROM card_images): the pending ones within their day (enqueued at or after ?1, the expiry's cutoff; the expiry takes
+// the older ones), the one a card needed last first, ties by the higher id: a backward range of card_images_expiry,
+// whose entries hold (enqueued_at, id) (card_images has no rowid; its key is id), without a sort. The id is qualified,
+// since a bare one would name WALKED's projection, which the index does not order. Both statements that read it (the
+// walk and the delete of the rows whose id fails its projection, before the loop changes any) take this tail, so with
+// the same ?1 in one transaction they pick the same rows. At most CARD_IMAGE_CLAIM_WALK rows are read, rows not due
+// (open holds) among them.
+const WALK_SQL = `INDEXED BY ${CARD_IMAGE_EXPIRY_INDEX} WHERE due_at IS NOT NULL AND enqueued_at >= ?1
+	ORDER BY enqueued_at DESC, card_images.id DESC LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
+
+// The fallback's rows (the clause after FROM card_images), when the ranked walk read a full window and found none it could claim (every row held, waiting
+// or dropped): the due ones by (due_at, id), the order main walks, at most CARD_IMAGE_CLAIM_WALK, a forward range of
+// card_images_due without a sort (?2: now; ?1 unused, so it binds as the walk does). Held and waiting rows are not in
+// the range, so it reads none the window skipped; one past its day is dropped, as the expiry would.
+const DUE_SQL = `INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at IS NOT NULL AND due_at <= ?2
+	AND ?1 IS NOT NULL ORDER BY due_at, card_images.id LIMIT ${CARD_IMAGE_CLAIM_WALK}`;
 
 // Whether no status_cards row names the image ?1: one seek of the link index.
 const UNREFERENCED = `NOT EXISTS (SELECT 1 FROM status_cards INDEXED BY ${CARD_IMAGE_LINK_INDEX} WHERE image_id = ?1)`;
@@ -190,8 +253,10 @@ function collect(db: Db, storeNow: number): number | null {
 
 // See the module's head. `tokens`: the Worker's fresh file tokens, one per claim it may start (at most
 // CARD_IMAGE_ROUND_CLAIMS are used); `share`: IMAGES_CARD_MONTHLY_TRANSFORMS. At most CARD_IMAGE_EXPIRE_BATCH +
-// 2 × CARD_IMAGE_GC_WALK + CARD_IMAGE_CLAIM_WALK + CARD_IMAGE_ROUND_CLAIMS rows written, and the cursor. The
-// tombstones (media_orphans) are read and written at the Store's time `storeNow`, as the media sweep's.
+// 2 × CARD_IMAGE_GC_WALK + 2 × CARD_IMAGE_CLAIM_WALK (the window and the fallback) + CARD_IMAGE_ROUND_CLAIMS rows
+// written (759), and the cursor; at most 2 × CARD_IMAGE_CLAIM_WALK pending rows read, each re-read at most once by
+// the delete of the rows whose id fails its projection. The tombstones (media_orphans) are read and written at the
+// Store's time `storeNow`, as the media sweep's.
 export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   { now: number; storeNow: number; tokens: readonly string[]; share: number },
   CardImageClaims
@@ -213,7 +278,7 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   out.expired = db.run(
     `DELETE FROM card_images WHERE id IN (SELECT id FROM card_images INDEXED BY ${CARD_IMAGE_EXPIRY_INDEX}
 				WHERE due_at IS NOT NULL AND enqueued_at < ?1 ORDER BY enqueued_at LIMIT ${CARD_IMAGE_EXPIRE_BATCH})
-			AND NOT (attempts > 0 AND due_at > ?2)`,
+			AND NOT ${OPEN_HOLD_SQL}`,
     cutoff,
     now,
   );
@@ -222,38 +287,61 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
   out.collected = collected ?? 0;
   const shareLeft = Number.isSafeInteger(share) && share > 0 ? Math.max(0, share - used(db, now)) : 0;
   const given: unknown[] = (Array.isArray(tokens) ? tokens : []).slice(0, CARD_IMAGE_ROUND_CLAIMS);
-  const claimable = Math.min(CARD_IMAGE_ROUND_CLAIMS, given.length, shareLeft);
+  const claimable = Math.min(given.length, shareLeft);
   // C2: with no share left, nothing is walked or claimed.
   if (claimable === 0) {
     return out;
   }
-  const walk = db.all<Walked>(
-    `SELECT ${WALKED} FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX} WHERE due_at <= ?1
-		ORDER BY due_at, id LIMIT ${CARD_IMAGE_CLAIM_WALK}`,
-    now,
-  );
+  // The projections of `rows` (WALK_SQL or DUE_SQL), each row classified in SQL as the loop reads it.
+  const read = (rows: string): Walked[] => {
+    const walked = db.all<Walked>(
+      `SELECT ${WALKED}, ${OPEN_HOLD_SQL} AS held, due_at <= ?2 AS due,
+		${cardImagePastBoundSql("card_images")} AS past FROM card_images ${rows}`,
+      cutoff,
+      now,
+    );
+    // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same rows, before the
+    // loop changes any of them, unless it is an open hold.
+    if (walked.some((row) => row.id === null && row.held !== 1)) {
+      db.run(
+        `DELETE FROM card_images WHERE id IN (SELECT id FROM card_images ${rows}) AND ${ID_SQL} IS NULL AND NOT ${OPEN_HOLD_SQL}`,
+        cutoff,
+        now,
+      );
+    }
+    return walked;
+  };
   let next = 0;
-  for (const row of walk) {
-    const { id, url, attempts, claim, enqueued } = row;
-    if (id === null) {
-      continue;
+  // One row: false once the round's claims or the tokens are used up.
+  const consider = (row: Walked): boolean => {
+    const { id, held, due, past, url, attempts, claim, enqueued } = row;
+    // Deleted above, or an open hold: skipped, without a write, keeping its rank.
+    if (id === null || held === 1) {
+      return true;
     }
     const drop = () => {
       out.dropped++;
       db.run("DELETE FROM card_images WHERE id = ?1", id);
+      return true;
     };
-    // C1: a counter past its range, given up or expired; C0: unreferenced.
-    if (url === null || attempts === null || claim === null || enqueued === null) {
-      drop();
-      continue;
+    // C1: a stored value past its bound (a due time that is not an integer included), dropped by key before any update
+    // could abort the claim on it.
+    if (past === 1) {
+      return drop();
     }
-    if (attempts >= CARD_IMAGE_MAX_ATTEMPTS || enqueued < cutoff || claim + 1 > SAFE_INTEGER_MAX) {
-      drop();
-      continue;
+    // Not due yet (a refunded claim's wait, by due_at): skipped, keeping its rank.
+    if (due !== 1) {
+      return true;
+    }
+    // C1: a counter past its range, given up, or past its day (only the fallback reads one); C0: unreferenced.
+    if (url === null || attempts === null || claim === null || enqueued === null || enqueued < cutoff) {
+      return drop();
+    }
+    if (attempts >= CARD_IMAGE_MAX_ATTEMPTS || claim + 1 > SAFE_INTEGER_MAX) {
+      return drop();
     }
     if (db.first(`SELECT 1 AS x WHERE ${UNREFERENCED}`, id) !== undefined) {
-      drop();
-      continue;
+      return drop();
     }
     const token = given[next++];
     // C3: a token that is not a server token, or that any owner holds, claims nothing; the row stays due.
@@ -262,10 +350,7 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
       !FILE_TOKEN.test(token) ||
       db.first(`SELECT 1 AS x WHERE ${MEDIA_TOKEN_FREE_SQL}`, token) === undefined
     ) {
-      if (next >= given.length) {
-        break;
-      }
-      continue;
+      return next < given.length;
     }
     const claimed = db.first<{ claim: number }>(
       `UPDATE card_images SET claim = claim + 1, attempts = attempts + 1, due_at = ?2 WHERE id = ?1
@@ -280,17 +365,12 @@ export const claimCardImages = mediaDeleteOperation.atStoreTime("storeNow")<
       iso(storeNow + CARD_IMAGE_HOLD_MS + ORPHAN_GRACE_MS),
     );
     out.claims.push({ id, claim: claimed, token, sourceUrl: url });
-    if (out.claims.length >= claimable || next >= given.length) {
-      break;
-    }
-  }
-  // A row whose id fails its projection (never, under the triggers) is deleted in SQL among the same walk.
-  if (walk.some((row) => row.id === null)) {
-    db.run(
-      `DELETE FROM card_images WHERE id IN (SELECT id FROM card_images INDEXED BY ${CARD_IMAGE_DUE_INDEX}
-				WHERE due_at <= ?1 ORDER BY due_at, id LIMIT ${CARD_IMAGE_CLAIM_WALK}) AND ${ID_SQL} IS NULL`,
-      now,
-    );
+    return out.claims.length < claimable && next < given.length;
+  };
+  const walk = read(WALK_SQL);
+  if (walk.every(consider) && walk.length === CARD_IMAGE_CLAIM_WALK && next === 0) {
+    // A full ranked window that reached no token: the due rows behind it, as main walks them.
+    read(DUE_SQL).every(consider);
   }
   return out;
 });
@@ -347,7 +427,14 @@ export const startCardImage = writeOperation<CardImageFence & { share: number; n
 export type CardImageOutcome =
   | { kind: "stored"; width: number; height: number; blurhash: string | null }
   | { kind: "none" }
-  | { kind: "unattempted" };
+  | { kind: "unattempted" }
+  | { kind: "released" };
+
+// The wait past its hold end of a refunded claim numbered `claim`: CARD_IMAGE_HOLD_MS doubled per earlier claim of the
+// row, at most CARD_IMAGE_BACKOFF_STEPS times.
+export function cardImageBackoffMs(claim: number): number {
+  return CARD_IMAGE_HOLD_MS * 2 ** Math.min(Math.max(claim - 1, 0), CARD_IMAGE_BACKOFF_STEPS);
+}
 
 // A stored edge as bound: workerd binds every number as REAL, cast back before cardImageEdgeSql judges it.
 const edgeOf = (value: unknown): number | null => (Number.isSafeInteger(value) ? (value as number) : null);
@@ -365,8 +452,25 @@ export const recordCardImage = writeOperation<
   }
   const outcome: CardImageOutcome =
     typeof input.outcome === "object" && input.outcome !== null ? input.outcome : { kind: "none" };
+  if (outcome.kind === "released") {
+    // Never started: the attempt given back and due at once, as if the claim had not been made.
+    db.run("UPDATE card_images SET attempts = attempts - 1, due_at = ?2 WHERE id = ?1", id, now);
+    return { held: true };
+  }
   if (outcome.kind === "unattempted") {
-    db.run("UPDATE card_images SET due_at = ?2, attempts = attempts - 1 WHERE id = ?1", id, now);
+    // Started and refunded: the attempt given back, due cardImageBackoffMs(claim) past the claim's hold end, so a row
+    // that keeps being refunded takes geometrically fewer rounds, but never later than two holds before its day ends,
+    // or the record's own time when that is later: a refund recorded before its day's last tick is due by then,
+    // within a hold of jitter.
+    // Capped at the safe integer.
+    db.run(
+      `UPDATE card_images SET attempts = attempts - 1, due_at = min(due_at + ?2,
+			CASE WHEN typeof(enqueued_at) = 'integer' THEN max(?3, enqueued_at + ${CARD_IMAGE_EXPIRE_MS - 2 * CARD_IMAGE_HOLD_MS})
+				ELSE due_at + ?2 END, ${SAFE_INTEGER_MAX}) WHERE id = ?1`,
+      id,
+      cardImageBackoffMs(claim),
+      now,
+    );
     return { held: true };
   }
   const stored =

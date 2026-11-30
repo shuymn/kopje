@@ -38,14 +38,14 @@ import {
 } from "./web-page";
 
 // Card images, the Worker's part (domain/card-images.ts; Mastodon's PreviewCard image with its vips processing,
-// app/models/preview_card.rb and lib/paperclip/vips_lazy_thumbnail.rb, v4.5.11), the third caller of the web-page
-// sink (NET-3). The cron runs one round per tick, outside the env's maintenance, on its own (jobs/scheduled.ts
-// scheduledCardImages). A round (cardImagesRound):
+// app/models/preview_card.rb, remotable_attachment :image, LIMIT, and lib/paperclip/vips_lazy_thumbnail.rb, v4.7.5),
+// the third caller of the web-page sink (NET-3). The cron runs one round per tick, outside the env's maintenance, on its
+// own (jobs/scheduled.ts scheduledCardImages). A round (cardImagesRound):
 //   1. claims (claimCardImages) at every share, so the Store's expiry and image GC run at 0 too, with fresh file
 //      tokens only while IMAGES_CARD_MONTHLY_TRANSFORMS is above 0 and no call a round gave up is still running;
 //   2. runs its claims one at a time, each within CARD_IMAGE_CLAIM_MS and the fetches' window CARD_IMAGE_FETCHES_MS;
-//   3. releases the claims it did not start, one by one (unattempted), within the round's end, and starts none after a
-//      claim that stops the round (I10, I11, a lost or budget claim) or while a given-up call runs.
+//   3. releases the claims it did not start, one by one (released: due at once), within the round's end, and starts
+//      none after a claim that stops the round (I10, I11, a lost or budget claim) or while a given-up call runs.
 // One claim (runClaim):
 //   I0   a source the sink refuses (webPageUrlRefusal) is no image, before any network step;
 //   I1   the sink failing (blocked, refused, redirects, network, a timeout before the claim's deadline, a status other
@@ -473,7 +473,7 @@ export async function cardImagesRound(env: Env, deps: CardImagesDeps): Promise<C
   }
   round.released += await releaseUnstarted(
     queue,
-    (claim) => record(claim, { kind: "unattempted" }),
+    (claim) => record(claim, { kind: "released" }),
     "kopje.card_images.release_failed",
   );
   return round;

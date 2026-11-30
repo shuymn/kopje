@@ -555,6 +555,53 @@ describe("the link card round", () => {
     expect(w.requests).toEqual([]);
   });
 
+  it("joins the pending image of a donor's card the walk copies, and not one the expiry copies", async () => {
+    const w = await world();
+    const image = "https://cdn.example/a.png";
+    // Status A's card fetched with an image: its row pending, queued earlier than any later card's.
+    const a = await w.postLink(SITE);
+    const [claim] = (await w.op(claimCards, { now: NOW })).claims;
+    expect(claim?.statusId).toBe(a);
+    const outcome = { kind: "card" as const, fields: cardFields({ imageUrl: image }) };
+    expect(await w.op(recordCard, { ...claim!, outcome, now: NOW })).toEqual({ held: true });
+    const imageRow = async () =>
+      (
+        await sql<{ id: string; due_at: number; enqueued_at: number }>(
+          w.h.store,
+          "SELECT id, due_at, enqueued_at FROM card_images",
+        )
+      )[0]!;
+    const { id } = await imageRow();
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, NOW - 1000);
+    // Status B links the same page: the walk attaches it from A's card, and the image is joined.
+    w.clock.t = NOW + 1000;
+    const b = await w.postLink(SITE);
+    const changes = async () => (await sql<{ n: number }>(w.h.store, "SELECT total_changes() AS n"))[0]!.n;
+    const before = await changes();
+    expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ attached: 1, claims: [] });
+    // The copy and the join: one row each (claimCards' bound counts one more row per attached walked row).
+    expect((await changes()) - before).toBe(2);
+    expect(await sql(w.h.store, "SELECT image_id FROM status_cards WHERE status_id = ?", b)).toEqual([
+      { image_id: id },
+    ]);
+    expect(await imageRow()).toEqual({ id, due_at: NOW, enqueued_at: NOW + 1000 });
+    // An expired status C of the page, due far later so only the expiry reads it: attached, the image left.
+    await sql(w.h.store, "UPDATE card_images SET enqueued_at = ?2 WHERE id = ?1", id, NOW - 1000);
+    const c = await w.postLink(SITE);
+    await sql(
+      w.h.store,
+      "UPDATE status_cards SET enqueued_at = 0, due_at = ?2 WHERE status_id = ?1",
+      c,
+      NOW + 10 * CARD_EXPIRE_MS,
+    );
+    w.clock.t = NOW + 2000;
+    expect(await w.op(claimCards, { now: w.clock.t })).toMatchObject({ attached: 1, expired: 0, claims: [] });
+    expect(await sql(w.h.store, "SELECT image_id FROM status_cards WHERE status_id = ?", c)).toEqual([
+      { image_id: id },
+    ]);
+    expect(await imageRow()).toEqual({ id, due_at: NOW, enqueued_at: NOW - 1000 });
+  });
+
   it("handles an expired row the walk meets past the expiry's batch as the expiry does, before giving it up", async () => {
     const w = await world();
     const id = await w.postLink(SITE);
@@ -1594,7 +1641,7 @@ describe("the bounds of a round", () => {
     });
     const { result, plans, written } = after!;
     expect(result).toMatchObject({ expired: CARD_EXPIRE_BATCH - 1, attached: 1, claims: [{ statusId: status }] });
-    expect(written).toBeLessThanOrEqual(CARD_EXPIRE_BATCH + CARD_CLAIM_WALK + OEMBED_EXPIRE_BATCH);
+    expect(written).toBeLessThanOrEqual(CARD_EXPIRE_BATCH + 2 * CARD_CLAIM_WALK + OEMBED_EXPIRE_BATCH);
     for (const { query, plan } of plans) {
       // ps also names availableSql's recursive CTE over the author's domain suffixes (bounded), not a table.
       const scans = scansOf(plan, ["status_cards", "t", "f", "h", "i", "ce", "cm", "cq", "pl", "pa", "ps"]);

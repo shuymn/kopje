@@ -1,4 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 
 import { type CardImagesDeps, cardImagesRound } from "../src/federation/card-images";
 import { type LinkCardsDeps, linkCardsRound } from "../src/federation/link-cards";
@@ -109,3 +110,22 @@ export async function cardWorld(overrides: Record<string, unknown> = {}) {
 }
 
 export type CardWorld = Awaited<ReturnType<typeof cardWorld>>;
+
+// Runs `write` with the trigger `name` dropped, then creates it again as it was, even when `write` fails: a row past
+// its stored bound, as an import with the triggers bypassed leaves it.
+export async function bypassingBounds(w: CardWorld, name: string, write: () => Promise<unknown>) {
+  const [trigger] = await sql<{ sql: string }>(w.h.store, "SELECT sql FROM sqlite_master WHERE name = ?", name);
+  await sql(w.h.store, `DROP TRIGGER ${name}`);
+  try {
+    await write();
+  } finally {
+    await sql(w.h.store, trigger!.sql);
+  }
+}
+
+// Deletes the media objects of the stored images, so the next test's bucket starts empty.
+export async function deleteStoredObjects(w: CardWorld) {
+  for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
+    await env.MEDIA.delete(`files/${row.token}/full`);
+  }
+}

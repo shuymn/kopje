@@ -4611,12 +4611,20 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   url, at most 2,048 bytes as stored, and its rowid, with SQLite's record and B-tree page overhead on top, so it grows
   with the remote accounts that store a url, as the column does (`test/migrations.test.ts` ("0111_account_urls")). Card
   images
-  (`card_images`, migration `0070_card_images`): one row per image URL a card names, at most one written by a record;
-  a pending row is dropped a day after it was enqueued (at most 500 a claim), when no card names it, or after 2 claims
-  never finished; a stored row no card names is collected by the claim's GC, at most 64 a claim from a cursor, each
-  given a tombstone due at once, and only while fewer than 100 tombstones are due (the reconciliation's batch), so
-  the GC never holds the due backlog past 163 of its own and never delays an upload's tombstone by more than its pause
-  (`src/domain/card-images.ts`; `test/card-images.test.ts` ("collects at most CARD_IMAGE_GC_WALK unreferenced stored
+  (`card_images`, migration `0070_card_images`): one row per image URL a card names; a record writes one row, an insert
+  or the join of the pending row it names (its `enqueued_at` moved to now, its hold, due time and attempts kept); a
+  pending row is dropped a day after the last card that named it (at most 500 a claim by the expiry batch, plus those
+  the due-time fallback meets past their day, never one whose hold is open by its typed values), when no card names it,
+  past a stored bound, or after 2 claims never finished (whose attempt was not
+  given back); a refunded claim's fence still holds while an earlier lost attempt keeps `attempts > 0` and its tombstone
+  matches, until the next claim or the row's deletion (only that claim's Worker holds it and records once, and a late
+  put is reconciled through its tombstone), and the expiry keeps a row only while `attempts > 0` and its due time is
+  ahead, which a refund's wait ends at most two holds before the row's day does, or at the refund when later; a stored
+  row no card names is collected by the claim's GC, at most 64 a claim from a cursor, each given a tombstone due at
+  once, and only while fewer than 100 tombstones are due (the reconciliation's batch), so the GC never holds the due
+  backlog past 163 of its own and never delays an upload's tombstone by more than its
+  pause (`src/domain/card-images.ts`; `test/card-images.test.ts` ("expires a pending image a day after the last card
+  that names it", "collects at most CARD_IMAGE_GC_WALK unreferenced stored
   rows a claim", "pauses while CARD_IMAGE_GC_BACKLOG tombstones are due", "reads at most CARD_IMAGE_GC_WALK stored rows
   past 100,000 pending ones"), `test/card-image-rounds.test.ts` ("pauses the GC at the backlog while upload and claim
   tombstones drain, then resumes")). Each claim inserts a tombstone due 24 hours after its 5-minute hold, deleted when
@@ -5140,26 +5148,25 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   deleted, attached from another status's fresh copy (an existence-gated update by key: no donor writes nothing),
   deferred to another row's open hold on its URL, or claimed for 5 minutes (twice the round); the walk and the delete
   of the walked rows whose stored values fail their projection take one tail, a backward walk of `status_cards_due`
-  without a sort; with at most 100 cached oEmbed endpoints expired, a claim writes at most 664 rows, and each claimed
-  row reads its host's cached template by key. The URL
-  lookups seek `status_cards_fresh` on `(url, fetched_at > cutoff)` and `status_cards_claimed` on `(url, due_at > now)`
-  with the partial index's own predicate, so stale copies and expired holds of the URL are not read, after `ANALYZE`
-  and growth alike. A claim makes at most two GET chains (up to eight HTTP GETs, each chain at most 3 redirects), 3
-  claims at a time: 6 × 2 × 10 s ÷ 3 = 40 seconds within the
-  fetches' 50. The claims share 144 DNS and HTTP subrequests (12 chains at `WEB_PAGE_MAX_SUBREQUESTS`: at most 48
-  requests and 96 DNS lookups) and 48 pre-DNS policy reads, charged by the sink, and make at most 48 post-DNS
-  admissions (one per hop); its own Store calls are one claim (the cache lookup inside it) and at most 6 records or
-  releases (the cache write inside the record); the whole round ends within 60 seconds. At most 1,728 network claims a
-  day, 3,456 GET chains and at most 13,824 HTTP GETs; attachments from a copy are not counted there. Memory per claim,
-  as the round's test computes it, the larger of its two phases, which never overlap: the page (the 1 MiB prefix, the
-  scan's strings: 632,896 code units with 64 links, 1,265,792 bytes; one JSON-LD script being parsed, 65,536 bytes, and
-  its parsed value, 393,208 bytes at its worst shape, a V8 size estimate: 2,773,112 bytes) or the endpoint (its 64 KiB
-  body buffer and copy, the decoded text, its parsed value at its worst shape, 786,424 bytes, the iframe capture's input
-  and captured attributes, the page's fields kept at their stored bounds with the endpoint and template, 9,239 code
-  units, and the expanded URL: 1,205,335 bytes); 2,773,112 bytes a claim, 8,319,336 for the three at once; lol-html's
-  native buffers, `JSON.parse`'s internals and htmlparser2's parser state are not counted, and the prefix's, the body's
-  and the scan's caps are counted as they are read
-  (`src/domain/link-cards.ts`, `src/federation/link-cards.ts`; `test/link-card-rounds.test.ts` ("claims the
+  without a sort; an attached walked row's pending image is joined (one key update); with at most 100 cached oEmbed
+  endpoints expired, a claim writes at most 728 rows, and each claimed row reads its host's cached template by key.
+  The URL lookups seek `status_cards_fresh` on `(url, fetched_at > cutoff)` and `status_cards_claimed` on
+  `(url, due_at > now)` with the partial index's own predicate, so stale copies and expired holds of the URL are not
+  read, after `ANALYZE` and growth alike. A claim makes at most two GET chains (up to eight HTTP GETs, each chain at
+  most 3 redirects), 3 claims at a time: 6 × 2 × 10 s ÷ 3 = 40 seconds within the fetches' 50. The claims share 144 DNS
+  and HTTP subrequests (12 chains at `WEB_PAGE_MAX_SUBREQUESTS`: at most 48 requests and 96 DNS lookups) and 48 pre-DNS
+  policy reads, charged by the sink, and make at most 48 post-DNS admissions (one per hop); its own Store calls are one
+  claim (the cache lookup inside it) and at most 6 records or releases (the cache write inside the record); the whole
+  round ends within 60 seconds. At most 1,728 network claims a day, 3,456 GET chains and at most 13,824 HTTP GETs;
+  attachments from a copy are not counted there. Memory per claim, as the round's test computes it, the larger of its
+  two phases, which never overlap: the page (the 1 MiB prefix, the scan's strings: 632,896 code units with 64 links,
+  1,265,792 bytes; one JSON-LD script being parsed, 65,536 bytes, and its parsed value, 393,208 bytes at its worst
+  shape, a V8 size estimate: 2,773,112 bytes) or the endpoint (its 64 KiB body buffer and copy, the decoded text, its
+  parsed value at its worst shape, 786,424 bytes, the iframe capture's input and captured attributes, the page's fields
+  kept at their stored bounds with the endpoint and template, 9,239 code units, and the expanded URL: 1,205,335 bytes);
+  2,773,112 bytes a claim, 8,319,336 for the three at once; lol-html's native buffers, `JSON.parse`'s internals and
+  htmlparser2's parser state are not counted, and the prefix's, the body's and the scan's caps are counted as they are
+  read (`src/domain/link-cards.ts`, `src/federation/link-cards.ts`; `test/link-card-rounds.test.ts` ("claims the
   CARD_ROUND_CLAIMS latest due rows of seven and leaves the earliest untouched", "walks at most CARD_CLAIM_WALK due rows
   from the latest, deleting each one given up, the earliest left for the next claim", "deletes a walked row whose
   projection fails among the same rows the walk takes, by the due index backward", "expires at most CARD_EXPIRE_BATCH
@@ -5172,10 +5179,21 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   Card images: _Enforced (main):_ a record links its card's image in its own transaction (`status_cards.image_id`);
   the cron runs one round per tick (`src/federation/card-images.ts`). Its claim runs at every share
   (`IMAGES_CARD_MONTHLY_TRANSFORMS`, default 0: no fetch and no Images call, while the expiry and GC still run): it
-  expires at most 500 pending rows, collects at most 64 stored ones (RES-4), then walks at most 64 due rows by
-  `(due_at, id)` and stops at 3 claims, the tokens or the month's share. Each claim runs alone within 16 seconds (3 ×
-  16 within the fetches' 50), every Store call and binding call and every output read under its deadline: one GET of
-  at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free preflight
+  expires at most 500 pending rows, collects at most 64 stored ones (RES-4), then walks at most 64 pending rows within
+  their day by `(enqueued_at, id)` from the latest and stops at 3 claims, the tokens or the month's share; the walk
+  and the delete of the walked rows whose id fails its projection (before any is claimed, a row whose hold is open by
+  its typed values kept) take one tail, a backward range of `card_images_expiry` without a sort, the delete re-reading
+  at most 64 index entries only when such a row is seen. The walked rows are classified in one order: an open hold (by
+  its typed values) skipped and never dropped, a row past a stored bound dropped before any update, a row whose due time
+  is ahead (a refund's wait, at most 256 holds past its hold end and never past two holds before its day ends, or the
+  refund when later) skipped; a claim the round
+  did not start is released due at once. A full ranked window that reached no token is followed by at most 64 due rows
+  by `(due_at, id)`, a forward range of `card_images_due` without a sort, by the same rules. A claim reads at most 128
+  pending rows (each re-read at most once by the delete of those whose id fails its projection) and writes at most 759
+  rows (500 expired, 128 by the GC, 128 dropped or claimed, 3 tombstones) and the cursor. Each claim runs alone within
+  16 seconds (3 × 16 within the fetches' 50), every Store call and binding call and every output read under its
+  deadline: one GET of at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free
+  preflight
   `info()`, the WebP output, its `info()`, and the RGBA output of the same input and transformation for the blurhash),
   one R2 put and five own Store calls (an admission before the preflight, a charge right before each output, one
   before the put, and the record, each a write the Store refuses in maintenance, the env's maintenance checked first).
@@ -5196,7 +5214,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   within the still cap"), `test/remote-media-rounds.test.ts`
   ("starts no further claim in the round once a put was given up"),
   `test/card-image-process.test.ts` ("reads the RGBA within 4 × w × h bytes, refusing one more while it is
-  read"), `test/card-image-rounds.test.ts` ("9422 leaves the claim unattempted", "9422 from the RGBA output keeps the
+  read"), `test/card-images.test.ts` ("claims the CARD_IMAGE_ROUND_CLAIMS rows a card needed last", "walks at most
+  CARD_IMAGE_CLAIM_WALK pending rows within their day from the latest", "deletes a walked row whose id fails its
+  projection among the same rows the walk read", "drops a pending row past a stored bound before any update", "drops 64
+  rows whose due time is past its stored rule", "keeps a row whose key is past its stored rule while its hold is open",
+  "keeps a refunded row's rank: a row queued after it comes first", "caps an unattempted record's due time", "releases
+  an unstarted claim due at once", "waits a refunded claim", "expires past malformed due times", "claims a due image
+  behind 64 newer images", "falls back to the due rows by due time", "deletes a fallback row whose id fails its
+  projection", "cuts a refund's wait"),
+  `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer malformed pending row", "fetches a
+  fresh image despite three re-shares", "gives an older healthy image a slot despite two cohorts", "lets an unstarted
+  healthy image run in the next round", "stores an unstarted image on the last tick of its day", "retries an image
+  refunded once", "stores a recovered image a fresh card joins just before its day ends", "9422
+  leaves the claim unattempted", "9422 from the RGBA output keeps the
   image without a blurhash", "stores an image without a blurhash, and stops the round, when the share runs out between
   its outputs", "an RGBA output given up keeps its slot", "cancels an RGBA read given up", "a stalled
   put is unattempted", "starts nothing further once the Store enters maintenance at %s", "derives its budgets, windows
