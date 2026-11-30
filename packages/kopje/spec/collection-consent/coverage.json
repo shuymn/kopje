@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "a1f5476946f02fd3ade3a72082730eab1ad6cf66",
+  "confirmed": "dd3d7ed851b9261a24ad6847ec2691e34b9df65f",
   "files": [
     {
       "path": "src/store.ts",
@@ -87,7 +87,7 @@
       "path": "src/domain/deliveries.ts",
       "functions": ["enqueueActivity", "claimDeliveries", "confirmDelivery", "retryDeliveries"],
       "spec": "CollectionConsent.tla Record (RES-4's refusal at a full backlog) and Coalesced (no retraction answer recorded while one of the same authorization to the same inbox waits), the lane in id order, a corrective answer at its head leased for the POST (KLeaseHead, KDeliver, KDup, KGiveUp, KFail, and KReclaim, the sweep's reclaim under a new lease; Superseded: a leased retraction answer that a later one of the same authorization to the same owner superseded is dropped when its POST fails or its lease is reclaimed), sender refusal by the activity's class at a claim, fresh or the reclaim (Drops, ReclaimDrops), and KRetry's admission re-check and place in the lane",
-      "blob": "3d916717b853485dc83f9c90bbba4d2534ce21eb"
+      "blob": "b935151c0fcc171ed53bb9b1694c1f220dd858ad"
     },
     {
       "path": "src/store-rpc.ts",
