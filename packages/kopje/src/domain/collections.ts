@@ -1048,11 +1048,10 @@ type LocalCandidate = CollectionOwner & { id: string; account_id: string };
 // `text` as a URL a lookup compares (the WHATWG href without its fragment, as a status's links are read); null when it
 // is none.
 function comparedUrl(text: string): URL | null {
-  if (!URL.canParse(text)) {
-    return null;
+  const url = URL.parse(text);
+  if (url !== null) {
+    url.hash = "";
   }
-  const url = new URL(text);
-  url.hash = "";
   return url;
 }
 
@@ -1116,12 +1115,17 @@ function ownCollectionRoute(url: URL, domain: ConfiguredDomain): boolean {
   return domainAddress(url, domain) !== null;
 }
 
-// Whether a search query could name a local collection (an address whose GET would serve one, or a URL ending as a
-// local collection's id does), so the Worker asks the Store (resolvedCollection) before it resolves the query over the
-// network; host-free, the Store decides.
-export function mayNameCollection(query: string): boolean {
+// A search query as a URL that could name a local collection (lookedUpUrl; an address whose GET would serve one, or a
+// URL ending as a local collection's id does), host-free; null otherwise.
+function searchCandidate(query: string): URL | null {
   const url = lookedUpUrl(query);
-  return url !== null && (servedCollectionAddress(url) !== null || localCollectionKey(url.href) !== null);
+  return url !== null && (servedCollectionAddress(url) !== null || localCollectionKey(url.href) !== null) ? url : null;
+}
+
+// Whether a search query could name a local collection (searchCandidate), so the Worker asks the Store
+// (resolvedCollection) before it resolves the query over the network; the Store decides.
+export function mayNameCollection(query: string): boolean {
+  return searchCandidate(query) !== null;
 }
 
 // The collection `id` when R45 shows it to `viewer` (CollectionPolicy#show?), as the viewer sees it; null otherwise.
@@ -1140,7 +1144,7 @@ export const resolvedCollection = userReadOperation<
   { url: string; present: PresentInput },
   { named: boolean; collection: Collection | null }
 >((db, input, { accountId: viewer }) => {
-  const url = mayNameCollection(input.url) ? lookedUpUrl(input.url) : null;
+  const url = searchCandidate(input.url);
   if (url === null) {
     return { named: false, collection: null };
   }
@@ -1240,7 +1244,7 @@ function taggableId(db: Db, domain: ConfiguredDomain, id: string): string | null
   );
 }
 
-// The collection a status's link or tag `url` (comparedUrl) names, when a status can tag it: the local one
+// The collection a status's link or tag `url` (lookedUpUrl) names, when a status can tag it: the local one
 // namedCollection names, when taggableId admits it (else none: a URL naming a local collection names no remote one);
 // elsewhere `remote`'s, the lookups among the remote collections. `domain`: the instance's, read once for the status.
 function taggedBy(db: Db, url: URL, domain: ConfiguredDomain, remote: () => string | null): string | null {
