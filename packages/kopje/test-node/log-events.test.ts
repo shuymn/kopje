@@ -103,15 +103,11 @@ describe("log events", () => {
     expect(references).toContain("kopje.store.upgrade.failed");
   });
 
-  // The docs are held to the code above; these events, the other way: each is logged and named in
-  // docs/observability.md.
-  it("documents the listed events in docs/observability.md", () => {
+  // The docs are held to the code above; this event, the other way: it is logged and named in docs/observability.md.
+  it("documents kopje.delivery.oversized_activity in docs/observability.md", () => {
     const observability = DOCS.find(({ name }) => name === "observability.md")!;
-    const references = new Set(docReferences(observability.text));
-    for (const name of ["kopje.delivery.oversized_activity"]) {
-      expect(NAMES, name).toContain(name);
-      expect(references.has(name), name).toBe(true);
-    }
+    expect(NAMES).toContain("kopje.delivery.oversized_activity");
+    expect(docReferences(observability.text)).toContain("kopje.delivery.oversized_activity");
   });
 
   it("flags a misspelled doc reference and passes a family, a fenced block and a short name", () => {
