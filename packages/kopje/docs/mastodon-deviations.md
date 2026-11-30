@@ -392,7 +392,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   a copy is kept, and no content a peer or user sees is lost. Accepted, 2026-11-28.
 - The Profile's `featured_tags` are the account's first 10 featured hashtags in the order they were featured, as
   Kopje's writers keep at most 10; Mastodon lists every one of the association, in no stated order. Only an imported
-  account can have more, and its others stay listed by `GET /api/v1/featured_tags`.
+  account can have more, and its others stay listed by `GET /api/v1/featured_tags`. An imported hashtag whose key is
+  exactly `.` or `..` is passed over before the 10 are taken, as no list shows it (Public pages, below).
 - Unlocking accepts the pending follow requests in job rounds after the response, at most 20 per round (the 5-minute
   cron resumes them); relocking stops it. Requests from an unavailable requester, or one the account or its blocked
   domains cover, stay pending. The rounds keep one profile edit from accepting an unbounded number of requests (RES-6
@@ -1359,7 +1360,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
   a local account's featured hashtags and the accounts it endorses, as `GET /api/v1/accounts/:id/featured_tags` and
   `/endorsements` list them to an anonymous client, the endorsements paged by account id. A featured hashtag links to
   the page its `url` names, the account's posts with it. The tab shows at most ten hashtags, the first by id, though an
-  import may hold more.
+  import may hold more; an imported hashtag whose key is exactly `.` or `..`, whose `url` a URL parser would read as
+  a dot segment, is passed over before the ten are taken and listed nowhere.
 - `/@user/tagged/:tag` answers 404 for a segment of more than 1,000 UTF-16 code units (`taggedTabServes` in
   `src/domain/web-pages/profile.ts`), where Mastodon's route serves any segment (`config/routes.rb:167`). A segment of
   at most 1,000 lists the account's posts with the hashtag it normalizes to, or none, as Mastodon's
