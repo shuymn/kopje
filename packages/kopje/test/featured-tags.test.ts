@@ -742,7 +742,7 @@ describe("the Remove of an imported featured hashtag", () => {
 
   // C15.
   it("sends a Remove by name alone, with no subject, when the username would not parse as the tagged route", async () => {
-    for (const username of ["u/../v", "u?x"]) {
+    for (const username of ["u/v", "u/../v", "u?x"]) {
       const h = await setup();
       await feature(h, h.users.alice, "cats");
       const [cats] = await featured(h, h.users.alice);
