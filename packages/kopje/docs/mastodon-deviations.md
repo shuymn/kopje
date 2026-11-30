@@ -1370,13 +1370,14 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - A registration's `scopes` that is empty once trimmed (a space) takes the default, `read`; Mastodon takes the default
   for an absent one only (`Api::V1::AppsController#app_scopes_or_default`). Accepted, 2026-11-18.
 - `usage.users.active_month`, and NodeInfo's `activeMonth` and `activeHalfyear`, count the available local accounts
-  active on one of the last 29 and 169 UTC days, today included. An account is active on the UTC day it is made, as
-  Mastodon counts the sign-up's login (`insertLocalAccount` in `src/domain/setup.ts`), and on a UTC day with a
-  successful authenticated API request (an answer below 400) or a signed-in `GET /settings` of it, recorded after the
-  response, at most once per account and day (`noteActivity` in `src/domain/instance-activity.ts`); a request made while
-  a dump holds the Store may go unrecorded. The instance activity and the admin measure `active_users` read the login
-  rows the same request writes (`recordLogin`; below, and Admin measures and retention), which also hold the creation's
-  first login.
+  whose stored `active_on` is one of the last 29 and 169 UTC days, today included. An account made by setup or an
+  invitation records the UTC day it is made, as Mastodon counts the sign-up's login (`insertLocalAccount` in
+  `src/domain/setup.ts`); an account made by an earlier version or the cutover without that day counts from its next
+  recorded activity. Activity is recorded on a UTC day with a successful authenticated API request (an answer
+  below 400) or a signed-in `GET /settings` of it, after the response, at most once per account and day
+  (`noteActivity` in `src/domain/instance-activity.ts`); a request made while a dump holds the Store may go unrecorded.
+  The instance activity and the admin measure `active_users` read the login rows the same request writes
+  (`recordLogin`; below, and Admin measures and retention), which also hold the creation's first login.
   Outside its limited federation mode, Mastodon 4.7.5 counts logins over the same days, suspended users included.
 - `stats.domain_count` of `/api/v1/instance` is the count of distinct remote account domains the 5-minute cron last
   kept, at most 10 minutes old, and past that it is counted on request (Mastodon keeps it in a cache as well:

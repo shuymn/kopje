@@ -56,8 +56,10 @@ export type InstanceSettings = {
 
 // What /api/v2/instance presents beyond the settings.
 type InstanceUsage = InstanceSettings & {
-  // The available local accounts made or with an authenticated request on one of the last ACTIVE_DAYS UTC days, today
-  // included (local_accounts.active_on, written by setup.ts insertLocalAccount and instance-activity.ts noteActivity).
+  // The available local accounts whose stored active_on is one of the last ACTIVE_DAYS UTC days, today included. It is
+  // written by instance-activity.ts noteActivity and, for an account made by setup or an invitation, by setup.ts
+  // insertLocalAccount; a row with NULL active_on (made by an earlier version or the cutover) counts from its next
+  // recorded activity.
   activeMonth: number;
   // The account contact_username names, presented (an unavailable one redacted, VIS-30); null when none is set or
   // it names no account.
