@@ -40,6 +40,7 @@ import { BUILD } from "./helpers";
 import { community, remoteAccount } from "./status-helpers";
 import { attr, parseHtml, query, text as textOf } from "./web-dom";
 import { render, SITE } from "./web-fixtures";
+import { olderOf } from "./web-helpers";
 
 // The rendered pages at the maxima: the status page and the feeds with every part a page renders at its stored bound
 // at once, in three fills. `emoji`: every text that can hold emoji is references to the field's own emoji, as many as
@@ -330,10 +331,15 @@ describe("the pages at the maxima", () => {
       // The profile's tagged tab at its segment's bound (taggedTabServes), whose heading and links repeat it: `walks`
       // padded with U+200B, which the read's normalization drops, so the feed is the capped posts' and pages on; and
       // double quotes, the character the heading escapes the most (`&quot;`), with no post.
-      const longTag = "walks".padEnd(MAX_HASHTAG_NAME_LENGTH, "​");
+      const longTag = "walks".padEnd(MAX_HASHTAG_NAME_LENGTH, "\u200b");
       const quoteTag = '"'.repeat(MAX_HASHTAG_NAME_LENGTH);
-      const taggedRead = (tag: string) =>
-        h.store.webProfilePage(BUILD, { handle: "alice", tab: { kind: "tagged", tag }, cursor: null, now: NOW });
+      const taggedRead = (tag: string, maxId: string | null = null) =>
+        h.store.webProfilePage(BUILD, {
+          handle: "alice",
+          tab: { kind: "tagged", tag },
+          cursor: maxId === null ? null : { maxId },
+          now: NOW,
+        });
       const longRead = await taggedRead(longTag);
       const quoteRead = await taggedRead(quoteTag);
       if (
@@ -343,6 +349,12 @@ describe("the pages at the maxima", () => {
         longRead.status !== "ok" ||
         quoteRead.status !== "ok"
       ) {
+        throw new Error("a page read failed");
+      }
+      // The padded segment's next page, which links both ways: the pager's two copies of the segment.
+      const middleMaxId = olderOf(longRead) ?? "";
+      const middleRead = await taggedRead(longTag, middleMaxId);
+      if (middleRead.status !== "ok") {
         throw new Error("a page read failed");
       }
       // The reads hold what the bound is about: the quote nested, its poll at MAX_REMOTE_OPTIONS choices, and feeds
@@ -356,6 +368,7 @@ describe("the pages at the maxima", () => {
         [profileRead, PROFILE_PAGE_SIZE],
         [tagRead, TAG_PAGE_SIZE],
         [longRead, PROFILE_PAGE_SIZE],
+        [middleRead, PROFILE_PAGE_SIZE],
       ] as const) {
         const shown = read.statuses.length + (read.stub === null ? 0 : 1);
         expect(shown).toBeGreaterThan(0);
@@ -370,9 +383,27 @@ describe("the pages at the maxima", () => {
         await measure(h, `/@alice/${focal}/embed`, embedRead),
         await measure(h, `/@alice/tagged/${encodeURIComponent(longTag)}`, longRead),
       ];
+      const longPath = `/@alice/tagged/${encodeURIComponent(longTag)}`;
+      const middle = await measured(h, `${longPath}?max_id=${middleMaxId}`, middleRead);
+      pages.push(middle.figures);
+      // Its pager links both ways, each with the segment.
+      expect(
+        query(middle.doc, "a")
+          .map((a) => attr(a, "href") ?? "")
+          .filter((href) => /^\/@alice\/tagged\/[^?]+\?(max_id|min_id)=/.test(href))
+          .map((href) => [href.split("?")[0] === longPath, href.split("?")[1]?.split("=")[0]]),
+      ).toEqual(
+        expect.arrayContaining([
+          [true, "min_id"],
+          [true, "max_id"],
+        ]),
+      );
       console.info(`Pages at the maxima, ${fill} fill: ${JSON.stringify(pages)}`);
-      // The quoted segment's page lists nothing, so it reaches no emoji allowance: its ceilings only.
-      const quoted = await measure(h, `/@alice/tagged/${encodeURIComponent(quoteTag)}`, quoteRead);
+      // The quoted segment's page lists nothing, so it reaches no emoji allowance: its ceilings only. Its heading is
+      // the segment, every quote escaped.
+      const quotedPage = await measured(h, `/@alice/tagged/${encodeURIComponent(quoteTag)}`, quoteRead);
+      const quoted = quotedPage.figures;
+      expect(quotedPage.html).toContain(`<h2>#${"&quot;".repeat(MAX_HASHTAG_NAME_LENGTH)}</h2>`);
       expect(quoteRead.statuses).toEqual([]);
       expect(quoted.json).toBeLessThanOrEqual(WEB_PAGE_BYTES);
       expect(quoted.html).toBeLessThanOrEqual(htmlCeiling(quoted.json));
