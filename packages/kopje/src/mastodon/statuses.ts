@@ -107,16 +107,23 @@ type Composition = {
 const MAX_POLL_OPTIONS_READ = 100;
 
 // The poll of a request (poll[options][], poll[expires_in], poll[multiple], poll[hide_totals]), as Mastodon's status
-// params permit it: present when any of its fields was sent (an empty object is none), checked as Poll validates it.
+// params permit it (`poll: [:multiple, :hide_totals, :expires_in, options: []]`, statuses_controller.rb:152-157):
+// present when any permitted field was sent (PostStatusService#poll_attributes and UpdateStatusService#update_poll!
+// take a blank Hash as none), checked as Poll validates it. poll[options] is read only as a list: strong parameters
+// drop a scalar `poll[options]`, so `poll[options]=a` is no choice, and with no other field, no poll.
 function pollOf(p: Params): PollInput | string | undefined {
-  if (!p.hasObject("poll")) {
+  const options = p.list("poll[options]");
+  const expiresIn = p.integer("poll[expires_in]");
+  const multiple = p.get("poll[multiple]");
+  const hideTotals = p.get("poll[hide_totals]");
+  if (options === undefined && expiresIn === undefined && multiple === undefined && hideTotals === undefined) {
     return undefined;
   }
   const checked = checkPoll({
-    options: p.getAll("poll[options]").slice(0, MAX_POLL_OPTIONS_READ + 1),
-    expiresIn: p.integer("poll[expires_in]"),
-    multiple: parseBoolean(p.get("poll[multiple]")),
-    hideTotals: parseBoolean(p.get("poll[hide_totals]")),
+    options: (options ?? []).slice(0, MAX_POLL_OPTIONS_READ + 1),
+    expiresIn,
+    multiple: parseBoolean(multiple),
+    hideTotals: parseBoolean(hideTotals),
   });
   return isPollInput(checked) ? checked : checked.error;
 }
@@ -524,9 +531,11 @@ export const getStatus: ApiHandler = async (c, deps) => {
 };
 
 // GET /api/v1/statuses?id[]= (StatusesController#index): the statuses getStatus would show, in one read. More than
-// MAX_STATUSES_BY_ID distinct ids raise Mastodon::ValidationError, which answers 422 with the class's name.
+// MAX_STATUSES_BY_ID distinct ids raise Mastodon::ValidationError, which answers 422 with the class's name. id is read
+// only as a list: strong parameters permit `id: []` and drop a scalar (statuses_controller.rb:129-131), so `id=<id>`
+// asks for no status and answers [].
 export const getStatuses: ApiHandler = withParams(async (c, deps, p) => {
-  const ids = [...new Set(p.getAll("id"))];
+  const ids = [...new Set(p.list("id") ?? [])];
   if (ids.length > MAX_STATUSES_BY_ID) {
     return refuseAfterAuth(c, deps, mastodonError(422, "Mastodon::ValidationError"));
   }

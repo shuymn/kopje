@@ -274,6 +274,83 @@ describe("posting a poll", () => {
       { n: 0 },
     ]);
   });
+
+  // Strong parameters permit poll[options] only as an array (`options: []`, statuses_controller.rb:152-157) and drop a
+  // scalar, also one repeated without []; a poll left with no permitted field is blank, so none (#1888).
+  it("reads poll[options] only as a list, on a post and an edit", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    const own = await polled(h, alice, { options: ["a", "b"], expires_in: 600 });
+    const choicesBlank = {
+      status: 422,
+      body: { error: "Validation failed: Choices can't be blank, Choices must have more than one item" },
+    };
+    const formOf = (fields: [string, string][], method: string) =>
+      h.request(
+        method === "POST" ? "/api/v1/statuses" : `/api/v1/statuses/${own.id}`,
+        bearer(alice.token, form([["status", "q"], ...fields], { method })),
+      );
+    for (const method of ["POST", "PUT"]) {
+      const path = method === "POST" ? "/api/v1/statuses" : `/api/v1/statuses/${own.id}`;
+      // As a list, the choices are read (the guarded reads ran).
+      const listed = await formOf(
+        [
+          ["poll[options][]", "a"],
+          ["poll[options][]", "b"],
+          ["poll[expires_in]", "300"],
+        ],
+        method,
+      );
+      expect(
+        (await listed.json<PolledStatus>()).poll?.options.map((o) => o.title),
+        method,
+      ).toEqual(["a", "b"]);
+      // A scalar, in JSON or a form, or repeated, beside another field: a poll without choices.
+      for (const response of [
+        await send(h, alice, path, { status: "q", poll: { options: "a", expires_in: 300 } }, method),
+        await formOf(
+          [
+            ["poll[options]", "a"],
+            ["poll[expires_in]", "300"],
+          ],
+          method,
+        ),
+        await formOf(
+          [
+            ["poll[options]", "a"],
+            ["poll[options]", "b"],
+            ["poll[expires_in]", "300"],
+          ],
+          method,
+        ),
+      ]) {
+        expect(await refusal(response), method).toEqual(choicesBlank);
+      }
+      // Each permitted field alone is a poll, checked as Poll validates it.
+      const deadline = "Deadline can't be blank";
+      for (const [poll, extra] of [
+        [{ options: [] }, `, ${deadline}`],
+        [{ multiple: true }, `, ${deadline}`],
+        [{ hide_totals: true }, `, ${deadline}`],
+        [{ expires_in: 300 }, ""],
+      ] as const) {
+        expect(await refusal(await send(h, alice, path, { status: "q", poll }, method)), JSON.stringify(poll)).toEqual({
+          status: 422,
+          body: { error: `Validation failed: Choices can't be blank${extra}, Choices must have more than one item` },
+        });
+      }
+      // A scalar alone, or a field not permitted, leaves no field: no poll at all, so a post has none and an edit
+      // removes the status's.
+      for (const response of [
+        await send(h, alice, path, { status: "q", poll: { options: "a" } }, method),
+        await formOf([["poll[options]", "a"]], method),
+        await send(h, alice, path, { status: "q", poll: { other: "a" } }, method),
+      ]) {
+        expect(response.status, method).toBe(200);
+        expect((await response.json<PolledStatus>()).poll, method).toBeNull();
+      }
+    }
+  });
 });
 
 describe("the Poll entity", () => {

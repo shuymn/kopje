@@ -43,6 +43,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   list of one. As in Mastodon, the scalar is read as not sent: a new status is posted without media, and an edit removes
   its media if the status it leaves is valid: an edit that would leave no text, no media and no quote answers 422
   `Validation failed: Text can't be blank` and keeps the status as it was.
+- `POST` and `PUT /api/v1/statuses` no longer read a scalar `poll[options]` (`poll[options]=a`, repeated or not, or
+  `"options": "a"`) as a list of choices. As in Mastodon, the scalar is read as not sent: beside another poll field
+  the request answers 422 `Validation failed: Choices can't be blank, Choices must have more than one item`, where a
+  repeated one made a poll. A poll with no field Mastodon permits (`options[]`, `expires_in`, `multiple`,
+  `hide_totals`), such as a scalar `poll[options]` alone or `"poll": {"other": "a"}`, is no poll, where it answered 422:
+  a new status is posted without one, and an edit removes the status's.
+- `GET /api/v1/statuses` no longer reads a scalar `id` (`id=<id>`, repeated or not) as a list. As in Mastodon, the
+  scalar is read as not sent and the answer is `[]`; `id[]=<id>` lists the statuses as before.
 - A status text search with `account_id` (`GET /api/v2/search?type=statuses&account_id=`) of another account now returns
   only its statuses the viewer boosted, favourited, bookmarked, voted in or is mentioned in, and its public statuses
   when the account is indexable, as Mastodon's search does. The viewer's own interactions with that account are found

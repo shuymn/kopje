@@ -467,6 +467,19 @@ describe("GET /api/v1/statuses?id[]=", () => {
     });
     expect((await getJson(h, `/api/v1/statuses?${many(MAX_STATUSES_BY_ID)}&id[]=100000000000000000`)).status).toBe(200);
   });
+
+  it("reads id only as a list: a scalar or repeated id asks for none, as strong parameters drop it (#1888)", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    const a = await post(h, alice, { status: "a" });
+    const b = await post(h, alice, { status: "b" });
+    expect(await ids(h, `/api/v1/statuses?id[]=${a.id}`)).toEqual([a.id]);
+    expect(await ids(h, `/api/v1/statuses?id=${a.id}`)).toEqual([]);
+    expect(await ids(h, `/api/v1/statuses?id=${a.id}&id=${b.id}`)).toEqual([]);
+    // Nor do they count towards the limit.
+    const scalars = Array.from({ length: MAX_STATUSES_BY_ID + 1 }, (_, i) => `id=${100000000000000000n + BigInt(i)}`);
+    expect(await getJson(h, `/api/v1/statuses?${scalars.join("&")}`)).toEqual({ status: 200, body: [] });
+  });
 });
 
 describe("PATCH /api/v1/statuses/:id", () => {
