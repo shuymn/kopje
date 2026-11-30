@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { expect } from "vitest";
 
+import { storeSqlView } from "../src/db/sql";
 import type { StoreStub } from "../src/platform/store-client";
 import type { StoreOperation } from "../src/platform/store-kernel";
 import { type ApiHarness, type App, form, login, registerApp, sql } from "./api-helpers";
@@ -65,12 +66,10 @@ export async function measuredRead<I, O>(
   return runInDurableObject(h.store, (_instance, state) => {
     let read = 0;
     const real = state.storage.sql;
-    const counting = {
-      exec: (query: string, ...params: SqlStorageValue[]) => {
-        const cursor = real.exec(query, ...params);
-        return watchedCursor(cursor, () => (read += cursor.rowsRead));
-      },
-    } as unknown as SqlStorage;
+    const counting = storeSqlView(real, (query, ...params) => {
+      const cursor = real.exec(query, ...params);
+      return watchedCursor(cursor, () => (read += cursor.rowsRead));
+    });
     const output = operation.run(counting, input, (fn) => state.storage.transactionSync(fn));
     return { output, rows: read };
   });
@@ -90,18 +89,16 @@ export async function measuredStatements<I, O>(
   return runInDurableObject(h.store, (_instance, state) => {
     const statements: MeasuredStatement[] = [];
     const real = state.storage.sql;
-    const counting = {
-      exec: (query: string, ...params: SqlStorageValue[]) => {
-        const cursor = real.exec(query, ...params);
-        const entry: MeasuredStatement = { query, rows: 0, returned: 0 };
-        statements.push(entry);
-        return watchedCursor(
-          cursor,
-          () => (entry.rows = cursor.rowsRead),
-          (rows) => (entry.returned = rows.length),
-        );
-      },
-    } as unknown as SqlStorage;
+    const counting = storeSqlView(real, (query, ...params) => {
+      const cursor = real.exec(query, ...params);
+      const entry: MeasuredStatement = { query, rows: 0, returned: 0 };
+      statements.push(entry);
+      return watchedCursor(
+        cursor,
+        () => (entry.rows = cursor.rowsRead),
+        (rows) => (entry.returned = rows.length),
+      );
+    });
     const run = () => operation.run(counting, input, (fn) => state.storage.transactionSync(fn));
     const output = transaction ? state.storage.transactionSync(run) : run();
     return { output, statements };
@@ -236,16 +233,16 @@ export const ACTIVE_EDGES: readonly ActiveAccount[] = [
 export type SqlRow = Record<string, SqlStorageValue>;
 
 // A SqlStorage over `real` that hands the rows each statement returns to `observe` (with the statement), as they leave
-// SQLite: all at once for toArray and one, and once the statement is done or abandoned when Db.iterate steps it.
+// SQLite: all at once for toArray and one, and once the statement is done or abandoned when Db.iterate steps it. A
+// view of the Store's handle (storeSqlView), so the domain code decides over it as it does over the Store's.
 export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[], query: string) => void): SqlStorage {
-  return {
-    exec: (query: string, ...params: SqlStorageValue[]) =>
-      watchedCursor(
-        real.exec(query, ...params),
-        () => {},
-        (rows) => observe(rows, query),
-      ),
-  } as unknown as SqlStorage;
+  return storeSqlView(real, (query, ...params) =>
+    watchedCursor(
+      real.exec(query, ...params),
+      () => {},
+      (rows) => observe(rows, query),
+    ),
+  );
 }
 
 // A cursor for a test's SqlStorage wrapper, over `cursor`: toArray, one and row-by-row iteration (Db.iterate), with
@@ -342,18 +339,16 @@ export function plannedSql(
       .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
       .toArray()
       .map((row) => row.detail);
-  return {
-    exec: (query: string, ...params: SqlStorageValue[]) => {
-      if (!pattern.test(query)) {
-        return real.exec(query, ...params);
-      }
-      const before = explainFirst ? explain(query, params) : [];
-      const cursor = real.exec(query, ...params);
-      const entry = { query, params, plan: explainFirst ? before : explain(query, params), rows: 0 };
-      plans.push(entry);
-      return watchedCursor(cursor, () => (entry.rows += cursor.rowsRead));
-    },
-  } as unknown as SqlStorage;
+  return storeSqlView(real, (query, ...params) => {
+    if (!pattern.test(query)) {
+      return real.exec(query, ...params);
+    }
+    const before = explainFirst ? explain(query, params) : [];
+    const cursor = real.exec(query, ...params);
+    const entry = { query, params, plan: explainFirst ? before : explain(query, params), rows: 0 };
+    plans.push(entry);
+    return watchedCursor(cursor, () => (entry.rows += cursor.rowsRead));
+  });
 }
 
 // The scans in `plan` (EXPLAIN QUERY PLAN details) of the tables the statement names `aliases` (the caller's list:

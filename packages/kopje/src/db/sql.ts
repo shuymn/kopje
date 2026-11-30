@@ -4,19 +4,75 @@ type Row = Record<string, SqlStorageValue>;
 // commits into the enclosing transaction or rolls back to where it began. Its rollback does not reduce total_changes().
 export type Savepoint = <T>(fn: () => T) => T;
 
+// The Store's own SQLite handles (#1815, VIS-33): the one object the Store's constructor registers (registerStoreSql,
+// which only src/store.ts imports) and the views a test derives from it (storeSqlView, which no module under src/
+// imports): kopje/store-sql-registration, lint/store-sql-registration.js. Only a Db over one of them reads a setting
+// a decision may rest on (storeFirst).
+const storeHandles = new WeakSet<object>();
+
+export function registerStoreSql(sql: SqlStorage): void {
+  storeHandles.add(sql);
+}
+
+// The part of a cursor Db uses: toArray (all, unmetered), rowsWritten (run) and iteration (iterate).
+export type DbCursor = { toArray(): Row[]; readonly rowsWritten: number; [Symbol.iterator](): Iterator<Row> };
+
+// A registered handle whose statements run through `exec`, for a test that observes the Store's statements over its
+// own handle `real`; throws unless `real` is registered. It gives nothing a holder of `real` lacks: that holder can
+// already write any setting.
+export function storeSqlView(
+  real: SqlStorage,
+  exec: (query: string, ...params: SqlStorageValue[]) => DbCursor,
+): SqlStorage {
+  if (!storeHandles.has(real)) {
+    throw new TypeError("not the Store's database");
+  }
+  const view = { exec } as unknown as SqlStorage;
+  storeHandles.add(view);
+  return view;
+}
+
+// The first row of `query` read from the Store's own SQLite (a registered handle) under `db`, else a TypeError, before
+// any statement. The row is read through a Db of the class's own over that handle, with no meter and no savepoint, so
+// no override of db's methods or properties takes part; the caller's meter is then charged with a copy of it (the same
+// heap: it may refuse the read, not change the row). No row, nothing charged.
+export function storeFirst(db: Db, query: string): Row | undefined {
+  return firstOfStore(db, query);
+}
+
+// storeFirst's body, set in Db's static block, which alone reads #sql.
+let firstOfStore: (db: Db, query: string) => Row | undefined;
+
 // Thin typed access to the Store's SQLite. Only used inside a Store transaction.
 export class Db {
+  // The handle, in an ECMAScript private field: no code outside Db reads it or puts another in its place (storeFirst).
+  readonly #sql: SqlStorage;
+
   // The operation's own Db: each operation runs on one (operation.ts), and every metered view of it shares its root,
   // so a memo of the operation (admin-authority.ts) keys on it.
   readonly root: Db;
 
+  static {
+    firstOfStore = (db, query) => {
+      if (!storeHandles.has(db.#sql)) {
+        throw new TypeError("not the Store's database");
+      }
+      const row = new Db(db.#sql).first(query);
+      if (row !== undefined) {
+        db.meter?.add({ ...row });
+      }
+      return row;
+    };
+  }
+
   // savepoint: absent where no nested transaction can run (a Db over another SQLite, maintenance-render.ts).
   constructor(
-    private readonly sql: SqlStorage,
+    sql: SqlStorage,
     private readonly nested?: Savepoint,
     private readonly meter?: RowMeter,
     root?: Db,
   ) {
+    this.#sql = sql;
     this.root = root ?? this;
   }
 
@@ -31,7 +87,7 @@ export class Db {
 
   all<T extends Row>(query: string, ...params: SqlStorageValue[]): T[] {
     return this.meter === undefined
-      ? this.sql.exec<T>(query, ...params).toArray()
+      ? this.#sql.exec<T>(query, ...params).toArray()
       : [...this.iterate<T>(query, ...params)];
   }
 
@@ -40,20 +96,20 @@ export class Db {
   }
 
   run(query: string, ...params: SqlStorageValue[]): number {
-    return this.sql.exec(query, ...params).rowsWritten;
+    return this.#sql.exec(query, ...params).rowsWritten;
   }
 
   // The rows of `query` one at a time, as the cursor steps: workerd's SqlStorageCursor runs the statement lazily, one
   // row per step (test/status-rows.test.ts), so a meter that throws stops the statement at the row that passed its cap.
   *iterate<T extends Row>(query: string, ...params: SqlStorageValue[]): Generator<T, undefined> {
-    for (const row of this.sql.exec<T>(query, ...params)) {
+    for (const row of this.#sql.exec<T>(query, ...params)) {
       this.meter?.add(row);
       yield row;
     }
   }
 
   metered(meter: RowMeter): Db {
-    return new Db(this.sql, this.nested, meter, this.root);
+    return new Db(this.#sql, this.nested, meter, this.root);
   }
 }
 

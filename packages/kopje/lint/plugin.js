@@ -4,6 +4,7 @@ import { fedifyUsage } from "./fedify-usage.js";
 import { layering } from "./layering.js";
 import { logEvents } from "./log-events.js";
 import { signingKeys } from "./signing-keys.js";
+import { storeSqlRegistration } from "./store-sql-registration.js";
 import { webStrings } from "./web-strings.js";
 
 export default {
@@ -13,6 +14,7 @@ export default {
     layering,
     "log-events": logEvents,
     "signing-keys": signingKeys,
+    "store-sql-registration": storeSqlRegistration,
     "web-strings": webStrings,
   },
 };

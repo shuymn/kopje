@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { expect, vi } from "vitest";
 
+import { storeSqlView } from "../src/db/sql";
 import { REPLIES_COOLDOWN_MS } from "../src/domain/reply-walk-reads";
 import { claimReplyWalk, completeReplyStep, type ReplyStepInput } from "../src/domain/reply-walks";
 import { walkReplies } from "../src/federation/replies";
@@ -354,31 +355,29 @@ export function measuringStore(t: Setup): { stub: StoreStub; calls: MeasuredCall
           owed: 0,
           tables: {},
         };
-        const counted = {
-          exec: (query: string, ...params: SqlStorageValue[]) => {
-            const write = /^\s*(INSERT(?: OR \w+)? INTO|DELETE FROM|UPDATE)\s+(\w+)/.exec(query);
-            if (write === null) {
-              return real.exec(query, ...params);
-            }
-            // A statement with RETURNING runs as its cursor steps: its rows are read here, and handed out after.
-            const before = changes();
-            const cursor = real.exec(query, ...params);
-            const rows = cursor.toArray();
-            const changed = changes() - before;
-            const table = write[2]!;
-            call.tables[table] = (call.tables[table] ?? 0) + changed;
-            if (table === "reply_walk_debts") {
-              call.debts += changed;
-              call.owed += write[1]!.startsWith("INSERT") ? changed : 0;
-            }
-            return {
-              toArray: () => rows,
-              one: () => rows[0],
-              rowsWritten: cursor.rowsWritten,
-              [Symbol.iterator]: () => rows[Symbol.iterator](),
-            };
-          },
-        } as unknown as SqlStorage;
+        const counted = storeSqlView(real, (query, ...params) => {
+          const write = /^\s*(INSERT(?: OR \w+)? INTO|DELETE FROM|UPDATE)\s+(\w+)/.exec(query);
+          if (write === null) {
+            return real.exec(query, ...params);
+          }
+          // A statement with RETURNING runs as its cursor steps: its rows are read here, and handed out after.
+          const before = changes();
+          const cursor = real.exec(query, ...params);
+          const rows = cursor.toArray();
+          const changed = changes() - before;
+          const table = write[2]!;
+          call.tables[table] = (call.tables[table] ?? 0) + changed;
+          if (table === "reply_walk_debts") {
+            call.debts += changed;
+            call.owed += write[1]!.startsWith("INSERT") ? changed : 0;
+          }
+          return {
+            toArray: () => rows,
+            one: () => rows[0],
+            rowsWritten: cursor.rowsWritten,
+            [Symbol.iterator]: () => rows[Symbol.iterator](),
+          };
+        });
         const before = changes();
         const result = operation.run(counted, input, (fn) => state.storage.transactionSync(fn));
         call.changes = changes() - before;

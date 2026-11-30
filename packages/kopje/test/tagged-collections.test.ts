@@ -9,6 +9,7 @@ import { contextOf } from "../src/domain/auth";
 import { taggedCollectionsOf } from "../src/domain/collection-presenter";
 import { taggedCollections, writeTaggedCollections } from "../src/domain/collections";
 import { deleteStatusBatch, PURGE_BATCH, purgeBatch } from "../src/domain/inbox";
+import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { resolveInteraction } from "../src/domain/interaction";
 import { MAX_PUSH_BACKLOG } from "../src/domain/notifications";
 import { readOperation } from "../src/domain/operation";
@@ -647,6 +648,18 @@ describe("a remote Note's tags (7-T4)", () => {
     expect({ bytes: utf8Length(padded), tagged: await tagged(t, await statusId(t, note)) }).toEqual({
       bytes: COLLECTION_URI_BYTES + 1,
       tagged: [L],
+    });
+  });
+
+  // #1589's D3, #1815's D4: the instance's domain is read once for a Note's tags, however many there are.
+  it("reads the instance's domain once for a Note's tags", async () => {
+    const { t, M, L, uriOf } = await world();
+    const ids = [localUri(L), uriOf.M, `${LOCAL}/collections/${L}`, "https://third.example/collections/3"];
+    const read = readOperation((db, input: string[]) => taggedCollections(db, input));
+    const { output, statements } = await measuredStatements(t, read, ids);
+    expect({ output, domainReads: statements.filter((s) => s.query === INSTANCE_DOMAIN_SQL).length }).toEqual({
+      output: [L, M],
+      domainReads: 1,
     });
   });
 

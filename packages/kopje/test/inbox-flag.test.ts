@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { FOLLOWER_PROBE, remoteReportStatusIds } from "../src/domain/audience";
+import { flaggedCollections } from "../src/domain/collections";
 import type { InboundActivity } from "../src/domain/inbox";
+import { INSTANCE_DOMAIN_SQL } from "../src/domain/instance-domain";
 import { readOperation, writeOperation } from "../src/domain/operation";
 import {
   fileRemoteReports,
@@ -18,7 +20,7 @@ import { mastodonFlag, mastodonInstanceActor, misskeyFlag, misskeySystemActor } 
 import { LOCAL, MASTODON, mastodonActor, type TestActor } from "./inbox-helpers";
 import { accountId, ALICE, ALICE_URI, DAVE, DAVE_URI, type Setup, setup } from "./inbox-status-helpers";
 import { storeReceive } from "./inbox-store-helpers";
-import { plannedRun, remoteAccounts, rowsRead, scansOf, staleStatistics } from "./read-helpers";
+import { measuredStatements, plannedRun, remoteAccounts, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { seedStatus } from "./status-helpers";
 
 // Inbound Flags (Mastodon 4.5.11's ActivityPub::Activity::Flag and ReportService; src/domain/reports.ts
@@ -657,6 +659,32 @@ describe("Flag: bounds (RES-2, RES-7)", () => {
       ...refused.map((object) => ({ object, reports: [{ target_account_id: DAVE, collection_ids: null }] })),
       ...attached.map((object) => ({ object, reports: [{ target_account_id: DAVE, collection_ids: `["${C}"]` }] })),
     ]);
+  });
+
+  // #1589's D3, #1815's D4: the instance's domain is read once for a Flag's objects, however many there are.
+  it("reads the instance's domain once for a Flag's objects", async () => {
+    const t = await world();
+    await sql(
+      t.store,
+      `INSERT INTO collections (id, account_id, local, name, sensitive, discoverable, created_at, updated_at)
+			VALUES ('700000000000000001', ?1, 1, 'c', 0, 0, ?2, ?2), ('700000000000000002', ?1, 1, 'c', 0, 0, ?2, ?2)`,
+      DAVE,
+      new Date(NOW).toISOString(),
+    );
+    const objects = [
+      `${LOCAL}/collections/700000000000000001`,
+      `${LOCAL}/ap/users/dave/collections/700000000000000002`,
+      "https://elsewhere.example/collections/3",
+    ];
+    const read = readOperation((db, input: string[]) => flaggedCollections(db, input));
+    const { output, statements } = await measuredStatements(t, read, objects);
+    expect({ output, domainReads: statements.filter((s) => s.query === INSTANCE_DOMAIN_SQL).length }).toEqual({
+      output: [
+        { id: "700000000000000001", account_id: DAVE },
+        { id: "700000000000000002", account_id: DAVE },
+      ],
+      domainReads: 1,
+    });
   });
 
   // #1589's D1 and D3: a Flag's objects resolve as a status's links do. A URL on the instance's domain names only a
