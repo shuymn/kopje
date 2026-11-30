@@ -930,17 +930,7 @@ export function beginRetraction(
   if (object !== null && superseding === "all") {
     supersede(db, signerId, object, true);
   }
-  const body = JSON.stringify(envelope);
-  const id = db.first<{ id: string }>(
-    `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, staged, created_at)
-		VALUES (?, ?, ?, 1, '', ?) RETURNING CAST(id AS TEXT) AS id`,
-    signerId,
-    body,
-    object,
-    now,
-  )!.id;
-  loggedOversized(body, envelope);
-  return id;
+  return insertStagedIntent(db, signerId, envelope, object, now, true);
 }
 
 // The id of the retraction of `object` by `signerId` still staging its targets (the one stageRetraction stages), or
@@ -2230,17 +2220,22 @@ export function beginStagedUpdate(db: Db, signerId: string, envelope: DeliveryEn
   return insertStagedIntent(db, signerId, envelope, object, now);
 }
 
-// A staged intent's row (staged '', before its first stage), as beginStagedUpdate and beginFollowerStaging record it.
+// A staged intent's row (staged '', before its first stage), as beginRetraction (`retracts`), beginStagedUpdate and
+// beginFollowerStaging record it.
 function insertStagedIntent(
   db: Db,
   signerId: string,
   envelope: DeliveryEnvelope,
   object: string | null,
   now: number,
+  retracts = false,
 ): string {
   const body = JSON.stringify(envelope);
   const id = db.first<{ id: string }>(
-    `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, staged, created_at)
+    retracts
+      ? `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, staged, created_at)
+		VALUES (?, ?, ?, 1, '', ?) RETURNING CAST(id AS TEXT) AS id`
+      : `INSERT INTO outbound_activities (account_id, body, object_uri, retracts, staged, created_at)
 		VALUES (?, ?, ?, 0, '', ?) RETURNING CAST(id AS TEXT) AS id`,
     signerId,
     body,
@@ -2369,12 +2364,7 @@ function loggedOversized(body: string, given?: DeliveryEnvelope): void {
   const envelope = given ?? (JSON.parse(body) as DeliveryEnvelope);
   const bytes = deliveredBytes(envelope.activity, envelope.immutable === true);
   if (bytes > DELIVERY_BYTES) {
-    console.warn({
-      event: "kopje.delivery.oversized_activity",
-      type: loggedType(envelope.activity.type),
-      bytes,
-      copy: "any",
-    });
+    warnOversized(envelope.activity.type, bytes, "any");
   }
 }
 
@@ -2983,12 +2973,20 @@ const LOGGED_TYPES = new Set([
   "Update",
 ]);
 
-function loggedType(type: unknown): string {
-  return typeof type === "string" && LOGGED_TYPES.has(type) ? type : "other";
+// AC4 (RES-3): kopje.delivery.oversized_activity, for an intent's body (loggedOversized, copy 'any') or a personal copy
+// (bodyFor, copy 'personal') past DELIVERY_BYTES.
+function warnOversized(type: unknown, bytes: number, copy: "any" | "personal"): void {
+  console.warn({
+    event: "kopje.delivery.oversized_activity",
+    type: typeof type === "string" && LOGGED_TYPES.has(type) ? type : "other",
+    bytes,
+    copy,
+  });
 }
 
 // The activity as sent to one row: a personal copy adds its addressee to to, and to the object's to, unless the
-// activity is immutable.
+// activity is immutable. A personal copy can pass what deliveredBytes admitted only for an addressee past
+// ACTOR_URI_LIMIT (an imported account); it is sent all the same, and logged for each confirmation (AC4, RES-3).
 function bodyFor(activity: string, addressee: string | null, immutable: boolean): string {
   if (addressee === null || immutable) {
     return activity;
@@ -3001,7 +2999,14 @@ function bodyFor(activity: string, addressee: string | null, immutable: boolean)
   if (typeof parsed.object === "object" && parsed.object !== null && Array.isArray((parsed.object as Activity).to)) {
     addTo(parsed.object as Activity);
   }
-  return JSON.stringify(parsed);
+  const body = JSON.stringify(parsed);
+  if (!withinIdentityBound(addressee, ACTOR_URI_LIMIT)) {
+    const bytes = utf8.encode(body).byteLength;
+    if (bytes > DELIVERY_BYTES) {
+      warnOversized(parsed.type, bytes, "personal");
+    }
+  }
+  return body;
 }
 
 // The signer of a delivery the instance actor signs: no account id, which is 18 digits, can be it. Its key is not in
@@ -3361,17 +3366,7 @@ export const confirmDelivery = writeOperation<{ id: string; leaseToken: string; 
       droppedAnswer(row, "confirm");
       return { status: "dropped", nextDueAt: nextDueAt(db, now, leaseToken) };
     }
-    const body = bodyFor(row.activity, row.addressee, row.immutable === 1);
-    // AC4 (RES-3): a personal copy can pass what deliveredBytes admitted only for an addressee past ACTOR_URI_LIMIT
-    // (an imported account); it is sent all the same, and logged for each confirmation.
-    if (row.addressee !== null && row.immutable !== 1 && !withinIdentityBound(row.addressee, ACTOR_URI_LIMIT)) {
-      const bytes = utf8.encode(body).byteLength;
-      if (bytes > DELIVERY_BYTES) {
-        const { type } = JSON.parse(body) as Activity;
-        console.warn({ event: "kopje.delivery.oversized_activity", type: loggedType(type), bytes, copy: "personal" });
-      }
-    }
-    return { status: "send", body };
+    return { status: "send", body: bodyFor(row.activity, row.addressee, row.immutable === 1) };
   },
 );
 
