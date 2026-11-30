@@ -6358,13 +6358,15 @@ An imported attachment description of malformed UTF-8 at its stored bound (0xFF 
 `MEDIA_DESCRIPTION_BYTES`, 40,000) decodes to 40,000 U+FFFD, of which every presenter shows the first 10,000
 (`presentedMediaDescription`): within the escaped fill's description, so the fills stay the maxima; a status of four
 such attachments reads within R (`test/status-bounds.test.ts` ("an attachment of malformed imported text")).
-Each fill's four attachments are remote, of type `unknown`, without a file token and with the longest focus, and their
-meta, `MAX_META`, carries the longest geometry an image presents and the longest duration a remote attachment presents:
-so at that focus they present more type and meta JSON than each other row kind the test builds at its longest (a
-local and a remote playable file, with and without a thumbnail, and each withheld). The emoji-cache fill's, whose
-nodes the table states, are videos instead, their meta (`MAX_PLAYABLE_META`) a playable file's every fact, its frame
-rate a string the others cannot show: at that focus they present at least as many type and meta nodes as each of those
-row kinds (`test/status-bounds.test.ts` ("the REST maxima's media dominate every row kind")).
+Each fill's four attachments are remote and have the longest focus. The escaped, derived and emoji-poll fills' are of
+type `unknown`, without a file token, and their meta, `MAX_META`, carries the longest geometry an image presents and the
+longest duration a remote attachment presents: so at that focus they present more type and meta JSON than each other
+row kind the test builds at its longest (a local and a remote playable file, with and without a thumbnail, and each
+withheld). The raw fill's are videos with a file token and a thumbnail, both at `MAX_META`, for the most SQLite bytes
+they read. The emoji-cache fill's, whose nodes the table states, are videos without a file token whose meta
+(`MAX_PLAYABLE_META`) carries every fact a playable file presents, its frame rate a string `MAX_META` cannot show: at
+that focus they present at least as many type and meta nodes as each of those row kinds (`test/status-bounds.test.ts`
+("the REST maxima's media dominate every row kind")).
 A status's tagged collections are read before any is judged, so the raw fill holds them as a restored dump may, each
 text the read takes at its widest decoded: the name, description and tag at their CHECKs' bytes (1,024, 8,192 and
 1,024), and the owner's actor id at `ACTOR_URI_LIMIT` (`actorUriSql`), each a byte 0xC0 and continuation bytes, which

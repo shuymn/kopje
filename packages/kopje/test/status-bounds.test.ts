@@ -3181,13 +3181,14 @@ describe("the table of maxima (RES-3)", () => {
   const ceiling = (percent: number) => Math.floor((ANSWER_BYTES * percent) / 100);
   const LIMIT = ceiling(SHAPE_CEILING_PERCENT);
 
-  // The fills' attachments (maximalParts: remote, 'unknown', MAX_META, the longest focus) present the most type and meta
-  // JSON of every row kind at the same focus, withheld or not (#1896): a local playable file's own facts at their
-  // longest, with an imported thumbnail's small at LONGEST_SIZE, a remote playable file's declared facts at theirs, and
-  // a remote row with a file token (an import's, shown as a local one) with a thumbnail. No row is shown by the Document
-  // rules with a thumbnail overlay: a thumbnail needs a file token (media-thumbnails.ts thumbnailOfSql), and a remote
-  // row with one is shown as a local one. The emoji-cache fill's videos (MAX_PLAYABLE_META) present the most type and
-  // meta nodes of them all, a playable file's frame rate included (#1896).
+  // The escaped, derived and emoji-poll fills' attachments (maximalParts: remote, 'unknown', MAX_META, the longest
+  // focus; the raw fill's are videos with a file token and a thumbnail) present the most type and meta JSON of every row
+  // kind at the same focus, withheld or not (#1896): a local playable file's own facts at their longest, with an
+  // imported thumbnail's small at LONGEST_SIZE, a remote playable file's declared facts at theirs, and a remote row with
+  // a file token (an import's, shown as a local one) with a thumbnail. No row is shown by the Document rules with a
+  // thumbnail overlay: a thumbnail needs a file token (media-thumbnails.ts thumbnailOfSql), and a remote row with one is
+  // shown as a local one. The emoji-cache fill's attachments, videos without a file token at MAX_PLAYABLE_META, present
+  // the most type and meta nodes of them all, a playable file's frame rate included (#1896).
   it("the REST maxima's media dominate every row kind", () => {
     const row = (over: Partial<MediaRow>): MediaRow => ({
       id: "100000000000000001",
@@ -3272,7 +3273,6 @@ describe("the table of maxima (RES-3)", () => {
         meta: JSON.stringify({ original: localOriginal }),
       }),
       row({ type: "image" }),
-      row({ type: "gifv", meta: MAX_PLAYABLE_META }),
       row({ type: "audio", meta: MAX_PLAYABLE_META }),
     ];
     const metaBytes = kinds.map((kind) => {
@@ -3290,7 +3290,7 @@ describe("the table of maxima (RES-3)", () => {
       return jsonBytes(presented.meta);
     });
     // The meta of each, in JSON bytes: the closest, a playable file with a thumbnail, 3 bytes short of the fixture's.
-    expect([jsonBytes(fixture.meta), ...metaBytes]).toEqual([444, 363, 441, 365, 196, 441, 444, 365, 365]);
+    expect([jsonBytes(fixture.meta), ...metaBytes]).toEqual([444, 363, 441, 365, 196, 441, 444, 365]);
   });
 
   it.each<[string, Fill]>([
