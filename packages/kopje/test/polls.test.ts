@@ -285,44 +285,29 @@ describe("posting a poll", () => {
       status: 422,
       body: { error: "Validation failed: Choices can't be blank, Choices must have more than one item" },
     };
-    const formOf = (fields: [string, string][], method: string) =>
-      h.request(
-        method === "POST" ? "/api/v1/statuses" : `/api/v1/statuses/${own.id}`,
-        bearer(alice.token, form([["status", "q"], ...fields], { method })),
-      );
     for (const method of ["POST", "PUT"]) {
       const path = method === "POST" ? "/api/v1/statuses" : `/api/v1/statuses/${own.id}`;
+      const formOf = (fields: [string, string][]) =>
+        h.request(path, bearer(alice.token, form([["status", "q"], ...fields], { method })));
       // As a list, the choices are read (the guarded reads ran).
-      const listed = await formOf(
-        [
-          ["poll[options][]", "a"],
-          ["poll[options][]", "b"],
-          ["poll[expires_in]", "300"],
-        ],
-        method,
-      );
-      expect(
-        (await listed.json<PolledStatus>()).poll?.options.map((o) => o.title),
-        method,
-      ).toEqual(["a", "b"]);
+      const listed = await formOf([
+        ["poll[options][]", "a"],
+        ["poll[options][]", "b"],
+        ["poll[expires_in]", "300"],
+      ]);
+      expect((await listed.json<PolledStatus>()).poll?.options.map((o) => o.title)).toEqual(["a", "b"]);
       // A scalar, in JSON or a form, or repeated, beside another field: a poll without choices.
       for (const response of [
         await send(h, alice, path, { status: "q", poll: { options: "a", expires_in: 300 } }, method),
-        await formOf(
-          [
-            ["poll[options]", "a"],
-            ["poll[expires_in]", "300"],
-          ],
-          method,
-        ),
-        await formOf(
-          [
-            ["poll[options]", "a"],
-            ["poll[options]", "b"],
-            ["poll[expires_in]", "300"],
-          ],
-          method,
-        ),
+        await formOf([
+          ["poll[options]", "a"],
+          ["poll[expires_in]", "300"],
+        ]),
+        await formOf([
+          ["poll[options]", "a"],
+          ["poll[options]", "b"],
+          ["poll[expires_in]", "300"],
+        ]),
       ]) {
         expect(await refusal(response), method).toEqual(choicesBlank);
       }
@@ -352,7 +337,7 @@ describe("posting a poll", () => {
       // removes the status's.
       for (const response of [
         await send(h, alice, path, { status: "q", poll: { options: "a" } }, method),
-        await formOf([["poll[options]", "a"]], method),
+        await formOf([["poll[options]", "a"]]),
         await send(h, alice, path, { status: "q", poll: { other: "a" } }, method),
       ]) {
         expect(response.status, method).toBe(200);

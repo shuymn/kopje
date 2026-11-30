@@ -144,12 +144,8 @@ function shown(html: string) {
       tags === undefined
         ? []
         : query(tags, "li").map((li) => {
-            const link = query(li, "a")[0];
-            return {
-              name: text(link ?? query(li, "span", "name")[0]!),
-              href: link === undefined ? null : attr(link, "href"),
-              count: text(query(li, "span", "count")[0]!),
-            };
+            const link = one(li, "a");
+            return { name: text(link), href: attr(link, "href"), count: text(query(li, "span", "count")[0]!) };
           }),
     ...shownAccounts(html, { newer: STRINGS.pager.newerAccounts, older: STRINGS.pager.olderAccounts }),
   };
@@ -423,8 +419,8 @@ describe("the Featured tab’s hashtags", () => {
       content: "<p>a cat post</p>",
       tags: ["cats"],
     });
-    // Per account, its featured rows and, for each, its label, the path of its API url, which the page links, and the
-    // status that path answers. alice: a written key, a key that needs encoding, one with no post, and two keys
+    // Per account, its featured rows and, for each, its label and the path of its API url, which the page links and
+    // which answers 200. alice: a written key, a key that needs encoding, one with no post, and two keys
     // that are not hashtag names: __, the key a writer stores for _\u0301_, and an imported a-b, which no writer stores
     // and whose page lists the posts with ab, its normalized name, as Mastodon's (#1888). bob: an imported key
     // under another display name, the same key as alice's (keys are per account, migrations/0016_tags.sql). carol: an
@@ -434,22 +430,22 @@ describe("the Featured tab’s hashtags", () => {
         username: "alice",
         id: alice.id,
         rows: [
-          { name: "cats", display: "Cats", path: "/@alice/tagged/cats", status: 200 },
-          { name: "猫", display: "猫", path: "/@alice/tagged/%E7%8C%AB", status: 200 },
-          { name: "walks", display: "walks", path: "/@alice/tagged/walks", status: 200 },
-          { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b", status: 200 },
-          { name: "__", display: "_\u0301_", path: "/@alice/tagged/__", status: 200 },
+          { name: "cats", display: "Cats", path: "/@alice/tagged/cats" },
+          { name: "猫", display: "猫", path: "/@alice/tagged/%E7%8C%AB" },
+          { name: "walks", display: "walks", path: "/@alice/tagged/walks" },
+          { name: "a-b", display: "a-b", path: "/@alice/tagged/a-b" },
+          { name: "__", display: "_\u0301_", path: "/@alice/tagged/__" },
         ],
       },
       {
         username: "bob",
         id: bob.id,
-        rows: [{ name: "cats", display: "Dogs", path: "/@bob/tagged/cats", status: 200 }],
+        rows: [{ name: "cats", display: "Dogs", path: "/@bob/tagged/cats" }],
       },
       {
         username: "carol",
         id: carol.id,
-        rows: [{ name: "dogs", display: "a-b", path: "/@carol/tagged/dogs", status: 200 }],
+        rows: [{ name: "dogs", display: "a-b", path: "/@carol/tagged/dogs" }],
       },
     ];
     let next = 0;
@@ -467,7 +463,7 @@ describe("the Featured tab’s hashtags", () => {
       );
       // Each linked path answers 200, an empty list for a hashtag with no post.
       for (const row of rows) {
-        expect((await h.request(row.path)).status, row.path).toBe(row.status);
+        expect((await h.request(row.path)).status, row.path).toBe(200);
       }
     }
     expect(await (await h.request("/@alice/tagged/cats")).text()).toContain("a cat post");
@@ -496,38 +492,30 @@ describe("the Featured tab’s hashtags", () => {
     expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.href)).toEqual(paths);
   });
 
-  // The capped read and the quota leave the dot keys out before they count, so such a row takes no slot.
-  it("gives an imported key of . or .. no slot, in the capped lists and the quota", async () => {
-    const h = await community(["alice", "bob"]);
-    const { alice, bob } = h.users;
-    const valid = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `t${i}`, display: `T${i}` }));
-    // alice: the dot keys first by id, then MAX_FEATURED_TAGS valid ones.
-    for (const [i, row] of [{ name: ".", display: "Dot" }, { name: "..", display: "Dots" }, ...valid(10)].entries()) {
-      await feature(h, alice.id, i + 1, row);
+  // The quota (featuresMost) leaves the exact dot keys out before it counts, so such a row takes no slot; an oversized
+  // or malformed imported key still takes one, as on main. The capped lists pass over them as the stale-statistics read
+  // below shows.
+  it("gives an imported key of . or .. no quota slot", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    for (let i = 0; i < MAX_FEATURED_TAGS - 1; i++) {
+      await feature(h, alice.id, i + 1, { name: `t${i}`, display: `T${i}` });
     }
-    const names = valid(10).map((row) => row.display);
-    const api = await (await h.request(`/api/v1/accounts/${alice.id}/featured_tags`)).json<{ name: string }[]>();
-    expect(api.map((tag) => tag.name)).toEqual(names);
-    expect(shown(await (await h.request("/@alice/featured")).text()).tags.map((tag) => tag.name)).toEqual(
-      names.map((name) => `#${name}`),
+    await sql(
+      h.store,
+      `INSERT INTO featured_tags (id, account_id, name, display_name) VALUES
+				('800000000000000091', ?1, '.', 'd1'), ('800000000000000092', ?1, '..', 'd2'),
+				('800000000000000093', ?1, CAST(x'2e' AS BLOB), 'd3'), ('800000000000000094', ?1, CAST(x'2e2e' AS BLOB), 'd4')`,
+      alice.id,
     );
-    const collection = await (
-      await h.request("/ap/users/alice/collections/tags", { headers: { accept: "application/activity+json" } })
-    ).json<{ orderedItems: { name: string }[] }>();
-    expect(collection.orderedItems.map((item) => item.name)).toEqual(names.map((name) => `#${name}`));
-    // bob: a dot key and nine valid ones; a tenth is accepted, an eleventh refused (the quota ran).
-    for (const [i, row] of [{ name: ".", display: "Dot" }, ...valid(9)].entries()) {
-      await feature(h, bob.id, 100 + i, row);
-    }
-    const create = (name: string) => h.request("/api/v1/featured_tags", bearer(bob.token, json({ name })));
+    const create = (name: string) => h.request("/api/v1/featured_tags", bearer(alice.token, json({ name })));
+    // The tenth is accepted, the eleventh refused (the quota ran).
     expect((await create("tenth")).status).toBe(200);
     expect((await create("eleventh")).status).toBe(422);
   });
 
-  // featuredKeyShownSql judges by bytes what listedFeaturedKey judges on the decoded key: they agree on every key a
-  // list reads.
-  // featuredKeyShownSql compares the stored key with exact literals, each storage class with its own; a key that only
-  // decodes to a dot segment (`.` and NUL) is listedTagName's to refuse after the LIMIT.
+  // featuredKeyShownSql compares the stored key with exact TEXT and BLOB literals: `.` followed by NUL passes it and is
+  // refused by listedTagName after the LIMIT.
   it("leaves out the exact dot segments, TEXT and BLOB, in SQL as listedFeaturedKey does", async () => {
     const h = await community(["alice"]);
     const keys = [".", "..", "...", " .", ". ", "cats", "․", "．"];
