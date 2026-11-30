@@ -77,22 +77,19 @@ const embedded: Script = ({ kind }) => (kind === "inline" ? 413 : 202);
 
 const steps = (sent: Sent[]) => sent.map((s) => [s.form, s.kind, s.status]);
 
-function roundDeps(store: StoreStub, fetch: typeof globalThis.fetch, now = () => NOW): DeliveryDeps {
-  let n = 0;
-  return {
-    build: () => env.CF_VERSION_METADATA.id,
-    store: () => store,
-    now,
-    fetch,
-    resolveHost: () => Promise.resolve({ kind: "public" } as const),
-    leaseToken: () => `lease-${++n}`,
-  };
-}
-
 const testEnv = () => ({ ...env, USER_KEK: LEGACY.kek, QUEUE: new QueueSim().queue }) as unknown as Env;
 
 function round(h: ApiHarness, fetch: typeof globalThis.fetch, deps: Partial<DeliveryDeps> = {}) {
-  return deliveryRound(testEnv(), { ...roundDeps(h.store, fetch), ...deps });
+  let n = 0;
+  return deliveryRound(testEnv(), {
+    build: () => env.CF_VERSION_METADATA.id,
+    store: () => h.store,
+    now: () => NOW,
+    fetch,
+    resolveHost: () => Promise.resolve({ kind: "public" } as const),
+    leaseToken: () => `lease-${++n}`,
+    ...deps,
+  });
 }
 
 type World = ApiHarness & { alice: User };
@@ -939,6 +936,18 @@ describe("R13: the Note a reference names dereferences", () => {
   });
 });
 
+// Another Kopje instance at REMOTE_ORIGIN, where alice is followed, receives `activity` from her, a reference to
+// `uri`, which it fetches and is answered `document`: its Store.
+async function receiveReference(uri: string, activity: string, document: string): Promise<StoreStub> {
+  const t = await setup();
+  const actor = await mastodonActor(t.web, "alice", { origin: REMOTE_ORIGIN, uri: `${REMOTE_ORIGIN}/ap/users/alice` });
+  await followed(t, actor);
+  t.web.serveRaw(uri, document);
+  expect(await t.post(actor, activity)).toBe(202);
+  expect(t.web.fetched).toContain(uri);
+  return t.store;
+}
+
 describe("R16: a Kopje inbox", () => {
   it("stores a reference Create from the Note it fetches", async () => {
     const w = await world();
@@ -949,21 +958,13 @@ describe("R16: a Kopje inbox", () => {
     const { response } = await fetchedFour(w, reference);
     // The sender, as another Kopje instance at mastodon.example: the same bodies on its origin.
     const elsewhere = (text: string) => text.replaceAll("https://kopje.test", REMOTE_ORIGIN);
-    const t = await setup();
-    const actor = await mastodonActor(t.web, "alice", {
-      origin: REMOTE_ORIGIN,
-      uri: `${REMOTE_ORIGIN}/ap/users/alice`,
-    });
-    await followed(t, actor);
     const uri = elsewhere(status.uri as string);
-    t.web.serveRaw(uri, elsewhere(response));
-    expect(await t.post(actor, elsewhere(reference))).toBe(202);
-    expect(t.web.fetched).toContain(uri);
-    const row = await statusRow(t.store, uri);
+    const store = await receiveReference(uri, elsewhere(reference), elsewhere(response));
+    const row = await statusRow(store, uri);
     expect(row).toMatchObject({ visibility: "public" });
     expect(row!.content).toContain("あ".repeat(490));
     const media = await sql<{ description: string }>(
-      t.store,
+      store,
       "SELECT m.description FROM media_attachments m JOIN statuses s ON s.id = m.status_id WHERE s.uri = ?",
       uri,
     );
@@ -1005,27 +1006,18 @@ describe("a restored body's spelling", () => {
 });
 
 describe("a restored body SQLite reads otherwise than JSON.parse", () => {
-  // The stored activity's text with `member` written first: a decoy that SQLite's `$.object` reaches, longer than
-  // the id that would replace it, so the reference would be smaller.
-  async function decoyed(w: World, member: string): Promise<void> {
-    const [body] = await sql<{ body: string }>(w.store, "SELECT body FROM outbound_activities");
-    expect(body!.body.split('"activity":{')).toHaveLength(2);
-    await sql(
-      w.store,
-      `UPDATE outbound_activities SET body = replace(body, '"activity":{', '"activity":{' || ? || ',') RETURNING id`,
-      `${member}:${JSON.stringify("d".repeat(300))}`,
-    );
-    const [create] = await stored(w.store);
-    expect(create!.activity).toContain(member);
-  }
-
   it.each([
     ["a duplicate object key, whose first SQLite takes and JSON.parse the last", '"object"'],
     ["an object key with an escaped NUL, which SQLite reads as object", '"object\\u0000x"'],
   ])("gives %s up with 413, after one POST", async (_, member) => {
     const w = await world();
     await large(w);
-    await decoyed(w, member);
+    // `member` written first: a decoy that SQLite's `$.object` reaches, longer than the id that would replace it, so
+    // the reference would be smaller.
+    const [create] = await stored(w.store);
+    const prefix = `{${member}:${JSON.stringify("d".repeat(300))},`;
+    await restored(w, "json_set(body, '$.activity', json(?))", prefix + create!.activity.slice(1));
+    expect((await stored(w.store))[0]!.activity.startsWith(prefix)).toBe(true);
     const { fetch, sent } = inboxes(misskey);
     await round(w, fetch);
     expect(steps(sent)).toEqual([["cavage", "inline", 413]]);
@@ -1090,21 +1082,13 @@ describe("R16: a Kopje inbox, the explicit mentions", () => {
       text
         .replaceAll("https://kopje.test", REMOTE_ORIGIN)
         .replaceAll("https://recipient.example/users/dave", "https://kopje.test/ap/users/dave");
-    const t = await setup();
-    const actor = await mastodonActor(t.web, "alice", {
-      origin: REMOTE_ORIGIN,
-      uri: `${REMOTE_ORIGIN}/ap/users/alice`,
-    });
-    await followed(t, actor);
     const uri = elsewhere(status.uri as string);
-    t.web.serveRaw(uri, elsewhere(response));
-    expect(await t.post(actor, elsewhere(reference!.body))).toBe(202);
-    expect(t.web.fetched).toContain(uri);
-    const row = await statusRow(t.store, uri);
+    const store = await receiveReference(uri, elsewhere(reference!.body), elsewhere(response));
+    const row = await statusRow(store, uri);
     expect(row).toMatchObject({ visibility: "unlisted" });
     expect(
       await sql(
-        t.store,
+        store,
         `SELECT m.silent FROM status_mentions m JOIN accounts a ON a.id = m.account_id
 			WHERE m.status_id = ? AND a.uri = 'https://kopje.test/ap/users/dave'`,
         row!.id,
