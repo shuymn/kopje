@@ -51,6 +51,8 @@ describe("the collector's filter", () => {
       ],
       source: { event: "alarm", keys: ["scheduledTime"], entrypoint: null, executionModel: "durableObject" },
       logTimes: [1, 2],
+      // Every line the trace carried, the two it filtered out too.
+      logCount: 4,
     });
   });
 
@@ -81,6 +83,7 @@ describe("the collector's filter", () => {
         kind: "other",
         source: { ...described, entrypoint: "KeptStore", executionModel: "durableObject" },
         logTimes: [1, 2],
+        logCount: 4,
       });
     }
   });

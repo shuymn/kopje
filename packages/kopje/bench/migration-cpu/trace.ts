@@ -19,6 +19,8 @@ export type TraceRow = {
   // model) and each kept entry's log timestamp.
   source?: { event: string; keys: string[]; entrypoint: string | null; executionModel: string | null };
   logTimes?: number[];
+  // How many log lines the trace carried before the collector kept only its own entries.
+  logCount?: number;
 };
 
 // The event's type, without its headers or query: "alarm", "fetch <method> <path>", "jsrpc <method>" or its keys.
@@ -95,5 +97,6 @@ export function keptTrace(item: TraceItem, harness: string): TraceRow | null {
       executionModel: item.executionModel ?? null,
     },
     logTimes: kept.map((k) => k.at),
+    logCount: item.logs.length,
   };
 }

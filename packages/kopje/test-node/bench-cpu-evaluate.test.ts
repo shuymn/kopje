@@ -316,14 +316,15 @@ describe("binding and completeness (C4)", () => {
   });
 
   describe("an unidentified alarm delivery the platform canceled (#1761, run 20)", () => {
-    const rows = () => traces().map((row) => ({ ...row, scriptVersionId: "v" }));
+    const rows = () =>
+      traces().map((row) => ({ ...row, scriptVersionId: "v", logTimes: row.logs.map(() => row.eventTimestamp!) }));
     // The chain's end: the last bound invocation's start and wall time.
     const end = () => {
       const last = rows().at(-1)!;
       return last.eventTimestamp! + (last.wallTime as number);
     };
     const canceled = (over: Partial<TraceRow> = {}): TraceRow => ({
-      eventTimestamp: end(),
+      eventTimestamp: end() + 1,
       scheduledTime: end() - 500,
       cpuTime: 0,
       wallTime: 2,
@@ -332,6 +333,7 @@ describe("binding and completeness (C4)", () => {
       scriptVersionId: "v",
       durableObjectId: null,
       logs: [],
+      logCount: 0,
       ...over,
     });
 
@@ -341,8 +343,12 @@ describe("binding and completeness (C4)", () => {
 
     it.each([
       ["before the chain's end", { eventTimestamp: end() - 1 }],
+      ["in the chain's last millisecond", { eventTimestamp: end() }],
       ["with CPU", { cpuTime: 1 }],
       ["with a line", { logs: [{ event: "kopje.store.upgrade.step" }] }],
+      ["with a line the collector filtered out", { logCount: 1 }],
+      ["without its line count", { logCount: undefined }],
+      ["truncated", { truncated: true }],
       ["not canceled", { outcome: "exception" }],
       ["without a start", { eventTimestamp: null }],
     ] as [string, Partial<TraceRow>][])("fails %s", (_label, over) => {
@@ -356,6 +362,20 @@ describe("binding and completeness (C4)", () => {
       expect(judge([canceled()], { versionId: "v" }).verdict).toBe("failed");
       const timeless = rows().map((row, i) => (i === 0 ? { ...row, wallTime: undefined } : row));
       expect(judge([...timeless, canceled()], { versionId: "v" }).verdict).toBe("failed");
+    });
+
+    it("fails one that a bound invocation's line logged after, or when one has no log times", () => {
+      const lateLine = rows().map((row, i) => (i === 0 ? { ...row, logTimes: [end() + 5] } : row));
+      expect(judge([...lateLine, canceled()], { versionId: "v" }).verdict).toBe("failed");
+      expect(judge([...lateLine, canceled({ eventTimestamp: end() + 6 })], { versionId: "v" }).verdict).toBe("pass");
+      const untimed = rows().map((row, i) => {
+        if (i !== 0) {
+          return row;
+        }
+        const { logTimes: _times, ...bare } = row;
+        return bare;
+      });
+      expect(judge([...untimed, canceled()], { versionId: "v" }).verdict).toBe("failed");
     });
   });
 

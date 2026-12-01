@@ -59,9 +59,11 @@ it("names and times each step of an upgrade as the kernel logs it", async () => 
   expect(steps.every((step) => step.path === "normal")).toBe(true);
   expect(doneLogged).toBe(true);
   expect(steps.find((step) => step.name === COUNTING.name)?.ms).toBeGreaterThanOrEqual(1);
+  expect(steps.every((step) => step.ms >= 0)).toBe(true);
+  // An upper bound only: the steps fit in the run's wall time. Their share of it has no lower bound, since under load the
+  // time between steps grows without limit.
   const total = steps.reduce((sum, step) => sum + step.ms, 0);
   expect(total).toBeLessThanOrEqual(ms + steps.length);
-  expect(total).toBeGreaterThanOrEqual(ms / 2);
 });
 
 it("names a finish that runs no counted step", async () => {

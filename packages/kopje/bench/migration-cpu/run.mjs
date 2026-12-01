@@ -658,8 +658,9 @@ async function capped(ctx, left, call) {
 }
 
 /**
- * A Store call after the chain, capped at `callMs`: one that does not answer throws, and the recovery restores the
- * Store.
+ * A Store call after the chain, capped at `callMs`: one that does not answer in time throws, and the recovery restores
+ * the Store. An answer is checked against the monotonic clock too: a timer starved past the cap may let a late one win
+ * the race.
  * @template T
  * @param {Ctx} ctx
  * @param {string} what
@@ -667,8 +668,9 @@ async function capped(ctx, left, call) {
  * @returns {Promise<T>}
  */
 async function finalCall(ctx, what, call) {
+  const until = ctx.clock() + ctx.timings.callMs;
   const answer = await capped(ctx, ctx.timings.callMs, call);
-  if (answer === CAPPED) {
+  if (answer === CAPPED || ctx.clock() > until) {
     throw new Error(`${what} did not answer within ${ctx.timings.callMs / 1000} s`);
   }
   return answer;

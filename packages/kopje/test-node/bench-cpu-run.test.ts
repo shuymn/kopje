@@ -1988,6 +1988,27 @@ describe("the version armed, the collection's confirmation, the final reads and 
     expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
   });
 
+  it("refuses a final answer that came after its cap while the timers were starved", async () => {
+    const w = await seeded();
+    const call = w.cloud.call.bind(w.cloud);
+    let late = false;
+    w.cloud.call = (store: string, name: string, args: unknown[]) => {
+      if (name === "probe" && w.cloud.methods().includes("disarm") && !w.cloud.methods().includes("restore") && !late) {
+        late = true;
+        // The answer wins the race against a timer that has not run, its clock already past the cap.
+        return call(store, name, args).then((answer) => {
+          w.cloud.clock += w.ctx.timings.callMs + 1;
+          return answer;
+        });
+      }
+      return call(store, name, args);
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      `the final probe did not answer within ${w.ctx.timings.callMs / 1000} s`,
+    );
+    expect(late).toBe(true);
+  });
+
   it.each([
     ["chain's wait", "start"],
     ["collection", "disarm"],

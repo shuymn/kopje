@@ -88,7 +88,8 @@ export function expectedInvocations({ path, pending, declared, referencing }) {
 /**
  * @typedef {{ eventTimestamp: number | null, scheduledTime: number | null, cpuTime: unknown, wallTime: unknown,
  *   outcome: string, truncated?: boolean, scriptVersionId: string | null, durableObjectId: string | null,
- *   logs: Record<string, unknown>[], kind?: "other", source?: { event: string } }} TraceRow
+ *   logs: Record<string, unknown>[], kind?: "other", source?: { event: string }, logTimes?: number[],
+ *   logCount?: number }} TraceRow
  */
 
 /**
@@ -481,9 +482,13 @@ export function evaluatePath({
         `${String(versionId)} (at ${String(row.eventTimestamp)})`,
     );
   }
+  // The chain's last moment: the latest end of a bound invocation, or of a line one logged (Infinity when one has no
+  // time or no log times).
   const chainEnd = Math.max(
     ...ours.map((row) =>
-      row.eventTimestamp !== null && typeof row.wallTime === "number" ? row.eventTimestamp + row.wallTime : Infinity,
+      row.eventTimestamp !== null && typeof row.wallTime === "number" && row.logTimes !== undefined
+        ? Math.max(row.eventTimestamp + row.wallTime, ...row.logTimes)
+        : Infinity,
     ),
   );
   /** @type {TraceRow[]} */
@@ -519,19 +524,22 @@ export function evaluatePath({
 
 /**
  * Whether an unidentified alarm trace is a delivery the platform canceled after the chain had ended (#1761, run 20):
- * no handler line, no CPU, and a start after every bound invocation's end, so it shares no time with any of them. An
- * unidentified trace that ran anything, took any CPU or started before the chain's end still fails the path.
+ * no CPU, no log line at all (before the collector's filter, and not truncated), and a start past the chain's last
+ * moment, strictly: at the millisecond's resolution, a start equal to it may still fall inside the last invocation. An
+ * unidentified trace that ran anything, took any CPU or did not start after the chain still fails the path.
  * @param {TraceRow} row
- * @param {number} chainEnd the latest end of the path's bound invocations (Infinity when one has no time, none bound)
+ * @param {number} chainEnd the chain's last moment (Infinity when it is not known, -Infinity when nothing is bound)
  */
 function canceledAfter(row, chainEnd) {
   return (
     row.outcome === "canceled" &&
     row.cpuTime === 0 &&
+    row.truncated === false &&
+    row.logCount === 0 &&
     row.logs.length === 0 &&
     row.eventTimestamp !== null &&
     Number.isFinite(chainEnd) &&
-    row.eventTimestamp >= chainEnd
+    row.eventTimestamp > chainEnd
   );
 }
 
