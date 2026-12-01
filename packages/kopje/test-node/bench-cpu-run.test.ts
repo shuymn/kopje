@@ -280,6 +280,8 @@ describe("a measure", () => {
       const result = await pollChain(w.ctx, "kept", "r", normalEnded(target), 60_000);
       expect(polled).toBe(3);
       expect(result.reason).toBe("ended");
+      // The last row alone is not the target's ledger: a count short of it has not ended.
+      expect(normalEnded(target)({ ...states[2], ledgerCount: 4 } as never)).toBe(false);
       expect(markerEnded(states[0] as never)).toBe(false);
       expect(markerEnded(states[2] as never)).toBe(true);
     });
@@ -783,7 +785,8 @@ describe("a promote (C19, A1)", () => {
     it(`never restores a hold (${name})`, async () => {
       const w = await cutWith(name);
       expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(/incident: the Store holds/);
-      expect(w.cloud.methods()).not.toContain("restore");
+      // The first read decides: no wait for the chain and no second read.
+      expect(w.cloud.methods()).toEqual(["probe"]);
       expect(journalOf(w)).toMatchObject({ op: "promote" });
     });
   }
