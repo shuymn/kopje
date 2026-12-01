@@ -161,7 +161,7 @@ async function request(url, token, init = {}, { timeoutMs = 15 * 60_000 } = {}) 
     ...init,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     redirect: "manual",
-    signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
+    signal: AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs))),
   });
   const text = await response.text();
   /** @type {unknown} */
@@ -327,7 +327,7 @@ export async function ready(url, token, { role, deploy }, timeoutMs) {
     const response = await fetch(`${url}/ready`, {
       headers: { authorization: `Bearer ${token}` },
       redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs))),
     });
     if (response.status !== 200) {
       return false;

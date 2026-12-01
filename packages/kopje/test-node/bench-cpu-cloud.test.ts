@@ -268,6 +268,8 @@ describe("a Worker's readiness", () => {
     const cloud = wranglerCloud({ state, token: "t".repeat(64), tmp: join(base, "tmp"), owner: OWNER });
     writeFileSync(join(state, "workers.json"), JSON.stringify({ harness: `${origin}/ok`, tail: origin }));
     expect(await cloud.call("kept", "state", [null])).toBe(1);
+    // A bound from the monotonic clock is fractional.
+    expect(await cloud.call("kept", "state", [null], { timeoutMs: 1_000.5 })).toBe(1);
     writeFileSync(join(state, "workers.json"), JSON.stringify({ harness: `${origin}/moved`, tail: origin }));
     await expect(cloud.call("kept", "state", [null])).rejects.toThrow(/^302/);
   });
@@ -276,6 +278,7 @@ describe("a Worker's readiness", () => {
     const expected = { role: "harness", deploy: "d1" };
     const at = (path: string, timeout = 2_000) => ready(`${origin}${path}`, "t".repeat(64), expected, timeout);
     expect(await at("/ok")).toBe(true);
+    expect(await at("/ok", 1_000.5)).toBe(true);
     expect(tokens.at(-1)).toBe(`Bearer ${"t".repeat(64)}`);
     for (const path of ["/old", "/tail", "/moved", "/forbidden", "/missing"]) {
       expect(await at(path), path).toBe(false);
