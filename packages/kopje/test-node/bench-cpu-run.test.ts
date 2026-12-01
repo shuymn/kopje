@@ -365,6 +365,7 @@ describe("the deployed cap (C15)", () => {
       expect(Object.keys(configs.harness["vars"] as object).toSorted()).toEqual(["BENCH_BUILD", "BENCH_OWNER"]);
       expect(configs.harness["tail_consumers"]).toEqual([{ service: "kopje-bench-cpu-tail" }]);
       expect(configs.harness).not.toHaveProperty("services");
+      expect(configs.tail["vars"]).not.toHaveProperty("LOCAL_TRACES");
     }
     // The real cloud writes where the Workers answer on a deploy; the fake was the only one used.
     expect(existsSync(join(w.root, "workers.json"))).toBe(false);

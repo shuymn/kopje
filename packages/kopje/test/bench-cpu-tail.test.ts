@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { keptTrace } from "../bench/migration-cpu/trace";
+import tail from "../bench/migration-cpu/tail";
+import { keptTrace, type TraceRow } from "../bench/migration-cpu/trace";
 
 // The Tail collector keeps only the harness's alarm invocations (bench/migration-cpu/trace.ts, C14): an alarm event
 // carries a scheduled time and no cron, so a fetch, a JS RPC, a Cron, a Tail event and another script's are dropped,
@@ -67,5 +68,49 @@ describe("the collector's filter", () => {
       item({ scheduledTime: new Date(900) }, { scriptName: "den" }),
     ];
     expect(dropped.map((i) => keptTrace(i, HARNESS))).toEqual(dropped.map(() => null));
+  });
+});
+
+describe("the collector's local route", () => {
+  const TOKEN = "t".repeat(32);
+  const ROW: TraceRow = {
+    eventTimestamp: 1_000,
+    scheduledTime: 900,
+    cpuTime: null,
+    wallTime: null,
+    outcome: "ok",
+    truncated: false,
+    scriptVersionId: null,
+    durableObjectId: null,
+    logs: [{ event: "bench.alarm", run: "r", n: 1 }],
+  };
+
+  async function post(local: boolean) {
+    const added: TraceRow[][] = [];
+    const env = {
+      BENCH_TOKEN: TOKEN,
+      HARNESS_SCRIPT: HARNESS,
+      ...(local ? { LOCAL_TRACES: "1" } : {}),
+      COLLECTOR: {
+        getByName: () => ({
+          add: (rows: TraceRow[]) => {
+            added.push(rows);
+            return rows.length;
+          },
+        }),
+      },
+    } as unknown as Parameters<typeof tail.fetch>[1];
+    const request = new Request("http://collector/local", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify([ROW]),
+    });
+    const response = await tail.fetch(request, env);
+    return { status: response.status, added };
+  }
+
+  it("keeps the harness's own rows only where the local self-check turned it on", async () => {
+    expect(await post(true)).toEqual({ status: 200, added: [[ROW]] });
+    expect(await post(false)).toEqual({ status: 404, added: [] });
   });
 });
