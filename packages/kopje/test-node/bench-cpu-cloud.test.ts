@@ -39,7 +39,8 @@ function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
       return Promise.resolve(deleted ? absent : status);
     }
     if (command === "versions" && sub === "view") {
-      return Promise.resolve(versions[args[2]!] ?? { code: 1, output: "no such version" });
+      // An unknown version fails, though its output still names this owner: the exit code alone decides.
+      return Promise.resolve(versions[args[2]!] ?? { ...version(OWNER), code: 1 });
     }
     if (command === "delete") {
       deleted = true;

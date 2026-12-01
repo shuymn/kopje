@@ -249,6 +249,8 @@ export class FakeStore {
         this.pendingRestore = args[0] as string;
         throw new Error("500: the object was reset");
       }
+      case "bookmarkAt":
+        return { bookmark: `bookmark-at-${String(args[0])}` };
       case "prepare": {
         if (this.state.prepared) {
           throw new Error("prepare: the Store is not empty");

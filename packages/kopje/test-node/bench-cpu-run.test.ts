@@ -1118,6 +1118,36 @@ describe("arming, restoring and the Store's own counts", () => {
     expect(journalOf(w)).toBeNull();
   });
 
+  it("arms no marker path when interrupted after the normal path's traces were read", async () => {
+    const w = await seeded();
+    w.cloud.beforeCall = (_store, method) => {
+      if (method === "probe" && w.cloud.methods().includes("disarm")) {
+        w.ctx.signal.aborted = true;
+      }
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
+    expect(w.cloud.calls.filter((c) => c.method === "start").map((c) => c.args[1])).toEqual(["normal"]);
+  });
+
+  it("restore-checks a qualification Worker whose build carries one file past its ledger", async () => {
+    const q = world();
+    const target = ["--target", "kopje-bench-cpu-qual-0a1b2c3d"];
+    const deps = {
+      repo,
+      root: q.root,
+      mainRef: "main",
+      ship,
+      log: () => {},
+      cloud: () => q.cloud,
+      context: { now: q.ctx.now, sleep: q.ctx.sleep, random: q.ctx.random, isAlive: () => false },
+    };
+    await main(["seed", ...target, "--tag", "kopje-v0.2.0", "--scale", "0.001"], deps);
+    Object.assign(q.cloud, { build: head.slice(0, 4) });
+    const result = (await main(["qualify", "restore-check", ...target], deps)) as { late: number };
+    expect(result).toEqual({ late: 0 });
+    expect(q.cloud.methods()).toContain("restore");
+  });
+
   it("records each step by path, phase and name", async () => {
     const w = await seeded();
     const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
