@@ -564,7 +564,7 @@ describe("the harness's alarm", () => {
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       await arm(driven.harness, RUN, "normal", 3);
       const at = slotOf(state)!.at;
-      // A platform retry is rejected as one whatever its time (above); these are first deliveries.
+      // A platform retry is rejected as one only of a time the run admitted (above); these are first deliveries.
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at - 2 });
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at + 1 });
       await driven.harness.alarm(undefined);

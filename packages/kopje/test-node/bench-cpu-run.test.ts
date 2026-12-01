@@ -776,6 +776,39 @@ describe("a promote (C19, A1)", () => {
     expect(journalOf(w)).toBeNull();
   });
 
+  it("reports a last step retried after it committed, and leaves the journal for recovery to finish", async () => {
+    const w = await measured();
+    w.cloud.store("kept").onStep = (_path, _i, n) => (n === 4 ? { retry: "rejected" } : undefined);
+    expect(await rejection(locked(w.ctx, (c) => promote(c, { tag: TAG })))).toMatch(
+      /the promote's chain ended by rejected; the journal stays pending/,
+    );
+    expect(journalOf(w)).not.toBeNull();
+    expect(baselineOf(w).tag).not.toBe(TAG);
+    w.cloud.store("kept").onStep = null;
+    await recoverAfterCrash(w);
+    expect(journalOf(w)).toBeNull();
+    expect(baselineOf(w)).toMatchObject({ ledger: head, tag: TAG });
+  });
+
+  it("reports a retry rejected between its last poll and its disarm", async () => {
+    const w = await measured();
+    const store = w.cloud.store("kept");
+    w.cloud.beforeCall = (_store, method) => {
+      const run = store.state.latch?.run;
+      if (method === "disarm" && run !== undefined) {
+        store.state.rejected[run] = 5;
+      }
+    };
+    expect(await rejection(locked(w.ctx, (c) => promote(c, { tag: TAG })))).toMatch(
+      /ended by rejected \(a platform retry at ordinal 5\); the journal stays pending/,
+    );
+    expect(journalOf(w)).not.toBeNull();
+    w.cloud.beforeCall = null;
+    await recoverAfterCrash(w);
+    expect(journalOf(w)).toBeNull();
+    expect(baselineOf(w)).toMatchObject({ ledger: head, tag: TAG });
+  });
+
   it("does nothing for a tag without migrations", async () => {
     const w = await seeded();
     expect(await locked(w.ctx, (c) => promote(c, { tag: "kopje-v0.2.1" }))).toBeNull();
