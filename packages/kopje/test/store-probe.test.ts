@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../src/db/migrations";
 import { readOperation, writeOperation } from "../src/domain/operation";
 import type { Migration, StoreKernel } from "../src/platform/store-kernel";
-import { BUILD, freshStore, testKernel as kernel } from "./helpers";
+import { BUILD, freshStore, testKernel as kernel, upgradeAll } from "./helpers";
 
 // StoreKernel.executeProbing (the inbox gate's write admission, federation/inbox.ts): the read is admitted as execute
 // admits it, and the probe reports exactly what a write would meet in the same state, from the same table.
@@ -48,7 +48,7 @@ const DUMP = state("dump", { id: "d", startedAt: 0, leaseMs: 60_000, leaseUntil:
 async function probed(seeds: Seed[], now = NOW, migrations: readonly Migration[] = MIGRATIONS) {
   const store = freshStore();
   return runInDurableObject(store, async (_instance, durable) => {
-    await kernel(durable, MIGRATIONS).upgrade();
+    await upgradeAll(kernel(durable, MIGRATIONS));
     await durable.storage.deleteAlarm();
     for (const seed of seeds) {
       seed(durable.storage.sql);
@@ -91,7 +91,7 @@ describe("executeProbing reports the write admission of the same state", () => {
   ])("throws as execute does with %s", async (_name, seeds, migrations, reason) => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, durable) => {
-      await kernel(durable, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(durable, MIGRATIONS));
       await durable.storage.deleteAlarm();
       for (const seed of seeds) {
         seed(durable.storage.sql);
@@ -105,7 +105,7 @@ describe("executeProbing reports the write admission of the same state", () => {
   it("throws for another build, as execute does", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, durable) => {
-      await kernel(durable, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(durable, MIGRATIONS));
       await durable.storage.deleteAlarm();
       const k = kernel(durable, MIGRATIONS);
       await expect(k.executeProbing("0.0.0-other", countSettings, undefined, "write")).rejects.toThrow(

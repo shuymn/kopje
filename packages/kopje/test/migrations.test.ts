@@ -134,7 +134,15 @@ import {
 } from "../src/platform/stored-bounds";
 import { NOW } from "./app-helpers";
 import { ACCOUNT_EMOJIS_FULL, accountAtCap, padded, STATUS_EMOJIS_FULL, statusAtCap } from "./emoji-fixtures";
-import { BUILD, freshStore as newStore, migratedStore, rejectionOf, tableNames, testKernel as kernel } from "./helpers";
+import {
+  BUILD,
+  freshStore as newStore,
+  migratedStore,
+  rejectionOf,
+  tableNames,
+  testKernel as kernel,
+  upgradeAll,
+} from "./helpers";
 import { BREAK_WITNESSES } from "./migration-fixtures";
 import { TEMPLATE_FIXTURES } from "./oembed-template-fixtures";
 import { explainPlan, watchedCursor } from "./read-helpers";
@@ -463,16 +471,40 @@ describe("the triggers in force", () => {
   });
 });
 
+// The tables of a migrated Store that declare a reference: one check step each when the upgrade checks them.
+async function referencingTables(): Promise<number> {
+  return runInDurableObject(
+    await migratedStore(),
+    (_instance, state) =>
+      state.storage.sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM sqlite_schema AS s WHERE s.type = 'table' AND s.name NOT LIKE '\\_cf\\_%' ESCAPE '\\' " +
+            "AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name))",
+        )
+        .one().n,
+  );
+}
+
+// The time a chain of real alarm deliveries may take: each step is one delivery, which took about 8 ms on CI (a fresh
+// Store's ~200 steps outlast vi.waitFor's default second there), so each step is allowed STEP_DELIVERY_MS.
+const STEP_DELIVERY_MS = 50;
+
 describe("Store migration runner", () => {
   it("applies the schema on a fresh Store through the alarm, never on construction", async () => {
+    // At most the bookmark, every file, every table's check and the finish.
+    const steps = 2 + NAMES.length + (await referencingTables());
     const store = freshStore();
 
     const before = await store.health(BUILD);
     expect(before.schema).toMatchObject({ status: "pending", pending: NAMES, applied: [] });
     expect(before.readonly).toBe(true);
 
-    // Detecting the pending file scheduled an immediate alarm; nothing else upgrades the schema.
-    await vi.waitFor(async () => expect((await store.health(BUILD)).schema.status).toBe("current"));
+    // Detecting the pending file scheduled an immediate alarm; nothing else upgrades the schema. Each step schedules
+    // the next, and the last deletes the alarm.
+    await vi.waitFor(
+      async () => expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, upgrading: false }),
+      { timeout: steps * STEP_DELIVERY_MS, interval: 50 },
+    );
     expect(await runDurableObjectAlarm(store)).toBe(false);
 
     const after = await store.health(BUILD);
@@ -484,12 +516,13 @@ describe("Store migration runner", () => {
     await runInDurableObject(store, (_instance, state) => {
       expect(tableNames(state.storage.sql)).toEqual(expect.arrayContaining([...SCHEMA_TABLES, "kopje_migrations"]));
     });
-  });
+    // Above the default: the wait for the steps is sized by their count.
+  }, 60_000);
 
   it("0001 adds mute expiry and domain block cleanups to a Store with data, keeping every mute indefinite", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, 1)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[0]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 1)))).toMatchObject({ ok: true, applied: [NAMES[0]] });
       const sql = state.storage.sql;
       const [local, remote] = ["100000000000000001", "100000000000000002"];
       sql.exec(
@@ -508,7 +541,7 @@ describe("Store migration runner", () => {
         remote,
       );
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 2)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 2)))).toMatchObject({
         ok: true,
         applied: [NAMES[1]],
       });
@@ -526,10 +559,15 @@ describe("Store migration runner", () => {
   it("treats a re-run as a no-op", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true, applied: NAMES });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true, applied: NAMES });
       const recorded = bookkeeping(state.storage.sql);
 
-      expect(await kernel(state, MIGRATIONS).upgrade()).toEqual({ ok: true, bookmark: null, applied: [] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toEqual({
+        ok: true,
+        done: true,
+        bookmark: null,
+        applied: [],
+      });
       expect(bookkeeping(state.storage.sql)).toEqual(recorded);
     });
   });
@@ -538,7 +576,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 2)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 2)))).toMatchObject({
         applied: NAMES.slice(0, 2),
       });
       sql.exec(`
@@ -546,7 +584,7 @@ describe("Store migration runner", () => {
 				INSERT INTO oauth_tokens (token_hash, kind, client_id, scopes) VALUES ('h', 'access', 'c', 'push');
 				INSERT INTO push_subscriptions (token_hash, endpoint, key_p256dh, key_auth) VALUES ('h', 'https://p.example/', 'k', 'a');
 			`);
-      expect(await kernel(state, MIGRATIONS.slice(0, 3)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[2]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 3)))).toMatchObject({ ok: true, applied: [NAMES[2]] });
       expect(sql.exec("SELECT standard, token_sealed FROM push_subscriptions").toArray()).toEqual([
         { standard: 0, token_sealed: "" },
       ]);
@@ -558,7 +596,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 3)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 3)))).toMatchObject({ ok: true });
       const [alice, bob] = ["100000000000000001", "100000000000000002"];
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
@@ -583,7 +621,7 @@ describe("Store migration runner", () => {
       );
       sql.exec("INSERT INTO domain_block_cleanups (domain_block_id, bound, created_at) VALUES (1, 7, 1)");
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 4)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[3]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 4)))).toMatchObject({ ok: true, applied: [NAMES[3]] });
       expect(sql.exec("SELECT id, account_id, domain FROM domain_blocks ORDER BY id").toArray()).toEqual([
         { id: 2, account_id: alice, domain: "pair.example" },
         { id: 3, account_id: alice, domain: "dotted.example" },
@@ -611,7 +649,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, 3)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, 3)));
         const alice = "100000000000000001";
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -652,7 +690,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 4)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 4)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -671,7 +709,7 @@ describe("Store migration runner", () => {
         sql.exec("INSERT INTO status_tags (status_id, name) VALUES (?, 'cats'), (?, 'dogs')", id, id);
       });
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 5)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[4]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 5)))).toMatchObject({ ok: true, applied: [NAMES[4]] });
       expect(
         sql
           .exec(
@@ -703,7 +741,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, 4)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, 4)));
         const alice = "100000000000000001";
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -743,7 +781,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 5)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 5)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -754,7 +792,7 @@ describe("Store migration runner", () => {
         alice,
       );
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 6)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[5]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 6)))).toMatchObject({ ok: true, applied: [NAMES[5]] });
       expect(sql.exec("SELECT account_id, hide_collections FROM local_accounts").toArray()).toEqual([
         { account_id: alice, hide_collections: 0 },
       ]);
@@ -767,7 +805,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 6)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 6)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -796,7 +834,7 @@ describe("Store migration runner", () => {
         started + 1,
       );
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 7)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[6]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 7)))).toMatchObject({ ok: true, applied: [NAMES[6]] });
       expect(sql.exec("SELECT username, deleted_at FROM accounts ORDER BY id").toArray()).toEqual([
         { username: "alice", deleted_at: null },
         { username: "bob", deleted_at: "2026-10-14T12:34:56.789Z" },
@@ -825,7 +863,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, 6)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, 6)));
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO accounts (id, uri, username, domain)
@@ -859,7 +897,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 7)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 7)))).toMatchObject({ ok: true });
       const id = (n: number) => String(100000000000000000n + BigInt(n));
       for (const n of [1, 2]) {
         sql.exec(
@@ -906,7 +944,7 @@ describe("Store migration runner", () => {
         }
       }
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 8)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[7]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 8)))).toMatchObject({ ok: true, applied: [NAMES[7]] });
       const members = () =>
         sql.exec("SELECT list_id, account_id FROM list_accounts ORDER BY list_id, account_id").toArray();
       expect(members()).toEqual([
@@ -941,7 +979,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, 7)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, 7)));
         sql.exec(
           "INSERT INTO accounts (id, uri, username) VALUES ('100000000000000000', 'https://kopje.test/ap/users/o', 'o')",
         );
@@ -984,7 +1022,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, 8)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 8)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       const bob = "100000000000000002";
       for (const [id, name] of [
@@ -1011,7 +1049,7 @@ describe("Store migration runner", () => {
         sql.exec("INSERT INTO status_mentions (status_id, account_id, silent) VALUES (?, ?, ?)", id, bob, i % 2);
       });
 
-      expect(await kernel(state, MIGRATIONS.slice(0, 9)).upgrade()).toMatchObject({ ok: true, applied: [NAMES[8]] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, 9)))).toMatchObject({ ok: true, applied: [NAMES[8]] });
       expect(
         sql
           .exec(
@@ -1053,7 +1091,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, 8)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, 8)));
         sql.exec(
           `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL),
@@ -1102,9 +1140,9 @@ describe("Store migration runner", () => {
       const sql = state.storage.sql;
       const at = NAMES.indexOf("0012_filters");
       expect(at).toBeGreaterThan(0);
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       expect(tableNames(sql)).not.toContain("filters");
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0012_filters"],
       });
@@ -1174,7 +1212,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)))).toMatchObject({ ok: true });
       const id = (n: number) => String(100000000000000000n + BigInt(n));
       const statusId = (n: number) => String(200000000000000000n + BigInt(n));
       for (const n of [1, 2]) {
@@ -1234,7 +1272,7 @@ describe("Store migration runner", () => {
       status(6, 2, "private", [1], [1]);
       status(7, 2, "public", [1], [1]);
 
-      expect(await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS + 1)))).toMatchObject({
         ok: true,
         applied: [NAMES[CONVERSATIONS]],
       });
@@ -1297,7 +1335,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000003', 'https://remote.example/users/r', 'r', 'remote.example')",
       );
@@ -1325,7 +1363,7 @@ describe("Store migration runner", () => {
       }
       sql.exec("UPDATE statuses SET in_reply_to_id = '300000000000000002' WHERE id = '300000000000000001'");
       sql.exec("UPDATE statuses SET in_reply_to_id = '300000000000000001' WHERE id = '300000000000000002'");
-      expect(await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS + 1)))).toMatchObject({ ok: true });
       const threads = (where: string) =>
         sql
           .exec(`SELECT DISTINCT thread FROM statuses WHERE ${where}`)
@@ -1358,7 +1396,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)));
       const alice = "100000000000000001";
       const bob = "100000000000000002";
       const aliceUri = "https://kopje.test/ap/users/alice";
@@ -1399,14 +1437,14 @@ describe("Store migration runner", () => {
       before(1, r);
       const s = note(5, { conversation: "x".repeat(4097) });
       before(5, s);
-      expect(await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS + 1)))).toMatchObject({ ok: true });
       const threadOf = (uri: string) =>
         sql.exec<{ thread: string }>("SELECT thread FROM statuses WHERE uri = ?", uri).one().thread;
       expect([threadOf(r.id), threadOf(s.id)]).toEqual([conversation, s.id]);
 
       // After it, P replies to R and Q to P, and Q arrives first: all of them are in one thread and one conversation.
       // This build's code writes them, over the schema it ships.
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       // Alice accepts private mentions from anyone, so bob's reach her conversations (the default policy filters a
       // private mention from an account she does not follow).
       sql.exec("INSERT INTO notification_policies (account_id, for_private_mentions) VALUES (?, 'accept')", alice);
@@ -1440,7 +1478,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, CONVERSATIONS)));
         for (const [n, domain] of [
           [1, null],
           [2, null],
@@ -1507,7 +1545,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       expect(tableNames(sql)).not.toContain("account_pins");
       const id = (n: number) => String(100000000000000000n + BigInt(n));
       for (const n of [1, 2]) {
@@ -1527,7 +1565,7 @@ describe("Store migration runner", () => {
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.example/users/r', 'r', 'remote.example')",
         id(3),
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0014_account_notes_and_pins"],
       });
@@ -1586,7 +1624,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       expect(tableNames(sql)).not.toContain("status_pins");
       const id = (n: number) => String(100000000000000000n + BigInt(n));
       for (const n of [1, 2]) {
@@ -1619,7 +1657,7 @@ describe("Store migration runner", () => {
           id(author),
         );
       }
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0018_status_pins_and_conversation_mutes"],
       });
@@ -1657,7 +1695,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       expect(tableNames(sql)).not.toContain("reports");
       const id = (n: number) => String(100000000000000000n + BigInt(n));
       for (const n of [1, 2]) {
@@ -1687,7 +1725,7 @@ describe("Store migration runner", () => {
         id(10),
         id(3),
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0022_reports"],
       });
@@ -1757,7 +1795,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
@@ -1771,7 +1809,7 @@ describe("Store migration runner", () => {
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000002', 'https://remote.example/users/r', 'r', 'remote.example')",
       );
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0010_markers"],
       });
@@ -1804,7 +1842,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       const bob = "100000000000000002";
       sql.exec(
@@ -1821,7 +1859,7 @@ describe("Store migration runner", () => {
       );
       sql.exec("INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)", alice, bob);
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0017_notification_groups"],
       });
@@ -1860,7 +1898,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, index)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
         sql.exec(
           "INSERT INTO accounts (id, uri, username) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice')",
         );
@@ -1897,7 +1935,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       const bob = "100000000000000002";
       sql.exec(
@@ -1919,7 +1957,7 @@ describe("Store migration runner", () => {
       );
       sql.exec("INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)", alice, bob);
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0020_notification_policies"],
       });
@@ -1997,7 +2035,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, index)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
         sql.exec(
           "INSERT INTO accounts (id, uri, username) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice')",
         );
@@ -2034,7 +2072,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, index)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)))).toMatchObject({ ok: true });
       const [alice, bob] = ["100000000000000001", "100000000000000002"];
       for (const [id, name] of [
         [alice, "alice"],
@@ -2105,7 +2143,7 @@ describe("Store migration runner", () => {
       feature("700000000000000003", alice, "blåhaj", "BLÅHAJ");
       feature("700000000000000004", bob, "blahaj", "blahaj");
 
-      expect(await kernel(state, MIGRATIONS.slice(0, index + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index + 1)))).toMatchObject({
         ok: true,
         applied: [NAMES[index]],
       });
@@ -2203,7 +2241,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, index)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)))).toMatchObject({ ok: true });
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL)",
       );
@@ -2221,7 +2259,7 @@ describe("Store migration runner", () => {
 				SELECT CAST(200000000000000001 + key AS TEXT), value, 1 FROM json_each(?)`,
         JSON.stringify(stored),
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, index + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index + 1)))).toMatchObject({ ok: true });
       const names = new Map(
         sql
           .exec<{ status_id: string; name: string }>("SELECT status_id, name FROM status_tags")
@@ -2256,7 +2294,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, index)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
         // `count` local accounts, each with a public status tagged café, cafe and cats, follows of café and cafe, and
         // cafe and café featured: every row is renamed or merged.
         sql.exec(
@@ -2331,7 +2369,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, index)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO accounts (id, uri, username, domain) SELECT CAST(100000000000000000 + i AS TEXT),
@@ -2390,7 +2428,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, index)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -2406,7 +2444,7 @@ describe("Store migration runner", () => {
         alice,
       );
 
-      expect(await kernel(state, MIGRATIONS.slice(0, index + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index + 1)))).toMatchObject({
         ok: true,
         applied: [NAMES[index]],
       });
@@ -2458,7 +2496,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, index)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL)",
         );
@@ -2488,7 +2526,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, index)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       const remote = "100000000000000002";
       sql.exec(
@@ -2507,7 +2545,7 @@ describe("Store migration runner", () => {
         "INSERT INTO status_edits (status_id, content, created_at) VALUES ('200000000000000001', 'old', '2026-01-01T00:00:00.000Z')",
       );
 
-      expect(await kernel(state, MIGRATIONS.slice(0, index + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index + 1)))).toMatchObject({
         ok: true,
         applied: [NAMES[index]],
       });
@@ -2551,7 +2589,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, index)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       const remote = "100000000000000002";
       sql.exec(
@@ -2566,7 +2604,7 @@ describe("Store migration runner", () => {
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.example/users/r', 'r', 'remote.example')",
         remote,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, index + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index + 1)))).toMatchObject({
         ok: true,
         applied: [NAMES[index]],
       });
@@ -2606,7 +2644,7 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, index)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)))).toMatchObject({ ok: true });
       const [alice, bob] = ["100000000000000001", "100000000000000002"];
       for (const [id, name] of [
         [alice, "alice"],
@@ -2677,7 +2715,7 @@ describe("Store migration runner", () => {
       edit(edited, '{"id":"800000000000000007"}');
       edit(other, named(["800000000000000006"]));
 
-      expect(await kernel(state, MIGRATIONS.slice(0, index + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, index + 1)))).toMatchObject({
         ok: true,
         applied: [NAMES[index]],
       });
@@ -2718,7 +2756,7 @@ describe("Store migration runner", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, index)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, index)));
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL)",
         );
@@ -2774,7 +2812,7 @@ describe("Store migration runner", () => {
       ];
       const k = kernel(state, broken);
 
-      const result = await k.upgrade();
+      const result = await upgradeAll(k);
       expect(result).toMatchObject({ ok: false, reason: "upgrade-failed", bookmark: expect.any(String) });
       expect(bookkeeping(state.storage.sql).map((m) => m.name)).toEqual(NAMES);
       expect(tableNames(state.storage.sql)).not.toContain("half_done");
@@ -2782,7 +2820,7 @@ describe("Store migration runner", () => {
       await expect(k.execute(BUILD, countSettings, undefined)).rejects.toThrow("schema-pending");
 
       // The same build does not retry on its own; rescue RPCs keep working.
-      expect(await k.upgrade()).toMatchObject({ ok: false, detail: "held" });
+      expect(await upgradeAll(k)).toMatchObject({ ok: false, detail: "held" });
       expect(await kernel(state, broken).version()).toEqual({
         build: BUILD,
         expected: "9999_broken",
@@ -2791,7 +2829,7 @@ describe("Store migration runner", () => {
 
       // A fix-forward deploy (new build, corrected file) clears the hold and upgrades.
       const fixed = [...MIGRATIONS, { name: "9999_fixed", sql: "CREATE TABLE fixed (a);" }];
-      expect(await kernel(state, fixed, { build: "next" }).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, fixed, { build: "next" }))).toMatchObject({
         ok: true,
         applied: ["9999_fixed"],
       });
@@ -2815,7 +2853,7 @@ describe("Store migration runner", () => {
         transaction: timesOutAfterCommit,
       });
 
-      const result = await k.upgrade();
+      const result = await upgradeAll(k);
       expect(result).toMatchObject({ ok: false, reason: "upgrade-failed" });
       expect(!result.ok && result.detail).toContain("9999_extra (recorded: true)");
       expect(bookkeeping(state.storage.sql).map((m) => m.name)).toEqual([...NAMES, "9999_extra"]);
@@ -2831,7 +2869,7 @@ describe("Store migration runner", () => {
   it("serves read and session operations and refuses writes while held readonly", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       const hold = { reason: "upgrade-failed", build: BUILD, detail: "test", at: 0 };
       state.storage.sql.exec("INSERT INTO kopje_state (name, value) VALUES ('hold', ?)", JSON.stringify(hold));
       const k = kernel(state, MIGRATIONS);
@@ -2857,10 +2895,10 @@ describe("Store migration runner", () => {
   ])("stays readonly after a %s failure, also in a fresh kernel", async (phase, reason, recorded) => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       const k = kernel(state, EXTRA, { inject: failAt(phase) });
 
-      expect(await k.upgrade()).toMatchObject({ ok: false, reason });
+      expect(await upgradeAll(k)).toMatchObject({ ok: false, reason });
       expect(bookkeeping(state.storage.sql).map((m) => m.name)).toEqual(recorded);
       for (const view of [k, kernel(state, EXTRA)]) {
         expect(await view.health(BUILD)).toMatchObject({ readonly: true, hold: reason });
@@ -2871,7 +2909,7 @@ describe("Store migration runner", () => {
   it("keeps a fresh kernel readonly and re-runs verification when the hold could not be persisted", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       await state.storage.deleteAlarm();
       // Verification throws, and so does recording the hold: only the upgrade marker is durable.
       const failing = kernel(state, EXTRA, {
@@ -2880,8 +2918,9 @@ describe("Store migration runner", () => {
           failAt("hold")(phase);
         },
       });
-      expect(await failing.upgrade()).toMatchObject({ ok: false, reason: "verify-failed" });
-      expect(await failing.health(BUILD)).toMatchObject({ readonly: true });
+      // No hold is stored, so the step's error is thrown: the platform delivers the alarm again.
+      await expect(upgradeAll(failing)).rejects.toThrow("injected verify failure");
+      expect(await failing.health(BUILD)).toMatchObject({ readonly: true, hold: null });
 
       // A new isolate sees every file applied but no successful verification.
       const logs: Record<string, unknown>[] = [];
@@ -2893,11 +2932,10 @@ describe("Store migration runner", () => {
       );
       expect(await state.storage.getAlarm()).not.toBeNull();
 
-      // The alarm re-runs verification only, over the whole Store, then leaves readonly.
-      expect(await fresh.upgrade()).toMatchObject({ ok: true, applied: [] });
-      expect(logs).toContainEqual(
-        expect.objectContaining({ event: "kopje.store.upgrade.start", foreignKeyCheck: "store" }),
-      );
+      // The alarm re-runs verification only, table by table, then leaves readonly.
+      expect(await upgradeAll(fresh)).toMatchObject({ ok: true, applied: [] });
+      expect(logs).toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.step", phase: "verify" }));
+      expect(logs).not.toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.start" }));
       await fresh.execute(BUILD, putSetting, "domain");
       expect(await kernel(state, EXTRA).health(BUILD)).toMatchObject({ readonly: false });
     });
@@ -2914,11 +2952,11 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       seedMismatch(sql);
       const logs: Record<string, unknown>[] = [];
 
-      expect(await kernel(state, DECLARED_EXTRA, { log: (e) => logs.push(e) }).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA, { log: (e) => logs.push(e) }))).toMatchObject({
         ok: true,
         applied: ["9999_extra"],
       });
@@ -2941,11 +2979,11 @@ describe("Store migration runner", () => {
   ])("checks the whole Store on a fresh upgrade with %s", async (_label, migrations) => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       seedMismatch(state.storage.sql);
       const logs: Record<string, unknown>[] = [];
 
-      const result = await kernel(state, migrations, { log: (e) => logs.push(e) }).upgrade();
+      const result = await upgradeAll(kernel(state, migrations, { log: (e) => logs.push(e) }));
       expect(result).toMatchObject({
         ok: false,
         reason: "verify-failed",
@@ -2959,15 +2997,16 @@ describe("Store migration runner", () => {
   it("checks the whole Store on a marker-bearing retry of declared files", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       seedMismatch(state.storage.sql);
-      expect(await kernel(state, DECLARED_EXTRA, { inject: failAt("apply") }).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA, { inject: failAt("apply") }))).toMatchObject({
         ok: false,
         reason: "upgrade-failed",
       });
       expect(bookkeeping(state.storage.sql).map((m) => m.name)).toEqual(NAMES);
 
-      expect(await kernel(state, DECLARED_EXTRA).retryUpgrade(BUILD)).toMatchObject({
+      expect(await kernel(state, DECLARED_EXTRA).retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({
         ok: false,
         reason: "verify-failed",
         detail: expect.stringMatching(/foreign key mismatch/),
@@ -2976,21 +3015,18 @@ describe("Store migration runner", () => {
     });
   });
 
-  it("checks the whole Store when verification alone re-runs after declared files", async () => {
+  it("checks the whole Store when verification alone re-runs after declared files under a marker without a plan", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
-      const failing = kernel(state, DECLARED_EXTRA, {
-        inject: (phase) => {
-          failAt("verify")(phase);
-          failAt("hold")(phase);
-        },
-      });
-      expect(await failing.upgrade()).toMatchObject({ ok: false, reason: "verify-failed" });
+      await upgradeAll(kernel(state, MIGRATIONS));
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({ ok: true, applied: ["9999_extra"] });
+      // The marker an earlier release leaves when its verification is lost: no plan vouches for the files.
+      const marker = JSON.stringify({ build: BUILD, bookmark: "b", at: 0 });
+      state.storage.sql.exec("INSERT INTO kopje_state (name, value) VALUES ('upgrade', ?)", marker);
       seedMismatch(state.storage.sql);
 
       // Nothing is pending, and the marker means this run cannot vouch for the files applied before it.
-      expect(await kernel(state, DECLARED_EXTRA).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({
         ok: false,
         reason: "verify-failed",
         detail: expect.stringMatching(/foreign key mismatch/),
@@ -3001,7 +3037,7 @@ describe("Store migration runner", () => {
   it("checks the whole Store when a new build resumes an older build's partial range of declared files", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       const range = [
         ...MIGRATIONS,
         declared("9999_a", "ALTER TABLE accounts ADD COLUMN a INTEGER;"),
@@ -3013,7 +3049,7 @@ describe("Store migration runner", () => {
           throw new Error("injected apply failure");
         }
       };
-      expect(await kernel(state, range, { build: "old", inject: secondApply }).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, range, { build: "old", inject: secondApply }))).toMatchObject({
         ok: false,
         reason: "upgrade-failed",
       });
@@ -3022,12 +3058,17 @@ describe("Store migration runner", () => {
       const logs: Record<string, unknown>[] = [];
 
       // The new build clears the older build's hold, keeps its marker and applies only 9999_b.
-      expect(await kernel(state, range, { build: "next", log: (e) => logs.push(e) }).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, range, { build: "next", log: (e) => logs.push(e) }))).toMatchObject({
         ok: false,
         reason: "verify-failed",
         detail: expect.stringMatching(/foreign key mismatch/),
       });
-      expect(startLog(logs)).toMatchObject({ pending: ["9999_b"], foreignKeyCheck: "store" });
+      // The marker is kept, so no new bookmark; the plan the older build wrote vouches for nothing here.
+      expect(startLog(logs)).toBeUndefined();
+      const steps = logs.filter((e) => e.event === "kopje.store.upgrade.step");
+      expect(steps[0]).toMatchObject({ step: "9999_b", phase: "apply", attempt: 1 });
+      expect(steps.slice(1).every((e) => e.phase === "verify")).toBe(true);
+      expect(steps.length).toBeGreaterThan(1);
     });
   });
 
@@ -3035,10 +3076,10 @@ describe("Store migration runner", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const fixed = [...MIGRATIONS, { name: "9999_a_fixture", sql: fixture }];
-      expect(await kernel(state, fixed).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, fixed))).toMatchObject({ ok: true });
       const broken = [...fixed, { name: "9999_b_break", sql: breaking }];
 
-      expect(await kernel(state, broken).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, broken))).toMatchObject({
         ok: false,
         reason: "verify-failed",
         detail: expect.stringMatching(detail),
@@ -3050,7 +3091,7 @@ describe("Store migration runner", () => {
 
   it("refuses calls from another build without leaving normal mode", async () => {
     const store = freshStore();
-    await runInDurableObject(store, (_instance, state) => kernel(state, MIGRATIONS).upgrade());
+    await runInDurableObject(store, (_instance, state) => upgradeAll(kernel(state, MIGRATIONS)));
 
     const error = toStoreUnavailable(await rejectionOf(store.setupState("0.0.0-other")));
     expect(error).toBeInstanceOf(StoreUnavailableError);
@@ -3061,7 +3102,7 @@ describe("Store migration runner", () => {
 
   it("refuses a PITR restore from another build but keeps introspection open to it", async () => {
     const store = freshStore();
-    await runInDurableObject(store, (_instance, state) => kernel(state, MIGRATIONS).upgrade());
+    await runInDurableObject(store, (_instance, state) => upgradeAll(kernel(state, MIGRATIONS)));
     const { lastBookmark } = await store.health(BUILD);
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("INSERT INTO instance_settings (name, value) VALUES ('marker', 'kept')");
@@ -3084,7 +3125,7 @@ describe("Store migration runner", () => {
   it("goes readonly without an upgrade alarm when an applied file was changed", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS));
       await state.storage.deleteAlarm();
       const edited = [{ name: "0000_initial", sql: `${MIGRATIONS[0]?.sql}\n-- edited` }, ...MIGRATIONS.slice(1)];
       const k = kernel(state, edited);
@@ -3146,7 +3187,7 @@ describe("0021_directory", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       for (const n of [1, 2, 3]) {
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, ?, ?, 'remote.example')",
@@ -3168,7 +3209,7 @@ describe("0021_directory", () => {
       status(2, 1, "unlisted");
       status(3, 1, "direct");
       status(4, 2, "limited");
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const last = () =>
         sql
           .exec<{ id: string; last: string | null }>("SELECT id, last_status_id AS last FROM accounts ORDER BY id")
@@ -3222,7 +3263,7 @@ describe("0021_directory", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, accounts, statusesEach);
         let read = 0;
         for (const statement of statements()) {
@@ -3259,7 +3300,7 @@ describe("0023_notification_clears", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       const bob = "100000000000000002";
       sql.exec(
@@ -3279,7 +3320,7 @@ describe("0023_notification_clears", () => {
         alice,
         bob,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0023_notification_clears"],
       });
@@ -3318,7 +3359,7 @@ describe("0024_attribution_domains", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
@@ -3328,7 +3369,7 @@ describe("0024_attribution_domains", () => {
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, 'a@example.com', X'00', X'00', 'k')",
         alice,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0024_attribution_domains"],
       });
@@ -3372,7 +3413,7 @@ describe("0025_remote_collections", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const [alice, bob] = [id(1), id(2)];
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
@@ -3418,7 +3459,7 @@ describe("0025_remote_collections", () => {
       const featured = () => sql.exec("SELECT * FROM featured_tags ORDER BY id").toArray();
       const [pinsBefore, featuredBefore] = [pins(), featured()];
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(pins()).toEqual(pinsBefore);
       expect(featured()).toEqual(featuredBefore);
       expect(
@@ -3480,7 +3521,7 @@ describe("0025_remote_collections", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 					INSERT INTO accounts (id, uri, username, domain)
@@ -3547,7 +3588,7 @@ describe("0026_streaming", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const [alice, bob] = ["100000000000000001", "100000000000000002"];
       for (const [id, name] of [
         [alice, "alice"],
@@ -3566,7 +3607,7 @@ describe("0026_streaming", () => {
         );
       }
       sql.exec("INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)", alice, bob);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0026_streaming"],
       });
@@ -3621,7 +3662,7 @@ describe("0028_streaming_home", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
@@ -3637,7 +3678,7 @@ describe("0028_streaming_home", () => {
         "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user:notification', 1)",
         alice,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0028_streaming_home"],
       });
@@ -3753,9 +3794,9 @@ describe("0029_admin_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 3);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0029_admin_reports"],
       });
@@ -3825,7 +3866,7 @@ describe("0029_admin_reports", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, reports, others);
         let read = 0;
         for (const statement of statements) {
@@ -3883,10 +3924,10 @@ describe("0030_admin_accounts", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 3);
       sql.exec("UPDATE accounts SET display_name = 'ALICE' WHERE username = 'u1'");
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0030_admin_accounts"],
       });
@@ -3913,7 +3954,7 @@ describe("0030_admin_accounts", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, accounts, follows, statuses);
         let read = 0;
         for (const statement of statements) {
@@ -3962,9 +4003,9 @@ describe("0031_admin_accounts_available", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 6, 0, 2);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0031_admin_accounts_available"],
       });
@@ -3991,7 +4032,7 @@ describe("0031_admin_accounts_available", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, accounts, follows, deleted);
         let read = 0;
         for (const statement of statements) {
@@ -4049,9 +4090,9 @@ describe("0032_streaming_lists", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 1);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0032_streaming_lists"],
       });
@@ -4119,7 +4160,7 @@ describe("0032_streaming_lists", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, conversations, others);
         let read = 0;
         for (const statement of statements) {
@@ -4166,7 +4207,7 @@ describe("0033_quotes", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.example/users/bob', 'bob', 'remote.example')",
         id(1),
@@ -4179,7 +4220,7 @@ describe("0033_quotes", () => {
           id(1),
         );
       }
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT DISTINCT quotes_count FROM statuses").toArray()).toEqual([{ quotes_count: 0 }]);
       const quote = (status: number, state_: string, quoted: number | null) =>
         sql.exec(
@@ -4236,7 +4277,7 @@ describe("0033_quotes", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         sql.exec(
           "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.example/users/bob', 'bob', 'remote.example')",
           id(1),
@@ -4305,9 +4346,9 @@ describe("0036_quotes_list", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 40, 30);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const plan = sql
         .exec<{ detail: string }>(
           `EXPLAIN QUERY PLAN SELECT status_id FROM quotes INDEXED BY quotes_accepted
@@ -4338,7 +4379,7 @@ describe("0036_quotes_list", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, statuses, quotes);
         const cursor = sql.exec(MIGRATIONS[at]?.sql ?? "");
         cursor.toArray();
@@ -4396,9 +4437,9 @@ describe("0034_admin_suspension", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 2, 1);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0034_admin_suspension"],
       });
@@ -4446,7 +4487,7 @@ describe("0034_admin_suspension", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, locals, tokens);
         let read = 0;
         for (const statement of statements) {
@@ -4492,7 +4533,7 @@ describe("0035_streaming_public", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 0);
       sql.exec(
         "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'public:local:media', 1)",
@@ -4515,7 +4556,7 @@ describe("0035_streaming_public", () => {
       // Before: a feed alone arms nothing.
       status(1, "public");
       expect(journal()).toEqual([]);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
         ok: true,
         applied: ["0035_streaming_public"],
       });
@@ -4561,7 +4602,7 @@ describe("0035_streaming_public", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, statuses);
         let read = 0;
         for (const statement of statements) {
@@ -4610,9 +4651,9 @@ describe("0037_quote_policy", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 2, 3);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT DISTINCT quote_policy FROM statuses").toArray()).toEqual([{ quote_policy: 0 }]);
       expect(sql.exec("SELECT DISTINCT default_quote_policy FROM local_accounts").toArray()).toEqual([
         { default_quote_policy: "public" },
@@ -4646,7 +4687,7 @@ describe("0037_quote_policy", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, locals, statuses);
         let read = 0;
         for (const statement of statements) {
@@ -4709,9 +4750,9 @@ describe("0038_quote_requests", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 4, 3);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const quote = (n: number) => String(200000000000000000n + BigInt(n));
       // 2 quotes 1 (pending), 3 quotes 2 (accepted), 4 quotes 3 (pending).
       expect(() => sql.exec("UPDATE quotes SET authorization_id = 'a' WHERE status_id = ?", quote(2))).toThrow(
@@ -4753,7 +4794,7 @@ describe("0038_quote_requests", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, statuses, quotes);
         // The file in one call, as the kernel runs it.
         const cursor = sql.exec(MIGRATIONS[at]?.sql ?? "");
@@ -4809,9 +4850,9 @@ describe("0039_quotes_local", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql, 5, 4);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT DISTINCT local FROM quotes").toArray()).toEqual([{ local: 0 }]);
       expect(() => sql.exec("UPDATE quotes SET local = 2 WHERE status_id = ?", status(2))).toThrow(
         /CHECK constraint failed/,
@@ -4838,7 +4879,7 @@ describe("0039_quotes_local", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, statuses, quotes);
         const cursor = sql.exec(MIGRATIONS[at]?.sql ?? "");
         cursor.toArray();
@@ -4903,9 +4944,9 @@ describe("0040_report_notifications", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seedReport(sql, 2);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT DISTINCT report_id FROM notifications").toArray()).toEqual([{ report_id: null }]);
       const admin =
         "INSERT INTO notifications (account_id, type, from_account_id, report_id) VALUES (?, 'admin.report', ?, ?)";
@@ -4937,7 +4978,7 @@ describe("0040_report_notifications", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seedReport(sql, notifications);
         const cursor = sql.exec(MIGRATIONS[at]?.sql ?? "");
         cursor.toArray();
@@ -4960,7 +5001,7 @@ describe("0041_report_notifications_key", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seedReport(sql, 0);
       sql.exec(
         `INSERT INTO reports (id, account_id, target_account_id, uri, created_at)
@@ -4968,7 +5009,7 @@ describe("0041_report_notifications_key", () => {
         REPORTER,
         TARGET,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const admin =
         "INSERT INTO notifications (account_id, type, from_account_id, report_id) VALUES ('100000000000000001', 'admin.report', '100000000000000002', ?)";
       sql.exec(admin, 7);
@@ -5045,7 +5086,7 @@ describe("0042_report_action_fence", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seedReport(sql, 0);
       report(sql, 8);
       report(sql, 9);
@@ -5065,7 +5106,7 @@ describe("0042_report_action_fence", () => {
         REPORTER,
       );
       suspended(sql);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT id, last_action_id FROM reports ORDER BY id").toArray()).toEqual([
         { id: 7, last_action_id: 3 },
         { id: 8, last_action_id: 4 },
@@ -5095,7 +5136,7 @@ describe("0042_report_action_fence", () => {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seedReport(sql, 0);
       report(sql, 10, REPORTER);
       report(sql, 11, REPORTER);
@@ -5107,9 +5148,9 @@ describe("0042_report_action_fence", () => {
       if (pruned) {
         sql.exec("DELETE FROM admin_actions WHERE id <= 3");
       }
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // The round of this build, on the schema it runs on: the rest of the migrations applied, as a deploy does.
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       state.storage.transactionSync(() =>
         moderationRound(new Db(sql, (fn) => state.storage.transactionSync(fn)), Date.parse(SUSPENDED_AT)),
       );
@@ -5149,7 +5190,7 @@ describe("0042_report_action_fence", () => {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seedReport(sql, 0);
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 8 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 + 7)
@@ -5240,7 +5281,7 @@ describe("0044_delivery_provenance", () => {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES ('100000000000000001', 'https://kopje.test/ap/users/a', 'a')",
       );
@@ -5318,9 +5359,9 @@ describe("0045_remote_suspension", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seed(sql, 4, 0);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const at0 = "2026-10-18T00:00:00.000Z";
       sql.exec(
         "UPDATE accounts SET suspended_at = ?, suspension_source = 'account' WHERE id = '100000000000000001'",
@@ -5364,7 +5405,7 @@ describe("0045_remote_suspension", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         seed(sql, accounts, follows);
         let read = 0;
         let written = 0;
@@ -5397,12 +5438,12 @@ describe("0046_instance_domain_blocks", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       // Nothing of the existing schema is read: a store with accounts upgrades the same way.
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://r.example/u', 'u', 'r.example')",
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const insert = (domain: string, severity = "suspend") =>
         sql
           .exec<{ id: number }>(
@@ -5440,7 +5481,7 @@ describe("0047_status_mentions_shown", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('100000000000000001', 'https://r.example/a', 'a', 'r.example'),
@@ -5455,7 +5496,7 @@ describe("0047_status_mentions_shown", () => {
 					('200000000000000001', '100000000000000001', 1, 0, '100000000000000001'),
 					('200000000000000001', '100000000000000002', 0, 0, '100000000000000001')`,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const shown = sql
         .exec<{ account_id: string }>(
           `SELECT account_id FROM status_mentions INDEXED BY status_mentions_shown
@@ -5485,7 +5526,7 @@ describe("0048_stored_bounds", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seedBounded(sql);
       const tables = TABLES;
       const expected = tables.map((table) => sql.exec(storedSql(table, COLUMNS_0048)).toArray());
@@ -5493,7 +5534,7 @@ describe("0048_stored_bounds", () => {
         expect(sql.exec<{ n: number }>(movedCountSql(table, COLUMNS_0048)).one().n, table).toBeGreaterThanOrEqual(2);
       }
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // Each stored value is, byte for byte (hex), P of the value before, row by row, by 0048's projections.
       expect(tables.map((table) => sql.exec(columnsSql(table)).toArray())).toEqual(expected);
       expect(tables.map((table) => sql.exec<{ n: number }>(movedCountSql(table, COLUMNS_0048)).one().n)).toEqual([
@@ -5547,14 +5588,14 @@ describe("0048_stored_bounds", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seedBounded(sql);
       sql.exec(
         "UPDATE media_attachments SET file_token = 'token', url = ? WHERE id = '300000000000000001'",
         "https://kopje.test/".padEnd(2049, "x"),
       );
       const before = TABLES.map((table) => sql.exec(columnsSql(table)).toArray());
-      const result = await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      const result = await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(result).toMatchObject({ ok: false, reason: "upgrade-failed" });
       expect(!result.ok && result.detail).toContain("CHECK constraint failed: tokened_media_url_within_2048_bytes");
       expect(bookkeeping(sql).map((m) => m.name)).toEqual(NAMES.slice(0, at));
@@ -5634,7 +5675,7 @@ describe("0049_instance_bounds", () => {
       const store = freshStore();
       await runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         insert(sql, { ...values, ...UNCOVERED });
         const expected = rows(sql).flatMap(({ name, value }) => {
           const bound = INSTANCE_SETTING_BOUNDS[name as InstanceSettingName];
@@ -5646,7 +5687,10 @@ describe("0049_instance_bounds", () => {
           expect(storedInstanceSetting(name as InstanceSettingName, value), name).toBe(stored);
           return stored === null ? [] : [{ name, value: stored }];
         });
-        expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+        expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
+          ok: true,
+          applied: [NAME],
+        });
         expect(rows(sql)).toEqual(expected);
         if (round === 0) {
           expect(rows(sql)).toHaveLength(INSTANCE_SETTING_NAMES.length + 3);
@@ -5723,7 +5767,7 @@ describe("0050_follow_recommendation_mutes", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       // Nothing of the existing schema is read: a store with accounts upgrades the same way.
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
@@ -5734,7 +5778,7 @@ describe("0050_follow_recommendation_mutes", () => {
       sql.exec(
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES ('100000000000000001', 'a@example.com', X'00', X'00', 'test')",
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const dismiss = (owner: string, target: string) =>
         sql.exec(
           "INSERT INTO follow_recommendation_mutes (account_id, target_account_id) VALUES (?, ?)",
@@ -5788,7 +5832,7 @@ describe("0051_follow_answer_pairs", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					(?1, 'https://kopje.test/ap/users/a', 'a', NULL), (?2, 'https://r.example/u', 'u', 'r.example')`,
@@ -5824,7 +5868,7 @@ describe("0051_follow_answer_pairs", () => {
           i % 2 === 0 ? "pending" : "gave_up",
         );
       }
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql
           .exec(
@@ -5867,7 +5911,7 @@ describe("0052_favourite_likes", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL),
@@ -5885,7 +5929,7 @@ describe("0052_favourite_likes", () => {
 					(3, '100000000000000002', '200000000000000002', 'https://r.example/likes/3', 'x')`,
       );
       const before = sql.exec("SELECT * FROM favourites ORDER BY id").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT * FROM favourites ORDER BY id").toArray()).toEqual(before);
       expect(sql.exec("SELECT count(*) AS n FROM favourite_likes").one().n).toBe(0);
       const planOf = (query: string, ...params: string[]) =>
@@ -5947,7 +5991,7 @@ describe("0053_custom_emoji_snapshots", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('100000000000000001', 'https://kopje.test/ap/users/alice', 'alice', NULL),
@@ -5964,7 +6008,7 @@ describe("0053_custom_emoji_snapshots", () => {
       );
       const tables = ["accounts", "statuses", "status_edits"] as const;
       const before = tables.map((table) => sql.exec(`SELECT * FROM ${table} ORDER BY rowid`).toArray());
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       tables.forEach((table, i) => {
         expect(sql.exec(`SELECT * FROM ${table} ORDER BY rowid`).toArray()).toEqual(
           before[i]!.map((row) => ({ ...row, emojis: null })),
@@ -6029,7 +6073,7 @@ describe("0053_custom_emoji_snapshots", () => {
     const readFor = async (rows: number) => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         const sql = state.storage.sql;
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -6151,7 +6195,7 @@ describe("0054_remote_reports", () => {
   const withSeeded = (step: (sql: SqlStorage, state: DurableObjectState) => Promise<void>) =>
     runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 4);
       await step(sql, state);
     });
@@ -6163,11 +6207,11 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 12);
       const before = snapshot(sql);
       expect(before.notifications.length).toBeGreaterThan(12);
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true, applied: [NAME] });
       expect(snapshot(sql)).toEqual(before);
       expect(leftovers(sql)).toEqual({ tags: 0, tables: [] });
       expect(sql.exec("PRAGMA foreign_key_check").toArray()).toEqual([]);
@@ -6252,7 +6296,7 @@ describe("0054_remote_reports", () => {
         CAROL,
         remote,
       );
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true });
       expect(sequence(sql)).toBe(expected);
       sql.exec(
         "INSERT INTO reports (account_id, target_account_id, uri, created_at) VALUES (?, ?, 'u:new', 'x')",
@@ -6277,7 +6321,7 @@ describe("0054_remote_reports", () => {
         "INSERT INTO admin_actions (actor, action, target_type, target_id, created_at) VALUES ('access', 'resolve', 'Report', ?, 'x')",
         target,
       );
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true });
       const seq = sql
         .exec<{ seq: string }>("SELECT CAST(seq AS TEXT) AS seq FROM sqlite_sequence WHERE name = 'reports'")
         .one().seq;
@@ -6316,7 +6360,7 @@ describe("0054_remote_reports", () => {
       sql.exec(statement);
       const before = snapshot(sql);
       const k = kernel(state, WITH);
-      const result = await k.upgrade();
+      const result = await upgradeAll(k);
       expect(result).toMatchObject({ ok: false, reason: "upgrade-failed" });
       expect(JSON.stringify(result)).toMatch(/report_ids_within_18_digits/);
       expect(snapshot(sql)).toEqual(before);
@@ -6333,7 +6377,7 @@ describe("0054_remote_reports", () => {
         "INSERT INTO admin_actions (actor, action, target_type, target_id, created_at) VALUES ('access', 'resolve', 'Report', '999999999999999998', 'x')",
       );
       // Through every migration: the admin's reads below are the current code's, which read later columns too.
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       sql.exec("INSERT INTO instance_settings (name, value) VALUES ('admin_email', 'a@x')");
       sql.exec(
         "INSERT INTO oauth_tokens (token_hash, kind, client_id, account_id, scopes) VALUES ('admin-token', 'access', 'c', ?, 'admin:read admin:write')",
@@ -6377,7 +6421,7 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 3);
       sql.exec(
         "INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'admin.report#2', ?)",
@@ -6385,7 +6429,7 @@ describe("0054_remote_reports", () => {
         CAROL,
       );
       const before = snapshot(sql);
-      const result = await kernel(state, WITH).upgrade();
+      const result = await upgradeAll(kernel(state, WITH));
       expect(result).toMatchObject({ ok: false, reason: "upgrade-failed" });
       expect(JSON.stringify(result)).toMatch(/report_notifications_are_admin_reports/);
       expect(snapshot(sql)).toEqual(before);
@@ -6396,19 +6440,19 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 2);
       sql.exec(
         "INSERT INTO admin_actions (actor, action, target_type, target_id, created_at) VALUES ('access', 'resolve', 'Report', '2', 'x')",
       );
       sql.exec("DELETE FROM reports WHERE id = 2");
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true });
       expect(sequence(sql)).toBe(2);
     });
     const empty = freshStore();
     await runInDurableObject(empty, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true });
       expect(sequence(sql)).toBeNull();
       seed(sql, 0);
       sql.exec(
@@ -6424,20 +6468,20 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 6);
       sql.exec("UPDATE reports SET comment = printf('%.*c', 5001, 'c') WHERE id = 3");
       const before = snapshot(sql);
       const k = kernel(state, WITH);
-      expect(await k.upgrade()).toMatchObject({ ok: false, reason: "upgrade-failed" });
+      expect(await upgradeAll(k)).toMatchObject({ ok: false, reason: "upgrade-failed" });
       expect(snapshot(sql)).toEqual(before);
       expect(leftovers(sql)).toEqual({ tags: 0, tables: [] });
       expect(bookkeeping(sql).map((m) => m.name)).not.toContain(NAME);
       expect(await k.health(BUILD)).toMatchObject({ readonly: true, hold: "upgrade-failed" });
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: false, detail: "held" });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: false, detail: "held" });
       sql.exec("UPDATE reports SET comment = 'short' WHERE id = 3");
-      const retried = await kernel(state, WITH).retryUpgrade(BUILD);
-      expect(retried).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await kernel(state, WITH).retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT count(*) AS n FROM reports").one().n).toBe(6);
     });
   });
@@ -6446,7 +6490,7 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 6);
       const before = snapshot(sql);
       const failing = kernel(state, WITH, {
@@ -6456,12 +6500,13 @@ describe("0054_remote_reports", () => {
           }
         },
       });
-      expect(await failing.upgrade()).toMatchObject({ ok: false, reason: "verify-failed" });
+      expect(await upgradeAll(failing)).toMatchObject({ ok: false, reason: "verify-failed" });
       expect(bookkeeping(sql).map((m) => m.name)).toContain(NAME);
       expect(snapshot(sql)).toEqual(before);
       expect(sql.exec("SELECT count(*) AS n FROM sqlite_schema WHERE name = 'reports_pair_state'").one().n).toBe(1);
-      expect(await kernel(state, WITH).upgrade()).toMatchObject({ ok: false, detail: "held" });
-      expect(await kernel(state, WITH).retryUpgrade(BUILD)).toMatchObject({ ok: true, applied: [] });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: false, detail: "held" });
+      expect(await kernel(state, WITH).retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true, applied: [] });
       expect(sequence(sql)).toBe(6);
     });
   });
@@ -6470,13 +6515,13 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       seed(sql, 3);
       sql.exec(
         "UPDATE notifications SET type = 'mention' WHERE id = (SELECT min(id) FROM notifications WHERE report_id IS NOT NULL)",
       );
       const before = snapshot(sql);
-      const result = await kernel(state, WITH).upgrade();
+      const result = await upgradeAll(kernel(state, WITH));
       expect(result).toMatchObject({ ok: false, reason: "upgrade-failed" });
       expect(JSON.stringify(result)).toMatch(/report_notifications_are_admin_reports/);
       expect(snapshot(sql)).toEqual(before);
@@ -6487,7 +6532,7 @@ describe("0054_remote_reports", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, BEFORE).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, BEFORE))).toMatchObject({ ok: true });
       const plan = (query: string) =>
         sql
           .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`)
@@ -6514,7 +6559,7 @@ describe("0054_remote_reports", () => {
       const store = freshStore();
       return runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, BEFORE).upgrade();
+        await upgradeAll(kernel(state, BEFORE));
         seed(sql, reports);
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -6573,7 +6618,7 @@ describe("0055_local_custom_emojis", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					(?, 'https://kopje.test/ap/users/alice', 'alice', NULL), (?, 'https://r.example/u/bob', 'bob', 'r.example')`,
@@ -6605,7 +6650,7 @@ describe("0055_local_custom_emojis", () => {
       };
       const kept = media();
       const before = sql.exec("SELECT * FROM media_attachments ORDER BY rowid").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT * FROM media_attachments ORDER BY rowid").toArray()).toEqual(before);
       const insert = (id: string, values: Record<string, string | number | null> = {}) => {
         const row = { id, shortcode: "blob", created_at: "2026-10-12T00:00:00.000Z", ...values };
@@ -6724,7 +6769,7 @@ describe("0055_local_custom_emojis", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')",
         ALICE,
@@ -6806,7 +6851,7 @@ describe("0056_announcements", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const before = objects(sql);
       expect(before.map((o) => o.name)).toEqual([...JOURNAL_OBJECTS].toSorted());
       sql.exec(
@@ -6817,7 +6862,7 @@ describe("0056_announcements", () => {
       );
       sql.exec("UPDATE stream_cursor SET event_id = 9, account_id = ? WHERE id = 1", ALICE);
       const rows = sql.exec("SELECT * FROM stream_events ORDER BY id").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT * FROM stream_events ORDER BY id").toArray()).toEqual(rows);
       expect(sql.exec("SELECT event_id, account_id FROM stream_cursor").toArray()).toEqual([
         { event_id: 9, account_id: ALICE },
@@ -6865,7 +6910,7 @@ describe("0056_announcements", () => {
   const EMOJI = "300000000000000001";
   async function migrated(state: DurableObjectState) {
     const sql = state.storage.sql;
-    await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+    await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
     for (const [id, name] of [
       [ALICE, "alice"],
       [BOB, "bob"],
@@ -7143,7 +7188,7 @@ describe("0057_trends", () => {
 
   async function migrated(state: DurableObjectState, authors = 2) {
     const sql = state.storage.sql;
-    await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+    await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
     sql.exec(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
 			INSERT INTO accounts (id, uri, username) SELECT CAST(100000000000000000 + i AS TEXT),
@@ -7439,7 +7484,7 @@ describe("0058_profile_credentials", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username) VALUES ('100000000000000001', 'https://kopje.test/ap/users/a', 'a'),
 					('100000000000000002', 'https://kopje.test/ap/users/b', 'b')`,
@@ -7447,7 +7492,7 @@ describe("0058_profile_credentials", () => {
       sql.exec(
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES ('100000000000000001', 'a@example.com', X'00', X'00', 'k')",
       );
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(sql.exec("SELECT id, indexable FROM accounts ORDER BY id").toArray()).toEqual([
         { id: "100000000000000001", indexable: null },
         { id: "100000000000000002", indexable: null },
@@ -7517,18 +7562,18 @@ describe("0059_contact_and_activity", () => {
       const store = freshStore();
       await runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         sql.exec(
           "INSERT INTO instance_settings (name, value) VALUES ('contact_username', ?), ('title', 'Herd')",
           value,
         );
-        await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
         expect(sql.exec("SELECT name FROM instance_settings ORDER BY name").toArray()).toEqual([
           ...(kept ? [{ name: "contact_username" }] : []),
           { name: "title" },
         ]);
         // The instance reads without throwing and names no contact (alice has no account here), at the current schema.
-        await kernel(state, MIGRATIONS).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS));
         const info = instanceInfo.run(sql, { now: NOW, storeNow: NOW, present: { origin: "https://kopje.test" } });
         expect(info).toMatchObject({ title: "Herd", contactAccount: null, contactUsername: kept ? "alice" : null });
       });
@@ -7539,7 +7584,7 @@ describe("0059_contact_and_activity", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username) VALUES ('100000000000000001', 'https://kopje.test/ap/users/a', 'a')",
       );
@@ -7547,7 +7592,7 @@ describe("0059_contact_and_activity", () => {
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES ('100000000000000001', 'a@example.com', X'00', X'00', 'k')",
       );
       sql.exec("INSERT INTO instance_settings (name, value) VALUES ('title', 'Herd')");
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(sql.exec("SELECT account_id, email, active_on FROM local_accounts").toArray()).toEqual([
         { account_id: "100000000000000001", email: "a@example.com", active_on: null },
       ]);
@@ -7622,7 +7667,7 @@ describe("0060_account_moves", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.test/users/a', 'a', 'remote.test'),
 					(?2, 'https://remote.test/users/b', 'b', 'remote.test'), (?3, 'https://kopje.test/ap/users/c', 'c', NULL)`,
@@ -7630,7 +7675,7 @@ describe("0060_account_moves", () => {
         B,
         LOCAL,
       );
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(sql.exec("SELECT id, domain, moved_to_account_id FROM accounts ORDER BY id").toArray()).toEqual([
         { id: A, domain: "remote.test", moved_to_account_id: null },
         { id: B, domain: "remote.test", moved_to_account_id: null },
@@ -7692,7 +7737,7 @@ describe("0061_account_static_images", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain, avatar_url, header_url) VALUES
 					(?1, 'https://kopje.test/ap/users/a', 'a', NULL, ?3, ?3),
@@ -7701,7 +7746,7 @@ describe("0061_account_static_images", () => {
         REMOTE,
         IMAGE,
       );
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(
         sql.exec("SELECT id, avatar_url, avatar_static_url, header_static_url FROM accounts ORDER BY id").toArray(),
       ).toEqual([
@@ -7801,9 +7846,9 @@ describe("0062_account_warnings", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seed(sql);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT type, account_warning_id FROM notifications").toArray()).toEqual([
         { type: "follow", account_warning_id: null },
       ]);
@@ -7905,7 +7950,7 @@ describe("0062_account_warnings", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       seed(sql);
       const full = JSON.stringify(Array.from({ length: WARNING_STATUS_IDS }, (_, i) => String(BigInt(ID) + BigInt(i))));
       const candidates = [
@@ -7958,7 +8003,7 @@ describe("0062_account_warnings", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       seed(sql);
       expect(
         sql
@@ -8025,7 +8070,7 @@ describe("0063_account_warning_notifications_key", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seedWarnedAccounts(sql);
       for (let i = 0; i < 2; i++) {
         sql.exec(
@@ -8042,7 +8087,7 @@ describe("0063_account_warning_notifications_key", () => {
       warned(1);
       // Before the file, a second warning of the account collides on the natural key.
       expect(() => warned(2)).toThrow(/UNIQUE constraint failed: index 'notifications_natural'/);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       warned(2);
       expect(() => warned(2)).toThrow(/UNIQUE constraint failed/);
       const follow = "INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)";
@@ -8077,7 +8122,7 @@ describe("0064_status_applications", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL),
 					(?2, 'https://remote.test/users/b', 'b', 'remote.test')`,
@@ -8095,7 +8140,7 @@ describe("0064_status_applications", () => {
       status(OWN, LOCAL);
       status(BOOST, LOCAL, OWN);
       status(THEIRS, REMOTE);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT id, application_id FROM statuses ORDER BY id").toArray()).toEqual([
         { id: OWN, application_id: null },
         { id: BOOST, application_id: null },
@@ -8171,7 +8216,7 @@ describe("0065_media_blurhash", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL),
 					(?2, 'https://remote.test/users/b', 'b', 'remote.test')`,
@@ -8193,7 +8238,7 @@ describe("0065_media_blurhash", () => {
         REMOTE,
         STATUS,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT id, blurhash FROM media_attachments ORDER BY id").toArray()).toEqual([
         { id: OWN_MEDIA, blurhash: null },
         { id: THEIR_MEDIA, blurhash: null },
@@ -8257,7 +8302,7 @@ describe("0066_field_verification", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL)",
         LOCAL,
@@ -8267,7 +8312,7 @@ describe("0066_field_verification", () => {
 				VALUES (?1, 'a@example.com', X'00', X'00', 'k', '[{"name":"n","value":"https://a.example/"}]')`,
         LOCAL,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql
           .exec(
@@ -8376,7 +8421,7 @@ describe("0067_status_cards", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
         ACCOUNT,
@@ -8388,7 +8433,7 @@ describe("0067_status_cards", () => {
         ACCOUNT,
         TIME,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT count(*) AS n FROM status_cards").one().n).toBe(0);
       expect(
         sql.exec('SELECT "table", "from", "to", on_delete FROM pragma_foreign_key_list(?)', "status_cards").toArray(),
@@ -8523,12 +8568,12 @@ describe("0068_remote_field_verification", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
         ACCOUNT,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT count(*) AS n FROM remote_field_links").one().n).toBe(0);
       expect(
         sql
@@ -8697,7 +8742,7 @@ describe("0069_card_embeds", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
         ACCOUNT,
@@ -8721,7 +8766,7 @@ describe("0069_card_embeds", () => {
         PENDING,
       );
       const before = sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const after = sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray();
       const defaults = { card_type: 0, width: 0, height: 0, embed_src: "", iframe_width: null, iframe_height: null };
       expect(after).toEqual(before.map((row) => ({ ...row, ...defaults })));
@@ -8892,7 +8937,7 @@ describe("0070_card_images", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
         ACCOUNT,
@@ -8916,7 +8961,7 @@ describe("0070_card_images", () => {
         PENDING,
       );
       const before = sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const after = sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray();
       expect(after).toEqual(before.map((row) => ({ ...row, image_url: "", image_id: null, image_description: "" })));
       const indexes = (table: string) =>
@@ -9118,7 +9163,7 @@ describe("0071_link_trends", () => {
 
   async function migrated(state: DurableObjectState) {
     const sql = state.storage.sql;
-    await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+    await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
     sql.exec(
       "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
       ACCOUNT,
@@ -9142,7 +9187,7 @@ describe("0071_link_trends", () => {
       PENDING,
     );
     const before = sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray();
-    expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+    expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
     return { sql, before };
   }
 
@@ -9381,12 +9426,15 @@ describe("0072_activity_tracking", () => {
       const store = freshStore();
       await runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         sql.exec(
           "INSERT INTO instance_settings (name, value) VALUES ('activity_api_enabled', ?), ('title', 'Herd')",
           value,
         );
-        expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+        expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
+          ok: true,
+          applied: [NAME],
+        });
         expect(sql.exec("SELECT name, value FROM instance_settings ORDER BY name").toArray(), label(value)).toEqual([
           ...(kept ? [{ name: "activity_api_enabled", value }] : []),
           { name: "title", value: "Herd" },
@@ -9399,7 +9447,7 @@ describe("0072_activity_tracking", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       const NAME_ = "activity_api_enabled";
       for (const value of ["true", "false"]) {
         sql.exec("INSERT OR REPLACE INTO instance_settings (name, value) VALUES (?, ?)", NAME_, value);
@@ -9440,7 +9488,7 @@ describe("0072_activity_tracking", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       const ID = "100000000000000001";
       const badDays: SqlStorageValue[] = [
         "2026-10-123",
@@ -9525,14 +9573,14 @@ describe("0073_actor_document_revision", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.test/users/a', 'a', 'remote.test'),
 					(?2, 'https://kopje.test/ap/users/b', 'b', NULL)`,
         REMOTE,
         LOCAL,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql
           .exec("SELECT id, document_revision AS r, typeof(document_revision) AS t FROM accounts ORDER BY id")
@@ -9599,7 +9647,7 @@ describe("0074_last_status_lookup", () => {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, upto)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, upto)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.test/users/a', 'a', 'remote.test')",
         ACCOUNT,
@@ -9655,7 +9703,7 @@ describe("0075_boost_withdrawal", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('${ACCOUNT}', 'https://remote.test/users/a', 'a', 'remote.test'),
@@ -9678,7 +9726,7 @@ describe("0075_boost_withdrawal", () => {
       status("300000000000000003", "200000000000000001");
       // Before: one boost per account and original, withdrawn or not.
       expect(() => status("300000000000000004", "200000000000000001", OTHER)).toThrow(/UNIQUE/);
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(
         sql.exec("SELECT id, withdrawn FROM statuses WHERE reblog_of_id IS NOT NULL ORDER BY id").toArray(),
       ).toEqual([
@@ -9732,7 +9780,7 @@ describe("0076_field_link_checks", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL)",
         LOCAL,
@@ -9743,7 +9791,7 @@ describe("0076_field_link_checks", () => {
 					'[["https://a.example/","2026-10-22T00:00:00.000Z"]]')`,
         LOCAL,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT unverified_links, verified_links, fields FROM local_accounts").toArray()).toEqual([
         {
           unverified_links: null,
@@ -9849,7 +9897,7 @@ describe("0077_remote_media", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(sql.exec("SELECT * FROM remote_media_usage").toArray()).toEqual([
         { id: 1, bytes: 0, doomed: 0, pending: 0 },
       ]);
@@ -10076,7 +10124,7 @@ describe("0079_filter_text_units", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL)",
         LOCAL,
@@ -10091,7 +10139,7 @@ describe("0079_filter_text_units", () => {
           ...value,
         );
       insertRow(OWN);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const units = (id = OWN) => sql.exec("SELECT filter_text_units AS u FROM statuses WHERE id = ?", id).one().u;
       expect(units()).toBeNull();
       const set = (value: SqlStorageValue) =>
@@ -10160,13 +10208,13 @@ describe("0080_inbound_job_attempts", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO inbound_jobs (kind, key, actor_uri, cursor, done_at, expires_at, created_at)
 				VALUES ('purge', 'https://a.example/u', 'https://a.example/u', NULL, NULL, NULL, 1),
 					('delete', '600000000000000001', 'https://a.example/u', '600000000000000002', 5, 10, 2)`,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT kind, cursor, attempts, due_at FROM inbound_jobs ORDER BY created_at").toArray()).toEqual(
         [
           { kind: "purge", cursor: null, attempts: 0, due_at: null },
@@ -10204,7 +10252,7 @@ describe("0081_account_invitations", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const insert = (email: SqlStorageValue, username: SqlStorageValue = "bob", created: SqlStorageValue = T) =>
         sql.exec(
           "INSERT INTO account_invitations (email, username, created_at) VALUES (?, ?, ?)",
@@ -10316,7 +10364,7 @@ describe("0084_family_job_attempts", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const [local, remote] = ["100000000000000001", "100000000000000002"];
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
@@ -10361,7 +10409,7 @@ describe("0084_family_job_attempts", () => {
         "SELECT phase, cursor, follow_bound FROM remote_moderation_jobs",
       ];
       const before = rest.map((query) => sql.exec(query).toArray());
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // The request job's exclusive cursor becomes inclusive (below); nothing else changes.
       before[2] = [{ kind: "accept", cursor: 10 }];
       expect(rest.map((query) => sql.exec(query).toArray())).toEqual(before);
@@ -10383,7 +10431,7 @@ describe("0084_family_job_attempts", () => {
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
       const one = (query: string, ...params: SqlStorageValue[]) => sql.exec(query, ...params).toArray()[0];
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const INT64_MAX = "9223372036854775807";
       const [alice, bob] = ["100000000000000001", "100000000000000002"];
       for (const [id, name] of [
@@ -10471,7 +10519,7 @@ describe("0084_family_job_attempts", () => {
       expect(one("SELECT typeof(cursor) AS t FROM notification_request_jobs WHERE from_account_id = ?", s1)).toEqual({
         t: "real",
       });
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql
           .exec(
@@ -10501,7 +10549,7 @@ describe("0084_family_job_attempts", () => {
       ]);
       // The jobs resume where those builds would have: each handles the follow or the notification it must.
       sql.exec("DELETE FROM remote_moderation_jobs WHERE kind = 'domain'");
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       const savepoint = (fn: () => unknown) => state.storage.transactionSync(fn);
       state.storage.transactionSync(() => runNotificationRequestJobs.run(sql, { now: NOW }, savepoint as never));
       expect(sql.exec("SELECT CAST(id AS TEXT) AS id FROM notifications ORDER BY id").toArray()).toEqual([
@@ -10522,7 +10570,7 @@ describe("0084_family_job_attempts", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const [alice, muted, other] = ["100000000000000001", "200000000000000001", "200000000000000002"];
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -10564,7 +10612,7 @@ describe("0084_family_job_attempts", () => {
         { t: "integer" },
         { t: "real" },
       ]);
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       // Both jobs ended; after an unmute, a round brings back none of what they passed.
       expect(sql.exec("SELECT 1 FROM notification_request_jobs").toArray()).toEqual([]);
       sql.exec("DELETE FROM mutes");
@@ -10625,7 +10673,7 @@ describe("0085_retraction_staging", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       expect(NAMES[at - 1]).toBe("0084_family_job_attempts");
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const sql = state.storage.sql;
       sql.exec(HEADER);
       sql.exec(
@@ -10646,7 +10694,7 @@ describe("0085_retraction_staging", () => {
   it("indexes the retractions still staging alone", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       expect(
         state.storage.sql
           .exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'outbound_activities_staging'")
@@ -10658,7 +10706,7 @@ describe("0085_retraction_staging", () => {
   it("marks a staging ended when its retraction stops staging, and no other", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const sql = state.storage.sql;
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://kopje.test/ap/users/a', 'a', NULL)",
@@ -10698,7 +10746,7 @@ describe("0086_authorized_apps", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const alice = "100000000000000001";
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -10719,7 +10767,7 @@ describe("0086_authorized_apps", () => {
 					('a', 'access', 'app-token', NULL, 'read', NULL, NULL)`,
         alice,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT id, authorized FROM oauth_clients ORDER BY id").toArray()).toEqual([
         { id: "app-token", authorized: 0 },
         { id: "both", authorized: 1 },
@@ -10736,7 +10784,7 @@ describe("0086_authorized_apps", () => {
   it("refuses any mark but the integer 0 or 1, after admitting them", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const sql = state.storage.sql;
       sql.exec(CLIENT("x"));
       sql.exec("UPDATE oauth_clients SET authorized = 1");
@@ -10824,7 +10872,7 @@ describe("0087_tag_key_fixed_points", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       accounts(sql);
       const s1 = status(sql, 1, ALICE, "public", [J, G]);
       const s2 = status(sql, 2, ALICE, "unlisted", [J]);
@@ -10929,7 +10977,7 @@ describe("0087_tag_key_fixed_points", () => {
       expect(sql.exec("SELECT count(*) AS n FROM trend_tags").one().n).toBe(MAX_TREND_TAGS);
       expect(sql.exec("SELECT count(*) AS n FROM tag_trend_reviews").one().n).toBe(MAX_TREND_REVIEWS);
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
 
       const tagged = sql
         .exec<{ status_id: string; name: string; public: number }>(
@@ -11080,7 +11128,7 @@ describe("0087_tag_key_fixed_points", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       accounts(sql);
       const json = JSON.stringify(list);
       sql.exec(
@@ -11112,7 +11160,7 @@ describe("0087_tag_key_fixed_points", () => {
 				SELECT value, 1, '2026-10-01T00:00:00.000Z' FROM json_each(?) WHERE key < 10000`,
         json,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const fixed = (subset: string[]) => [...new Set(subset.map((key) => keys.get(key)!))].toSorted(byText);
       const names = (query: string) =>
         sql
@@ -11172,9 +11220,11 @@ describe("0087_tag_key_fixed_points", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const logs: Record<string, unknown>[] = [];
-      const upgraded = await kernel(state, MIGRATIONS.slice(0, at + 1), { log: (entry) => logs.push(entry) }).upgrade();
+      const upgraded = await upgradeAll(
+        kernel(state, MIGRATIONS.slice(0, at + 1), { log: (entry) => logs.push(entry) }),
+      );
       expect(upgraded).toMatchObject({ ok: true, applied: [NAME] });
       expect(logs).toContainEqual(
         expect.objectContaining({ event: "kopje.store.upgrade.start", foreignKeyCheck: "skipped" }),
@@ -11204,7 +11254,7 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const account = (i: number, local: boolean) => {
         const id = String(100000000000000000n + BigInt(i));
         sql.exec(
@@ -11386,7 +11436,7 @@ describe("0087_tag_key_fixed_points under stale statistics", () => {
     const store = freshStore();
     return runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain)
 				VALUES ('100000000000000001', 'https://remote.test/u/1', 'u1', 'remote.test')`,
@@ -11497,7 +11547,7 @@ describe("0088_handshake_replays", () => {
   ])("refuses a check_at of %s, after admitting 0 and SAFE_MS", async (_name, value) => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const sql = state.storage.sql;
       seed(sql);
       sql.exec("INSERT INTO handshake_replays (follow_id, check_at) VALUES (7, 0)");
@@ -11510,7 +11560,7 @@ describe("0088_handshake_replays", () => {
   it("admits the three retry states at their ends, and refuses every other pair", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const sql = state.storage.sql;
       seed(sql);
       sql.exec("INSERT INTO handshake_replays (follow_id, check_at) VALUES (7, 0)");
@@ -11542,7 +11592,7 @@ describe("0088_handshake_replays", () => {
   it("ends a hold with its follow, and when its uri or state changes, and with no other write", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const sql = state.storage.sql;
       seed(sql);
       const held = () => sql.exec("SELECT count(*) AS n FROM handshake_replays").one().n;
@@ -11596,7 +11646,7 @@ describe("0089_pin_cap", () => {
   it("trims each account's pins past its limit, oldest in pin order first, then refuses a pin past it", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       for (const [id, local] of [
         [L, true],
         [S, true],
@@ -11647,7 +11697,7 @@ describe("0089_pin_cap", () => {
       ];
       const s = [pinOf(S, day(1)), pinOf(S, day(2)), pinOf(S, day(3))];
       const r = Array.from({ length: MAX_REMOTE_PINS + 5 }, (_, i) => pinOf(R, day(i + 1)));
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const pins = (account: string) =>
         sql
           .exec<{ id: string }>(
@@ -11718,7 +11768,7 @@ describe("0090_exact_conversation_seq", () => {
   async function removeLast(migrations: number, seq: string, markType: "INTEGER" | "REAL" = "INTEGER") {
     return runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, migrations)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, migrations)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL)",
         OWNER,
@@ -11814,7 +11864,7 @@ describe("0091_live_local_quotes", () => {
   it("backfills the copy, keeps it to its quoting status's withdrawn through every write, and indexes the live local quotes", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       for (const [id, domain] of [
         [L, null],
         [R, "x.test"],
@@ -11863,7 +11913,7 @@ describe("0091_live_local_quotes", () => {
       });
       statusOf(status(20), R, 1);
       quoteOf(status(20), 0);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const copies = () =>
         Object.fromEntries(
           sql
@@ -11975,7 +12025,7 @@ describe("0092_reject_replays", () => {
       uri === null ? 7 : null,
     );
   const upgraded = async (state: DurableObjectState) =>
-    expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+    expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
 
   it("follows 0091, holds the retry columns and indexes of a job table as job-attempts.ts writes them, and the writers' constants", () => {
     expect(NAMES[at - 1]).toBe("0091_live_local_quotes");
@@ -12309,7 +12359,7 @@ describe("0092_reject_replays", () => {
   it("holds a Reject queued before it, once the requester is suspended after the upgrade (P18)", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seed(sql, 1);
       const r = remote(1);
       sql.exec(
@@ -12337,9 +12387,9 @@ describe("0092_reject_replays", () => {
       );
       expect(recorded).toBe(true);
       sql.exec("DROP TABLE delivery_hosts");
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // The current claim reads tables that later migrations add.
-      expect(await kernel(state, MIGRATIONS).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true });
       sql.exec(
         "UPDATE accounts SET suspended_at = '2026-11-01T00:00:00.000Z', suspension_source = 'account' WHERE id = ?",
         r,
@@ -12371,7 +12421,7 @@ describe("0093_annual_reports", () => {
       .replace(/\n{3,}/g, "\n\n")
       .trim();
   const upgraded = async (state: DurableObjectState) => {
-    expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+    expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
     state.storage.sql.exec(
       "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/' || ?1, 'owner', NULL)",
       OWNER,
@@ -12413,9 +12463,12 @@ describe("0093_annual_reports", () => {
       const store = freshStore();
       await runInDurableObject(store, async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
         sql.exec("INSERT INTO instance_settings (name, value) VALUES ('wrapstodon', ?), ('title', 'Herd')", value);
-        expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+        expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
+          ok: true,
+          applied: [NAME],
+        });
         expect(sql.exec("SELECT name, value FROM instance_settings ORDER BY name").toArray(), label(value)).toEqual([
           { name: "title", value: "Herd" },
           ...(kept ? [{ name: "wrapstodon", value }] : []),
@@ -12593,7 +12646,7 @@ describe("0094_quote_author_fetches", () => {
   it("gives every stored quote 0, and holds the column to 0 through QUOTE_AUTHOR_FETCHES", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec("INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://x.test/u/1', 'u', 'x.test')", R);
       for (const id of [Q, O]) {
         sql.exec(
@@ -12610,7 +12663,7 @@ describe("0094_quote_author_fetches", () => {
         Q,
         O,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const fetches = () =>
         sql.exec<{ n: number }>("SELECT author_fetches AS n FROM quotes WHERE status_id = ?", Q).one().n;
       expect(fetches()).toBe(0);
@@ -12646,7 +12699,7 @@ describe("0095_notification_policy_bots", () => {
   it("gives every stored policy for_bots accept, and holds the column to its three choices", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       for (const [id, name] of [
         [SAVED, "saved"],
         [UNSAVED, "unsaved"],
@@ -12668,7 +12721,7 @@ describe("0095_notification_policy_bots", () => {
 					for_private_mentions, for_limited_accounts) VALUES (?, 'drop', 'filter', 'drop', 'accept', 'drop')`,
         SAVED,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       expect(sql.exec("SELECT * FROM notification_policies").toArray()).toEqual([
         expect.objectContaining({
           account_id: SAVED,
@@ -12757,9 +12810,9 @@ describe("0096_remote_handles", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(sql);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       const rows = sql
         .exec<{ id: string; username: string; search_text: string; handle_refreshed_at: number | null }>(
           "SELECT id, username, search_text, handle_refreshed_at FROM accounts ORDER BY rowid",
@@ -12833,7 +12886,7 @@ describe("0096_remote_handles", () => {
     expect(withoutFirst).not.toBe(sql);
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       seed(state.storage.sql);
       expect(() => state.storage.transactionSync(() => state.storage.sql.exec(withoutFirst))).toThrow(
         /UNIQUE constraint failed/,
@@ -12881,7 +12934,7 @@ describe("0097_profile_descriptions", () => {
   it("gives every stored account no description and every setting on, then holds the columns to their bound", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL),
 					(?2, 'https://remote.test/users/b', 'b', 'remote.test')`,
@@ -12892,7 +12945,7 @@ describe("0097_profile_descriptions", () => {
         "INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, 'a@x.test', X'00', X'00', 'k')",
         LOCAL,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const stored = (id: string) =>
         sql
           .exec(
@@ -13025,7 +13078,7 @@ describe("0098_card_attribution", () => {
   it("keeps every row as it was with no author, then holds the author to 18 digits on an attached row", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
         ACCOUNT,
@@ -13048,7 +13101,7 @@ describe("0098_card_attribution", () => {
         PENDING,
       );
       const before = sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT * FROM status_cards ORDER BY status_id").toArray()).toEqual(
         before.map((row) => ({ ...row, unverified_author_account_id: null })),
       );
@@ -13125,7 +13178,7 @@ describe("0099_reply_walks", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const schema = () =>
         sql
           .exec<{ type: string; name: string }>(
@@ -13134,7 +13187,7 @@ describe("0099_reply_walks", () => {
           .toArray();
       expect(schema()).toEqual([]);
       const triggers = sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger'").one().n;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       expect(schema()).toEqual([
         { type: "index", name: "reply_walk_nodes_parent" },
         { type: "index", name: "reply_walk_nodes_pending" },
@@ -13168,7 +13221,7 @@ describe("0099_reply_walks", () => {
   ])("holds reply_walks.%s to its domain at each end", async (column, admitted, others) => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       seed(sql);
       // The node references the walk's key.
       sql.exec("DELETE FROM reply_walk_nodes");
@@ -13189,7 +13242,7 @@ describe("0099_reply_walks", () => {
   it("holds the refresh id to 32 lowercase hex characters for a context walk only, and due_at to running walks", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       seed(sql);
       for (const value of [`'${HEX.toUpperCase()}'`, `'${HEX}0'`, `'${HEX.slice(1)}'`, `'${HEX.slice(1)}g'`, "NULL"]) {
         expect(() => sql.exec(`UPDATE reply_walks SET refresh_id = ${value}`), value).toThrow(refused);
@@ -13215,7 +13268,7 @@ describe("0099_reply_walks", () => {
     expect(NODE_ATTEMPTS * WALK_STATUSES + WALK_PAGES).toBeLessThanOrEqual(100_000);
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       seed(sql);
       for (const pair of [
         "handouts = 0",
@@ -13239,7 +13292,7 @@ describe("0099_reply_walks", () => {
     expect(WALK_PAGES * REPLY_READ_ENTRIES).toBeLessThanOrEqual(100_000);
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       seed(sql);
       const P = "'https://r.example/s/0'";
       const F = "'https://r.example/s/1/replies'";
@@ -13318,7 +13371,7 @@ describe("0100_poll_refresh", () => {
   it("polls.fetched_at, refresh_at and revision", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://remote.test/users/a', 'a', 'remote.test')",
         ACCOUNT,
@@ -13337,7 +13390,7 @@ describe("0100_poll_refresh", () => {
         STATUS,
       );
       const before = sql.exec("SELECT * FROM polls").one();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // A carried poll was never fetched nor tried, and holds revision 0: it is due at its first signed-in read.
       expect(sql.exec("SELECT * FROM polls").one()).toEqual({
         ...before,
@@ -13452,7 +13505,7 @@ describe("0101_pin_refresh", () => {
   it("keeps every sync row a pending row, and holds refresh to 0 and 1", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.example/users/a', 'a', 'remote.example')",
         ACCOUNT,
@@ -13466,7 +13519,7 @@ describe("0101_pin_refresh", () => {
         );
       }
       const before = sql.exec("SELECT * FROM collection_pins_pending ORDER BY uri").toArray();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT * FROM collection_pins_pending ORDER BY uri").toArray()).toEqual(
         before.map((row) => ({ ...row, refresh: 0 })),
       );
@@ -13510,7 +13563,7 @@ describe("0102_quote_state_stream", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const triggers = () =>
         sql
           .exec<{ name: string; sql: string }>(
@@ -13518,7 +13571,7 @@ describe("0102_quote_state_stream", () => {
           )
           .toArray();
       const before = triggers().map((t) => t.name);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const added = triggers().filter((t) => !before.includes(t.name));
       expect(added.map((t) => t.name)).toEqual(["stream_quote_state"]);
       // The listener condition is journalStatusUpdate's text, read for the quoting status; the span is JOURNAL_SPAN's.
@@ -13534,7 +13587,7 @@ describe("0102_quote_state_stream", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       sql.exec("INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://x.test/u/1', 'u', 'x.test')", R);
       for (const id of [Q, O]) {
         sql.exec(
@@ -13658,7 +13711,7 @@ describe("0103_collections", () => {
   async function migrated(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/owner', 'owner', NULL)",
         OWNER,
@@ -13921,7 +13974,7 @@ describe("0104_quote_broadcast", () => {
   it("gives every stored quote 0, and holds the column to 0, 1 or 2", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec("INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://x.test/u/1', 'u', 'x.test')", R);
       for (const id of [Q, O]) {
         sql.exec(
@@ -13938,7 +13991,7 @@ describe("0104_quote_broadcast", () => {
         Q,
         O,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const flag = () =>
         sql
           .exec<{ n: SqlStorageValue; type: string }>(
@@ -14016,7 +14069,7 @@ describe("0105_media_description_bytes", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       account(sql);
       const astral = "\u{1F600}";
       const kept: (string | ArrayBuffer)[] = [
@@ -14044,7 +14097,7 @@ describe("0105_media_description_bytes", () => {
       ]);
       expect(moved(sql)).toBe(3);
 
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // Each value is P of the value before, row by row, as bytes: the values at the bounds unchanged, the malformed
       // runs cut to MEDIA_DESCRIPTION_BYTES and the BLOB made text.
       const after = read(sql);
@@ -14065,7 +14118,7 @@ describe("0105_media_description_bytes", () => {
       const sql = state.storage.sql;
       const past = malformedRun(MEDIA_DESCRIPTION_BYTES);
       const at40k = malformedRun(MEDIA_DESCRIPTION_BYTES - 1);
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       account(sql);
       // 0048's triggers take the value past the byte bound: one character to its cut.
       insert(sql, 1, past);
@@ -14073,7 +14126,7 @@ describe("0105_media_description_bytes", () => {
         MEDIA_DESCRIPTION_BYTES + 1,
       );
       sql.exec("DELETE FROM media_attachments");
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // P moves it (the triggers refuse what P moves).
       expect(
         sql.exec(`SELECT (${mediaDescriptionSql("CAST(?1 AS TEXT)")}) IS NOT CAST(?1 AS TEXT) AS moved`, past).one()
@@ -14136,7 +14189,7 @@ describe("0106_reply_walk_debts", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBeUndefined();
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       seed(sql);
       const schema = () =>
         sql
@@ -14146,7 +14199,7 @@ describe("0106_reply_walk_debts", () => {
           .toArray();
       const before = schema();
       const triggers = sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger'").one().n;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       expect(schema().filter((row) => !before.some((b) => b.name === row.name))).toEqual([
         { type: "index", name: "reply_walk_debts_depth" },
         { type: "index", name: "reply_walk_debts_order" },
@@ -14182,7 +14235,7 @@ describe("0106_reply_walk_debts", () => {
   ])("holds reply_walk_nodes.%s to its domain at each end", async (column, admitted, others) => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       seed(sql);
       for (const value of admitted) {
         sql.exec(`UPDATE reply_walk_nodes SET ${column} = ${value}`);
@@ -14202,7 +14255,7 @@ describe("0106_reply_walk_debts", () => {
   ])("holds reply_walks.%s to its domain at each end", async (column, admitted, others) => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       seed(sql);
       for (const value of admitted) {
         sql.exec(`UPDATE reply_walks SET ${column} = ${value}`);
@@ -14216,7 +14269,7 @@ describe("0106_reply_walk_debts", () => {
   it("holds a cursor to a stored status and an id, and deletes it with the status", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       seed(sql);
       sql.exec("INSERT INTO reply_walk_cursors (status_id, after_id) VALUES (?, ?)", S1, S2);
       for (const value of ["'10000000000000000x'", "'1000000000000000001'", "10000000000000000", "NULL"]) {
@@ -14237,7 +14290,7 @@ describe("0106_reply_walk_debts", () => {
   it("holds a debt's kind, place, key and depth together, one a root and status and one a status and depth", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       seed(sql);
       const insert = (values: string) =>
         sql.exec(
@@ -14346,7 +14399,7 @@ describe("0107_collection_notifications", () => {
   async function upgraded(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       for (const [account, name] of [
         [OWNER, "owner"],
         [MEMBER, "member"],
@@ -14383,7 +14436,7 @@ describe("0107_collection_notifications", () => {
         );
       }
       sql.exec("INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow', ?)", MEMBER, OWNER);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       run(sql);
     });
   }
@@ -14521,7 +14574,7 @@ describe("0108_collection_jobs", () => {
       .toArray();
   // A local account and its job 1, at the migration.
   const migrated = async (state: DurableObjectState) => {
-    expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+    expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
     const sql = state.storage.sql;
     sql.exec(
       "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice', NULL)",
@@ -14551,7 +14604,7 @@ describe("0108_collection_jobs", () => {
     expect(text).toContain(`BETWEEN 1 AND ${COLLECTION_REACH_INBOX_BYTES}`);
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       expect(objects(sql)).toEqual([]);
       const triggers = sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger'").one().n;
       await migrated(state);
@@ -14691,7 +14744,7 @@ WHERE id IN (
   it("keeps each scheduled status's first four uploads by (position, id) and detaches the rest for a day", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       // Scheduled statuses holding 4, 40 and 400 uploads, one holding 6 whose positions tie (as an import may write
       // them), and one holding none; beside them, an unattached upload.
       const [four, forty, many, tied, none] = [1, 2, 3, 4, 5].map(scheduled) as [
@@ -14726,7 +14779,7 @@ WHERE id IN (
       expect(before.filter((row) => row.scheduled_status_id !== null)).toHaveLength(4 + 40 + 400 + 6);
 
       const started = Date.now();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const held = (id: string) =>
         sql
           .exec<{ id: string }>(
@@ -14783,7 +14836,7 @@ WHERE id IN (
   it("refuses a fifth held upload, inserted or moved, and passes a write that keeps the four", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       const [full, three, other] = [1, 2, 3].map(scheduled) as [string, string, string];
       seedOwner(sql, [full, three, other]);
       // Below the cap, uploads are held up to it: the fourth of `full` is held, by insert and by a move.
@@ -14836,7 +14889,7 @@ WHERE id IN (
     for (const others of [1, 10, 100]) {
       await runInDurableObject(freshStore(), async (_instance, state) => {
         const sql = state.storage.sql;
-        await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+        await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
         // Other scheduled statuses holding four each, as many on each side of the subject's id.
         const neighbours = Array.from({ length: others }, (_, i) => [scheduled(i), scheduled(900_000 + i)]).flat();
         seedOwner(sql, [subject, ...neighbours]);
@@ -14917,7 +14970,7 @@ describe("0110_scheduled_params", () => {
   it("keeps the rows a Store before it holds, then refuses params that are not text or hold a NUL", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/owner', 'owner', NULL)",
         OWNER,
@@ -14943,7 +14996,7 @@ describe("0110_scheduled_params", () => {
         { id: binary, hex: "7B7D", type: "blob" },
         { id: plain, hex: "7B7D", type: "text" },
       ]);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // No row is rewritten: the read judges them (paramsReadSql).
       expect(stored()).toEqual(before);
       for (const [label, value] of [
@@ -14983,7 +15036,7 @@ describe("0111_account_urls", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain, url) VALUES
 					('100000000000000001', 'https://r.example/users/a', 'a', 'r.example', 'https://r.example/@shared'),
@@ -14993,7 +15046,7 @@ describe("0111_account_urls", () => {
       );
       const rows = () => sql.exec("SELECT * FROM accounts ORDER BY id").toArray();
       const before = rows();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(rows()).toEqual(before);
       expect(
         sql.exec("SELECT \"unique\", partial FROM pragma_index_list('accounts') WHERE name = 'accounts_url'").toArray(),
@@ -15037,7 +15090,7 @@ describe("0112_delivery_hosts", () => {
   async function upgraded(lanes: readonly [string, string][], run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://kopje.test/ap/users/a', 'a', NULL)",
         ACCOUNT,
@@ -15055,7 +15108,7 @@ describe("0112_delivery_hosts", () => {
           state,
         );
       }
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       run(sql);
     });
   }
@@ -15167,13 +15220,13 @@ describe("0113_featured_collection_syncs", () => {
   it("adds collections_read and collections_changed at 0 to the waiting syncs, and bounds them and an owner's claims", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://r.example/users/a', 'a', 'r.example')",
         ACCOUNT,
       );
       sql.exec("INSERT INTO collection_syncs (account_id, due_at, parts_read) VALUES (?1, 0, 7)", ACCOUNT);
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql.exec("SELECT parts_read, collections_read, collections_changed FROM collection_syncs").toArray(),
       ).toEqual([{ parts_read: 7, collections_read: 0, collections_changed: 0 }]);
@@ -15239,7 +15292,7 @@ describe("0114_untrusted_counts", () => {
   async function before<T>(count: number, run: (sql: SqlStorage, state: DurableObjectState) => T): Promise<T> {
     return runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					(?1, 'https://kopje.test/ap/users/a', 'a', NULL), (?2, 'https://r.example/users/b', 'b', 'r.example')`,
@@ -15315,7 +15368,7 @@ describe("0114_untrusted_counts", () => {
   // one written.
   it("refuses each value past the bound on insert and update, and keeps numeric text as the integer it stores", async () => {
     await before(1, async (sql, state) => {
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       const OWN = "200000000000000001";
       let n = 10;
       const insert = (column: string, literal: string) =>
@@ -15397,14 +15450,14 @@ describe("0115_feature_policies", () => {
   it("reads 0 on the rows a pre-0115 Store holds, then bounds the policy on insert and update", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES (?1, 'https://remote.test/users/a', 'a', 'remote.test'),
 					(?2, 'https://kopje.test/ap/users/b', 'b', NULL)`,
         REMOTE,
         LOCAL,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql.exec("SELECT id, feature_policy AS p, typeof(feature_policy) AS t FROM accounts ORDER BY id").toArray(),
       ).toEqual([
@@ -15481,7 +15534,7 @@ describe("media_focus_given", () => {
   it("reads 0 on the rows a Store held before it, then bounds focus_given on insert and update", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec("INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/a', 'a')", ACCOUNT);
       sql.exec(
         `INSERT INTO media_attachments (id, account_id, type, url, focus_x, focus_y)
@@ -15489,7 +15542,7 @@ describe("media_focus_given", () => {
 						('800000000000000002', ?1, 'image', 'https://kopje.test/m/2', 0.5, -0.25)`,
         ACCOUNT,
       );
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(
         sql
           .exec(
@@ -15563,7 +15616,7 @@ describe("0117_retraction_counts", () => {
   it("indexes the retractions by actor and expiry over the rows it carries, which the cap's count reads", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       const seed = (actor: string, count: number, expires: number) =>
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
@@ -15577,7 +15630,7 @@ describe("0117_retraction_counts", () => {
       sql.exec("ANALYZE");
       const rows = () => sql.exec("SELECT * FROM inbound_retractions ORDER BY actor_uri, target_uri").toArray();
       const before = rows();
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(rows()).toEqual(before);
       expect(
         sql
@@ -15677,7 +15730,7 @@ CREATE INDEX collections_url ON collections (url, uri) WHERE local = 0 AND url I
   async function migrated(run: (sql: SqlStorage) => void) {
     await runInDurableObject(newStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					(?1, 'https://remote.example/users/o', 'o', 'remote.example'),
@@ -15801,7 +15854,7 @@ describe("0121_media_processing", () => {
   it("leaves every other object and every row of the Store as it was", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       sql.exec("INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/users/a', 'a')", ACCOUNT);
       sql.exec(
         `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at)
@@ -15820,7 +15873,7 @@ describe("0121_media_processing", () => {
           .toArray();
       const rows = () => sql.exec("SELECT * FROM media_attachments").toArray();
       const before = { objects: objects(), rows: rows() };
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect({ objects: objects(), rows: rows() }).toEqual(before);
       expect(sql.exec("SELECT count(*) AS n FROM media_processing").one().n).toBe(0);
       expect(sql.exec("SELECT count(*) AS n FROM media_av_slots").one().n).toBe(0);
@@ -15830,7 +15883,7 @@ describe("0121_media_processing", () => {
   it("holds each state to its columns, and cascades the processing row, not the slot, with its attachment", async () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true });
       sql.exec("INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/users/a', 'a')", ACCOUNT);
       sql.exec(
         `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at)
@@ -15961,7 +16014,7 @@ DROP TRIGGER remote_media_bounds_update;`;
   async function upgraded(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES ('100000000000000001', 'https://r.example/u', 'u', 'r.example')",
       );
@@ -15989,7 +16042,7 @@ DROP TRIGGER remote_media_bounds_update;`;
         objects: sql.exec("SELECT * FROM remote_media_objects").toArray(),
       });
       const before = { objects: objects(), rows: rows() };
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       // Every other object and row as it was; the new columns NULL on the existing slot.
       expect(objects()).toEqual(before.objects);
       expect(rows().objects).toEqual(before.rows.objects);
@@ -16156,7 +16209,7 @@ describe("0123_media_thumbnails", () => {
   async function upgraded(run: (sql: SqlStorage) => void) {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const sql = state.storage.sql;
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       sql.exec("INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/users/a', 'a')", A);
       sql.exec("INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/users/b', 'b')", B);
       const media = (id: string, account: string, type: string, file: string | null) =>
@@ -16183,7 +16236,7 @@ describe("0123_media_thumbnails", () => {
           .toArray();
       const rows = () => sql.exec("SELECT * FROM media_attachments ORDER BY id").toArray();
       const before = { objects: objects(), rows: rows() };
-      expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({ ok: true, applied: [NAME] });
       expect(objects()).toEqual(before.objects);
       expect(rows()).toEqual(before.rows.map((row) => ({ ...row, thumbnail_of: null })));
       run(sql);
@@ -16332,7 +16385,7 @@ describe("0125_account_move_pending", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain, moved_to_account_id) VALUES
 					(?1, 'https://remote.test/users/a', 'a', 'remote.test', NULL),
@@ -16342,7 +16395,7 @@ describe("0125_account_move_pending", () => {
         B,
         LOCAL,
       );
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(sql.exec("SELECT id, move_pending FROM accounts ORDER BY id").toArray()).toEqual([
         { id: A, move_pending: 0 },
         { id: B, move_pending: 0 },
@@ -16408,7 +16461,7 @@ describe("0126_directory_unmoved", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await kernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)));
       // A local and a remote account, each discoverable; then one moved, one discoverable with no move, one not
       // discoverable; the remote one moved to the local one.
       sql.exec(
@@ -16439,7 +16492,7 @@ describe("0126_directory_unmoved", () => {
         ["accounts_directory_new", ["100000000000000001", "100000000000000002", "100000000000000003"]],
         ["accounts_directory_local_new", ["100000000000000001"]],
       ]);
-      await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade();
+      await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)));
       expect(INDEXES.map((index) => [index, sqlOf(sql, index)])).toEqual([
         [
           "accounts_directory_active",

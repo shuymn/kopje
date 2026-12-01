@@ -17,6 +17,7 @@ import {
 import { NOW } from "./app-helpers";
 import { BUILD, LATEST_MIGRATION, migratedStore, testKernel } from "./helpers";
 import { ACCESS, ADMIN_EMAIL, dumpViaRpc, importChunks, seedStore, splitDump } from "./ops-helpers";
+import { recordStoreAlarms } from "./upgrade-observe";
 
 // A team of its own per test: the shared verifier caches key sets per isolate by team domain.
 let team: AccessTeam;
@@ -251,11 +252,40 @@ describe("admin endpoints", () => {
     expect(await store.setupState(BUILD)).toEqual({ complete: true });
   });
 
-  it("retries the upgrade", async () => {
-    const { post } = adminHarness(await configuredStore(), team);
+  it("retries the upgrade: 200 when nothing is left, 202 while it goes on in the alarm, 409 when diverged", async () => {
+    const store = await configuredStore();
+    const { post } = adminHarness(store, team);
     const response = await post(adminClaims(), "/admin/upgrade/retry");
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ ok: true });
+    expect(await response.json()).toEqual({ ok: true, done: true });
+
+    // Held with the last file unapplied: the hold is cleared and the upgrade scheduled.
+    await recordStoreAlarms(store);
+    await runInDurableObject(store, (_instance, state) => {
+      const sql = state.storage.sql;
+      const hold = { reason: "upgrade-failed", build: BUILD, detail: "seeded", at: 0 };
+      sql.exec("INSERT INTO kopje_state (name, value) VALUES ('hold', ?)", JSON.stringify(hold));
+      sql.exec(
+        "INSERT INTO kopje_state (name, value) VALUES ('upgrade', ?)",
+        JSON.stringify({ build: BUILD, bookmark: "b", at: 0 }),
+      );
+      sql.exec("DELETE FROM kopje_migrations WHERE name = ?", LATEST_MIGRATION!);
+    });
+    const scheduled = await post(adminClaims(), "/admin/upgrade/retry");
+    expect(scheduled.status).toBe(202);
+    expect(await scheduled.json()).toEqual({ ok: true, done: false });
+    expect(await store.health(BUILD)).toMatchObject({ hold: null, upgrading: true });
+
+    // Diverged: a file the code does not know.
+    await runInDurableObject(store, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO kopje_migrations (name, checksum, applied_at) VALUES ('9999_unknown', 'x', 0)",
+      );
+    });
+    const diverged = await post(adminClaims(), "/admin/upgrade/retry");
+    expect(diverged.status).toBe(409);
+    expect(await diverged.json()).toMatchObject({ ok: false, reason: "schema-diverged" });
+    await runInDurableObject(store, (_instance, state) => state.storage.deleteAlarm());
   });
 });
 

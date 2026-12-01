@@ -30,7 +30,13 @@
       "schema": "current",
       "hold": "set",
       "upgrading": "any",
-      "refusals": { "read": null, "session": null, "write": "hold", "media-delete": "hold", "media-rebuild": "hold" },
+      "refusals": {
+        "read": null,
+        "session": null,
+        "write": "hold",
+        "media-delete": "hold",
+        "media-rebuild": "hold"
+      },
       "readonly": true
     },
     {
@@ -50,7 +56,13 @@
       "schema": "current",
       "hold": null,
       "upgrading": false,
-      "refusals": { "read": null, "session": null, "write": null, "media-delete": null, "media-rebuild": null },
+      "refusals": {
+        "read": null,
+        "session": null,
+        "write": null,
+        "media-delete": null,
+        "media-rebuild": null
+      },
       "readonly": false
     }
   ],
@@ -63,15 +75,29 @@
       "upgrading": false
     },
     {
-      "id": "stopped-applying",
-      "label": "Stopped while applying, until the next attempt",
+      "id": "between-file-steps",
+      "label": "Between file steps",
       "schema": "pending",
       "hold": null,
       "upgrading": true
     },
     {
+      "id": "stopped-applying",
+      "label": "A file step lost, until it runs again",
+      "schema": "pending",
+      "hold": null,
+      "upgrading": true
+    },
+    {
+      "id": "between-check-steps",
+      "label": "Between check steps",
+      "schema": "current",
+      "hold": null,
+      "upgrading": true
+    },
+    {
       "id": "stopped-verifying",
-      "label": "Stopped before verifying, until the next attempt",
+      "label": "A check step lost, until it runs again",
       "schema": "current",
       "hold": null,
       "upgrading": true
@@ -91,20 +117,6 @@
       "upgrading": true
     },
     {
-      "id": "bookmark-failed-overlapping",
-      "label": "Held: `bookmark-failed` by an attempt that overlapped one that finished",
-      "schema": "current",
-      "hold": "bookmark-failed",
-      "upgrading": false
-    },
-    {
-      "id": "bookmark-failed-overlapping-verify-failed",
-      "label": "Held: `bookmark-failed` by an attempt that overlapped one that failed to verify",
-      "schema": "current",
-      "hold": "bookmark-failed",
-      "upgrading": true
-    },
-    {
       "id": "upgrade-failed-unapplied",
       "label": "Held: `upgrade-failed`, a migration unapplied",
       "schema": "pending",
@@ -120,10 +132,17 @@
     },
     {
       "id": "upgrade-failed-unread",
-      "label": "Held: `upgrade-failed`, its state not read back, in the isolate that failed",
+      "label": "Held: `upgrade-failed`, the hold not read back by the step that failed",
       "schema": "pending",
       "hold": "upgrade-failed",
-      "upgrading": false
+      "upgrading": true
+    },
+    {
+      "id": "held-file-attempts",
+      "label": "Held: `upgrade-failed`, a file step lost 3 times",
+      "schema": "pending",
+      "hold": "upgrade-failed",
+      "upgrading": true
     },
     {
       "id": "verify-failed",
@@ -139,7 +158,20 @@
       "hold": "verify-failed",
       "upgrading": false
     },
-    { "id": "diverged", "label": "Schema diverged", "schema": "diverged", "hold": null, "upgrading": false },
+    {
+      "id": "held-check-attempts",
+      "label": "Held: `verify-failed`, a table's check lost 3 times",
+      "schema": "current",
+      "hold": "verify-failed",
+      "upgrading": true
+    },
+    {
+      "id": "diverged",
+      "label": "Schema diverged",
+      "schema": "diverged",
+      "hold": null,
+      "upgrading": false
+    },
     {
       "id": "diverged-unfinished",
       "label": "Schema diverged, an upgrade left unfinished",
@@ -147,6 +179,12 @@
       "hold": null,
       "upgrading": true
     },
-    { "id": "upgraded", "label": "Upgraded", "schema": "current", "hold": null, "upgrading": false }
+    {
+      "id": "upgraded",
+      "label": "Upgraded",
+      "schema": "current",
+      "hold": null,
+      "upgrading": false
+    }
   ]
 }

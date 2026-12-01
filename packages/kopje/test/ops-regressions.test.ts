@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { StoreStub } from "../src/platform/store-client";
 import { writeFlag } from "../src/platform/store-flags";
-import { BUILD, freshStore, migratedStore, testKernel } from "./helpers";
+import { BUILD, freshStore, migratedStore, testKernel, upgradeAll } from "./helpers";
 import {
   ACCESS,
   copyConfig,
@@ -128,7 +128,7 @@ describe("dump freeze and upgrade", () => {
           }
         },
       });
-      expect(await kernel.upgrade()).toMatchObject({ ok: false, reason: "dump-in-progress" });
+      expect(await upgradeAll(kernel)).toMatchObject({ ok: false, reason: "dump-in-progress" });
       const sql = state.storage.sql;
       expect(sql.exec("SELECT count(*) AS n FROM kopje_migrations").one().n).toBe(0);
       expect(sql.exec("SELECT count(*) AS n FROM kopje_state WHERE name IN ('upgrade', 'hold')").one().n).toBe(0);

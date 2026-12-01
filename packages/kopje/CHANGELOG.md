@@ -35,6 +35,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Changed
 
+- The Store applies an upgrade in steps, one migration file or one table's foreign-key check per invocation, so an
+  upgrade that needs more CPU in total than `limits.cpu_ms` no longer stops part way. Requests during an upgrade are
+  answered at once instead of waiting: 503 while migrations apply, reads and sign-ins while foreign keys are checked.
+  A step that does not finish in three attempts holds the Store and the log names it; raise `limits.cpu_ms` and deploy,
+  or run `kopje-admin upgrade retry`. That command now schedules the upgrade and returns at once (`202` with
+  `done: false` while it continues; check `kopje-admin health`), and its output no longer lists `bookmark` and
+  `applied`. After a point-in-time restore, run `kopje-admin upgrade retry`. A dump is refused while upgrade steps run,
+  and the daily backup pauses until they end; the daily backup no longer dumps a Store whose upgrade is held or whose
+  schema diverged (its run fails with `store-not-ready`, and earlier backups are kept), while `kopje-admin dump` still
+  can. New log events `kopje.store.upgrade.step` and `kopje.store.upgrade.rearm`
+  ([docs/upgrade.md](docs/upgrade.md), [docs/observability.md](docs/observability.md)).
 - A restored account whose stored domain or actor id is not valid UTF-8, which only a hand-crafted dump holds, is
   judged by an instance domain block by its bytes: by the nearest block equal to one of its key's suffixes cut at dot
   bytes, its actor id's host cut at its delimiters' bytes. Earlier, stray continuation bytes shifted the walk and the

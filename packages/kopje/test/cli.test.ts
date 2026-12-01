@@ -220,6 +220,20 @@ describe("kopje-admin", () => {
     expect(seen.every((r) => !r.headers.has("Kopje-Import-Token"))).toBe(true);
   });
 
+  it("says that a retried upgrade goes on in the background when the Store answers 202", async () => {
+    const fetch = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ok: true, done: false }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const retried = await cli(["upgrade", "retry"], { fetch });
+    expect(retried.code).toBe(0);
+    expect(JSON.parse(retried.out)).toEqual({ ok: true, done: false });
+    expect(retried.err).toContain("the upgrade continues in the background; check `kopje-admin health`");
+  });
+
   it("runs the small commands", async () => {
     const store = await sourceStore(0);
     const { fetch } = edge(store);
@@ -228,7 +242,9 @@ describe("kopje-admin", () => {
     expect(JSON.parse((await cli(["spool"], { fetch })).out)).toMatchObject({ parts: 1 });
     expect(JSON.parse((await cli(["maintenance", "on"], { fetch })).out)).toEqual({ maintenance: true });
     expect(JSON.parse((await cli(["maintenance", "off"], { fetch })).out)).toEqual({ maintenance: false });
-    expect(JSON.parse((await cli(["upgrade", "retry"], { fetch })).out)).toMatchObject({ ok: true });
+    const retried = await cli(["upgrade", "retry"], { fetch });
+    expect(JSON.parse(retried.out)).toEqual({ ok: true, done: true });
+    expect(retried.err).not.toContain("in the background");
     expect(JSON.parse((await cli(["pitr", "bookmark"], { fetch })).out)).toMatchObject({
       bookmark: expect.any(String),
     });

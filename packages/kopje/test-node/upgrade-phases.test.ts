@@ -206,11 +206,22 @@ describe("the documents on limits.cpu_ms", () => {
   const stoppedApplying = example("stopped-applying");
   const stoppedVerifying = example("stopped-verifying");
 
-  it.each([
+  const passages = [
     ["docs/upgrade.md", '`"limits": { "cpu_ms": 60000 }`', paragraph],
     ["docs/setup.md", "`limits.cpu_ms`", paragraph],
     ["../../deploy/wrangler.jsonc", '"limits": { "cpu_ms": 60000 }', commentAbove],
-  ] as const)("%s describes the two stopped examples as the fixture does", (path, marker, passage) => {
+  ] as const;
+
+  // What each says the limit bounds: one step, an invocation of its own, never the whole upgrade.
+  it.each(passages)("%s says the limit bounds each step, not the whole upgrade", (path, marker, passage) => {
+    const text = passage(read(path), marker);
+    expect(text).toMatch(
+      /\b(?:the limit bounds each step, not the whole upgrade|[Ee]ach step of the Store's schema upgrade runs in one invocation)\b/,
+    );
+    expect(text).not.toMatch(/\bbounds the whole upgrade\b|\bwhole upgrade runs in one invocation\b/);
+  });
+
+  it.each(passages)("%s describes the two stopped examples as the fixture does", (path, marker, passage) => {
     // Stopped while applying: the schema is pending. Stopped before verifying: current, and still upgrading.
     expect(stoppedApplying).toMatchObject({ schema: "pending", hold: null });
     expect(stoppedVerifying).toMatchObject({ schema: "current", upgrading: true, hold: null });

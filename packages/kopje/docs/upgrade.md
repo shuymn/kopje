@@ -21,13 +21,15 @@ redirects or refuses; with it off, the next deploy removes that address. Attach 
 off on an instance that has none yet.
 
 The template sets `"limits": { "cpu_ms": 60000 }` as well: a request, a Queue batch and a Store invocation may each use
-up to 60 seconds of CPU, where the platform's default is 30. The Store applies and verifies a version's migrations in
-one invocation (below), and they can need more than 30 seconds; a release's are held to 40 seconds on a large benchmark
-Store ([RELEASING.md](../RELEASING.md)). Without the line, such an upgrade is stopped part way, and until a later
-attempt finishes the Store refuses every request, reads and sign-ins included, while migrations remain unapplied
-(`schema-pending`), and stays readonly once they are applied but not yet verified. Each attempt checks foreign keys
-over the whole Store (below), so the attempts can keep failing. Add the line and deploy; the upgrade then resumes.
-Setting the limit costs nothing by itself; the CPU time used is billed as before.
+up to 60 seconds of CPU, where the platform's default is 30. The Store upgrades its schema in steps, each an invocation
+of its own (below), so the limit bounds each step, not the whole upgrade: the costliest single migration, or the
+foreign-key check of the largest table. A release's migrations are held to 40 seconds in all on a large benchmark Store
+([RELEASING.md](../RELEASING.md)). A step that needs more than the limit is stopped and runs again, and until the
+upgrade finishes the Store refuses every request, reads and sign-ins included, while migrations remain unapplied
+(`schema-pending`), and stays readonly once they are applied but not yet verified. A step stopped three times holds the
+Store (`upgrade-failed` for a migration, `verify-failed` for a table's check), and `kopje.store.upgrade.failed` names
+it: raise `limits.cpu_ms` (Workers Paid allows up to 300,000) and deploy, or run `kopje-admin upgrade retry`. Setting
+the limit costs nothing by itself; the CPU time used is billed as before.
 
 ## How an update arrives
 
@@ -53,25 +55,44 @@ it with its own (both are the same script, so after the deploy both run the new 
 - **On the first call to the new code**, the Store checks its schema against the migrations the new version ships. If
   some are not applied, it schedules the upgrade at once, and refuses every request, reads and sign-ins included, until
   they are (`schema-pending`).
-- **The upgrade** runs inside the Store, in three phases:
-  1. it records the Store's current point-in-time-recovery bookmark (`lastBookmark` in `kopje-admin health`), before
-     it changes anything;
-  2. it applies each pending migration in its own transaction and records it by name and checksum;
-  3. it verifies the result, and only then leaves readonly: the recorded migrations, and `PRAGMA foreign_key_check`
-     over the whole Store. The whole-Store foreign-key scan is skipped only when the upgrade finds no earlier
-     attempt marker and every pending migration is declared to preserve references and referenced keys. Resumed
-     upgrades, retries, verification-only runs and upgrades without that guarantee scan the whole Store; on a large
-     Store this dominates upgrade time.
+- **The upgrade** runs inside the Store, in steps, each an alarm invocation of the Store that schedules the next:
+  1. one records the Store's current point-in-time-recovery bookmark (`lastBookmark` in `kopje-admin health`), before
+     anything changes;
+  2. one applies each pending migration in a transaction and records it by name and checksum;
+  3. one checks the references of each table that has any (`PRAGMA foreign_key_check` for that table). These steps
+     are skipped only when this upgrade recorded the bookmark itself and every migration it applied is declared to
+     preserve references and referenced keys. An upgrade a new deployment takes over, a retry, and an upgrade without
+     that guarantee check every table; on a large Store this dominates upgrade time.
 
-  The second and third phases run in one invocation of the Store: a request that arrives meanwhile waits for them to
-  end, and never meets a partly applied schema. An upgrade that is interrupted resumes from where it stopped. An
-  upgrade waits for a backup dump or an import that is running, and starts when it ends.
+  The last step compares the recorded migrations with the code's and leaves readonly. A step is applied whole or not
+  at all, with the record of its progress, so a step that is lost (the invocation stopped, the Store restarted) runs
+  again from the last one that finished. Between migration steps the Store refuses every domain request
+  (`schema-pending`) and spools the inbox; between check steps it serves reads and sign-ins and refuses writes. A
+  request waits only for the step running when it arrives. An upgrade waits for a backup dump or an import that is
+  running, and goes on when it ends.
 
-- **If a phase fails**, the Store holds (`bookmark-failed`, `upgrade-failed` or `verify-failed`) and logs the reason
-  (`kopje.store.upgrade.failed`; [observability.md](observability.md) says where to find it). A held Store refuses
-  every request while `schema.status` is not `current`, and is readonly once it is. The hold stays until the next
-  deployment, or until you run `kopje-admin upgrade retry`. Nothing is lost while it holds: the inbox keeps spooling.
-  Fix the cause (or roll back, below), then retry or deploy.
+- **Dumps during an upgrade.** A dump (`kopje-admin dump` or the daily backup) is refused (`upgrade-in-progress`) while
+  an upgrade's steps run; the daily backup pauses, and its next run resumes once they end. The daily backup dumps the
+  Store only while its schema is current and no upgrade marker is left: when the upgrade is held with its marker, or the
+  schema diverged, its run fails with `store-not-ready`, and earlier backups are kept. A hold recorded after the marker
+  was deleted does not stop it. A Store held part way loses its daily backup until the hold clears even when the
+  migrations it has applied end at an earlier release's (whose catalog would import its dump). `kopje-admin dump` still
+  exports a held or diverged Store as a rescue copy; like any dump, it imports only into a release whose catalog lists
+  the migrations it records ([backup.md](backup.md#restore), step 4), which no release does when the upgrade
+  stopped between two releases' migrations. The Store knows the daily backup's dump by the op id its run saved before
+  asking, for as long as the run keeps it; a dump begun before this release's Store took over finishes as before, since
+  no step runs under its lease and so it cannot hold a part-applied range of this release's steps.
+
+- **If a step fails**, or is stopped three times, the Store holds (`bookmark-failed`, `upgrade-failed` or
+  `verify-failed`) and logs the reason (`kopje.store.upgrade.failed`; [observability.md](observability.md) says where to
+  find it). A held Store refuses every request while `schema.status` is not `current`, and is readonly once it is. The
+  hold stays until the next deployment, or until you run `kopje-admin upgrade retry`, which clears it and schedules the
+  upgrade; the upgrade then continues in the background (check `kopje-admin health`). Without a hold, the command only
+  schedules an unfinished upgrade and keeps its progress. A retry that clears a hold on an unfinished upgrade checks
+  every table again from the first, so a table whose check the CPU limit stopped is reached again after the others are
+  repeated, and stops again under the same limit: raise the limit first. One that clears a hold on a finished upgrade
+  answers that it is done. Nothing is lost while the Store holds: the inbox keeps spooling. Fix the
+  cause (or roll back, below), then retry or deploy.
 - **If the Store's schema has migrations the code does not know** (`schema-diverged`), for example after a rollback
   across a schema change, the Store refuses every request until the code and the schema match again.
 
@@ -116,8 +137,8 @@ What the instance answers follows from three values that `kopje-admin health` re
   and 503 where none was saved.
 - **`readonly: true`** means that the Store refuses writes. While `schema.status` is not `current`, it refuses reads
   and sign-ins too.
-- While the Store applies and verifies, a request waits for it to end, `kopje-admin health` included, and is then
-  answered by the row of the state the Store ends in.
+- Between the upgrade's steps, a request, `kopje-admin health` included, is answered at once by the row of the state
+  the Store is in; one that arrives during a step waits for that step.
 
 The table is the Store's own state. Maintenance the operator turns on (`MAINTENANCE`), a backup dump and an import
 refuse more on top of it ([backup.md](backup.md)).
@@ -126,30 +147,33 @@ refuse more on top of it ([backup.md](backup.md)).
 
 Examples, not a complete list: the table above says what the Store serves in whatever state it reports.
 
-| How the Store gets there                                                        | `schema.status` | `hold`            | `upgrading` |
-| ------------------------------------------------------------------------------- | --------------- | ----------------- | ----------- |
-| Migrations pending, none applied yet                                            | `pending`       | `null`            | `false`     |
-| Stopped while applying, until the next attempt                                  | `pending`       | `null`            | `true`      |
-| Stopped before verifying, until the next attempt                                | `current`       | `null`            | `true`      |
-| Held: `bookmark-failed`, before the upgrade is recorded                         | `pending`       | `bookmark-failed` | `false`     |
-| Held: `bookmark-failed`, once the upgrade is recorded                           | `pending`       | `bookmark-failed` | `true`      |
-| Held: `bookmark-failed` by an attempt that overlapped one that finished         | `current`       | `bookmark-failed` | `false`     |
-| Held: `bookmark-failed` by an attempt that overlapped one that failed to verify | `current`       | `bookmark-failed` | `true`      |
-| Held: `upgrade-failed`, a migration unapplied                                   | `pending`       | `upgrade-failed`  | `true`      |
-| Held: `upgrade-failed`, every migration applied                                 | `current`       | `upgrade-failed`  | `true`      |
-| Held: `upgrade-failed`, its state not read back, in the isolate that failed     | `pending`       | `upgrade-failed`  | `false`     |
-| Held: `verify-failed`, before verification is recorded                          | `current`       | `verify-failed`   | `true`      |
-| Held: `verify-failed`, once verification is recorded                            | `current`       | `verify-failed`   | `false`     |
-| Schema diverged                                                                 | `diverged`      | `null`            | `false`     |
-| Schema diverged, an upgrade left unfinished                                     | `diverged`      | `null`            | `true`      |
-| Upgraded                                                                        | `current`       | `null`            | `false`     |
+| How the Store gets there                                               | `schema.status` | `hold`            | `upgrading` |
+| ---------------------------------------------------------------------- | --------------- | ----------------- | ----------- |
+| Migrations pending, none applied yet                                   | `pending`       | `null`            | `false`     |
+| Between file steps                                                     | `pending`       | `null`            | `true`      |
+| A file step lost, until it runs again                                  | `pending`       | `null`            | `true`      |
+| Between check steps                                                    | `current`       | `null`            | `true`      |
+| A check step lost, until it runs again                                 | `current`       | `null`            | `true`      |
+| Held: `bookmark-failed`, before the upgrade is recorded                | `pending`       | `bookmark-failed` | `false`     |
+| Held: `bookmark-failed`, once the upgrade is recorded                  | `pending`       | `bookmark-failed` | `true`      |
+| Held: `upgrade-failed`, a migration unapplied                          | `pending`       | `upgrade-failed`  | `true`      |
+| Held: `upgrade-failed`, every migration applied                        | `current`       | `upgrade-failed`  | `true`      |
+| Held: `upgrade-failed`, the hold not read back by the step that failed | `pending`       | `upgrade-failed`  | `true`      |
+| Held: `upgrade-failed`, a file step lost 3 times                       | `pending`       | `upgrade-failed`  | `true`      |
+| Held: `verify-failed`, before verification is recorded                 | `current`       | `verify-failed`   | `true`      |
+| Held: `verify-failed`, once verification is recorded                   | `current`       | `verify-failed`   | `false`     |
+| Held: `verify-failed`, a table's check lost 3 times                    | `current`       | `verify-failed`   | `true`      |
+| Schema diverged                                                        | `diverged`      | `null`            | `false`     |
+| Schema diverged, an upgrade left unfinished                            | `diverged`      | `null`            | `true`      |
+| Upgraded                                                               | `current`       | `null`            | `false`     |
 
-`upgrading` is `true` from before the first migration is applied until the transaction that verifies the result. A
-storage error can be reported after its transaction committed (a timeout), so a hold comes with either value. Two
-attempts can overlap (the alarm and `kopje-admin upgrade retry`), and a hold the later one records lands on the schema
-the earlier one left. A rollback of the code across an upgrade that did not finish leaves `upgrading` `true` until the
-code and the schema match again. If the state cannot be read back after a hold is recorded, the isolate that failed
-takes every migration as pending until it ends; a new isolate reports the stored state.
+`upgrading` is `true` from the step that records the bookmark until the step that finishes the upgrade. A storage
+error can be reported after its transaction committed (a timeout), so a hold comes with either value. A rollback of the
+code across an upgrade that did not finish leaves `upgrading` `true` until the code and the schema match again. If the
+hold cannot be read back once it is recorded, or cannot be recorded, the step reads back what is stored: when that
+read shows the schema current with no upgrade and no hold left, the upgrade is done. Otherwise the step's error ends
+the invocation, after it tries to keep a wake-up in the alarm slot (a write that can fail too, and is logged), and the
+platform runs it again, which finds the hold or the step still to run; meanwhile the Store reports the stored state.
 
 ## Rolling back
 
@@ -201,13 +225,15 @@ days, so the bookmark must be younger than that.
 
    The Store restarts to apply it. The call answers `restoring`. A restore is refused while `media-rebuild` runs;
    after it, a media rebuild waits 20 minutes of maintenance again, and the remote media cache waits 20 minutes before
-   it checks its files again ([backup.md](backup.md)). Once the instance serves again (step 5), run
+   it checks its files again ([backup.md](backup.md)). Once the instance serves again (step 6), run
    `kopje-admin media-rebuild` ([backup.md](backup.md), "Restore"): a restore can bring back a video or audio upload
    whose files a sweep deleted after the bookmark, which the rebuild reports as `original-missing`.
 
-4. **Check** with `kopje-admin health`: `schema.status` is `current`, and `versionMatch` is true.
-5. **Remove `MAINTENANCE`** (or set it to `off`). The instance serves again; spooled inbox activities are replayed.
-6. **Pin the older version** in `package.json`, as above.
+4. **Run `kopje-admin upgrade retry`.** It resumes an upgrade the restore left unfinished, whatever the restored
+   alarm holds, and answers `done: true` when there is none.
+5. **Check** with `kopje-admin health`: `schema.status` is `current`, and `versionMatch` is true.
+6. **Remove `MAINTENANCE`** (or set it to `off`). The instance serves again; spooled inbox activities are replayed.
+7. **Pin the older version** in `package.json`, as above.
 
 To look up a bookmark for another time (within the 30 days), use `kopje-admin pitr bookmark --at <ISO 8601 time>`.
 A bookmark from after the upgrade has the newer schema, and the older code cannot use it.

@@ -14,7 +14,7 @@ import {
   serviceClaims,
   setTeamAccess,
 } from "./access-helpers";
-import { BUILD, migratedStore, testKernel } from "./helpers";
+import { BUILD, migratedStore, testKernel, upgradeAll } from "./helpers";
 import {
   ACCESS,
   ADMIN_EMAIL,
@@ -240,7 +240,7 @@ describe("upgrades during an import", () => {
     const next = [...MIGRATIONS, { name: "9999_probe", sql: "CREATE TABLE probe (a INTEGER)" }];
     await runInDurableObject(target, async (_instance, state) => {
       const kernel = testKernel(state, next);
-      expect(await kernel.upgrade()).toMatchObject({ ok: false, reason: "import-in-progress" });
+      expect(await upgradeAll(kernel)).toMatchObject({ ok: false, reason: "import-in-progress" });
       expect(state.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'probe'").one().n).toBe(0);
       await state.storage.deleteAlarm();
 
@@ -253,7 +253,7 @@ describe("upgrades during an import", () => {
       expect(await admin.importFinish(BUILD, ACCESS, id, splitDump(text).trailer)).toMatchObject({ ok: true });
       expect(await admin.importVerify(BUILD, ACCESS, id)).toMatchObject({ done: true, report: { ok: true } });
       expect(await state.storage.getAlarm()).toBeLessThanOrEqual(Date.now() + 1000);
-      expect(await kernel.upgrade()).toMatchObject({ ok: true, applied: ["9999_probe"] });
+      expect(await upgradeAll(kernel)).toMatchObject({ ok: true, applied: ["9999_probe"] });
     });
   });
 });

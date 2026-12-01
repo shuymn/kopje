@@ -12,6 +12,7 @@ import {
   replaceBootstrapRows,
   settingsFromRows,
 } from "./access-settings";
+import { readBackupState } from "./backup-state";
 import { DNS_NAME_OCTETS, normalizeDomain } from "./domain-name";
 import { CatalogError, readCatalog } from "./dump-catalog";
 import {
@@ -422,6 +423,21 @@ export class StoreAdmin {
             return { ok: true as const, header, headerLine: headerLine(header), cursor: initialCursor(running.id) };
           }
         }
+        // No dump starts while upgrade steps run: it would hold a schema between two releases. The scheduled backup's
+        // dump, known by the op id its run saved before asking (backup-state.ts), starts only once the upgrade is
+        // finished: a held or diverged Store can hold a part-applied range no release's catalog lists (docs/upgrade.md,
+        // OPS-5).
+        const upgrade = this.#kernel.upgradeStanding();
+        const scheduled = opId !== undefined && readBackupState(this.#sql).run?.dump?.opId === opId;
+        if (upgrade.running || (scheduled && !upgrade.settled && !upgrade.stuck)) {
+          return refuse(
+            "upgrade-in-progress",
+            "an upgrade is in progress; try again once health reports upgrading: false",
+          );
+        }
+        if (scheduled && !upgrade.settled) {
+          return refuse("store-not-ready", "the Store schema is not current; check health and retry the upgrade");
+        }
         if (running !== null) {
           return refuse(
             "dump-in-progress",
@@ -555,7 +571,7 @@ export class StoreAdmin {
     );
     if (outcome.ok) {
       this.#log({ event: "kopje.store.dump.finish", id: cursor.dump, aborted: outcome.aborted });
-      await this.#resumeDeferredUpgrade();
+      await this.#kernel.wakeAfterLease();
     }
     return outcome;
   }
@@ -577,7 +593,7 @@ export class StoreAdmin {
     });
     if (id !== null) {
       this.#log({ event: "kopje.store.dump.finish", id, aborted: true });
-      await this.#resumeDeferredUpgrade();
+      await this.#kernel.wakeAfterLease();
     }
     return { ok: true, aborted: id !== null };
   }
@@ -976,7 +992,7 @@ export class StoreAdmin {
       return asRefusal(error);
     }
     if (outcome.ok && outcome.progress?.state === "verified") {
-      await this.#resumeDeferredUpgrade();
+      await this.#kernel.wakeAfterLease();
     }
     return outcome;
   }
@@ -1062,13 +1078,13 @@ export class StoreAdmin {
       });
       if (started === null) {
         // Answered from the receipt: the wake-up of a deferred upgrade may have been lost with the first answer.
-        await this.#resumeDeferredUpgrade();
+        await this.#kernel.wakeAfterLease();
         return { ok: true, done: true, progress: null };
       }
       for (let step = 0; step < maxSteps; step++) {
         const outcome = this.#transaction(() => this.#resetStep(id));
         if (outcome === "done") {
-          await this.#resumeDeferredUpgrade();
+          await this.#kernel.wakeAfterLease();
           return { ok: true, done: true, progress: null };
         }
         if (outcome === "unlinked") {
@@ -1764,13 +1780,6 @@ export class StoreAdmin {
       return record === null ? null : progressOf(record);
     } catch {
       return null;
-    }
-  }
-
-  async #resumeDeferredUpgrade(): Promise<void> {
-    const state = await this.#kernel.state();
-    if (state.schema.status !== "current" || state.upgrading) {
-      await this.#ctx.storage.setAlarm(this.#now());
     }
   }
 

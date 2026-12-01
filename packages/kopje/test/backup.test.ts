@@ -1,6 +1,6 @@
 import { Decrypter, Encrypter, generateX25519Identity, identityToRecipient } from "age-encryption";
 import { AwsV4Signer } from "aws4fetch";
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -31,6 +31,7 @@ import { seedEmojiRow } from "./local-emoji-helpers";
 import { copyConfig, importViaRpc, memoryIO, seedStore, tableSnapshot } from "./ops-helpers";
 import { S3Mock } from "./s3-mock";
 import { signatureOf } from "./sigv4";
+import { recordStoreAlarms } from "./upgrade-observe";
 
 // The scheduled encrypted backup (DATA-4, DATA-9, DATA-10, OPS-5), against the real Store and an in-memory S3
 // that verifies SigV4 signatures.
@@ -1305,6 +1306,89 @@ describe("backupFinishDump (OPS-5)", () => {
     expect(await membership(store)).toEqual(captured);
     expect(await frozen(store)).toBe(false);
   });
+});
+
+describe("backup during an upgrade (OPS-5)", () => {
+  const manifests = (h: Harness) => keysUnder(h, PREFIX).filter((key) => key.endsWith("/manifest.json.age"));
+  const failures = (h: Harness) => h.logs.filter((e) => e.event === "kopje.backup.failed");
+
+  // The Store's upgrade state as stored: a marker, a hold, and whether the last shipped migration is recorded.
+  async function seedUpgrade(store: StoreStub, seed: { marker: boolean; hold: string | null; dropLast: boolean }) {
+    await recordStoreAlarms(store);
+    await runInDurableObject(store, (_instance, state) => {
+      const sql = state.storage.sql;
+      if (seed.marker) {
+        const marker = { build: BUILD, bookmark: "b", at: 0, plan: null, step: null };
+        sql.exec("INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('upgrade', ?)", JSON.stringify(marker));
+      }
+      if (seed.hold !== null) {
+        const hold = { reason: seed.hold, build: BUILD, detail: "seeded", at: 0 };
+        sql.exec("INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('hold', ?)", JSON.stringify(hold));
+      }
+      if (seed.dropLast) {
+        sql.exec("DELETE FROM kopje_migrations WHERE name = ?", LATEST_MIGRATION!);
+      }
+    });
+  }
+
+  it("pauses while upgrade steps run, keeps the earlier backups, and completes once they end", async () => {
+    const h = await harness();
+    expect(await h.run()).toBe("done");
+    const earlier = manifests(h);
+    expect(earlier).toHaveLength(1);
+    h.clock.now += DAY;
+    // Between check steps: every file applied, the marker kept.
+    await seedUpgrade(h.store, { marker: true, hold: null, dropLast: false });
+    expect(await h.run()).toBe("paused");
+    expect(failures(h)).toEqual([]);
+    expect(await backupState(h.store)).toMatchObject({ retryAt: null, lastFailure: null, run: { stage: "dump" } });
+    expect(manifests(h)).toEqual(earlier);
+    // The Store's alarm runs the steps to the end; the next tick resumes the run.
+    await h.store.health(BUILD);
+    for (let n = 0; n < 1000 && (await runDurableObjectAlarm(h.store)); n += 1) {
+      // one step per invocation
+    }
+    expect(await h.store.health(BUILD)).toMatchObject({ upgrading: false, readonly: false });
+    h.clock.now += 5 * MINUTE;
+    expect(await h.run()).toBe("done");
+    expect(manifests(h)).toHaveLength(2);
+  }, 60_000);
+
+  it("fails without a dump while the upgrade is held part way, and keeps the earlier backups", async () => {
+    const h = await harness();
+    expect(await h.run()).toBe("done");
+    const earlier = manifests(h);
+    h.clock.now += DAY;
+    // A file step lost three times leaves this: the last file unrecorded, the marker kept, and the hold.
+    await seedUpgrade(h.store, { marker: true, hold: "upgrade-failed", dropLast: true });
+    expect(await h.run()).toBe("failed");
+    expect(await backupState(h.store)).toMatchObject({
+      lastFailure: { stage: "dump", reason: "dump-store-not-ready" },
+      retryAt: NOW + DAY + 60 * MINUTE,
+    });
+    expect(manifests(h)).toEqual(earlier);
+    expect(await frozen(h.store)).toBe(false);
+
+    // A runner of an earlier release asks with its own build and the op id its run saved, and nothing else: refused
+    // the same way.
+    const saved = (await backupState(h.store)).run?.dump?.opId;
+    expect(saved).toEqual(expect.any(String));
+    expect(await h.store.dumpStart("earlier-release", 60, saved)).toMatchObject({ ok: false, code: "store-not-ready" });
+    // Without an op id, or with another, it is an operator's rescue dump of the held Store.
+    for (const opId of [undefined, "operator-rescue-1"]) {
+      const rescue = await h.store.dumpStart(BUILD, 60, opId);
+      expect(rescue).toMatchObject({ ok: true });
+      expect(await h.store.dumpFinish(BUILD, rescue.ok ? rescue.cursor : null, true)).toMatchObject({ ok: true });
+    }
+  }, 60_000);
+
+  it("keeps the daily backup of a Store held after its verification committed", async () => {
+    const h = await harness();
+    // The schema current and no marker: only the hold, which writes are refused by and reads are not.
+    await seedUpgrade(h.store, { marker: false, hold: "verify-failed", dropLast: false });
+    expect(await h.run()).toBe("done");
+    expect(manifests(h)).toHaveLength(1);
+  }, 60_000);
 });
 
 describe("backup failures (OPS-5, DATA-9)", () => {

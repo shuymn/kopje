@@ -1,5 +1,5 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
 import { PIN_LIMIT } from "../src/domain/activities";
@@ -29,7 +29,7 @@ import {
   mediaDescriptionSql,
 } from "../src/platform/stored-bounds";
 import { ACCOUNT_EMOJIS_FULL, STATUS_EMOJIS_FULL } from "./emoji-fixtures";
-import { BUILD, freshStore, MIGRATION_NAMES, migratedStore, rejectionOf, testKernel } from "./helpers";
+import { BUILD, freshStore, MIGRATION_NAMES, migratedStore, rejectionOf, testKernel, upgradeAll } from "./helpers";
 import {
   ACCESS,
   ADMIN_AUD,
@@ -197,9 +197,9 @@ describe("dump", () => {
   it("round-trips a Store upgraded to 0026_streaming with notifications written before it", async () => {
     const source = freshStore();
     const before = MIGRATIONS.slice(0, MIGRATION_NAMES.indexOf("0026_streaming"));
-    await runInDurableObject(source, (_instance, state) => testKernel(state, before).upgrade());
+    await runInDurableObject(source, (_instance, state) => upgradeAll(testKernel(state, before)));
     await seedStore(source, 3);
-    await runInDurableObject(source, (_instance, state) => testKernel(state).upgrade());
+    await runInDurableObject(source, (_instance, state) => upgradeAll(testKernel(state)));
     const { text } = await dumpViaRpc(source);
     const target = await migratedStore();
     await copyConfig(source, target);
@@ -214,14 +214,14 @@ describe("dump", () => {
   async function restoredBefore(
     migration: string,
     seed: (sql: SqlStorage) => void,
-    check: (sql: SqlStorage, upgrade: () => ReturnType<ReturnType<typeof testKernel>["upgrade"]>) => Promise<void>,
+    check: (sql: SqlStorage, upgrade: () => ReturnType<typeof upgradeAll>) => Promise<void>,
   ): Promise<StoreStub> {
     const before = MIGRATIONS.slice(0, MIGRATION_NAMES.indexOf(migration));
     const options = { source: { build: BUILD, version: "test" }, log: () => {} };
     const source = freshStore();
     const text = await runInDurableObject(source, async (_instance, state) => {
       await state.storage.deleteAlarm();
-      expect(await testKernel(state, before).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(testKernel(state, before))).toMatchObject({ ok: true });
       seed(state.storage.sql);
       const dumping = new StoreAdmin(state, testKernel(state, before), options);
       return (
@@ -237,7 +237,7 @@ describe("dump", () => {
     await runInDurableObject(target, async (_instance, state) => {
       const sql = state.storage.sql;
       await state.storage.deleteAlarm();
-      expect(await testKernel(state, before).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(testKernel(state, before))).toMatchObject({ ok: true });
       for (const [name, value] of Object.entries({
         access_team_domain: TEAM_DOMAIN,
         access_admin_aud: ADMIN_AUD,
@@ -267,7 +267,7 @@ describe("dump", () => {
           break;
         }
       }
-      await check(sql, () => testKernel(state, MIGRATIONS.slice(0, before.length + 1)).upgrade());
+      await check(sql, () => upgradeAll(testKernel(state, MIGRATIONS.slice(0, before.length + 1))));
     });
     return target;
   }
@@ -293,7 +293,7 @@ describe("dump", () => {
       async () => {},
     );
     const pending = await runInDurableObject(restored, async (_instance, state) => {
-      expect(await testKernel(state).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(testKernel(state))).toMatchObject({ ok: true });
       return state.storage.sql
         .exec<{ n: number }>("SELECT count(*) AS n FROM oauth_clients WHERE authorized = 0 AND id GLOB 'app-*'")
         .one().n;
@@ -337,7 +337,7 @@ describe("dump", () => {
       },
     );
     await runInDurableObject(restored, async (_instance, state) => {
-      expect(await testKernel(state).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(testKernel(state))).toMatchObject({ ok: true });
     });
     const { text } = await dumpViaRpc(restored, 64 * 1024);
     const target = await migratedStore();
@@ -1544,7 +1544,7 @@ describe("dump", () => {
       },
     );
     await runInDurableObject(restored, async (_instance, state) => {
-      expect(await testKernel(state).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(testKernel(state))).toMatchObject({ ok: true });
     });
     const { text } = await dumpViaRpc(restored, 64 * 1024);
     const target = await migratedStore();
@@ -1869,7 +1869,7 @@ describe("dump", () => {
       },
     );
     await runInDurableObject(restored, async (_instance, state) => {
-      expect(await testKernel(state).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(testKernel(state))).toMatchObject({ ok: true });
     });
     const { text } = await dumpViaRpc(restored, 64 * 1024);
     const target = await migratedStore();
@@ -2359,7 +2359,7 @@ describe("dump", () => {
     const started = await store.dumpStart(BUILD);
     if (!started.ok) throw new Error(started.message);
     await runInDurableObject(store, async (_instance, state) => {
-      const result = await testKernel(state).upgrade();
+      const result = await upgradeAll(testKernel(state));
       expect(result).toMatchObject({ ok: false, reason: "dump-in-progress" });
       expect(state.storage.sql.exec("SELECT count(*) AS n FROM kopje_migrations").one().n).toBe(0);
       expect(await state.storage.getAlarm()).toBeGreaterThan(Date.now() + 60_000);
@@ -2370,11 +2370,9 @@ describe("dump", () => {
       const alarm = await state.storage.getAlarm();
       expect(alarm === null || alarm <= Date.now() + 1000).toBe(true);
     });
-    await runDurableObjectAlarm(store);
-    // The alarm may already be running on its own, awaiting the bookmark, when the test asks for it.
-    await vi.waitFor(async () =>
-      expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: false }),
-    );
+    // One step per alarm invocation, each scheduling the next, until the last deletes the alarm.
+    await driveUpgrade(store);
+    expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: false });
   });
 
   it("releases the freeze when the lease expires and refuses to continue that dump", async () => {
@@ -2843,6 +2841,16 @@ describe("maintenance flag", () => {
   });
 });
 
+// Runs the Store's alarm until none is set: an upgrade's steps, one per invocation.
+async function driveUpgrade(store: StoreStub): Promise<void> {
+  for (let n = 0; n < 1000; n += 1) {
+    if (!(await runDurableObjectAlarm(store))) {
+      return;
+    }
+  }
+  throw new Error("the upgrade's alarm never stopped");
+}
+
 describe("upgrade retry", () => {
   it("re-runs a held upgrade of the same build without a deploy", async () => {
     const store = freshStore();
@@ -2852,12 +2860,15 @@ describe("upgrade retry", () => {
           if (phase === "apply") throw new Error("boom");
         },
       });
-      expect(await failing.upgrade()).toMatchObject({ ok: false, reason: "upgrade-failed" });
+      expect(await upgradeAll(failing)).toMatchObject({ ok: false, reason: "upgrade-failed" });
     });
     expect(await store.health(BUILD)).toMatchObject({ hold: "upgrade-failed" });
     expect(toStoreUnavailable(await rejectionOf(store.retryUpgrade("other")))?.reason).toBe("version-mismatch");
-    expect(await store.retryUpgrade(BUILD)).toMatchObject({ ok: true, applied: MIGRATION_NAMES });
+    expect(await store.retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+    expect(await store.health(BUILD)).toMatchObject({ hold: null, upgrading: true });
+    await driveUpgrade(store);
     expect(await store.health(BUILD)).toMatchObject({ hold: null, readonly: false, schema: { status: "current" } });
+    expect((await store.health(BUILD)).schema.applied).toEqual(MIGRATION_NAMES);
   });
 });
 

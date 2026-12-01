@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
-import { freshStore, testKernel as kernel } from "./helpers";
+import { freshStore, testKernel as kernel, upgradeAll } from "./helpers";
 import { BREAK_WITNESSES } from "./migration-fixtures";
 import { declaredObjects, forbiddenProblem, unchangedProblem } from "./migration-sql";
 
@@ -352,7 +352,7 @@ describe.each(DECLARED.map((m) => [m.name]))("%s applied to a populated Store", 
     await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
       await state.storage.deleteAlarm();
-      expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
       const [local, remote, status, reply] = [
         "100000000000000001",
         "100000000000000002",
@@ -394,7 +394,7 @@ describe.each(DECLARED.map((m) => [m.name]))("%s applied to a populated Store", 
 
       expect(
         await schemaProblem(sql, MIGRATIONS[at]!.sql, async () => {
-          expect(await kernel(state, MIGRATIONS.slice(0, at + 1)).upgrade()).toMatchObject({
+          expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at + 1)))).toMatchObject({
             ok: true,
             applied: [name],
           });
@@ -462,13 +462,13 @@ describe("the references of the schema a declared file runs on", () => {
       let pairs = 0;
       for (const [at, m] of MIGRATIONS.entries()) {
         if (m.foreignKeys === "unchanged") {
-          expect(await kernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+          expect(await upgradeAll(kernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
           const found = mismatches(sql);
           wrong.push(...found.wrong.map((w) => `before ${m.name}: ${w}`));
           pairs = found.pairs;
         }
       }
-      expect(await kernel(state).upgrade()).toMatchObject({ ok: true });
+      expect(await upgradeAll(kernel(state))).toMatchObject({ ok: true });
       const latest = mismatches(sql);
       wrong.push(...latest.wrong.map((w) => `latest: ${w}`));
       expect(wrong).toEqual([]);
