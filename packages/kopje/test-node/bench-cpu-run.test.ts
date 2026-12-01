@@ -1165,14 +1165,38 @@ describe("arming, restoring and the Store's own counts", () => {
     let events = 0;
     const read = w.cloud.events.bind(w.cloud);
     w.cloud.events = (since: number) => {
-      events += 1;
-      w.ctx.signal.aborted = true;
+      // Interrupted at the chain's first Tail read (the Tail proof's reads come before the arm).
+      if (w.cloud.methods().includes("start")) {
+        events += 1;
+        w.ctx.signal.aborted = true;
+      }
       return read(since);
     };
     expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
     expect(events).toBe(1);
     expect(w.cloud.calls.filter((c) => c.method === "start").map((c) => c.args[2])).toEqual(["normal"]);
     expect(journalOf(w)).toBeNull();
+  });
+
+  it("arms nothing when interrupted while it waits for the Store to run this deploy", async () => {
+    const w = await seeded();
+    w.cloud.beforeCall = (_store, method) => {
+      if (
+        method === "probe" &&
+        w.cloud.deploys.length > 0 &&
+        w.cloud.methods().filter((m) => m === "probe").length > 1
+      ) {
+        w.ctx.signal.aborted = true;
+      }
+    };
+    const store = w.cloud.store("kept");
+    const handle = store.handle.bind(store);
+    store.handle = (method: string, args: unknown[]) => {
+      const answer = handle(method, args);
+      return method === "probe" ? { ...(answer as object), version: "an-older-version" } : answer;
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
+    expect(w.cloud.methods()).not.toContain("start");
   });
 
   it("arms no marker path when interrupted after the normal path's traces were read", async () => {
@@ -1899,18 +1923,67 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
     expect(written.received).toEqual([expect.objectContaining({ batch: expect.any(Object) })]);
   });
 
-  it("arms nothing when the Store runs another version than this deploy's", async () => {
-    const w = await seeded();
+  // The Store answers the previous version to its first `stale` probes after the deploy.
+  const staleFor = (w: World, stale: number) => {
     const store = w.cloud.store("kept");
     const handle = store.handle.bind(store);
+    let probes = 0;
+    let deployed = 0;
     store.handle = (method: string, args: unknown[]) => {
       const answer = handle(method, args);
-      return method === "probe" ? { ...(answer as object), version: "an-older-version" } : answer;
+      if (w.cloud.deploys.length !== deployed) {
+        deployed = w.cloud.deploys.length;
+        probes = 0;
+      }
+      if (method !== "probe" || w.cloud.methods().includes("start")) {
+        return answer;
+      }
+      probes += 1;
+      return probes <= stale ? { ...(answer as object), version: "an-older-version" } : answer;
+    };
+  };
+
+  it("arms nothing when the Store keeps another version than this deploy's past the wait", async () => {
+    const w = await seeded();
+    staleFor(w, Infinity);
+    const deployed = () => w.cloud.clock;
+    let from = -1;
+    const deploy = w.cloud.deploy.bind(w.cloud);
+    w.cloud.deploy = (configs) => {
+      from = deployed();
+      return deploy(configs);
     };
     expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
-      /the Store runs version an-older-version, not this deploy's fake-version: nothing was armed/,
+      `the Store runs version an-older-version, not this deploy's fake-version, after ${w.ctx.timings.versionMs / 1000} s: nothing was armed`,
     );
     expect(w.cloud.methods()).not.toContain("start");
+    const { versionMs, tailProofMs, pollMs } = w.ctx.timings;
+    expect(w.cloud.clock - from).toBeGreaterThanOrEqual(versionMs);
+    expect(w.cloud.clock - from).toBeLessThanOrEqual(tailProofMs + versionMs + pollMs);
+  });
+
+  it("caps each version read: one that never answers is followed by the next", async () => {
+    const w = await seeded();
+    const call = w.cloud.call.bind(w.cloud);
+    let hung = false;
+    w.cloud.call = (store: string, method: string, args: unknown[]) => {
+      if (method === "probe" && w.cloud.deploys.length > 0 && !hung) {
+        hung = true;
+        return new Promise<never>(() => {});
+      }
+      return call(store, method, args);
+    };
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(hung).toBe(true);
+  });
+
+  it("arms once the Store runs this deploy's version, every version read before the arm", async () => {
+    const w = await seeded();
+    staleFor(w, 3);
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    const methods = w.cloud.methods("kept");
+    const firstStart = methods.indexOf("start");
+    expect(methods.slice(0, firstStart).filter((m) => m === "probe").length).toBeGreaterThanOrEqual(4);
   });
 
   it("keeps waiting for the restored Store past a read that never answers", async () => {

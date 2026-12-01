@@ -115,7 +115,8 @@ const SEED_ESTIMATE_ROWS = 21_000_000;
 const RELEASE_SCALE = 0.1;
 
 // The driver's waits (D4): the poll, a chain's deadline, how long a measured chain may show no new trace before the Store
-// is read, the Tail's quiet time and deadline, a restore's deadline, how
+// is read, one call's cap, the Tail's proof, how long a fresh deploy's Store may keep the previous version, the Tail's
+// quiet time and deadline, a restore's deadline, how
 // long a promote's recovery waits for a chain still running, and how long Q4 watches for late alarms.
 const TIMINGS = {
   pollMs: 5_000,
@@ -123,6 +124,7 @@ const TIMINGS = {
   stallMs: 60_000,
   callMs: 30_000,
   tailProofMs: 2 * 60_000,
+  versionMs: 2 * 60_000,
   quietMs: 60_000,
   tailMs: 10 * 60_000,
   restoreMs: 2 * 60_000,
@@ -817,6 +819,43 @@ async function proveTail(ctx, versionId) {
 }
 
 /**
+ * The Store's probe once it runs this deploy, which it must before anything is armed: an object that kept an older
+ * version would trace under that version's id. A Store object has been seen to keep the previous version a while after
+ * a deploy (#1761, runs 17 and 32), so the driver probes it every `pollMs`, each call capped, for up to `versionMs`, and
+ * refuses when it never does. Nothing is armed meanwhile, so no read falls in a chain's window.
+ * @param {Ctx} ctx
+ * @param {string} store
+ * @param {string[]} names
+ * @param {string | null} versionId
+ * @returns {Promise<Probe>}
+ */
+async function probeOnVersion(ctx, store, names, versionId) {
+  const until = ctx.clock() + ctx.timings.versionMs;
+  const left = () => until - ctx.clock();
+  /** @type {unknown} */
+  let seen = "no answer";
+  for (;;) {
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
+    const probe = await capped(ctx, Math.max(1, left()), (o) => probeOf(ctx, store, names, null, o));
+    if (probe !== CAPPED) {
+      if (ctx.ship.local === true || probe.version === versionId) {
+        return probe;
+      }
+      seen = probe.version;
+    }
+    if (left() <= 0) {
+      throw new Error(
+        `the Store runs version ${String(seen)}, not this deploy's ${String(versionId)}, after ` +
+          `${ctx.timings.versionMs / 1000} s: nothing was armed; measure again`,
+      );
+    }
+    await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
+  }
+}
+
+/**
  * Arms one path, waits for its chain and its traces, and judges it.
  * @param {Ctx} ctx
  * @param {MeasureJournal} journal
@@ -1087,14 +1126,7 @@ export async function measure(ctx, options) {
   const { versionId } = await deploy(ctx, { synthetic, fault: options.fault });
   await proveTail(ctx, versionId);
   const names = [...namedIdentifiers(synthetic === undefined ? texts : [...texts, synthetic])];
-  const probe = await probeOf(ctx, store, names);
-  // The Store must run this deploy: an object that kept an older version would trace under that version's id.
-  if (ctx.ship.local !== true && probe.version !== versionId) {
-    throw new Error(
-      `the Store runs version ${String(probe.version)}, not this deploy's ${String(versionId)}: nothing was armed; ` +
-        "measure again",
-    );
-  }
+  const probe = await probeOnVersion(ctx, store, names, versionId);
   requireLedger(probe.ledger, previous, tags);
   requireAtRest(probe, baseline);
   requireBuildCarries(probe, refCatalog);

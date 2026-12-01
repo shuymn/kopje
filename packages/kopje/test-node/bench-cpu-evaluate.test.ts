@@ -324,7 +324,7 @@ describe("binding and completeness (C4)", () => {
       return last.eventTimestamp! + (last.wallTime as number);
     };
     const canceled = (over: Partial<TraceRow> = {}): TraceRow => ({
-      eventTimestamp: end() + 1,
+      eventTimestamp: end() + 3,
       scheduledTime: end() - 500,
       cpuTime: 0,
       wallTime: 2,
@@ -344,6 +344,7 @@ describe("binding and completeness (C4)", () => {
     it.each([
       ["before the chain's end", { eventTimestamp: end() - 1 }],
       ["in the chain's last millisecond", { eventTimestamp: end() }],
+      ["within the truncations' 2 ms after the recorded end", { eventTimestamp: end() + 2 }],
       ["with CPU", { cpuTime: 1 }],
       ["with a line", { logs: [{ event: "kopje.store.upgrade.step" }] }],
       ["with a line the collector filtered out", { logCount: 1 }],
@@ -365,9 +366,12 @@ describe("binding and completeness (C4)", () => {
     });
 
     it("fails one that a bound invocation's line logged after, or when one has no log times", () => {
-      const lateLine = rows().map((row, i) => (i === 0 ? { ...row, logTimes: [end() + 5] } : row));
+      const lateLine = rows().map((row, i) => (i === 0 ? { ...row, logTimes: row.logs.map(() => end() + 5) } : row));
       expect(judge([...lateLine, canceled()], { versionId: "v" }).verdict).toBe("failed");
       expect(judge([...lateLine, canceled({ eventTimestamp: end() + 6 })], { versionId: "v" }).verdict).toBe("pass");
+      // Lines kept without their log times: the last moment is not known.
+      const timesLost = rows().map((row, i) => (i === 0 ? { ...row, logTimes: [] } : row));
+      expect(judge([...timesLost, canceled()], { versionId: "v" }).verdict).toBe("failed");
       const untimed = rows().map((row, i) => {
         if (i !== 0) {
           return row;

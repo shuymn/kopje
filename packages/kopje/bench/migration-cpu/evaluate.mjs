@@ -483,11 +483,12 @@ export function evaluatePath({
     );
   }
   // The chain's last moment: the latest end of a bound invocation, or of a line one logged (Infinity when one has no
-  // time or no log times).
+  // time, or not a log time for each kept line). workerd truncates the start and the wall time to the millisecond each
+  // on its own, so an end may be up to 2 ms later than their sum.
   const chainEnd = Math.max(
     ...ours.map((row) =>
-      row.eventTimestamp !== null && typeof row.wallTime === "number" && row.logTimes !== undefined
-        ? Math.max(row.eventTimestamp + row.wallTime, ...row.logTimes)
+      row.eventTimestamp !== null && typeof row.wallTime === "number" && row.logTimes?.length === row.logs.length
+        ? Math.max(row.eventTimestamp + row.wallTime + END_SLACK_MS, ...row.logTimes)
         : Infinity,
     ),
   );
@@ -521,6 +522,10 @@ export function evaluatePath({
   const largest = steps.toSorted((a, b) => b.cpuTime - a.cpuTime)[0] ?? null;
   return { verdict, failed, incomplete, steps, largest, other, afterChain: afterChain.length, threshold };
 }
+
+// How much later than its recorded start plus wall time an invocation may have ended: each is truncated to the
+// millisecond on its own (workerd's trace.c++).
+const END_SLACK_MS = 2;
 
 /**
  * Whether an unidentified alarm trace is a delivery the platform canceled after the chain had ended (#1761, run 20):
