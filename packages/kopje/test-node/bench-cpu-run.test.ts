@@ -43,6 +43,7 @@ import {
   MONTH_LIMIT_ROWS,
   monotonicNow,
   noteChild,
+  releaseLock,
   TAKEOVER_STALE_MS,
   takeLock,
 } from "../bench/migration-cpu/state.mjs";
@@ -1498,6 +1499,42 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
     takeLock(dir, 40, (pid) => pid === 40);
     expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 40 });
     expect(existsSync(join(dir, "lock.takeover"))).toBe(false);
+  });
+
+  it("never clears a live holder's takeover file, however old, nor a fresh one with no holder", () => {
+    const dir = mkdtempSync(join(base, "takeover-"));
+    takeLock(dir, 10, () => false);
+    const old = (Date.now() - TAKEOVER_STALE_MS - 1_000) / 1_000;
+    // A takeover by 11, paused past the bound while alive.
+    writeFileSync(join(dir, "lock.takeover"), JSON.stringify({ pid: 11 }));
+    utimesSync(join(dir, "lock.takeover"), old, old);
+    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/taking the lock over/);
+    // One being written: no holder yet, and younger than the bound.
+    writeFileSync(join(dir, "lock.takeover"), "");
+    expect(() => takeLock(dir, 30, () => false)).toThrow(/taking the lock over/);
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10 });
+  });
+
+  it("stays held at release while a wrangler the holder started runs", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    takeLock(dir, 10, () => false);
+    noteChild(dir, 10, 11, true);
+    releaseLock(dir, 10, (pid) => pid === 11);
+    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/another command runs \(pid 11/);
+    releaseLock(dir, 10, () => false);
+    expect(existsSync(join(dir, "lock"))).toBe(false);
+  });
+
+  it("lets no second command reserve writes while the first holds the lock", async () => {
+    const w = await seeded();
+    const before = readFileSync(join(w.root, "spend.json"), "utf8");
+    takeLock(w.root, 4242, () => false);
+    const second = next(w, { isAlive: (pid) => pid === 4242 });
+    expect(await rejection(locked(second.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      /another command runs \(pid 4242/,
+    );
+    expect(readFileSync(join(w.root, "spend.json"), "utf8")).toBe(before);
+    expect(w.cloud.deploys).toHaveLength(0);
   });
 
   it("names both paths of a staged rename among the dirty inputs", () => {

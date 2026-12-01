@@ -1304,7 +1304,7 @@ export function verify(ctx, { ref, digest }) {
   try {
     return verifyLocked(ctx, { ref, digest });
   } finally {
-    releaseLock(ctx.root, ctx.pid);
+    releaseLock(ctx.root, ctx.pid, ctx.isAlive);
   }
 }
 
@@ -1901,7 +1901,7 @@ async function lockedOnly(ctx, body) {
   try {
     return await body(ctx);
   } finally {
-    releaseLock(ctx.root, ctx.pid);
+    releaseLock(ctx.root, ctx.pid, ctx.isAlive);
   }
 }
 
@@ -1944,7 +1944,7 @@ export async function locked(ctx, body) {
     throw error;
   } finally {
     if (!crashed) {
-      releaseLock(ctx.root, ctx.pid);
+      releaseLock(ctx.root, ctx.pid, ctx.isAlive);
     }
   }
 }

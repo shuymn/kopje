@@ -160,8 +160,10 @@ function holderOf(file) {
 export const TAKEOVER_STALE_MS = 60_000;
 
 /**
- * Removes a takeover file a process left when it died during the takeover: its holder is dead, or the file (empty when
- * it died before writing it) is older than TAKEOVER_STALE_MS. Answers whether it was removed.
+ * Removes a takeover file a process left when it died during the takeover: its holder is dead, or, when no holder can be
+ * read (the file is empty when it died before writing it), the file is older than TAKEOVER_STALE_MS. A live holder's is
+ * never removed, however old: a takeover paused that long still finishes, and two would then hold the lock. Answers
+ * whether it was removed.
  * @param {string} takeover
  * @param {(pid: number) => boolean} isAlive
  */
@@ -174,8 +176,7 @@ function clearStaleTakeover(takeover, isAlive) {
   } catch {
     // Gone, or empty: judged by its age.
   }
-  const dead = holder?.pid !== undefined && !isAlive(holder.pid);
-  if (!dead && age <= TAKEOVER_STALE_MS) {
+  if (holder?.pid !== undefined ? isAlive(holder.pid) : age <= TAKEOVER_STALE_MS) {
     return false;
   }
   rmSync(takeover, { force: true });
@@ -244,13 +245,16 @@ export function noteChild(dir, pid, child, running) {
 }
 
 /**
+ * Releases `pid`'s lock, unless a wrangler it started still runs: the lock then stays, held by that process (takeLock).
  * @param {string} dir
  * @param {number} pid
+ * @param {(pid: number) => boolean} isAlive
  */
-export function releaseLock(dir, pid) {
+export function releaseLock(dir, pid, isAlive) {
   const file = join(dir, "lock");
   try {
-    if (/** @type {{ pid?: number } | null} */ (readJson(file))?.pid === pid) {
+    const holder = /** @type {{ pid?: number, children?: number[] } | null} */ (readJson(file));
+    if (holder?.pid === pid && !(holder.children ?? []).some((child) => isAlive(child))) {
       rmSync(file, { force: true });
     }
   } catch {

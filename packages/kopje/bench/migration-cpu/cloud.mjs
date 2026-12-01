@@ -147,11 +147,17 @@ export function wrangler(state, cwd, args, env) {
       try {
         noteChild(state, process.pid, pid, true);
       } catch (error) {
-        // Unrecorded, the child could outlive this command unseen by the lock: stop it, and answer only once it is gone.
-        child.kill("SIGKILL");
+        // Unrecorded, the child could outlive this command unseen by the lock: stop it, and answer only once it is gone,
+        // whatever the kill reports (its close comes when it ends).
+        child.on("error", () => {});
         child.on("close", (_code, signal) =>
           done({ code: null, output: `wrangler's pid could not be recorded (${String(error)}); stopped by ${signal}` }),
         );
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // The close still answers.
+        }
         return;
       }
       child.on("close", () => noteChild(state, process.pid, pid, false));

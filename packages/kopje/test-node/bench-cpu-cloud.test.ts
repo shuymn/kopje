@@ -1,10 +1,11 @@
+import { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { type Configs, ready, rpc, wrangler, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
 import { releaseLock, takeLock } from "../bench/migration-cpu/state.mjs";
@@ -365,7 +366,7 @@ describe("a wrangler process in the lock", () => {
       expect(lock().children).toEqual([expect.any(Number)]);
       expect((await ran).code).toBe(0);
       expect(lock().children).toEqual([]);
-      releaseLock(dir, process.pid);
+      releaseLock(dir, process.pid, () => false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -381,6 +382,27 @@ describe("a wrangler process in the lock", () => {
       expect(ran.code).toBeNull();
       expect(ran.output).toMatch(/could not be recorded .*; stopped by SIGKILL$/);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is answered only once it has closed when the kill itself fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-cpu-lock-"));
+    const kill = vi.spyOn(ChildProcess.prototype, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    });
+    try {
+      takeLock(dir, process.pid, () => false);
+      mkdirSync(join(dir, "lock.tmp"));
+      const ran = await wrangler(dir, dir, ["--version"], { ...process.env, WRANGLER_SEND_METRICS: "false" });
+      expect(kill).toHaveBeenCalled();
+      // Not killed: it ran to its own end, and only then was answered.
+      expect(ran).toMatchObject({
+        code: null,
+        output: expect.stringMatching(/could not be recorded .*; stopped by null$/),
+      });
+    } finally {
+      kill.mockRestore();
       rmSync(dir, { recursive: true, force: true });
     }
   });
