@@ -76,6 +76,7 @@
     "bench:scan": "vitest run -c vitest.scan-bench.config.ts --silent=false",
     "bench:annual-report": "vitest run -c vitest.annual-report-bench.config.ts --silent=false",
     "bench:held-output": "node bench/held-output/run.mjs",
+    "bench:migration-cpu": "node bench/migration-cpu/run.mjs",
     "bench:store-baseline": "node bench/store-baseline/run.mjs",
     "types": "wrangler types --include-runtime=false",
     "assets": "node scripts/build-assets.mjs",

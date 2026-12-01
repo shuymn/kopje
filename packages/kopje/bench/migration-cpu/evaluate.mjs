@@ -1,0 +1,344 @@
+// The release screen's judgement of one armed path (#1761): the oracle of the invocations the kernel runs, which traces
+// are the path's, and the verdict. Pure: `run.mjs` feeds it the collector's rows (`trace.ts`) and the Store's final
+// state, and test/bench-cpu-oracle.test.ts holds the oracle to the kernel's own transitions.
+//
+// Oracle (StoreKernel.upgrade, src/platform/store-kernel.ts):
+//   normal path (files f1..fn pending, no marker): the bookmark (its start log names the pending files and
+//     `foreignKeyCheck` "skipped" when every file is declared, otherwise "store"), then apply f1..fn. Declared: the last
+//     apply finishes. Otherwise a verify of each referencing table (REFERENCING_TABLES_SQL's order), the last one
+//     finishing; with none, a standalone finish.
+//   marker path (a marker without a plan, nothing pending): a verify of each referencing table, the last finishing;
+//     with none, a standalone finish.
+//
+// Binding: a trace is the path's when its first entry is the harness's bench.alarm (or bench.stale) naming the path's
+// run; another run's is ignored, as is one whose populated version or object id is not the deployment's or the Store's.
+// Any other trace (bench.unarmed, no entry, a cut log) is unidentified, and fails the path when its time lies in
+// [start sent − WINDOW_SLACK_MS, the end of the Tail wait] (or it has none).
+//
+// Verdict: failed when a trace of the path is not ok, is a platform retry, logs a kernel attempt above 1 or a failure,
+// has no numeric cpuTime or one above the screen, or runs another invocation than the oracle's at its ordinal; when
+// two traces claim one ordinal; when a delivery was stale; when an unidentified trace falls in the window; or when the
+// final state is not the candidate's. Incomplete when an ordinal in 1..N or an oracle invocation has no trace. Pass
+// otherwise.
+
+// The screen's growth factor from scale 0.1 to 1 (D3), and the slack around a path's window for host clock skew.
+export const F = 40;
+export const WINDOW_SLACK_MS = 30_000;
+
+/**
+ * The screening threshold S = cpu_ms / 2 / F.
+ * @param {number} cpuMs the shipped `limits.cpu_ms`
+ */
+export function screenThreshold(cpuMs) {
+  return cpuMs / 2 / F;
+}
+
+/**
+ * @typedef {{ phase: "bookmark" | "apply" | "verify" | "finish", name: string, done: boolean,
+ *   foreignKeyCheck?: "skipped" | "store", pending?: string[] }} Invocation
+ */
+
+/**
+ * The invocations the kernel runs for a path, in order.
+ * @param {{ path: "normal" | "marker", pending: string[], declared: boolean, referencing: string[] }} input
+ * @returns {Invocation[]}
+ */
+export function expectedInvocations({ path, pending, declared, referencing }) {
+  /** @type {Invocation[]} */
+  const list = [];
+  if (path === "normal") {
+    if (pending.length === 0) {
+      throw new Error("the normal path needs a pending file");
+    }
+    list.push({
+      phase: "bookmark",
+      name: "bookmark",
+      done: false,
+      foreignKeyCheck: declared ? "skipped" : "store",
+      pending,
+    });
+    for (const name of pending) {
+      list.push({ phase: "apply", name, done: false });
+    }
+    if (declared) {
+      /** @type {Invocation} */ (list.at(-1)).done = true;
+      return list;
+    }
+  }
+  for (const name of referencing) {
+    list.push({ phase: "verify", name, done: false });
+  }
+  if (referencing.length === 0) {
+    list.push({ phase: "finish", name: "finish", done: true });
+  } else {
+    /** @type {Invocation} */ (list.at(-1)).done = true;
+  }
+  return list;
+}
+
+/**
+ * @typedef {{ eventTimestamp: number | null, scheduledTime: number | null, cpuTime: unknown, wallTime: unknown,
+ *   outcome: string, truncated?: boolean, scriptVersionId: string | null, durableObjectId: string | null,
+ *   logs: Record<string, unknown>[] }} TraceRow
+ */
+
+/**
+ * The path's traces, the unidentified ones in its window, and how many were another run's.
+ * @param {TraceRow[]} rows
+ * @param {{ run: string, windowStart: number, windowEnd: number, versionId: string | null, objectId: string | null }} at
+ */
+export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objectId }) {
+  /** @type {TraceRow[]} */
+  const ours = [];
+  /** @type {TraceRow[]} */
+  const unidentified = [];
+  let other = 0;
+  for (const row of rows) {
+    const foreign =
+      (row.scriptVersionId !== null && versionId !== null && row.scriptVersionId !== versionId) ||
+      (row.durableObjectId !== null && objectId !== null && row.durableObjectId !== objectId);
+    const first = row.logs[0];
+    const named = first !== undefined && (first.event === "bench.alarm" || first.event === "bench.stale");
+    if (foreign || (named && first.run !== run)) {
+      other += 1;
+    } else if (named) {
+      ours.push(row);
+    } else if (row.eventTimestamp === null || (row.eventTimestamp >= windowStart && row.eventTimestamp <= windowEnd)) {
+      unidentified.push(row);
+    }
+  }
+  return { ours, unidentified, other };
+}
+
+/**
+ * The invocation a trace of the path ran, from the kernel's entries in it; null when it logged no step.
+ * @param {TraceRow} row
+ * @returns {{ invocation: Invocation | null, attempts: number[], failed: boolean }}
+ */
+function invocationOf(row) {
+  const entries = row.logs.slice(1);
+  const attempts = entries
+    .filter((e) => e.event === "kopje.store.upgrade.step")
+    .map((e) => (typeof e.attempt === "number" ? e.attempt : Number.NaN));
+  const failed = entries.some((e) => e.event === "kopje.store.upgrade.failed");
+  const done = entries.some((e) => e.event === "kopje.store.upgrade.done");
+  const start = entries.find((e) => e.event === "kopje.store.upgrade.start");
+  const step = entries.find((e) => e.event === "kopje.store.upgrade.step");
+  /** @type {Invocation | null} */
+  let invocation = null;
+  if (start !== undefined) {
+    invocation = {
+      phase: "bookmark",
+      name: "bookmark",
+      done,
+      foreignKeyCheck: /** @type {"skipped" | "store"} */ (start.foreignKeyCheck),
+      pending: /** @type {string[]} */ (start.pending),
+    };
+  } else if (step !== undefined) {
+    invocation = {
+      phase: /** @type {"apply" | "verify"} */ (step.phase),
+      name: String(step.step),
+      done,
+    };
+  } else if (done) {
+    invocation = { phase: "finish", name: "finish", done };
+  }
+  return { invocation, attempts, failed };
+}
+
+/** @param {Invocation} a @param {Invocation} b */
+function sameInvocation(a, b) {
+  return (
+    a.phase === b.phase &&
+    a.name === b.name &&
+    a.done === b.done &&
+    (a.phase !== "bookmark" ||
+      (a.foreignKeyCheck === b.foreignKeyCheck && JSON.stringify(a.pending) === JSON.stringify(b.pending)))
+  );
+}
+
+/** @param {Invocation | null} i */
+function describe(i) {
+  return i === null ? "no step" : `${i.phase} ${i.name}${i.done ? " (done)" : ""}`;
+}
+
+/**
+ * The final state's departures from the candidate: its ledger (names and checksums), and no marker, hold, alarm or
+ * latch.
+ * @param {{ ledger: { name: string, checksum: string }[], marker: unknown, hold: unknown, alarm: unknown,
+ *   latch: unknown }} state
+ * @param {{ name: string, checksum: string }[]} catalog
+ * @returns {string[]}
+ */
+export function finalStateProblems(state, catalog) {
+  const problems = [];
+  const ledger = state.ledger.map(({ name, checksum }) => `${name} ${checksum}`);
+  const wanted = catalog.map(({ name, checksum }) => `${name} ${checksum}`);
+  if (JSON.stringify(ledger) !== JSON.stringify(wanted)) {
+    const at = wanted.findIndex((entry, i) => ledger[i] !== entry);
+    problems.push(
+      `the ledger is not the candidate's catalog (${ledger.length} rows for ${wanted.length}; first difference at ` +
+        `${at === -1 ? ledger.length : at})`,
+    );
+  }
+  if (state.marker !== null) {
+    problems.push("a marker is left");
+  }
+  if (state.hold !== null) {
+    problems.push(`a hold is left: ${JSON.stringify(state.hold)}`);
+  }
+  if (state.alarm !== null) {
+    problems.push("an alarm is left");
+  }
+  if (state.latch !== null) {
+    problems.push("a latch is left");
+  }
+  return problems;
+}
+
+/**
+ * The verdict of one path.
+ * @param {{ rows: TraceRow[], run: string, oracle: Invocation[], n: number, windowStart: number, windowEnd: number,
+ *   versionId: string | null, objectId: string | null, cpuMs: number, finalProblems: string[] }} input
+ */
+export function evaluatePath({
+  rows,
+  run,
+  oracle,
+  n,
+  windowStart,
+  windowEnd,
+  versionId,
+  objectId,
+  cpuMs,
+  finalProblems,
+}) {
+  const threshold = screenThreshold(cpuMs);
+  const { ours, unidentified, other } = bindTraces(rows, { run, windowStart, windowEnd, versionId, objectId });
+  /** @type {string[]} */
+  const failed = [];
+  /** @type {string[]} */
+  const incomplete = [];
+  /** @type {Map<number, TraceRow>} */
+  const byOrdinal = new Map();
+  /** @type {{ ordinal: number, phase: string, name: string, cpuTime: number, wallTime: unknown }[]} */
+  const steps = [];
+  for (const row of ours) {
+    const bench = /** @type {Record<string, unknown>} */ (row.logs[0]);
+    if (bench.event === "bench.stale") {
+      failed.push(`a delivery of a slot the run did not set (scheduled ${String(bench.scheduledTime)})`);
+      continue;
+    }
+    const ordinal = bench.n;
+    const label = `ordinal ${String(ordinal)}`;
+    if (typeof ordinal !== "number" || !Number.isInteger(ordinal) || ordinal < 1) {
+      failed.push(`a trace of the run without an ordinal`);
+      continue;
+    }
+    if (byOrdinal.has(ordinal)) {
+      failed.push(`two traces claim ${label}`);
+      continue;
+    }
+    byOrdinal.set(ordinal, row);
+    if (row.outcome !== "ok") {
+      failed.push(`${label}: outcome ${row.outcome}`);
+    }
+    if (bench.isRetry === true) {
+      failed.push(`${label}: a platform retry (isRetry)`);
+    }
+    if (typeof bench.retryCount !== "number" || bench.retryCount > 0) {
+      failed.push(`${label}: a platform retry (retryCount ${String(bench.retryCount)})`);
+    }
+    const { invocation, attempts, failed: kernelFailed } = invocationOf(row);
+    if (attempts.some((attempt) => !(attempt === 1))) {
+      failed.push(`${label}: a kernel step attempt above 1 (${attempts.join(", ")})`);
+    }
+    if (kernelFailed) {
+      failed.push(`${label}: the kernel logged a failure`);
+    }
+    if (typeof row.cpuTime !== "number" || !Number.isFinite(row.cpuTime)) {
+      failed.push(`${label}: no numeric cpuTime`);
+    } else if (row.cpuTime > threshold) {
+      failed.push(`${label} (${describe(invocation)}): cpuTime ${row.cpuTime} ms is over the screen's ${threshold} ms`);
+    }
+    const expected = oracle[ordinal - 1];
+    if (expected === undefined) {
+      failed.push(`${label}: ${describe(invocation)}, beyond the oracle's ${oracle.length} invocations`);
+    } else if (invocation === null || !sameInvocation(invocation, expected)) {
+      failed.push(`${label}: ran ${describe(invocation)}, the oracle expects ${describe(expected)}`);
+    }
+    if (invocation !== null && typeof row.cpuTime === "number") {
+      steps.push({
+        ordinal,
+        phase: invocation.phase,
+        name: invocation.name,
+        cpuTime: row.cpuTime,
+        wallTime: row.wallTime,
+      });
+    }
+  }
+  for (const row of unidentified) {
+    failed.push(
+      `an unidentified trace in the window (at ${String(row.eventTimestamp)}, first entry ` +
+        `${JSON.stringify(row.logs[0]?.event ?? "none")})`,
+    );
+  }
+  for (let ordinal = 1; ordinal <= n; ordinal += 1) {
+    if (!byOrdinal.has(ordinal)) {
+      incomplete.push(`ordinal ${ordinal} of ${n} has no trace`);
+    }
+  }
+  for (const ordinal of byOrdinal.keys()) {
+    if (ordinal > n) {
+      failed.push(`ordinal ${ordinal} is past the counter's ${n}`);
+    }
+  }
+  if (n < oracle.length) {
+    incomplete.push(`the oracle's invocations ${n + 1}..${oracle.length} have no ordinal`);
+  }
+  failed.push(...finalProblems.map((problem) => `final state: ${problem}`));
+  /** @type {"failed" | "incomplete" | "pass"} */
+  const verdict = failed.length > 0 ? "failed" : incomplete.length > 0 ? "incomplete" : "pass";
+  const largest = steps.toSorted((a, b) => b.cpuTime - a.cpuTime)[0] ?? null;
+  return { verdict, failed, incomplete, steps, largest, other, threshold };
+}
+
+/**
+ * Whether the path's last oracle invocation has been witnessed: the barrier before the marker path is armed.
+ * @param {TraceRow[]} rows
+ * @param {string} run
+ * @param {Invocation[]} oracle
+ */
+export function lastWitnessed(rows, run, oracle) {
+  const last = oracle.length;
+  return rows.some((row) => {
+    const first = row.logs[0];
+    if (first?.event !== "bench.alarm" || first.run !== run || first.n !== last) {
+      return false;
+    }
+    const { invocation } = invocationOf(row);
+    const expected = oracle[last - 1];
+    return invocation !== null && expected !== undefined && sameInvocation(invocation, expected);
+  });
+}
+
+/**
+ * The ordinals of the run's traces among `rows`.
+ * @param {TraceRow[]} rows
+ * @param {string} run
+ */
+export function ordinalsOf(rows, run) {
+  return rows
+    .map((row) => row.logs[0])
+    .filter((first) => first?.event === "bench.alarm" && first.run === run && typeof first.n === "number")
+    .map((first) => /** @type {number} */ (/** @type {Record<string, unknown>} */ (first).n));
+}
+
+/**
+ * The record's verdict: pass only when both paths passed.
+ * @param {{ normal: { verdict: string } | null, marker: { verdict: string } | null }} paths
+ */
+export function overallVerdict({ normal, marker }) {
+  const verdicts = [normal?.verdict ?? "incomplete", marker?.verdict ?? "incomplete"];
+  return verdicts.includes("failed") ? "failed" : verdicts.every((v) => v === "pass") ? "pass" : "incomplete";
+}

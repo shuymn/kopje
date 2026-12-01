@@ -1,0 +1,1425 @@
+// The release screen's driver (#1761): runs a release's upgrade steps through the real StoreKernel's alarm chain on
+// Cloudflare, on the kept bench Store, and judges every step's Tail cpuTime against S = cpu_ms / 2 / 40
+// (`evaluate.mjs`). Only the orchestrator's machine runs it (RELEASING.md); its state is local (`state.mjs`), and every
+// operation that reaches Cloudflare goes through a cloud object (`cloud.mjs`).
+//
+//   pnpm --filter kopje bench:migration-cpu <command> [options]
+//     seed --tag <tag> --scale <s>        prepare the empty kept Store to the tag's catalog and seed it (once)
+//     reseed --tag <tag> --scale <s>      the same in a new Store, which becomes the kept one once verified
+//     measure --ref <ref> [--accept-empty <table>]... [--dispatch-run <id>] [--synthetic <file.sql>]
+//                                         both paths of the ref's range, restored to the bookmark whatever happens
+//     verify --ref <sha> --digest <d>     (git and the state directory only) a passing record for these inputs
+//     promote --tag <tag>                 replay a measured, pushed tag's range on the kept Store, keeping it
+//     status                              the pending operation, the baseline, the month's writes (no recovery)
+//     qualify create | restore-check | delete      a throwaway pair `kopje-bench-cpu-qual-<random>` (D8)
+//     cleanup                             delete the qualification Workers whose state remains
+//     retire --confirm kopje-bench-cpu    delete the kept Workers and their Store (the owner's word only)
+//     selfcheck                           the local check of chain, oracle, ordinals and recovery (wrangler dev)
+//   --target <qualification Worker> runs a command on that Worker's Store and state; --fault prefault and
+//   --drop-unidentified (Q3b) only there. --approved-writes <rows> carries the owner's approval past the month's limit
+//   (state.mjs chargeSpend). A `--synthetic` or qualification measure writes no record.
+//
+// Every command but `status` and `verify` first takes the lock and resolves a pending journal (recover):
+//   seed, while preparing: abandoned, restarted in a fresh Store name from the journaled catalog;
+//   seed, while seeding: resumed from the Store's progress index under the journaled plan digest;
+//   measure, before its bookmark: closed; after: restored to the bookmark and the baseline verified;
+//   promote: decided on the Store's state read at the moment of each decision (A1): a hold stops for the owner; the
+//     target ledger clean finishes; the target ledger unfinished is waited for, then stops; the previous ledger clean
+//     is retried; the previous ledger with a marker, an alarm or a latch is restored to the bookmark and retried;
+//     anything else stops for the owner.
+// A recovery that cannot verify leaves the journal pending, and every command but `status` refuses until it can.
+//
+// The deploys are of the checkout: a measure requires the checkout's inputs clean and equal to the ref's (so the build
+// is the ref's), and a promote or a seed runs the kernel over the tag's catalog, a prefix of the checkout's (released
+// files never change: check:migrations), whose checksums the harness checks before arming.
+
+import { createHash, randomBytes } from "node:crypto";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { exitedPid, harnessConfig, localCloud, packageRoot, shipped, tailConfig, wranglerCloud } from "./cloud.mjs";
+import { emptyNamedTables, namedIdentifiers } from "./coverage.mjs";
+import {
+  bindTraces,
+  evaluatePath,
+  expectedInvocations,
+  F,
+  finalStateProblems,
+  lastWitnessed,
+  ordinalsOf,
+  overallVerdict,
+  screenThreshold,
+  WINDOW_SLACK_MS,
+} from "./evaluate.mjs";
+import {
+  bearingTag,
+  catalogAt,
+  differingInputs,
+  dirtyInputs,
+  git,
+  isPrefix,
+  migrationTexts,
+  previousTag,
+  releaseTags,
+  sameCatalog,
+} from "./git.mjs";
+import { inputDigest } from "./inputs.mjs";
+import {
+  alive,
+  baselineFile,
+  benchToken,
+  chargeSpend,
+  journalFile,
+  ledgerDigest,
+  readJson,
+  releaseLock,
+  removeDurable,
+  resultFile,
+  stateRoot,
+  takeLock,
+  UNKNOWN_ESTIMATE_ROWS,
+  writeDurable,
+} from "./state.mjs";
+
+export const KEPT_NAMES = { harness: "kopje-bench-cpu", tail: "kopje-bench-cpu-tail" };
+export const KEPT_STORE = "kept";
+const QUALIFICATION = /^kopje-bench-cpu-qual-[0-9a-f]{8}$/;
+// The write estimate of a seed at scale 0.1 (D9), scaled linearly for a smaller one.
+const SEED_ESTIMATE_ROWS = 21_000_000;
+
+// The driver's waits (D4): the poll, a chain's deadline, the Tail's quiet time and deadline, a restore's deadline, how
+// long a promote's recovery waits for a chain still running, and how long Q4 watches for late alarms.
+export const TIMINGS = {
+  pollMs: 5_000,
+  chainMs: 30 * 60_000,
+  quietMs: 60_000,
+  tailMs: 10 * 60_000,
+  restoreMs: 2 * 60_000,
+  promoteWaitMs: 30 * 60_000,
+  lateMs: 5 * 60_000,
+};
+
+/**
+ * @typedef {import("./cloud.mjs").Cloud} Cloud
+ * @typedef {import("./evaluate.mjs").TraceRow} TraceRow
+ * @typedef {{ name: string, checksum: string }} Entry
+ * @typedef {{ run: string, path: "normal" | "marker", count: number }} Latch
+ * @typedef {{ id: string, tag: string, scale: number, plan: string, rowsWritten: number }} SeedIdentity
+ * @typedef {{ ledgerCount: number, last: Entry | null, marker: string | null, hold: string | null,
+ *   alarm: number | null, latch: Latch | null, n: number | null, rejected: number | null }} State
+ * @typedef {State & { ledger: Entry[], catalog: (Entry & { declared: boolean })[], seed: SeedIdentity | null,
+ *   seedNext: number | null, referencing: string[], tables: Record<string, { rows: number, indexes: number }>,
+ *   empty: boolean, objectId: string }} Probe
+ * @typedef {{ store: string, seed: SeedIdentity, ledger: Entry[], tag: string, verifiedAt: string }} Baseline
+ * @typedef {{ store: string, seed: string, ledger: string }} BaselineKey
+ * @typedef {{ pid: number, phase: string, startedAt: number, store: string, bookmark?: string,
+ *   bookmarkTime?: number }} JournalBase
+ * @typedef {JournalBase & { op: "measure", commit: string, digest: string,
+ *   previous: { tag: string, catalog: Entry[] }, runs: Record<string, { run: string, n?: number }> }} MeasureJournal
+ * @typedef {JournalBase & { op: "promote", tag: string, target: Entry[], previous: Entry[], run?: string }}
+ *   PromoteJournal
+ * @typedef {JournalBase & { op: "seed" | "reseed", tag: string, scale: number, catalog: Entry[], seedId: string,
+ *   abandoned: string[], plan?: string, total?: number }} SeedJournal
+ * @typedef {MeasureJournal | PromoteJournal | SeedJournal} Journal
+ * @typedef {{
+ *   repo: string, mainRef: string, root: string, target: string | null,
+ *   names: { harness: string, tail: string }, cloud: Cloud, ship: import("./cloud.mjs").Shipped,
+ *   log: (line: string) => void, now: () => number, sleep: (ms: number) => Promise<void>, pid: number,
+ *   isAlive: (pid: number) => boolean, random: () => string, signal: { aborted: boolean },
+ *   timings: typeof TIMINGS, crash?: (point: string) => void, owner: string,
+ * }} Ctx
+ */
+
+// A simulated end of the process (the self-check's and the tests' crashes): every cleanup is skipped.
+export class Crash extends Error {}
+
+/**
+ * @param {Ctx} ctx
+ * @param {string} point
+ */
+function crashPoint(ctx, point) {
+  ctx.crash?.(point);
+}
+
+/** @param {Ctx} ctx */
+function readBaseline(ctx) {
+  return /** @type {Baseline | null} */ (readJson(baselineFile(ctx.root)));
+}
+
+/** @param {Ctx} ctx */
+function readJournal(ctx) {
+  return /** @type {Journal | null} */ (readJson(journalFile(ctx.root)));
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {Journal} journal
+ */
+function saveJournal(ctx, journal) {
+  writeDurable(journalFile(ctx.root), journal);
+}
+
+/** @param {Ctx} ctx */
+function closeJournal(ctx) {
+  removeDurable(journalFile(ctx.root));
+}
+
+/**
+ * @param {Baseline} baseline
+ * @returns {BaselineKey}
+ */
+function baselineKey(baseline) {
+  return { store: baseline.store, seed: baseline.seed.id, ledger: ledgerDigest(baseline.ledger) };
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {string} store
+ * @param {string[]} [tables]
+ */
+async function probeOf(ctx, store, tables = []) {
+  return /** @type {Probe} */ (await ctx.cloud.call(store, "probe", [tables]));
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {string} store
+ * @param {string | null} run
+ */
+async function stateOf(ctx, store, run) {
+  return /** @type {State} */ (await ctx.cloud.call(store, "state", [run]));
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {string} store
+ */
+async function bookmarkOf(ctx, store) {
+  return /** @type {{ bookmark: string, at: number }} */ (await ctx.cloud.call(store, "bookmark", []));
+}
+
+/**
+ * The build string of the checkout's harness.
+ * @param {Ctx} ctx
+ * @param {string | undefined} synthetic
+ */
+function buildOf(ctx, synthetic) {
+  return `kopje-bench-cpu@${inputDigest(ctx.repo, "HEAD").slice(0, 16)}${synthetic === undefined ? "" : "+synthetic"}`;
+}
+
+/**
+ * The configs a deploy of the checkout sends, whatever the cloud.
+ * @param {Ctx} ctx
+ * @param {{ synthetic?: string | undefined, fault?: string | undefined }} variant
+ */
+export function configsOf(ctx, { synthetic, fault }) {
+  const local = ctx.ship.local === true;
+  return {
+    harness: harnessConfig(ctx.names, ctx.ship, {
+      build: buildOf(ctx, synthetic),
+      owner: ctx.owner,
+      synthetic,
+      fault,
+      fakePitr: local,
+      tailProxy: local,
+    }),
+    tail: tailConfig(ctx.names, ctx.ship, ctx.owner),
+  };
+}
+
+/**
+ * Deploys both Workers from the checkout.
+ * @param {Ctx} ctx
+ * @param {{ synthetic?: string | undefined, fault?: string | undefined }} [variant]
+ */
+async function deploy(ctx, variant = {}) {
+  ctx.log(`deploying ${ctx.names.harness} and ${ctx.names.tail}`);
+  return ctx.cloud.deploy(configsOf(ctx, variant));
+}
+
+/**
+ * Refuses unless the checkout's inputs are clean and equal those of `commit`, so that what is deployed from the
+ * checkout is what `commit` holds.
+ * @param {Ctx} ctx
+ * @param {string} commit
+ */
+function requireCheckoutOf(ctx, commit) {
+  const dirty = dirtyInputs(ctx.repo);
+  if (dirty.length > 0) {
+    throw new Error(`the checkout's inputs are not clean: ${dirty.join(", ")}`);
+  }
+  if (inputDigest(ctx.repo, "HEAD") !== inputDigest(ctx.repo, commit)) {
+    const paths = differingInputs(ctx.repo, "HEAD", commit);
+    throw new Error(`the checkout's inputs differ from ${commit}'s (${paths.join(", ")}): check it out`);
+  }
+}
+
+/**
+ * The deployed build's catalog must start with `catalog`.
+ * @param {Probe} probe
+ * @param {Entry[]} catalog
+ */
+function requireBuildCarries(probe, catalog) {
+  if (!isPrefix(catalog, probe.catalog)) {
+    throw new Error("the deployed build's migrations do not start with the catalog asked for");
+  }
+}
+
+/**
+ * Refuses a Store that is not the verified baseline at rest: a latch with no journal pending, a marker, a hold, an
+ * alarm, or another seed.
+ * @param {Probe} probe
+ * @param {Baseline} baseline
+ */
+function requireAtRest(probe, baseline) {
+  if (probe.latch !== null) {
+    throw new Error("the Store has a latch and no journal is pending: stop for the owner");
+  }
+  if (probe.marker !== null || probe.hold !== null || probe.alarm !== null) {
+    throw new Error("the Store has a marker, a hold or an alarm: stop for the owner");
+  }
+  if (JSON.stringify(probe.seed) !== JSON.stringify(baseline.seed)) {
+    throw new Error("the Store's seed identity is not the verified baseline's (a reseed?): stop for the owner");
+  }
+}
+
+/**
+ * Refuses a ledger other than the catalog of `previous`: naming the promote it needs, or stopping for the owner when
+ * it matches no tag.
+ * @param {Entry[]} ledger
+ * @param {{ tag: string, catalog: Entry[] }} previous
+ * @param {{ tag: string, catalog: Entry[] }[]} tags newest first
+ */
+export function requireLedger(ledger, previous, tags) {
+  if (sameCatalog(ledger, previous.catalog)) {
+    return;
+  }
+  const at = bearingTag(tags, ledger);
+  if (at === null) {
+    throw new Error("the Store's ledger matches no tag's catalog: stop for the owner");
+  }
+  const next = tags.findLast((t) => t.catalog.length > ledger.length && isPrefix(ledger, t.catalog));
+  const name = next === undefined ? previous.tag : bearingTag(tags, next.catalog);
+  throw new Error(`the Store is at ${at}, not ${previous.tag}: promote ${String(name)} first`);
+}
+
+/**
+ * The write estimate of an operation over a range (A6): 3 × Σ rows × (1 + indexes) over the tables the range names.
+ * @param {Record<string, { rows: number, indexes: number }> | undefined} tables
+ */
+export function rangeEstimate(tables) {
+  if (tables === undefined) {
+    return UNKNOWN_ESTIMATE_ROWS;
+  }
+  return 3 * Object.values(tables).reduce((sum, t) => sum + t.rows * (1 + t.indexes), 0);
+}
+
+/**
+ * Polls the Store until `ended` says the chain ended, the Store holds, a retry was rejected, or the deadline.
+ * @param {Ctx} ctx
+ * @param {string} store
+ * @param {string | null} run
+ * @param {(state: State) => boolean} ended
+ * @param {number} deadlineMs
+ * @returns {Promise<{ state: State, reason: "ended" | "hold" | "rejected" | "deadline" }>}
+ */
+export async function pollChain(ctx, store, run, ended, deadlineMs) {
+  const until = ctx.now() + deadlineMs;
+  for (;;) {
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
+    const state = await stateOf(ctx, store, run);
+    if (ended(state)) {
+      return { state, reason: "ended" };
+    }
+    if (state.hold !== null) {
+      return { state, reason: "hold" };
+    }
+    if (state.rejected !== null) {
+      return { state, reason: "rejected" };
+    }
+    if (ctx.now() >= until) {
+      return { state, reason: "deadline" };
+    }
+    await ctx.sleep(ctx.timings.pollMs);
+  }
+}
+
+/**
+ * Whether the normal path's chain has ended: the ledger at the target's last entry, and neither marker nor alarm.
+ * @param {Entry[]} target
+ * @returns {(state: State) => boolean}
+ */
+export const normalEnded = (target) => (state) =>
+  state.ledgerCount === target.length &&
+  state.last?.name === target.at(-1)?.name &&
+  state.last?.checksum === target.at(-1)?.checksum &&
+  state.marker === null &&
+  state.alarm === null;
+
+/** @type {(state: State) => boolean} */
+export const markerEnded = (state) => state.marker === null && state.alarm === null;
+
+/**
+ * Collects the run's traces: until ordinals 1..n have all arrived and `quietMs` passed with no new row in the window,
+ * or the deadline.
+ * @param {Ctx} ctx
+ * @param {string} run
+ * @param {number} n
+ * @param {number} since
+ */
+export async function collectTraces(ctx, run, n, since) {
+  const until = ctx.now() + ctx.timings.tailMs;
+  let seen = -1;
+  let quietSince = ctx.now();
+  for (;;) {
+    const rows = await ctx.cloud.events(since);
+    if (rows.length !== seen) {
+      seen = rows.length;
+      quietSince = ctx.now();
+    }
+    const ordinals = new Set(ordinalsOf(rows, run));
+    const complete = Array.from({ length: n }, (_, i) => i + 1).every((k) => ordinals.has(k));
+    if ((complete && ctx.now() - quietSince >= ctx.timings.quietMs) || ctx.now() >= until) {
+      return { rows, end: ctx.now(), complete };
+    }
+    await ctx.sleep(ctx.timings.pollMs);
+  }
+}
+
+/**
+ * Arms one path, waits for its chain and its traces, and judges it.
+ * @param {Ctx} ctx
+ * @param {MeasureJournal} journal
+ * @param {{ store: string, path: "normal" | "marker", target: Entry[], pending: string[], declared: boolean,
+ *   versionId: string | null, objectId: string | null, dropUnidentified: boolean }} input
+ */
+async function runPath(
+  ctx,
+  journal,
+  { store, path, target, pending, declared, versionId, objectId, dropUnidentified },
+) {
+  const run = ctx.random();
+  journal.runs[path] = { run };
+  journal.phase = `armed-${path}`;
+  saveJournal(ctx, journal);
+  const started = ctx.now();
+  await ctx.cloud.call(store, "start", [run, path, target.length]);
+  crashPoint(ctx, `armed-${path}`);
+  const polled = await pollChain(
+    ctx,
+    store,
+    run,
+    path === "normal" ? normalEnded(target) : markerEnded,
+    ctx.timings.chainMs,
+  );
+  const elapsedMs = ctx.now() - started;
+  await ctx.cloud.call(store, "disarm", []);
+  // No handler of this run starts once the latch is gone: its counter is final.
+  const n = (await stateOf(ctx, store, run)).n ?? 0;
+  journal.runs[path] = { run, n };
+  saveJournal(ctx, journal);
+  const windowStart = started - WINDOW_SLACK_MS;
+  const traces = await collectTraces(ctx, run, n, windowStart);
+  const after = await probeOf(ctx, store);
+  const oracle = expectedInvocations({ path, pending, declared, referencing: after.referencing });
+  let rows = traces.rows;
+  if (dropUnidentified) {
+    // Q3b only: as if the collector lost the trace of the faulted delivery.
+    const { unidentified } = bindTraces(rows, { run, windowStart, windowEnd: traces.end, versionId, objectId });
+    rows = rows.filter((row) => !unidentified.includes(row));
+  }
+  const judged = evaluatePath({
+    rows,
+    run,
+    oracle,
+    n,
+    windowStart,
+    windowEnd: traces.end,
+    versionId,
+    objectId,
+    cpuMs: ctx.ship.cpuMs,
+    finalProblems: finalStateProblems(after, target),
+  });
+  /** @type {"pass" | "failed" | "incomplete"} */
+  let verdict = judged.verdict;
+  if (polled.reason !== "ended") {
+    judged.failed.push(`the chain ended by ${polled.reason}`);
+    verdict = "failed";
+  }
+  const largest = judged.largest;
+  ctx.log(
+    `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
+      (largest === null
+        ? ""
+        : `; largest ${largest.phase} ${largest.name}: ${largest.cpuTime} ms CPU, ${JSON.stringify(largest.wallTime)} ms wall`),
+  );
+  for (const line of [...judged.failed, ...judged.incomplete]) {
+    ctx.log(`  ${line}`);
+  }
+  return { ...judged, verdict, run, n, elapsedMs, lastWitnessed: lastWitnessed(rows, run, oracle) };
+}
+
+/**
+ * Restores the Store to the journaled bookmark and verifies the baseline: the ledger at `ledger`, no marker, hold,
+ * alarm or latch, the seed identity unchanged. Throws, leaving the journal pending, when it cannot verify.
+ * @param {Ctx} ctx
+ * @param {Journal} journal
+ * @param {Entry[]} ledger the catalog the bookmark holds
+ */
+export async function restoreVerified(ctx, journal, ledger) {
+  const baseline = readBaseline(ctx);
+  if (journal.bookmark === undefined) {
+    throw new Error("no bookmark is journaled; the journal stays pending");
+  }
+  ctx.log(`restoring ${journal.store} to its bookmark`);
+  let answered = false;
+  try {
+    await ctx.cloud.call(journal.store, "restore", [journal.bookmark]);
+    answered = true;
+  } catch {
+    // Expected: the object ends itself once the restore is scheduled.
+  }
+  if (answered) {
+    throw new Error("the restore was answered, so the object did not restart; the journal stays pending");
+  }
+  const until = ctx.now() + ctx.timings.restoreMs;
+  /** @type {Probe | null} */
+  let back = null;
+  while (back === null) {
+    try {
+      const read = await probeOf(ctx, journal.store);
+      if (sameCatalog(read.ledger, ledger)) {
+        back = read;
+        break;
+      }
+    } catch {
+      // The object restarting.
+    }
+    if (ctx.now() >= until) {
+      throw new Error("the restored Store did not come back at its catalog in time; the journal stays pending");
+    }
+    await ctx.sleep(ctx.timings.pollMs);
+  }
+  const problems = finalStateProblems(back, ledger);
+  if (baseline !== null && JSON.stringify(back.seed) !== JSON.stringify(baseline.seed)) {
+    problems.push("the seed identity changed");
+  }
+  if (problems.length > 0) {
+    throw new Error(`the restore left ${problems.join("; ")}; the journal stays pending`);
+  }
+  if (baseline !== null) {
+    writeDurable(baselineFile(ctx.root), { ...baseline, verifiedAt: new Date(ctx.now()).toISOString() });
+  }
+  ctx.log("restored and verified");
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {{ ref: string, acceptEmpty?: string[], synthetic?: string | undefined, fault?: string | undefined,
+ *   dispatchRun?: string | undefined, approved?: number | null, dropUnidentified?: boolean }} options
+ */
+export async function measure(ctx, options) {
+  const qualificationOnly = options.fault !== undefined || options.dropUnidentified === true;
+  if (qualificationOnly && ctx.target === null) {
+    throw new Error("--fault and --drop-unidentified are for a qualification Worker only");
+  }
+  const commit = git(ctx.repo, ["rev-parse", `${options.ref}^{commit}`]);
+  requireCheckoutOf(ctx, commit);
+  const digest = inputDigest(ctx.repo, commit);
+  const baseline = readBaseline(ctx);
+  if (baseline === null) {
+    throw new Error("no verified baseline: seed the Store first");
+  }
+  const tags = releaseTags(ctx.repo, ctx.mainRef);
+  const refCatalog = catalogAt(ctx.repo, commit);
+  const previous = previousTag(tags, refCatalog);
+  if (previous === null) {
+    throw new Error(`no release tag's catalog is a strict prefix of ${options.ref}'s: nothing to measure`);
+  }
+  const range = refCatalog.slice(previous.catalog.length);
+  const texts = migrationTexts(
+    ctx.repo,
+    commit,
+    range.map((m) => m.name),
+  );
+  const synthetic = options.synthetic;
+  const store = baseline.store;
+
+  const { versionId } = await deploy(ctx, { synthetic, fault: options.fault });
+  const names = [...namedIdentifiers(synthetic === undefined ? texts : [...texts, synthetic])];
+  const probe = await probeOf(ctx, store, names);
+  requireLedger(probe.ledger, previous, tags);
+  requireAtRest(probe, baseline);
+  requireBuildCarries(probe, refCatalog);
+  const candidate = probe.catalog.map(({ name, checksum }) => ({ name, checksum }));
+  if (candidate.length !== refCatalog.length + (synthetic === undefined ? 0 : 1)) {
+    throw new Error("the deployed build's migrations are not the ref's (and the synthetic one, if asked for)");
+  }
+  const pending = candidate.slice(previous.catalog.length).map((m) => m.name);
+  const declared = probe.catalog.slice(previous.catalog.length).every((m) => m.declared);
+  const coverage = emptyNamedTables(new Set(names), probe.tables, options.acceptEmpty ?? []);
+  if (coverage.refused.length > 0) {
+    throw new Error(
+      `${coverage.refused.map((t) => `the range names ${t}, empty on the kept Store`).join("; ")} ` +
+        "(--accept-empty <table> accepts one)",
+    );
+  }
+  const estimate = rangeEstimate(probe.tables);
+  const spend = chargeSpend(ctx.root, {
+    op: `measure ${options.ref}`,
+    estimate,
+    approved: options.approved ?? null,
+    exempt: ctx.target !== null,
+    now: ctx.now(),
+  });
+  ctx.log(
+    `range ${String(range[0]?.name)}..${String(range.at(-1)?.name)} after ${previous.tag}; estimate ${estimate} ` +
+      `rows written, ${spend.projected} this month`,
+  );
+
+  /** @type {MeasureJournal} */
+  const journal = {
+    op: "measure",
+    pid: ctx.pid,
+    phase: "started",
+    startedAt: ctx.now(),
+    store,
+    commit,
+    digest,
+    previous,
+    runs: {},
+  };
+  saveJournal(ctx, journal);
+  const { bookmark, at } = await bookmarkOf(ctx, store);
+  journal.bookmark = bookmark;
+  journal.bookmarkTime = at;
+  journal.phase = "bookmarked";
+  saveJournal(ctx, journal);
+  crashPoint(ctx, "bookmarked");
+
+  /** @type {Awaited<ReturnType<typeof runPath>> | null} */
+  let normal = null;
+  /** @type {Awaited<ReturnType<typeof runPath>> | null} */
+  let marker = null;
+  /** @type {string | null} */
+  let markerSkipped = null;
+  /** @type {Error | null} */
+  let failure = null;
+  try {
+    const common = {
+      store,
+      target: candidate,
+      versionId,
+      objectId: probe.objectId,
+      dropUnidentified: options.dropUnidentified ?? false,
+    };
+    normal = await runPath(ctx, journal, { ...common, path: "normal", pending, declared });
+    if (normal.verdict === "pass" && normal.lastWitnessed) {
+      marker = await runPath(ctx, journal, { ...common, path: "marker", pending: [], declared: false });
+    } else {
+      markerSkipped = normal.lastWitnessed
+        ? "the normal path did not pass"
+        : "the normal path's last step was not witnessed";
+      ctx.log(`marker: not armed (${markerSkipped})`);
+    }
+  } catch (error) {
+    if (error instanceof Crash) {
+      throw error;
+    }
+    failure = error instanceof Error ? error : new Error(String(error));
+  }
+  // Always: whatever the verdict, a deadline, an error or a signal.
+  await restoreVerified(ctx, journal, previous.catalog);
+  closeJournal(ctx);
+  if (failure !== null) {
+    throw failure;
+  }
+  const verdict = overallVerdict({ normal, marker });
+  const summary = (/** @type {typeof normal} */ path) =>
+    path === null
+      ? null
+      : {
+          run: path.run,
+          verdict: path.verdict,
+          failed: path.failed,
+          incomplete: path.incomplete,
+          invocations: path.n,
+          largest: path.largest,
+          elapsedMs: path.elapsedMs,
+        };
+  const record = {
+    commit,
+    digest,
+    range: range.map((m) => m.name),
+    previousTag: previous.tag,
+    baseline: baselineKey(baseline),
+    deployedVersion: versionId,
+    cpu_ms: ctx.ship.cpuMs,
+    F,
+    S: screenThreshold(ctx.ship.cpuMs),
+    verdict,
+    paths: { normal: summary(normal), marker: summary(marker) },
+    markerSkipped,
+    foreignKeyCheck: declared ? "skipped" : "store",
+    acceptedEmpty: coverage.accepted,
+    dispatchRun: options.dispatchRun ?? null,
+    measuredAt: new Date(ctx.now()).toISOString(),
+  };
+  if (synthetic === undefined && !qualificationOnly) {
+    writeDurable(resultFile(ctx.root, digest), record);
+  }
+  ctx.log(`verdict ${verdict}; inputs ${digest}`);
+  return record;
+}
+
+/**
+ * Whether a passing record for these inputs exists, from git and the state directory only (D5).
+ * @param {Ctx} ctx
+ * @param {{ ref: string, digest: string }} options
+ * @returns {{ ok: true, previousTag: string } | { ok: false, why: string }}
+ */
+export function verify(ctx, { ref, digest }) {
+  if (readJournal(ctx) !== null) {
+    return { ok: false, why: "a journal is pending: run any command but status to recover it" };
+  }
+  const commit = git(ctx.repo, ["rev-parse", `${ref}^{commit}`]);
+  const record = /** @type {{ commit: string, verdict: string, previousTag: string, baseline: BaselineKey,
+    paths: { normal: { verdict: string } | null, marker: { verdict: string } | null } } | null} */ (
+    readJson(resultFile(ctx.root, digest))
+  );
+  const actual = inputDigest(ctx.repo, commit);
+  if (actual !== digest) {
+    const paths = record === null ? [] : differingInputs(ctx.repo, record.commit, commit);
+    return {
+      ok: false,
+      why: `the inputs of ${ref} (${actual}) are not ${digest}${paths.length > 0 ? `: ${paths.join(", ")}` : ""}`,
+    };
+  }
+  if (record === null) {
+    return { ok: false, why: `no record of a measure of ${digest}` };
+  }
+  if (record.verdict !== "pass" || record.paths.normal?.verdict !== "pass" || record.paths.marker?.verdict !== "pass") {
+    return { ok: false, why: `the measure of ${digest} did not pass both paths (${record.verdict})` };
+  }
+  const previous = previousTag(releaseTags(ctx.repo, ctx.mainRef), catalogAt(ctx.repo, commit));
+  if (previous?.tag !== record.previousTag) {
+    return {
+      ok: false,
+      why: `the record was measured after ${record.previousTag}, ${ref} comes after ${String(previous?.tag)}`,
+    };
+  }
+  const baseline = readBaseline(ctx);
+  if (baseline === null || JSON.stringify(baselineKey(baseline)) !== JSON.stringify(record.baseline)) {
+    return { ok: false, why: "the record was measured on another baseline (a reseed or a promote since)" };
+  }
+  return { ok: true, previousTag: record.previousTag };
+}
+
+/**
+ * Prepares and seeds a Store (seed and reseed) from its journal, resuming where it stopped.
+ * @param {Ctx} ctx
+ * @param {SeedJournal} journal
+ */
+async function seedStore(ctx, journal) {
+  while (journal.phase === "preparing") {
+    const probe = await probeOf(ctx, journal.store);
+    if (!probe.empty) {
+      // A prepare cut short: abandoned, and restarted in a fresh name, so that prepare's precondition holds (A3).
+      journal.abandoned.push(journal.store);
+      journal.store = `kept-${ctx.random().slice(0, 12)}`;
+      saveJournal(ctx, journal);
+      ctx.log(`an interrupted prepare is abandoned; preparing ${journal.store}`);
+      continue;
+    }
+    requireBuildCarries(probe, journal.catalog);
+    await ctx.cloud.call(journal.store, "prepare", [journal.catalog.length, journal.catalog]);
+    crashPoint(ctx, "prepared");
+    const plan = /** @type {{ digest: string, total: number }} */ (
+      await ctx.cloud.call(journal.store, "seedPlan", [journal.scale])
+    );
+    journal.plan = plan.digest;
+    journal.total = plan.total;
+    journal.phase = "seeding";
+    saveJournal(ctx, journal);
+  }
+  const plan = /** @type {{ digest: string, total: number }} */ (
+    await ctx.cloud.call(journal.store, "seedPlan", [journal.scale])
+  );
+  if (plan.digest !== journal.plan || journal.total === undefined) {
+    throw new Error(
+      `the Store's seed plan ${plan.digest} is not the journaled ${String(journal.plan)}: stop for the owner`,
+    );
+  }
+  const from = (await probeOf(ctx, journal.store)).seedNext ?? 0;
+  for (let i = from; i < journal.total; i += 1) {
+    const done = /** @type {{ rowsWritten: number, skipped: boolean }} */ (
+      await ctx.cloud.call(journal.store, "seed", [i, journal.plan])
+    );
+    ctx.log(`seed ${i + 1}/${journal.total}: ${done.rowsWritten} rows${done.skipped ? " (done already)" : ""}`);
+    crashPoint(ctx, `seeded-${i}`);
+  }
+  const identity = /** @type {SeedIdentity} */ (
+    await ctx.cloud.call(journal.store, "seedFinish", [journal.seedId, journal.tag])
+  );
+  const after = await probeOf(ctx, journal.store);
+  const problems = finalStateProblems(after, journal.catalog);
+  if (JSON.stringify(after.seed) !== JSON.stringify(identity) || identity.id !== journal.seedId) {
+    problems.push("the seed identity was not read back");
+  }
+  if (problems.length > 0) {
+    throw new Error(`the seeded Store has ${problems.join("; ")}; the journal stays pending`);
+  }
+  /** @type {Baseline} */
+  const baseline = {
+    store: journal.store,
+    seed: identity,
+    ledger: journal.catalog,
+    tag: journal.tag,
+    verifiedAt: new Date(ctx.now()).toISOString(),
+  };
+  writeDurable(baselineFile(ctx.root), baseline);
+  closeJournal(ctx);
+  ctx.log(
+    `seeded ${journal.store} at ${journal.tag}, scale ${journal.scale}: ${identity.rowsWritten} rows, seed ` +
+      `${identity.id}${journal.abandoned.length > 0 ? `; abandoned Stores: ${journal.abandoned.join(", ")}` : ""}`,
+  );
+  return baseline;
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {{ tag: string, scale: number, reseed: boolean, approved?: number | null }} options
+ */
+export async function seed(ctx, { tag, scale, reseed, approved }) {
+  const existing = readBaseline(ctx);
+  if (!reseed && existing !== null) {
+    throw new Error("the Store is seeded already: a reseed is the owner's decision (reseed)");
+  }
+  if (reseed && existing === null) {
+    throw new Error("nothing to reseed: seed first");
+  }
+  if (!(scale > 0 && scale <= 0.1)) {
+    throw new Error("the scale is not in (0, 0.1]: the owner refused a larger Store");
+  }
+  const catalog = catalogAt(ctx.repo, tag);
+  chargeSpend(ctx.root, {
+    op: `${reseed ? "reseed" : "seed"} ${tag}`,
+    estimate: Math.round(SEED_ESTIMATE_ROWS * (scale / 0.1)),
+    approved: approved ?? null,
+    exempt: !reseed || ctx.target !== null,
+    now: ctx.now(),
+  });
+  await deploy(ctx);
+  /** @type {SeedJournal} */
+  const journal = {
+    op: reseed ? "reseed" : "seed",
+    pid: ctx.pid,
+    phase: "preparing",
+    startedAt: ctx.now(),
+    store: reseed ? `kept-${ctx.random().slice(0, 12)}` : KEPT_STORE,
+    tag,
+    scale,
+    catalog,
+    seedId: ctx.random(),
+    abandoned: [],
+  };
+  saveJournal(ctx, journal);
+  return seedStore(ctx, journal);
+}
+
+/**
+ * Finishes a promote whose Store is at the target and clean: a latch left is removed, the baseline moves on.
+ * @param {Ctx} ctx
+ * @param {PromoteJournal} journal
+ */
+async function finalizePromote(ctx, journal) {
+  const probe = await probeOf(ctx, journal.store);
+  if (probe.latch !== null && probe.marker === null && probe.alarm === null && probe.hold === null) {
+    await ctx.cloud.call(journal.store, "disarm", []);
+  }
+  const after = await probeOf(ctx, journal.store);
+  const problems = finalStateProblems(after, journal.target);
+  const baseline = readBaseline(ctx);
+  if (baseline === null || JSON.stringify(after.seed) !== JSON.stringify(baseline.seed)) {
+    problems.push("the seed identity is not the baseline's");
+  }
+  if (baseline === null || problems.length > 0) {
+    throw new Error(`incident: the promoted Store has ${problems.join("; ")}; the journal stays pending`);
+  }
+  writeDurable(baselineFile(ctx.root), {
+    ...baseline,
+    ledger: journal.target,
+    tag: journal.tag,
+    verifiedAt: new Date(ctx.now()).toISOString(),
+  });
+  closeJournal(ctx);
+  ctx.log(`promoted ${journal.store} to ${journal.tag}`);
+}
+
+/**
+ * A promote's recovery (A1), each decision on the state read when it is made. "retry" closes the journal with the Store
+ * at the previous catalog, clean: the promote can run again.
+ * @param {Ctx} ctx
+ * @param {PromoteJournal} journal
+ * @returns {Promise<"done" | "retry">}
+ */
+export async function recoverPromote(ctx, journal) {
+  const incident = (/** @type {string} */ why) =>
+    new Error(
+      `incident: ${why}; the journal stays pending (${journalFile(ctx.root)}); the owner decides (a restore to ` +
+        "the journaled bookmark, or a fix release)",
+    );
+  const settled = (/** @type {State} */ s) => s.marker === null && s.alarm === null;
+  let state = await probeOf(ctx, journal.store);
+  if (state.hold !== null) {
+    throw incident(`the Store holds (${state.hold})`);
+  }
+  if (sameCatalog(state.ledger, journal.target)) {
+    const until = ctx.now() + ctx.timings.promoteWaitMs;
+    while (!settled(state)) {
+      if (ctx.now() >= until) {
+        throw incident("the promoted chain did not finish in time");
+      }
+      await ctx.sleep(ctx.timings.pollMs);
+      state = await probeOf(ctx, journal.store);
+      if (state.hold !== null) {
+        throw incident(`the Store holds (${state.hold})`);
+      }
+    }
+    await finalizePromote(ctx, journal);
+    return "done";
+  }
+  if (!sameCatalog(state.ledger, journal.previous)) {
+    throw incident("the ledger is neither the previous tag's catalog nor the target's");
+  }
+  if (settled(state) && state.latch === null) {
+    closeJournal(ctx);
+    return "retry";
+  }
+  // Read again right before rolling back: the chain may have finished, or held, since.
+  state = await probeOf(ctx, journal.store);
+  if (state.hold !== null) {
+    throw incident(`the Store holds (${state.hold})`);
+  }
+  if (!sameCatalog(state.ledger, journal.previous)) {
+    return recoverPromote(ctx, journal);
+  }
+  if (journal.bookmark === undefined) {
+    throw incident("the Store is armed but no bookmark was journaled");
+  }
+  await restoreVerified(ctx, journal, journal.previous);
+  closeJournal(ctx);
+  return "retry";
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {{ tag: string, approved?: number | null }} options
+ */
+export async function promote(ctx, { tag, approved }) {
+  const baseline = readBaseline(ctx);
+  if (baseline === null) {
+    throw new Error("no verified baseline: seed the Store first");
+  }
+  const tags = releaseTags(ctx.repo, ctx.mainRef);
+  const index = tags.findIndex((t) => t.tag === tag);
+  const entry = tags[index];
+  if (entry === undefined) {
+    throw new Error(`${tag} is not a release tag on ${ctx.mainRef}'s history`);
+  }
+  const before = tags[index + 1];
+  if (before !== undefined && sameCatalog(before.catalog, entry.catalog)) {
+    ctx.log(`${tag} adds no migration: nothing to promote`);
+    return null;
+  }
+  if (sameCatalog(baseline.ledger, entry.catalog)) {
+    ctx.log(`the Store is at ${tag} already`);
+    return null;
+  }
+  const previous = previousTag(tags, entry.catalog);
+  if (previous === null) {
+    throw new Error(`no release tag before ${tag} has a catalog it extends`);
+  }
+  const digest = inputDigest(ctx.repo, tag);
+  const record = /** @type {{ verdict: string, baseline: BaselineKey } | null} */ (
+    readJson(resultFile(ctx.root, digest))
+  );
+  if (record === null || record.verdict !== "pass") {
+    throw new Error(`no passing measure of ${tag}'s inputs (${digest}): measure --ref ${tag} first`);
+  }
+  if (JSON.stringify(record.baseline) !== JSON.stringify(baselineKey(baseline))) {
+    throw new Error(`the measure of ${tag} ran on another baseline: measure it again`);
+  }
+  const range = entry.catalog.slice(previous.catalog.length);
+  await deploy(ctx);
+  const names = [
+    ...namedIdentifiers(
+      migrationTexts(
+        ctx.repo,
+        tag,
+        range.map((m) => m.name),
+      ),
+    ),
+  ];
+  const probe = await probeOf(ctx, baseline.store, names);
+  requireLedger(probe.ledger, previous, tags);
+  requireAtRest(probe, baseline);
+  requireBuildCarries(probe, entry.catalog);
+  chargeSpend(ctx.root, {
+    op: `promote ${tag}`,
+    estimate: rangeEstimate(probe.tables),
+    approved: approved ?? null,
+    exempt: ctx.target !== null,
+    now: ctx.now(),
+  });
+  /** @type {PromoteJournal} */
+  const journal = {
+    op: "promote",
+    pid: ctx.pid,
+    phase: "started",
+    startedAt: ctx.now(),
+    store: baseline.store,
+    tag,
+    target: entry.catalog,
+    previous: previous.catalog,
+  };
+  saveJournal(ctx, journal);
+  const { bookmark, at } = await bookmarkOf(ctx, baseline.store);
+  journal.bookmark = bookmark;
+  journal.bookmarkTime = at;
+  journal.run = ctx.random();
+  journal.phase = "armed";
+  saveJournal(ctx, journal);
+  const started = ctx.now();
+  await ctx.cloud.call(baseline.store, "start", [journal.run, "normal", entry.catalog.length]);
+  crashPoint(ctx, "promote-armed");
+  const polled = await pollChain(ctx, baseline.store, journal.run, normalEnded(entry.catalog), ctx.timings.chainMs);
+  crashPoint(ctx, "promote-ended");
+  if (polled.reason !== "ended") {
+    throw new Error(
+      `incident: the promote's chain ended by ${polled.reason}; the journal stays pending ` +
+        `(${journalFile(ctx.root)}); the owner decides (a restore to the journaled bookmark, or a fix release)`,
+    );
+  }
+  await ctx.cloud.call(baseline.store, "disarm", []);
+  const n = (await stateOf(ctx, baseline.store, journal.run)).n ?? 0;
+  const rows = await ctx.cloud.events(started - WINDOW_SLACK_MS);
+  const window = { run: journal.run, windowStart: started, windowEnd: ctx.now(), versionId: null, objectId: null };
+  const ours = bindTraces(rows, window).ours;
+  for (const row of ours) {
+    ctx.log(
+      `  ${JSON.stringify(row.logs.slice(1).map((e) => e["step"] ?? e["event"]))}: ${JSON.stringify(row.cpuTime)} ms CPU`,
+    );
+  }
+  ctx.log(`${n} invocations; ${ours.length} traces collected (printed, not judged)`);
+  await finalizePromote(ctx, journal);
+  return { tag, invocations: n };
+}
+
+/**
+ * Resolves a pending journal before the command runs (D4, A1, A3).
+ * @param {Ctx} ctx
+ * @returns {Promise<"none" | "closed" | "retry" | "done">}
+ */
+export async function recover(ctx) {
+  const journal = readJournal(ctx);
+  if (journal === null) {
+    return "none";
+  }
+  if (journal.pid !== ctx.pid && ctx.isAlive(journal.pid)) {
+    throw new Error(`the journal's operation still runs (pid ${journal.pid})`);
+  }
+  ctx.log(
+    `recovering a pending ${journal.op} (phase ${journal.phase}, started ${new Date(journal.startedAt).toISOString()})`,
+  );
+  journal.pid = ctx.pid;
+  saveJournal(ctx, journal);
+  switch (journal.op) {
+    case "seed":
+    case "reseed":
+      await seedStore(ctx, journal);
+      return "done";
+    case "measure":
+      if (journal.bookmark !== undefined) {
+        await restoreVerified(ctx, journal, journal.previous.catalog);
+      }
+      closeJournal(ctx);
+      return "closed";
+    case "promote":
+      return recoverPromote(ctx, journal);
+  }
+}
+
+/**
+ * The state directory, without recovering anything.
+ * @param {Ctx} ctx
+ */
+export function status(ctx) {
+  const journal = readJournal(ctx);
+  const baseline = readBaseline(ctx);
+  const spend = /** @type {Record<string, { rows: number }>} */ (readJson(join(ctx.root, "spend.json")) ?? {});
+  const monthRows = spend[new Date(ctx.now()).toISOString().slice(0, 7)]?.rows ?? 0;
+  if (journal === null) {
+    ctx.log("no operation pending");
+  } else {
+    const days = (ctx.now() - journal.startedAt) / 86_400_000;
+    ctx.log(
+      `pending: ${journal.op}, phase ${journal.phase}, pid ${journal.pid}, ${days.toFixed(1)} days old` +
+        (days > 25 ? " (point-in-time recovery keeps 30 days: recover it now)" : ""),
+    );
+  }
+  ctx.log(
+    baseline === null
+      ? "no verified baseline"
+      : `baseline: ${baseline.store} at ${baseline.tag}, seed ${baseline.seed.id} (scale ${baseline.seed.scale}), ` +
+          `verified ${baseline.verifiedAt}`,
+  );
+  ctx.log(`harness writes this month (estimated): ${monthRows} rows`);
+  return { journal, baseline, monthRows };
+}
+
+/**
+ * Q4: arm, let the chain apply a file, restore; the Store as at the bookmark, no alarm trace for TIMINGS.lateMs, and one
+ * bookmark by time.
+ * @param {Ctx} ctx
+ */
+async function restoreCheck(ctx) {
+  const baseline = readBaseline(ctx);
+  if (baseline === null || ctx.target === null) {
+    throw new Error("restore-check runs on a seeded qualification Worker");
+  }
+  await deploy(ctx);
+  const probe = await probeOf(ctx, baseline.store);
+  requireAtRest(probe, baseline);
+  if (probe.catalog.length <= baseline.ledger.length + 1) {
+    throw new Error("the build carries fewer than two files past the Store's ledger");
+  }
+  /** @type {MeasureJournal} */
+  const journal = {
+    op: "measure",
+    pid: ctx.pid,
+    phase: "started",
+    startedAt: ctx.now(),
+    store: baseline.store,
+    commit: "",
+    digest: "",
+    previous: { tag: baseline.tag, catalog: baseline.ledger },
+    runs: {},
+  };
+  saveJournal(ctx, journal);
+  const { bookmark, at } = await bookmarkOf(ctx, baseline.store);
+  Object.assign(journal, { bookmark, bookmarkTime: at, phase: "bookmarked" });
+  saveJournal(ctx, journal);
+  const run = ctx.random();
+  await ctx.cloud.call(baseline.store, "start", [run, "normal", probe.catalog.length]);
+  const applied = (/** @type {State} */ s) => s.ledgerCount > baseline.ledger.length;
+  await pollChain(ctx, baseline.store, run, applied, ctx.timings.chainMs);
+  const restoredAt = ctx.now();
+  await restoreVerified(ctx, journal, baseline.ledger);
+  closeJournal(ctx);
+  ctx.log(`watching for alarm traces for ${ctx.timings.lateMs / 1000} s`);
+  await ctx.sleep(ctx.timings.lateMs);
+  const late = (await ctx.cloud.events(restoredAt + 1)).filter((row) => (row.eventTimestamp ?? 0) > restoredAt);
+  ctx.log(`${late.length} alarm traces after the restore${late.length > 0 ? `: ${JSON.stringify(late)}` : ""}`);
+  const byTime = /** @type {{ bookmark: string }} */ (await ctx.cloud.call(baseline.store, "bookmarkAt", [at]));
+  ctx.log(`getBookmarkForTime(${at}) answered ${byTime.bookmark}; the exact bookmark was ${bookmark}`);
+  return { late: late.length };
+}
+
+/**
+ * The context of a command.
+ * @param {{ repo: string, root: string, target: string | null, cloud: Cloud, ship: import("./cloud.mjs").Shipped,
+ *   log?: (line: string) => void, mainRef?: string }} options
+ * @returns {Ctx}
+ */
+export function makeContext({ repo, root, target, cloud, ship, log, mainRef }) {
+  const dir = target === null ? root : join(root, "qual", target);
+  const token = benchToken(dir);
+  return {
+    repo,
+    mainRef: mainRef ?? "origin/main",
+    root: dir,
+    target,
+    names: target === null ? KEPT_NAMES : { harness: target, tail: `${target}-tail` },
+    cloud,
+    ship,
+    log: log ?? ((line) => console.log(`bench-cpu: ${line}`)),
+    now: () => Date.now(),
+    sleep: (ms) => delay(ms),
+    pid: process.pid,
+    isAlive: alive,
+    random: () => randomBytes(16).toString("hex"),
+    signal: { aborted: false },
+    timings: { ...TIMINGS },
+    owner: createHash("sha256").update(token).digest("hex").slice(0, 32),
+  };
+}
+
+/**
+ * Runs one command under the lock, after recovery. A crash leaves the lock as a killed process would.
+ * @template T
+ * @param {Ctx} ctx
+ * @param {(ctx: Ctx) => Promise<T>} body
+ * @returns {Promise<T>}
+ */
+export async function locked(ctx, body) {
+  takeLock(ctx.root, ctx.pid, ctx.isAlive);
+  let crashed = false;
+  try {
+    if ((await recover(ctx)) === "retry") {
+      ctx.log("the interrupted promote can be run again");
+    }
+    return await body(ctx);
+  } catch (error) {
+    crashed = error instanceof Crash;
+    throw error;
+  } finally {
+    if (!crashed) {
+      releaseLock(ctx.root, ctx.pid);
+    }
+  }
+}
+
+/**
+ * Deletes the context's Workers and, once both are confirmed gone, a qualification's state directory.
+ * @param {Ctx} ctx
+ */
+async function removeWorkers(ctx) {
+  /** @type {string[]} */
+  const gone = [];
+  for (const name of [ctx.names.harness, ctx.names.tail]) {
+    if (await ctx.cloud.remove(name, ctx.owner)) {
+      gone.push(name);
+      ctx.log(`${name}: deleted`);
+    } else {
+      ctx.log(`${name}: not confirmed gone; run cleanup again`);
+    }
+  }
+  if (gone.length === 2 && ctx.target !== null) {
+    releaseLock(ctx.root, ctx.pid);
+    rmSync(ctx.root, { recursive: true, force: true });
+  }
+  return { gone };
+}
+
+/**
+ * @param {string | undefined} value
+ * @param {string} flag
+ */
+function required(value, flag) {
+  if (value === undefined || value === "") {
+    throw new Error(`${flag} is required`);
+  }
+  return value;
+}
+
+const OPTIONS = /** @type {const} */ ({
+  tag: { type: "string" },
+  scale: { type: "string" },
+  ref: { type: "string" },
+  digest: { type: "string" },
+  target: { type: "string" },
+  "accept-empty": { type: "string", multiple: true },
+  "dispatch-run": { type: "string" },
+  synthetic: { type: "string" },
+  fault: { type: "string" },
+  "drop-unidentified": { type: "boolean" },
+  "approved-writes": { type: "string" },
+  confirm: { type: "string" },
+});
+
+/**
+ * The command line. `deps` replaces the cloud, the state directory, the repository and the shipped config (tests).
+ * @param {string[]} argv
+ * @param {{ cloud?: (dir: string) => Cloud, root?: string, repo?: string, mainRef?: string,
+ *   ship?: import("./cloud.mjs").Shipped, log?: (line: string) => void }} [deps]
+ */
+export async function main(argv, deps = {}) {
+  const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+  const [command, sub] = positionals;
+  const repo = deps.repo ?? git(packageRoot, ["rev-parse", "--show-toplevel"]);
+  if (command === "selfcheck") {
+    return selfcheck(repo);
+  }
+  const root = deps.root ?? stateRoot(process.env);
+  const ship = deps.ship ?? (await shipped());
+  const tmp = join(packageRoot, ".wrangler", "tmp");
+  const cloudFor =
+    deps.cloud ?? ((/** @type {string} */ dir) => wranglerCloud({ state: dir, token: benchToken(dir), tmp }));
+  const contextFor = (/** @type {string | null} */ target) =>
+    makeContext({
+      repo,
+      root,
+      target,
+      ship,
+      cloud: cloudFor(target === null ? root : join(root, "qual", target)),
+      ...(deps.log === undefined ? {} : { log: deps.log }),
+      ...(deps.mainRef === undefined ? {} : { mainRef: deps.mainRef }),
+    });
+  let target = values.target ?? null;
+  if (command === "qualify" && sub === "create") {
+    target = `kopje-bench-cpu-qual-${randomBytes(4).toString("hex")}`;
+  }
+  if (target !== null && !QUALIFICATION.test(target)) {
+    throw new Error(`${target} is not a qualification Worker's name`);
+  }
+  const ctx = contextFor(target);
+  const approved = values["approved-writes"] === undefined ? null : Number(values["approved-writes"]);
+  const onSignal = () => {
+    ctx.signal.aborted = true;
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  try {
+    switch (command) {
+      case "status":
+        return status(ctx);
+      case "verify": {
+        const result = verify(ctx, { ref: required(values.ref, "--ref"), digest: required(values.digest, "--digest") });
+        if (!result.ok) {
+          throw new Error(`verify: ${result.why}`);
+        }
+        ctx.log(`verify: ${String(values.digest)} passed both paths after ${result.previousTag}`);
+        return result;
+      }
+      case "seed":
+      case "reseed": {
+        const options = {
+          tag: required(values.tag, "--tag"),
+          scale: Number(required(values.scale, "--scale")),
+          reseed: command === "reseed",
+          approved,
+        };
+        return await locked(ctx, (c) => seed(c, options));
+      }
+      case "measure": {
+        const synthetic = values.synthetic === undefined ? undefined : readFileSync(resolve(values.synthetic), "utf8");
+        const options = {
+          ref: required(values.ref, "--ref"),
+          acceptEmpty: values["accept-empty"] ?? [],
+          synthetic,
+          fault: values.fault,
+          dispatchRun: values["dispatch-run"],
+          approved,
+          dropUnidentified: values["drop-unidentified"] ?? false,
+        };
+        return await locked(ctx, (c) => measure(c, options));
+      }
+      case "promote": {
+        const tag = required(values.tag, "--tag");
+        return await locked(ctx, (c) => promote(c, { tag, approved }));
+      }
+      case "qualify":
+        if (sub === "create") {
+          ctx.log(
+            `qualification Worker ${String(target)}: run seed, measure and promote with --target ${String(target)}`,
+          );
+          return { target };
+        }
+        if (sub === "restore-check") {
+          return await locked(ctx, restoreCheck);
+        }
+        if (sub === "delete") {
+          return await locked(ctx, removeWorkers);
+        }
+        throw new Error("qualify create | restore-check | delete");
+      case "cleanup": {
+        /** @type {string[]} */
+        let left = [];
+        try {
+          left = readdirSync(join(root, "qual")).filter((name) => QUALIFICATION.test(name));
+        } catch {
+          // None.
+        }
+        for (const name of left) {
+          await locked(contextFor(name), removeWorkers);
+        }
+        return { removed: left };
+      }
+      case "retire":
+        if (target !== null || values.confirm !== KEPT_NAMES.harness) {
+          throw new Error(`retire deletes the kept Workers and their Store: --confirm ${KEPT_NAMES.harness}`);
+        }
+        return await locked(ctx, removeWorkers);
+      default:
+        throw new Error(
+          "a command: seed, reseed, measure, verify, promote, status, qualify, cleanup, retire, selfcheck",
+        );
+    }
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    await ctx.cloud.close?.();
+  }
+}
+
+/**
+ * The local self-check (D11 PR2): under `wrangler dev`, a seed at 0.001 at main's newest tag; a measure of HEAD's
+ * range (chain, oracle, ordinals); a measure cut after arming its normal path, with its lock and journal left as a
+ * killed process leaves them, `status` and a refused `verify`; then the next measure, which recovers first; `verify`.
+ * @param {string} repo
+ */
+async function selfcheck(repo) {
+  const base = join(packageRoot, ".wrangler", "tmp", "bench-cpu-selfcheck");
+  rmSync(base, { recursive: true, force: true });
+  const root = join(base, "state");
+  const log = (/** @type {string} */ line) => console.log(`selfcheck: ${line}`);
+  const ship = { ...(await shipped()), local: true };
+  const cloud = localCloud({ dir: join(base, "dev"), token: benchToken(root), log });
+  const ctx = makeContext({ repo, root, target: null, cloud, ship, log });
+  const seedTag = git(repo, ["describe", "--tags", "--abbrev=0", "--match", "kopje-v*", ctx.mainRef]);
+  const started = Date.now();
+  try {
+    await locked(ctx, (c) => seed(c, { tag: seedTag, scale: 0.001, reseed: false }));
+    log(`seeded at ${seedTag} in ${Math.round((Date.now() - started) / 1000)} s`);
+    const first = await locked(ctx, (c) => measure(c, { ref: "HEAD" }));
+    log(`first measure: ${first.verdict}`);
+    const dead = exitedPid();
+    const crashing = {
+      ...ctx,
+      crash: (/** @type {string} */ point) => {
+        if (point === "armed-normal") {
+          throw new Crash(point);
+        }
+      },
+    };
+    try {
+      await locked(crashing, (c) => measure(c, { ref: "HEAD" }));
+      throw new Error("the crash point was not reached");
+    } catch (error) {
+      if (!(error instanceof Crash)) {
+        throw error;
+      }
+    }
+    for (const file of ["lock", "journal.json"]) {
+      writeDurable(join(root, file), { .../** @type {object} */ (readJson(join(root, file))), pid: dead });
+    }
+    log("crashed after arming the normal path; the lock and the journal name an exited process");
+    status(ctx);
+    const blocked = verify(ctx, { ref: "HEAD", digest: first.digest });
+    log(`verify while the journal is pending: ${blocked.ok ? "passed (wrong)" : `refused (${blocked.why})`}`);
+    const second = await locked(ctx, (c) => measure(c, { ref: "HEAD" }));
+    log(`after the recovery, the second measure: ${second.verdict}`);
+    const verified = verify(ctx, { ref: "HEAD", digest: second.digest });
+    log(`verify: ${verified.ok ? "passed" : `refused (${verified.why})`}`);
+    log(`done in ${Math.round((Date.now() - started) / 1000)} s`);
+    return { first: first.verdict, second: second.verdict, verified: verified.ok, blocked: !blocked.ok };
+  } finally {
+    await cloud.close?.();
+  }
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    () => process.exit(0),
+    (/** @type {unknown} */ error) => {
+      console.error(`bench-cpu: ${error instanceof Error ? error.message : String(error)}`);
+      process.exit(1);
+    },
+  );
+}

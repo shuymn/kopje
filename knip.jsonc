@@ -34,6 +34,10 @@
         "bench/held-output/worker.ts",
         // The media processor bench's Worker, deployed from bench/media-processor/wrangler.jsonc.
         "bench/media-processor/worker.ts",
+        // The release screen's harness and Tail collector, which bench/migration-cpu/run.mjs deploys from configs it
+        // writes.
+        "bench/migration-cpu/worker.ts",
+        "bench/migration-cpu/tail.ts",
         // The suites of each vitest config, whose `include` is an absolute path the plugin does not read. No module
         // imports a suite, so these name no shared helper.
         "test/**/*.test.ts",

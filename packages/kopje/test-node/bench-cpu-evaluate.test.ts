@@ -1,0 +1,287 @@
+import { describe, expect, it } from "vitest";
+
+import { decodeQuoted, emptyNamedTables, namedIdentifiers } from "../bench/migration-cpu/coverage.mjs";
+import {
+  bindTraces,
+  evaluatePath,
+  expectedInvocations,
+  finalStateProblems,
+  type Invocation,
+  lastWitnessed,
+  overallVerdict,
+  screenThreshold,
+  type TraceRow,
+  WINDOW_SLACK_MS,
+} from "../bench/migration-cpu/evaluate.mjs";
+
+// The release screen's judgement of one path (bench/migration-cpu/evaluate.mjs) and its coverage names
+// (bench/migration-cpu/coverage.mjs): the threshold's edges, binding and completeness, the final state, the record's
+// verdict, and the tables a range names. test/bench-cpu-harness.test.ts holds the oracle to the kernel itself.
+
+const RUN = "0123456789abcdef0123456789abcdef";
+const OTHER = "fedcba9876543210fedcba9876543210";
+const START = 100_000;
+const CATALOG = [
+  { name: "0001_a", checksum: "a" },
+  { name: "0002_b", checksum: "b" },
+];
+const ORACLE = expectedInvocations({ path: "normal", pending: ["0002_b"], declared: false, referencing: ["c1", "c2"] });
+
+// The trace the harness and the kernel would leave for `invocation`, as the ordinal-th invocation of `run`.
+function trace(
+  invocation: Invocation,
+  ordinal: number,
+  over: Partial<TraceRow> = {},
+  bench: Record<string, unknown> = {},
+): TraceRow {
+  const kernel: Record<string, unknown>[] =
+    invocation.phase === "bookmark"
+      ? [
+          {
+            event: "kopje.store.upgrade.start",
+            pending: invocation.pending,
+            foreignKeyCheck: invocation.foreignKeyCheck,
+          },
+        ]
+      : invocation.phase === "finish"
+        ? []
+        : [{ event: "kopje.store.upgrade.step", step: invocation.name, phase: invocation.phase, attempt: 1 }];
+  if (invocation.done) {
+    kernel.push({ event: "kopje.store.upgrade.done" });
+  }
+  return {
+    eventTimestamp: START + ordinal,
+    scheduledTime: START + ordinal,
+    cpuTime: 10,
+    wallTime: 12,
+    outcome: "ok",
+    truncated: false,
+    scriptVersionId: null,
+    durableObjectId: null,
+    logs: [{ event: "bench.alarm", run: RUN, n: ordinal, isRetry: false, retryCount: 0, ...bench }, ...kernel],
+    ...over,
+  };
+}
+
+const traces = (oracle: Invocation[] = ORACLE) => oracle.map((invocation, i) => trace(invocation, i + 1));
+const CLEAN = { ledger: CATALOG, marker: null, hold: null, alarm: null, latch: null };
+
+function judge(rows: TraceRow[], over: Partial<Parameters<typeof evaluatePath>[0]> = {}) {
+  return evaluatePath({
+    rows,
+    run: RUN,
+    oracle: ORACLE,
+    n: ORACLE.length,
+    windowStart: START - WINDOW_SLACK_MS,
+    windowEnd: START + 600_000,
+    versionId: null,
+    objectId: null,
+    cpuMs: 60_000,
+    finalProblems: [],
+    ...over,
+  });
+}
+
+describe("the screen (C1)", () => {
+  it("is cpu_ms / 2 / 40", () => {
+    expect(screenThreshold(60_000)).toBe(750);
+    expect(screenThreshold(120_000)).toBe(1_500);
+  });
+
+  for (const [cpuMs, edge] of [
+    [60_000, 750],
+    [120_000, 1_500],
+  ] as const) {
+    it(`passes ${edge} ms and fails ${edge + 1} ms at cpu_ms ${cpuMs}`, () => {
+      const at = (cpu: number) => {
+        const rows = traces();
+        rows[1] = { ...rows[1]!, cpuTime: cpu };
+        return judge(rows, { cpuMs });
+      };
+      expect(at(edge).verdict).toBe("pass");
+      const over = at(edge + 1);
+      expect(over.verdict).toBe("failed");
+      expect(over.failed).toEqual([expect.stringMatching(/ordinal 2 \(apply 0002_b\): cpuTime \d+ ms is over/)]);
+    });
+  }
+
+  for (const cpuTime of [undefined, "10", null, Number.NaN]) {
+    it(`fails a cpuTime of ${String(cpuTime)}`, () => {
+      const rows = traces();
+      rows[0] = { ...rows[0]!, cpuTime };
+      expect(judge(rows).failed).toEqual(["ordinal 1: no numeric cpuTime"]);
+    });
+  }
+});
+
+describe("binding and completeness (C4)", () => {
+  it("passes a complete chain", () => {
+    const judged = judge(traces());
+    expect(judged).toMatchObject({ verdict: "pass", failed: [], incomplete: [] });
+    expect(judged.largest).toMatchObject({ phase: "bookmark", cpuTime: 10 });
+  });
+
+  it("ignores a trace of another run", () => {
+    const rows = [...traces(), trace(ORACLE[1]!, 1, {}, { run: OTHER })];
+    expect(judge(rows)).toMatchObject({ verdict: "pass", other: 1 });
+  });
+
+  it("fails an unidentified trace inside the window's slack and ignores one before it", () => {
+    const unarmed = (at: number): TraceRow => ({
+      ...trace(ORACLE[0]!, 1),
+      eventTimestamp: at,
+      logs: [{ event: "bench.unarmed", isRetry: false, retryCount: 0 }],
+    });
+    expect(judge([...traces(), unarmed(START - 20_000)]).verdict).toBe("failed");
+    expect(judge([...traces(), unarmed(START - 40_000)]).verdict).toBe("pass");
+    // A trace with no entry at all (a cut log) is unidentified as well.
+    expect(judge([...traces(), { ...unarmed(START + 5), logs: [] }]).verdict).toBe("failed");
+  });
+
+  it("fails a platform retry by either field, a kernel attempt above 1, and an outcome other than ok", () => {
+    const fails = (row: TraceRow) => {
+      const rows = traces();
+      rows[1] = row;
+      return judge(rows).failed;
+    };
+    expect(fails(trace(ORACLE[1]!, 2, {}, { isRetry: true, retryCount: 0 }))).toEqual([
+      "ordinal 2: a platform retry (isRetry)",
+    ]);
+    expect(fails(trace(ORACLE[1]!, 2, {}, { isRetry: false, retryCount: 1 }))).toEqual([
+      "ordinal 2: a platform retry (retryCount 1)",
+    ]);
+    const retried = trace(ORACLE[1]!, 2);
+    retried.logs[1] = { ...retried.logs[1], attempt: 2 };
+    expect(fails(retried)).toEqual(["ordinal 2: a kernel step attempt above 1 (2)"]);
+    expect(fails(trace(ORACLE[1]!, 2, { outcome: "exceededCpu" }))).toEqual(["ordinal 2: outcome exceededCpu"]);
+  });
+
+  it("fails two traces of one ordinal", () => {
+    expect(judge([...traces(), trace(ORACLE[1]!, 2)]).failed).toEqual(["two traces claim ordinal 2"]);
+  });
+
+  it("is incomplete when an ordinal up to the counter has no trace", () => {
+    const rows = traces();
+    // Ordinals 1..4 of a counter at 5.
+    const four = judge(rows.slice(0, 4), { n: 5, oracle: [...ORACLE, ...ORACLE.slice(0, 1)] });
+    expect(four.verdict).toBe("incomplete");
+    expect(four.incomplete).toContain("ordinal 5 of 5 has no trace");
+    // Ordinals 1, 2 and 4 of a counter at 4.
+    const gap = judge([rows[0]!, rows[1]!, rows[3]!]);
+    expect(gap).toMatchObject({ verdict: "incomplete", incomplete: ["ordinal 3 of 4 has no trace"] });
+  });
+
+  it("fails an invocation other than the oracle's at its ordinal, and one past the oracle", () => {
+    const rows = traces();
+    rows[2] = trace(ORACLE[3]!, 3);
+    expect(judge(rows).failed).toEqual(["ordinal 3: ran verify c2 (done), the oracle expects verify c1"]);
+    expect(judge([...traces(), trace(ORACLE[3]!, 5)], { n: 5 }).failed).toEqual([
+      "ordinal 5: verify c2 (done), beyond the oracle's 4 invocations",
+    ]);
+  });
+
+  it("ignores a populated version or object id other than the deployment's, and accepts an absent one", () => {
+    const foreign = traces().map((row) => ({ ...row, scriptVersionId: "v-old" }));
+    expect(judge(foreign, { versionId: "v-new" })).toMatchObject({ verdict: "incomplete", other: 4 });
+    expect(judge(traces(), { versionId: "v-new", objectId: "o" }).verdict).toBe("pass");
+    const otherObject = traces().map((row) => ({ ...row, durableObjectId: "o2" }));
+    expect(judge(otherObject, { objectId: "o" })).toMatchObject({ verdict: "incomplete", other: 4 });
+  });
+
+  it("fails a stale delivery of the run", () => {
+    const stale = { ...trace(ORACLE[0]!, 1), logs: [{ event: "bench.stale", run: RUN, scheduledTime: 5 }] };
+    expect(judge([...traces(), stale]).failed).toEqual(["a delivery of a slot the run did not set (scheduled 5)"]);
+  });
+
+  it("finds the last oracle invocation witnessed only when its trace is in", () => {
+    expect(lastWitnessed(traces(), RUN, ORACLE)).toBe(true);
+    expect(lastWitnessed(traces().slice(0, 3), RUN, ORACLE)).toBe(false);
+    expect(
+      bindTraces(traces(), { run: RUN, windowStart: 0, windowEnd: 1, versionId: null, objectId: null }).ours,
+    ).toHaveLength(4);
+  });
+});
+
+describe("the oracle's shapes", () => {
+  it("finishes on the last declared apply, on the last check, or standalone", () => {
+    const names = (list: Invocation[]) => list.map((i) => `${i.phase} ${i.name}${i.done ? "!" : ""}`);
+    expect(
+      names(expectedInvocations({ path: "normal", pending: ["a", "b"], declared: true, referencing: ["t"] })),
+    ).toEqual(["bookmark bookmark", "apply a", "apply b!"]);
+    expect(names(expectedInvocations({ path: "normal", pending: ["a"], declared: false, referencing: [] }))).toEqual([
+      "bookmark bookmark",
+      "apply a",
+      "finish finish!",
+    ]);
+    expect(
+      names(expectedInvocations({ path: "marker", pending: [], declared: false, referencing: ["t", "u"] })),
+    ).toEqual(["verify t", "verify u!"]);
+    expect(names(expectedInvocations({ path: "marker", pending: [], declared: false, referencing: [] }))).toEqual([
+      "finish finish!",
+    ]);
+  });
+});
+
+describe("the final state (C6)", () => {
+  it("is the candidate's ledger and nothing left", () => {
+    expect(finalStateProblems(CLEAN, CATALOG)).toEqual([]);
+    expect(finalStateProblems({ ...CLEAN, hold: "{}" }, CATALOG)).toEqual(['a hold is left: "{}"']);
+    expect(finalStateProblems({ ...CLEAN, marker: "{}" }, CATALOG)).toEqual(["a marker is left"]);
+    expect(finalStateProblems({ ...CLEAN, alarm: 5 }, CATALOG)).toEqual(["an alarm is left"]);
+    expect(finalStateProblems({ ...CLEAN, latch: {} }, CATALOG)).toEqual(["a latch is left"]);
+    const differing = [CATALOG[0]!, { name: "0002_b", checksum: "c" }];
+    expect(finalStateProblems({ ...CLEAN, ledger: differing }, CATALOG)).toEqual([
+      "the ledger is not the candidate's catalog (2 rows for 2; first difference at 1)",
+    ]);
+  });
+
+  it("fails a path whose traces all passed", () => {
+    expect(judge(traces(), { finalProblems: ["a hold is left"] })).toMatchObject({
+      verdict: "failed",
+      failed: ["final state: a hold is left"],
+    });
+  });
+});
+
+describe("the record's verdict (C17)", () => {
+  it("passes only when both paths passed", () => {
+    const pass = { verdict: "pass" };
+    expect(overallVerdict({ normal: pass, marker: pass })).toBe("pass");
+    expect(overallVerdict({ normal: pass, marker: { verdict: "failed" } })).toBe("failed");
+    expect(overallVerdict({ normal: pass, marker: { verdict: "incomplete" } })).toBe("incomplete");
+    expect(overallVerdict({ normal: pass, marker: null })).toBe("incomplete");
+  });
+});
+
+describe("the tables a range names (C10)", () => {
+  const TABLES = { quiet: { rows: 0 }, busy: { rows: 3 } };
+  const empty = (sql: string, accepted: string[] = []) => emptyNamedTables(namedIdentifiers([sql]), TABLES, accepted);
+
+  it("refuses an empty table the range updates, however it is quoted", () => {
+    for (const sql of [
+      "UPDATE quiet SET k = 1;",
+      'UPDATE "quiet" SET k = 1;',
+      "UPDATE `quiet` SET k = 1;",
+      "UPDATE [quiet] SET k = 1;",
+      "UPDATE QUIET SET k = 1;",
+    ]) {
+      expect(empty(sql), sql).toEqual({ refused: ["quiet"], accepted: [] });
+    }
+  });
+
+  it("decodes a doubled quote inside a quoted name", () => {
+    expect(decodeQuoted('x "t""x" y', 2)).toBe('t"x');
+    expect(decodeQuoted("`a``b`", 0)).toBe("a`b");
+    expect(decodeQuoted("[a]]", 0)).toBe("a");
+    expect(namedIdentifiers(['UPDATE "t""x" SET a = 1'])).toContain('t"x');
+  });
+
+  it("does not see a name in a comment or a string", () => {
+    expect(empty("-- quiet\nUPDATE busy SET k = 'quiet'; /* quiet */")).toEqual({ refused: [], accepted: [] });
+  });
+
+  it("accepts a table named by --accept-empty, and leaves alone a table with rows or one the Store lacks", () => {
+    expect(empty("UPDATE quiet SET k = 1;", ["QUIET"])).toEqual({ refused: [], accepted: ["quiet"] });
+    expect(empty("UPDATE busy SET k = 1; CREATE TABLE fresh (k TEXT);")).toEqual({ refused: [], accepted: [] });
+  });
+});

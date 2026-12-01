@@ -1,0 +1,413 @@
+// Where the release screen's Workers run (#1761, `run.mjs`): every operation that reaches Cloudflare is a method of a
+// cloud object, so that the driver's tests run it against a fake and nothing else in the driver deploys, writes or
+// deletes. `wranglerCloud` deploys through wrangler's login (CLOUDFLARE_ACCOUNT_ID picks the account when the login has
+// several) and calls the deployed Workers over HTTPS with the bench's token; `localCloud` runs both Workers under one
+// `wrangler dev` on the pinned workerd, with FAKE_PITR standing in for point-in-time recovery (the self-check).
+//
+// The Worker configs are built here from the package's wrangler.jsonc: its compatibility date and flags, its module
+// rules, and its `limits.cpu_ms`, the shipped cap every step is measured under and the screen derives from (D3).
+
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const packageRoot = resolve(here, "../..");
+const require = createRequire(import.meta.url);
+const WRANGLER = join(dirname(require.resolve("wrangler/package.json")), "bin", "wrangler.js");
+
+// The var each deployed harness carries: the run of `run.mjs` that owns it (a qualification Worker is deleted only
+// when it carries its record's id, as bench/held-output does).
+const OWNER_VAR = "BENCH_OWNER";
+
+/**
+ * What the package's wrangler.jsonc ships: the compatibility date and flags, the module rules, and `limits.cpu_ms`.
+ * @param {string} [file]
+ * @returns {Promise<{ date: string, flags: string[], rules: unknown[], cpuMs: number }>}
+ */
+export async function shipped(file = join(packageRoot, "wrangler.jsonc")) {
+  const { experimental_readRawConfig: readRawConfig } =
+    /** @type {{ experimental_readRawConfig: (args: { config: string }) => { rawConfig: unknown } }} */ (
+      /** @type {unknown} */ (await import("wrangler"))
+    );
+  const raw = /** @type {{ compatibility_date?: string, compatibility_flags?: string[], rules?: unknown[],
+    limits?: { cpu_ms?: number } }} */ (readRawConfig({ config: file }).rawConfig);
+  const cpuMs = raw.limits?.cpu_ms;
+  if (raw.compatibility_date === undefined || typeof cpuMs !== "number") {
+    throw new Error(`${file} names no compatibility_date or limits.cpu_ms`);
+  }
+  return { date: raw.compatibility_date, flags: raw.compatibility_flags ?? [], rules: raw.rules ?? [], cpuMs };
+}
+
+/**
+ * @typedef {{ harness: string, tail: string }} Names
+ * @typedef {{ date: string, flags: string[], rules: unknown[], cpuMs: number, local?: boolean }} Shipped
+ * @typedef {{ build: string, owner: string, synthetic?: string | undefined, fault?: string | undefined,
+ *   fakePitr?: boolean, tailProxy?: boolean }} Variant
+ */
+
+/**
+ * The harness Worker's config.
+ * @param {Names} names
+ * @param {Shipped} ship
+ * @param {Variant} variant
+ */
+export function harnessConfig(names, ship, { build, owner, synthetic, fault, fakePitr, tailProxy }) {
+  /** @type {Record<string, string>} */
+  const vars = { BENCH_BUILD: build, [OWNER_VAR]: owner };
+  if (synthetic !== undefined) {
+    vars["SYNTHETIC_SQL"] = synthetic;
+  }
+  if (fault !== undefined) {
+    vars["BENCH_FAULT"] = fault;
+  }
+  if (fakePitr === true) {
+    vars["FAKE_PITR"] = "1";
+  }
+  return {
+    name: names.harness,
+    main: join(here, "worker.ts"),
+    compatibility_date: ship.date,
+    compatibility_flags: ship.flags,
+    rules: ship.rules,
+    workers_dev: true,
+    limits: { cpu_ms: ship.cpuMs },
+    vars,
+    durable_objects: { bindings: [{ name: "KEPT", class_name: "KeptStore" }] },
+    migrations: [{ tag: "v1", new_sqlite_classes: ["KeptStore"] }],
+    tail_consumers: [{ service: names.tail }],
+    ...(tailProxy === true ? { services: [{ binding: "TAIL_PROXY", service: names.tail }] } : {}),
+  };
+}
+
+/**
+ * The Tail collector's config.
+ * @param {Names} names
+ * @param {Shipped} ship
+ * @param {string} owner
+ */
+export function tailConfig(names, ship, owner) {
+  return {
+    name: names.tail,
+    main: join(here, "tail.ts"),
+    compatibility_date: ship.date,
+    compatibility_flags: ship.flags,
+    workers_dev: true,
+    limits: { cpu_ms: ship.cpuMs },
+    vars: { HARNESS_SCRIPT: names.harness, [OWNER_VAR]: owner },
+    durable_objects: { bindings: [{ name: "COLLECTOR", class_name: "Collector" }] },
+    migrations: [{ tag: "v1", new_sqlite_classes: ["Collector"] }],
+  };
+}
+
+/**
+ * @typedef {{ harness: Record<string, unknown>, tail: Record<string, unknown> }} Configs
+ * @typedef {{
+ *   deploy(configs: Configs): Promise<{ versionId: string | null }>,
+ *   call(store: string, method: string, args: unknown[]): Promise<unknown>,
+ *   events(since: number): Promise<import("./evaluate.mjs").TraceRow[]>,
+ *   remove(name: string, owner: string): Promise<boolean>,
+ *   close?(): Promise<void>,
+ * }} Cloud
+ */
+
+/**
+ * Runs wrangler and answers its exit code and output.
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {Promise<{ code: number | null, output: string }>}
+ */
+function wrangler(cwd, args, env) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [WRANGLER, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    /** @type {Buffer[]} */
+    const output = [];
+    child.stdout.on("data", (d) => output.push(/** @type {Buffer} */ (d)));
+    child.stderr.on("data", (d) => output.push(/** @type {Buffer} */ (d)));
+    child.on("error", (error) => done({ code: null, output: String(error) }));
+    child.on("close", (code) => done({ code, output: Buffer.concat(output).toString("utf8") }));
+  });
+}
+
+/** @param {string} dir */
+function wranglerEnv(dir) {
+  return {
+    ...process.env,
+    WRANGLER_SEND_METRICS: "false",
+    WRANGLER_LOG: "log",
+    WRANGLER_LOG_SANITIZE: "true",
+    WRANGLER_LOG_PATH: join(dir, "logs"),
+  };
+}
+
+/**
+ * @param {string} url
+ * @param {string} token
+ * @param {RequestInit} [init]
+ */
+async function request(url, token, init = {}) {
+  const response = await fetch(url, {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    signal: AbortSignal.timeout(15 * 60_000),
+  });
+  const text = await response.text();
+  /** @type {unknown} */
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Reported below.
+  }
+  if (!response.ok) {
+    const error = /** @type {{ error?: unknown } | null} */ (body)?.error;
+    throw new Error(`${response.status}: ${typeof error === "string" ? error : text.slice(0, 200)}`);
+  }
+  return body;
+}
+
+/**
+ * The value of a harness answer.
+ * @param {unknown} body
+ * @returns {unknown}
+ */
+function valueOf(body) {
+  if (typeof body !== "object" || body === null || !("value" in body)) {
+    throw new Error("the harness answered no value");
+  }
+  return body.value;
+}
+
+/**
+ * The collector's rows.
+ * @param {unknown} body
+ * @returns {import("./evaluate.mjs").TraceRow[]}
+ */
+function rowsOf(body) {
+  if (!Array.isArray(body)) {
+    throw new Error("the collector answered no rows");
+  }
+  return /** @type {import("./evaluate.mjs").TraceRow[]} */ (body);
+}
+
+/**
+ * The Workers on Cloudflare.
+ * @param {{ state: string, token: string, tmp: string }} options `state` keeps where the Workers answer
+ * @returns {Cloud}
+ */
+export function wranglerCloud({ state, token, tmp }) {
+  const where = join(state, "workers.json");
+  /** @returns {{ harness: string, tail: string, versionId: string | null }} */
+  const urls = () =>
+    /** @type {{ harness: string, tail: string, versionId: string | null }} */ (
+      JSON.parse(readFileSync(where, "utf8"))
+    );
+  return {
+    async deploy(configs) {
+      mkdirSync(tmp, { recursive: true });
+      const dir = mkdtempSync(join(tmp, "bench-cpu-deploy-"));
+      try {
+        const env = wranglerEnv(dir);
+        writeFileSync(join(dir, "secrets.json"), JSON.stringify({ BENCH_TOKEN: token }), { mode: 0o600 });
+        /** @type {Record<string, string>} */
+        const found = {};
+        let versionId = null;
+        for (const kind of /** @type {const} */ (["tail", "harness"])) {
+          const file = join(dir, `${kind}.json`);
+          writeFileSync(file, JSON.stringify(configs[kind], null, 2));
+          const result = await wrangler(
+            dir,
+            ["deploy", "--config", file, "--secrets-file", join(dir, "secrets.json")],
+            env,
+          );
+          if (result.code !== 0) {
+            throw new Error(
+              `wrangler deploy of ${String(configs[kind]["name"])} exited with ${result.code}:\n` +
+                result.output.replaceAll(token, "<token>").slice(-2000),
+            );
+          }
+          const url = /https:\/\/[\w.-]+\.workers\.dev/.exec(result.output)?.[0];
+          if (url === undefined) {
+            throw new Error(`wrangler deploy of ${String(configs[kind]["name"])} printed no workers.dev URL`);
+          }
+          found[kind] = url;
+          if (kind === "harness") {
+            versionId = /Current Version ID:\s*([0-9a-f-]{36})/.exec(result.output)?.[1] ?? null;
+          }
+        }
+        mkdirSync(state, { recursive: true, mode: 0o700 });
+        writeFileSync(where, JSON.stringify({ ...found, versionId }), { mode: 0o600 });
+        return { versionId };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    async call(store, method, args) {
+      return valueOf(
+        await request(`${urls().harness}/rpc/${method}`, token, {
+          method: "POST",
+          body: JSON.stringify({ store, args }),
+        }),
+      );
+    },
+    async events(since) {
+      return rowsOf(await request(`${urls().tail}/events?since=${since}`, token));
+    },
+    async remove(name, owner) {
+      mkdirSync(tmp, { recursive: true });
+      const dir = mkdtempSync(join(tmp, "bench-cpu-remove-"));
+      try {
+        const env = wranglerEnv(dir);
+        const status = await wrangler(dir, ["deployments", "status", "--name", name, "--json"], env);
+        if (status.code !== 0 && status.output.includes("[code: 10007]")) {
+          return true;
+        }
+        const versions =
+          /** @type {{ versions?: { version_id?: string }[] }} */ (
+            JSON.parse(status.output.slice(status.output.indexOf("{"), status.output.lastIndexOf("}") + 1))
+          ).versions ?? [];
+        for (const { version_id: id } of versions) {
+          const view = await wrangler(dir, ["versions", "view", String(id), "--name", name, "--json"], env);
+          const bindings =
+            /** @type {{ resources?: { bindings?: { name?: string, text?: string }[] } }} */ (
+              JSON.parse(view.output.slice(view.output.indexOf("{"), view.output.lastIndexOf("}") + 1))
+            ).resources?.bindings ?? [];
+          if (!bindings.some((b) => b.name === OWNER_VAR && b.text === owner)) {
+            throw new Error(`${name} does not carry this state directory's ${OWNER_VAR}: it is not deleted`);
+          }
+        }
+        const deleted = await wrangler(dir, ["delete", name, "--force"], env);
+        if (deleted.code !== 0) {
+          return false;
+        }
+        const after = await wrangler(dir, ["deployments", "status", "--name", name, "--json"], env);
+        return after.code !== 0 && after.output.includes("[code: 10007]");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+/** @returns {Promise<number>} */
+function freePort() {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.on("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => done(typeof address === "object" && address !== null ? address.port : 0));
+    });
+  });
+}
+
+/**
+ * Both Workers under one `wrangler dev`, restarted on each deploy over the same persisted state. The collector is read
+ * through the harness's TAIL_PROXY binding, which only this config carries.
+ * @param {{ dir: string, token: string, log: (line: string) => void }} options
+ * @returns {Cloud}
+ */
+export function localCloud({ dir, token, log }) {
+  /** @type {import("node:child_process").ChildProcess | null} */
+  let child = null;
+  let base = "";
+  let deploys = 0;
+  const stop = async () => {
+    if (child === null) {
+      return;
+    }
+    const running = child;
+    child = null;
+    const exited = new Promise((done) => running.once("exit", done));
+    running.kill("SIGINT");
+    const stopped = await Promise.race([exited.then(() => true), delay(15_000).then(() => false)]);
+    if (!stopped) {
+      running.kill("SIGKILL");
+    }
+  };
+  return {
+    async deploy(configs) {
+      await stop();
+      deploys += 1;
+      mkdirSync(dir, { recursive: true });
+      const harness = {
+        ...configs.harness,
+        vars: { .../** @type {object} */ (configs.harness["vars"]), BENCH_TOKEN: token },
+      };
+      const tail = { ...configs.tail, vars: { .../** @type {object} */ (configs.tail["vars"]), BENCH_TOKEN: token } };
+      writeFileSync(join(dir, "harness.json"), JSON.stringify(harness, null, 2));
+      writeFileSync(join(dir, "tail.json"), JSON.stringify(tail, null, 2));
+      const port = await freePort();
+      const inspector = await freePort();
+      const out = join(dir, `dev-${deploys}.log`);
+      writeFileSync(out, "");
+      child = spawn(
+        process.execPath,
+        [
+          WRANGLER,
+          "dev",
+          "-c",
+          join(dir, "harness.json"),
+          "-c",
+          join(dir, "tail.json"),
+          "--ip",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--inspector-port",
+          String(inspector),
+          "--persist-to",
+          join(dir, "persist"),
+          "--log-level",
+          "info",
+        ],
+        { cwd: dir, env: { ...wranglerEnv(dir), TMPDIR: dir }, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const sink = (/** @type {Buffer} */ d) => writeFileSync(out, d, { flag: "a" });
+      child.stdout?.on("data", sink);
+      child.stderr?.on("data", sink);
+      base = `http://127.0.0.1:${port}`;
+      const until = Date.now() + 120_000;
+      for (;;) {
+        try {
+          await request(`${base}/events?since=0`, token);
+          break;
+        } catch (error) {
+          if (Date.now() > until || child === null || child.exitCode !== null) {
+            throw new Error(`wrangler dev did not answer (${out})`, { cause: error });
+          }
+          await delay(500);
+        }
+      }
+      log(`local: wrangler dev on ${base} (${out})`);
+      return { versionId: null };
+    },
+    async call(store, method, args) {
+      return valueOf(
+        await request(`${base}/rpc/${method}`, token, { method: "POST", body: JSON.stringify({ store, args }) }),
+      );
+    },
+    async events(since) {
+      return rowsOf(await request(`${base}/events?since=${since}`, token));
+    },
+    async remove() {
+      await stop();
+      return true;
+    },
+    close: stop,
+  };
+}
+
+/**
+ * The pid of a process known to have exited: the journal and lock of a simulated crash name it.
+ * @returns {number}
+ */
+export function exitedPid() {
+  const out = execFileSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" });
+  return Number(out);
+}
