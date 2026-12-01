@@ -81,7 +81,7 @@ describe("deleting a Worker", () => {
     [
       "a status that fails otherwise",
       fakeWrangler({ code: 1, output: '{"error":"rate limited"}' }),
-      /owner is unknown/,
+      /deployments status exited with 1/,
     ],
     ["a deployment with no version", fakeWrangler({ code: 0, output: "{}" }), /no version was read/],
     ["an empty version list", fakeWrangler(deployment()), /no version was read/],
