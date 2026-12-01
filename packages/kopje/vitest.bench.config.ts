@@ -17,7 +17,6 @@ export default defineConfig({
       benchMigration: process.env.KOPJE_BENCH_MIGRATION ?? "",
       benchFrom: process.env.KOPJE_BENCH_FROM ?? "",
       benchScale: process.env.KOPJE_BENCH_SCALE ?? "",
-      benchReportOnly: Boolean(process.env.KOPJE_BENCH_REPORT_ONLY),
       benchWithdrawnQuotes: process.env.KOPJE_BENCH_WITHDRAWN_QUOTES ?? "",
       benchSharedHandles: process.env.KOPJE_BENCH_SHARED_HANDLES ?? "",
       benchSynthetic: process.env.KOPJE_BENCH_SYNTHETIC ?? "",

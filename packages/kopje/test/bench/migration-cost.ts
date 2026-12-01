@@ -28,10 +28,12 @@ import { checkRecorder, timed, upgradeSteps } from "./steps";
 // large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The upgrade
 // runs in steps, each an alarm invocation of its own in production (StoreKernel.upgrade): the bookmark, each file, and
 // each referencing table's foreign-key check. Here the steps of the range run back to back in one test process, with
-// no alarm latency, and together must finish in at most UPGRADE_BUDGET_MS, two thirds of the 60 seconds of CPU a Store
-// invocation may use under the shipped configs' limits.cpu_ms (wrangler.jsonc, test-node/wrangler-configs.test.ts).
-// That bounds the upgrade's total work, which no longer has to fit one invocation, so it is stricter than needed; it
-// does not measure the costliest step. Local elapsed time stands in for CPU time. The checks run unless each file is
+// no alarm latency. Wall time is advisory, and nothing here is judged by time: the Migration bench workflow
+// (scripts/kopje-bench-range.sh) warns when the median of its runs at scale 1 is past UPGRADE_BUDGET_MS (two thirds of
+// the 60 seconds of CPU a Store invocation may use under the shipped wrangler.jsonc's limits.cpu_ms) or a step's median
+// is above half of that limit, and prints the per-step times, each step's growth from scale 0.1 to 1 and the head/base
+// ratio. The gate is the release screen, which runs each step on Cloudflare and judges its CPU time
+// (bench/migration-cpu, RELEASING.md). Local elapsed time stands in for CPU time. The checks run unless each file is
 // declared foreignKeys: 'unchanged' (src/db/migrations.ts); the output's foreignKeyCheck says which ('store' or
 // 'skipped'). A run under a marker without a plan (as a retry that cleared a hold leaves it) checks every table from
 // the first; a valid plan keeps the checks done. retryEstimateMs estimates it: for a skipped check, the upgrade plus a
@@ -39,9 +41,10 @@ import { checkRecorder, timed, upgradeSteps } from "./steps";
 // otherwise the upgrade itself. It is reported, not judged: a real retry applies only the files left, so the estimate
 // overstates it. An estimate past the budget is not fixed by dropping a declaration, which adds the same checks to the
 // upgrade. That run must check each table REFERENCING_TABLES_SQL lists, in its order, and nothing else, the last
-// check finishing the upgrade. The output's steps time each step on its own ({path, phase, name, ms},
-// test/bench/steps.ts; path 'normal' for the upgrade, 'marker' for that run), and its seed gives the rows the seed's
-// statements wrote (their rowsWritten, summed) and the database's size after them.
+// check finishing the upgrade. The output's ms is the whole upgrade, its steps time each step on its own ({path,
+// phase, name, ms}, test/bench/steps.ts; path 'normal' for the upgrade, 'marker' for that run, also printed as a
+// table), and its seed gives the rows the seed's statements wrote (their rowsWritten, summed) and the database's size
+// after them.
 // Measure each file before its PR merges and the complete pending range before the release branch
 // merges (RELEASING.md). Record file measurements in migration headers and PR descriptions.
 // Upgrade overhead grows with the representative Store and varies with competing machine load;
@@ -83,14 +86,13 @@ declare module "vitest" {
     benchMigration: string;
     benchFrom: string;
     benchScale: string;
-    benchReportOnly: boolean;
     benchWithdrawnQuotes: string;
     benchSharedHandles: string;
     benchSynthetic: string;
   }
 }
 
-it("applies the migration to the benchmark store within the budget", async () => {
+it("applies the migration to the benchmark store and times each step", async () => {
   // The shipped catalog, or it and a qualification-only workload after it (bench/migration-cpu/synthetic.ts, Q8).
   const MIGRATIONS = syntheticCatalog(SHIPPED, inject("benchSynthetic"));
   const name = inject("benchMigration") || MIGRATIONS.at(-1)!.name;
@@ -564,6 +566,9 @@ it("applies the migration to the benchmark store within the budget", async () =>
     expect(measured.foreignKeyCheck).toBe("store");
   }
   const { ms, foreignKeyCheck, retryEstimateMs, steps, seed } = measured;
+  // Each step's time, for a reader; nothing here is judged by time.
+  const table = steps.map((step) => `${step.path}\t${step.phase}\t${step.ms}\t${step.name}`);
+  console.log(["path\tphase\tms\tname", ...table].join("\n"));
   // scripts/kopje-bench-range.sh reads this line, its keys in this order.
   console.log(
     JSON.stringify({
@@ -579,8 +584,4 @@ it("applies the migration to the benchmark store within the budget", async () =>
       seed,
     }),
   );
-  // KOPJE_BENCH_REPORT_ONLY: CI judges the median of several runs against the budget (scripts/kopje-bench-range.sh).
-  if (scale >= 1 && !inject("benchReportOnly")) {
-    expect(ms).toBeLessThanOrEqual(budgetMs);
-  }
 }, 3_600_000);
