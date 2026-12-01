@@ -88,9 +88,10 @@ it with its own (both are the same script, so after the deploy both run the new 
   find it). A held Store refuses every request while `schema.status` is not `current`, and is readonly once it is. The
   hold stays until the next deployment, or until you run `kopje-admin upgrade retry`, which clears it and schedules the
   upgrade; the upgrade then continues in the background (check `kopje-admin health`). Without a hold, the command only
-  schedules an unfinished upgrade and keeps its progress. A retry that clears a hold checks every table again from the
-  first, so a table whose check the CPU limit stopped is reached again after the others are repeated, and stops again
-  under the same limit: raise the limit first. Nothing is lost while the Store holds: the inbox keeps spooling. Fix the
+  schedules an unfinished upgrade and keeps its progress. A retry that clears a hold on an unfinished upgrade checks
+  every table again from the first, so a table whose check the CPU limit stopped is reached again after the others are
+  repeated, and stops again under the same limit: raise the limit first. One that clears a hold on a finished upgrade
+  answers that it is done. Nothing is lost while the Store holds: the inbox keeps spooling. Fix the
   cause (or roll back, below), then retry or deploy.
 - **If the Store's schema has migrations the code does not know** (`schema-diverged`), for example after a rollback
   across a schema change, the Store refuses every request until the code and the schema match again.
@@ -169,10 +170,10 @@ Examples, not a complete list: the table above says what the Store serves in wha
 `upgrading` is `true` from the step that records the bookmark until the step that finishes the upgrade. A storage
 error can be reported after its transaction committed (a timeout), so a hold comes with either value. A rollback of the
 code across an upgrade that did not finish leaves `upgrading` `true` until the code and the schema match again. If the
-hold cannot be read back once it is recorded, or cannot be recorded, the step reads back what is stored: when it had
-finished the upgrade before its error, the upgrade is done. Otherwise the step's error ends the invocation, with a
-wake-up kept in the alarm slot, and the platform runs it again, which finds the hold or the step still to run;
-meanwhile the Store reports the stored state.
+hold cannot be read back once it is recorded, or cannot be recorded, the step reads back what is stored: when that
+read shows the schema current with no upgrade and no hold left, the upgrade is done. Otherwise the step's error ends
+the invocation, after it tries to keep a wake-up in the alarm slot (a write that can fail too, and is logged), and the
+platform runs it again, which finds the hold or the step still to run; meanwhile the Store reports the stored state.
 
 ## Rolling back
 
