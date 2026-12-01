@@ -20,7 +20,7 @@ import fixture from "./fixtures/upgrade-phases.json";
 
 export type Status = SchemaState["status"];
 export type Key = { schema: Status; hold: MaintenanceReason | null; upgrading: boolean };
-export type Refusals = Record<OperationKind, MaintenanceReason | null>;
+type Refusals = Record<OperationKind, MaintenanceReason | null>;
 type Rule = {
   schema: Status;
   hold: "any" | "set" | null;
@@ -28,20 +28,11 @@ type Rule = {
   refusals: Record<OperationKind, MaintenanceReason | "hold" | null>;
   readonly: boolean;
 };
-export type Example = Key & { id: string; label: string };
+type Example = Key & { id: string; label: string };
 
-export const { rules: RULES, examples: EXAMPLES } = fixture as unknown as {
-  rules: readonly Rule[];
-  examples: readonly Example[];
-};
-
-export function example(id: string): Example {
-  const found = EXAMPLES.find((e) => e.id === id);
-  if (found === undefined) {
-    throw new Error(`no example ${id} in the fixture`);
-  }
-  return found;
-}
+const FIXTURE = fixture as unknown as { rules: readonly Rule[]; examples: readonly Example[] };
+const RULES = FIXTURE.rules;
+export const EXAMPLES = FIXTURE.examples;
 
 export const keyOf = ({ schema, hold, upgrading }: Key): Key => ({ schema, hold, upgrading });
 
@@ -77,7 +68,7 @@ const OPERATIONS: Record<OperationKind, StoreOperation<void, unknown>> = {
   "media-delete": mediaDeleteOperation<void, void>(insert),
   "media-rebuild": mediaRebuildOperation<void, void>(insert),
 };
-export const KINDS = Object.keys(OPERATIONS) as OperationKind[];
+const KINDS = Object.keys(OPERATIONS) as OperationKind[];
 
 // The reason the kernel refuses an operation of this kind from a caller of its own build, or null once the operation
 // ran: the read answered the count, and a write left its row. A refused operation leaves none.
@@ -132,32 +123,36 @@ export function member(target: object, key: string | symbol): unknown {
 // How far ahead of the time the kernel asks for the alarm is really set (alarmRecorder): workerd fires an alarm that is
 // due on its own, and the Store's own kernel would then run a step of its shipped migrations beside a test's kernel.
 // runDurableObjectAlarm runs a set alarm whatever its time.
-export const ALARM_SHIFT_MS = 3_600_000;
+const ALARM_SHIFT_MS = 3_600_000;
 
 export type AlarmWrite = { set: number } | "delete";
 
-// A stand-in for the Store's state that records every alarm write the kernel makes (the time it asks for, or a
-// deletion) and sets the real slot ALARM_SHIFT_MS later; reading the slot gives the time asked for.
+// The alarm members of `storage` that record every write (the time asked for, or a deletion) and set the real slot
+// ALARM_SHIFT_MS later; reading the slot gives the time asked for.
+function shiftedAlarms(storage: DurableObjectStorage, writes: AlarmWrite[]) {
+  const set = storage.setAlarm.bind(storage);
+  const remove = storage.deleteAlarm.bind(storage);
+  const get = storage.getAlarm.bind(storage);
+  return {
+    setAlarm: (at: number) => {
+      writes.push({ set: at });
+      return set(at + ALARM_SHIFT_MS);
+    },
+    deleteAlarm: () => {
+      writes.push("delete");
+      return remove();
+    },
+    getAlarm: async () => {
+      const at = await get();
+      return at === null ? null : at - ALARM_SHIFT_MS;
+    },
+  };
+}
+
+// A stand-in for the Store's state whose alarm writes are recorded and shifted (shiftedAlarms).
 export function alarmRecorder(state: DurableObjectState): { state: DurableObjectState; writes: AlarmWrite[] } {
   const writes: AlarmWrite[] = [];
-  const storage = state.storage;
-  return {
-    writes,
-    state: overriding(state, {
-      setAlarm: (at: number) => {
-        writes.push({ set: at });
-        return storage.setAlarm(at + ALARM_SHIFT_MS);
-      },
-      deleteAlarm: () => {
-        writes.push("delete");
-        return storage.deleteAlarm();
-      },
-      getAlarm: async () => {
-        const at = await storage.getAlarm();
-        return at === null ? null : at - ALARM_SHIFT_MS;
-      },
-    }),
-  };
+  return { writes, state: overriding(state, shiftedAlarms(state.storage, writes)) };
 }
 
 // Records the alarm writes of the Store object itself (its own kernel's, the alarm handler's, and those of every kernel a
@@ -165,24 +160,7 @@ export function alarmRecorder(state: DurableObjectState): { state: DurableObject
 export async function recordStoreAlarms(store: StoreStub): Promise<AlarmWrite[]> {
   const writes: AlarmWrite[] = [];
   await runInDurableObject(store, (_instance, state) => {
-    const storage = state.storage;
-    const set = storage.setAlarm.bind(storage);
-    const remove = storage.deleteAlarm.bind(storage);
-    const get = storage.getAlarm.bind(storage);
-    Object.assign(storage, {
-      setAlarm: (at: number) => {
-        writes.push({ set: at });
-        return set(at + ALARM_SHIFT_MS);
-      },
-      deleteAlarm: () => {
-        writes.push("delete");
-        return remove();
-      },
-      getAlarm: async () => {
-        const at = await get();
-        return at === null ? null : at - ALARM_SHIFT_MS;
-      },
-    });
+    Object.assign(state.storage, shiftedAlarms(state.storage, writes));
   });
   return writes;
 }

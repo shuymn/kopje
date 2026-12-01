@@ -20,8 +20,9 @@ import { alarmRecorder } from "../upgrade-observe";
 // That bounds the upgrade's total work, which no longer has to fit one invocation, so it is stricter than needed; it
 // does not measure the costliest step. Local elapsed time stands in for CPU time. The checks run unless each file is
 // declared foreignKeys: 'unchanged' (src/db/migrations.ts); the output's foreignKeyCheck says which ('store' or
-// 'skipped'). A marker-bearing run of the same files always checks every table. retryEstimateMs estimates it: for a
-// skipped check, the upgrade plus a timed marker-bearing run after it (which checks only, the files being applied);
+// 'skipped'). A run under a marker without a plan (as a retry that cleared a hold leaves it) checks every table from
+// the first; a valid plan keeps the checks done. retryEstimateMs estimates it: for a skipped check, the upgrade plus a
+// timed run under such a marker after it (which checks only, the files being applied);
 // otherwise the upgrade itself. It is reported, not judged: a real retry applies only the files left, so the estimate
 // overstates it. An estimate past the budget is not fixed by dropping a declaration, which adds the same checks to the
 // upgrade.
@@ -293,9 +294,9 @@ it("applies the migration to the benchmark store within the budget", async () =>
   // One call: between calls, the Store's own alarm would apply every migration.
   const { seeded, measured } = await runInDurableObject(store, async (_instance, state) => {
     await state.storage.deleteAlarm();
-    // Every kernel here sets the alarm an hour later than it asks (alarmRecorder). A step's successor is due at once,
-    // and the Store's own alarm would then run in any timer await of this call: it would apply the files, or check the
-    // retry's tables, untimed beside the measured steps.
+    // Every kernel here sets the alarm an hour later than it asks (alarmRecorder). A step's successor is due a
+    // millisecond after the clock, and the Store's own alarm would then run in any timer await of this call: it would
+    // apply the files, or check the retry's tables, untimed beside the measured steps.
     const shifted = alarmRecorder(state).state;
     expect(await upgradeAll(testKernel(shifted, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
     const sql = state.storage.sql;

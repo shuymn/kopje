@@ -521,7 +521,7 @@ export class StoreKernel {
     if (marker === null) {
       return this.#bookmarkStep(expected, state);
     }
-    const last = this.#readApplied().at(-1)?.name ?? null;
+    const last = this.#lastApplied();
     // A plan another build wrote, or one written before the last file applied, vouches for nothing: every table is
     // checked (docs/upgrade.md).
     const plan: UpgradePlan = validPlan(marker.plan, this.build, last)
@@ -530,7 +530,7 @@ export class StoreKernel {
     const next = pendingOf(schema)[0];
     const file = expected.find((m) => m.name === next);
     if (file !== undefined) {
-      return this.#countedStep(expected, marker, plan, "apply", file.name, () =>
+      return this.#countedStep(expected, marker, "apply", file.name, () =>
         this.#applyFile(expected, marker, plan, file),
       );
     }
@@ -538,9 +538,7 @@ export class StoreKernel {
     if (table === null) {
       return this.#finishStep(expected, marker);
     }
-    return this.#countedStep(expected, marker, plan, "verify", table, () =>
-      this.#checkTable(expected, marker, plan, table),
-    );
+    return this.#countedStep(expected, marker, "verify", table, () => this.#checkTable(expected, marker, plan, table));
   }
 
   // The first step: the bookmark to restore before the upgrade, and the marker, with a plan that skips the checks while
@@ -551,7 +549,7 @@ export class StoreKernel {
       this.#inject("bookmark");
       const bookmark = await this.#ctx.storage.getCurrentBookmark();
       const now = this.#now();
-      const ledger = this.#readApplied().at(-1)?.name ?? null;
+      const ledger = this.#lastApplied();
       const started: UpgradeMarker = {
         build: this.build,
         bookmark,
@@ -593,7 +591,6 @@ export class StoreKernel {
   async #countedStep(
     expected: ExpectedMigration[],
     marker: UpgradeMarker,
-    plan: UpgradePlan,
     phase: "apply" | "verify",
     name: string,
     body: () => StepOutcome,
@@ -841,7 +838,12 @@ export class StoreKernel {
   // The references of one table, as PRAGMA foreign_key_check reports them for it: null when there is no violation.
   #checkReferences(table: string): string | null {
     try {
-      const found = this.#sql.exec(`PRAGMA main.foreign_key_check(${quoteIdentifier(table)})`).toArray().length;
+      // Counted row by row, without an array of every violation.
+      const rows = this.#sql.exec(`PRAGMA main.foreign_key_check(${quoteIdentifier(table)})`);
+      let found = 0;
+      while (!rows.next().done) {
+        found += 1;
+      }
       return found === 0 ? null : `foreign_key_check(${table}) reported ${found} violation(s)`;
     } catch (error) {
       const message = errorMessage(error);
@@ -964,6 +966,14 @@ export class StoreKernel {
 
   #readApplied(): AppliedMigration[] {
     return this.#sql.exec<AppliedMigration>("SELECT name, checksum FROM kopje_migrations ORDER BY name").toArray();
+  }
+
+  // The name #readApplied() lists last.
+  #lastApplied(): string | null {
+    return (
+      this.#sql.exec<{ name: string }>("SELECT name FROM kopje_migrations ORDER BY name DESC LIMIT 1").toArray()[0]
+        ?.name ?? null
+    );
   }
 
   #readAppliedSafe(): AppliedMigration[] {

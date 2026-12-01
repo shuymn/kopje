@@ -571,7 +571,7 @@ export class StoreAdmin {
     );
     if (outcome.ok) {
       this.#log({ event: "kopje.store.dump.finish", id: cursor.dump, aborted: outcome.aborted });
-      await this.#resumeDeferredUpgrade();
+      await this.#kernel.wakeAfterLease();
     }
     return outcome;
   }
@@ -593,7 +593,7 @@ export class StoreAdmin {
     });
     if (id !== null) {
       this.#log({ event: "kopje.store.dump.finish", id, aborted: true });
-      await this.#resumeDeferredUpgrade();
+      await this.#kernel.wakeAfterLease();
     }
     return { ok: true, aborted: id !== null };
   }
@@ -992,7 +992,7 @@ export class StoreAdmin {
       return asRefusal(error);
     }
     if (outcome.ok && outcome.progress?.state === "verified") {
-      await this.#resumeDeferredUpgrade();
+      await this.#kernel.wakeAfterLease();
     }
     return outcome;
   }
@@ -1078,13 +1078,13 @@ export class StoreAdmin {
       });
       if (started === null) {
         // Answered from the receipt: the wake-up of a deferred upgrade may have been lost with the first answer.
-        await this.#resumeDeferredUpgrade();
+        await this.#kernel.wakeAfterLease();
         return { ok: true, done: true, progress: null };
       }
       for (let step = 0; step < maxSteps; step++) {
         const outcome = this.#transaction(() => this.#resetStep(id));
         if (outcome === "done") {
-          await this.#resumeDeferredUpgrade();
+          await this.#kernel.wakeAfterLease();
           return { ok: true, done: true, progress: null };
         }
         if (outcome === "unlinked") {
@@ -1781,11 +1781,6 @@ export class StoreAdmin {
     } catch {
       return null;
     }
-  }
-
-  // A dump's lease or an import ended: an upgrade it deferred is scheduled (StoreKernel.wakeAfterLease), not a held one.
-  async #resumeDeferredUpgrade(): Promise<void> {
-    await this.#kernel.wakeAfterLease();
   }
 
   // The prologue of a call that reads the Store: the caller's build checked, then the schema ready.

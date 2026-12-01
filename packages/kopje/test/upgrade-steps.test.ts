@@ -85,23 +85,23 @@ async function invoke(store: StoreStub, migrations: readonly Migration[], option
   return inside(store, (state) => testKernel(state, migrations, options).upgrade());
 }
 
-// Runs steps, each committed before the next, in one isolate until the nth time the upgrade reaches `at`, where the
-// object is aborted; returns the alarm writes of the restarted object.
+// Runs steps, each committed before the next, in one isolate until the upgrade first reaches `at`, where the object
+// is aborted; the restarted object's alarm writes are recorded again.
 async function lose(
   store: StoreStub,
   migrations: readonly Migration[],
   at: UpgradeInjection,
-  nth = 1,
   options: Partial<KernelOptions> = {},
-): Promise<AlarmWrite[]> {
+): Promise<void> {
   await expect(
     inside(store, async (state) => {
-      let reached = 0;
+      let lost = false;
       const k = testKernel(state, migrations, {
         ...options,
         inject: (point) => {
           options.inject?.(point);
-          if (point === at && ++reached === nth) {
+          if (point === at && !lost) {
+            lost = true;
             state.abort(LOST);
           }
         },
@@ -115,7 +115,7 @@ async function lose(
       }
     }),
   ).rejects.toThrow(LOST);
-  return recordStoreAlarms(again(store));
+  await recordStoreAlarms(again(store));
 }
 
 type Marker = {
@@ -580,7 +580,7 @@ describe("the three-attempt hold", () => {
     expect(await invoke(store, migrations)).toMatchObject({ ok: true, step: FILE_A.name });
     const runs = counter(phase);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await lose(store, migrations, phase, 1, { inject: runs.inject });
+      await lose(store, migrations, phase, { inject: runs.inject });
     }
     expect(runs.n).toBe(3);
     return { store, runs };
@@ -690,7 +690,7 @@ describe("the plan", () => {
     const older = [...MIGRATIONS, declared(PLAN_A), declared(PLAN_B)];
     expect(await invoke(store, older, { build: "build-a" })).toMatchObject({ ok: true, step: null });
     expect(await invoke(store, older, { build: "build-a" })).toMatchObject({ ok: true, step: PLAN_A.name });
-    await lose(store, older, "reserved", 1, { build: "build-a" });
+    await lose(store, older, "reserved", { build: "build-a" });
     const newer = [...MIGRATIONS, PLAN_A, declared(PLAN_B)];
     expect(await inside(store, (state) => upgradeAll(testKernel(state, newer, { build: "build-b" })))).toMatchObject({
       ok: false,
