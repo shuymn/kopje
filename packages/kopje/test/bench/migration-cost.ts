@@ -11,17 +11,19 @@ import { JOURNAL_SPAN } from "../../src/domain/stream-journal";
 import { BUILD, freshStore, testKernel, upgradeAll } from "../helpers";
 
 // The migration cost benchmark (RELEASING.md): pending migration files applied to a
-// large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The whole
-// upgrade (the kernel's bookmark, each file's transaction and the schema verification, which runs once after all
-// pending files) must finish in at most UPGRADE_BUDGET_MS, two thirds of the 60 seconds of CPU a Store invocation may
-// use under the shipped configs' limits.cpu_ms (wrangler.jsonc, test-node/wrangler-configs.test.ts; an alarm's upgrade
-// included; committing each file does not start a new invocation). Local elapsed time stands in for that CPU time.
-// The verification checks every reference in the Store unless each file is declared foreignKeys: 'unchanged'
-// (src/db/migrations.ts); the output's foreignKeyCheck says which ('store' or 'skipped'). A marker-bearing retry of
-// the same files always checks the whole Store. retryEstimateMs estimates it: for a skipped check, the upgrade plus
-// a timed marker-bearing retry run after it (which verifies only, the files being applied); otherwise the upgrade
-// itself. It is reported, not judged: a real retry applies only the files left, so the estimate overstates it. An
-// estimate past the budget is not fixed by dropping a declaration, which adds the same check to the upgrade.
+// large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The upgrade
+// runs in steps, each an alarm invocation of its own in production (StoreKernel.upgrade): the bookmark, each file, and
+// each referencing table's foreign-key check. Here the steps of the range run back to back in one test process, with
+// no alarm latency, and together must finish in at most UPGRADE_BUDGET_MS, two thirds of the 60 seconds of CPU a Store
+// invocation may use under the shipped configs' limits.cpu_ms (wrangler.jsonc, test-node/wrangler-configs.test.ts).
+// That bounds the upgrade's total work, which no longer has to fit one invocation, so it is stricter than needed; it
+// does not measure the costliest step. Local elapsed time stands in for CPU time. The checks run unless each file is
+// declared foreignKeys: 'unchanged' (src/db/migrations.ts); the output's foreignKeyCheck says which ('store' or
+// 'skipped'). A marker-bearing run of the same files always checks every table. retryEstimateMs estimates it: for a
+// skipped check, the upgrade plus a timed marker-bearing run after it (which checks only, the files being applied);
+// otherwise the upgrade itself. It is reported, not judged: a real retry applies only the files left, so the estimate
+// overstates it. An estimate past the budget is not fixed by dropping a declaration, which adds the same checks to the
+// upgrade.
 // Measure each file before its PR merges and the complete pending range before the release branch
 // merges (RELEASING.md). Record file measurements in migration headers and PR descriptions.
 // Upgrade overhead grows with the representative Store and varies with competing machine load;
@@ -143,7 +145,7 @@ import { BUILD, freshStore, testKernel, upgradeAll } from "../helpers";
 // indexes every inbound retraction; 0120_tagged_collections scans every collections row for collections_url, sorting
 // the remote rows' (url, uri) keys (SHAPE.collections seeded while it is pending), and as it creates a table its
 // upgrade checks every reference of the Store. A migration that reads another table must add it here before it is
-// measured. The measured time is the whole upgrade, from before the bookmark to after the verification: Date.now() in
+// measured. The measured time is the whole upgrade, from before the bookmark to after the last step: Date.now() in
 // workerd moves only between I/O events, so the clock is read across an await on each side.
 
 export const UPGRADE_BUDGET_MS = 40_000;
@@ -1254,8 +1256,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
     };
     expect(sql.exec("SELECT count(*) AS n FROM kopje_migrations").one().n).toBe(at);
 
-    // The files, through the kernel, as an upgrade applies them: the bookmark, each file's transaction and the
-    // verification of the schema.
+    // The files, through the kernel, as an upgrade applies them: its steps, run back to back.
     // Date.now() moves only between I/O events: the clock is read across an await on each side (header).
     const timed = async <T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> => {
       await scheduler.wait(1);
@@ -1440,21 +1441,19 @@ it("applies the migration to the benchmark store within the budget", async () =>
         },
       };
     }
-    // A marker-bearing upgrade after the files: the marker written as the kernel writes it before its first file, then
-    // the retry on a fresh kernel, which finds nothing pending and verifies the whole Store.
+    // A marker-bearing upgrade after the files: a marker without a plan, as a retry leaves it, then the steps on a fresh
+    // kernel, which find nothing pending and check every table.
     sql.exec(
       "INSERT INTO kopje_state (name, value) VALUES ('upgrade', ?)",
-      JSON.stringify({ build: BUILD, bookmark: result.bookmark, at: 0 }),
+      JSON.stringify({ build: BUILD, bookmark: result.bookmark, at: 0, plan: null, step: null }),
     );
     const retryLogs: Record<string, unknown>[] = [];
     const { value: resumed, ms: resumedMs } = await timed(() =>
-      testKernel(state, migrations, { log: (entry) => retryLogs.push(entry) }).retryUpgrade(BUILD),
+      upgradeAll(testKernel(state, migrations, { log: (entry) => retryLogs.push(entry) })),
     );
-    // It took the marker's path: the whole-Store check, and the bookmark the marker kept.
-    expect(resumed).toEqual({ ok: true, bookmark: result.bookmark, applied: [] });
-    expect(retryLogs).toContainEqual(
-      expect.objectContaining({ event: "kopje.store.upgrade.start", foreignKeyCheck: "store" }),
-    );
+    // It took the marker's path: a check of every table, and the bookmark the marker kept.
+    expect(resumed).toEqual({ ok: true, done: true, bookmark: result.bookmark, applied: [] });
+    expect(retryLogs).toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.step", phase: "verify" }));
     await state.storage.deleteAlarm();
     return {
       seeded,

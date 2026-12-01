@@ -1,5 +1,5 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
 import { PIN_LIMIT } from "../src/domain/activities";
@@ -2370,11 +2370,9 @@ describe("dump", () => {
       const alarm = await state.storage.getAlarm();
       expect(alarm === null || alarm <= Date.now() + 1000).toBe(true);
     });
-    await runDurableObjectAlarm(store);
-    // The alarm may already be running on its own, awaiting the bookmark, when the test asks for it.
-    await vi.waitFor(async () =>
-      expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: false }),
-    );
+    // One step per alarm invocation, each scheduling the next, until the last deletes the alarm.
+    await driveUpgrade(store);
+    expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: false });
   });
 
   it("releases the freeze when the lease expires and refuses to continue that dump", async () => {
@@ -2843,6 +2841,16 @@ describe("maintenance flag", () => {
   });
 });
 
+// Runs the Store's alarm until none is set: an upgrade's steps, one per invocation.
+async function driveUpgrade(store: StoreStub): Promise<void> {
+  for (let n = 0; n < 1000; n += 1) {
+    if (!(await runDurableObjectAlarm(store))) {
+      return;
+    }
+  }
+  throw new Error("the upgrade's alarm never stopped");
+}
+
 describe("upgrade retry", () => {
   it("re-runs a held upgrade of the same build without a deploy", async () => {
     const store = freshStore();
@@ -2856,8 +2864,11 @@ describe("upgrade retry", () => {
     });
     expect(await store.health(BUILD)).toMatchObject({ hold: "upgrade-failed" });
     expect(toStoreUnavailable(await rejectionOf(store.retryUpgrade("other")))?.reason).toBe("version-mismatch");
-    expect(await store.retryUpgrade(BUILD)).toMatchObject({ ok: true, applied: MIGRATION_NAMES });
+    expect(await store.retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+    expect(await store.health(BUILD)).toMatchObject({ hold: null, upgrading: true });
+    await driveUpgrade(store);
     expect(await store.health(BUILD)).toMatchObject({ hold: null, readonly: false, schema: { status: "current" } });
+    expect((await store.health(BUILD)).schema.applied).toEqual(MIGRATION_NAMES);
   });
 });
 

@@ -82,8 +82,8 @@ const EXPECTED_OBSERVABILITY = {
   traces: { enabled: false, head_sampling_rate: 1 },
 };
 
-// The Store applies and verifies a release's migrations in one invocation (docs/upgrade.md); the migration bench's
-// UPGRADE_BUDGET_MS (test/bench/migration-cost.ts) is two thirds of this CPU limit.
+// Each step of the Store's upgrade runs in one invocation (docs/upgrade.md); the migration bench's UPGRADE_BUDGET_MS
+// for a release's whole upgrade (test/bench/migration-cost.ts) is two thirds of this CPU limit.
 const EXPECTED_LIMITS = { cpu_ms: 60_000 };
 
 describe("shipped Kopje Worker configs", () => {

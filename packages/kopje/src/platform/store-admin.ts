@@ -12,6 +12,7 @@ import {
   replaceBootstrapRows,
   settingsFromRows,
 } from "./access-settings";
+import { readBackupState } from "./backup-state";
 import { DNS_NAME_OCTETS, normalizeDomain } from "./domain-name";
 import { CatalogError, readCatalog } from "./dump-catalog";
 import {
@@ -421,6 +422,20 @@ export class StoreAdmin {
             const { header } = running;
             return { ok: true as const, header, headerLine: headerLine(header), cursor: initialCursor(running.id) };
           }
+        }
+        // No dump starts while upgrade steps run: it would hold a schema between two releases. The scheduled backup's
+        // dump, known by the op id its run saved before asking (backup-state.ts), starts only once the upgrade is
+        // finished: a held or diverged Store can hold a part-applied range no release imports (docs/upgrade.md, OPS-5).
+        const upgrade = this.#kernel.upgradeStanding();
+        const scheduled = opId !== undefined && readBackupState(this.#sql).run?.dump?.opId === opId;
+        if (upgrade.running || (scheduled && !upgrade.settled && !upgrade.stuck)) {
+          return refuse(
+            "upgrade-in-progress",
+            "an upgrade is in progress; try again once health reports upgrading: false",
+          );
+        }
+        if (scheduled && !upgrade.settled) {
+          return refuse("store-not-ready", "the Store schema is not current; check health and retry the upgrade");
         }
         if (running !== null) {
           return refuse(
@@ -1767,11 +1782,9 @@ export class StoreAdmin {
     }
   }
 
+  // A dump's lease or an import ended: an upgrade it deferred is scheduled (StoreKernel.wakeAfterLease), not a held one.
   async #resumeDeferredUpgrade(): Promise<void> {
-    const state = await this.#kernel.state();
-    if (state.schema.status !== "current" || state.upgrading) {
-      await this.#ctx.storage.setAlarm(this.#now());
-    }
+    await this.#kernel.wakeAfterLease();
   }
 
   // The prologue of a call that reads the Store: the caller's build checked, then the schema ready.

@@ -395,8 +395,9 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
   });
 
   admin.post("/upgrade/retry", async (c) => {
+    // 202 while the upgrade goes on in the Store's alarm; 200 once nothing is left to run.
     const result = await stub(c).retryUpgrade(build(c.env));
-    return c.json(result, result.ok ? 200 : 409);
+    return c.json(result, !result.ok ? 409 : result.done ? 200 : 202);
   });
 
   admin.post("/sql", async (c) => {

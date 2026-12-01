@@ -1,28 +1,29 @@
 import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
-import type { Db } from "../src/db/sql";
-import {
-  mediaDeleteOperation,
-  mediaRebuildOperation,
-  readOperation,
-  sessionOperation,
-  writeOperation,
-} from "../src/domain/operation";
 import type { StoreStub } from "../src/platform/store-client";
-import { MAINTENANCE_REASONS, type MaintenanceReason, toStoreUnavailable } from "../src/platform/store-errors";
+import { MAINTENANCE_REASONS } from "../src/platform/store-errors";
 import type {
   KernelOptions,
   Migration,
-  OperationKind,
-  SchemaState,
   StoreKernel,
-  StoreOperation,
+  UpgradeInjection,
   UpgradePhase,
 } from "../src/platform/store-kernel";
-import fixture from "./fixtures/upgrade-phases.json";
-import { BUILD, deferred, migratedStore, testKernel as kernel, upgradeAll } from "./helpers";
+import { BUILD, migratedStore, testKernel, upgradeAll } from "./helpers";
+import {
+  alarmRecorder,
+  EXAMPLES,
+  type Key,
+  keyOf,
+  member,
+  observe,
+  overriding,
+  ruled,
+  type Status,
+} from "./upgrade-observe";
 
 // What the Store admits in each state its health reports. test/fixtures/upgrade-phases.json holds docs/upgrade.md's
 // two tables (test-node/upgrade-phases.test.ts compares them): the rules, one row for each combination of
@@ -30,138 +31,58 @@ import { BUILD, deferred, migratedStore, testKernel as kernel, upgradeAll } from
 // operation is refused (null: admitted; "hold": the hold's own reason) and `readonly`; and examples of how a Store
 // reaches a state. The first suite seeds every combination the kernel's types allow and holds the kernel's own
 // decision to the one rule it matches, so a state no row covers fails. The second builds each example through the
-// upgrade itself (a failure, a stop or a timeout after a commit injected where it begins, overlapping attempts, a
-// rollback) and reads it from the kernel that failed or a new isolate's. The Store applies and verifies in one
-// invocation, so a request that arrives meanwhile waits for it to end (the third suite).
+// upgrade's steps (stopping between them, a failure or a timeout after a commit injected where a step begins, a step
+// lost with its invocation, a rollback) and reads it from the kernel that failed or a new isolate's. What a request
+// meets between steps: test/upgrade-steps.test.ts.
 
-type Status = SchemaState["status"];
-type Key = { schema: Status; hold: MaintenanceReason | null; upgrading: boolean };
-type Refusals = Record<OperationKind, MaintenanceReason | null>;
-type Rule = {
-  schema: Status;
-  hold: "any" | "set" | null;
-  upgrading: "any" | boolean;
-  refusals: Record<OperationKind, MaintenanceReason | "hold" | null>;
-  readonly: boolean;
-};
-type Example = Key & { id: string; label: string };
-
-const { rules: RULES, examples: EXAMPLES } = fixture as unknown as {
-  rules: readonly Rule[];
-  examples: readonly Example[];
-};
-
-function example(id: string): Example {
-  const found = EXAMPLES.find((e) => e.id === id);
-  if (found === undefined) {
-    throw new Error(`no example ${id} in the fixture`);
-  }
-  return found;
-}
-
-const keyOf = ({ schema, hold, upgrading }: Key): Key => ({ schema, hold, upgrading });
-
-// What the one rule a state matches says the Store admits in it.
-function ruled(key: Key): { refusals: Refusals; readonly: boolean } {
-  const matched = RULES.filter(
-    (r) =>
-      r.schema === key.schema &&
-      (r.hold === "any" || (r.hold === "set" ? key.hold !== null : key.hold === null)) &&
-      (r.upgrading === "any" || r.upgrading === key.upgrading),
-  );
-  expect(matched, `the rows for ${JSON.stringify(key)}`).toHaveLength(1);
-  const rule = matched[0]!;
-  const refusals = {} as Refusals;
-  for (const kind of KINDS) {
-    const refused = rule.refusals[kind];
-    refusals[kind] = refused === "hold" ? key.hold : refused;
-  }
-  return { refusals, readonly: rule.readonly };
-}
-
-let written = 0;
-const insert = (db: Db) => {
-  db.run("INSERT INTO instance_settings (name, value) VALUES (?, 'x')", `phase-${++written}`);
-};
-const countSettings = (db: Db) => db.first<{ n: number }>("SELECT count(*) AS n FROM instance_settings")?.n ?? 0;
-
-// One operation of each kind. Only the kind matters to the kernel; each but the read writes a row of its own.
-const OPERATIONS: Record<OperationKind, StoreOperation<void, unknown>> = {
-  read: readOperation<void, number>(countSettings),
-  session: sessionOperation<void, void>(insert),
-  write: writeOperation<void, void>(insert),
-  "media-delete": mediaDeleteOperation<void, void>(insert),
-  "media-rebuild": mediaRebuildOperation<void, void>(insert),
-};
-const KINDS = Object.keys(OPERATIONS) as OperationKind[];
-
-// The reason the kernel refuses an operation of this kind from a caller of its own build, or null once the operation
-// ran: the read answered the count, and a write left its row. A refused operation leaves none.
-async function admission(k: StoreKernel, sql: SqlStorage, kind: OperationKind): Promise<MaintenanceReason | null> {
-  const before = sql.exec<{ n: number }>("SELECT count(*) AS n FROM instance_settings").one().n;
-  const after = () => sql.exec<{ n: number }>("SELECT count(*) AS n FROM instance_settings").one().n;
-  try {
-    const output = await k.execute(k.build, OPERATIONS[kind], undefined);
-    expect(output).toBe(kind === "read" ? before : undefined);
-    expect(after()).toBe(kind === "read" ? before : before + 1);
-    return null;
-  } catch (error) {
-    const refused = toStoreUnavailable(error);
-    if (refused === undefined) {
-      throw error;
-    }
-    expect(after()).toBe(before);
-    return refused.reason;
-  }
-}
-
-// What a kernel reports in health, and what it admits.
-async function observe(
-  k: StoreKernel,
-  sql: SqlStorage,
-): Promise<{ key: Key; admits: { refusals: Refusals; readonly: boolean } }> {
-  const reported = await k.health(k.build);
-  const refusals = {} as Refusals;
-  for (const kind of KINDS) {
-    refusals[kind] = await admission(k, sql, kind);
-  }
-  return {
-    key: { schema: reported.schema.status, hold: reported.hold, upgrading: reported.upgrading },
-    admits: { refusals, readonly: reported.readonly },
-  };
-}
-
-// A stand-in for the Store's state whose storage has the members `overrides` gives, and the platform's otherwise.
-function overriding(state: DurableObjectState, overrides: Record<string, unknown>): DurableObjectState {
-  const storage = new Proxy(state.storage, {
-    get: (target, key) => (typeof key === "string" && key in overrides ? overrides[key] : member(target, key)),
-  });
-  return new Proxy(state, { get: (target, key) => (key === "storage" ? storage : member(target, key)) });
-}
-
-// The member `key` of `target`, a method bound to it, so that a proxy can stand in for a platform object.
-function member(target: object, key: string | symbol): unknown {
-  const value: unknown = Reflect.get(target, key, target);
-  return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-}
-
-// Two files after the shipped ones, so that a phase can begin between them.
+// Two files after the shipped ones, so that a step can begin between them.
 const FIRST: Migration = { name: "9998_phase_first", sql: "CREATE TABLE phase_first (a);" };
 const SECOND: Migration = { name: "9999_phase_second", sql: "CREATE TABLE phase_second (a);" };
 const NEXT = [...MIGRATIONS, FIRST, SECOND];
 
-// Throws at the nth time the upgrade reaches `phase`. With `stop`, recording the hold throws too: an invocation the
-// platform ends (the CPU limit) records none, and leaves only the upgrade marker.
-function failAt(phase: UpgradePhase, nth: number, stop: boolean): NonNullable<KernelOptions["inject"]> {
+// A kernel whose alarm writes are recorded and do not fire on their own (alarmRecorder).
+function kernel(state: DurableObjectState, migrations: readonly Migration[], options: Partial<KernelOptions> = {}) {
+  return testKernel(alarmRecorder(state).state, migrations, options);
+}
+
+// Throws at the nth time the upgrade reaches `phase`.
+function failAt(phase: UpgradePhase, nth: number): NonNullable<KernelOptions["inject"]> {
   let reached = 0;
   return (at) => {
     if (at === phase && ++reached === nth) {
       throw new Error(`injected ${at} failure`);
     }
-    if (at === "hold" && stop) {
-      throw new Error("injected stop");
-    }
   };
+}
+
+const LOST = "upgrade step lost";
+
+// The Store's stub after an abort: the earlier stub stays broken.
+const again = (store: StoreStub): StoreStub => env.STORE.get(store.id);
+
+// Runs NEXT's steps, one per call and each committed before the next, in one isolate until the nth time the upgrade reaches `at`, where the object is
+// aborted: that invocation's step is lost, and every earlier step stays.
+async function lose(store: StoreStub, at: UpgradeInjection, nth: number): Promise<void> {
+  await expect(
+    runInDurableObject(again(store), async (_instance, state) => {
+      let reached = 0;
+      const k = kernel(state, NEXT, {
+        inject: (point) => {
+          if (point === at && ++reached === nth) {
+            state.abort(LOST);
+          }
+        },
+      });
+      for (let call = 0; call < 50; call += 1) {
+        const result = await k.upgrade();
+        if (!result.ok || result.done) {
+          throw new Error(`the upgrade ended before it was lost: ${JSON.stringify(result)}`);
+        }
+        // The invocation ends: what it wrote commits (the platform commits when the handler returns).
+        await state.storage.sync();
+      }
+    }),
+  ).rejects.toThrow(LOST);
 }
 
 // The build of the code before the upgrade, deployed again by a rollback: it ships none of the new files.
@@ -190,7 +111,8 @@ function timesOutAfter(state: DurableObjectState, committed: (sql: SqlStorage) =
   };
 }
 
-// Upgrades through `inject` (or a transaction that fails), expecting `result`, and checks which new files are recorded.
+// Runs the upgrade's steps through `inject` (or a transaction that fails) until one fails, expecting `result`, and checks
+// which new files are recorded.
 async function upgradeFailing(
   state: DurableObjectState,
   options: Partial<KernelOptions>,
@@ -203,142 +125,202 @@ async function upgradeFailing(
   return k;
 }
 
-// Each example, in the fixture's order: the kernels that read it once built.
-const BUILDERS: Record<string, (state: DurableObjectState) => StoreKernel[] | Promise<StoreKernel[]>> = {
-  // A new deployment's first call: the new files are pending, and the upgrade has not recorded its bookmark.
-  pending: (state) => {
-    expect(newFiles(state.storage.sql)).toEqual([]);
-    return [kernel(state, NEXT)];
-  },
-  // The invocation ended while it applied the second file, after the first committed.
-  "stopped-applying": async (state) => {
-    await upgradeFailing(state, { inject: failAt("apply", 2, true) }, { ok: false }, [FIRST.name]);
-    return [kernel(state, NEXT)];
-  },
-  // The invocation ended in verification, after every file committed.
-  "stopped-verifying": async (state) => {
-    await upgradeFailing(state, { inject: failAt("verify", 1, true) }, { ok: false }, [FIRST.name, SECOND.name]);
-    return [kernel(state, NEXT)];
-  },
-  "bookmark-failed": async (state) => {
-    const failed = { ok: false, reason: "bookmark-failed" };
-    const k = await upgradeFailing(state, { inject: failAt("bookmark", 1, false) }, failed, []);
-    expect(marked(state.storage.sql)).toBe(false);
-    return [k, kernel(state, NEXT)];
-  },
-  // The transaction that records the upgrade (its marker and bookmark) commits, and then reports a timeout.
-  "bookmark-failed-recorded": async (state) => {
-    const failed = { ok: false, reason: "bookmark-failed" };
-    const k = await upgradeFailing(state, { transaction: timesOutAfter(state, marked) }, failed, []);
-    expect(marked(state.storage.sql)).toBe(true);
-    return [k, kernel(state, NEXT)];
-  },
-  // An attempt that overlaps one that finishes (the alarm and `kopje-admin upgrade retry`; nothing serializes them).
-  "bookmark-failed-overlapping": (state) => overlapping(state, {}, { ok: true }),
-  "bookmark-failed-overlapping-verify-failed": (state) =>
-    overlapping(state, { inject: failAt("verify", 1, false) }, { ok: false, reason: "verify-failed" }),
-  "upgrade-failed-unapplied": async (state) => {
-    const failed = { ok: false, reason: "upgrade-failed" };
-    return [
-      await upgradeFailing(state, { inject: failAt("apply", 2, false) }, failed, [FIRST.name]),
-      kernel(state, NEXT),
-    ];
-  },
-  // The last file's transaction is durable, but reports an error (a timeout after the commit).
-  "upgrade-failed-applied": async (state) => {
-    const transaction = timesOutAfter(state, (sql) => newFiles(sql).includes(SECOND.name));
-    const failed = { ok: false, reason: "upgrade-failed" };
-    return [await upgradeFailing(state, { transaction }, failed, [FIRST.name, SECOND.name]), kernel(state, NEXT)];
-  },
-  // The hold is written, then reading the state back fails once: the isolate keeps its conservative fallback (every
-  // file pending, no marker) until it ends, while a new isolate reads what is stored.
-  "upgrade-failed-unread": async (state) => {
-    let armed = false;
-    const sql = new Proxy(state.storage.sql, {
-      get: (target, key) =>
-        key !== "exec"
-          ? member(target, key)
-          : (query: string, ...bindings: SqlStorageValue[]) => {
-              if (armed && query.startsWith("SELECT value FROM kopje_state")) {
-                armed = false;
-                throw new Error("storage unavailable");
-              }
-              return target.exec(query, ...bindings);
-            },
-    });
-    const inject = (at: UpgradePhase | "hold") => {
-      armed ||= at === "hold";
-      failAt("apply", 1, false)(at);
-    };
-    const failed = { ok: false, reason: "upgrade-failed" };
-    const k = await upgradeFailing(overriding(state, { sql }), { inject }, failed, []);
-    expect(armed).toBe(false);
-    const stored = await observe(kernel(state, NEXT), state.storage.sql);
-    expect(stored.key).toEqual(keyOf(example("upgrade-failed-unapplied")));
-    return [k];
-  },
-  "verify-failed": async (state) => {
-    const failed = { ok: false, reason: "verify-failed" };
-    const k = await upgradeFailing(state, { inject: failAt("verify", 1, false) }, failed, [FIRST.name, SECOND.name]);
-    expect(marked(state.storage.sql)).toBe(true);
-    return [k, kernel(state, NEXT)];
-  },
-  // The transaction that verifies and clears the marker commits, and then reports a timeout.
-  "verify-failed-recorded": async (state) => {
-    const transaction = timesOutAfter(state, (sql) => newFiles(sql).includes(SECOND.name) && !marked(sql));
-    const failed = { ok: false, reason: "verify-failed" };
-    const k = await upgradeFailing(state, { transaction }, failed, [FIRST.name, SECOND.name]);
-    expect(marked(state.storage.sql)).toBe(false);
-    return [k, kernel(state, NEXT)];
-  },
-  // The code rolled back across a finished upgrade: the Store has files the older build does not ship.
-  diverged: async (state) => {
-    await upgradeFailing(state, {}, { ok: true }, [FIRST.name, SECOND.name]);
-    return rolledBack(state);
-  },
-  // The code rolled back across an upgrade whose invocation ended after the first file committed: the marker stays.
-  "diverged-unfinished": async (state) => {
-    await upgradeFailing(state, { inject: failAt("apply", 2, true) }, { ok: false }, [FIRST.name]);
-    expect(marked(state.storage.sql)).toBe(true);
-    return rolledBack(state);
-  },
-  upgraded: async (state) => [
-    await upgradeFailing(state, {}, { ok: true }, [FIRST.name, SECOND.name]),
-    kernel(state, NEXT),
-  ],
+// Runs the upgrade's steps until `stop` holds of the stored state, and stops there: the state between two steps.
+async function stepUntil(k: StoreKernel, sql: SqlStorage, stop: (sql: SqlStorage) => boolean): Promise<void> {
+  for (let call = 0; call < 50 && !stop(sql); call += 1) {
+    expect(await k.upgrade()).toMatchObject({ ok: true, done: false });
+  }
+  expect(stop(sql)).toBe(true);
+}
+
+// Loses the step at `at` three times, each in an invocation of its own, and then starts it a fourth time: the
+// reservation holds the Store instead.
+async function heldAfterThree(store: StoreStub, at: "apply" | "verify", reached: (sql: SqlStorage) => boolean) {
+  await runInDurableObject(again(store), (_instance, state) =>
+    stepUntil(kernel(state, NEXT), state.storage.sql, reached),
+  );
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await lose(store, at, 1);
+  }
+}
+
+type Builder = {
+  // What happens to the Store before the example is read, in invocations that are lost.
+  lose?: (store: StoreStub) => Promise<void>;
+  // The kernels that read the example once built.
+  build: (state: DurableObjectState) => StoreKernel[] | Promise<StoreKernel[]>;
 };
 
-// Two attempts on one kernel: the first runs to its end (with `first`'s options, giving `result`) while the second awaits
-// its bookmark, which then fails, so the second's hold lands on the schema the first left.
-async function overlapping(
-  state: DurableObjectState,
-  first: Partial<KernelOptions>,
-  result: object,
-): Promise<StoreKernel[]> {
-  const asked = [deferred(), deferred()];
-  const release = deferred();
-  const refuse = deferred<string>();
-  let calls = 0;
-  const getCurrentBookmark = async () => {
-    const n = calls++;
-    asked[n]!.resolve();
-    if (n > 0) {
-      return refuse.promise;
-    }
-    await release.promise;
-    return state.storage.getCurrentBookmark();
-  };
-  const k = kernel(overriding(state, { getCurrentBookmark }), NEXT, first);
-  const earlier = k.upgrade();
-  await asked[0]!.promise;
-  const later = k.upgrade();
-  await asked[1]!.promise;
-  release.resolve();
-  expect(await earlier).toMatchObject(result);
-  refuse.reject(new Error("bookmark unavailable"));
-  expect(await later).toMatchObject({ ok: false, reason: "bookmark-failed" });
-  return [k, kernel(state, NEXT)];
-}
+const fresh = (state: DurableObjectState) => [kernel(state, NEXT)];
+
+const BUILDERS: Record<string, Builder> = {
+  // A new deployment's first call: the new files are pending, and the upgrade has not recorded its bookmark.
+  pending: {
+    build: (state) => {
+      expect(newFiles(state.storage.sql)).toEqual([]);
+      return fresh(state);
+    },
+  },
+  "between-file-steps": {
+    build: async (state) => {
+      const k = kernel(state, NEXT);
+      await stepUntil(k, state.storage.sql, (sql) => newFiles(sql).length === 1);
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  // The invocation of the second file's step is lost once its reservation is written: the first file stays.
+  "stopped-applying": {
+    lose: (store) => lose(store, "reserved", 2),
+    build: (state) => {
+      expect(newFiles(state.storage.sql)).toEqual([FIRST.name]);
+      return fresh(state);
+    },
+  },
+  "between-check-steps": {
+    build: async (state) => {
+      const k = kernel(state, NEXT);
+      await stepUntil(k, state.storage.sql, (sql) => newFiles(sql).length === 2);
+      expect(await k.upgrade()).toMatchObject({ ok: true, done: false, step: expect.any(String), applied: [] });
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  // The invocation of the first table's check is lost: every file stays.
+  "stopped-verifying": {
+    lose: (store) => lose(store, "verify", 1),
+    build: (state) => {
+      expect(newFiles(state.storage.sql)).toEqual([FIRST.name, SECOND.name]);
+      expect(marked(state.storage.sql)).toBe(true);
+      return fresh(state);
+    },
+  },
+  "bookmark-failed": {
+    build: async (state) => {
+      const failed = { ok: false, reason: "bookmark-failed" };
+      const k = await upgradeFailing(state, { inject: failAt("bookmark", 1) }, failed, []);
+      expect(marked(state.storage.sql)).toBe(false);
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  // The transaction that records the upgrade (its marker and bookmark) commits, and then reports a timeout.
+  "bookmark-failed-recorded": {
+    build: async (state) => {
+      const failed = { ok: false, reason: "bookmark-failed" };
+      const k = await upgradeFailing(state, { transaction: timesOutAfter(state, marked) }, failed, []);
+      expect(marked(state.storage.sql)).toBe(true);
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  "upgrade-failed-unapplied": {
+    build: async (state) => {
+      const failed = { ok: false, reason: "upgrade-failed" };
+      return [await upgradeFailing(state, { inject: failAt("apply", 2) }, failed, [FIRST.name]), kernel(state, NEXT)];
+    },
+  },
+  // The last file's transaction is durable, but reports an error (a timeout after the commit).
+  "upgrade-failed-applied": {
+    build: async (state) => {
+      const transaction = timesOutAfter(state, (sql) => newFiles(sql).includes(SECOND.name));
+      const failed = { ok: false, reason: "upgrade-failed" };
+      return [await upgradeFailing(state, { transaction }, failed, [FIRST.name, SECOND.name]), kernel(state, NEXT)];
+    },
+  },
+  // The hold is written, then reading the state back fails once: the step's error is thrown and the slot left as it
+  // was, so that the platform delivers the alarm again; the isolate forgets its state and reads what is stored.
+  "upgrade-failed-unread": {
+    build: async (state) => {
+      const recorder = alarmRecorder(state);
+      let armed = false;
+      const sql = new Proxy(state.storage.sql, {
+        get: (target, key) =>
+          key !== "exec"
+            ? member(target, key)
+            : (query: string, ...bindings: SqlStorageValue[]) => {
+                if (armed && query.startsWith("SELECT value FROM kopje_state")) {
+                  armed = false;
+                  throw new Error("storage unavailable");
+                }
+                return target.exec(query, ...bindings);
+              },
+      });
+      const inject = (at: UpgradeInjection) => {
+        armed ||= at === "hold";
+        failAt("apply", 1)(at);
+      };
+      const k = testKernel(overriding(recorder.state, { sql }), NEXT, { inject });
+      await expect(upgradeAll(k)).rejects.toThrow("injected apply failure");
+      expect(armed).toBe(false);
+      expect(newFiles(state.storage.sql)).toEqual([]);
+      // The reservation's recovery wake-up is the last write: the failure neither moved nor deleted it.
+      expect(recorder.writes.at(-1)).toEqual({ set: expect.any(Number) });
+      expect(await recorder.state.storage.getAlarm()).toBe((recorder.writes.at(-1) as { set: number }).set);
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  "held-file-attempts": {
+    lose: (store) => heldAfterThree(store, "apply", (sql) => newFiles(sql).length === 1),
+    build: async (state) => {
+      const k = kernel(state, NEXT);
+      expect(await k.upgrade()).toMatchObject({
+        ok: false,
+        reason: "upgrade-failed",
+        detail: `${SECOND.name} did not finish in 3 attempts (CPU limit?)`,
+      });
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  "verify-failed": {
+    build: async (state) => {
+      const failed = { ok: false, reason: "verify-failed" };
+      const k = await upgradeFailing(state, { inject: failAt("verify", 1) }, failed, [FIRST.name, SECOND.name]);
+      expect(marked(state.storage.sql)).toBe(true);
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  // The transaction of the last check, which finishes the upgrade, commits, and then reports a timeout.
+  "verify-failed-recorded": {
+    build: async (state) => {
+      const transaction = timesOutAfter(state, (sql) => newFiles(sql).includes(SECOND.name) && !marked(sql));
+      const failed = { ok: false, reason: "verify-failed" };
+      const k = await upgradeFailing(state, { transaction }, failed, [FIRST.name, SECOND.name]);
+      expect(marked(state.storage.sql)).toBe(false);
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  "held-check-attempts": {
+    lose: (store) => heldAfterThree(store, "verify", (sql) => newFiles(sql).length === 2),
+    build: async (state) => {
+      const k = kernel(state, NEXT);
+      expect(await k.upgrade()).toMatchObject({
+        ok: false,
+        reason: "verify-failed",
+        detail: expect.stringMatching(/^\S+ did not finish in 3 attempts \(CPU limit\?\)$/),
+      });
+      return [k, kernel(state, NEXT)];
+    },
+  },
+  // The code rolled back across a finished upgrade: the Store has files the older build does not ship.
+  diverged: {
+    build: async (state) => {
+      await upgradeFailing(state, {}, { ok: true }, [FIRST.name, SECOND.name]);
+      return rolledBack(state);
+    },
+  },
+  // The code rolled back across an upgrade whose invocation was lost after the first file committed: the marker stays.
+  "diverged-unfinished": {
+    lose: (store) => lose(store, "reserved", 2),
+    build: (state) => {
+      expect(newFiles(state.storage.sql)).toEqual([FIRST.name]);
+      expect(marked(state.storage.sql)).toBe(true);
+      return rolledBack(state);
+    },
+  },
+  upgraded: {
+    build: async (state) => [
+      await upgradeFailing(state, {}, { ok: true }, [FIRST.name, SECOND.name]),
+      kernel(state, NEXT),
+    ],
+  },
+};
 
 // The older build's kernel once its alarm ran the upgrade, which changes nothing while the schema has files the build
 // does not ship, and a fresh one.
@@ -349,7 +331,7 @@ async function rolledBack(state: DurableObjectState): Promise<StoreKernel[]> {
 }
 
 // A migrated Store whose alarm is set an hour ahead: a kernel that finds the upgrade unfinished schedules one only
-// when none is set, so no alarm upgrades the Store while a test holds it in a phase. Cleared after the test.
+// when none is due, so no alarm upgrades the Store while a test holds it in a phase. Cleared after the test.
 const created: StoreStub[] = [];
 async function phaseStore(): Promise<StoreStub> {
   const store = await migratedStore();
@@ -359,7 +341,7 @@ async function phaseStore(): Promise<StoreStub> {
 }
 afterEach(async () => {
   for (const store of created.splice(0)) {
-    await runInDurableObject(store, (_instance, state) => state.storage.deleteAlarm());
+    await runInDurableObject(again(store), (_instance, state) => state.storage.deleteAlarm());
   }
 });
 
@@ -408,65 +390,14 @@ describe("how a Store reaches each example", () => {
 
   it.each(EXAMPLES.map((e) => [e.id, e] as const))("%s", async (id, expected) => {
     const store = await phaseStore();
-    await runInDurableObject(store, async (_instance, state) => {
-      const views = await BUILDERS[id]!(state);
+    const builder = BUILDERS[id]!;
+    await builder.lose?.(store);
+    await runInDurableObject(again(store), async (_instance, state) => {
+      const views = await builder.build(state);
       for (const view of views) {
         const observed = await observe(view, state.storage.sql);
         expect(observed.key).toEqual(keyOf(expected));
         expect(observed.admits).toEqual(ruled(observed.key));
-      }
-    });
-  });
-});
-
-describe("the upgrade's own invocation", () => {
-  // What a request sees of the schema: how many files are recorded, and which of the new files' tables exist.
-  const schemaRead = readOperation<void, { recorded: number; tables: string[] }>((db) => ({
-    recorded: db.first<{ n: number }>("SELECT count(*) AS n FROM kopje_migrations")?.n ?? 0,
-    tables: db
-      .all<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('phase_first', 'phase_second') ORDER BY name",
-      )
-      .map((t) => t.name),
-  }));
-
-  it("refuses while the bookmark is awaited, and a request that arrives as it applies or verifies waits for the end", async () => {
-    const pending = example("pending");
-    const store = await phaseStore();
-    await runInDurableObject(store, async (_instance, state) => {
-      // The kernel's storage, whose bookmark is held until released.
-      const requested = deferred();
-      const release = deferred();
-      const held = overriding(state, {
-        getCurrentBookmark: async () => {
-          requested.resolve();
-          await release.promise;
-          return state.storage.getCurrentBookmark();
-        },
-      });
-
-      // A request arrives inside each file's transaction and inside verification's: it starts there, and goes on
-      // when the upgrade next yields.
-      const arrivals: Promise<{ recorded: number; tables: string[] }>[] = [];
-      const k: StoreKernel = kernel(held, NEXT, {
-        inject: (at) => {
-          if (at === "apply" || at === "verify") {
-            arrivals.push(k.execute(BUILD, schemaRead, undefined));
-          }
-        },
-      });
-      const upgrading = k.upgrade();
-      await requested.promise;
-      // The upgrade yields while it awaits the bookmark: a request meets the pending example's state.
-      const observed = await observe(k, state.storage.sql);
-      expect(observed.key).toEqual(keyOf(pending));
-      expect(observed.admits).toEqual(ruled(observed.key));
-
-      release.resolve();
-      expect(await upgrading).toMatchObject({ ok: true, applied: [FIRST.name, SECOND.name] });
-      expect(arrivals).toHaveLength(3);
-      for (const arrival of arrivals) {
-        expect(await arrival).toEqual({ recorded: NEXT.length, tables: ["phase_first", "phase_second"] });
       }
     });
   });

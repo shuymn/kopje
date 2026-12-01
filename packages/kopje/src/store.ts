@@ -710,6 +710,8 @@ export class Store extends DurableObject<Env> {
     return { auth: output, refused };
   }
 
+  // One step of a schema upgrade per invocation (StoreKernel.upgrade): each step schedules the next, and an error it
+  // throws ends the invocation so that the platform runs the alarm again.
   override async alarm(): Promise<void> {
     await this.#kernel.upgrade();
   }

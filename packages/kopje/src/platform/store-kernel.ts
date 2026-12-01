@@ -1,3 +1,4 @@
+import { quoteIdentifier } from "./dump-literals";
 import { errorFields, errorMessage } from "./error-message";
 import { toHex } from "./hex";
 import { consoleSink, type LogSink } from "./log";
@@ -100,15 +101,36 @@ export type SchemaState =
 // A persisted readonly flag. Cleared when a different build of the code starts (a new deployment).
 type Hold = { reason: MaintenanceReason; build: string; detail: string; at: number };
 
-// Persisted before the first file is applied and cleared only in the transaction of a successful verification. Any
-// isolate that finds it refuses every operation while files remain unapplied and is readonly once they are applied
-// (refusalOf), and re-runs the upgrade, which resumes and verifies.
-type UpgradeMarker = { build: string; bookmark: string; at: number };
+// What the upgrade's steps have done: the build that wrote it, the last file applied when it was written (null for
+// none), whether every file applied under it declares foreignKeys: 'unchanged' (scoped: the checks are skipped), and
+// the last table whose references were checked (null for none). Valid only for its build and while its ledger is the
+// last file applied (validPlan); otherwise the next step checks every table.
+type UpgradePlan = { build: string; ledger: string | null; scoped: boolean; checked: string | null };
+
+// The counted step started last, written durably before it runs: a lost invocation leaves it, and the next start of the
+// same step by the same build counts one more attempt (UPGRADE_STEP_ATTEMPTS). Cleared by the step's own transaction.
+type StepRecord = { build: string; phase: "apply" | "verify"; name: string; attempts: number };
+
+// Persisted by the bookmark step and cleared only by the finish. Any isolate that finds it refuses every operation
+// while files remain unapplied and is readonly once they are applied (refusalOf). A marker written by an earlier release
+// has neither plan nor step: the next step checks every table.
+type UpgradeMarker = {
+  build: string;
+  bookmark: string;
+  at: number;
+  plan?: UpgradePlan | null;
+  step?: StepRecord | null;
+};
 
 type KernelState = { schema: SchemaState; hold: Hold | null; upgrading: UpgradeMarker | null };
 
 // Upgrade phases, in order. A failure in each is reported with its own reason.
 export type UpgradePhase = "bookmark" | "apply" | "verify";
+
+// Where a test may inject a fault into an upgrade step: inside a phase's transaction ("bookmark" before the bookmark
+// is asked for), after a reservation's transaction and its recovery wake-up ("reserved"), after a step's transaction and
+// its successor or deletion of the alarm ("step-end"), and before a hold is recorded ("hold").
+export type UpgradeInjection = UpgradePhase | "reserved" | "step-end" | "hold";
 
 const PHASE_REASON: Record<UpgradePhase, MaintenanceReason> = {
   bookmark: "bookmark-failed",
@@ -116,9 +138,27 @@ const PHASE_REASON: Record<UpgradePhase, MaintenanceReason> = {
   verify: "verify-failed",
 };
 
+// The starts of one counted step (a file, or one table's foreign-key check) by one build before the Store holds
+// instead of starting it again: a step that cannot finish within the invocation's limits (limits.cpu_ms) is lost each
+// time (docs/upgrade.md).
+const UPGRADE_STEP_ATTEMPTS = 3;
+
+// When a reservation's recovery wake-up is due: after the platform's first retry of a failed alarm (2 s), so that a
+// retry comes first when there is one. A step that commits replaces it with its own successor.
+export const UPGRADE_RECOVERY_MS = 10_000;
+
+// One step of the upgrade (upgrade()): done once the marker is gone; applied holds the file this step applied, and step
+// names the counted step it ran (a file or a table), or null.
 export type UpgradeResult =
-  | { ok: true; bookmark: string | null; applied: string[] }
+  | { ok: true; done: boolean; bookmark: string | null; applied: string[]; step: string | null }
   | { ok: false; bookmark: string | null; reason: MaintenanceReason; detail: string };
+
+// What retryUpgrade answers: done when nothing is left to run, otherwise the upgrade continues in the alarm.
+export type RetryResult = { ok: true; done: boolean } | { ok: false; reason: "schema-diverged"; detail: string };
+
+// Who writes the alarm slot through #wake: a request that loads the state cold (or health), the end of a dump's lease or
+// an import, and kopje-admin upgrade retry.
+type WakeEntry = "request" | "lease" | "retry";
 
 export type StoreHealth = {
   build: string;
@@ -140,10 +180,10 @@ export type KernelOptions = {
   build: string;
   migrations: readonly Migration[];
   now?: () => number;
-  // Seams for fault injection in tests. transaction defaults to ctx.storage.transactionSync. inject is called inside
-  // each upgrade phase, and as 'hold' before a hold is recorded; throwing there simulates a failure of that step.
+  // Seams for fault injection in tests. transaction defaults to ctx.storage.transactionSync. inject is called at each
+  // UpgradeInjection point; throwing there simulates a failure of that step, and aborting the object there its loss.
   transaction?: <T>(fn: () => T) => T;
-  inject?: (phase: UpgradePhase | "hold") => void;
+  inject?: (at: UpgradeInjection) => void;
   log?: LogSink;
   // Called after an operation that is not a read has committed (the streaming API's turns start here).
   afterCommit?: (operation: StoreOperation<never, unknown>) => void;
@@ -195,10 +235,11 @@ export class StoreKernel {
   readonly #migrations: readonly Migration[];
   readonly #now: () => number;
   readonly #transaction: <T>(fn: () => T) => T;
-  readonly #inject: (phase: UpgradePhase | "hold") => void;
+  readonly #inject: (at: UpgradeInjection) => void;
   readonly #log: LogSink;
   readonly #afterCommit: (operation: StoreOperation<never, unknown>) => void;
   #expected: Promise<ExpectedMigration[]> | undefined;
+  #expectedList: ExpectedMigration[] | undefined;
   #state: KernelState | undefined;
 
   constructor(ctx: DurableObjectState, options: KernelOptions) {
@@ -285,6 +326,8 @@ export class StoreKernel {
   async health(callerBuild: string): Promise<StoreHealth> {
     const expected = await this.#expectedMigrations();
     const { schema, hold, upgrading } = await this.#currentState();
+    // Every health call is a request that may find the upgrade's wake-up lost, even in an isolate that has its state.
+    await this.#wake("request");
     const now = this.#now();
     const gate = readGate(this.#sql);
     const frozen = activeDump(gate, now) !== null;
@@ -332,20 +375,62 @@ export class StoreKernel {
     return { schema, held: hold !== null, upgrading: upgrading !== null };
   }
 
-  // Admin action: runs the upgrade again for this build without a new deployment. A hold left by this build is
-  // cleared first; the upgrade then resumes from its marker and verifies, so re-running applied files is not
-  // possible (they are recorded by name and checksum).
-  async retryUpgrade(callerBuild: string): Promise<UpgradeResult> {
+  // Read inside the caller's transaction, after state() (dumpStart, docs/upgrade.md "Dumps during an upgrade"): whether
+  // upgrade steps run now (a marker, no hold, the schema not diverged), whether the upgrade is finished (the schema
+  // current and no marker), and whether the Store is held or diverged.
+  upgradeStanding(): { running: boolean; settled: boolean; stuck: boolean } {
+    if (this.#expectedList === undefined) {
+      throw new Error("upgradeStanding before the expected migrations are known");
+    }
+    const { schema, hold, upgrading } = this.#readDurableState(this.#expectedList);
+    const stuck = hold !== null || schema.status === "diverged";
+    return {
+      running: upgrading !== null && !stuck,
+      settled: schema.status === "current" && upgrading === null,
+      stuck,
+    };
+  }
+
+  // A dump's lease or an import ended: schedules a deferred upgrade (#wake, "lease"). Returns the time written.
+  async wakeAfterLease(): Promise<number | null> {
+    await this.#currentState();
+    return this.#wake("lease");
+  }
+
+  // Admin action (kopje-admin upgrade retry): clears a hold this build recorded, with the upgrade's plan (the next
+  // steps check every table) and its count of attempts, and schedules the upgrade, which goes on in the alarm. It runs
+  // no step. Without a hold it writes nothing, so a repeated call does not reset progress; it still schedules an
+  // unfinished upgrade whatever the slot holds (the runbook's step after a point-in-time restore).
+  async retryUpgrade(callerBuild: string): Promise<RetryResult> {
     if (callerBuild !== this.build) {
       throw storeMaintenanceError("version-mismatch");
     }
-    const { hold } = await this.#currentState();
-    if (hold !== null) {
+    await this.#expectedMigrations();
+    this.#ensureBookkeeping();
+    const cleared = this.#transaction(() => {
+      const value = this.#readState("hold");
+      const hold = value === null ? null : (JSON.parse(value) as Hold);
+      if (hold === null || hold.build !== this.build) {
+        return null;
+      }
       this.#writeState("hold", null);
-    }
+      const marker = this.#readState("upgrade");
+      if (marker !== null) {
+        this.#writeState(
+          "upgrade",
+          JSON.stringify({ ...(JSON.parse(marker) as UpgradeMarker), plan: null, step: null }),
+        );
+      }
+      return hold.reason;
+    });
+    this.#log({ event: "kopje.store.upgrade.retry", hold: cleared });
     this.#state = undefined;
-    this.#log({ event: "kopje.store.upgrade.retry", hold: hold?.reason ?? null });
-    return this.upgrade();
+    const { schema, upgrading } = await this.#loadState();
+    await this.#wake("retry");
+    if (schema.status === "diverged") {
+      return { ok: false, reason: "schema-diverged", detail: schema.detail };
+    }
+    return { ok: true, done: schema.status === "current" && upgrading === null };
   }
 
   // Rescue RPC: the last good document saved under this key (domain/snapshot.ts), or null. It reads kopje_state
@@ -398,109 +483,266 @@ export class StoreKernel {
     this.#ctx.abort("restoring PITR bookmark");
   }
 
-  // Brings the schema up to date and verifies it. Called from the alarm; never from the constructor. Once the
-  // starting state is loaded, a failure in any phase (bookmark, apply, verify) becomes a result and leaves the
-  // Store held: refusing every operation while files remain unapplied, readonly once they are applied (refusalOf);
-  // nothing throws past here. The files are applied and verified without an await, so no other request runs between
-  // them.
+  // Runs one step of the upgrade, in an alarm invocation of its own (docs/upgrade.md, "What happens on deploy"): the
+  // bookmark; one pending file; one table's foreign-key check; or the finish, which deletes the marker. Only the alarm
+  // calls it, and the platform runs one alarm handler at a time per object, so two steps never run at once. A step's
+  // writes, its progress in the marker and the next wake-up commit together (its transaction, then the alarm write with
+  // no yield between), so a lost invocation loses all of them or none, and the next one runs the lost step again. A
+  // counted step (a file or a table) is first reserved in the marker and the reservation flushed, with a recovery
+  // wake-up; the step lost UPGRADE_STEP_ATTEMPTS times holds the Store. A failure in a step holds the Store; when the hold
+  // cannot be read back the error is thrown, so that the platform delivers the alarm again. The state is read from
+  // storage, never from this isolate's cache, so a delivery after a failure judges what is stored.
   async upgrade(): Promise<UpgradeResult> {
     const expected = await this.#expectedMigrations();
-    const state = await this.#currentState();
+    this.#state = undefined;
+    const state = await this.#loadState();
     const { schema, hold } = state;
     if (hold !== null) {
-      // A failed upgrade of this build stays held until a new deployment or the DB is restored.
+      // Held until a new deployment or a retry; a recovery wake-up left behind is dropped.
+      await this.#ctx.storage.deleteAlarm();
       return { ok: false, bookmark: null, reason: hold.reason, detail: "held" };
     }
     if (schema.status === "diverged") {
       return { ok: false, bookmark: null, reason: "schema-diverged", detail: schema.detail };
     }
-    if (schema.status === "current" && state.upgrading === null) {
-      return { ok: true, bookmark: null, applied: [] };
+    const marker = state.upgrading;
+    if (schema.status === "current" && marker === null) {
+      return { ok: true, done: true, bookmark: null, applied: [], step: null };
     }
     const blocked = this.#upgradeBlocker();
     if (blocked !== null) {
       return this.#defer(blocked);
     }
+    if (marker === null) {
+      return this.#bookmarkStep(expected, state);
+    }
+    const last = this.#readApplied().at(-1)?.name ?? null;
+    // A plan another build wrote, or one written before the last file applied, vouches for nothing: every table is
+    // checked (docs/upgrade.md).
+    const plan: UpgradePlan = validPlan(marker.plan, this.build, last)
+      ? marker.plan
+      : { build: this.build, ledger: last, scoped: false, checked: null };
+    const next = pendingOf(schema)[0];
+    const file = expected.find((m) => m.name === next);
+    if (file !== undefined) {
+      return this.#countedStep(expected, marker, plan, "apply", file.name, () =>
+        this.#applyFile(expected, marker, plan, file),
+      );
+    }
+    const table = plan.scoped ? null : this.#nextReferencing(plan.checked);
+    if (table === null) {
+      return this.#finishStep(expected, marker);
+    }
+    return this.#countedStep(expected, marker, plan, "verify", table, () =>
+      this.#checkTable(expected, marker, plan, table),
+    );
+  }
 
-    const pending = expected.filter((m) => pendingOf(schema).includes(m.name));
-    // The foreign-key check is skipped only when this run wrote the marker, so it applies every file it verifies, and
-    // each declares foreignKeys: 'unchanged'. A marker-bearing run (resumed, retried or verification only) cannot
-    // vouch for files applied before it and checks the whole Store.
-    const scoped = state.upgrading === null && pending.every((m) => m.foreignKeys === "unchanged");
-    let phase: UpgradePhase = "bookmark";
-    let marker = state.upgrading;
-    let current: string | null = null;
-    const applied: string[] = [];
+  // The first step: the bookmark to restore before the upgrade, and the marker, with a plan that skips the checks while
+  // every file applied under it is declared (Migration.foreignKeys).
+  async #bookmarkStep(expected: ExpectedMigration[], state: KernelState): Promise<UpgradeResult> {
+    let failure: unknown;
     try {
-      if (marker === null) {
-        // A resumed upgrade keeps the bookmark taken before its first file.
-        this.#inject("bookmark");
-        const bookmark = await this.#ctx.storage.getCurrentBookmark();
-        const started: UpgradeMarker = { build: this.build, bookmark, at: this.#now() };
-        // A dump may have taken its lease while the bookmark was awaited: check again in the transaction that
-        // records the upgrade, so the check and the write are atomic.
-        this.#transaction(() => {
-          this.#assertNotFrozen();
-          this.#writeState("upgrade_bookmark", bookmark);
-          this.#writeState("upgrade", JSON.stringify(started));
-        });
-        marker = started;
-        this.#state = { ...state, upgrading: started };
-      }
+      this.#inject("bookmark");
+      const bookmark = await this.#ctx.storage.getCurrentBookmark();
+      const now = this.#now();
+      const ledger = this.#readApplied().at(-1)?.name ?? null;
+      const started: UpgradeMarker = {
+        build: this.build,
+        bookmark,
+        at: now,
+        plan: { build: this.build, ledger, scoped: true, checked: null },
+        step: null,
+      };
+      // A dump may have taken its lease while the bookmark was awaited: check again in the transaction that records
+      // the upgrade, so the check and the write are atomic.
+      this.#transaction(() => {
+        this.#assertNotFrozen();
+        this.#writeState("upgrade_bookmark", bookmark);
+        this.#writeState("upgrade", JSON.stringify(started));
+      });
+      const woken = this.#ctx.storage.setAlarm(now);
+      this.#state = { ...state, upgrading: started };
+      const pending = pendingOf(state.schema);
+      const declared = expected.filter((m) => pending.includes(m.name)).every((m) => m.foreignKeys === "unchanged");
       this.#log({
         event: "kopje.store.upgrade.start",
-        bookmark: marker.bookmark,
-        pending: pendingOf(schema),
-        foreignKeyCheck: scoped ? "skipped" : "store",
+        bookmark,
+        pending,
+        foreignKeyCheck: declared ? "skipped" : "store",
       });
-
-      phase = "apply";
-      for (const migration of pending) {
-        current = migration.name;
-        this.#transaction(() => {
-          this.#assertNotFrozen();
-          this.#sql.exec(migration.sql);
-          this.#sql.exec(
-            "INSERT INTO kopje_migrations (name, checksum, applied_at) VALUES (?, ?, ?)",
-            migration.name,
-            migration.checksum,
-            this.#now(),
-          );
-          this.#inject("apply");
-        });
-        applied.push(migration.name);
+      this.#inject("step-end");
+      await woken;
+      return { ok: true, done: false, bookmark, applied: [], step: null };
+    } catch (error) {
+      if (error instanceof UpgradeBlocked) {
+        return this.#defer(error);
       }
-      current = null;
+      failure = error;
+    }
+    return this.#fail(expected, null, "bookmark", errorMessage(failure), failure);
+  }
 
-      phase = "verify";
-      const problem = this.#transaction(() => {
-        this.#inject("verify");
-        const found = this.#verify(expected, scoped);
-        if (found === null) {
-          this.#writeState("upgrade", null);
+  // A file or one table's check. The reservation counts the attempt and is flushed before the step runs, with a recovery
+  // wake-up in case the invocation is lost; the step's own transaction clears it.
+  async #countedStep(
+    expected: ExpectedMigration[],
+    marker: UpgradeMarker,
+    plan: UpgradePlan,
+    phase: "apply" | "verify",
+    name: string,
+    body: () => StepOutcome,
+  ): Promise<UpgradeResult> {
+    let failure: unknown;
+    let problem: string | null = null;
+    try {
+      const previous = marker.step;
+      const repeated =
+        previous !== null &&
+        previous !== undefined &&
+        previous.build === this.build &&
+        previous.phase === phase &&
+        previous.name === name;
+      if (repeated && previous.attempts >= UPGRADE_STEP_ATTEMPTS) {
+        return await this.#holdUnfinished(expected, marker, phase, name);
+      }
+      const step: StepRecord = { build: this.build, phase, name, attempts: repeated ? previous.attempts + 1 : 1 };
+      this.#transaction(() => this.#writeState("upgrade", JSON.stringify({ ...marker, step })));
+      const recovery = this.#ctx.storage.setAlarm(this.#now() + UPGRADE_RECOVERY_MS);
+      this.#inject("reserved");
+      await recovery;
+      await this.#ctx.storage.sync();
+      this.#log({ event: "kopje.store.upgrade.step", step: name, phase, attempt: step.attempts });
+
+      const outcome = this.#transaction(body);
+      if (outcome.problem !== null) {
+        problem = outcome.problem;
+      } else {
+        const done = outcome.marker === null;
+        const next = done ? this.#ctx.storage.deleteAlarm() : this.#ctx.storage.setAlarm(this.#now());
+        this.#state = { schema: outcome.schema, hold: null, upgrading: outcome.marker };
+        this.#inject("step-end");
+        await next;
+        if (done) {
+          this.#log({ event: "kopje.store.upgrade.done", bookmark: marker.bookmark });
         }
-        return found;
-      });
-      if (problem !== null) {
-        return this.#fail(expected, marker.bookmark, "verify-failed", problem);
+        return { ok: true, done, bookmark: marker.bookmark, applied: phase === "apply" ? [name] : [], step: name };
       }
     } catch (error) {
       if (error instanceof UpgradeBlocked) {
-        // Nothing was written in the refused transaction; a resumed upgrade continues from its marker.
         return this.#defer(error);
       }
-      // An error does not prove a rollback: a timed-out transaction can still be durable. Report what is
-      // actually recorded; #fail re-reads the durable state and the Store stays held either way.
-      const failed = current;
-      const detail =
-        failed === null
-          ? errorMessage(error)
-          : `${failed} (recorded: ${this.#readAppliedSafe().some((m) => m.name === failed)}): ${errorMessage(error)}`;
-      return this.#fail(expected, marker?.bookmark ?? null, PHASE_REASON[phase], detail);
+      failure = error;
     }
-    this.#state = { schema: { status: "current" }, hold: null, upgrading: null };
-    this.#log({ event: "kopje.store.upgrade.done", bookmark: marker.bookmark, applied });
-    return { ok: true, bookmark: marker.bookmark, applied };
+    if (problem !== null) {
+      return this.#fail(expected, marker.bookmark, phase, problem, undefined);
+    }
+    // An error does not prove a rollback: a timed-out transaction can still be durable. Report what is recorded.
+    const detail =
+      phase === "apply"
+        ? `${name} (recorded: ${this.#readAppliedSafe().some((m) => m.name === name)}): ${errorMessage(failure)}`
+        : `${name}: ${errorMessage(failure)}`;
+    return this.#fail(expected, marker.bookmark, phase, detail, failure);
+  }
+
+  // Inside the file's transaction: the file, its ledger row and the plan; the finish too when it is the last file and
+  // every file applied under the plan is declared.
+  #applyFile(
+    expected: ExpectedMigration[],
+    marker: UpgradeMarker,
+    plan: UpgradePlan,
+    file: ExpectedMigration,
+  ): StepOutcome {
+    this.#assertNotFrozen();
+    this.#sql.exec(file.sql);
+    this.#sql.exec(
+      "INSERT INTO kopje_migrations (name, checksum, applied_at) VALUES (?, ?, ?)",
+      file.name,
+      file.checksum,
+      this.#now(),
+    );
+    const next: UpgradePlan = {
+      build: this.build,
+      ledger: file.name,
+      scoped: plan.scoped && file.foreignKeys === "unchanged",
+      checked: null,
+    };
+    const schema = this.#compare(expected, this.#readApplied());
+    const after = schema.status === "current" && next.scoped ? null : { ...marker, plan: next, step: null };
+    this.#writeState("upgrade", after === null ? null : JSON.stringify(after));
+    this.#inject("apply");
+    return { schema, marker: after, problem: null };
+  }
+
+  // Inside the check's transaction: the references of one table, and the plan; the finish too when no table with
+  // references sorts after it. A reported row, or a reference whose parent key lost its unique index (SQLite throws
+  // "foreign key mismatch"), is a failed check, and nothing is written.
+  #checkTable(expected: ExpectedMigration[], marker: UpgradeMarker, plan: UpgradePlan, table: string): StepOutcome {
+    this.#assertNotFrozen();
+    const schema = this.#compare(expected, this.#readApplied());
+    const problem = this.#checkReferences(table);
+    let after: UpgradeMarker | null = marker;
+    if (problem === null) {
+      const finished = this.#nextReferencing(table) === null && schema.status === "current";
+      after = finished ? null : { ...marker, plan: { ...plan, checked: table }, step: null };
+      this.#writeState("upgrade", after === null ? null : JSON.stringify(after));
+    }
+    this.#inject("verify");
+    return { schema, marker: after, problem };
+  }
+
+  // The last step when no file or check is left to ride it (a valid plan whose files are all declared, or nothing left
+  // to check after a new build): the bookkeeping compared, and the marker and the alarm deleted.
+  async #finishStep(expected: ExpectedMigration[], marker: UpgradeMarker): Promise<UpgradeResult> {
+    let failure: unknown;
+    let problem: string | null = null;
+    try {
+      const schema = this.#transaction(() => {
+        this.#inject("verify");
+        const compared = this.#compare(expected, this.#readApplied());
+        if (compared.status === "current") {
+          this.#writeState("upgrade", null);
+        }
+        return compared;
+      });
+      if (schema.status === "current") {
+        const cleared = this.#ctx.storage.deleteAlarm();
+        this.#state = { schema, hold: null, upgrading: null };
+        this.#inject("step-end");
+        await cleared;
+        this.#log({ event: "kopje.store.upgrade.done", bookmark: marker.bookmark });
+        return { ok: true, done: true, bookmark: marker.bookmark, applied: [], step: null };
+      }
+      problem = `bookkeeping is ${schema.status} after upgrade`;
+    } catch (error) {
+      if (error instanceof UpgradeBlocked) {
+        return this.#defer(error);
+      }
+      failure = error;
+    }
+    return this.#fail(expected, marker.bookmark, "verify", problem ?? errorMessage(failure), failure);
+  }
+
+  // The reservation that would start a step the UPGRADE_STEP_ATTEMPTS-th time over holds the Store instead, naming the
+  // step, and schedules nothing: a step that cannot finish within the invocation's limits is not started forever.
+  async #holdUnfinished(
+    expected: ExpectedMigration[],
+    marker: UpgradeMarker,
+    phase: "apply" | "verify",
+    name: string,
+  ): Promise<UpgradeResult> {
+    const reason = PHASE_REASON[phase];
+    const detail = `${name} did not finish in ${UPGRADE_STEP_ATTEMPTS} attempts (CPU limit?)`;
+    const held: Hold = { reason, build: this.build, detail, at: this.#now() };
+    const state = this.#transaction(() => {
+      this.#writeState("hold", JSON.stringify(held));
+      return { schema: this.#compare(expected, this.#readApplied()), hold: held, upgrading: marker };
+    });
+    const cleared = this.#ctx.storage.deleteAlarm();
+    this.#state = state;
+    this.#log({ event: "kopje.store.upgrade.failed", bookmark: marker.bookmark, reason, detail }, "error");
+    await cleared;
+    return { ok: false, bookmark: marker.bookmark, reason, detail };
   }
 
   // A dump reads across many RPCs and must see one schema: try again once its lease ends (finishing the dump
@@ -531,62 +773,113 @@ export class StoreKernel {
     }
   }
 
-  #fail(
+  // Records the hold of a failed step (OPS-3), then reads the state back. Only a hold read back is answered and
+  // schedules nothing more (the alarm is deleted); otherwise this isolate forgets its state and the error is thrown, so
+  // that the platform delivers the alarm again and that delivery judges what is stored: the hold, or the step to run
+  // again, or nothing left to do when the failed step had committed the finish.
+  async #fail(
     expected: ExpectedMigration[],
     bookmark: string | null,
-    reason: MaintenanceReason,
+    phase: UpgradePhase,
     detail: string,
-  ): UpgradeResult {
+    error: unknown,
+  ): Promise<UpgradeResult> {
+    const reason = PHASE_REASON[phase];
     const hold: Hold = { reason, build: this.build, detail, at: this.#now() };
     this.#log({ event: "kopje.store.upgrade.failed", bookmark, reason, detail }, "error");
     try {
       this.#inject("hold");
       this.#writeState("hold", JSON.stringify(hold));
-    } catch (error) {
-      // Storage may be unusable. The in-memory hold keeps this isolate readonly when the schema is current and
-      // refusing every domain operation otherwise (refusalOf), and the durable upgrade marker does the same for a
-      // fresh isolate.
-      this.#log({ event: "kopje.store.hold.persist-failed", ...errorFields(error) }, "error");
+    } catch (persistError) {
+      this.#log({ event: "kopje.store.hold.persist-failed", ...errorFields(persistError) }, "error");
     }
-    let durable: KernelState;
+    let durable: KernelState | null;
     try {
       durable = this.#readDurableState(expected);
     } catch {
-      durable = { schema: { status: "pending", pending: expected.map((m) => m.name) }, hold, upgrading: null };
+      durable = null;
     }
-    this.#state = { ...durable, hold };
-    return { ok: false, bookmark, reason, detail };
+    if (durable?.hold?.build === this.build && durable.hold.reason === reason && durable.hold.at === hold.at) {
+      const cleared = this.#ctx.storage.deleteAlarm();
+      this.#state = durable;
+      await cleared;
+      return { ok: false, bookmark, reason, detail };
+    }
+    this.#state = undefined;
+    throw error instanceof Error ? error : new Error(detail, { cause: error });
   }
 
-  #verify(expected: ExpectedMigration[], scoped: boolean): string | null {
-    if (!scoped) {
-      const violations = this.#sql.exec("PRAGMA foreign_key_check").toArray();
-      if (violations.length > 0) {
-        return `foreign_key_check reported ${violations.length} violation(s)`;
+  // The references of one table, as PRAGMA foreign_key_check reports them for it: null when there is no violation.
+  #checkReferences(table: string): string | null {
+    try {
+      const found = this.#sql.exec(`PRAGMA main.foreign_key_check(${quoteIdentifier(table)})`).toArray().length;
+      return found === 0 ? null : `foreign_key_check(${table}) reported ${found} violation(s)`;
+    } catch (error) {
+      const message = errorMessage(error);
+      if (/foreign key mismatch/i.test(message)) {
+        return `foreign_key_check(${table}): ${message}`;
       }
+      throw error;
     }
-    const schema = this.#compare(expected, this.#readApplied());
-    return schema.status === "current" ? null : `bookkeeping is ${schema.status} after upgrade`;
   }
 
+  // The first table after `after` (by name) that declares a reference: the next one to check.
+  #nextReferencing(after: string | null): string | null {
+    return this.#sql.exec<{ name: string }>(NEXT_REFERENCING_SQL, after ?? "").toArray()[0]?.name ?? null;
+  }
+
+  // The state requests are admitted by: this isolate's, or loaded from storage when it has none, and then an unfinished
+  // upgrade whose wake-up was lost is scheduled again (#wake, "request").
   async #currentState(): Promise<KernelState> {
     if (this.#state !== undefined) {
       return this.#state;
     }
+    const state = await this.#loadState();
+    await this.#wake("request");
+    return this.#state ?? state;
+  }
+
+  // Loads the state from storage without scheduling anything (the alarm and retryUpgrade), unless this isolate already
+  // has one. A hold of another build is cleared: this build gets its own attempt.
+  async #loadState(): Promise<KernelState> {
     const expected = await this.#expectedMigrations();
     this.#ensureBookkeeping();
     let state = this.#readDurableState(expected);
     if (state.hold !== null && state.hold.build !== this.build) {
-      // A different build failed earlier; this build gets its own attempt.
       this.#writeState("hold", null);
       state = { ...state, hold: null };
     }
-    const unfinished = state.schema.status === "pending" || state.upgrading !== null;
-    if (unfinished && state.hold === null && (await this.#ctx.storage.getAlarm()) === null) {
-      await this.#ctx.storage.setAlarm(this.#now());
-    }
     this.#state ??= state;
     return this.#state;
+  }
+
+  // Schedules the upgrade's alarm for everything but the steps themselves, from one read of what is stored: no time
+  // when a hold exists, the schema diverged, an import runs or nothing is unfinished; the end of a dump's lease (and a
+  // second) while one holds it; otherwise now. A request schedules only over an empty slot or one overdue by
+  // UPGRADE_RECOVERY_MS, so it never moves a step's successor or a pending recovery wake-up. Returns the time written.
+  async #wake(entry: WakeEntry): Promise<number | null> {
+    const expected = await this.#expectedMigrations();
+    const slot = await this.#ctx.storage.getAlarm();
+    const time = this.#transaction(() => {
+      const { schema, hold, upgrading } = this.#readDurableState(expected);
+      if (hold !== null || schema.status === "diverged" || (schema.status === "current" && upgrading === null)) {
+        return null;
+      }
+      const now = this.#now();
+      const gate = readGate(this.#sql);
+      if (gate.import || (entry === "request" && slot !== null && slot > now - UPGRADE_RECOVERY_MS)) {
+        return null;
+      }
+      const dump = activeDump(gate, now);
+      return dump === null ? now : dump.leaseUntil + 1000;
+    });
+    if (time === null) {
+      return null;
+    }
+    const written = this.#ctx.storage.setAlarm(time);
+    this.#log({ event: "kopje.store.upgrade.rearm", entry });
+    await written;
+    return time;
   }
 
   #readDurableState(expected: ExpectedMigration[]): KernelState {
@@ -622,7 +915,7 @@ export class StoreKernel {
         }
         return { ...m, checksum: await sha256(m.sql) };
       }),
-    );
+    ).then((list) => (this.#expectedList = list));
     return this.#expected;
   }
 
@@ -659,6 +952,30 @@ export class StoreKernel {
       this.#sql.exec("INSERT OR REPLACE INTO kopje_state (name, value) VALUES (?, ?)", name, value);
     }
   }
+}
+
+// What a counted step's transaction leaves: the schema after it, the marker it wrote (null once it finished the upgrade),
+// and a failed check's problem (nothing written).
+type StepOutcome = { schema: SchemaState; marker: UpgradeMarker | null; problem: string | null };
+
+// The next table to check: the first after ?1 by name that declares a reference, workerd's tables (_cf_*, refused by
+// its pragmas) and SQLite's own left out.
+const NEXT_REFERENCING_SQL =
+  "SELECT s.name FROM main.sqlite_schema AS s WHERE s.type = 'table' AND lower(substr(s.name, 1, 4)) <> '_cf_' " +
+  "AND substr(s.name, 1, 7) <> 'sqlite_' AND s.name > ?1 AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name)) " +
+  "ORDER BY s.name LIMIT 1";
+
+// A plan is valid only for the build that wrote it and while the last file applied is the one it names (null for none,
+// never an absent field).
+function validPlan(plan: UpgradePlan | null | undefined, build: string, ledger: string | null): plan is UpgradePlan {
+  return (
+    plan !== null &&
+    plan !== undefined &&
+    plan.build === build &&
+    plan.ledger === ledger &&
+    typeof plan.scoped === "boolean" &&
+    (plan.checked === null || typeof plan.checked === "string")
+  );
 }
 
 class UpgradeBlocked extends Error {

@@ -7,7 +7,7 @@ import type { Claim, ClaimedDelivery, DeliveryOutcome } from "../src/domain/deli
 import { STORE_JOB_FAMILIES } from "../src/jobs/queue";
 import { restoreMarkerKey } from "../src/platform/media-files";
 import type { StoreStub } from "../src/platform/store-client";
-import { type KernelOptions, type Migration, StoreKernel } from "../src/platform/store-kernel";
+import { type KernelOptions, type Migration, StoreKernel, type UpgradeResult } from "../src/platform/store-kernel";
 
 // The build identity of this test run: the Workers version id that both the Worker and the Store see.
 export const BUILD = env.CF_VERSION_METADATA.id;
@@ -44,9 +44,40 @@ export function testKernel(
   return new StoreKernel(state, { build: BUILD, migrations, log: () => {}, ...extra });
 }
 
-// A whole upgrade, as the alarm runs it.
-export function upgradeAll(kernel: StoreKernel): ReturnType<StoreKernel["upgrade"]> {
-  return kernel.upgrade();
+// A whole upgrade as the alarm runs it, one step per call (StoreKernel.upgrade), until it is done or a step fails: the
+// files applied by all the steps, and the bookmark. A successful step runs a file or a table once, and at most three
+// calls run no counted step (the bookmark, the finish and one that finds nothing to do), so a step that repeats or a
+// fourth such call fails the helper rather than loop.
+export async function upgradeAll(
+  kernel: StoreKernel,
+): Promise<
+  { ok: true; done: true; bookmark: string | null; applied: string[] } | Extract<UpgradeResult, { ok: false }>
+> {
+  const applied: string[] = [];
+  const seen = new Set<string>();
+  let bookmark: string | null = null;
+  let uncounted = 0;
+  for (;;) {
+    const result = await kernel.upgrade();
+    if (!result.ok) {
+      return result;
+    }
+    bookmark = result.bookmark ?? bookmark;
+    applied.push(...result.applied);
+    if (result.step === null) {
+      uncounted += 1;
+    } else if (seen.has(result.step)) {
+      throw new Error(`upgradeAll: the step ${result.step} ran twice`);
+    } else {
+      seen.add(result.step);
+    }
+    if (result.done) {
+      return { ok: true, done: true, bookmark, applied };
+    }
+    if (uncounted > 3) {
+      throw new Error("upgradeAll: more than three calls ran no step");
+    }
+  }
 }
 
 // A Store the shipped migrations brought up to date. Applying them costs about 0.4 s a Store, most of a typical

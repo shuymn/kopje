@@ -601,7 +601,8 @@ class BackupJob {
     try {
       const started = await this.#store.dumpStart(this.#build, DUMP_LEASE_SECONDS, opId);
       if (!started.ok) {
-        throw refusal("dump", started.code);
+        // Upgrade steps run: the run pauses, and a later tick resumes it once they end (docs/backup.md).
+        throw started.code === "upgrade-in-progress" ? new OutOfTime() : refusal("dump", started.code);
       }
       const { header } = started;
       let cursor: DumpCursor = started.cursor;

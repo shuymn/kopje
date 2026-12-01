@@ -44,7 +44,7 @@ describe("migratedStore", () => {
   it("is a Store the kernel finds current, with every reference holding", async () => {
     const store = await migratedStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await upgradeAll(testKernel(state))).toEqual({ ok: true, bookmark: null, applied: [] });
+      expect(await upgradeAll(testKernel(state))).toEqual({ ok: true, done: true, bookmark: null, applied: [] });
       const sql = state.storage.sql;
       expect(sql.exec("PRAGMA foreign_key_check").toArray()).toEqual([]);
     });

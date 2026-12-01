@@ -479,8 +479,11 @@ describe("Store migration runner", () => {
     expect(before.schema).toMatchObject({ status: "pending", pending: NAMES, applied: [] });
     expect(before.readonly).toBe(true);
 
-    // Detecting the pending file scheduled an immediate alarm; nothing else upgrades the schema.
-    await vi.waitFor(async () => expect((await store.health(BUILD)).schema.status).toBe("current"));
+    // Detecting the pending file scheduled an immediate alarm; nothing else upgrades the schema. Each step schedules
+    // the next, and the last deletes the alarm.
+    await vi.waitFor(async () =>
+      expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, upgrading: false }),
+    );
     expect(await runDurableObjectAlarm(store)).toBe(false);
 
     const after = await store.health(BUILD);
@@ -537,7 +540,12 @@ describe("Store migration runner", () => {
       expect(await upgradeAll(kernel(state, MIGRATIONS))).toMatchObject({ ok: true, applied: NAMES });
       const recorded = bookkeeping(state.storage.sql);
 
-      expect(await upgradeAll(kernel(state, MIGRATIONS))).toEqual({ ok: true, bookmark: null, applied: [] });
+      expect(await upgradeAll(kernel(state, MIGRATIONS))).toEqual({
+        ok: true,
+        done: true,
+        bookmark: null,
+        applied: [],
+      });
       expect(bookkeeping(state.storage.sql)).toEqual(recorded);
     });
   });
@@ -2888,8 +2896,9 @@ describe("Store migration runner", () => {
           failAt("hold")(phase);
         },
       });
-      expect(await upgradeAll(failing)).toMatchObject({ ok: false, reason: "verify-failed" });
-      expect(await failing.health(BUILD)).toMatchObject({ readonly: true });
+      // No hold is stored, so the step's error is thrown: the platform delivers the alarm again.
+      await expect(upgradeAll(failing)).rejects.toThrow("injected verify failure");
+      expect(await failing.health(BUILD)).toMatchObject({ readonly: true, hold: null });
 
       // A new isolate sees every file applied but no successful verification.
       const logs: Record<string, unknown>[] = [];
@@ -2901,11 +2910,10 @@ describe("Store migration runner", () => {
       );
       expect(await state.storage.getAlarm()).not.toBeNull();
 
-      // The alarm re-runs verification only, over the whole Store, then leaves readonly.
+      // The alarm re-runs verification only, table by table, then leaves readonly.
       expect(await upgradeAll(fresh)).toMatchObject({ ok: true, applied: [] });
-      expect(logs).toContainEqual(
-        expect.objectContaining({ event: "kopje.store.upgrade.start", foreignKeyCheck: "store" }),
-      );
+      expect(logs).toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.step", phase: "verify" }));
+      expect(logs).not.toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.start" }));
       await fresh.execute(BUILD, putSetting, "domain");
       expect(await kernel(state, EXTRA).health(BUILD)).toMatchObject({ readonly: false });
     });
@@ -2975,7 +2983,8 @@ describe("Store migration runner", () => {
       });
       expect(bookkeeping(state.storage.sql).map((m) => m.name)).toEqual(NAMES);
 
-      expect(await kernel(state, DECLARED_EXTRA).retryUpgrade(BUILD)).toMatchObject({
+      expect(await kernel(state, DECLARED_EXTRA).retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({
         ok: false,
         reason: "verify-failed",
         detail: expect.stringMatching(/foreign key mismatch/),
@@ -2984,17 +2993,14 @@ describe("Store migration runner", () => {
     });
   });
 
-  it("checks the whole Store when verification alone re-runs after declared files", async () => {
+  it("checks the whole Store when verification alone re-runs after declared files under a marker without a plan", async () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       await upgradeAll(kernel(state, MIGRATIONS));
-      const failing = kernel(state, DECLARED_EXTRA, {
-        inject: (phase) => {
-          failAt("verify")(phase);
-          failAt("hold")(phase);
-        },
-      });
-      expect(await upgradeAll(failing)).toMatchObject({ ok: false, reason: "verify-failed" });
+      expect(await upgradeAll(kernel(state, DECLARED_EXTRA))).toMatchObject({ ok: true, applied: ["9999_extra"] });
+      // The marker an earlier release leaves when its verification is lost: no plan vouches for the files.
+      const marker = JSON.stringify({ build: BUILD, bookmark: "b", at: 0 });
+      state.storage.sql.exec("INSERT INTO kopje_state (name, value) VALUES ('upgrade', ?)", marker);
       seedMismatch(state.storage.sql);
 
       // Nothing is pending, and the marker means this run cannot vouch for the files applied before it.
@@ -3035,7 +3041,12 @@ describe("Store migration runner", () => {
         reason: "verify-failed",
         detail: expect.stringMatching(/foreign key mismatch/),
       });
-      expect(startLog(logs)).toMatchObject({ pending: ["9999_b"], foreignKeyCheck: "store" });
+      // The marker is kept, so no new bookmark; the plan the older build wrote vouches for nothing here.
+      expect(startLog(logs)).toBeUndefined();
+      const steps = logs.filter((e) => e.event === "kopje.store.upgrade.step");
+      expect(steps[0]).toMatchObject({ step: "9999_b", phase: "apply", attempt: 1 });
+      expect(steps.slice(1).every((e) => e.phase === "verify")).toBe(true);
+      expect(steps.length).toBeGreaterThan(1);
     });
   });
 
@@ -6447,8 +6458,8 @@ describe("0054_remote_reports", () => {
       expect(await k.health(BUILD)).toMatchObject({ readonly: true, hold: "upgrade-failed" });
       expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: false, detail: "held" });
       sql.exec("UPDATE reports SET comment = 'short' WHERE id = 3");
-      const retried = await kernel(state, WITH).retryUpgrade(BUILD);
-      expect(retried).toMatchObject({ ok: true, applied: [NAME] });
+      expect(await kernel(state, WITH).retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true, applied: [NAME] });
       expect(sql.exec("SELECT count(*) AS n FROM reports").one().n).toBe(6);
     });
   });
@@ -6472,7 +6483,8 @@ describe("0054_remote_reports", () => {
       expect(snapshot(sql)).toEqual(before);
       expect(sql.exec("SELECT count(*) AS n FROM sqlite_schema WHERE name = 'reports_pair_state'").one().n).toBe(1);
       expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: false, detail: "held" });
-      expect(await kernel(state, WITH).retryUpgrade(BUILD)).toMatchObject({ ok: true, applied: [] });
+      expect(await kernel(state, WITH).retryUpgrade(BUILD)).toEqual({ ok: true, done: false });
+      expect(await upgradeAll(kernel(state, WITH))).toMatchObject({ ok: true, applied: [] });
       expect(sequence(sql)).toBe(6);
     });
   });

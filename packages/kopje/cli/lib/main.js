@@ -52,7 +52,7 @@ Commands
                                 moderation log
   invitation remove <email>     remove an email's invitation; an account already made is not touched. Logged
   maintenance on|off            enter or leave the Store's readonly maintenance
-  upgrade retry                 re-run a failed schema upgrade for the current build
+  upgrade retry                 clear a failed schema upgrade's hold and schedule it again
   media-rebuild [--dry-run] [--stills]
                                 make the served files of local media whose files are missing (a restore, the
                                 cutover's moved images) from their originals in R2, and correct their sizes; video and
@@ -949,7 +949,11 @@ export async function run({
         if (rest[0] !== "retry") {
           throw new UsageError("upgrade retry");
         }
-        print(await client.post("/admin/upgrade/retry"));
+        const result = await client.post("/admin/upgrade/retry");
+        print(result);
+        if (result.ok === true && result.done === false) {
+          out.info("the upgrade continues in the background; check `kopje-admin health`");
+        }
         return 0;
       }
       case "media-rebuild": {
