@@ -699,6 +699,25 @@ describe("the plan", () => {
     });
   });
 
+  it("checks every table when the plan names another last file than the ledger, for the same build (C11)", async () => {
+    const { store } = await stepStore();
+    await inside(store, (state) => seedChild(state, 1));
+    const files = [...MIGRATIONS, declared(PLAN_A), declared(PLAN_B)];
+    expect(await invoke(store, files)).toMatchObject({ ok: true, step: null });
+    await inside(store, (state) => {
+      const sql = state.storage.sql;
+      const marker = readMarker(sql)!;
+      expect(marker.plan).toMatchObject({ build: BUILD, scoped: true, ledger: MIGRATIONS.at(-1)!.name });
+      const moved = { ...marker, plan: { ...marker.plan!, ledger: MIGRATIONS.at(-2)!.name } };
+      sql.exec("UPDATE kopje_state SET value = ? WHERE name = 'upgrade'", JSON.stringify(moved));
+    });
+    expect(await inside(store, (state) => upgradeAll(testKernel(state, files)))).toMatchObject({
+      ok: false,
+      reason: "verify-failed",
+      detail: "foreign_key_check(aab_plan_child) reported 1 violation(s)",
+    });
+  });
+
   it("checks every table after a retry cleared a hold (C11b)", async () => {
     const { store } = await stepStore();
     const files = [...MIGRATIONS, declared(PLAN_A), declared(PLAN_B)];
@@ -764,6 +783,21 @@ describe("the plan", () => {
     });
     expect(stepLogs(logs).filter((e) => e.phase === "verify")).toEqual([]);
     expect(logs).toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.done" }));
+  });
+
+  it("loses the last file and the finish together when its invocation is lost (C13)", async () => {
+    const { store } = await stepStore();
+    const files = [...MIGRATIONS, declared(FILE_A), declared(FILE_B)];
+    expect(await invoke(store, files)).toMatchObject({ ok: true, done: false, step: null });
+    expect(await invoke(store, files)).toMatchObject({ ok: true, done: false, step: FILE_A.name });
+    // Lost once the last file's step has run, before its invocation ends.
+    await lose(store, files, "step-end");
+    await inside(store, (state) => {
+      const sql = state.storage.sql;
+      expect(ledger(sql)).not.toContain(FILE_B.name);
+      expect(readMarker(sql)).toMatchObject({ step: { name: FILE_B.name, attempts: 1 } });
+    });
+    expect(await invoke(store, files)).toMatchObject({ ok: true, done: true, step: FILE_B.name });
   });
 });
 

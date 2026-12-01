@@ -9,6 +9,7 @@ import { MAX_RUNNING_REFRESHES } from "../../src/domain/reply-walk-reads";
 import { WALK_STATUSES } from "../../src/domain/reply-walks";
 import { JOURNAL_SPAN } from "../../src/domain/stream-journal";
 import { BUILD, freshStore, testKernel, upgradeAll } from "../helpers";
+import { alarmRecorder } from "../upgrade-observe";
 
 // The migration cost benchmark (RELEASING.md): pending migration files applied to a
 // large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The upgrade
@@ -292,11 +293,11 @@ it("applies the migration to the benchmark store within the budget", async () =>
   // One call: between calls, the Store's own alarm would apply every migration.
   const { seeded, measured } = await runInDurableObject(store, async (_instance, state) => {
     await state.storage.deleteAlarm();
-    expect(await upgradeAll(testKernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
-    // A kernel that finds work unfinished sets an alarm for now unless one is set, and the Store's own alarm then runs
-    // in any yield of this call: it would apply the files, or verify the retry's marker, untimed. One an hour off
-    // keeps it from running here.
-    await state.storage.setAlarm(Date.now() + 3_600_000);
+    // Every kernel here sets the alarm an hour later than it asks (alarmRecorder). A step's successor is due at once,
+    // and the Store's own alarm would then run in any timer await of this call: it would apply the files, or check the
+    // retry's tables, untimed beside the measured steps.
+    const shifted = alarmRecorder(state).state;
+    expect(await upgradeAll(testKernel(shifted, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
     const sql = state.storage.sql;
     // Numbers are bound as REAL by workerd, which SQLite's % keeps REAL: every number is cast to an integer first.
     const run = (query: string, ...params: SqlStorageValue[]) =>
@@ -1268,7 +1269,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
     const migrations = MIGRATIONS.slice(0, last + 1);
     const logs: Record<string, unknown>[] = [];
     const { value: result, ms } = await timed(() =>
-      upgradeAll(testKernel(state, migrations, { log: (entry) => logs.push(entry) })),
+      upgradeAll(testKernel(shifted, migrations, { log: (entry) => logs.push(entry) })),
     );
     const foreignKeyCheck = logs.find((entry) => entry.event === "kopje.store.upgrade.start")?.foreignKeyCheck;
     const jamoLeft = jamoKeys();
@@ -1449,7 +1450,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
     );
     const retryLogs: Record<string, unknown>[] = [];
     const { value: resumed, ms: resumedMs } = await timed(() =>
-      upgradeAll(testKernel(state, migrations, { log: (entry) => retryLogs.push(entry) })),
+      upgradeAll(testKernel(shifted, migrations, { log: (entry) => retryLogs.push(entry) })),
     );
     // It took the marker's path: a check of every table, and the bookmark the marker kept.
     expect(resumed).toEqual({ ok: true, done: true, bookmark: result.bookmark, applied: [] });

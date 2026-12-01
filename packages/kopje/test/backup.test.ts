@@ -1369,10 +1369,11 @@ describe("backup during an upgrade (OPS-5)", () => {
     expect(manifests(h)).toEqual(earlier);
     expect(await frozen(h.store)).toBe(false);
 
-    // A runner of an earlier release asks with the op id its run saved, and nothing else: refused the same way.
+    // A runner of an earlier release asks with its own build and the op id its run saved, and nothing else: refused
+    // the same way.
     const saved = (await backupState(h.store)).run?.dump?.opId;
     expect(saved).toEqual(expect.any(String));
-    expect(await h.store.dumpStart(BUILD, 60, saved)).toMatchObject({ ok: false, code: "store-not-ready" });
+    expect(await h.store.dumpStart("earlier-release", 60, saved)).toMatchObject({ ok: false, code: "store-not-ready" });
     // Without an op id, or with another, it is an operator's rescue dump of the held Store.
     for (const opId of [undefined, "operator-rescue-1"]) {
       const rescue = await h.store.dumpStart(BUILD, 60, opId);
