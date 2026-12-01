@@ -9,6 +9,7 @@ import {
   type Invocation,
   lastWitnessed,
   overallVerdict,
+  pathWindow,
   screenThreshold,
   type TraceRow,
   WINDOW_SLACK_MS,
@@ -134,6 +135,10 @@ describe("binding and completeness (C4)", () => {
     });
     expect(judge([...traces(), unarmed(START - 20_000)]).verdict).toBe("failed");
     expect(judge([...traces(), unarmed(START - 40_000)]).verdict).toBe("pass");
+    // The end of the window has the same slack as its start.
+    const window = pathWindow(START, START + 600_000);
+    expect(judge([...traces(), unarmed(START + 600_000 + 20_000)], window).verdict).toBe("failed");
+    expect(judge([...traces(), unarmed(START + 600_000 + 40_000)], window).verdict).toBe("pass");
     // A trace with no entry at all (a cut log) is unidentified as well.
     expect(judge([...traces(), { ...unarmed(START + 5), logs: [] }]).verdict).toBe("failed");
   });
@@ -145,7 +150,13 @@ describe("binding and completeness (C4)", () => {
       return judge(rows).failed;
     };
     expect(fails(trace(ORACLE[1]!, 2, {}, { isRetry: true, retryCount: 0 }))).toEqual([
-      "ordinal 2: a platform retry (isRetry)",
+      "ordinal 2: a platform retry, or no retry field (isRetry true)",
+    ]);
+    expect(fails(trace(ORACLE[1]!, 2, {}, { isRetry: undefined }))).toEqual([
+      "ordinal 2: a platform retry, or no retry field (isRetry undefined)",
+    ]);
+    expect(fails(trace(ORACLE[1]!, 2, {}, { retryCount: Number.NaN }))).toEqual([
+      "ordinal 2: a platform retry (retryCount NaN)",
     ]);
     expect(fails(trace(ORACLE[1]!, 2, {}, { isRetry: false, retryCount: 1 }))).toEqual([
       "ordinal 2: a platform retry (retryCount 1)",
@@ -154,6 +165,18 @@ describe("binding and completeness (C4)", () => {
     retried.logs[1] = { ...retried.logs[1], attempt: 2 };
     expect(fails(retried)).toEqual(["ordinal 2: a kernel step attempt above 1 (2)"]);
     expect(fails(trace(ORACLE[1]!, 2, { outcome: "exceededCpu" }))).toEqual(["ordinal 2: outcome exceededCpu"]);
+  });
+
+  it("fails a truncated trace, and one that logs more than one kernel step", () => {
+    const fails = (row: TraceRow) => {
+      const rows = traces();
+      rows[1] = row;
+      return judge(rows).failed;
+    };
+    expect(fails(trace(ORACLE[1]!, 2, { truncated: true }))).toEqual(["ordinal 2: the Tail truncated the trace"]);
+    const twice = trace(ORACLE[1]!, 2);
+    twice.logs.push({ event: "kopje.store.upgrade.step", step: "0099_extra", phase: "apply", attempt: 1 });
+    expect(fails(twice)).toEqual(["ordinal 2: more than one kernel step in one invocation"]);
   });
 
   it("fails two traces of one ordinal", () => {

@@ -196,11 +196,73 @@ function rowsOf(body) {
 }
 
 /**
+ * The JSON object in wrangler's output, or null.
+ * @param {string} output
+ * @returns {unknown}
+ */
+function jsonIn(output) {
+  try {
+    return JSON.parse(output.slice(output.indexOf("{"), output.lastIndexOf("}") + 1));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @typedef {(cwd: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number | null, output: string }>}
+ *   Runner
+ */
+
+/**
+ * Whose the Worker `name` is: absent, or this state directory's, when every version of its current deployment carries
+ * `owner`. Throws when that cannot be read, or when a version does not carry it: nothing is deployed over or deleted.
+ * @param {Runner} run
+ * @param {string} dir
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} name
+ * @param {string} owner
+ * @returns {Promise<"absent" | "ours">}
+ */
+async function ownership(run, dir, env, name, owner) {
+  const status = await run(dir, ["deployments", "status", "--name", name, "--json"], env);
+  if (status.code !== 0 && status.output.includes("[code: 10007]")) {
+    return "absent";
+  }
+  if (status.code !== 0) {
+    throw new Error(`${name}: wrangler deployments status exited with ${String(status.code)}; its owner is unknown`);
+  }
+  const versions = /** @type {{ versions?: unknown } | null} */ (jsonIn(status.output))?.versions;
+  if (!Array.isArray(versions) || versions.length === 0) {
+    throw new Error(`${name}: no version was read from its deployment; its owner is unknown`);
+  }
+  for (const version of /** @type {{ version_id?: unknown }[]} */ (versions)) {
+    const id = version?.version_id;
+    if (typeof id !== "string") {
+      throw new Error(`${name}: a version without an id; its owner is unknown`);
+    }
+    const view = await run(dir, ["versions", "view", id, "--name", name, "--json"], env);
+    const bindings = /** @type {{ resources?: { bindings?: unknown } } | null} */ (jsonIn(view.output))?.resources
+      ?.bindings;
+    if (view.code !== 0 || !Array.isArray(bindings)) {
+      throw new Error(`${name}: version ${id} could not be read; its owner is unknown`);
+    }
+    const carried = /** @type {{ name?: unknown, text?: unknown }[]} */ (bindings).some(
+      (b) => b?.name === OWNER_VAR && b.text === owner,
+    );
+    if (!carried) {
+      throw new Error(`${name} version ${id} does not carry this state directory's ${OWNER_VAR}: it is left alone`);
+    }
+  }
+  return "ours";
+}
+
+/**
  * The Workers on Cloudflare.
- * @param {{ state: string, token: string, tmp: string }} options `state` keeps where the Workers answer
+ * @param {{ state: string, token: string, tmp: string, owner: string, run?: Runner }} options `state` keeps where the
+ *   Workers answer; `run` runs wrangler (tests pass a fake)
  * @returns {Cloud}
  */
-export function wranglerCloud({ state, token, tmp }) {
+export function wranglerCloud({ state, token, tmp, owner, run = wrangler }) {
   const where = join(state, "workers.json");
   /** @returns {{ harness: string, tail: string, versionId: string | null }} */
   const urls = () =>
@@ -214,17 +276,17 @@ export function wranglerCloud({ state, token, tmp }) {
       try {
         const env = wranglerEnv(dir);
         writeFileSync(join(dir, "secrets.json"), JSON.stringify({ BENCH_TOKEN: token }), { mode: 0o600 });
+        // A Worker of the same name that this state directory does not own is never deployed over.
+        for (const kind of /** @type {const} */ (["tail", "harness"])) {
+          await ownership(run, dir, env, String(configs[kind]["name"]), owner);
+        }
         /** @type {Record<string, string>} */
         const found = {};
         let versionId = null;
         for (const kind of /** @type {const} */ (["tail", "harness"])) {
           const file = join(dir, `${kind}.json`);
           writeFileSync(file, JSON.stringify(configs[kind], null, 2));
-          const result = await wrangler(
-            dir,
-            ["deploy", "--config", file, "--secrets-file", join(dir, "secrets.json")],
-            env,
-          );
+          const result = await run(dir, ["deploy", "--config", file, "--secrets-file", join(dir, "secrets.json")], env);
           if (result.code !== 0) {
             throw new Error(
               `wrangler deploy of ${String(configs[kind]["name"])} exited with ${result.code}:\n` +
@@ -263,29 +325,14 @@ export function wranglerCloud({ state, token, tmp }) {
       const dir = mkdtempSync(join(tmp, "bench-cpu-remove-"));
       try {
         const env = wranglerEnv(dir);
-        const status = await wrangler(dir, ["deployments", "status", "--name", name, "--json"], env);
-        if (status.code !== 0 && status.output.includes("[code: 10007]")) {
+        if ((await ownership(run, dir, env, name, owner)) === "absent") {
           return true;
         }
-        const versions =
-          /** @type {{ versions?: { version_id?: string }[] }} */ (
-            JSON.parse(status.output.slice(status.output.indexOf("{"), status.output.lastIndexOf("}") + 1))
-          ).versions ?? [];
-        for (const { version_id: id } of versions) {
-          const view = await wrangler(dir, ["versions", "view", String(id), "--name", name, "--json"], env);
-          const bindings =
-            /** @type {{ resources?: { bindings?: { name?: string, text?: string }[] } }} */ (
-              JSON.parse(view.output.slice(view.output.indexOf("{"), view.output.lastIndexOf("}") + 1))
-            ).resources?.bindings ?? [];
-          if (!bindings.some((b) => b.name === OWNER_VAR && b.text === owner)) {
-            throw new Error(`${name} does not carry this state directory's ${OWNER_VAR}: it is not deleted`);
-          }
-        }
-        const deleted = await wrangler(dir, ["delete", name, "--force"], env);
+        const deleted = await run(dir, ["delete", name, "--force"], env);
         if (deleted.code !== 0) {
           return false;
         }
-        const after = await wrangler(dir, ["deployments", "status", "--name", name, "--json"], env);
+        const after = await run(dir, ["deployments", "status", "--name", name, "--json"], env);
         return after.code !== 0 && after.output.includes("[code: 10007]");
       } finally {
         rmSync(dir, { recursive: true, force: true });

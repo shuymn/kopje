@@ -28,6 +28,8 @@ const METHODS = new Set([
   "seedPlan",
   "seed",
   "seedFinish",
+  "permit",
+  "revoke",
   "start",
   "disarm",
   "state",

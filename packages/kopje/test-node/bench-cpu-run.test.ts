@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { shipped, type Shipped } from "../bench/migration-cpu/cloud.mjs";
 import {
+  approvedWrites,
   configsOf,
   Crash,
   type Ctx,
@@ -25,7 +26,8 @@ import {
   status,
   verify,
 } from "../bench/migration-cpu/run.mjs";
-import { MONTH_LIMIT_ROWS } from "../bench/migration-cpu/state.mjs";
+import { chargeSpend, MONTH_LIMIT_ROWS, takeLock } from "../bench/migration-cpu/state.mjs";
+import { Q8_SQL } from "../bench/migration-cpu/synthetic.js";
 import promoteStates from "../test/fixtures/bench-cpu-promote-states.json" with { type: "json" };
 import { type Entry, FakeCloud, type FakeState, fixtureRepo } from "./bench-cpu-fake.js";
 
@@ -87,8 +89,12 @@ function next(w: World, over: Partial<Ctx> = {}): World {
   return { ...w, ctx };
 }
 
+// The first seed is exempt but recorded (A6): the measures that follow run in the next month, under the limit.
+const MONTH_MS = 32 * 86_400_000;
+
 async function seeded(w: World = world()) {
-  await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }));
+  await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }));
+  w.cloud.clock += MONTH_MS;
   w.cloud.calls.length = 0;
   w.cloud.deploys.length = 0;
   return w;
@@ -355,7 +361,8 @@ describe("the deployed cap (C15)", () => {
     const shippedCap = (await shipped(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)))).cpuMs;
     expect(shippedCap).toBe(60_000);
     const w = world();
-    await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }));
+    await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }));
+    w.cloud.clock += MONTH_MS;
     await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
     expect(w.cloud.deploys.length).toBe(2);
     for (const configs of [...w.cloud.deploys, configsOf(w.ctx, { synthetic: "SELECT 1;" })]) {
@@ -382,7 +389,7 @@ describe("verify (C7)", () => {
     const own = fixtureRepo(vrepo());
     const w = world();
     w.ctx.repo = vrepo();
-    await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }));
+    await seeded(w);
     const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
     expect(record.verdict).toBe("pass");
     v = { w, digest: record.digest, a: own.git("rev-parse", "HEAD") };
@@ -580,7 +587,7 @@ describe("the journal and the lock (C18, A3)", () => {
     const w = world();
     await rejection(
       locked({ ...w.ctx, crash: crashAt("seeded-0") }, (c) =>
-        seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }),
+        seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }),
       ),
     );
     expect(journalOf(w)).toMatchObject({ op: "seed", phase: "seeding", plan: "plan-digest", total: 3 });
@@ -599,7 +606,7 @@ describe("the journal and the lock (C18, A3)", () => {
     const w = world();
     await rejection(
       locked({ ...w.ctx, crash: crashAt("prepared") }, (c) =>
-        seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }),
+        seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }),
       ),
     );
     const journaled = journalOf(w)!;
@@ -627,17 +634,27 @@ describe("the journal and the lock (C18, A3)", () => {
     expect(w.logs.join("\n")).toMatch(/abandoned Stores: kept/);
   });
 
+  it("stops for the owner when the kept Store is not empty before the first seed, under no other name", async () => {
+    const w = world();
+    w.cloud.newStoresUsed = true;
+    expect(await rejection(locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false })))).toMatch(
+      /the Store kept is not empty before its first prepare: stop for the owner/,
+    );
+    expect([...w.cloud.stores.keys()]).toEqual(["kept"]);
+    expect(w.cloud.methods()).not.toContain("prepare");
+  });
+
   it("stops for the owner rather than abandon a fresh Store that is not empty", async () => {
     const w = world();
     await rejection(
       locked({ ...w.ctx, crash: crashAt("prepared") }, (c) =>
-        seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }),
+        seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }),
       ),
     );
     w.cloud.newStoresUsed = true;
     w.cloud.calls.length = 0;
     expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
-      /the fresh Store kept-[0-9a-f]{12} is not empty: stop for the owner/,
+      /the Store kept-[0-9a-f]{12} is not empty before its first prepare: stop for the owner/,
     );
     expect(w.cloud.methods()).not.toContain("prepare");
     expect(journalOf(w)).toMatchObject({ phase: "preparing", abandoned: ["kept"] });
@@ -656,7 +673,7 @@ describe("the journal and the lock (C18, A3)", () => {
     const w = await seeded();
     const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
     expect(verify(w.ctx, { ref: "HEAD", digest: record.digest }).ok).toBe(true);
-    await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: true, approved: 210_000 }));
+    await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: true, approved: 21_000_000 }));
     const baseline = JSON.parse(readFileSync(join(w.root, "baseline.json"), "utf8")) as {
       store: string;
       seed: { id: string };
@@ -733,7 +750,7 @@ describe("a promote (C19, A1)", () => {
     before.cloud.calls.length = 0;
     const retried = next(before);
     expect(await locked(retried.ctx, (c) => promote(c, { tag: TAG }))).toMatchObject({ tag: TAG });
-    expect(before.cloud.calls.find((c) => c.method === "restore")?.args).toEqual(["bookmark-2"]);
+    expect(before.cloud.calls.find((c) => c.method === "restore")?.args).toEqual(["bookmark-2", { ledgerCount: 3 }]);
     expect(before.logs.join("\n")).toMatch(/can be run again/);
     expect(baselineOf(before).tag).toBe(TAG);
   });
@@ -791,6 +808,40 @@ describe("a promote (C19, A1)", () => {
     });
   }
 
+  it("refuses the rollback in the harness when the Store holds by the time the restore arrives", async () => {
+    const w = await cutWith("afterBookmark");
+    const store = w.cloud.store("kept");
+    store.beforeRestore = (s) => {
+      s.state.hold = '{"reason":"upgrade-failed"}';
+    };
+    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(/incident: the Store holds/);
+    expect(store.state.hold).not.toBeNull();
+    expect(journalOf(w)).toMatchObject({ op: "promote" });
+  });
+
+  it("waits for a target ledger still running, then stops for the owner", async () => {
+    const w = await cutWith("finished");
+    const store = w.cloud.store("kept");
+    store.state.marker = "{}";
+    store.state.alarm = 5;
+    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
+      /incident: the promoted chain did not finish in time/,
+    );
+    expect(w.cloud.methods()).not.toContain("restore");
+    expect(w.cloud.methods().filter((m) => m === "probe").length).toBeGreaterThan(2);
+    expect(journalOf(w)).toMatchObject({ op: "promote" });
+  });
+
+  it("retries a previous ledger left clean without a restore, revoking the permit first", async () => {
+    const w = await cutWith("afterBookmark");
+    const state = w.cloud.store("kept").state;
+    Object.assign(state, { marker: null, alarm: null, latch: null, permit: "f".repeat(32) });
+    await locked(next(w).ctx, () => Promise.resolve(null));
+    expect(w.cloud.methods()).toEqual(["probe", "revoke"]);
+    expect(state.permit).toBeNull();
+    expect(journalOf(w)).toBeNull();
+  });
+
   it("finishes when the chain completed between its first read and the rollback", async () => {
     const w = await cutWith("afterBookmark");
     const store = w.cloud.store("kept");
@@ -822,6 +873,8 @@ describe("the spending rule (A6)", () => {
   it("estimates three passes over the rows and indexes of the tables a range names", () => {
     expect(rangeEstimate({ a: { rows: 100, indexes: 2 }, b: { rows: 10, indexes: 0 } })).toBe(3 * (300 + 10));
     expect(rangeEstimate(undefined)).toBe(2_000_000);
+    // A range that names no existing table cannot be estimated from it.
+    expect(rangeEstimate({})).toBe(2_000_000);
   });
 
   it("refuses past the month's limit with the projected total, and passes once the owner approves", async () => {
@@ -832,7 +885,7 @@ describe("the spending rule (A6)", () => {
       join(w.root, "spend.json"),
       JSON.stringify({ [month]: { rows: MONTH_LIMIT_ROWS - 10, entries: [] } }),
     );
-    expect(spend[month]!.rows).toBeGreaterThan(0);
+    expect(Object.values(spend).some((m) => m.rows > 0)).toBe(true);
     // c1 is named: 3 × 5 × 2 = 30 rows.
     expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
       new RegExp(`reach ${MONTH_LIMIT_ROWS + 20} rows .* --approved-writes 30`),
@@ -854,7 +907,7 @@ describe("the spending rule (A6)", () => {
     expect(readFileSync(join(w.root, "spend.json"), "utf8")).toBe(before);
   });
 
-  it("exempts the first seed and a qualification Worker", async () => {
+  it("exempts the first seed and a qualification Worker that qualify create made, and no other", async () => {
     const w = world();
     const month = new Date(w.cloud.clock).toISOString().slice(0, 7);
     await locked(w.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }));
@@ -876,6 +929,9 @@ describe("the spending rule (A6)", () => {
       join(ctx.root, "spend.json"),
       JSON.stringify({ [month]: { rows: MONTH_LIMIT_ROWS * 2, entries: [] } }),
     );
+    // A qualification name alone is not the owner's approval.
+    expect(await rejection(locked(ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/--approved-writes/);
+    writeFileSync(join(ctx.root, "created.json"), JSON.stringify({ target: "kopje-bench-cpu-qual-0a1b2c3d" }));
     expect((await locked(ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
     expect(q.cloud.deploys[0]!.harness["name"]).toBe("kopje-bench-cpu-qual-0a1b2c3d");
   });
@@ -885,7 +941,7 @@ describe("the command line", () => {
   it("runs only through the cloud it is given", async () => {
     const w = world();
     const made: string[] = [];
-    await main(["seed", "--tag", "kopje-v0.2.0", "--scale", "0.001"], {
+    await main(["seed", "--tag", "kopje-v0.2.0", "--scale", "0.1"], {
       repo,
       root: w.root,
       mainRef: "main",
@@ -915,5 +971,265 @@ describe("the command line", () => {
       await rejection(main(["retire"], { repo, root: w.root, ship, log: () => {}, cloud: () => w.cloud })),
     ).toMatch(/--confirm kopje-bench-cpu/);
     expect(w.cloud.removed).toEqual([]);
+  });
+});
+
+describe("the release scale and the record's kind", () => {
+  it("seeds the kept Store at 0.1 only, and measures and verifies nothing else", async () => {
+    const small = world();
+    expect(
+      await rejection(locked(small.ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }))),
+    ).toMatch(/scale 0.001, not 0.1/);
+    const w = await seeded();
+    const baseline = JSON.parse(readFileSync(join(w.root, "baseline.json"), "utf8")) as { seed: { scale: number } };
+    writeFileSync(
+      join(w.root, "baseline.json"),
+      JSON.stringify({ ...baseline, seed: { ...baseline.seed, scale: 0.001 } }),
+    );
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/scale 0.001, not 0.1/);
+    expect(w.cloud.methods()).not.toContain("bookmark");
+  });
+
+  it("refuses a record of another scale or kind, one filed under another digest, and a qualification's", async () => {
+    const w = await seeded();
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record).toMatchObject({ kind: "release", scale: 0.1 });
+    expect(verify(w.ctx, { ref: "HEAD", digest: record.digest }).ok).toBe(true);
+    const file = join(w.root, "results", `${record.digest}.json`);
+    const kept = readFileSync(file, "utf8");
+    for (const [change, why] of [
+      [{ scale: 0.001 }, /a release measure at scale 0.001, not a release one at 0.1/],
+      [{ kind: "qualification" }, /a qualification measure/],
+      [{ digest: "0".repeat(64) }, /is of 0{64}/],
+    ] as const) {
+      writeFileSync(file, JSON.stringify({ ...(JSON.parse(kept) as object), ...change }));
+      expect(verify(w.ctx, { ref: "HEAD", digest: record.digest })).toMatchObject({
+        ok: false,
+        why: expect.stringMatching(why),
+      });
+    }
+    writeFileSync(file, kept);
+    const q = makeContext({ repo, root: w.root, target: "kopje-bench-cpu-qual-0a1b2c3d", cloud: w.cloud, ship });
+    expect(verify(q, { ref: "HEAD", digest: record.digest })).toMatchObject({
+      ok: false,
+      why: expect.stringMatching(/never a qualification's/),
+    });
+  });
+
+  it("verifies under the lock, and nothing once the Store is retired", async () => {
+    const w = await seeded();
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    takeLock(w.root, 4242, () => true);
+    expect(verify({ ...w.ctx, isAlive: () => true }, { ref: "HEAD", digest: record.digest })).toMatchObject({
+      ok: false,
+      why: expect.stringMatching(/another command runs \(pid 4242/),
+    });
+    rmSync(join(w.root, "lock"));
+    await main(["retire", "--confirm", "kopje-bench-cpu"], {
+      repo,
+      root: w.root,
+      mainRef: "main",
+      ship,
+      log: () => {},
+      cloud: () => w.cloud,
+    });
+    expect(w.cloud.removed).toEqual(["kopje-bench-cpu", "kopje-bench-cpu-tail"]);
+    expect(verify(w.ctx, { ref: "HEAD", digest: record.digest })).toMatchObject({
+      ok: false,
+      why: expect.stringMatching(/another baseline/),
+    });
+  });
+
+  it("names a record's commit missing from the repository instead of failing on it", async () => {
+    const w = await seeded();
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    const other = "f".repeat(64);
+    writeFileSync(
+      join(w.root, "results", `${other}.json`),
+      JSON.stringify({ ...record, digest: other, commit: "0123456789abcdef0123456789abcdef01234567" }),
+    );
+    expect(verify(w.ctx, { ref: "HEAD", digest: other })).toMatchObject({
+      ok: false,
+      why: expect.stringMatching(
+        /the record's commit 0123456789abcdef0123456789abcdef01234567 is not in this repository/,
+      ),
+    });
+  });
+});
+
+describe("arming, restoring and the Store's own counts", () => {
+  it("refuses a start that arrives after the recovery restored the Store to before its permit", async () => {
+    const w = await seeded();
+    w.cloud.beforeCall = (_store, method) => {
+      if (method === "start") {
+        throw new Crash("start in flight");
+      }
+    };
+    await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })));
+    const late = w.cloud.calls.find((c) => c.method === "start")!;
+    w.cloud.beforeCall = null;
+    await locked(next(w).ctx, () => Promise.resolve(null));
+    expect(journalOf(w)).toBeNull();
+    expect(await rejection(w.cloud.call("kept", "start", late.args))).toMatch(/no permit/);
+    expect(w.cloud.store("kept").state.latch).toBeNull();
+  });
+
+  it("keeps the journal when the restore never reached the Store, though its ledger and flags look restored", async () => {
+    const w = await seeded();
+    await rejection(locked({ ...w.ctx, crash: crashAt("bookmarked") }, (c) => measure(c, { ref: "HEAD" })));
+    w.cloud.beforeCall = (_store, method) => {
+      if (method === "restore") {
+        throw new Error("fetch failed");
+      }
+    };
+    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
+      /the mark written after the bookmark is still there/,
+    );
+    expect(journalOf(w)).toMatchObject({ op: "measure", phase: "bookmarked" });
+  });
+
+  it("fails a path whose stale delivery the Store counted, though its trace was lost", async () => {
+    const w = await seeded();
+    const store = w.cloud.store("kept");
+    store.onStep = (path, invocation) => {
+      if (path === "normal" && invocation.phase === "apply") {
+        const run = store.state.latch!.run;
+        store.state.stale[run] = 1;
+      }
+      return undefined;
+    };
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.failed).toContain("the Store counted 1 stale deliveries of the run");
+    expect(record.verdict).toBe("failed");
+  });
+
+  it("stops collecting traces and arms no marker path once interrupted", async () => {
+    const w = await seeded();
+    let events = 0;
+    const read = w.cloud.events.bind(w.cloud);
+    w.cloud.events = (since: number) => {
+      events += 1;
+      w.ctx.signal.aborted = true;
+      return read(since);
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
+    expect(events).toBe(1);
+    expect(w.cloud.calls.filter((c) => c.method === "start").map((c) => c.args[1])).toEqual(["normal"]);
+    expect(journalOf(w)).toBeNull();
+  });
+
+  it("records each step by path, phase and name", async () => {
+    const w = await seeded();
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.steps.map((s) => `${s.phase} ${s.name}`)).toEqual([
+      "bookmark bookmark",
+      "apply 0003_d",
+      "apply 0004_e",
+      ...REFERENCING.map((t) => `verify ${t}`),
+    ]);
+    expect(record.paths.normal?.steps[1]).toMatchObject({ cpuTime: 10, wallTime: 12 });
+  });
+});
+
+describe("the command line's checks", () => {
+  const deps = (w: World) => ({
+    repo,
+    root: w.root,
+    mainRef: "main",
+    ship,
+    log: () => {},
+    cloud: () => w.cloud,
+    context: { now: w.ctx.now, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
+  });
+
+  it("deletes a qualification Worker only when --target names one", async () => {
+    const w = world();
+    expect(await rejection(main(["qualify", "delete"], deps(w)))).toMatch(/qualify delete needs --target/);
+    expect(w.cloud.removed).toEqual([]);
+  });
+
+  it("takes --approved-writes as a whole number of rows only, as the spending rule does", () => {
+    expect(approvedWrites(undefined)).toBeNull();
+    expect(approvedWrites("21000000")).toBe(21_000_000);
+    for (const typo of ["typo", "1e7", "-5", "2.5", "", "99999999999999999999"]) {
+      expect(() => approvedWrites(typo)).toThrow(/whole number of rows/);
+    }
+    const dir = mkdtempSync(join(base, "spend-"));
+    expect(() =>
+      chargeSpend(dir, { op: "measure", estimate: 10, approved: Number.NaN, exempt: false, now: 0 }),
+    ).toThrow(/not a whole number of rows/);
+  });
+
+  it("exits non-zero on a measure that did not pass, after restoring and recording it", async () => {
+    const w = await seeded();
+    w.cloud.store("kept").onStep = (_path, i) => (i.phase === "apply" ? { row: { cpuTime: 751 } } : undefined);
+    expect(await rejection(main(["measure", "--ref", "HEAD"], deps(w)))).toMatch(/the verdict is failed/);
+    expect(w.cloud.methods()).toContain("restore");
+    expect(journalOf(w)).toBeNull();
+  });
+
+  it("deploys Q8's shared workload for --synthetic q8", async () => {
+    const w = await seeded();
+    await main(["measure", "--ref", "HEAD", "--synthetic", "q8"], deps(w)).catch(() => null);
+    expect((w.cloud.deploys[0]!.harness["vars"] as Record<string, string>)["SYNTHETIC_SQL"]).toBe(Q8_SQL);
+  });
+
+  it("deletes a qualification Worker whose journal is pending without recovering it", async () => {
+    const w = world();
+    const target = "kopje-bench-cpu-qual-0a1b2c3d";
+    const dir = join(w.root, "qual", target);
+    const held = {
+      op: "promote",
+      pid: 1,
+      phase: "armed",
+      startedAt: 0,
+      store: "kept",
+      tag: "t",
+      target: [],
+      previous: [],
+    };
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "journal.json"), JSON.stringify(held));
+    expect(await main(["cleanup"], deps(w))).toEqual({ removed: [target] });
+    expect(w.cloud.removed).toEqual([target, `${target}-tail`]);
+    expect(w.cloud.calls).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("promotes only from a checkout whose inputs are the tag's", async () => {
+    const w = await seeded();
+    fixture.git("tag", "kopje-v0.3.0", "HEAD");
+    try {
+      await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+      w.cloud.deploys.length = 0;
+      fixture.write("packages/kopje/src/store.ts", "changed\n");
+      expect(await rejection(locked(w.ctx, (c) => promote(c, { tag: "kopje-v0.3.0" })))).toMatch(
+        /the checkout's inputs are not clean: packages\/kopje\/src\/store.ts/,
+      );
+      expect(w.cloud.deploys).toEqual([]);
+    } finally {
+      fixture.write("packages/kopje/src/store.ts", "packages/kopje/src/store.ts\n");
+      fixture.git("tag", "-d", "kopje-v0.3.0");
+    }
+  });
+});
+
+describe("the lock's takeover", () => {
+  it("lets one of two processes that saw the same dead holder take the lock", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    takeLock(dir, 10, () => false);
+    let raced = false;
+    // Process 30 reads the dead holder 10; before it takes over, process 20 takes the lock.
+    const isAlive = (pid: number) => {
+      if (pid === 10 && !raced) {
+        raced = true;
+        takeLock(dir, 20, (p) => p !== 10 && p !== 20);
+        return false;
+      }
+      return pid === 20;
+    };
+    expect(() => takeLock(dir, 30, isAlive)).toThrow(/another command runs \(pid 20/);
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 20 });
+    expect(existsSync(join(dir, "lock.takeover"))).toBe(false);
   });
 });

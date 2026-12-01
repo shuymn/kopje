@@ -115,8 +115,55 @@ export function alive(pid) {
 }
 
 /**
- * Takes the state directory's lock for `pid`: refused while another live process holds it; a dead holder's lock is
- * taken over.
+ * Creates `file` holding `{pid}`, only if it does not exist.
+ * @param {string} file
+ * @param {number} pid
+ * @returns {boolean} whether it was created
+ */
+function createExclusive(file, pid) {
+  try {
+    const fd = openSync(file, "wx", 0o600);
+    try {
+      writeSync(fd, JSON.stringify({ pid }));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    return true;
+  } catch (error) {
+    if (/** @type {{ code?: string }} */ (error).code !== "EEXIST") {
+      throw error;
+    }
+    return false;
+  }
+}
+
+/**
+ * The lock's holder, null when there is no lock; a lock being written, or unreadable, is taken as held.
+ * @param {string} file
+ * @returns {{ pid?: number } | null}
+ */
+function holderOf(file) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if (/** @type {{ code?: string }} */ (error).code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+  try {
+    return /** @type {{ pid?: number }} */ (JSON.parse(text));
+  } catch {
+    throw new Error(`${file}: another command holds the lock`);
+  }
+}
+
+/**
+ * Takes the state directory's lock for `pid`: refused while another live process holds it. A dead holder's lock is
+ * taken over by one process at a time (`lock.takeover`, created exclusively), which reads the holder again under it and
+ * replaces the lock with a rename, so two processes that both saw the dead holder cannot both take it.
  * @param {string} dir
  * @param {number} pid
  * @param {(pid: number) => boolean} isAlive
@@ -124,35 +171,32 @@ export function alive(pid) {
 export function takeLock(dir, pid, isAlive) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, "lock");
-  for (let tries = 0; tries < 2; tries += 1) {
-    try {
-      const fd = openSync(file, "wx", 0o600);
-      try {
-        writeSync(fd, JSON.stringify({ pid }));
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
-      return;
-    } catch (error) {
-      if (/** @type {{ code?: string }} */ (error).code !== "EEXIST") {
-        throw error;
-      }
-    }
-    /** @type {{ pid?: number } | null} */
-    let holder = null;
-    try {
-      holder = /** @type {{ pid?: number }} */ (JSON.parse(readFileSync(file, "utf8")));
-    } catch {
-      // A lock being written, or unreadable: taken as held.
-      throw new Error(`${file}: another command holds the lock`);
-    }
+  const refuseLive = (/** @type {{ pid?: number } | null} */ holder) => {
     if (holder?.pid !== undefined && holder.pid !== pid && isAlive(holder.pid)) {
       throw new Error(`another command runs (pid ${holder.pid}, ${file})`);
     }
-    rmSync(file, { force: true });
+  };
+  if (createExclusive(file, pid)) {
+    return;
   }
-  throw new Error(`${file}: the lock could not be taken`);
+  refuseLive(holderOf(file));
+  const takeover = join(dir, "lock.takeover");
+  if (!createExclusive(takeover, pid)) {
+    throw new Error(`${takeover}: another command is taking the lock over (remove the file if none runs)`);
+  }
+  try {
+    const holder = holderOf(file);
+    if (holder === null) {
+      if (!createExclusive(file, pid)) {
+        throw new Error(`${file}: the lock was taken meanwhile`);
+      }
+      return;
+    }
+    refuseLive(holder);
+    writeDurable(file, { pid });
+  } finally {
+    rmSync(takeover, { force: true });
+  }
 }
 
 /**
@@ -221,6 +265,9 @@ const monthOf = (now) => new Date(now).toISOString().slice(0, 7);
  * @returns {{ month: string, before: number, projected: number }}
  */
 export function chargeSpend(dir, { op, estimate, approved, exempt, now }) {
+  if (approved !== null && !(Number.isSafeInteger(approved) && approved >= 0)) {
+    throw new Error(`${op}: the approved writes are not a whole number of rows (${String(approved)})`);
+  }
   const file = join(dir, "spend.json");
   const spend = /** @type {Record<string, { rows: number, entries: unknown[] }>} */ (readJson(file) ?? {});
   const month = monthOf(now);

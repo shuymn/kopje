@@ -4,34 +4,41 @@
 // operation that reaches Cloudflare goes through a cloud object (`cloud.mjs`).
 //
 //   pnpm --filter kopje bench:migration-cpu <command> [options]
-//     seed --tag <tag> --scale <s>        prepare the empty kept Store to the tag's catalog and seed it (once)
+//     seed --tag <tag> --scale <s>        prepare the empty kept Store to the tag's catalog and seed it (once; the kept
+//                                         Store at 0.1 only)
 //     reseed --tag <tag> --scale <s>      the same in a new Store, which becomes the kept one once verified
-//     measure --ref <ref> [--accept-empty <table>]... [--dispatch-run <id>] [--synthetic <file.sql>]
-//                                         both paths of the ref's range, restored to the bookmark whatever happens
-//     verify --ref <sha> --digest <d>     (git and the state directory only) a passing record for these inputs
+//     measure --ref <ref> [--accept-empty <table>]... [--dispatch-run <id>] [--synthetic q8 | <file.sql>]
+//                                         both paths of the ref's range, restored to the bookmark whatever happens;
+//                                         exits non-zero unless both passed
+//     verify --ref <sha> --digest <d>     (git and the state directory only, under the lock) a passing release record
+//                                         for these inputs, measured on the kept Store at 0.1
 //     promote --tag <tag>                 replay a measured, pushed tag's range on the kept Store, keeping it
 //     status                              the pending operation, the baseline, the month's writes (no recovery)
 //     qualify create | restore-check | delete      a throwaway pair `kopje-bench-cpu-qual-<random>` (D8)
 //     cleanup                             delete the qualification Workers whose state remains
 //     retire --confirm kopje-bench-cpu    delete the kept Workers and their Store (the owner's word only)
 //     selfcheck                           the local check of chain, oracle, ordinals and recovery (wrangler dev)
-//   --target <qualification Worker> runs a command on that Worker's Store and state; --fault prefault and
-//   --drop-unidentified (Q3b) only there. --approved-writes <rows> carries the owner's approval past the month's limit
-//   (state.mjs chargeSpend). A `--synthetic` or qualification measure writes no record.
+//   --target <qualification Worker> runs a command on that Worker's Store and state (`qualify delete` needs it);
+//   --fault prefault and --drop-unidentified (Q3b) only there. --approved-writes <rows> carries the owner's approval
+//   past the month's limit (state.mjs chargeSpend); only a Worker `qualify create` made is exempt. A `--synthetic` or
+//   fault measure writes no record; a qualification's records stay in its state directory, and verify never reads them.
 //
-// Every command but `status` and `verify` first takes the lock and resolves a pending journal (recover):
+// Every command but `status`, `verify` and the deletions (`qualify delete`, `cleanup`, `retire`) first takes the lock
+// and resolves a pending journal (recover):
 //   seed, while preparing: abandoned, restarted in a fresh Store name from the journaled catalog;
 //   seed, while seeding: resumed from the Store's progress index under the journaled plan digest;
-//   measure, before its bookmark: closed; after: restored to the bookmark and the baseline verified;
+//   measure, before its bookmark: closed; after: restored to the bookmark and the baseline verified, the mark written
+//     after the bookmark gone;
 //   promote: decided on the Store's state read at the moment of each decision (A1): a hold stops for the owner; the
 //     target ledger clean finishes; the target ledger unfinished is waited for, then stops; the previous ledger clean
-//     is retried; the previous ledger with a marker, an alarm or a latch is restored to the bookmark and retried;
-//     anything else stops for the owner.
+//     has its arming permit revoked and is retried; the previous ledger with a marker, an alarm or a latch is restored
+//     to the bookmark (the harness refusing when it holds or its ledger moved) and retried; anything else stops for
+//     the owner.
 // A recovery that cannot verify leaves the journal pending, and every command but `status` refuses until it can.
 //
-// The deploys are of the checkout: a measure requires the checkout's inputs clean and equal to the ref's (so the build
-// is the ref's), and a promote or a seed runs the kernel over the tag's catalog, a prefix of the checkout's (released
-// files never change: check:migrations), whose checksums the harness checks before arming.
+// The deploys are of the checkout: a measure or a promote requires the checkout's inputs clean and equal to the ref's
+// or the tag's (so the build is theirs), and a seed runs the kernel over the tag's catalog, a prefix of the checkout's
+// (released files never change: check:migrations), whose checksums the harness checks before arming.
 
 import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
@@ -51,6 +58,7 @@ import {
   lastWitnessed,
   ordinalsOf,
   overallVerdict,
+  pathWindow,
   screenThreshold,
   WINDOW_SLACK_MS,
 } from "./evaluate.mjs";
@@ -83,12 +91,15 @@ import {
   UNKNOWN_ESTIMATE_ROWS,
   writeDurable,
 } from "./state.mjs";
+import { Q8_SQL } from "./synthetic.ts";
 
 export const KEPT_NAMES = { harness: "kopje-bench-cpu", tail: "kopje-bench-cpu-tail" };
 export const KEPT_STORE = "kept";
 const QUALIFICATION = /^kopje-bench-cpu-qual-[0-9a-f]{8}$/;
 // The write estimate of a seed at scale 0.1 (D9), scaled linearly for a smaller one.
 const SEED_ESTIMATE_ROWS = 21_000_000;
+// The kept Store's scale (the owner's approval): a release measure, and so a record verify accepts, is at it.
+export const RELEASE_SCALE = 0.1;
 
 // The driver's waits (D4): the poll, a chain's deadline, the Tail's quiet time and deadline, a restore's deadline, how
 // long a promote's recovery waits for a chain still running, and how long Q4 watches for late alarms.
@@ -109,14 +120,14 @@ export const TIMINGS = {
  * @typedef {{ run: string, path: "normal" | "marker", count: number }} Latch
  * @typedef {{ id: string, tag: string, scale: number, plan: string, rowsWritten: number }} SeedIdentity
  * @typedef {{ ledgerCount: number, last: Entry | null, marker: string | null, hold: string | null,
- *   alarm: number | null, latch: Latch | null, n: number | null, rejected: number | null }} State
+ *   alarm: number | null, latch: Latch | null, n: number | null, rejected: number | null, stale: number | null }} State
  * @typedef {State & { ledger: Entry[], catalog: (Entry & { declared: boolean })[], seed: SeedIdentity | null,
  *   seedNext: number | null, referencing: string[], tables: Record<string, { rows: number, indexes: number }>,
- *   empty: boolean, objectId: string }} Probe
+ *   empty: boolean, objectId: string, mark: string | null }} Probe
  * @typedef {{ store: string, seed: SeedIdentity, ledger: Entry[], tag: string, verifiedAt: string }} Baseline
  * @typedef {{ store: string, seed: string, ledger: string }} BaselineKey
  * @typedef {{ pid: number, phase: string, startedAt: number, store: string, bookmark?: string,
- *   bookmarkTime?: number }} JournalBase
+ *   bookmarkTime?: number, mark?: string }} JournalBase
  * @typedef {JournalBase & { op: "measure", commit: string, digest: string,
  *   previous: { tag: string, catalog: Entry[] }, runs: Record<string, { run: string, n?: number }> }} MeasureJournal
  * @typedef {JournalBase & { op: "promote", tag: string, target: Entry[], previous: Entry[], run?: string }}
@@ -198,7 +209,61 @@ async function stateOf(ctx, store, run) {
  * @param {string} store
  */
 async function bookmarkOf(ctx, store) {
-  return /** @type {{ bookmark: string, at: number }} */ (await ctx.cloud.call(store, "bookmark", []));
+  return /** @type {{ bookmark: string, at: number, mark: string }} */ (await ctx.cloud.call(store, "bookmark", []));
+}
+
+/**
+ * Takes the Store's bookmark into the journal, with the mark the harness writes after it (a restore removes it).
+ * @param {Ctx} ctx
+ * @param {Journal} journal
+ * @param {string} phase
+ */
+async function journalBookmark(ctx, journal, phase) {
+  const { bookmark, at, mark } = await bookmarkOf(ctx, journal.store);
+  Object.assign(journal, { bookmark, bookmarkTime: at, mark, phase });
+  saveJournal(ctx, journal);
+}
+
+/**
+ * Arms a path with the one-time permit the harness checks: a `start` that arrives after a recovery revoked the permit,
+ * or restored the Store to before it, cannot arm the Store.
+ * @param {Ctx} ctx
+ * @param {string} store
+ * @param {string} run
+ * @param {"normal" | "marker"} path
+ * @param {number} count
+ */
+async function arm(ctx, store, run, path, count) {
+  await ctx.cloud.call(store, "permit", [run]);
+  await ctx.cloud.call(store, "start", [run, path, count]);
+}
+
+/**
+ * The kind of record a measure in this context writes, and the only kind its verify accepts: the kept Store's release
+ * records, or the local self-check's.
+ * @param {Ctx} ctx
+ */
+const recordKind = (ctx) => (ctx.ship.local === true ? "local" : ctx.target === null ? "release" : "qualification");
+
+/**
+ * Whether the context's qualification Worker was made by `qualify create` here (A6: only those are exempt).
+ * @param {Ctx} ctx
+ */
+function createdQualification(ctx) {
+  const created = /** @type {{ target?: string } | null} */ (readJson(join(ctx.root, "created.json")));
+  return ctx.target !== null && created?.target === ctx.target;
+}
+
+/**
+ * Refuses a release operation on a kept Store seeded at another scale than RELEASE_SCALE (the local self-check's Store
+ * excepted).
+ * @param {Ctx} ctx
+ * @param {number} scale
+ */
+function requireReleaseScale(ctx, scale) {
+  if (recordKind(ctx) === "release" && scale !== RELEASE_SCALE) {
+    throw new Error(`the kept Store is seeded at scale ${scale}, not ${RELEASE_SCALE}: a release measure needs it`);
+  }
 }
 
 /**
@@ -307,11 +372,12 @@ export function requireLedger(ledger, previous, tags) {
 }
 
 /**
- * The write estimate of an operation over a range (A6): 3 × Σ rows × (1 + indexes) over the tables the range names.
+ * The write estimate of an operation over a range (A6): 3 × Σ rows × (1 + indexes) over the tables the range names, or
+ * UNKNOWN_ESTIMATE_ROWS when it names none that exists.
  * @param {Record<string, { rows: number, indexes: number }> | undefined} tables
  */
 export function rangeEstimate(tables) {
-  if (tables === undefined) {
+  if (tables === undefined || Object.keys(tables).length === 0) {
     return UNKNOWN_ESTIMATE_ROWS;
   }
   return 3 * Object.values(tables).reduce((sum, t) => sum + t.rows * (1 + t.indexes), 0);
@@ -377,6 +443,9 @@ export async function collectTraces(ctx, run, n, since) {
   let seen = -1;
   let quietSince = ctx.now();
   for (;;) {
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
     const rows = await ctx.cloud.events(since);
     if (rows.length !== seen) {
       seen = rows.length;
@@ -408,7 +477,7 @@ async function runPath(
   journal.phase = `armed-${path}`;
   saveJournal(ctx, journal);
   const started = ctx.now();
-  await ctx.cloud.call(store, "start", [run, path, target.length]);
+  await arm(ctx, store, run, path, target.length);
   crashPoint(ctx, `armed-${path}`);
   const polled = await pollChain(
     ctx,
@@ -419,18 +488,19 @@ async function runPath(
   );
   const elapsedMs = ctx.now() - started;
   await ctx.cloud.call(store, "disarm", []);
-  // No handler of this run starts once the latch is gone: its counter is final.
-  const n = (await stateOf(ctx, store, run)).n ?? 0;
+  // No handler of this run starts once the latch is gone: its counters are final.
+  const final = await stateOf(ctx, store, run);
+  const n = final.n ?? 0;
   journal.runs[path] = { run, n };
   saveJournal(ctx, journal);
-  const windowStart = started - WINDOW_SLACK_MS;
-  const traces = await collectTraces(ctx, run, n, windowStart);
+  const traces = await collectTraces(ctx, run, n, started - WINDOW_SLACK_MS);
+  const { windowStart, windowEnd } = pathWindow(started, traces.end);
   const after = await probeOf(ctx, store);
   const oracle = expectedInvocations({ path, pending, declared, referencing: after.referencing });
   let rows = traces.rows;
   if (dropUnidentified) {
     // Q3b only: as if the collector lost the trace of the faulted delivery.
-    const { unidentified } = bindTraces(rows, { run, windowStart, windowEnd: traces.end, versionId, objectId });
+    const { unidentified } = bindTraces(rows, { run, windowStart, windowEnd, versionId, objectId });
     rows = rows.filter((row) => !unidentified.includes(row));
   }
   const judged = evaluatePath({
@@ -439,7 +509,7 @@ async function runPath(
     oracle,
     n,
     windowStart,
-    windowEnd: traces.end,
+    windowEnd,
     versionId,
     objectId,
     cpuMs: ctx.ship.cpuMs,
@@ -458,6 +528,15 @@ async function runPath(
     judged.failed.push(`the chain ended by ${polled.reason}`);
     verdict = "failed";
   }
+  // What the Store counted itself, whether or not the Tail delivered the traces.
+  if ((final.stale ?? 0) > 0) {
+    judged.failed.push(`the Store counted ${String(final.stale)} stale deliveries of the run`);
+    verdict = "failed";
+  }
+  if (final.rejected !== null) {
+    judged.failed.push(`the Store rejected a platform retry at ordinal ${final.rejected}`);
+    verdict = "failed";
+  }
   const largest = judged.largest;
   ctx.log(
     `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
@@ -468,30 +547,58 @@ async function runPath(
   for (const line of [...judged.failed, ...judged.incomplete]) {
     ctx.log(`  ${line}`);
   }
+  // Per step, for Q8's pairing by (path, phase, name) with the runner's steps.
+  for (const step of judged.steps) {
+    ctx.log(
+      `  step ${path} ${step.phase} ${step.name}: ${step.cpuTime} ms CPU, ${JSON.stringify(step.wallTime)} ms wall`,
+    );
+  }
   return { ...judged, verdict, run, n, elapsedMs, lastWitnessed: lastWitnessed(rows, run, oracle) };
+}
+
+// A guarded restore the harness refused (a promote's rollback, A1), with the state it saw.
+export class RestoreRefused extends Error {
+  /** @param {State} state */
+  constructor(state) {
+    super("the Store refused the rollback: it holds, or its ledger moved");
+    this.state = state;
+  }
 }
 
 /**
  * Restores the Store to the journaled bookmark and verifies the baseline: the ledger at `ledger`, no marker, hold,
- * alarm or latch, the seed identity unchanged. Throws, leaving the journal pending, when it cannot verify.
+ * alarm or latch, the seed identity unchanged, and the mark written after the bookmark gone (so the restore happened).
+ * Throws, leaving the journal pending, when it cannot verify. With `guard`, the harness refuses the restore when the
+ * Store holds or its ledger is no longer `guard.ledgerCount` long (RestoreRefused).
  * @param {Ctx} ctx
  * @param {Journal} journal
  * @param {Entry[]} ledger the catalog the bookmark holds
+ * @param {{ ledgerCount: number }} [guard]
  */
-export async function restoreVerified(ctx, journal, ledger) {
+export async function restoreVerified(ctx, journal, ledger, guard) {
   const baseline = readBaseline(ctx);
   if (journal.bookmark === undefined) {
     throw new Error("no bookmark is journaled; the journal stays pending");
   }
   ctx.log(`restoring ${journal.store} to its bookmark`);
+  /** @type {unknown} */
+  let answer;
   let answered = false;
   try {
-    await ctx.cloud.call(journal.store, "restore", [journal.bookmark]);
+    answer = await ctx.cloud.call(
+      journal.store,
+      "restore",
+      guard === undefined ? [journal.bookmark] : [journal.bookmark, guard],
+    );
     answered = true;
   } catch {
-    // Expected: the object ends itself once the restore is scheduled.
+    // Expected: the object ends itself once the restore is scheduled (or the call never arrived: the mark tells).
   }
   if (answered) {
+    const refused = /** @type {{ refused?: boolean, state?: State } | null} */ (answer);
+    if (guard !== undefined && refused?.refused === true && refused.state !== undefined) {
+      throw new RestoreRefused(refused.state);
+    }
     throw new Error("the restore was answered, so the object did not restart; the journal stays pending");
   }
   const until = ctx.now() + ctx.timings.restoreMs;
@@ -515,6 +622,9 @@ export async function restoreVerified(ctx, journal, ledger) {
   const problems = finalStateProblems(back, ledger);
   if (baseline !== null && JSON.stringify(back.seed) !== JSON.stringify(baseline.seed)) {
     problems.push("the seed identity changed");
+  }
+  if (journal.mark === undefined || back.mark === journal.mark) {
+    problems.push("the mark written after the bookmark is still there (no restore happened)");
   }
   if (problems.length > 0) {
     throw new Error(`the restore left ${problems.join("; ")}; the journal stays pending`);
@@ -542,6 +652,7 @@ export async function measure(ctx, options) {
   if (baseline === null) {
     throw new Error("no verified baseline: seed the Store first");
   }
+  requireReleaseScale(ctx, baseline.seed.scale);
   const tags = releaseTags(ctx.repo, ctx.mainRef);
   const refCatalog = catalogAt(ctx.repo, commit);
   const previous = previousTag(tags, refCatalog);
@@ -581,7 +692,7 @@ export async function measure(ctx, options) {
     op: `measure ${options.ref}`,
     estimate,
     approved: options.approved ?? null,
-    exempt: ctx.target !== null,
+    exempt: createdQualification(ctx),
     now: ctx.now(),
   });
   ctx.log(
@@ -602,11 +713,7 @@ export async function measure(ctx, options) {
     runs: {},
   };
   saveJournal(ctx, journal);
-  const { bookmark, at } = await bookmarkOf(ctx, store);
-  journal.bookmark = bookmark;
-  journal.bookmarkTime = at;
-  journal.phase = "bookmarked";
-  saveJournal(ctx, journal);
+  await journalBookmark(ctx, journal, "bookmarked");
   crashPoint(ctx, "bookmarked");
 
   /** @type {Awaited<ReturnType<typeof runPath>> | null} */
@@ -626,6 +733,9 @@ export async function measure(ctx, options) {
       dropUnidentified: options.dropUnidentified ?? false,
     };
     normal = await runPath(ctx, journal, { ...common, path: "normal", pending, declared });
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
     if (normal.verdict === "pass" && normal.lastWitnessed) {
       marker = await runPath(ctx, journal, { ...common, path: "marker", pending: [], declared: false });
     } else {
@@ -657,9 +767,18 @@ export async function measure(ctx, options) {
           incomplete: path.incomplete,
           invocations: path.n,
           largest: path.largest,
+          steps: path.steps.map(({ ordinal, phase, name, cpuTime, wallTime }) => ({
+            ordinal,
+            phase,
+            name,
+            cpuTime,
+            wallTime,
+          })),
           elapsedMs: path.elapsedMs,
         };
   const record = {
+    kind: recordKind(ctx),
+    scale: baseline.seed.scale,
     commit,
     digest,
     range: range.map((m) => m.name),
@@ -685,23 +804,55 @@ export async function measure(ctx, options) {
 }
 
 /**
- * Whether a passing record for these inputs exists, from git and the state directory only (D5).
+ * Whether a passing record for these inputs exists, from git and the state directory only (D5), read under the lock:
+ * the kept Store's release records at RELEASE_SCALE only (a qualification's never).
  * @param {Ctx} ctx
  * @param {{ ref: string, digest: string }} options
  * @returns {{ ok: true, previousTag: string } | { ok: false, why: string }}
  */
 export function verify(ctx, { ref, digest }) {
+  if (ctx.target !== null) {
+    return { ok: false, why: "verify reads the kept Store's release records, never a qualification's" };
+  }
+  try {
+    takeLock(ctx.root, ctx.pid, ctx.isAlive);
+  } catch (error) {
+    return {
+      ok: false,
+      why: `the state directory is in use: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  try {
+    return verifyLocked(ctx, { ref, digest });
+  } finally {
+    releaseLock(ctx.root, ctx.pid);
+  }
+}
+
+/**
+ * @param {Ctx} ctx
+ * @param {{ ref: string, digest: string }} options
+ * @returns {{ ok: true, previousTag: string } | { ok: false, why: string }}
+ */
+function verifyLocked(ctx, { ref, digest }) {
   if (readJournal(ctx) !== null) {
     return { ok: false, why: "a journal is pending: run any command but status to recover it" };
   }
   const commit = git(ctx.repo, ["rev-parse", `${ref}^{commit}`]);
-  const record = /** @type {{ commit: string, verdict: string, previousTag: string, baseline: BaselineKey,
+  const record = /** @type {{ kind?: string, scale?: number, commit: string, digest: string, verdict: string,
+    previousTag: string, baseline: BaselineKey,
     paths: { normal: { verdict: string } | null, marker: { verdict: string } | null } } | null} */ (
     readJson(resultFile(ctx.root, digest))
   );
   const actual = inputDigest(ctx.repo, commit);
   if (actual !== digest) {
-    const paths = record === null ? [] : differingInputs(ctx.repo, record.commit, commit);
+    /** @type {string[]} */
+    let paths = [];
+    try {
+      paths = record === null ? [] : differingInputs(ctx.repo, record.commit, commit);
+    } catch {
+      paths = [`the record's commit ${record?.commit ?? ""} is not in this repository`];
+    }
     return {
       ok: false,
       why: `the inputs of ${ref} (${actual}) are not ${digest}${paths.length > 0 ? `: ${paths.join(", ")}` : ""}`,
@@ -709,6 +860,18 @@ export function verify(ctx, { ref, digest }) {
   }
   if (record === null) {
     return { ok: false, why: `no record of a measure of ${digest}` };
+  }
+  if (record.digest !== digest) {
+    return { ok: false, why: `the record filed under ${digest} is of ${record.digest}` };
+  }
+  const kind = recordKind(ctx);
+  if (record.kind !== kind || (kind === "release" && record.scale !== RELEASE_SCALE)) {
+    return {
+      ok: false,
+      why:
+        `the record is a ${String(record.kind)} measure at scale ${String(record.scale)}, not a ${kind} one` +
+        (kind === "release" ? ` at ${RELEASE_SCALE}` : ""),
+    };
   }
   if (record.verdict !== "pass" || record.paths.normal?.verdict !== "pass" || record.paths.marker?.verdict !== "pass") {
     return { ok: false, why: `the measure of ${digest} did not pass both paths (${record.verdict})` };
@@ -728,17 +891,20 @@ export function verify(ctx, { ref, digest }) {
 }
 
 /**
- * Prepares and seeds a Store (seed and reseed) from its journal, resuming where it stopped.
+ * Prepares and seeds a Store (seed and reseed) from its journal, resuming where it stopped: a seed cut short resumes
+ * under its pinned plan; a prepare cut short (`resumed`) is abandoned for a fresh Store (A3). A Store that is not empty
+ * when a seed first prepares it, or a fresh one that is not, stops for the owner.
  * @param {Ctx} ctx
  * @param {SeedJournal} journal
+ * @param {boolean} resumed whether a recovery runs it
  */
-async function seedStore(ctx, journal) {
-  let fresh = false;
+async function seedStore(ctx, journal, resumed) {
+  let fresh = !resumed;
   while (journal.phase === "preparing") {
     const probe = await probeOf(ctx, journal.store);
     if (!probe.empty) {
       if (fresh) {
-        throw new Error(`the fresh Store ${journal.store} is not empty: stop for the owner`);
+        throw new Error(`the Store ${journal.store} is not empty before its first prepare: stop for the owner`);
       }
       // A prepare cut short: abandoned, and restarted in a fresh name, so that prepare's precondition holds (A3).
       journal.abandoned.push(journal.store);
@@ -815,15 +981,16 @@ export async function seed(ctx, { tag, scale, reseed, approved }) {
   if (reseed && existing === null) {
     throw new Error("nothing to reseed: seed first");
   }
-  if (!(scale > 0 && scale <= 0.1)) {
-    throw new Error("the scale is not in (0, 0.1]: the owner refused a larger Store");
+  if (!(scale > 0 && scale <= RELEASE_SCALE)) {
+    throw new Error(`the scale is not in (0, ${RELEASE_SCALE}]: the owner refused a larger Store`);
   }
+  requireReleaseScale(ctx, scale);
   const catalog = catalogAt(ctx.repo, tag);
   chargeSpend(ctx.root, {
     op: `${reseed ? "reseed" : "seed"} ${tag}`,
     estimate: Math.round(SEED_ESTIMATE_ROWS * (scale / 0.1)),
     approved: approved ?? null,
-    exempt: !reseed || ctx.target !== null,
+    exempt: !reseed || createdQualification(ctx),
     now: ctx.now(),
   });
   await deploy(ctx);
@@ -841,7 +1008,7 @@ export async function seed(ctx, { tag, scale, reseed, approved }) {
     abandoned: [],
   };
   saveJournal(ctx, journal);
-  return seedStore(ctx, journal);
+  return seedStore(ctx, journal, false);
 }
 
 /**
@@ -910,8 +1077,18 @@ export async function recoverPromote(ctx, journal) {
     throw incident("the ledger is neither the previous tag's catalog nor the target's");
   }
   if (settled(state) && state.latch === null) {
-    closeJournal(ctx);
-    return "retry";
+    // The permit goes first: a `start` still in flight is refused once it arrives. Then the state as it is after.
+    const after = /** @type {State} */ (await ctx.cloud.call(journal.store, "revoke", []));
+    if (
+      settled(after) &&
+      after.latch === null &&
+      after.hold === null &&
+      after.ledgerCount === journal.previous.length
+    ) {
+      closeJournal(ctx);
+      return "retry";
+    }
+    return recoverPromote(ctx, journal);
   }
   // Read again right before rolling back: the chain may have finished, or held, since.
   state = await probeOf(ctx, journal.store);
@@ -924,7 +1101,16 @@ export async function recoverPromote(ctx, journal) {
   if (journal.bookmark === undefined) {
     throw incident("the Store is armed but no bookmark was journaled");
   }
-  await restoreVerified(ctx, journal, journal.previous);
+  try {
+    // The harness decides again as it restores: it refuses when the Store holds or the ledger moved meanwhile.
+    await restoreVerified(ctx, journal, journal.previous, { ledgerCount: journal.previous.length });
+  } catch (error) {
+    if (error instanceof RestoreRefused) {
+      ctx.log(`the rollback was refused (${JSON.stringify(error.state)}): deciding again`);
+      return recoverPromote(ctx, journal);
+    }
+    throw error;
+  }
   closeJournal(ctx);
   return "retry";
 }
@@ -957,6 +1143,8 @@ export async function promote(ctx, { tag, approved }) {
   if (previous === null) {
     throw new Error(`no release tag before ${tag} has a catalog it extends`);
   }
+  // What is deployed is the checkout: its inputs must be the tag's, as for a measure.
+  requireCheckoutOf(ctx, git(ctx.repo, ["rev-parse", `${tag}^{commit}`]));
   const digest = inputDigest(ctx.repo, tag);
   const record = /** @type {{ verdict: string, baseline: BaselineKey } | null} */ (
     readJson(resultFile(ctx.root, digest))
@@ -986,7 +1174,7 @@ export async function promote(ctx, { tag, approved }) {
     op: `promote ${tag}`,
     estimate: rangeEstimate(probe.tables),
     approved: approved ?? null,
-    exempt: ctx.target !== null,
+    exempt: createdQualification(ctx),
     now: ctx.now(),
   });
   /** @type {PromoteJournal} */
@@ -1001,14 +1189,10 @@ export async function promote(ctx, { tag, approved }) {
     previous: previous.catalog,
   };
   saveJournal(ctx, journal);
-  const { bookmark, at } = await bookmarkOf(ctx, baseline.store);
-  journal.bookmark = bookmark;
-  journal.bookmarkTime = at;
   journal.run = ctx.random();
-  journal.phase = "armed";
-  saveJournal(ctx, journal);
+  await journalBookmark(ctx, journal, "armed");
   const started = ctx.now();
-  await ctx.cloud.call(baseline.store, "start", [journal.run, "normal", entry.catalog.length]);
+  await arm(ctx, baseline.store, journal.run, "normal", entry.catalog.length);
   crashPoint(ctx, "promote-armed");
   const polled = await pollChain(ctx, baseline.store, journal.run, normalEnded(entry.catalog), ctx.timings.chainMs);
   crashPoint(ctx, "promote-ended");
@@ -1021,7 +1205,7 @@ export async function promote(ctx, { tag, approved }) {
   await ctx.cloud.call(baseline.store, "disarm", []);
   const n = (await stateOf(ctx, baseline.store, journal.run)).n ?? 0;
   const rows = await ctx.cloud.events(started - WINDOW_SLACK_MS);
-  const window = { run: journal.run, windowStart: started, windowEnd: ctx.now(), versionId: null, objectId: null };
+  const window = { run: journal.run, ...pathWindow(started, ctx.now()), versionId: null, objectId: null };
   const ours = bindTraces(rows, window).ours;
   for (const row of ours) {
     ctx.log(
@@ -1054,7 +1238,7 @@ export async function recover(ctx) {
   switch (journal.op) {
     case "seed":
     case "reseed":
-      await seedStore(ctx, journal);
+      await seedStore(ctx, journal, true);
       return "done";
     case "measure":
       if (journal.bookmark !== undefined) {
@@ -1096,7 +1280,7 @@ export function status(ctx) {
 }
 
 /**
- * Q4: arm, let the chain apply a file, restore; the Store as at the bookmark, no alarm trace for TIMINGS.lateMs, and one
+ * Q4: arm, let the chain apply a file (the build carries at least one past the Store's ledger), restore; the Store as at the bookmark, no alarm trace for TIMINGS.lateMs, and one
  * bookmark by time.
  * @param {Ctx} ctx
  */
@@ -1108,8 +1292,8 @@ async function restoreCheck(ctx) {
   await deploy(ctx);
   const probe = await probeOf(ctx, baseline.store);
   requireAtRest(probe, baseline);
-  if (probe.catalog.length <= baseline.ledger.length + 1) {
-    throw new Error("the build carries fewer than two files past the Store's ledger");
+  if (probe.catalog.length <= baseline.ledger.length) {
+    throw new Error("the build carries no file past the Store's ledger");
   }
   /** @type {MeasureJournal} */
   const journal = {
@@ -1124,11 +1308,11 @@ async function restoreCheck(ctx) {
     runs: {},
   };
   saveJournal(ctx, journal);
-  const { bookmark, at } = await bookmarkOf(ctx, baseline.store);
-  Object.assign(journal, { bookmark, bookmarkTime: at, phase: "bookmarked" });
-  saveJournal(ctx, journal);
+  await journalBookmark(ctx, journal, "bookmarked");
+  const at = /** @type {number} */ (journal.bookmarkTime);
+  const bookmark = /** @type {string} */ (journal.bookmark);
   const run = ctx.random();
-  await ctx.cloud.call(baseline.store, "start", [run, "normal", probe.catalog.length]);
+  await arm(ctx, baseline.store, run, "normal", probe.catalog.length);
   const applied = (/** @type {State} */ s) => s.ledgerCount > baseline.ledger.length;
   await pollChain(ctx, baseline.store, run, applied, ctx.timings.chainMs);
   const restoredAt = ctx.now();
@@ -1168,8 +1352,47 @@ export function makeContext({ repo, root, target, cloud, ship, log, mainRef }) {
     random: () => randomBytes(16).toString("hex"),
     signal: { aborted: false },
     timings: { ...TIMINGS },
-    owner: createHash("sha256").update(token).digest("hex").slice(0, 32),
+    owner: ownerOfToken(token),
   };
+}
+
+/**
+ * The owner value a state directory's Workers carry (BENCH_OWNER): from its token.
+ * @param {string} token
+ */
+const ownerOfToken = (token) => createHash("sha256").update(token).digest("hex").slice(0, 32);
+
+/**
+ * Runs one command under the lock, without recovering a pending journal: the deletions, which must not be blocked by
+ * (or replay) the operation they end.
+ * @template T
+ * @param {Ctx} ctx
+ * @param {(ctx: Ctx) => Promise<T>} body
+ * @returns {Promise<T>}
+ */
+export async function lockedOnly(ctx, body) {
+  takeLock(ctx.root, ctx.pid, ctx.isAlive);
+  try {
+    return await body(ctx);
+  } finally {
+    releaseLock(ctx.root, ctx.pid);
+  }
+}
+
+/**
+ * `--approved-writes`: a whole number of rows, or none.
+ * @param {string | undefined} value
+ * @returns {number | null}
+ */
+export function approvedWrites(value) {
+  if (value === undefined) {
+    return null;
+  }
+  const rows = /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(rows)) {
+    throw new Error(`--approved-writes is a whole number of rows, not ${JSON.stringify(value)}`);
+  }
+  return rows;
 }
 
 /**
@@ -1213,7 +1436,6 @@ async function removeWorkers(ctx) {
     }
   }
   if (gone.length === 2 && ctx.target !== null) {
-    releaseLock(ctx.root, ctx.pid);
     rmSync(ctx.root, { recursive: true, force: true });
   }
   return { gone };
@@ -1249,7 +1471,7 @@ const OPTIONS = /** @type {const} */ ({
  * The command line. `deps` replaces the cloud, the state directory, the repository and the shipped config (tests).
  * @param {string[]} argv
  * @param {{ cloud?: (dir: string) => Cloud, root?: string, repo?: string, mainRef?: string,
- *   ship?: import("./cloud.mjs").Shipped, log?: (line: string) => void }} [deps]
+ *   ship?: import("./cloud.mjs").Shipped, log?: (line: string) => void, context?: Partial<Ctx> }} [deps]
  */
 export async function main(argv, deps = {}) {
   const { values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
@@ -1262,9 +1484,13 @@ export async function main(argv, deps = {}) {
   const ship = deps.ship ?? (await shipped());
   const tmp = join(packageRoot, ".wrangler", "tmp");
   const cloudFor =
-    deps.cloud ?? ((/** @type {string} */ dir) => wranglerCloud({ state: dir, token: benchToken(dir), tmp }));
-  const contextFor = (/** @type {string | null} */ target) =>
-    makeContext({
+    deps.cloud ??
+    ((/** @type {string} */ dir) => {
+      const token = benchToken(dir);
+      return wranglerCloud({ state: dir, token, tmp, owner: ownerOfToken(token) });
+    });
+  const contextFor = (/** @type {string | null} */ target) => ({
+    ...makeContext({
       repo,
       root,
       target,
@@ -1272,7 +1498,9 @@ export async function main(argv, deps = {}) {
       cloud: cloudFor(target === null ? root : join(root, "qual", target)),
       ...(deps.log === undefined ? {} : { log: deps.log }),
       ...(deps.mainRef === undefined ? {} : { mainRef: deps.mainRef }),
-    });
+    }),
+    ...deps.context,
+  });
   let target = values.target ?? null;
   if (command === "qualify" && sub === "create") {
     target = `kopje-bench-cpu-qual-${randomBytes(4).toString("hex")}`;
@@ -1281,7 +1509,7 @@ export async function main(argv, deps = {}) {
     throw new Error(`${target} is not a qualification Worker's name`);
   }
   const ctx = contextFor(target);
-  const approved = values["approved-writes"] === undefined ? null : Number(values["approved-writes"]);
+  const approved = approvedWrites(values["approved-writes"]);
   const onSignal = () => {
     ctx.signal.aborted = true;
   };
@@ -1310,7 +1538,12 @@ export async function main(argv, deps = {}) {
         return await locked(ctx, (c) => seed(c, options));
       }
       case "measure": {
-        const synthetic = values.synthetic === undefined ? undefined : readFileSync(resolve(values.synthetic), "utf8");
+        const synthetic =
+          values.synthetic === undefined
+            ? undefined
+            : values.synthetic === "q8"
+              ? Q8_SQL
+              : readFileSync(resolve(values.synthetic), "utf8");
         const options = {
           ref: required(values.ref, "--ref"),
           acceptEmpty: values["accept-empty"] ?? [],
@@ -1320,7 +1553,12 @@ export async function main(argv, deps = {}) {
           approved,
           dropUnidentified: values["drop-unidentified"] ?? false,
         };
-        return await locked(ctx, (c) => measure(c, options));
+        const record = await locked(ctx, (c) => measure(c, options));
+        // Restored and recorded already: the exit status carries the verdict.
+        if (record.verdict !== "pass") {
+          throw new Error(`measure: the verdict is ${record.verdict}`);
+        }
+        return record;
       }
       case "promote": {
         const tag = required(values.tag, "--tag");
@@ -1328,6 +1566,7 @@ export async function main(argv, deps = {}) {
       }
       case "qualify":
         if (sub === "create") {
+          writeDurable(join(ctx.root, "created.json"), { target, createdAt: new Date(ctx.now()).toISOString() });
           ctx.log(
             `qualification Worker ${String(target)}: run seed, measure and promote with --target ${String(target)}`,
           );
@@ -1337,7 +1576,10 @@ export async function main(argv, deps = {}) {
           return await locked(ctx, restoreCheck);
         }
         if (sub === "delete") {
-          return await locked(ctx, removeWorkers);
+          if (ctx.target === null) {
+            throw new Error("qualify delete needs --target <a qualification Worker>");
+          }
+          return await lockedOnly(ctx, removeWorkers);
         }
         throw new Error("qualify create | restore-check | delete");
       case "cleanup": {
@@ -1349,7 +1591,7 @@ export async function main(argv, deps = {}) {
           // None.
         }
         for (const name of left) {
-          await locked(contextFor(name), removeWorkers);
+          await lockedOnly(contextFor(name), removeWorkers);
         }
         return { removed: left };
       }
@@ -1357,7 +1599,11 @@ export async function main(argv, deps = {}) {
         if (target !== null || values.confirm !== KEPT_NAMES.harness) {
           throw new Error(`retire deletes the kept Workers and their Store: --confirm ${KEPT_NAMES.harness}`);
         }
-        return await locked(ctx, removeWorkers);
+        return await lockedOnly(ctx, async (c) => {
+          // The records of a Store about to go no longer verify, whatever the deletion's outcome.
+          removeDurable(baselineFile(c.root));
+          return removeWorkers(c);
+        });
       default:
         throw new Error(
           "a command: seed, reseed, measure, verify, promote, status, qualify, cleanup, retire, selfcheck",
@@ -1420,7 +1666,12 @@ async function selfcheck(repo) {
     const verified = verify(ctx, { ref: "HEAD", digest: second.digest });
     log(`verify: ${verified.ok ? "passed" : `refused (${verified.why})`}`);
     log(`done in ${Math.round((Date.now() - started) / 1000)} s`);
-    return { first: first.verdict, second: second.verdict, verified: verified.ok, blocked: !blocked.ok };
+    const result = { first: first.verdict, second: second.verdict, verified: verified.ok, blocked: !blocked.ok };
+    const expected = { first: "pass", second: "pass", verified: true, blocked: true };
+    if (JSON.stringify(result) !== JSON.stringify(expected)) {
+      throw new Error(`the self-check expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
+    }
+    return result;
   } finally {
     await cloud.close?.();
   }

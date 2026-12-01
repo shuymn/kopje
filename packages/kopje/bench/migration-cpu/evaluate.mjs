@@ -13,13 +13,13 @@
 // Binding: a trace is the path's when its first entry is the harness's bench.alarm (or bench.stale) naming the path's
 // run; another run's is ignored, as is one whose populated version or object id is not the deployment's or the Store's.
 // Any other trace (bench.unarmed, no entry, a cut log) is unidentified, and fails the path when its time lies in
-// [start sent − WINDOW_SLACK_MS, the end of the Tail wait] (or it has none).
+// [start sent − WINDOW_SLACK_MS, the end of the Tail wait + WINDOW_SLACK_MS] (or it has none).
 //
-// Verdict: failed when a trace of the path is not ok, is a platform retry, logs a kernel attempt above 1 or a failure,
-// has no numeric cpuTime or one above the screen, or runs another invocation than the oracle's at its ordinal; when
-// two traces claim one ordinal; when a delivery was stale; when an unidentified trace falls in the window; or when the
-// final state is not the candidate's. Incomplete when an ordinal in 1..N or an oracle invocation has no trace. Pass
-// otherwise.
+// Verdict: failed when a trace of the path is not ok, is truncated, is a platform retry or lacks the retry fields, logs
+// more than one kernel step, a kernel attempt above 1 or a failure, has no numeric cpuTime or one above the screen, or
+// runs another invocation than the oracle's at its ordinal; when two traces claim one ordinal; when a delivery was
+// stale; when an unidentified trace falls in the window; or when the final state is not the candidate's. Incomplete
+// when an ordinal in 1..N or an oracle invocation has no trace. Pass otherwise.
 
 // The screen's growth factor from scale 0.1 to 1 (D3), and the slack around a path's window for host clock skew.
 export const F = 40;
@@ -113,10 +113,15 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
 /**
  * The invocation a trace of the path ran, from the kernel's entries in it; null when it logged no step.
  * @param {TraceRow} row
- * @returns {{ invocation: Invocation | null, attempts: number[], failed: boolean }}
+ * @returns {{ invocation: Invocation | null, attempts: number[], failed: boolean, extra: boolean }}
  */
 function invocationOf(row) {
   const entries = row.logs.slice(1);
+  const count = (/** @type {string} */ event) => entries.filter((e) => e.event === event).length;
+  const starts = count("kopje.store.upgrade.start");
+  const stepCount = count("kopje.store.upgrade.step");
+  // One invocation runs one step: more than one start, step or done, or a start beside a step, is not the kernel's.
+  const extra = starts > 1 || stepCount > 1 || starts + stepCount > 1 || count("kopje.store.upgrade.done") > 1;
   const attempts = entries
     .filter((e) => e.event === "kopje.store.upgrade.step")
     .map((e) => (typeof e.attempt === "number" ? e.attempt : Number.NaN));
@@ -143,7 +148,7 @@ function invocationOf(row) {
   } else if (done) {
     invocation = { phase: "finish", name: "finish", done };
   }
-  return { invocation, attempts, failed };
+  return { invocation, attempts, failed, extra };
 }
 
 /** @param {Invocation} a @param {Invocation} b */
@@ -160,6 +165,16 @@ function sameInvocation(a, b) {
 /** @param {Invocation | null} i */
 function describe(i) {
   return i === null ? "no step" : `${i.phase} ${i.name}${i.done ? " (done)" : ""}`;
+}
+
+/**
+ * A path's window for unidentified traces: from the start sent and to the end of the Tail wait, each widened by
+ * WINDOW_SLACK_MS for the host clock's skew.
+ * @param {number} started
+ * @param {number} collectedEnd
+ */
+export function pathWindow(started, collectedEnd) {
+  return { windowStart: started - WINDOW_SLACK_MS, windowEnd: collectedEnd + WINDOW_SLACK_MS };
 }
 
 /**
@@ -243,13 +258,19 @@ export function evaluatePath({
     if (row.outcome !== "ok") {
       failed.push(`${label}: outcome ${row.outcome}`);
     }
-    if (bench.isRetry === true) {
-      failed.push(`${label}: a platform retry (isRetry)`);
+    if (row.truncated) {
+      failed.push(`${label}: the Tail truncated the trace`);
     }
-    if (typeof bench.retryCount !== "number" || bench.retryCount > 0) {
+    if (bench.isRetry !== false) {
+      failed.push(`${label}: a platform retry, or no retry field (isRetry ${String(bench.isRetry)})`);
+    }
+    if (typeof bench.retryCount !== "number" || !Number.isFinite(bench.retryCount) || bench.retryCount > 0) {
       failed.push(`${label}: a platform retry (retryCount ${String(bench.retryCount)})`);
     }
-    const { invocation, attempts, failed: kernelFailed } = invocationOf(row);
+    const { invocation, attempts, failed: kernelFailed, extra } = invocationOf(row);
+    if (extra) {
+      failed.push(`${label}: more than one kernel step in one invocation`);
+    }
     if (attempts.some((attempt) => !(attempt === 1))) {
       failed.push(`${label}: a kernel step attempt above 1 (${attempts.join(", ")})`);
     }

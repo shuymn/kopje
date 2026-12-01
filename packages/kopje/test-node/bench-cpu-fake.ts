@@ -23,8 +23,11 @@ export type FakeState = {
   latch: Latch | null;
   counters: Record<string, number>;
   rejected: Record<string, number>;
+  stale: Record<string, number>;
+  permit: string | null;
+  mark: string | null;
   seed: { id: string; tag: string; scale: number; plan: string; rowsWritten: number } | null;
-  seedPlan: { digest: string; total: number } | null;
+  seedPlan: { digest: string; total: number; scale: number } | null;
   seedNext: number | null;
   prepared: boolean;
 };
@@ -42,6 +45,9 @@ const fresh = (): FakeState => ({
   latch: null,
   counters: {},
   rejected: {},
+  stale: {},
+  permit: null,
+  mark: null,
   seed: null,
   seedPlan: null,
   seedNext: null,
@@ -60,6 +66,8 @@ export class FakeStore {
     null;
   // Called on each probe before it answers (a state changing under the driver).
   onProbe: ((store: FakeStore) => void) | null = null;
+  // Called when a restore arrives, before the harness decides on it.
+  beforeRestore: ((store: FakeStore) => void) | null = null;
 
   constructor(
     readonly cloud: FakeCloud,
@@ -150,6 +158,7 @@ export class FakeStore {
       latch: s.latch,
       n: run === null ? null : (s.counters[run] ?? 0),
       rejected: run === null ? null : (s.rejected[run] ?? null),
+      stale: run === null ? null : (s.stale[run] ?? 0),
     };
   }
 
@@ -178,14 +187,25 @@ export class FakeStore {
           tables: named,
           empty: !this.state.prepared,
           objectId: `object-${this.name}`,
+          mark: this.state.mark,
         };
       }
       case "state":
         this.#advance();
         return this.#stateAnswer(args[0] as string | null);
+      case "permit":
+        this.state.permit = args[0] as string;
+        return { run: args[0] };
+      case "revoke":
+        this.state.permit = null;
+        return this.#stateAnswer(null);
       case "start": {
         const [run, path, count] = args as [string, "normal" | "marker", number];
         const s = this.state;
+        if (s.permit !== run) {
+          throw new Error("start: no permit for this run");
+        }
+        s.permit = null;
         if (s.latch !== null || s.marker !== null || s.hold !== null || s.alarm !== null) {
           throw new Error("start: the Store is not at rest");
         }
@@ -214,14 +234,21 @@ export class FakeStore {
       case "bookmark": {
         const id = `bookmark-${this.snapshots.size + 1}`;
         this.snapshots.set(id, structuredClone(this.state));
-        return { bookmark: id, at: this.cloud.now() };
+        this.state.mark = `mark-${id}`;
+        return { bookmark: id, at: this.cloud.now(), mark: this.state.mark };
       }
-      case "restore":
+      case "restore": {
+        const guard = args[1] as { ledgerCount: number } | undefined;
+        this.beforeRestore?.(this);
+        if (guard !== undefined && (this.state.hold !== null || this.state.ledger.length !== guard.ledgerCount)) {
+          return { refused: true, state: this.#stateAnswer(null) };
+        }
         if (this.restoreAnswers) {
           return null;
         }
         this.pendingRestore = args[0] as string;
         throw new Error("500: the object was reset");
+      }
       case "prepare": {
         if (this.state.prepared) {
           throw new Error("prepare: the Store is not empty");
@@ -232,7 +259,7 @@ export class FakeStore {
         return { steps: count };
       }
       case "seedPlan":
-        this.state.seedPlan ??= { digest: "plan-digest", total: 3 };
+        this.state.seedPlan ??= { digest: "plan-digest", total: 3, scale: args[0] as number };
         this.state.seedNext ??= 0;
         return this.state.seedPlan;
       case "seed": {
@@ -249,7 +276,7 @@ export class FakeStore {
       }
       case "seedFinish": {
         const [id, tag] = args as [string, string];
-        this.state.seed ??= { id, tag, scale: 0.001, plan: "plan-digest", rowsWritten: 30 };
+        this.state.seed ??= { id, tag, scale: this.state.seedPlan?.scale ?? 0, plan: "plan-digest", rowsWritten: 30 };
         return this.state.seed;
       }
       default:

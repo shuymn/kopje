@@ -10,11 +10,15 @@
 // An alarm invocation:
 //   1. no latch: logs bench.unarmed, deletes the alarm, returns;
 //   2. a scheduled time that is not the slot the run last set (a delivery of an older chain, or of a slot replaced
-//      since): logs bench.stale and returns, the current slot left as it is;
+//      since): counts itself in `stale:<run>`, logs bench.stale and returns, the current slot left as it is;
 //   3. counts itself in `inv:<run>` and flushes the count, then logs bench.alarm with the run, its ordinal and the
 //      platform's retry fields; a platform retry stops there (`rejected:<run>`), before any kernel work;
 //   4. otherwise `kernel.upgrade()`, as the Store's own alarm does (src/store.ts), and nothing more.
 // Every alarm write of the kernel or of the harness goes through `#storage`, which records it as the slot.
+//
+// Arming takes a one-time permit (`permit`, then `start` with the same run): a recovery revokes it or restores to a
+// bookmark taken before it, so a `start` still in flight from a runner that died cannot arm the Store afterwards. A
+// bookmark writes a mark after itself (`mark`), so that a restore to it is seen to have happened: the mark is gone.
 
 import { MIGRATIONS } from "../../src/db/migrations";
 import {
@@ -25,6 +29,7 @@ import {
   StoreKernel,
 } from "../../src/platform/store-kernel";
 import { planSeed, runSeedPlan, schemaProbe } from "../../test/bench/seed";
+import { syntheticMigration } from "./synthetic";
 import type { TraceRow } from "./trace";
 
 export type UpgradePath = "normal" | "marker";
@@ -39,8 +44,7 @@ type SeedPlanRecord = { scale: number; at: number; last: number; digest: string;
 
 // How late after the request a delivery of a slot asked for in the past may be scheduled.
 export const PAST_SLOT_SLACK_MS = 60_000;
-// The name of the qualification-only migration a `--synthetic` build appends (D8): after every shipped one.
-const SYNTHETIC_NAME = "9999_bench_synthetic";
+const RUN = /^[0-9a-f]{32}$/;
 
 export type HarnessOptions = {
   build: string;
@@ -65,7 +69,7 @@ export function isCurrentSlot(slot: Slot | undefined, scheduled: number): boolea
   if (scheduled === slot.at) {
     return true;
   }
-  return slot.at < slot.setAt && scheduled >= slot.at && scheduled <= slot.setAt + PAST_SLOT_SLACK_MS;
+  return slot.at <= slot.setAt && scheduled >= slot.at && scheduled <= slot.setAt + PAST_SLOT_SLACK_MS;
 }
 
 // Faults already raised by this isolate (Q3b): one per run, even if the KV write of the first is lost with the throw.
@@ -90,8 +94,7 @@ export class Harness {
     this.#storage = ctx.storage;
     this.#build = options.build;
     const base = options.migrations ?? MIGRATIONS;
-    this.#migrations =
-      options.syntheticSql === undefined ? base : [...base, { name: SYNTHETIC_NAME, sql: options.syntheticSql }];
+    this.#migrations = options.syntheticSql === undefined ? base : [...base, syntheticMigration(options.syntheticSql)];
     this.#fault = options.fault;
     this.#fakePitr = options.fakePitr ?? false;
     const log = options.log ?? ((entry) => console.log(entry));
@@ -203,6 +206,7 @@ export class Harness {
     }
     const slot = this.#kv.get<Slot>("slot");
     if (scheduledTime === null || !isCurrentSlot(slot, scheduledTime)) {
+      this.#kv.put(`stale:${latch.run}`, (this.#kv.get<number>(`stale:${latch.run}`) ?? 0) + 1);
       this.#log({ event: "bench.stale", run: latch.run, isRetry, retryCount, scheduledTime, slot: slot ?? null });
       return;
     }
@@ -376,9 +380,28 @@ export class Harness {
     return identity;
   }
 
-  // Arms a path: only on a Store with no latch, marker, hold or alarm. The marker path writes a marker without a plan
-  // (as a retry that cleared a hold leaves it), so the kernel checks every referencing table.
+  // The one-time permit the next `start` of `run` takes.
+  permit(run: string): { run: string } {
+    if (!RUN.test(run)) {
+      throw new Error("permit: bad run");
+    }
+    this.#kv.put("permit", run);
+    return { run };
+  }
+
+  // Revokes an unused permit, and answers the Store's state as it is after: a `start` that arrives later is refused.
+  async revoke(): Promise<StoreState> {
+    this.#kv.delete("permit");
+    return this.state(null);
+  }
+
+  // Arms a path: only with the run's permit, on a Store with no latch, marker, hold or alarm. The marker path writes a
+  // marker without a plan (as a retry that cleared a hold leaves it), so the kernel checks every referencing table.
   async start(run: string, path: UpgradePath, count: number): Promise<{ armedAt: number }> {
+    if (this.#kv.get("permit") !== run) {
+      throw new Error("start: no permit for this run (revoked, restored away or never given)");
+    }
+    this.#kv.delete("permit");
     const blockers = [
       this.#kv.get("latch") === undefined ? null : "a latch",
       this.#stateRow("upgrade") === null ? null : "a marker",
@@ -388,7 +411,7 @@ export class Harness {
     if (blockers.length > 0) {
       throw new Error(`start: the Store has ${blockers.join(", ")}`);
     }
-    if (!/^[0-9a-f]{32}$/.test(run) || count < 1 || count > this.#migrations.length) {
+    if (!RUN.test(run) || count < 1 || count > this.#migrations.length) {
       throw new Error("start: bad run or count");
     }
     this.#kv.put("latch", { run, path, count } satisfies Latch);
@@ -432,6 +455,7 @@ export class Harness {
       latch: this.#kv.get<Latch>("latch") ?? null,
       n: run === null ? null : (this.#kv.get<number>(`inv:${run}`) ?? 0),
       rejected: run === null ? null : (this.#kv.get<number>(`rejected:${run}`) ?? null),
+      stale: run === null ? null : (this.#kv.get<number>(`stale:${run}`) ?? 0),
     };
   }
 
@@ -466,15 +490,20 @@ export class Harness {
       tables: named,
       empty: existing.size === 0,
       objectId: this.#ctx.id.toString(),
+      mark: this.#kv.get<string>("mark") ?? null,
       ...(await this.state(null)),
     };
   }
 
-  async bookmark(): Promise<{ bookmark: string; at: number }> {
-    if (this.#fakePitr) {
-      return this.#fakeBookmark();
-    }
-    return { bookmark: await this.#storage.getCurrentBookmark(), at: Date.now() };
+  // The bookmark, then a mark written after it: a restore to the bookmark removes the mark.
+  async bookmark(): Promise<{ bookmark: string; at: number; mark: string }> {
+    const taken = this.#fakePitr
+      ? await this.#fakeBookmark()
+      : { bookmark: await this.#storage.getCurrentBookmark(), at: Date.now() };
+    const mark = crypto.randomUUID();
+    this.#kv.put("mark", mark);
+    await this.#storage.sync();
+    return { ...taken, mark };
   }
 
   async bookmarkAt(time: number): Promise<{ bookmark: string }> {
@@ -482,7 +511,15 @@ export class Harness {
   }
 
   // Restores the Store to `bookmark` when the object next starts, and ends this one: the call is answered with an error.
-  async restore(bookmark: string): Promise<never> {
+  // With `guard` (a promote's rollback, A1), the restore is refused, and the state answered, when the Store holds or its
+  // ledger is no longer `guard.ledgerCount` long: the decision and the restore in one turn of the object.
+  async restore(bookmark: string, guard?: { ledgerCount: number }): Promise<{ refused: true; state: StoreState }> {
+    if (guard !== undefined) {
+      const now = await this.state(null);
+      if (now.hold !== null || now.ledgerCount !== guard.ledgerCount) {
+        return { refused: true, state: now };
+      }
+    }
     if (this.#fakePitr) {
       if (this.#kv.get(`fakepitr:${bookmark}`) === undefined) {
         throw new Error("restore: no such bookmark");
@@ -548,6 +585,7 @@ export type StoreState = {
   latch: Latch | null;
   n: number | null;
   rejected: number | null;
+  stale: number | null;
 };
 
 export type Probe = StoreState & {
@@ -560,4 +598,5 @@ export type Probe = StoreState & {
   tables: Record<string, { rows: number; indexes: number }>;
   empty: boolean;
   objectId: string;
+  mark: string | null;
 };

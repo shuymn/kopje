@@ -168,8 +168,14 @@ export function differingInputs(repo, a, b) {
  * @param {string} repo
  */
 export function dirtyInputs(repo) {
-  return git(repo, ["status", "--porcelain", "--untracked-files=all", "--", ...INPUTS.map((p) => `:(top)${p}`)])
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => line.slice(3));
+  // Untrimmed: each entry is two status letters, a space and the path, the first letter often a space.
+  const status = execFileSync(
+    "git",
+    ["-C", repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", ...INPUTS.map((p) => `:(top)${p}`)],
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  return status
+    .split("\0")
+    .filter((entry) => entry.length > 3)
+    .map((entry) => entry.slice(3));
 }
