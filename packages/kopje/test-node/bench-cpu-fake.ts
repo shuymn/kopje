@@ -44,6 +44,8 @@ type StepEffect = {
   stamp?: Record<string, unknown>;
   hold?: boolean;
   stop?: boolean;
+  // The platform retries the invocation (after it exceeded a limit), and the harness rejects the retry.
+  retry?: boolean;
 };
 
 // The writes that carry an operation id (harness.ts).
@@ -168,6 +170,12 @@ class FakeStore {
     }
     if (effect.misplace === true) {
       this.cloud.rows.push({ ...row(stamped), scheduledTime: null, kind: "other" });
+    }
+    if (effect.retry === true) {
+      this.state.counters[chain.run] = n + 1;
+      this.state.rejected[chain.run] = n + 1;
+      chain.stopped = true;
+      this.cloud.rows.push(row([{ ...alarm, n: n + 1, isRetry: true, retryCount: 1 }]));
     }
   }
 

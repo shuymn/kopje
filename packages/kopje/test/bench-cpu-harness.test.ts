@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import {
+  chainEndWitnessed,
   evaluatePath,
   expectedInvocations,
   finalStateProblems,
@@ -266,6 +267,43 @@ describe("the harness's alarm", () => {
     }
   });
 
+  it("rejects a platform retry of a slot the kernel has since moved as a retry, not as a stale slot", async () => {
+    const store = freshStore();
+    const seen = await runInDurableObject(store, async (_instance, state) => {
+      await state.storage.deleteAll();
+      const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+      await arm(driven.harness, RUN, "normal", 3);
+      const first = slotOf(state)!.at;
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: first });
+      // The kernel set its next alarm (as it reserves a recovery one before each step's work, #1761 Q3).
+      const moved = slotOf(state)!.at;
+      const from = driven.logs.length;
+      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: first });
+      const after = await driven.harness.state(RUN);
+      await driven.harness.disarm(OP);
+      await state.storage.deleteAlarm();
+      return { first, moved, logs: driven.logs.slice(from), after };
+    });
+    expect(seen.moved).not.toBe(seen.first);
+    expect(seen.logs).toEqual([
+      expect.objectContaining({ event: "bench.alarm", run: RUN, n: 2, isRetry: true, retryCount: 1 }),
+    ]);
+    expect(seen.after).toMatchObject({ n: 2, rejected: 2, stale: 0 });
+    // The driver's wait ends at once: the retry's trace witnesses the chain's end, and the Store reports the rejection.
+    const row: TraceRow = {
+      eventTimestamp: 1,
+      scheduledTime: seen.first,
+      cpuTime: 1,
+      wallTime: 1,
+      outcome: "ok",
+      truncated: false,
+      scriptVersionId: null,
+      durableObjectId: null,
+      logs: seen.logs,
+    };
+    expect(chainEndWitnessed([row], { run: RUN, versionId: null, objectId: null })).toBe(true);
+  });
+
   it("hands the local stand-in for the Tail each invocation's own entries, without CPU time", async () => {
     const store = freshStore();
     const seen = await runInDurableObject(store, async (_instance, state) => {
@@ -472,7 +510,8 @@ describe("the harness's alarm", () => {
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       await arm(driven.harness, RUN, "normal", 3);
       const at = slotOf(state)!.at;
-      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: at - 2 });
+      // A platform retry is rejected as one whatever its time (above); these are first deliveries.
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at - 2 });
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at + 1 });
       await driven.harness.alarm(undefined);
       state.storage.kv.delete("slot");

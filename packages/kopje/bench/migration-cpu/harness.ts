@@ -232,6 +232,14 @@ export class Harness {
     }
   }
 
+  // The run's next ordinal, committed before anything of the invocation runs.
+  async #commitOrdinal(run: string): Promise<number> {
+    const n = (this.#kv.get<number>(`inv:${run}`) ?? 0) + 1;
+    this.#kv.put(`inv:${run}`, n);
+    await this.#storage.sync();
+    return n;
+  }
+
   async #alarm(info: AlarmInvocationInfo | undefined): Promise<void> {
     const isRetry = info?.isRetry ?? false;
     const retryCount = info?.retryCount ?? 0;
@@ -242,8 +250,19 @@ export class Harness {
       await this.#wrapped.storage.deleteAlarm();
       return;
     }
-    const slot = this.#kv.get<Slot>("slot");
+    // A platform retry is of the run's slot as it stood when the failed invocation began: by then the kernel has
+    // reserved its recovery alarm, which moved the slot (#1761, Q3). It is rejected as a retry (A2) before the slot
+    // check, so the chain ends here and the driver's wait with it.
+    if (isRetry || retryCount > 0) {
+      const n = await this.#commitOrdinal(latch.run);
+      this.#log({ event: "bench.alarm", run: latch.run, path: latch.path, n, isRetry, retryCount, scheduledTime });
+      this.#kv.put(`rejected:${latch.run}`, n);
+      // The chain fails here: the window closes at the failure.
+      this.#closeWindow(latch.run);
+      return;
+    }
     // A delivery is of the slot the run last set only at its exact time.
+    const slot = this.#kv.get<Slot>("slot");
     if (scheduledTime === null || scheduledTime !== slot?.at) {
       this.#kv.put(`stale:${latch.run}`, (this.#kv.get<number>(`stale:${latch.run}`) ?? 0) + 1);
       this.#log({ event: "bench.stale", run: latch.run, isRetry, retryCount, scheduledTime, slot: slot ?? null });
@@ -254,16 +273,8 @@ export class Harness {
       this.#kv.put(`faulted:${latch.run}`, 1);
       throw new Error("bench: the qualification fault before the ordinal commit");
     }
-    const n = (this.#kv.get<number>(`inv:${latch.run}`) ?? 0) + 1;
-    this.#kv.put(`inv:${latch.run}`, n);
-    await this.#storage.sync();
+    const n = await this.#commitOrdinal(latch.run);
     this.#log({ event: "bench.alarm", run: latch.run, path: latch.path, n, isRetry, retryCount, scheduledTime });
-    if (isRetry || retryCount > 0) {
-      this.#kv.put(`rejected:${latch.run}`, n);
-      // The chain fails here: the window closes at the failure.
-      this.#closeWindow(latch.run);
-      return;
-    }
     this.#invocation = { run: latch.run, n };
     try {
       await this.#kernel(latch.count).upgrade();
