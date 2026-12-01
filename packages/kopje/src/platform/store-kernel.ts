@@ -1002,15 +1002,16 @@ export class StoreKernel {
 // and a failed check's problem (nothing written).
 type StepOutcome = { schema: SchemaState; marker: UpgradeMarker | null; problem: string | null };
 
-// The next table to check: the first by name that declares a reference (FIRST_REFERENCING_SQL: '' names a table too,
-// so no name is a bound below every table), or the first after ?1, workerd's tables (_cf_*, refused by its pragmas)
-// and SQLite's own left out.
+// The tables to check, in the order the upgrade checks them (REFERENCING_TABLES_SQL): every table that declares a
+// reference, by name, workerd's tables (_cf_*, refused by its pragmas) and SQLite's own left out. The next one is the
+// first (FIRST_REFERENCING_SQL: '' names a table too, so no name is a bound below every table) or the first after ?1.
 const referencingSql = (bound: string) =>
   "SELECT s.name FROM main.sqlite_schema AS s WHERE s.type = 'table' AND lower(substr(s.name, 1, 4)) <> '_cf_' " +
   `AND substr(s.name, 1, 7) <> 'sqlite_' ${bound}` +
-  "AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name)) ORDER BY s.name LIMIT 1";
-const FIRST_REFERENCING_SQL = referencingSql("");
-const NEXT_REFERENCING_SQL = referencingSql("AND s.name > ?1 ");
+  "AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name)) ORDER BY s.name";
+export const REFERENCING_TABLES_SQL = referencingSql("");
+const FIRST_REFERENCING_SQL = `${referencingSql("")} LIMIT 1`;
+const NEXT_REFERENCING_SQL = `${referencingSql("AND s.name > ?1 ")} LIMIT 1`;
 
 // A plan is valid only for the build that wrote it and while the last file applied is the one it names (null for none,
 // never an absent field).
