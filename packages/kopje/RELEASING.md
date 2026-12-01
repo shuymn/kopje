@@ -73,9 +73,11 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    `kopje-v*` tag and reports the median of three runs, for every pull request that changes a migration and by hand
    (`gh workflow run bench.yml --ref <branch>`). It must pass before the branch merges: the upgrade's median
    must be within the budget, 40 seconds, two thirds of the 60 seconds of CPU the shipped `wrangler.jsonc` gives a
-   Store invocation (`limits.cpu_ms`); a change to that limit changes the budget with it. It also shows whether the
-   upgrade checked foreign keys over the whole Store and an estimate of a marker-bearing retry's cost (which always
-   checks the whole Store); the estimate warns past the budget but does not fail. A local run measures the same range,
+   Store invocation (`limits.cpu_ms`); a change to that limit changes the budget with it. The median is the range's
+   steps run back to back (the bookmark, each file, each table's foreign-key check), which in production are alarm
+   invocations of their own; it bounds the upgrade's total work and does not stand for one invocation. It also shows
+   whether the upgrade checked foreign keys and an estimate of a marker-bearing retry's cost (which always checks every
+   table); the estimate warns past the budget but does not fail. A local run measures the same range,
    but only on an otherwise idle machine:
 
    ```sh

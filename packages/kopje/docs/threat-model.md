@@ -40,8 +40,8 @@ Planned topics: the KV sweep (expired signed-fetch cache rows: NET-4, RES-4) and
 - One Worker does HTTP, Access and signature verification, fetching, sanitizing, delivery and the Queue. One SQLite
   Durable Object, the Store, holds all state; each operation runs in `transactionSync` with no external I/O.
 - A request, a Queue batch and a Store invocation (a call or an alarm) may each use up to 60 s of CPU: the shipped
-  configs set `limits.cpu_ms` to 60,000, twice the platform's default, so that the Store's upgrade fits in its one
-  alarm (`test-node/wrangler-configs.test.ts`). Cloudflare lists the cron's CPU limit apart, at 30 s, and the backup is
+  configs set `limits.cpu_ms` to 60,000, twice the platform's default, so that each step of the Store's upgrade fits
+  in one invocation (`test-node/wrangler-configs.test.ts`). Cloudflare lists the cron's CPU limit apart, at 30 s, and the backup is
   sized to that (OPS-5). The bounds below are stated in rows, bytes, calls and turns and do not grow with the limit;
   what it sets is how long one Store call within them may hold the Store before the platform stops it (A11).
 - Access protects only `/oauth/authorize` and `/admin/*`, each with its own application; the Worker verifies the JWT.
@@ -6883,8 +6883,9 @@ so the Store isolate's 128 MB holds them together.
   supplied: errors are logged by class, standard error name and known Store reason, and requests by standard method
   (else `OTHER`), route template and status. Diagnostic
   detail produced inside the Store from no request input is allowed, such as the raw SQLite or migration error in
-  `kopje.store.upgrade.failed`, which reaches only logs and the admin health report. Tests inject marker values into
-  errors and assert they are absent. _Enforced (main):_ `errorFields` in
+  `kopje.store.upgrade.failed`, which reaches only logs and the admin health report, and the migration and table names
+  `kopje.store.upgrade.step` and `kopje.store.upgrade.failed` take from the Store's own schema. Tests inject marker
+  values into errors and assert they are absent. _Enforced (main):_ `errorFields` in
   `src/platform/error-message.ts`, used by `app.onError` (`src/app/app.ts`), the admin API's error handler, the queue
   and spool handlers, the snapshot saver and the Store kernel and admin; `test/log-redaction.test.ts`;
   the log-events lint rule (`packages/kopje/lint/log-events.js`, a syntactic check of every log call's shape and
@@ -7140,12 +7141,19 @@ so the Store isolate's 128 MB holds them together.
   `test/gate.test.ts` ("refuses a personal inbox of nobody"). A replay reads the actor's revision when it
   is replayed (ID-1): an `Update(Person)` whose document another store superseded answers 503, having written nothing,
   and the replay takes the Queue's ordinary retry, within its retry budget (`test/inbox-actor-revision.test.ts`).
-- **OPS-2: no upgrade runs under a dump freeze or an import.** Migrations wait while either exists. The freeze also
-  stops session writes and alarm work. _Enforced (main):_ `src/platform/store-kernel.ts`,
-  `src/platform/store-flags.ts`; `test/dump-import.test.ts`, `test/ops-authority.test.ts` ("upgrades during an import").
-- **OPS-3: an unknown outcome is reconciled, not assumed.** A migration failure re-reads durable bookkeeping. Other
-  operations that a client may retry after a lost response carry a stable idempotency key. _Enforced (main)_ for
-  migrations: `test/migrations.test.ts` ("re-reads bookkeeping"). _Enforced (main)_ for posts, a repeat within the
+- **OPS-2: no upgrade step runs under a dump freeze or an import, and no dump starts while upgrade steps run.**
+  Migrations and checks wait while either exists, and a deferral counts no attempt. The freeze also stops session
+  writes and alarm work. `dumpStart` refuses every dump while the marker exists with no hold and the schema not
+  diverged (`upgrade-in-progress`). _Enforced (main):_ `src/platform/store-kernel.ts`, `src/platform/store-flags.ts`,
+  `dumpStart` in `src/platform/store-admin.ts`; `test/dump-import.test.ts`, `test/ops-authority.test.ts` ("upgrades
+  during an import"), `test/upgrade-steps.test.ts` ("runs no step and counts nothing while a dump holds its lease",
+  "refuses a dump while steps run").
+- **OPS-3: an unknown outcome is reconciled, not assumed.** A migration failure re-reads durable bookkeeping. An
+  upgrade step lost with its invocation is run again from the ledger and the marker, which it writes in one
+  transaction; a failed step holds whether or not its writes committed, and an outcome that cannot be read is retried.
+  Other operations that a client may retry after a lost response carry a stable idempotency key. _Enforced (main)_ for
+  migrations: `test/migrations.test.ts` ("re-reads bookkeeping"), `test/upgrade-steps.test.ts`,
+  `test/upgrade-phases.test.ts`. _Enforced (main)_ for posts, a repeat within the
   hour (`Idempotency-Key`, `test/statuses.test.ts`, `test/scheduled-statuses.test.ts`) and for import chunks
   (`test/dump-import.test.ts`). An `Update(Person)` answered 503 because its document was superseded (ID-1) rolled
   back everything; a retry is a new attempt, judged afresh, which may be superseded again.
@@ -7175,12 +7183,16 @@ so the Store isolate's 128 MB holds them together.
   - **Retention.** Retention selects backups by manifest only. It deletes only the job's names under `backups/`, only
     runs older than the newest `BACKUP_RETENTION` complete ones, and manifests first. Nothing is deleted from R2 or
     `media/`.
+  - **Upgrades.** The scheduled backup's dump, recognised by the op id its run saved, starts only while the schema is
+    current and no upgrade marker exists: it pauses while upgrade steps run, and fails as `store-not-ready` while the
+    upgrade is held or the schema diverged, so no manifest records a part-applied range of migrations and retention
+    never counts one. A dump begun before a release's Store took over finishes as before: no step runs under its lease.
 
   _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-state.ts`,
   `dumpAbort` in `src/platform/store-admin.ts`; `test/backup.test.ts` ("backup fencing", "backup resumption",
   "backup deadline", "backup destination and recipients", "ends the freeze as soon as the last chunk is read",
   "releases the freeze before it cleans up the upload", "restarts a dump whose freeze ended before its last step",
-  "backup retention").
+  "backup retention", "backup during an upgrade").
 
 - **OPS-4: cutover never writes the source and never goes back.** The legacy source stays read-only: every tool reads
   files, and every route-changing step is an operator action in the runbook (`docs/cutover-runbook.md`). A write

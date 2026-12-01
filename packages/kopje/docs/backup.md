@@ -96,7 +96,12 @@ request and its retries end in time for a last checkpoint.
    freeze, before the remaining parts are uploaded. If the freeze had already ended (its 3-minute lease ran out, so
    writes may have resumed), the dump fails as `dump-dump-lease-expired` and is taken again. On any failure the freeze
    is released first, before the upload is cleaned up, even if the start's answer was lost (the job aborts by its own
-   id). If the Worker dies, the dump lease ends it. The whole dump is never held in memory.
+   id). If the Worker dies, the dump lease ends it. The whole dump is never held in memory. The dump does not start
+   while the Store's schema is mid-upgrade ([upgrade.md](upgrade.md), "Dumps during an upgrade"): while upgrade steps
+   run it is refused (`upgrade-in-progress`) and the run pauses until the next cron, like a run out of time; while the
+   upgrade is held or the schema diverged it is refused as `store-not-ready` and the run fails, keeping the earlier
+   backups. An operator's `kopje-admin dump` is refused while upgrade steps run, and can still export a held or
+   diverged Store.
 2. **Media.** Each referenced original that this bucket does not hold yet is copied, and progress is saved after each
    one. An original of at most 16 MiB is read whole, encrypted and put as one object. A larger one, a video or audio
    file of up to 64 MiB (the largest original Kopje writes is 63 MiB), streams from R2 through age into a multipart
@@ -254,7 +259,8 @@ finishes the job.
 
 The check fails when the last failure is newer than the last success, or when the settings are invalid. "Not
 configured" is only a warning. Reason codes name the step and status, for example `s3-upload-part-403`,
-`s3-upload-part-timeout`, `dump-dump-in-progress`, `dump-dump-lease-expired`, `dump-too-large`, `index-too-large` or
+`s3-upload-part-timeout`, `dump-dump-in-progress`, `dump-dump-lease-expired`, `dump-store-not-ready`, `dump-too-large`,
+`index-too-large` or
 `interrupted`. They never contain a message from the storage
 provider, a URL or a secret. Workers Logs has `kopje.backup.*` events with the same codes.
 
