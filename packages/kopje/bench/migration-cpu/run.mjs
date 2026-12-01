@@ -57,6 +57,8 @@ import {
   expectedInvocations,
   F,
   finalStateProblems,
+  chainEndWitnessed,
+  isAlarmOf,
   lastWitnessed,
   misplacedOf,
   ordinalsOf,
@@ -86,6 +88,7 @@ import {
   chargeSpend,
   journalFile,
   ledgerDigest,
+  monotonicNow,
   readJson,
   releaseLock,
   removeDurable,
@@ -112,6 +115,7 @@ const TIMINGS = {
   pollMs: 5_000,
   chainMs: 30 * 60_000,
   stallMs: 60_000,
+  tailProofMs: 2 * 60_000,
   quietMs: 60_000,
   tailMs: 10 * 60_000,
   restoreMs: 2 * 60_000,
@@ -147,6 +151,7 @@ const TIMINGS = {
  *   log: (line: string) => void, now: () => number, sleep: (ms: number) => Promise<void>, pid: number,
  *   isAlive: (pid: number) => boolean, random: () => string, signal: { aborted: boolean },
  *   timings: typeof TIMINGS, crash?: (point: string) => void, owner: string, recovered?: Journal,
+ *   clock: () => number,
  * }} Ctx
  */
 
@@ -496,32 +501,38 @@ export const normalEnded = (target) => (state) =>
  * Collects the run's traces: until ordinals 1..n have all arrived and `quietMs` passed with no new row in the window,
  * or the deadline.
  * @param {Ctx} ctx
- * @param {string} run
+ * @param {import("./evaluate.mjs").PathIds} ids
  * @param {number} n
  * @param {number} since
  */
-async function collectTraces(ctx, run, n, since) {
-  const until = ctx.now() + ctx.timings.tailMs;
+async function collectTraces(ctx, ids, n, since) {
+  const until = ctx.clock() + ctx.timings.tailMs;
+  const left = () => until - ctx.clock();
   let seen = -1;
-  let quietSince = ctx.now();
+  let quietSince = ctx.clock();
+  /** @type {TraceRow[]} */
+  let rows = [];
   for (;;) {
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
-    const rows = await ctx.cloud.events(since);
+    if (left() <= 0) {
+      return { rows, end: ctx.now() };
+    }
+    rows = await ctx.cloud.events(since, { timeoutMs: left() });
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
     if (rows.length !== seen) {
       seen = rows.length;
-      quietSince = ctx.now();
+      quietSince = ctx.clock();
     }
-    const ordinals = new Set(ordinalsOf(rows, run));
+    const ordinals = new Set(ordinalsOf(rows, ids));
     const complete = Array.from({ length: n }, (_, i) => i + 1).every((k) => ordinals.has(k));
-    if ((complete && ctx.now() - quietSince >= ctx.timings.quietMs) || ctx.now() >= until) {
+    if ((complete && ctx.clock() - quietSince >= ctx.timings.quietMs) || left() <= 0) {
       return { rows, end: ctx.now() };
     }
-    await ctx.sleep(ctx.timings.pollMs);
+    await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
   }
 }
 
@@ -557,61 +568,95 @@ function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd 
 /**
  * Waits for a measured path's chain to end without calling the Store while it runs: workerd charges an object's logs and
  * CPU to its newest unfinished incoming request, so a call arriving during an alarm would take the alarm's later
- * entries and CPU into its own trace. The end is witnessed in the Tail (the kernel's done or failed entry naming one of
- * the run's invocations, or a platform retry of the run), or taken as possible once no new trace of the run has come for
- * `stallMs`; only then is the Store read, once, and the wait goes on while it has not ended (until `chainMs`).
+ * entries and CPU into its own trace. The end is witnessed in the Tail, by the path's own alarm traces only
+ * (chainEndWitnessed), and only then is the Store read. With no new alarm trace of the path for `stallMs`, or at the
+ * deadline (`chainMs`, on the monotonic clock, every call bounded by the time left), the Store is read anyway, and the
+ * path fails (`earlyRead`): that read may have started during an alarm. The reads go on while the chain has not ended.
  * @param {Ctx} ctx
  * @param {string} store
- * @param {string} run
+ * @param {import("./evaluate.mjs").PathIds} ids
  * @param {(state: State) => boolean} ended
  * @param {number} since the Tail rows read are those from `since` on
  */
-async function awaitChain(ctx, store, run, ended, since) {
-  const until = ctx.now() + ctx.timings.chainMs;
+async function awaitChain(ctx, store, ids, ended, since) {
+  const until = ctx.clock() + ctx.timings.chainMs;
+  const left = () => until - ctx.clock();
   let seen = -1;
-  let quietSince = ctx.now();
+  let quietSince = ctx.clock();
+  let earlyRead = false;
   for (;;) {
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
-    const rows = await ctx.cloud.events(since);
+    const rows = left() > 0 ? await ctx.cloud.events(since, { timeoutMs: left() }) : [];
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
-    const entries = rows.flatMap((row) =>
-      row.logs.filter(
-        (e) =>
-          (e.event === "bench.alarm" && e.run === run) ||
-          /** @type {{ run?: unknown } | undefined} */ (e.invocation)?.run === run,
-      ),
-    );
-    if (entries.length !== seen) {
-      seen = entries.length;
-      quietSince = ctx.now();
+    const ours = rows.filter((row) => isAlarmOf(row, ids)).length;
+    if (ours !== seen) {
+      seen = ours;
+      quietSince = ctx.clock();
     }
-    const witnessed = entries.some(
-      (e) =>
-        e.event === "kopje.store.upgrade.done" ||
-        e.event === "kopje.store.upgrade.failed" ||
-        (e.event === "bench.alarm" && (e.isRetry !== false || e.retryCount !== 0)),
-    );
-    if (witnessed || ctx.now() - quietSince >= ctx.timings.stallMs || ctx.now() >= until) {
-      const state = await stateOf(ctx, store, run);
+    // An answer that came after the deadline witnesses nothing.
+    const witnessed = left() > 0 && chainEndWitnessed(rows, ids);
+    if (witnessed || ctx.clock() - quietSince >= ctx.timings.stallMs || left() <= 0) {
+      // A read before the end is witnessed may start during an alarm still running and take its CPU: the path fails,
+      // and the reads from then on only see the chain end.
+      earlyRead ||= !witnessed;
+      const state = await stateOf(ctx, store, ids.run);
       if (ended(state)) {
-        return { state, reason: "ended" };
+        return { state, reason: "ended", earlyRead };
       }
       if (state.hold !== null) {
-        return { state, reason: "hold" };
+        return { state, reason: "hold", earlyRead };
       }
       if (state.rejected !== null) {
-        return { state, reason: "rejected" };
+        return { state, reason: "rejected", earlyRead };
       }
-      if (ctx.now() >= until) {
-        return { state, reason: "deadline" };
+      if (left() <= 0) {
+        return { state, reason: "deadline", earlyRead };
       }
-      quietSince = ctx.now();
+      quietSince = ctx.clock();
     }
-    await ctx.sleep(ctx.timings.pollMs);
+    await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
+  }
+}
+
+/**
+ * Proves, before anything is armed, that the Tail delivers this deploy's traces: the harness Worker logs a probe (no
+ * call to the Store), and the collector must hold its trace, of the deployed version, within `tailProofMs`. A fresh
+ * deploy's traces have been seen not to arrive at all (#1761, run 7): a measure armed then would lose every trace.
+ * @param {Ctx} ctx
+ * @param {string | null} versionId the deployed harness version (null locally)
+ */
+async function proveTail(ctx, versionId) {
+  const id = ctx.random();
+  const since = ctx.now() - WINDOW_SLACK_MS;
+  const until = ctx.clock() + ctx.timings.tailProofMs;
+  const left = () => until - ctx.clock();
+  for (;;) {
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
+    if (left() <= 0) {
+      throw new Error(
+        `the Tail delivered no trace of this deploy's probe within ${ctx.timings.tailProofMs / 1000} s: nothing ` +
+          "was armed; deploy again later",
+      );
+    }
+    await ctx.cloud.probe(id, { timeoutMs: left() });
+    const rows = left() > 0 ? await ctx.cloud.events(since, { timeoutMs: left() }) : [];
+    const delivered = rows.some(
+      (row) =>
+        row.kind === "other" &&
+        (versionId === null || row.scriptVersionId === versionId) &&
+        row.logs.some((e) => e.event === "bench.probe" && e.id === id),
+    );
+    if (delivered && left() > 0) {
+      ctx.log("the Tail delivers this deploy's traces");
+      return;
+    }
+    await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
   }
 }
 
@@ -634,10 +679,11 @@ async function runPath(
   const started = ctx.now();
   await fenced(ctx, journal, "start", [run, path, target.length]);
   crashPoint(ctx, `armed-${path}`);
+  const ids = { run, versionId, objectId };
   const polled = await awaitChain(
     ctx,
     store,
-    run,
+    ids,
     path === "normal" ? normalEnded(target) : markerEnded,
     started - WINDOW_SLACK_MS,
   );
@@ -648,7 +694,7 @@ async function runPath(
   const n = final.n ?? 0;
   journal.runs[path] = { run, n };
   saveJournal(ctx, journal);
-  const traces = await collectTraces(ctx, run, n, started - WINDOW_SLACK_MS);
+  const traces = await collectTraces(ctx, ids, n, started - WINDOW_SLACK_MS);
   const { windowStart, windowEnd } = pathWindow(started, traces.end);
   const after = await probeOf(ctx, store);
   const oracle = expectedInvocations({ path, pending, declared, referencing: after.referencing });
@@ -675,6 +721,11 @@ async function runPath(
     const noCpu = judged.failed.filter((line) => line.endsWith(": no numeric cpuTime"));
     judged.failed = judged.failed.filter((line) => !noCpu.includes(line));
     ctx.log(`${path}: ${noCpu.length} local traces carry no CPU time, as expected of the local stand-in`);
+  }
+  if (polled.earlyRead) {
+    judged.failed.push(
+      "the Store was read before the chain's end was witnessed: the read may have taken an alarm's CPU",
+    );
   }
   if (polled.reason !== "ended") {
     judged.failed.push(`the chain ended by ${polled.reason}`);
@@ -710,7 +761,7 @@ async function runPath(
       `  step ${path} ${step.phase} ${step.name}: ${step.cpuTime} ms CPU, ${JSON.stringify(step.wallTime)} ms wall`,
     );
   }
-  return { ...judged, verdict, run, n, elapsedMs, lastWitnessed: lastWitnessed(rows, run, oracle) };
+  return { ...judged, verdict, run, n, elapsedMs, lastWitnessed: lastWitnessed(rows, ids, oracle) };
 }
 
 // A guarded restore the harness refused (a promote's rollback, A1), with the state it saw.
@@ -829,6 +880,7 @@ export async function measure(ctx, options) {
   const store = baseline.store;
 
   const { versionId } = await deploy(ctx, { synthetic, fault: options.fault });
+  await proveTail(ctx, versionId);
   const names = [...namedIdentifiers(synthetic === undefined ? texts : [...texts, synthetic])];
   const probe = await probeOf(ctx, store, names);
   requireLedger(probe.ledger, previous, tags);
@@ -1555,6 +1607,7 @@ export function makeContext({ repo, root, target, cloud, ship, log, mainRef }) {
     ship,
     log: log ?? ((line) => console.log(`bench-cpu: ${line}`)),
     now: () => Date.now(),
+    clock: monotonicNow,
     sleep: (ms) => delay(ms),
     pid: process.pid,
     isAlive: alive,

@@ -16,6 +16,8 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { monotonicNow, readJson } from "./state.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
 export const packageRoot = resolve(here, "../..");
 const require = createRequire(import.meta.url);
@@ -106,11 +108,13 @@ export function tailConfig(names, ship, owner) {
 }
 
 /**
+ * @typedef {{ timeoutMs?: number }} CallOptions an HTTP call's bound: the time left of the wait that makes it
  * @typedef {{ harness: Record<string, unknown>, tail: Record<string, unknown> }} Configs
  * @typedef {{
  *   deploy(configs: Configs): Promise<{ versionId: string | null }>,
- *   call(store: string, method: string, args: unknown[]): Promise<unknown>,
- *   events(since: number): Promise<import("./evaluate.mjs").TraceRow[]>,
+ *   call(store: string, method: string, args: unknown[], options?: CallOptions): Promise<unknown>,
+ *   events(since: number, options?: CallOptions): Promise<import("./evaluate.mjs").TraceRow[]>,
+ *   probe(id: string, options?: CallOptions): Promise<void>,
  *   remove(name: string, owner: string): Promise<boolean>,
  *   close?(): Promise<void>,
  * }} Cloud
@@ -150,12 +154,14 @@ function wranglerEnv(dir) {
  * @param {string} url
  * @param {string} token
  * @param {RequestInit} [init]
+ * @param {CallOptions} [options] the call, answer included, ends within `timeoutMs` (15 minutes by default)
  */
-async function request(url, token, init = {}) {
+async function request(url, token, init = {}, { timeoutMs = 15 * 60_000 } = {}) {
   const response = await fetch(url, {
     ...init,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    signal: AbortSignal.timeout(15 * 60_000),
+    redirect: "manual",
+    signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
   });
   const text = await response.text();
   /** @type {unknown} */
@@ -179,10 +185,16 @@ async function request(url, token, init = {}) {
  * @param {string} store
  * @param {string} method
  * @param {unknown[]} args
+ * @param {CallOptions} [options]
  * @returns {Promise<unknown>}
  */
-async function rpc(base, token, store, method, args) {
-  const body = await request(`${base}/rpc/${method}`, token, { method: "POST", body: JSON.stringify({ store, args }) });
+async function rpc(base, token, store, method, args, options = {}) {
+  const body = await request(
+    `${base}/rpc/${method}`,
+    token,
+    { method: "POST", body: JSON.stringify({ store, args }) },
+    options,
+  );
   if (typeof body !== "object" || body === null || !("value" in body)) {
     throw new Error("the harness answered no value");
   }
@@ -194,14 +206,48 @@ async function rpc(base, token, store, method, args) {
  * @param {string} base
  * @param {string} token
  * @param {number} since
+ * @param {CallOptions} [options]
  * @returns {Promise<import("./evaluate.mjs").TraceRow[]>}
  */
-async function eventsSince(base, token, since) {
-  const body = await request(`${base}/events?since=${since}`, token);
+async function eventsSince(base, token, since, options = {}) {
+  const body = await request(`${base}/events?since=${since}`, token, {}, options);
   if (!Array.isArray(body)) {
     throw new Error("the collector answered no rows");
   }
   return /** @type {import("./evaluate.mjs").TraceRow[]} */ (body);
+}
+
+/**
+ * Asks the harness Worker to log the Tail probe `id` (`bench.probe`), which its tail consumer delivers to the collector.
+ * @param {string} base
+ * @param {string} token
+ * @param {string} id
+ * @param {CallOptions} [options]
+ */
+async function probeTail(base, token, id, options = {}) {
+  await request(`${base}/probe`, token, { method: "POST", body: JSON.stringify({ id }) }, options);
+}
+
+/**
+ * The URL wrangler printed for the Worker `name`: `https://<name>.<account subdomain>.workers.dev`, the only one of that
+ * name in its output. Any other workers.dev URL there is not the Worker's, and no token is ever sent to it.
+ * @param {string} output
+ * @param {string} name
+ * @returns {{ url: string, subdomain: string }}
+ */
+function workerUrl(output, name) {
+  const found = new Set(
+    [...output.matchAll(/https:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\.workers\.dev(?![\w.-])/gi)]
+      .filter((m) => m[1] === name)
+      .map((m) => /** @type {string} */ (m[2])),
+  );
+  if (found.size !== 1) {
+    throw new Error(
+      `wrangler deploy of ${name} printed ${found.size === 0 ? "no" : "more than one"} URL of that Worker`,
+    );
+  }
+  const subdomain = /** @type {string} */ ([...found][0]);
+  return { url: `https://${name}.${subdomain}.workers.dev`, subdomain };
 }
 
 /**
@@ -313,7 +359,7 @@ export function wranglerCloud({
   owner,
   run = wrangler,
   readiness = ready,
-  now = Date.now,
+  now = monotonicNow,
   sleep = delay,
   deployId = () => randomBytes(16).toString("hex"),
 }) {
@@ -336,6 +382,8 @@ export function wranglerCloud({
         }
         /** @type {Record<string, string>} */
         const found = {};
+        /** @type {Set<string>} */
+        const subdomains = new Set();
         let versionId = null;
         // Each Worker answers /ready with its role and this deploy's id (BENCH_DEPLOY).
         const deploy = deployId();
@@ -351,18 +399,23 @@ export function wranglerCloud({
                 result.output.replaceAll(token, "<token>").slice(-2000),
             );
           }
-          const url = /https:\/\/[\w.-]+\.workers\.dev/.exec(result.output)?.[0];
-          if (url === undefined) {
-            throw new Error(`wrangler deploy of ${String(configs[kind]["name"])} printed no workers.dev URL`);
-          }
+          const { url, subdomain } = workerUrl(result.output, String(configs[kind]["name"]));
+          subdomains.add(subdomain);
           found[kind] = url;
           if (kind === "harness") {
             versionId = /Current Version ID:\s*([0-9a-f-]{36})/.exec(result.output)?.[1] ?? null;
           }
         }
-        mkdirSync(state, { recursive: true, mode: 0o700 });
-        writeFileSync(where, JSON.stringify({ ...found, versionId }), { mode: 0o600 });
-        // A fresh workers.dev URL answers 404 for a while after the deploy: no call is made before both are ready.
+        // Both Workers on one account: the same workers.dev subdomain, and the one the last deploy recorded, if any.
+        const before = /** @type {{ harness?: string } | null} */ (readJson(where))?.harness;
+        if (before !== undefined) {
+          subdomains.add(/^https:\/\/[^.]+\.([^.]+)\.workers\.dev$/.exec(before)?.[1] ?? before);
+        }
+        if (subdomains.size !== 1) {
+          throw new Error(`the Workers' URLs name more than one workers.dev subdomain (${[...subdomains].join(", ")})`);
+        }
+        // A fresh workers.dev URL answers 404 for a while after the deploy: no call is made before both are ready, and
+        // where they answer is recorded only then.
         const deadline = now() + READY_WAIT_MS;
         for (const [role, url] of Object.entries(found)) {
           for (;;) {
@@ -376,14 +429,17 @@ export function wranglerCloud({
             await sleep(Math.min(READY_POLL_MS, Math.max(0, deadline - now())));
           }
         }
+        mkdirSync(state, { recursive: true, mode: 0o700 });
+        writeFileSync(where, JSON.stringify({ ...found, versionId }), { mode: 0o600 });
         return { versionId };
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     },
     // async, so a missing workers.json rejects the returned promise rather than throwing synchronously
-    call: async (store, method, args) => rpc(urls().harness, token, store, method, args),
-    events: async (since) => eventsSince(urls().tail, token, since),
+    call: async (store, method, args, options) => rpc(urls().harness, token, store, method, args, options),
+    events: async (since, options) => eventsSince(urls().tail, token, since, options),
+    probe: async (id, options) => probeTail(urls().harness, token, id, options),
     async remove(name, owner) {
       mkdirSync(tmp, { recursive: true });
       const dir = mkdtempSync(join(tmp, "bench-cpu-remove-"));
@@ -501,8 +557,9 @@ export function localCloud({ dir, token, log }) {
       log(`local: wrangler dev on ${base} (${out})`);
       return { versionId: null };
     },
-    call: (store, method, args) => rpc(base, token, store, method, args),
-    events: (since) => eventsSince(base, token, since),
+    call: (store, method, args, options) => rpc(base, token, store, method, args, options),
+    events: (since, options) => eventsSince(base, token, since, options),
+    probe: (id, options) => probeTail(base, token, id, options),
     async remove() {
       await stop();
       return true;

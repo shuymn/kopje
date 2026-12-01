@@ -1,8 +1,8 @@
 // What the Tail collector (`tail.ts`) keeps of a trace: the harness's alarm invocations (an alarm event carries a
 // scheduled time and no cron; a Cron event carries both), with the fields the evaluator reads (`evaluate.mjs`) and the
-// harness's and the kernel's own log entries. A fetch or JS RPC trace of the harness that carries such an entry is kept
-// too, as `kind: "other"`: the evaluator binds no path to it, and a measure's diagnostic shows it (an entry the
-// platform attributed to another event than the alarm that logged it).
+// harness's and the kernel's own log entries. A fetch or JS RPC trace of the harness that carries such an entry, or is
+// the Store's, is kept too, as `kind: "other"`: the evaluator binds no path to it, and fails a path when one carries an
+// entry of its run or started during one of its alarms; the driver's Tail probe is one.
 
 export type TraceRow = {
   eventTimestamp: number | null;
@@ -70,7 +70,10 @@ export function keptTrace(item: TraceItem, harness: string): TraceRow | null {
     return entry === null ? [] : [{ entry, at: log.timestamp }];
   });
   const alarm = "scheduledTime" in event && !("cron" in event);
-  if (!alarm && (!("request" in event || "rpcMethod" in event) || kept.length === 0)) {
+  // Another event of the harness is kept when it carries a kept entry, and any of the Store's (a durable object's), logless
+  // or not: one that started during a measured alarm took that alarm's CPU from then on.
+  const other = "request" in event || "rpcMethod" in event;
+  if (!alarm && (!other || (kept.length === 0 && item.executionModel !== "durableObject"))) {
     return null;
   }
   const scheduled: unknown = alarm ? event.scheduledTime : null;

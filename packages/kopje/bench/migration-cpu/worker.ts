@@ -3,6 +3,8 @@
 //
 //   POST /rpc/<method>   {store, args}   calls KeptStore.<method>(...args); answers {value} or {error} (status 500)
 //   GET /ready           {role: "harness", deploy: BENCH_DEPLOY}: the deploy's readiness, answered without the Store
+//   POST /probe          {id}   logs bench.probe {id} without the Store: the driver's proof that the Tail delivers this
+//                               deploy's traces before it arms (with TAIL_PROXY, posted to the collector instead)
 //
 // The token is the secret BENCH_TOKEN, compared in constant time; BENCH_BUILD names the build (`kopje-bench-cpu@<input
 // digest>`). SYNTHETIC_SQL (a qualification or `--synthetic` measure only) appends one migration; BENCH_FAULT
@@ -90,6 +92,33 @@ export default {
     const pathname = new URL(request.url).pathname;
     if (request.method === "GET" && pathname === "/ready") {
       return Response.json({ role: "harness", deploy: env.BENCH_DEPLOY ?? null });
+    }
+    if (request.method === "POST" && pathname === "/probe") {
+      const { id } = await request.json<{ id?: unknown }>();
+      if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) {
+        return Response.json({ error: "a probe id is required" }, { status: 400 });
+      }
+      const entry = { event: "bench.probe", id };
+      console.log(entry);
+      await env.TAIL_PROXY?.fetch("http://collector/local", {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.BENCH_TOKEN}` },
+        body: JSON.stringify([
+          {
+            eventTimestamp: Date.now(),
+            scheduledTime: null,
+            cpuTime: null,
+            wallTime: null,
+            outcome: "ok",
+            truncated: false,
+            scriptVersionId: null,
+            durableObjectId: null,
+            logs: [entry],
+            kind: "other",
+          },
+        ]),
+      });
+      return Response.json({ id });
     }
     if (env.TAIL_PROXY !== undefined && pathname === "/events") {
       return env.TAIL_PROXY.fetch(request);

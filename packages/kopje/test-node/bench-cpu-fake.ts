@@ -379,6 +379,28 @@ export class FakeCloud implements Cloud {
     return Promise.resolve(structuredClone(rows));
   }
 
+  // The Tail probe: the harness Worker's trace of it, unless the Tail delivers nothing (`tailDown`).
+  tailDown = false;
+  probes: string[] = [];
+  probe(id: string) {
+    this.probes.push(id);
+    if (!this.tailDown) {
+      this.rows.push({
+        eventTimestamp: this.now(),
+        scheduledTime: null,
+        cpuTime: 1,
+        wallTime: 1,
+        outcome: "ok",
+        truncated: false,
+        scriptVersionId: null,
+        durableObjectId: null,
+        logs: [{ event: "bench.probe", id }],
+        kind: "other",
+      });
+    }
+    return Promise.resolve();
+  }
+
   remove(name: string) {
     this.removed.push(name);
     // The harness Worker goes with its Stores.

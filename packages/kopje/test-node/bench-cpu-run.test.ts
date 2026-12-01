@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { shipped, type Shipped } from "../bench/migration-cpu/cloud.mjs";
 import type { TraceRow } from "../bench/migration-cpu/evaluate.mjs";
@@ -29,7 +29,13 @@ import {
   status,
   verify,
 } from "../bench/migration-cpu/run.mjs";
-import { chargeSpend, MONTH_LIMIT_ROWS, TAKEOVER_STALE_MS, takeLock } from "../bench/migration-cpu/state.mjs";
+import {
+  chargeSpend,
+  MONTH_LIMIT_ROWS,
+  monotonicNow,
+  TAKEOVER_STALE_MS,
+  takeLock,
+} from "../bench/migration-cpu/state.mjs";
 import { Q8_SQL } from "../bench/migration-cpu/synthetic.js";
 import promoteStates from "../test/fixtures/bench-cpu-promote-states.json" with { type: "json" };
 import { type Entry, FakeCloud, type FakeState, fixtureRepo } from "./bench-cpu-fake.js";
@@ -43,6 +49,7 @@ import { type Entry, FakeCloud, type FakeState, fixtureRepo } from "./bench-cpu-
 const RUN_MJS = fileURLToPath(new URL("../bench/migration-cpu/run.mjs", import.meta.url));
 const TABLES = { p: { rows: 10, indexes: 1 }, c1: { rows: 5, indexes: 1 }, empty_t: { rows: 0, indexes: 0 } };
 const REFERENCING = ["c1"];
+const EARLY = "the Store was read before the chain's end was witnessed: the read may have taken an alarm's CPU";
 
 let base: string;
 let repo: string;
@@ -73,6 +80,7 @@ function world(over: Partial<Ctx> = {}, root = join(base, `state-${(roots += 1)}
   let ids = 0;
   Object.assign(ctx, {
     now: cloud.now,
+    clock: cloud.now,
     sleep: (ms: number) => {
       cloud.clock += ms;
       return Promise.resolve();
@@ -111,7 +119,7 @@ const cliDeps = (w: World) => ({
   ship,
   log: () => {},
   cloud: () => w.cloud,
-  context: { now: w.ctx.now, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
+  context: { now: w.ctx.now, clock: w.ctx.clock, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
 });
 
 // A new process on the same state directory that only takes the lock, recovering whatever is pending.
@@ -319,7 +327,8 @@ describe("a measure", () => {
       w.cloud.store("kept").onStep = (path, invocation) =>
         path === "normal" && invocation.done ? { drop: true } : undefined;
       const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
-      expect(record.verdict).toBe("incomplete");
+      // With no witness of its end, the Store was read on a stall: failed, whatever else is missing.
+      expect(record.verdict).toBe("failed");
       expect(w.cloud.calls.filter((c) => c.method === "start").map((c) => c.args[2])).toEqual(["normal"]);
       expect(w.cloud.methods()).toContain("restore");
     });
@@ -930,7 +939,13 @@ describe("the spending rule (A6)", () => {
       log: () => {},
       mainRef: "main",
     });
-    Object.assign(ctx, { now: q.cloud.now, sleep: q.ctx.sleep, random: q.ctx.random, isAlive: () => false });
+    Object.assign(ctx, {
+      now: q.cloud.now,
+      clock: q.cloud.now,
+      sleep: q.ctx.sleep,
+      random: q.ctx.random,
+      isAlive: () => false,
+    });
     // A qualification name alone is not the owner's approval: not for its first seed, nor for a measure.
     expect(await rejection(locked(ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false })))).toMatch(
       /--approved-writes 21000000/,
@@ -1632,16 +1647,61 @@ describe("a measured chain's wait (no call to the Store while it runs)", () => {
     expect(w.cloud.store("kept").statesWhileArmed).toBe(0);
   });
 
-  it("reads the Store after a stall with no new trace of the run, and goes on waiting while it has not ended", async () => {
+  it("reads the Store after a stall with no witness of the end, and fails the path for it", async () => {
     const w = await seeded();
     // The last invocation's trace never arrives: no witness of the end.
     w.cloud.store("kept").onStep = (path, invocation) =>
       path === "normal" && invocation.done ? { drop: true } : undefined;
     const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
-    expect(record.verdict).toBe("incomplete");
-    expect(w.cloud.store("kept").statesWhileArmed).toBe(0);
+    expect(record.verdict).toBe("failed");
+    expect(record.paths.normal?.failed).toContain(EARLY);
     // Read after the stall, long before the chain's deadline.
     expect(record.paths.normal?.elapsedMs).toBeLessThan(5 * 60_000);
+  });
+
+  it("takes no end from the run's done entry in another event's trace", async () => {
+    const w = await seeded();
+    w.cloud.store("kept").onStep = (path, invocation) =>
+      path === "normal" && invocation.done ? { misplace: true } : undefined;
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.failed).toContain(EARLY);
+  });
+
+  it("takes no end from an answer that came after the chain's deadline, and bounds each read by the time left", async () => {
+    const w = await seeded();
+    const read = w.cloud.events.bind(w.cloud);
+    const bounds: (number | undefined)[] = [];
+    w.cloud.events = async (since: number, options?: { timeoutMs?: number }) => {
+      bounds.push(options?.timeoutMs);
+      const rows = await read(since);
+      // The answer that holds the chain's end arrives past the chain's deadline.
+      if (rows.some((row) => row.logs.some((e) => e.event === "kopje.store.upgrade.done")) && w.cloud.clock < late) {
+        late = 0;
+        w.cloud.clock += w.ctx.timings.chainMs + 1;
+      }
+      return rows;
+    };
+    let late = Number.POSITIVE_INFINITY;
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.failed).toEqual(expect.arrayContaining([EARLY]));
+    expect(bounds.every((b) => typeof b === "number" && b > 0)).toBe(true);
+  });
+
+  it("proves the Tail delivers this deploy's traces before it arms, and arms nothing when it does not", async () => {
+    const w = await seeded();
+    w.cloud.tailDown = true;
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      /the Tail delivered no trace of this deploy's probe within 120 s: nothing was armed/,
+    );
+    expect(w.cloud.methods()).not.toContain("bookmark");
+    expect(w.cloud.methods()).not.toContain("start");
+    expect(journalOf(w)).toBeNull();
+    expect(w.cloud.probes.length).toBeGreaterThan(1);
+    w.cloud.tailDown = false;
+    w.cloud.calls.length = 0;
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    // The probe's trace came before the first call that arms.
+    expect(w.cloud.probes.length).toBeGreaterThan(0);
   });
 });
 
@@ -1662,6 +1722,19 @@ describe("a seed recovery finished, asked for again at a tag that moved", () => 
       expect(journalOf(w)).toBeNull();
     } finally {
       fixture.git("tag", "-f", "kopje-v0.2.0", was);
+    }
+  });
+});
+
+describe("the deadlines' clock", () => {
+  it("never steps back when the wall clock does", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const before = monotonicNow();
+      vi.setSystemTime(Date.now() - 60_000);
+      expect(monotonicNow()).toBeGreaterThanOrEqual(before);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

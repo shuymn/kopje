@@ -313,3 +313,9 @@ export function chargeSpend(dir, { op, estimate, approved, exempt, now }) {
   writeDurable(file, spend);
   return { month, before: projected - estimate, projected };
 }
+
+/**
+ * A monotonic clock in milliseconds, for deadlines: unlike the wall clock, it never steps back.
+ * @returns {number}
+ */
+export const monotonicNow = () => performance.now();

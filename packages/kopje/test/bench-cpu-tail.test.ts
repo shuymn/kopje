@@ -85,9 +85,18 @@ describe("the collector's filter", () => {
     }
   });
 
+  it("keeps the Store's fetch or JS RPC with no kept entry: one may have started during an alarm", () => {
+    const logless = keptTrace(item({ rpcMethod: "call" }, { logs: [] }), HARNESS);
+    expect(logless).toMatchObject({ kind: "other", logs: [], durableObjectId: "do1", source: { event: "jsrpc call" } });
+  });
+
   it("drops a Cron, a Tail event, a fetch or JS RPC with no kept entry, and another script's alarm", () => {
     const fetch = { request: { method: "POST", url: "https://x/rpc/state", headers: {}, cf: {} } };
-    const plain = { logs: [{ timestamp: 1, level: "log", message: [{ event: "kopje.request" }] }] };
+    // The harness Worker's own (stateless) events with no kept entry.
+    const plain = {
+      logs: [{ timestamp: 1, level: "log", message: [{ event: "kopje.request" }] }],
+      executionModel: "stateless",
+    };
     const dropped = [
       item({ scheduledTime: 900, cron: "* * * * *" }),
       item(fetch, plain),

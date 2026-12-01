@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,7 +31,7 @@ const version = (owner: string | null): Answer => ({
 
 // A wrangler that answers `deployments status` with `status` (then `absent` once deleted), `versions view <id>` from
 // `versions`, and records every command.
-function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
+function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}, subdomain = (_name: string) => "acct") {
   const seen: string[] = [];
   const configs: Record<string, unknown>[] = [];
   let deleted = false;
@@ -50,10 +50,14 @@ function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
       return Promise.resolve({ code: 0, output: "Successfully deleted" });
     }
     if (command === "deploy") {
-      configs.push(JSON.parse(readFileSync(args[2]!, "utf8")) as Record<string, unknown>);
+      const config = JSON.parse(readFileSync(args[2]!, "utf8")) as Record<string, unknown>;
+      configs.push(config);
+      // Another Worker's workers.dev URL printed first: never the one asked for readiness.
       return Promise.resolve({
         code: 0,
-        output: "https://w.example.workers.dev\nCurrent Version ID: 00000000-0000-0000-0000-000000000000",
+        output:
+          `see https://unrelated.elsewhere.workers.dev\nhttps://${String(config["name"])}.${subdomain(String(config["name"]))}` +
+          ".workers.dev\nCurrent Version ID: 00000000-0000-0000-0000-000000000000",
       });
     }
     return Promise.resolve({ code: 1, output: "unexpected" });
@@ -129,9 +133,11 @@ describe("deploying", () => {
     // A responder that is not yet this deploy (404, an older deploy id) twice, then the deploy itself.
     let tries = 0;
     const asked: { role: string; deploy: string }[] = [];
+    const urls = new Set<string>();
     const cloud = cloudOver(fake, {
       deployId: () => "d".repeat(32),
-      readiness: (_url, _token, expected) => {
+      readiness: (url, _token, expected) => {
+        urls.add(url);
         asked.push(expected);
         tries += 1;
         return Promise.resolve(tries > 2);
@@ -145,6 +151,39 @@ describe("deploying", () => {
     expect(new Set(asked.map((a) => `${a.role} ${a.deploy}`))).toEqual(
       new Set([`tail ${"d".repeat(32)}`, `harness ${"d".repeat(32)}`]),
     );
+    // The token goes only to each Worker's own URL on the account's subdomain.
+    expect(urls).toEqual(new Set(["https://h-tail.acct.workers.dev", "https://h.acct.workers.dev"]));
+  });
+
+  it("asks nothing of Workers on two subdomains, and records where they answer only once both are ready", async () => {
+    let asked = 0;
+    const split = cloudOver(
+      fakeWrangler(absent, {}, (name) => (name === "h" ? "acct" : "other")),
+      {
+        readiness: () => {
+          asked += 1;
+          return Promise.resolve(true);
+        },
+      },
+    );
+    await expect(split.deploy(CONFIGS)).rejects.toThrow(/more than one workers.dev subdomain/);
+    expect(asked).toBe(0);
+    const state = mkdtempSync(join(base, "state-"));
+    const never = wranglerCloud({
+      state,
+      token: "t".repeat(64),
+      tmp: join(base, "tmp"),
+      owner: OWNER,
+      run: fakeWrangler(absent).run,
+      readiness: () => Promise.resolve(false),
+      sleep: () => Promise.resolve(),
+      now: (() => {
+        let clock = 0;
+        return () => (clock += 1_000);
+      })(),
+    });
+    await expect(never.deploy(CONFIGS)).rejects.toThrow(/was not ready/);
+    expect(existsSync(join(state, "workers.json"))).toBe(false);
   });
 
   it("fails within the deadline, its tries and their answers counted, when a Worker is never ready", async () => {
@@ -178,17 +217,35 @@ describe("deploying", () => {
 
 describe("a Worker's readiness", () => {
   // A local responder: each path answers as one kind of URL a deploy may meet.
-  const answers = new Map<string, (res: ServerResponse) => void>([
-    [
-      "/ok/ready",
-      (res) => res.writeHead(200, { "content-type": "application/json" }).end('{"role":"harness","deploy":"d1"}'),
-    ],
-    ["/old/ready", (res) => res.writeHead(200).end('{"role":"harness","deploy":"d0"}')],
-    ["/tail/ready", (res) => res.writeHead(200).end('{"role":"tail","deploy":"d1"}')],
-    ["/moved/ready", (res) => res.writeHead(302, { location: "/ok/ready" }).end()],
-    ["/forbidden/ready", (res) => res.writeHead(403).end("forbidden")],
-    ["/slow/ready", () => {}],
-  ]);
+  function answer(url: string | undefined, res: ServerResponse) {
+    switch (url) {
+      case "/ok/ready":
+        res.writeHead(200, { "content-type": "application/json" }).end('{"role":"harness","deploy":"d1"}');
+        return;
+      case "/old/ready":
+        res.writeHead(200).end('{"role":"harness","deploy":"d0"}');
+        return;
+      case "/tail/ready":
+        res.writeHead(200).end('{"role":"tail","deploy":"d1"}');
+        return;
+      case "/moved/ready":
+        res.writeHead(302, { location: "/ok/ready" }).end();
+        return;
+      case "/forbidden/ready":
+        res.writeHead(403).end("forbidden");
+        return;
+      case "/slow/ready":
+        return;
+      case "/moved/rpc/state":
+        res.writeHead(302, { location: "/ok/rpc/state" }).end();
+        return;
+      case "/ok/rpc/state":
+        res.writeHead(200, { "content-type": "application/json" }).end('{"value":1}');
+        return;
+      default:
+        res.writeHead(404).end("<html>");
+    }
+  }
   let server: Server;
   let origin: string;
   const tokens: (string | undefined)[] = [];
@@ -196,7 +253,7 @@ describe("a Worker's readiness", () => {
   beforeAll(async () => {
     server = createServer((req, res) => {
       tokens.push(req.headers.authorization);
-      (answers.get(req.url ?? "") ?? ((r: ServerResponse) => r.writeHead(404).end("<html>")))(res);
+      answer(req.url, res);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -204,6 +261,15 @@ describe("a Worker's readiness", () => {
   afterAll(() => {
     server.closeAllConnections();
     server.close();
+  });
+
+  it("follows no redirect on a call to the Workers either", async () => {
+    const state = mkdtempSync(join(base, "state-"));
+    const cloud = wranglerCloud({ state, token: "t".repeat(64), tmp: join(base, "tmp"), owner: OWNER });
+    writeFileSync(join(state, "workers.json"), JSON.stringify({ harness: `${origin}/ok`, tail: origin }));
+    expect(await cloud.call("kept", "state", [null])).toBe(1);
+    writeFileSync(join(state, "workers.json"), JSON.stringify({ harness: `${origin}/moved`, tail: origin }));
+    await expect(cloud.call("kept", "state", [null])).rejects.toThrow(/^302/);
   });
 
   it("is this deploy's role and id answered directly with the token, and nothing else", async () => {

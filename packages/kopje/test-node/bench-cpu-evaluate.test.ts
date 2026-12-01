@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decodeQuoted, emptyNamedTables, namedIdentifiers } from "../bench/migration-cpu/coverage.mjs";
 import {
   bindTraces,
+  chainEndWitnessed,
   evaluatePath,
   expectedInvocations,
   finalStateProblems,
@@ -22,6 +23,7 @@ import {
 
 const RUN = "0123456789abcdef0123456789abcdef";
 const OTHER = "fedcba9876543210fedcba9876543210";
+const IDS = { run: RUN, versionId: null, objectId: null };
 const START = 100_000;
 const CATALOG = [
   { name: "0001_a", checksum: "a" },
@@ -177,7 +179,7 @@ describe("binding and completeness (C4)", () => {
       expect(judged.verdict).toBe("failed");
       expect(judged.failed).toContain("ordinal 2: 1 kernel entries name another invocation, or none");
       expect(judged.failed).toContain("ordinal 2: ran no step, the oracle expects apply 0002_b");
-      expect(lastWitnessed(rows, RUN, ORACLE)).toBe(true);
+      expect(lastWitnessed(rows, IDS, ORACLE)).toBe(true);
     }
     // The last invocation's trace with a foreign stamp is no witness.
     const last = traces().map((row, i, all) =>
@@ -185,14 +187,42 @@ describe("binding and completeness (C4)", () => {
         ? { ...row, logs: row.logs.map((e, j) => (j === 0 ? e : { ...e, invocation: { run: RUN, n: 1 } })) }
         : row,
     );
-    expect(lastWitnessed(last, RUN, ORACLE)).toBe(false);
+    expect(lastWitnessed(last, IDS, ORACLE)).toBe(false);
+  });
+
+  it("fails an ordinal another event of the Store started during, and not one before it", () => {
+    const store = (at: number): TraceRow => ({
+      ...trace(ORACLE[0]!, 1),
+      eventTimestamp: at,
+      logs: [],
+      durableObjectId: "do1",
+      kind: "other",
+      source: { event: "jsrpc call" },
+    });
+    const ids = { objectId: "do1" };
+    // Each trace lasts 1 ms here: the ordinal 2 trace runs from START + 2 to START + 3.
+    const short = () => traces().map((row) => ({ ...row, wallTime: 1 }));
+    expect(judge([...short(), store(START + 2.5)], ids).failed).toEqual([
+      `ordinal 2: another event of the Store started during it (jsrpc call at ${START + 2.5}), which took its CPU from then on`,
+    ]);
+    expect(judge([...short(), store(START + 0.5)], ids).verdict).toBe("pass");
+    expect(chainEndWitnessed(traces(), IDS)).toBe(true);
+  });
+
+  it("collects and witnesses only the deployment's alarm traces of the run", () => {
+    const foreign = traces().map((row): TraceRow => ({ ...row, scriptVersionId: "v-old" }));
+    const ids = { ...IDS, versionId: "v-new" };
+    expect(ordinalsOf(foreign, ids)).toEqual([]);
+    expect(lastWitnessed(foreign, ids, ORACLE)).toBe(false);
+    expect(chainEndWitnessed(foreign, ids)).toBe(false);
+    expect(chainEndWitnessed(traces().slice(0, -1), IDS)).toBe(false);
   });
 
   it("collects and witnesses only alarm traces of the run, never another event's", () => {
     const asOther = traces().map((row): TraceRow => ({ ...row, scheduledTime: null, kind: "other" }));
-    expect(ordinalsOf(asOther, RUN)).toEqual([]);
-    expect(lastWitnessed(asOther, RUN, ORACLE)).toBe(false);
-    expect(ordinalsOf(traces(), RUN)).toEqual(ORACLE.map((_, i) => i + 1));
+    expect(ordinalsOf(asOther, IDS)).toEqual([]);
+    expect(lastWitnessed(asOther, IDS, ORACLE)).toBe(false);
+    expect(ordinalsOf(traces(), IDS)).toEqual(ORACLE.map((_, i) => i + 1));
   });
 
   it("fails a platform retry by either field, a kernel attempt above 1, and an outcome other than ok", () => {
@@ -275,8 +305,8 @@ describe("binding and completeness (C4)", () => {
   });
 
   it("finds the last oracle invocation witnessed only when its trace is in", () => {
-    expect(lastWitnessed(traces(), RUN, ORACLE)).toBe(true);
-    expect(lastWitnessed(traces().slice(0, 3), RUN, ORACLE)).toBe(false);
+    expect(lastWitnessed(traces(), IDS, ORACLE)).toBe(true);
+    expect(lastWitnessed(traces().slice(0, 3), IDS, ORACLE)).toBe(false);
     expect(
       bindTraces(traces(), { run: RUN, windowStart: 0, windowEnd: 1, versionId: null, objectId: null }).ours,
     ).toHaveLength(4);

@@ -19,8 +19,9 @@
 // Attribution: workerd charges an object's logs and resource use to its newest unfinished incoming request
 // (IoContext::getCurrentIncomingRequest), so a request arriving during an alarm takes the alarm's later entries and
 // CPU into its own trace. Every kernel entry carries the alarm invocation it ran in (`invocation: {run, n}`): one that
-// names another invocation, or none, makes its trace fail, and an entry of the run found in another event's trace fails
-// the path.
+// names another invocation, or none, makes its trace fail; an entry of the run found in another event's trace, or
+// another event of the Store that started during one of the path's alarms (it took that alarm's CPU from its start),
+// fails the path.
 //
 // Verdict: failed when a trace of the path is not ok, is truncated, is a platform retry or lacks the retry fields, logs
 // more than one kernel step, a kernel attempt above 1 or a failure, has no numeric cpuTime or one above the screen, or
@@ -87,7 +88,7 @@ export function expectedInvocations({ path, pending, declared, referencing }) {
 /**
  * @typedef {{ eventTimestamp: number | null, scheduledTime: number | null, cpuTime: unknown, wallTime: unknown,
  *   outcome: string, truncated?: boolean, scriptVersionId: string | null, durableObjectId: string | null,
- *   logs: Record<string, unknown>[], kind?: "other" }} TraceRow
+ *   logs: Record<string, unknown>[], kind?: "other", source?: { event: string } }} TraceRow
  */
 
 /**
@@ -106,9 +107,7 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
       // Not an alarm invocation: never bound to a path (an entry of the run in it fails the path: misplacedOf).
       continue;
     }
-    const foreign =
-      (row.scriptVersionId !== null && versionId !== null && row.scriptVersionId !== versionId) ||
-      (row.durableObjectId !== null && objectId !== null && row.durableObjectId !== objectId);
+    const foreign = foreignTo(row, { versionId, objectId });
     const first = row.logs[0];
     const named = first !== undefined && (first.event === "bench.alarm" || first.event === "bench.stale");
     if (foreign || (named && first.run !== run)) {
@@ -123,14 +122,86 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
 }
 
 /**
- * Whether `row` is an alarm invocation of `run` by its own stamp: an alarm trace whose first entry is the harness's
- * bench.alarm naming the run. The one rule the collection, the barrier and the verdict bind by.
- * @param {TraceRow} row
- * @param {string} run
+ * @typedef {{ run: string, versionId: string | null, objectId: string | null }} PathIds the run, the deployment's
+ *   version and the Store's object id (null when not known: locally)
  */
-function isAlarmOf(row, run) {
+
+/**
+ * Whether `row` carries a populated version or object id other than the deployment's or the Store's.
+ * @param {TraceRow} row
+ * @param {{ versionId: string | null, objectId: string | null }} ids
+ */
+function foreignTo(row, { versionId, objectId }) {
+  return (
+    (row.scriptVersionId !== null && versionId !== null && row.scriptVersionId !== versionId) ||
+    (row.durableObjectId !== null && objectId !== null && row.durableObjectId !== objectId)
+  );
+}
+
+/**
+ * Whether `row` is an alarm invocation of the path by its own stamp: an alarm trace of the deployment's version and the
+ * Store whose first entry is the harness's bench.alarm naming the run. The one rule the chain's end, the collection,
+ * the barrier and the verdict bind by.
+ * @param {TraceRow} row
+ * @param {PathIds} ids
+ */
+export function isAlarmOf(row, ids) {
   const first = row.logs[0];
-  return row.kind !== "other" && first?.event === "bench.alarm" && first.run === run;
+  return row.kind !== "other" && first?.event === "bench.alarm" && first.run === ids.run && !foreignTo(row, ids);
+}
+
+/**
+ * Whether the path's chain is witnessed ended: an alarm trace of the path whose kernel entries, all its own, finish
+ * or fail the upgrade, or a platform retry of the run (which the harness rejects, ending the chain). An entry in
+ * another event's trace is never a witness.
+ * @param {TraceRow[]} rows
+ * @param {PathIds} ids
+ */
+export function chainEndWitnessed(rows, ids) {
+  return rows.some((row) => {
+    if (!isAlarmOf(row, ids)) {
+      return false;
+    }
+    const first = /** @type {Record<string, unknown>} */ (row.logs[0]);
+    if (first.isRetry !== false || first.retryCount !== 0) {
+      return true;
+    }
+    const { invocation, failed, foreign } = invocationOf(row);
+    return foreign === 0 && (failed || invocation?.done === true);
+  });
+}
+
+/**
+ * The Store's other events that started during one of the path's alarms (each took that alarm's CPU from its start):
+ * `{ordinal, at, event}` for each.
+ * @param {TraceRow[]} rows
+ * @param {PathIds} ids
+ */
+function overlapsOf(rows, ids) {
+  /** @type {{ ordinal: unknown, at: number, event: string }[]} */
+  const found = [];
+  const alarms = rows.filter((row) => isAlarmOf(row, ids));
+  for (const other of rows) {
+    if (
+      other.kind !== "other" ||
+      other.durableObjectId === null ||
+      (ids.objectId !== null && other.durableObjectId !== ids.objectId) ||
+      other.eventTimestamp === null
+    ) {
+      continue;
+    }
+    for (const alarm of alarms) {
+      if (
+        alarm.eventTimestamp !== null &&
+        typeof alarm.wallTime === "number" &&
+        other.eventTimestamp >= alarm.eventTimestamp &&
+        other.eventTimestamp < alarm.eventTimestamp + alarm.wallTime
+      ) {
+        found.push({ ordinal: alarm.logs[0]?.n, at: other.eventTimestamp, event: other.source?.event ?? "unknown" });
+      }
+    }
+  }
+  return found;
 }
 
 /**
@@ -360,6 +431,12 @@ export function evaluatePath({
       });
     }
   }
+  for (const overlap of overlapsOf(rows, { run, versionId, objectId })) {
+    failed.push(
+      `ordinal ${String(overlap.ordinal)}: another event of the Store started during it (${overlap.event} at ` +
+        `${overlap.at}), which took its CPU from then on`,
+    );
+  }
   for (const entry of misplacedOf(rows, run)) {
     failed.push(
       `${entry.ordinal === null ? "an entry" : `ordinal ${entry.ordinal}`}: its ${entry.event} entry is in another ` +
@@ -404,13 +481,13 @@ export function pathVerdict(failed, incomplete) {
 /**
  * Whether the path's last oracle invocation has been witnessed: the barrier before the marker path is armed.
  * @param {TraceRow[]} rows
- * @param {string} run
+ * @param {PathIds} ids
  * @param {Invocation[]} oracle
  */
-export function lastWitnessed(rows, run, oracle) {
+export function lastWitnessed(rows, ids, oracle) {
   const last = oracle.length;
   return rows.some((row) => {
-    if (!isAlarmOf(row, run) || row.logs[0]?.n !== last) {
+    if (!isAlarmOf(row, ids) || row.logs[0]?.n !== last) {
       return false;
     }
     const { invocation, foreign } = invocationOf(row);
@@ -423,13 +500,13 @@ export function lastWitnessed(rows, run, oracle) {
 }
 
 /**
- * The ordinals of the run's traces among `rows`.
+ * The ordinals of the path's alarm traces among `rows`.
  * @param {TraceRow[]} rows
- * @param {string} run
+ * @param {PathIds} ids
  */
-export function ordinalsOf(rows, run) {
+export function ordinalsOf(rows, ids) {
   return rows
-    .filter((row) => isAlarmOf(row, run) && typeof row.logs[0]?.n === "number")
+    .filter((row) => isAlarmOf(row, ids) && typeof row.logs[0]?.n === "number")
     .map((row) => /** @type {number} */ (row.logs[0]?.n));
 }
 
