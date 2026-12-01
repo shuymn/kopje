@@ -49,6 +49,8 @@ describe("the collector's filter", () => {
         { event: "bench.alarm", run: "r", n: 1 },
         { event: "kopje.store.upgrade.step", step: "0001_a" },
       ],
+      source: { event: "alarm", keys: ["scheduledTime"], entrypoint: null, executionModel: "durableObject" },
+      logTimes: [1, 2],
     });
   });
 
@@ -57,10 +59,13 @@ describe("the collector's filter", () => {
     expect(keptTrace(bare as TraceItem, HARNESS)).toMatchObject({ scriptVersionId: null, durableObjectId: null });
   });
 
-  it("keeps a fetch or JS RPC of the harness carrying a kept entry as another event's trace", () => {
-    const fetch = { request: { method: "POST", url: "https://x/rpc/state", headers: {}, cf: {} } };
-    for (const event of [fetch, { rpcMethod: "call" }]) {
-      expect(keptTrace(item(event), HARNESS)).toEqual({
+  it("keeps a fetch or JS RPC of the harness carrying a kept entry as another event's trace, naming the event", () => {
+    const fetch = { request: { method: "POST", url: "https://x/rpc/state?q=1", headers: {}, cf: {} } };
+    for (const [event, described] of [
+      [fetch, { event: "fetch POST /rpc/state", keys: ["request"] }],
+      [{ rpcMethod: "call" }, { event: "jsrpc call", keys: ["rpcMethod"] }],
+    ] as const) {
+      expect(keptTrace(item(event, { entrypoint: "KeptStore" }), HARNESS)).toEqual({
         eventTimestamp: 1_000,
         scheduledTime: null,
         cpuTime: 42,
@@ -74,6 +79,8 @@ describe("the collector's filter", () => {
           { event: "kopje.store.upgrade.step", step: "0001_a" },
         ],
         kind: "other",
+        source: { ...described, entrypoint: "KeptStore", executionModel: "durableObject" },
+        logTimes: [1, 2],
       });
     }
   });
@@ -132,6 +139,17 @@ describe("the collector's local route", () => {
     const response = await tail.fetch(request, env);
     return { status: response.status, added };
   }
+
+  it("answers its role and deploy id at /ready, with the token only", async () => {
+    const env = { BENCH_TOKEN: TOKEN, HARNESS_SCRIPT: HARNESS, BENCH_DEPLOY: "d1" } as unknown as Parameters<
+      typeof tail.fetch
+    >[1];
+    const at = (authorization: string) =>
+      tail.fetch(new Request("http://collector/ready", { headers: { authorization } }), env);
+    const answered = await at(`Bearer ${TOKEN}`);
+    expect(await answered.json()).toEqual({ role: "tail", deploy: "d1" });
+    expect((await at("Bearer wrong")).status).toBe(403);
+  });
 
   it("keeps the harness's own rows only where the local self-check turned it on", async () => {
     expect(await post(true)).toEqual({ status: 200, added: [[ROW]] });

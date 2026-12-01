@@ -8,6 +8,7 @@ import {
   finalStateProblems,
   type Invocation,
   lastWitnessed,
+  ordinalsOf,
   overallVerdict,
   pathWindow,
   screenThreshold,
@@ -50,6 +51,8 @@ function trace(
   if (invocation.done) {
     kernel.push({ event: "kopje.store.upgrade.done" });
   }
+  // The harness stamps each kernel entry with the invocation it ran in.
+  const stamp = { run: bench["run"] ?? RUN, n: bench["n"] ?? ordinal };
   return {
     eventTimestamp: START + ordinal,
     scheduledTime: START + ordinal,
@@ -59,7 +62,10 @@ function trace(
     truncated: false,
     scriptVersionId: null,
     durableObjectId: null,
-    logs: [{ event: "bench.alarm", run: RUN, n: ordinal, isRetry: false, retryCount: 0, ...bench }, ...kernel],
+    logs: [
+      { event: "bench.alarm", run: RUN, n: ordinal, isRetry: false, retryCount: 0, ...bench },
+      ...kernel.map((entry) => ({ ...entry, invocation: stamp })),
+    ],
     ...over,
   };
 }
@@ -143,14 +149,50 @@ describe("binding and completeness (C4)", () => {
     expect(judge([...traces(), { ...unarmed(START + 5), logs: [] }]).verdict).toBe("failed");
   });
 
-  it("binds no path to another event's trace carrying kernel entries, in the window or not", () => {
-    const misplaced: TraceRow = {
-      ...trace(ORACLE[1]!, 2),
-      scheduledTime: null,
-      logs: trace(ORACLE[1]!, 2).logs.slice(1),
-      kind: "other",
+  it("fails a path with an entry of its run in another event's trace, and binds no path to that trace", () => {
+    const other = (row: TraceRow, logs = row.logs): TraceRow => ({ ...row, scheduledTime: null, logs, kind: "other" });
+    // The alarm trace whole, and another event holding a copy of its step: still failed, the alarm's CPU unproven.
+    const step = trace(ORACLE[1]!, 2);
+    const judged = judge([...traces(), other(step, step.logs.slice(1))]);
+    expect(judged).toMatchObject({ verdict: "failed", other: 0 });
+    expect(judged.failed).toEqual([
+      expect.stringMatching(/^ordinal 2: its kopje.store.upgrade.step entry is in another/),
+    ]);
+    // The alarm's own bench.alarm entry in another event's trace (its alarm trace left with no entry).
+    expect(judge([...traces(), other(step, step.logs.slice(0, 1))]).failed).toEqual([
+      expect.stringMatching(/^ordinal 2: its bench.alarm entry is in another event's trace/),
+    ]);
+    // Another run's entries in another event's trace are not this path's.
+    expect(judge([...traces(), other(trace(ORACLE[1]!, 2, {}, { run: OTHER }))]).verdict).toBe("pass");
+  });
+
+  it("fails a kernel entry that names another invocation, or none, and does not credit its step", () => {
+    const restamped = (stamp: unknown): TraceRow => {
+      const row = trace(ORACLE[1]!, 2);
+      return { ...row, logs: row.logs.map((e, i) => (i === 0 ? e : { ...e, invocation: stamp })) };
     };
-    expect(judge([...traces(), misplaced])).toMatchObject({ verdict: "pass", other: 0 });
+    for (const stamp of [{ run: OTHER, n: 2 }, { run: RUN, n: 3 }, undefined]) {
+      const rows = traces().map((row, i) => (i === 1 ? restamped(stamp) : row));
+      const judged = judge(rows);
+      expect(judged.verdict).toBe("failed");
+      expect(judged.failed).toContain("ordinal 2: 1 kernel entries name another invocation, or none");
+      expect(judged.failed).toContain("ordinal 2: ran no step, the oracle expects apply 0002_b");
+      expect(lastWitnessed(rows, RUN, ORACLE)).toBe(true);
+    }
+    // The last invocation's trace with a foreign stamp is no witness.
+    const last = traces().map((row, i, all) =>
+      i === all.length - 1
+        ? { ...row, logs: row.logs.map((e, j) => (j === 0 ? e : { ...e, invocation: { run: RUN, n: 1 } })) }
+        : row,
+    );
+    expect(lastWitnessed(last, RUN, ORACLE)).toBe(false);
+  });
+
+  it("collects and witnesses only alarm traces of the run, never another event's", () => {
+    const asOther = traces().map((row): TraceRow => ({ ...row, scheduledTime: null, kind: "other" }));
+    expect(ordinalsOf(asOther, RUN)).toEqual([]);
+    expect(lastWitnessed(asOther, RUN, ORACLE)).toBe(false);
+    expect(ordinalsOf(traces(), RUN)).toEqual(ORACLE.map((_, i) => i + 1));
   });
 
   it("fails a platform retry by either field, a kernel attempt above 1, and an outcome other than ok", () => {
@@ -185,7 +227,13 @@ describe("binding and completeness (C4)", () => {
     };
     expect(fails(trace(ORACLE[1]!, 2, { truncated: true }))).toEqual(["ordinal 2: the Tail truncated the trace"]);
     const twice = trace(ORACLE[1]!, 2);
-    twice.logs.push({ event: "kopje.store.upgrade.step", step: "0099_extra", phase: "apply", attempt: 1 });
+    twice.logs.push({
+      event: "kopje.store.upgrade.step",
+      step: "0099_extra",
+      phase: "apply",
+      attempt: 1,
+      invocation: { run: RUN, n: 2 },
+    });
     expect(fails(twice)).toEqual(["ordinal 2: more than one kernel step in one invocation"]);
   });
 

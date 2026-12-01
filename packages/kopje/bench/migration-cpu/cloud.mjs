@@ -8,6 +8,7 @@
 // rules, and its `limits.cpu_ms`, the shipped cap every step is measured under and the screen derives from (D3).
 
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -265,31 +266,57 @@ async function ownership(run, dir, env, name, owner) {
 }
 
 /**
- * Whether the Worker at `url` serves: its own refusal of a request without the token (403 "forbidden"), not the 404
- * page workers.dev answers for a URL that does not serve yet.
- * @param {string} url
+ * @typedef {(url: string, token: string, expected: { role: string, deploy: string }, timeoutMs: number) =>
+ *   Promise<boolean>} Readiness
  */
-async function serves(url) {
+
+/**
+ * Whether the Worker at `url` is this deploy's: its token-guarded `GET /ready` answers 200 itself (no redirect
+ * followed) with the role and the deploy id it was given, the body read within `timeoutMs`. A workers.dev URL that
+ * does not serve yet answers 404, an older version another deploy id, any other responder no such body.
+ * @type {Readiness}
+ */
+export async function ready(url, token, { role, deploy }, timeoutMs) {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    return response.status === 403 && (await response.text()) === "forbidden";
+    const response = await fetch(`${url}/ready`, {
+      headers: { authorization: `Bearer ${token}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status !== 200) {
+      return false;
+    }
+    const body = /** @type {{ role?: unknown, deploy?: unknown } | null} */ (await response.json());
+    return body?.role === role && body.deploy === deploy;
   } catch {
     return false;
   }
 }
 
-// How long a fresh deploy's URLs may take to serve, and how often they are tried.
-const SERVE_WAIT_MS = 180_000;
-const SERVE_POLL_MS = 3_000;
+// How long a fresh deploy's URLs may take to be ready, all tries, answers and waits included; how long one try may
+// take; and the pause between tries.
+const READY_WAIT_MS = 180_000;
+const READY_TRY_MS = 10_000;
+const READY_POLL_MS = 3_000;
 
 /**
  * The Workers on Cloudflare.
- * @param {{ state: string, token: string, tmp: string, owner: string, run?: Runner,
- *   serving?: (url: string) => Promise<boolean>, sleep?: (ms: number) => Promise<unknown> }} options `state` keeps
- *   where the Workers answer; `run` runs wrangler and `serving` tries a URL (tests pass fakes)
+ * @param {{ state: string, token: string, tmp: string, owner: string, run?: Runner, readiness?: Readiness,
+ *   now?: () => number, sleep?: (ms: number) => Promise<unknown>, deployId?: () => string }} options `state` keeps
+ *   where the Workers answer; `run` runs wrangler and `readiness` tries a URL (tests pass fakes, and a clock)
  * @returns {Cloud}
  */
-export function wranglerCloud({ state, token, tmp, owner, run = wrangler, serving = serves, sleep = delay }) {
+export function wranglerCloud({
+  state,
+  token,
+  tmp,
+  owner,
+  run = wrangler,
+  readiness = ready,
+  now = Date.now,
+  sleep = delay,
+  deployId = () => randomBytes(16).toString("hex"),
+}) {
   const where = join(state, "workers.json");
   /** @returns {{ harness: string, tail: string, versionId: string | null }} */
   const urls = () =>
@@ -310,9 +337,13 @@ export function wranglerCloud({ state, token, tmp, owner, run = wrangler, servin
         /** @type {Record<string, string>} */
         const found = {};
         let versionId = null;
+        // Each Worker answers /ready with its role and this deploy's id (BENCH_DEPLOY).
+        const deploy = deployId();
         for (const kind of /** @type {const} */ (["tail", "harness"])) {
           const file = join(dir, `${kind}.json`);
-          writeFileSync(file, JSON.stringify(configs[kind], null, 2));
+          const config = configs[kind];
+          const vars = /** @type {Record<string, string>} */ (config["vars"] ?? {});
+          writeFileSync(file, JSON.stringify({ ...config, vars: { ...vars, BENCH_DEPLOY: deploy } }, null, 2));
           const result = await run(dir, ["deploy", "--config", file, "--secrets-file", join(dir, "secrets.json")], env);
           if (result.code !== 0) {
             throw new Error(
@@ -331,15 +362,18 @@ export function wranglerCloud({ state, token, tmp, owner, run = wrangler, servin
         }
         mkdirSync(state, { recursive: true, mode: 0o700 });
         writeFileSync(where, JSON.stringify({ ...found, versionId }), { mode: 0o600 });
-        // A fresh workers.dev URL answers 404 for a while after the deploy: no call is made before both serve.
-        for (const url of Object.values(found)) {
-          let waited = 0;
-          while (!(await serving(url))) {
-            if (waited >= SERVE_WAIT_MS) {
-              throw new Error(`${url} did not serve within ${SERVE_WAIT_MS / 1000} s of its deploy`);
+        // A fresh workers.dev URL answers 404 for a while after the deploy: no call is made before both are ready.
+        const deadline = now() + READY_WAIT_MS;
+        for (const [role, url] of Object.entries(found)) {
+          for (;;) {
+            const left = deadline - now();
+            if (left <= 0) {
+              throw new Error(`${url} was not ready within ${READY_WAIT_MS / 1000} s of its deploy`);
             }
-            await sleep(SERVE_POLL_MS);
-            waited += SERVE_POLL_MS;
+            if (await readiness(url, token, { role, deploy }, Math.min(READY_TRY_MS, left))) {
+              break;
+            }
+            await sleep(Math.min(READY_POLL_MS, Math.max(0, deadline - now())));
           }
         }
         return { versionId };

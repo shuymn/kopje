@@ -10,15 +10,23 @@
 //   marker path (a marker without a plan, nothing pending): a verify of each referencing table, the last finishing;
 //     with none, a standalone finish.
 //
-// Binding: a trace is the path's when its first entry is the harness's bench.alarm (or bench.stale) naming the path's
-// run; another run's is ignored, as is one whose populated version or object id is not the deployment's or the Store's.
-// Any other trace (bench.unarmed, no entry, a cut log) is unidentified, and fails the path when its time lies in
-// [start sent − WINDOW_SLACK_MS, the end of the Tail wait + WINDOW_SLACK_MS] (or it has none).
+// Binding: a trace is the path's when it is an alarm invocation's (not `kind: "other"`) and its first entry is the
+// harness's bench.alarm (or bench.stale) naming the path's run; another run's is ignored, as is one whose populated
+// version or object id is not the deployment's or the Store's. Any other alarm trace (bench.unarmed, no entry, a cut
+// log) is unidentified, and fails the path when its time lies in [start sent − WINDOW_SLACK_MS, the end of the Tail
+// wait + WINDOW_SLACK_MS] (or it has none). The collection, the barrier and the verdict use this one rule.
+//
+// Attribution: workerd charges an object's logs and resource use to its newest unfinished incoming request
+// (IoContext::getCurrentIncomingRequest), so a request arriving during an alarm takes the alarm's later entries and
+// CPU into its own trace. Every kernel entry carries the alarm invocation it ran in (`invocation: {run, n}`): one that
+// names another invocation, or none, makes its trace fail, and an entry of the run found in another event's trace fails
+// the path.
 //
 // Verdict: failed when a trace of the path is not ok, is truncated, is a platform retry or lacks the retry fields, logs
 // more than one kernel step, a kernel attempt above 1 or a failure, has no numeric cpuTime or one above the screen, or
 // runs another invocation than the oracle's at its ordinal; when two traces claim one ordinal; when a delivery was
-// stale; when an unidentified trace falls in the window; or when the final state is not the candidate's. Incomplete
+// stale; when an unidentified trace falls in the window; when a kernel entry in a trace names another invocation or
+// none, or an entry of the run is in another event's trace; or when the final state is not the candidate's. Incomplete
 // when an ordinal in 1..N or an oracle invocation has no trace. Pass otherwise.
 
 // The screen's growth factor from scale 0.1 to 1 (D3), and the slack around a path's window for host clock skew.
@@ -95,7 +103,7 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
   let other = 0;
   for (const row of rows) {
     if (row.kind === "other") {
-      // Not an alarm invocation: shown only by a measure's diagnostic.
+      // Not an alarm invocation: never bound to a path (an entry of the run in it fails the path: misplacedOf).
       continue;
     }
     const foreign =
@@ -115,12 +123,59 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
 }
 
 /**
- * The invocation a trace of the path ran, from the kernel's entries in it; null when it logged no step.
+ * Whether `row` is an alarm invocation of `run` by its own stamp: an alarm trace whose first entry is the harness's
+ * bench.alarm naming the run. The one rule the collection, the barrier and the verdict bind by.
  * @param {TraceRow} row
- * @returns {{ invocation: Invocation | null, attempts: number[], failed: boolean, extra: boolean }}
+ * @param {string} run
+ */
+function isAlarmOf(row, run) {
+  const first = row.logs[0];
+  return row.kind !== "other" && first?.event === "bench.alarm" && first.run === run;
+}
+
+/**
+ * The run's entries in other events' traces: each `{at, ordinal, event}` (ordinal null when the entry names none).
+ * @param {TraceRow[]} rows
+ * @param {string} run
+ */
+export function misplacedOf(rows, run) {
+  /** @type {{ at: number | null, ordinal: number | null, event: string }[]} */
+  const found = [];
+  for (const row of rows) {
+    if (row.kind !== "other") {
+      continue;
+    }
+    for (const entry of row.logs) {
+      const stamp = /** @type {{ run?: unknown, n?: unknown } | undefined} */ (entry.invocation);
+      const ours = entry.event === "bench.alarm" ? entry.run === run : stamp?.run === run;
+      if (ours) {
+        const ordinal = entry.event === "bench.alarm" ? entry.n : stamp?.n;
+        found.push({
+          at: row.eventTimestamp,
+          ordinal: typeof ordinal === "number" ? ordinal : null,
+          event: String(entry.event),
+        });
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The invocation a trace of the path ran, from the kernel's entries in it that name its own invocation (the bench.alarm
+ * entry's run and n); null when it logged no step. `foreign` counts the kernel entries that name another invocation or
+ * none.
+ * @param {TraceRow} row
+ * @returns {{ invocation: Invocation | null, attempts: number[], failed: boolean, extra: boolean, foreign: number }}
  */
 function invocationOf(row) {
-  const entries = row.logs.slice(1);
+  const bench = row.logs[0];
+  const own = (/** @type {Record<string, unknown>} */ e) => {
+    const stamp = /** @type {{ run?: unknown, n?: unknown } | undefined} */ (e.invocation);
+    return stamp?.run === bench?.run && stamp?.n === bench?.n && bench?.n !== undefined;
+  };
+  const entries = row.logs.slice(1).filter(own);
+  const foreign = row.logs.length - 1 - entries.length;
   const count = (/** @type {string} */ event) => entries.filter((e) => e.event === event).length;
   const starts = count("kopje.store.upgrade.start");
   const stepCount = count("kopje.store.upgrade.step");
@@ -152,7 +207,7 @@ function invocationOf(row) {
   } else if (done) {
     invocation = { phase: "finish", name: "finish", done };
   }
-  return { invocation, attempts, failed, extra };
+  return { invocation, attempts, failed, extra, foreign };
 }
 
 /** @param {Invocation} a @param {Invocation} b */
@@ -271,7 +326,10 @@ export function evaluatePath({
     if (typeof bench.retryCount !== "number" || !Number.isFinite(bench.retryCount) || bench.retryCount > 0) {
       failed.push(`${label}: a platform retry (retryCount ${String(bench.retryCount)})`);
     }
-    const { invocation, attempts, failed: kernelFailed, extra } = invocationOf(row);
+    const { invocation, attempts, failed: kernelFailed, extra, foreign } = invocationOf(row);
+    if (foreign > 0) {
+      failed.push(`${label}: ${foreign} kernel entries name another invocation, or none`);
+    }
     if (extra) {
       failed.push(`${label}: more than one kernel step in one invocation`);
     }
@@ -301,6 +359,12 @@ export function evaluatePath({
         wallTime: row.wallTime,
       });
     }
+  }
+  for (const entry of misplacedOf(rows, run)) {
+    failed.push(
+      `${entry.ordinal === null ? "an entry" : `ordinal ${entry.ordinal}`}: its ${entry.event} entry is in another ` +
+        `event's trace (at ${String(entry.at)})`,
+    );
   }
   for (const row of unidentified) {
     failed.push(
@@ -346,11 +410,13 @@ export function pathVerdict(failed, incomplete) {
 export function lastWitnessed(rows, run, oracle) {
   const last = oracle.length;
   return rows.some((row) => {
-    const first = row.logs[0];
-    if (first?.event !== "bench.alarm" || first.run !== run || first.n !== last) {
+    if (!isAlarmOf(row, run) || row.logs[0]?.n !== last) {
       return false;
     }
-    const { invocation } = invocationOf(row);
+    const { invocation, foreign } = invocationOf(row);
+    if (foreign > 0) {
+      return false;
+    }
     const expected = oracle[last - 1];
     return invocation !== null && expected !== undefined && sameInvocation(invocation, expected);
   });
@@ -363,9 +429,8 @@ export function lastWitnessed(rows, run, oracle) {
  */
 export function ordinalsOf(rows, run) {
   return rows
-    .map((row) => row.logs[0])
-    .filter((first) => first?.event === "bench.alarm" && first.run === run && typeof first.n === "number")
-    .map((first) => /** @type {number} */ (/** @type {Record<string, unknown>} */ (first).n));
+    .filter((row) => isAlarmOf(row, run) && typeof row.logs[0]?.n === "number")
+    .map((row) => /** @type {number} */ (row.logs[0]?.n));
 }
 
 /**

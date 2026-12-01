@@ -35,8 +35,15 @@ export type FakeState = {
 type Chain = { run: string; path: "normal" | "marker"; oracle: Invocation[]; i: number; stopped: boolean };
 
 // What a hook may do to a step: drop its trace, change its trace, log the kernel's entries in another event's trace
-// (a fetch or JS RPC the platform attributed them to), hold the Store instead, or stop the chain.
-type StepEffect = { drop?: boolean; row?: Partial<TraceRow>; misplace?: boolean; hold?: boolean; stop?: boolean };
+// (a fetch or JS RPC the platform attributed them to), change their stamp, hold the Store instead, or stop the chain.
+type StepEffect = {
+  drop?: boolean;
+  row?: Partial<TraceRow>;
+  misplace?: boolean;
+  stamp?: Record<string, unknown>;
+  hold?: boolean;
+  stop?: boolean;
+};
 
 // The writes that carry an operation id (harness.ts).
 const FENCED = new Set(["prepare", "seedPlan", "seed", "seedFinish", "start", "disarm", "bookmark", "restore"]);
@@ -70,6 +77,7 @@ class FakeStore {
     null;
   // Called on each probe before it answers (a state changing under the driver).
   onProbe: ((store: FakeStore) => void) | null = null;
+  statesWhileArmed = 0;
   // Called when a restore arrives, before the harness decides on it.
   beforeRestore: ((store: FakeStore) => void) | null = null;
 
@@ -91,8 +99,8 @@ class FakeStore {
     }
   }
 
-  // One invocation of the armed chain.
-  #advance() {
+  // One invocation of the armed chain (each read of the Store or of the traces lets one run).
+  advance() {
     const chain = this.chain;
     const latch = this.state.latch;
     if (chain === null || latch === null || chain.stopped || this.state.hold !== null) {
@@ -146,11 +154,13 @@ class FakeStore {
       logs,
     });
     const alarm = { event: "bench.alarm", run: chain.run, path: chain.path, n, isRetry: false, retryCount: 0 };
+    // The harness stamps each kernel entry with its invocation.
+    const stamped = kernel.map((entry) => ({ ...entry, invocation: { run: chain.run, n }, ...effect.stamp }));
     if (effect.drop !== true) {
-      this.cloud.rows.push({ ...row(effect.misplace === true ? [alarm] : [alarm, ...kernel]), ...effect.row });
+      this.cloud.rows.push({ ...row(effect.misplace === true ? [alarm] : [alarm, ...stamped]), ...effect.row });
     }
     if (effect.misplace === true) {
-      this.cloud.rows.push({ ...row(kernel), scheduledTime: null, kind: "other" });
+      this.cloud.rows.push({ ...row(stamped), scheduledTime: null, kind: "other" });
     }
   }
 
@@ -214,9 +224,13 @@ class FakeStore {
           afterBookmark: typeof args[1] === "string" ? this.state.after[args[1]] !== undefined : null,
         };
       }
-      case "state":
-        this.#advance();
+      case "state": {
+        // A read of the Store while its chain runs (the driver of a measure makes none: awaitChain).
+        const running = this.chain !== null && !this.chain.stopped && this.chain.i < this.chain.oracle.length;
+        this.statesWhileArmed += running && this.state.latch !== null ? 1 : 0;
+        this.advance();
         return this.#stateAnswer(args[0] as string | null);
+      }
       case "start": {
         const [run, path, count] = args as [string, "normal" | "marker", number];
         const s = this.state;
@@ -357,6 +371,9 @@ export class FakeCloud implements Cloud {
   }
 
   events(since: number) {
+    for (const store of this.stores.values()) {
+      store.advance();
+    }
     const rows = this.rows.filter((row) => (row.eventTimestamp ?? since) >= since);
     this.eventsCalls.push({ at: this.calls.length, rows: rows.length });
     return Promise.resolve(structuredClone(rows));

@@ -58,6 +58,7 @@ import {
   F,
   finalStateProblems,
   lastWitnessed,
+  misplacedOf,
   ordinalsOf,
   overallVerdict,
   pathWindow,
@@ -104,11 +105,13 @@ const SEED_ESTIMATE_ROWS = 21_000_000;
 // The kept Store's scale (the owner's approval): a release measure, and so a record verify accepts, is at it.
 const RELEASE_SCALE = 0.1;
 
-// The driver's waits (D4): the poll, a chain's deadline, the Tail's quiet time and deadline, a restore's deadline, how
+// The driver's waits (D4): the poll, a chain's deadline, how long a measured chain may show no new trace before the Store
+// is read, the Tail's quiet time and deadline, a restore's deadline, how
 // long a promote's recovery waits for a chain still running, and how long Q4 watches for late alarms.
 const TIMINGS = {
   pollMs: 5_000,
   chainMs: 30 * 60_000,
+  stallMs: 60_000,
   quietMs: 60_000,
   tailMs: 10 * 60_000,
   restoreMs: 2 * 60_000,
@@ -523,10 +526,10 @@ async function collectTraces(ctx, run, n, since) {
 }
 
 /**
- * Writes the evidence behind a path's failures under the state directory, and answers the file (null with nothing to
- * show): the raw rows of every ordinal a failure names (each trace claiming it, with all its entries, outcome, CPU and
- * wall time, scheduled time, truncation and retry fields), the run's stale deliveries, and the harness's other traces
- * in the path's window that carry a kept entry (an entry the platform attributed to another event).
+ * Writes the evidence behind a failed path under the state directory, and answers the file: the raw rows of every
+ * ordinal a failure names (each trace claiming it, with all its entries and their log times, outcome, CPU and wall time,
+ * scheduled time, truncation and retry fields, and the event the platform delivered), the run's stale deliveries, the
+ * unidentified alarm traces in the path's window, and the other events' traces carrying an entry of the run.
  * @param {Ctx} ctx
  * @param {{ path: string, run: string, failed: string[], rows: TraceRow[], windowStart: number, windowEnd: number }} input
  */
@@ -536,17 +539,80 @@ function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd 
   const failedRows = named.filter(
     (row) => row.logs[0]?.["event"] === "bench.stale" || ordinals.has(Number(row.logs[0]?.["n"])),
   );
-  const other = rows.filter(
-    (row) =>
-      row.kind === "other" &&
-      (row.eventTimestamp === null || (row.eventTimestamp >= windowStart && row.eventTimestamp <= windowEnd)),
-  );
-  if (failedRows.length === 0 && other.length === 0) {
-    return null;
-  }
+  const { unidentified } = bindTraces(rows, { run, windowStart, windowEnd, versionId: null, objectId: null });
+  const other = rows.filter((row) => row.kind === "other" && misplacedOf([row], run).length > 0);
   const file = join(ctx.root, "diagnostics", `${run}-${path}.json`);
-  writeDurable(file, { path, run, failed, ordinals: [...ordinals].toSorted((a, b) => a - b), rows: failedRows, other });
+  writeDurable(file, {
+    path,
+    run,
+    failed,
+    ordinals: [...ordinals].toSorted((a, b) => a - b),
+    rows: failedRows,
+    unidentified,
+    other,
+  });
   return file;
+}
+
+/**
+ * Waits for a measured path's chain to end without calling the Store while it runs: workerd charges an object's logs and
+ * CPU to its newest unfinished incoming request, so a call arriving during an alarm would take the alarm's later
+ * entries and CPU into its own trace. The end is witnessed in the Tail (the kernel's done or failed entry naming one of
+ * the run's invocations, or a platform retry of the run), or taken as possible once no new trace of the run has come for
+ * `stallMs`; only then is the Store read, once, and the wait goes on while it has not ended (until `chainMs`).
+ * @param {Ctx} ctx
+ * @param {string} store
+ * @param {string} run
+ * @param {(state: State) => boolean} ended
+ * @param {number} since the Tail rows read are those from `since` on
+ */
+async function awaitChain(ctx, store, run, ended, since) {
+  const until = ctx.now() + ctx.timings.chainMs;
+  let seen = -1;
+  let quietSince = ctx.now();
+  for (;;) {
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
+    const rows = await ctx.cloud.events(since);
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
+    const entries = rows.flatMap((row) =>
+      row.logs.filter(
+        (e) =>
+          (e.event === "bench.alarm" && e.run === run) ||
+          /** @type {{ run?: unknown } | undefined} */ (e.invocation)?.run === run,
+      ),
+    );
+    if (entries.length !== seen) {
+      seen = entries.length;
+      quietSince = ctx.now();
+    }
+    const witnessed = entries.some(
+      (e) =>
+        e.event === "kopje.store.upgrade.done" ||
+        e.event === "kopje.store.upgrade.failed" ||
+        (e.event === "bench.alarm" && (e.isRetry !== false || e.retryCount !== 0)),
+    );
+    if (witnessed || ctx.now() - quietSince >= ctx.timings.stallMs || ctx.now() >= until) {
+      const state = await stateOf(ctx, store, run);
+      if (ended(state)) {
+        return { state, reason: "ended" };
+      }
+      if (state.hold !== null) {
+        return { state, reason: "hold" };
+      }
+      if (state.rejected !== null) {
+        return { state, reason: "rejected" };
+      }
+      if (ctx.now() >= until) {
+        return { state, reason: "deadline" };
+      }
+      quietSince = ctx.now();
+    }
+    await ctx.sleep(ctx.timings.pollMs);
+  }
 }
 
 /**
@@ -568,12 +634,12 @@ async function runPath(
   const started = ctx.now();
   await fenced(ctx, journal, "start", [run, path, target.length]);
   crashPoint(ctx, `armed-${path}`);
-  const polled = await pollChain(
+  const polled = await awaitChain(
     ctx,
     store,
     run,
     path === "normal" ? normalEnded(target) : markerEnded,
-    ctx.timings.chainMs,
+    started - WINDOW_SLACK_MS,
   );
   const elapsedMs = ctx.now() - started;
   await fenced(ctx, journal, "disarm", []);
@@ -621,14 +687,10 @@ async function runPath(
     judged.failed.push(`the Store rejected a platform retry at ordinal ${final.rejected}`);
   }
   const verdict = pathVerdict(judged.failed, judged.incomplete);
-  const diagnostic = writeDiagnostic(ctx, {
-    path,
-    run,
-    failed: judged.failed,
-    rows: traces.rows,
-    windowStart,
-    windowEnd,
-  });
+  const diagnostic =
+    verdict === "pass"
+      ? null
+      : writeDiagnostic(ctx, { path, run, failed: judged.failed, rows: traces.rows, windowStart, windowEnd });
   const largest = judged.largest;
   ctx.log(
     `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
@@ -1096,6 +1158,14 @@ export async function seed(ctx, { tag, scale, reseed, approved }) {
     finished.tag === tag &&
     finished.scale === scale
   ) {
+    const now = catalogAt(ctx.repo, tag);
+    if (!sameCatalog(now, finished.catalog)) {
+      throw new Error(
+        `recovery finished the interrupted ${finished.op} at ${tag} with its journaled catalog (` +
+          `${finished.catalog.length} files), but ${tag} now names another (${now.length} files): the Store holds ` +
+          "the journaled one",
+      );
+    }
     ctx.log(`the interrupted ${finished.op} at ${tag}, scale ${scale}, was finished by recovery`);
     return existing;
   }

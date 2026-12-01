@@ -1559,7 +1559,7 @@ describe("a failed ordinal's evidence", () => {
       rows: TraceRow[];
       other: TraceRow[];
     };
-    expect(written).toMatchObject({ path: "marker", ordinals: [1] });
+    expect(written).toMatchObject({ path: "marker", ordinals: [1], unidentified: [] });
     expect(written.rows).toEqual([
       expect.objectContaining({
         cpuTime: 10,
@@ -1576,8 +1576,20 @@ describe("a failed ordinal's evidence", () => {
     ]);
   });
 
-  it("writes none for a path that passes", async () => {
+  it("writes none for a path that passes, whatever other events' traces the window holds", async () => {
     const w = await seeded();
+    w.cloud.rows.push({
+      eventTimestamp: w.cloud.now(),
+      scheduledTime: null,
+      cpuTime: 1,
+      wallTime: 1,
+      outcome: "ok",
+      truncated: false,
+      scriptVersionId: null,
+      durableObjectId: null,
+      logs: [{ event: "kopje.store.upgrade.step", step: "x", invocation: { run: "an-older-run", n: 1 } }],
+      kind: "other",
+    });
     expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
     expect(w.logs.some((l) => l.includes("the raw traces: "))).toBe(false);
     expect(existsSync(join(w.root, "diagnostics"))).toBe(false);
@@ -1610,5 +1622,46 @@ describe("a seed that recovery finished", () => {
     expect(await rejection(main(["seed", "--tag", "kopje-v0.2.0", "--scale", "0.1"], cliDeps(next(w))))).toMatch(
       /seeded already/,
     );
+  });
+});
+
+describe("a measured chain's wait (no call to the Store while it runs)", () => {
+  it("reads the Store only once the Tail witnessed the chain's end", async () => {
+    const w = await seeded();
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(w.cloud.store("kept").statesWhileArmed).toBe(0);
+  });
+
+  it("reads the Store after a stall with no new trace of the run, and goes on waiting while it has not ended", async () => {
+    const w = await seeded();
+    // The last invocation's trace never arrives: no witness of the end.
+    w.cloud.store("kept").onStep = (path, invocation) =>
+      path === "normal" && invocation.done ? { drop: true } : undefined;
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.verdict).toBe("incomplete");
+    expect(w.cloud.store("kept").statesWhileArmed).toBe(0);
+    // Read after the stall, long before the chain's deadline.
+    expect(record.paths.normal?.elapsedMs).toBeLessThan(5 * 60_000);
+  });
+});
+
+describe("a seed recovery finished, asked for again at a tag that moved", () => {
+  it("refuses: the Store holds the journaled catalog, not the tag's", async () => {
+    const w = world();
+    await rejection(
+      locked({ ...w.ctx, crash: crashAt("seeded-0") }, (c) =>
+        seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }),
+      ),
+    );
+    const was = fixture.git("rev-parse", "kopje-v0.2.0");
+    fixture.git("tag", "-f", "kopje-v0.2.0", "HEAD");
+    try {
+      expect(await rejection(main(["seed", "--tag", "kopje-v0.2.0", "--scale", "0.1"], cliDeps(next(w))))).toMatch(
+        /now names another \(5 files\): the Store holds the journaled one/,
+      );
+      expect(journalOf(w)).toBeNull();
+    } finally {
+      fixture.git("tag", "-f", "kopje-v0.2.0", was);
+    }
   });
 });

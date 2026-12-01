@@ -3,6 +3,7 @@
 //
 //   POST /local               (LOCAL_TRACES only) the harness's own rows, in the local self-check
 //   GET /events?since=<ms>   the kept rows with eventTimestamp at or after `since` (or no timestamp), oldest first
+//   GET /ready                {role: "tail", deploy: BENCH_DEPLOY}: the deploy's readiness
 //
 // Rows older than RETENTION_MS are pruned on read.
 import { DurableObject } from "cloudflare:workers";
@@ -14,6 +15,7 @@ interface Env {
   COLLECTOR: DurableObjectNamespace<Collector>;
   BENCH_TOKEN: string;
   HARNESS_SCRIPT: string;
+  BENCH_DEPLOY?: string;
   LOCAL_TRACES?: string;
 }
 
@@ -69,6 +71,9 @@ export default {
       // The local self-check only: the harness's own traces, as `wrangler dev` delivers no Tail events.
       const rows = await request.json<TraceRow[]>();
       return Response.json(await env.COLLECTOR.getByName("traces").add(rows));
+    }
+    if (request.method === "GET" && url.pathname === "/ready") {
+      return Response.json({ role: "tail", deploy: env.BENCH_DEPLOY ?? null });
     }
     if (request.method !== "GET" || url.pathname !== "/events") {
       return new Response("not found", { status: 404 });

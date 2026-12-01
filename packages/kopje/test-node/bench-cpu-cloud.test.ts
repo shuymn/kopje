@@ -1,10 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { type Configs, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
+import { type Configs, ready, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
 
 // The release screen's Cloudflare side (bench/migration-cpu/cloud.mjs) over a fake wrangler: a Worker is deployed over
 // or deleted only when every version of its current deployment carries this state directory's BENCH_OWNER, and
@@ -31,6 +33,7 @@ const version = (owner: string | null): Answer => ({
 // `versions`, and records every command.
 function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
   const seen: string[] = [];
+  const configs: Record<string, unknown>[] = [];
   let deleted = false;
   const run = (_cwd: string, args: string[]) => {
     seen.push(args.slice(0, 2).join(" "));
@@ -47,6 +50,7 @@ function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
       return Promise.resolve({ code: 0, output: "Successfully deleted" });
     }
     if (command === "deploy") {
+      configs.push(JSON.parse(readFileSync(args[2]!, "utf8")) as Record<string, unknown>);
       return Promise.resolve({
         code: 0,
         output: "https://w.example.workers.dev\nCurrent Version ID: 00000000-0000-0000-0000-000000000000",
@@ -54,14 +58,10 @@ function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
     }
     return Promise.resolve({ code: 1, output: "unexpected" });
   };
-  return { run, seen };
+  return { run, seen, configs };
 }
 
-function cloudOver(
-  fake: ReturnType<typeof fakeWrangler>,
-  serving: (url: string) => Promise<boolean> = () => Promise.resolve(true),
-  sleep: (ms: number) => Promise<unknown> = () => Promise.resolve(),
-) {
+function cloudOver(fake: ReturnType<typeof fakeWrangler>, over: Partial<Parameters<typeof wranglerCloud>[0]> = {}) {
   const state = mkdtempSync(join(base, "state-"));
   return wranglerCloud({
     state,
@@ -69,8 +69,9 @@ function cloudOver(
     tmp: join(base, "tmp"),
     owner: OWNER,
     run: fake.run,
-    serving,
-    sleep,
+    readiness: () => Promise.resolve(true),
+    sleep: () => Promise.resolve(),
+    ...over,
   });
 }
 
@@ -123,30 +124,96 @@ describe("deploying", () => {
     }
   });
 
-  it("answers once every deployed URL serves, and fails when one never does", async () => {
-    const tries: string[] = [];
-    const ready = cloudOver(fakeWrangler(absent), (url) => {
-      tries.push(url);
-      return Promise.resolve(tries.length > 2);
+  it("answers once each Worker reports its role and this deploy's id, which each config carries", async () => {
+    const fake = fakeWrangler(absent);
+    // A responder that is not yet this deploy (404, an older deploy id) twice, then the deploy itself.
+    let tries = 0;
+    const asked: { role: string; deploy: string }[] = [];
+    const cloud = cloudOver(fake, {
+      deployId: () => "d".repeat(32),
+      readiness: (_url, _token, expected) => {
+        asked.push(expected);
+        tries += 1;
+        return Promise.resolve(tries > 2);
+      },
     });
-    expect(await ready.deploy(CONFIGS)).toEqual({ versionId: "00000000-0000-0000-0000-000000000000" });
-    expect(tries.length).toBeGreaterThanOrEqual(4);
-    let slept = 0;
-    const never = cloudOver(
-      fakeWrangler(absent),
-      () => Promise.resolve(false),
-      (ms) => {
-        slept += ms;
+    expect(await cloud.deploy(CONFIGS)).toEqual({ versionId: "00000000-0000-0000-0000-000000000000" });
+    expect(fake.configs.map((c) => [c["name"], (c["vars"] as Record<string, string>)["BENCH_DEPLOY"]])).toEqual([
+      ["h-tail", "d".repeat(32)],
+      ["h", "d".repeat(32)],
+    ]);
+    expect(new Set(asked.map((a) => `${a.role} ${a.deploy}`))).toEqual(
+      new Set([`tail ${"d".repeat(32)}`, `harness ${"d".repeat(32)}`]),
+    );
+  });
+
+  it("fails within the deadline, its tries and their answers counted, when a Worker is never ready", async () => {
+    let clock = 0;
+    const overruns: number[] = [];
+    const never = cloudOver(fakeWrangler(absent), {
+      now: () => clock,
+      // Each try takes as long as it is allowed (a fetch that hangs to its timeout), and each pause runs long.
+      readiness: (_url, _token, _expected, timeoutMs) => {
+        if (clock + timeoutMs > 180_000) {
+          overruns.push(clock + timeoutMs);
+        }
+        clock += timeoutMs;
+        return Promise.resolve(false);
+      },
+      sleep: (ms) => {
+        clock += ms + 4_500;
         return Promise.resolve();
       },
-    );
-    await expect(never.deploy(CONFIGS)).rejects.toThrow(/did not serve within 180 s/);
-    expect(slept).toBe(180_000);
+    });
+    await expect(never.deploy(CONFIGS)).rejects.toThrow(/was not ready within 180 s/);
+    expect(overruns).toEqual([]);
   });
 
   it("deploys nothing over a Worker of the same name that another owns", async () => {
     const fake = fakeWrangler(deployment("v1"), { v1: version("b".repeat(32)) });
     await expect(cloudOver(fake).deploy(CONFIGS)).rejects.toThrow(/does not carry/);
     expect(fake.seen.some((c) => c.startsWith("deploy --config"))).toBe(false);
+  });
+});
+
+describe("a Worker's readiness", () => {
+  // A local responder: each path answers as one kind of URL a deploy may meet.
+  const answers: Record<string, (res: ServerResponse) => void> = {
+    "/ok/ready": (res) =>
+      res.writeHead(200, { "content-type": "application/json" }).end('{"role":"harness","deploy":"d1"}'),
+    "/old/ready": (res) => res.writeHead(200).end('{"role":"harness","deploy":"d0"}'),
+    "/tail/ready": (res) => res.writeHead(200).end('{"role":"tail","deploy":"d1"}'),
+    "/moved/ready": (res) => res.writeHead(302, { location: "/ok/ready" }).end(),
+    "/forbidden/ready": (res) => res.writeHead(403).end("forbidden"),
+    "/slow/ready": () => {},
+  };
+  let server: Server;
+  let origin: string;
+  const tokens: (string | undefined)[] = [];
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      tokens.push(req.headers.authorization);
+      (answers[req.url ?? ""] ?? ((r: ServerResponse) => r.writeHead(404).end("<html>")))(res);
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it("is this deploy's role and id answered directly with the token, and nothing else", async () => {
+    const expected = { role: "harness", deploy: "d1" };
+    const at = (path: string, timeout = 2_000) => ready(`${origin}${path}`, "t".repeat(64), expected, timeout);
+    expect(await at("/ok")).toBe(true);
+    expect(tokens.at(-1)).toBe(`Bearer ${"t".repeat(64)}`);
+    for (const path of ["/old", "/tail", "/moved", "/forbidden", "/missing"]) {
+      expect(await at(path), path).toBe(false);
+    }
+    const started = Date.now();
+    expect(await at("/slow", 200)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

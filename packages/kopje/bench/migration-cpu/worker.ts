@@ -2,6 +2,7 @@
 // (`harness.ts`) at `idFromName(<store name>)`, reached through one route that requires the bench's token.
 //
 //   POST /rpc/<method>   {store, args}   calls KeptStore.<method>(...args); answers {value} or {error} (status 500)
+//   GET /ready           {role: "harness", deploy: BENCH_DEPLOY}: the deploy's readiness, answered without the Store
 //
 // The token is the secret BENCH_TOKEN, compared in constant time; BENCH_BUILD names the build (`kopje-bench-cpu@<input
 // digest>`). SYNTHETIC_SQL (a qualification or `--synthetic` measure only) appends one migration; BENCH_FAULT
@@ -16,6 +17,7 @@ interface Env {
   KEPT: DurableObjectNamespace<KeptStore>;
   BENCH_TOKEN: string;
   BENCH_BUILD: string;
+  BENCH_DEPLOY?: string;
   SYNTHETIC_SQL?: string;
   BENCH_FAULT?: string;
   FAKE_PITR?: string;
@@ -86,6 +88,9 @@ export default {
       return new Response("forbidden", { status: 403 });
     }
     const pathname = new URL(request.url).pathname;
+    if (request.method === "GET" && pathname === "/ready") {
+      return Response.json({ role: "harness", deploy: env.BENCH_DEPLOY ?? null });
+    }
     if (env.TAIL_PROXY !== undefined && pathname === "/events") {
       return env.TAIL_PROXY.fetch(request);
     }

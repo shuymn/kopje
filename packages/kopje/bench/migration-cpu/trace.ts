@@ -15,7 +15,28 @@ export type TraceRow = {
   durableObjectId: string | null;
   logs: Record<string, unknown>[];
   kind?: "other";
+  // For a measure's diagnostic: what the platform delivered (the event's type and keys, the entrypoint and execution
+  // model) and each kept entry's log timestamp.
+  source?: { event: string; keys: string[]; entrypoint: string | null; executionModel: string | null };
+  logTimes?: number[];
 };
+
+// The event's type, without its headers or query: "alarm", "fetch <method> <path>", "jsrpc <method>" or its keys.
+function eventOf(event: NonNullable<TraceItem["event"]>): string {
+  if ("request" in event) {
+    let path = "?";
+    try {
+      path = new URL(event.request.url).pathname;
+    } catch {
+      // Left unknown.
+    }
+    return `fetch ${event.request.method} ${path}`;
+  }
+  if ("rpcMethod" in event) {
+    return `jsrpc ${event.rpcMethod}`;
+  }
+  return "scheduledTime" in event && !("cron" in event) ? "alarm" : Object.keys(event).toSorted().join(",");
+}
 
 const KEPT_EVENTS = /^(?:bench\.|kopje\.store\.upgrade\.)/;
 
@@ -44,25 +65,15 @@ export function keptTrace(item: TraceItem, harness: string): TraceRow | null {
   if (item.scriptName !== harness || event === null) {
     return null;
   }
-  const logs = item.logs.map((log) => entryOf(log.message)).filter((entry) => entry !== null);
-  if (!("scheduledTime" in event) || "cron" in event) {
-    const other = "request" in event || "rpcMethod" in event;
-    return other && logs.length > 0
-      ? {
-          eventTimestamp: item.eventTimestamp,
-          scheduledTime: null,
-          cpuTime: item.cpuTime,
-          wallTime: item.wallTime,
-          outcome: item.outcome,
-          truncated: item.truncated,
-          scriptVersionId: item.scriptVersion?.id ?? null,
-          durableObjectId: item.durableObjectId ?? null,
-          logs,
-          kind: "other",
-        }
-      : null;
+  const kept = item.logs.flatMap((log) => {
+    const entry = entryOf(log.message);
+    return entry === null ? [] : [{ entry, at: log.timestamp }];
+  });
+  const alarm = "scheduledTime" in event && !("cron" in event);
+  if (!alarm && (!("request" in event || "rpcMethod" in event) || kept.length === 0)) {
+    return null;
   }
-  const scheduled: unknown = event.scheduledTime;
+  const scheduled: unknown = alarm ? event.scheduledTime : null;
   return {
     eventTimestamp: item.eventTimestamp,
     scheduledTime: scheduled instanceof Date ? scheduled.getTime() : typeof scheduled === "number" ? scheduled : null,
@@ -72,6 +83,14 @@ export function keptTrace(item: TraceItem, harness: string): TraceRow | null {
     truncated: item.truncated,
     scriptVersionId: item.scriptVersion?.id ?? null,
     durableObjectId: item.durableObjectId ?? null,
-    logs,
+    logs: kept.map((k) => k.entry),
+    ...(alarm ? {} : { kind: "other" as const }),
+    source: {
+      event: eventOf(event),
+      keys: Object.keys(event).toSorted(),
+      entrypoint: item.entrypoint ?? null,
+      executionModel: item.executionModel ?? null,
+    },
+    logTimes: kept.map((k) => k.at),
   };
 }
