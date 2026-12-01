@@ -8,8 +8,10 @@ import { CREATE_WALK_WAITING } from "../../src/domain/reply-walk-create";
 import { MAX_RUNNING_REFRESHES } from "../../src/domain/reply-walk-reads";
 import { WALK_STATUSES } from "../../src/domain/reply-walks";
 import { JOURNAL_SPAN } from "../../src/domain/stream-journal";
+import snapshots from "../fixtures/bench-seed-snapshot.json";
 import { BUILD, freshStore, testKernel, upgradeAll } from "../helpers";
 import { alarmRecorder } from "../upgrade-observe";
+import { seedDigest } from "./seed-digest";
 
 // The migration cost benchmark (RELEASING.md): pending migration files applied to a
 // large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The upgrade
@@ -174,6 +176,7 @@ declare module "vitest" {
     benchReportOnly: boolean;
     benchWithdrawnQuotes: string;
     benchSharedHandles: string;
+    benchSeedSnapshot: boolean;
   }
 }
 
@@ -1258,6 +1261,9 @@ it("applies the migration to the benchmark store within the budget", async () =>
         : 0,
     };
     expect(sql.exec("SELECT count(*) AS n FROM kopje_migrations").one().n).toBe(at);
+    // KOPJE_BENCH_SEED_SNAPSHOT: the seed's summary and the digest of its rows, against
+    // test/fixtures/bench-seed-snapshot.json's entry for the first file measured.
+    const seedSnapshot = inject("benchSeedSnapshot") ? { seeded, tables: await seedDigest(sql) } : undefined;
 
     // The files, through the kernel, as an upgrade applies them: its steps, run back to back.
     // Date.now() moves only between I/O events: the clock is read across an await on each side (header).
@@ -1441,6 +1447,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
           retractionIndex,
           taggedCollections,
           directoryIndexes,
+          seedSnapshot,
         },
       };
     }
@@ -1482,9 +1489,16 @@ it("applies the migration to the benchmark store within the budget", async () =>
         retractionIndex,
         taggedCollections,
         directoryIndexes,
+        seedSnapshot,
       },
     };
   });
+  if (measured.seedSnapshot !== undefined) {
+    console.log(JSON.stringify({ from, seedSnapshot: measured.seedSnapshot }));
+    const expected = (snapshots as Record<string, unknown>)[from];
+    expect(expected, `a snapshot for ${from}`).toBeDefined();
+    expect(measured.seedSnapshot).toEqual(expected);
+  }
   expect(seeded).toMatchObject({
     accounts,
     local: SHAPE.local,
