@@ -47,9 +47,11 @@ export function testKernel(
 // A whole upgrade as the alarm runs it, one step per call (StoreKernel.upgrade), until it is done or a step fails: the
 // files applied by all the steps, and the bookmark. A successful step runs a file or a table once, and at most three
 // calls run no counted step (the bookmark, the finish and one that finds nothing to do), so a step that repeats or a
-// fourth such call fails the helper rather than loop.
+// fourth such call fails the helper rather than loop. `upgrade` makes each call (the migration bench times and names
+// them, test/bench/steps.ts).
 export async function upgradeAll(
   kernel: StoreKernel,
+  upgrade: () => Promise<UpgradeResult> = () => kernel.upgrade(),
 ): Promise<
   { ok: true; done: true; bookmark: string | null; applied: string[] } | Extract<UpgradeResult, { ok: false }>
 > {
@@ -58,7 +60,7 @@ export async function upgradeAll(
   let bookmark: string | null = null;
   let uncounted = 0;
   for (;;) {
-    const result = await kernel.upgrade();
+    const result = await upgrade();
     if (!result.ok) {
       return result;
     }

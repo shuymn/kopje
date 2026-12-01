@@ -1,4 +1,6 @@
 import type { StoreKernel } from "../../src/platform/store-kernel";
+import { upgradeAll } from "../helpers";
+import { member, overriding } from "../upgrade-observe";
 
 // The migration bench's upgrade, one step at a time (test/bench/migration-cost.ts): the kernel's upgrade() called until it
 // is done or a step fails, with upgradeAll's checks (test/helpers.ts), each call timed and named from the kernel's own
@@ -7,10 +9,10 @@ import type { StoreKernel } from "../../src/platform/store-kernel";
 
 // The normal path runs the pending files from no marker; the marker path runs under a marker without a plan, as a retry
 // that cleared a hold leaves it.
-export type UpgradePath = "normal" | "marker";
+type UpgradePath = "normal" | "marker";
 // bookmark: the first step (kopje.store.upgrade.start); apply and verify: a counted step (kopje.store.upgrade.step),
 // named by its file or table; finish: a done log with no step.
-export type BenchStep = {
+type BenchStep = {
   path: UpgradePath;
   phase: "bookmark" | "apply" | "verify" | "finish";
   name: string;
@@ -49,51 +51,24 @@ function stepOf(step: string | null, entries: LogEntry[]): Pick<BenchStep, "phas
   throw new Error("an upgrade call ran no step");
 }
 
-// Runs the upgrade of `kernel`, whose log option appends to `logs`, step by step: the files applied and the bookmark,
-// or the first failure; the steps run; and whether the last call logged kopje.store.upgrade.done.
-export async function upgradeSteps(
-  kernel: StoreKernel,
-  logs: LogEntry[],
-  path: UpgradePath,
-): Promise<{
-  result:
-    | { ok: true; done: true; bookmark: string | null; applied: string[] }
-    | { ok: false; bookmark: string | null; reason: string; detail: string };
-  steps: BenchStep[];
-  doneLogged: boolean;
-}> {
+// Runs the upgrade of `kernel`, whose log option appends to `logs`, step by step through upgradeAll: the files applied
+// and the bookmark, or the first failure; the steps run; and whether the last call logged kopje.store.upgrade.done.
+export async function upgradeSteps(kernel: StoreKernel, logs: LogEntry[], path: UpgradePath) {
   const steps: BenchStep[] = [];
-  const applied: string[] = [];
-  const seen = new Set<string>();
-  let bookmark: string | null = null;
-  let uncounted = 0;
-  for (;;) {
+  let doneLogged = false;
+  const result = await upgradeAll(kernel, async () => {
     const from = logs.length;
     const started = Date.now();
-    const result = await kernel.upgrade();
+    const answer = await kernel.upgrade();
     const ms = Date.now() - started;
-    if (!result.ok) {
-      return { result, steps, doneLogged: false };
+    if (answer.ok) {
+      const entries = logs.slice(from);
+      steps.push({ path, ...stepOf(answer.step, entries), ms });
+      doneLogged = answer.done && entries.some((entry) => entry.event === "kopje.store.upgrade.done");
     }
-    const entries = logs.slice(from);
-    steps.push({ path, ...stepOf(result.step, entries), ms });
-    bookmark = result.bookmark ?? bookmark;
-    applied.push(...result.applied);
-    if (result.step === null) {
-      uncounted += 1;
-    } else if (seen.has(result.step)) {
-      throw new Error(`the step ${result.step} ran twice`);
-    } else {
-      seen.add(result.step);
-    }
-    if (result.done) {
-      const doneLogged = entries.some((entry) => entry.event === "kopje.store.upgrade.done");
-      return { result: { ok: true, done: true, bookmark, applied }, steps, doneLogged };
-    }
-    if (uncounted > 3) {
-      throw new Error("more than three calls ran no step");
-    }
-  }
+    return answer;
+  });
+  return { result, steps, doneLogged };
 }
 
 const CHECK = /^PRAGMA main\.foreign_key_check\("((?:[^"]|"")*)"\)$/;
@@ -110,15 +85,6 @@ export function checkRecorder(state: DurableObjectState): { state: DurableObject
     }
     return sql.exec(query, ...bindings);
   };
-  const recording = new Proxy(sql, { get: (target, key) => (key === "exec" ? exec : bound(target, key)) });
-  const storage = new Proxy(state.storage, { get: (target, key) => (key === "sql" ? recording : bound(target, key)) });
-  return {
-    checked,
-    state: new Proxy(state, { get: (target, key) => (key === "storage" ? storage : bound(target, key)) }),
-  };
-}
-
-function bound(target: object, key: string | symbol): unknown {
-  const value: unknown = Reflect.get(target, key, target);
-  return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+  const recording = new Proxy(sql, { get: (target, key) => (key === "exec" ? exec : member(target, key)) });
+  return { checked, state: overriding(state, { sql: recording }) };
 }

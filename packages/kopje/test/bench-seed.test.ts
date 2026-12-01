@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
-import { planSeed, runSeedStatement, schemaProbe, summarizeSeed, WITHDRAWN_QUOTES } from "./bench/seed";
+import { planSeed, runSeedPlan, schemaProbe, summarizeSeed, WITHDRAWN_QUOTES } from "./bench/seed";
 import { seedDigest } from "./bench/seed-digest";
 import snapshots from "./fixtures/bench-seed-snapshot.json";
 import { freshStore, testKernel, upgradeAll } from "./helpers";
@@ -30,12 +30,7 @@ for (const from of ["0089_pin_cap", "0126_directory_unmoved"] as const) {
         sharedHandles: 0,
         has: schemaProbe(sql),
       });
-      let rowsWritten = 0;
-      for (const statement of plan.statements) {
-        rowsWritten += runSeedStatement(state.storage, statement);
-      }
-      // Every statement is tagged with a table the seed writes, and wrote rows.
-      expect(rowsWritten).toBeGreaterThan(0);
+      expect(runSeedPlan(state.storage, plan)).toBeGreaterThan(0);
       const seeded = summarizeSeed(sql, plan);
       const tables = await seedDigest(sql);
       await state.storage.deleteAlarm();

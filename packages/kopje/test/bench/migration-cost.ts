@@ -15,7 +15,7 @@ import {
   MALFORMED_RUN,
   pastDescriptionsCount,
   planSeed,
-  runSeedStatement,
+  runSeedPlan,
   schemaProbe,
   SHAPE,
   summarizeSeed,
@@ -117,11 +117,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
     expect(marker()).toEqual([]);
     const has = schemaProbe(sql);
     const plan = planSeed({ at, last, scale, withdrawnQuotes, sharedHandles, has });
-    let rowsWritten = 0;
-    for (const statement of plan.statements) {
-      rowsWritten += runSeedStatement(state.storage, statement);
-    }
-    const seed = { rowsWritten, databaseSize: sql.databaseSize };
+    const seed = { rowsWritten: runSeedPlan(state.storage, plan), databaseSize: sql.databaseSize };
     const { pinsPending, descriptionsPending, capPending } = plan;
     const count = (table: string) => sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n;
     const heldPast = () => heldPastCount(sql);
@@ -288,36 +284,33 @@ it("applies the migration to the benchmark store within the budget", async () =>
             .map((row) => row.name),
         }
       : undefined;
+    const measured = {
+      result,
+      ms,
+      foreignKeyCheck,
+      retryEstimateMs: ms,
+      steps,
+      seed,
+      jamoLeft,
+      pinsLeft,
+      descriptions,
+      heldLeft,
+      liveQuotes,
+      rejectReplays,
+      authorFetches,
+      botPolicies,
+      remoteHandles,
+      profileSettings,
+      cardAuthors,
+      pinRefresh,
+      quoteBroadcast,
+      walkDebts,
+      retractionIndex,
+      taggedCollections,
+      directoryIndexes,
+    };
     if (foreignKeyCheck !== "skipped") {
-      return {
-        plan,
-        seeded,
-        measured: {
-          result,
-          ms,
-          foreignKeyCheck,
-          retryEstimateMs: ms,
-          steps,
-          seed,
-          jamoLeft,
-          pinsLeft,
-          descriptions,
-          heldLeft,
-          liveQuotes,
-          rejectReplays,
-          authorFetches,
-          botPolicies,
-          remoteHandles,
-          profileSettings,
-          cardAuthors,
-          pinRefresh,
-          quoteBroadcast,
-          walkDebts,
-          retractionIndex,
-          taggedCollections,
-          directoryIndexes,
-        },
-      };
+      return { plan, seeded, measured };
     }
     // A marker-bearing upgrade after the files: a marker without a plan, as a retry leaves it, then the steps on a fresh
     // kernel, which find nothing pending and check every table.
@@ -354,31 +347,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
     return {
       plan,
       seeded,
-      measured: {
-        result,
-        ms,
-        foreignKeyCheck,
-        retryEstimateMs: ms + resumedMs,
-        steps: [...steps, ...retrySteps],
-        seed,
-        jamoLeft,
-        pinsLeft,
-        descriptions,
-        heldLeft,
-        liveQuotes,
-        rejectReplays,
-        authorFetches,
-        botPolicies,
-        remoteHandles,
-        profileSettings,
-        cardAuthors,
-        pinRefresh,
-        quoteBroadcast,
-        walkDebts,
-        retractionIndex,
-        taggedCollections,
-        directoryIndexes,
-      },
+      measured: { ...measured, retryEstimateMs: ms + resumedMs, steps: [...steps, ...retrySteps] },
     };
   });
   const {

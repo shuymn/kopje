@@ -1,3 +1,6 @@
+import { quoteIdentifier } from "../../src/platform/dump-literals";
+import { toHex } from "../../src/platform/hex";
+
 // A digest of what the migration bench's seed left in a Store, so that a change to how the seed is written can be shown
 // to leave the same rows (test/fixtures/bench-seed-snapshot.json). Each table but the kernel's own (kopje_*) and
 // workerd's and SQLite's (_cf_*, sqlite_*) is read whole, every column through quote(), rows in primary-key order
@@ -6,7 +9,7 @@
 
 const CLOCK_DEFAULT = /'now'|current_(?:timestamp|date|time)|unixepoch\(\s*\)/i;
 
-export type SeedDigest = Record<string, { rows: number; sha256: string }>;
+type SeedDigest = Record<string, { rows: number; sha256: string }>;
 
 export async function seedDigest(sql: SqlStorage): Promise<SeedDigest> {
   const tables = sql
@@ -24,22 +27,22 @@ export async function seedDigest(sql: SqlStorage): Promise<SeedDigest> {
         table,
       )
       .toArray();
-    const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
     const values = columns
-      .map((c) => (c.dflt_value !== null && CLOCK_DEFAULT.test(c.dflt_value) ? "'masked'" : `quote(${ident(c.name)})`))
+      .map((c) =>
+        c.dflt_value !== null && CLOCK_DEFAULT.test(c.dflt_value) ? "'masked'" : `quote(${quoteIdentifier(c.name)})`,
+      )
       .join(" || ',' || ");
     const keys = columns
       .filter((c) => c.pk > 0)
       .toSorted((a, b) => a.pk - b.pk)
-      .map((c) => ident(c.name));
+      .map((c) => quoteIdentifier(c.name));
     const order = keys.length > 0 ? keys.join(", ") : "rowid";
     const rows = sql
-      .exec<{ r: string }>(`SELECT ${values} AS r FROM ${ident(table)} ORDER BY ${order}`)
+      .exec<{ r: string }>(`SELECT ${values} AS r FROM ${quoteIdentifier(table)} ORDER BY ${order}`)
       .toArray()
       .map((row) => row.r);
     const bytes = new TextEncoder().encode(rows.join("\n"));
-    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    digest[table] = { rows: rows.length, sha256: [...hash].map((b) => b.toString(16).padStart(2, "0")).join("") };
+    digest[table] = { rows: rows.length, sha256: toHex(await crypto.subtle.digest("SHA-256", bytes)) };
   }
   return digest;
 }

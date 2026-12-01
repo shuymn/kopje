@@ -181,7 +181,7 @@ export const SHAPE = {
 };
 
 // Whether the Store's schema has a table, or a column of a table.
-export type SchemaProbe = (table: string, column?: string) => boolean;
+type SchemaProbe = (table: string, column?: string) => boolean;
 
 export function schemaProbe(sql: SqlStorage): SchemaProbe {
   return (table, column) =>
@@ -195,7 +195,7 @@ export function schemaProbe(sql: SqlStorage): SchemaProbe {
       .toArray().length > 0;
 }
 
-export type SeedInput = {
+type SeedInput = {
   // The positions in MIGRATIONS of the first file measured (the Store holds the files before it) and of the last.
   at: number;
   last: number;
@@ -208,7 +208,7 @@ export type SeedInput = {
 };
 
 // One statement and the table it writes, creates or drops.
-export type SeedStatement = { table: string; sql: string; params: SqlStorageValue[] };
+type SeedStatement = { table: string; sql: string; params: SqlStorageValue[] };
 
 // The table a statement writes: after its WITH clause, the target of its INSERT, UPDATE, CREATE TABLE or DROP TABLE.
 const TARGET = /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|CREATE\s+TABLE|DROP\s+TABLE)\s+(\w+)/i;
@@ -1089,14 +1089,11 @@ export function planSeed({ at, last, scale, withdrawnQuotes, sharedHandles, has 
   }
   return {
     statements,
-    scale,
     accounts,
     statuses,
     notifications,
     reports,
     localQuotes,
-    withdrawnQuotes,
-    sharedHandles,
     cards,
     pendingCards,
     featuredTags,
@@ -1129,10 +1126,19 @@ export function planSeed({ at, last, scale, withdrawnQuotes, sharedHandles, has 
   };
 }
 
-export type SeedPlan = ReturnType<typeof planSeed>;
+type SeedPlan = ReturnType<typeof planSeed>;
+
+// Runs the plan's statements in order, each in a transaction of its own, and answers the rows they wrote.
+export function runSeedPlan(storage: DurableObjectStorage, plan: SeedPlan): number {
+  let rowsWritten = 0;
+  for (const statement of plan.statements) {
+    rowsWritten += runSeedStatement(storage, statement);
+  }
+  return rowsWritten;
+}
 
 // Runs one statement in a transaction of its own and answers the rows it wrote (its cursor's rowsWritten).
-export function runSeedStatement(storage: DurableObjectStorage, { sql: query, params }: SeedStatement): number {
+function runSeedStatement(storage: DurableObjectStorage, { sql: query, params }: SeedStatement): number {
   // Numbers are bound as REAL by workerd, which SQLite's % keeps REAL: every number is cast to an integer first.
   return storage.transactionSync(() => {
     const cursor = storage.sql.exec(
