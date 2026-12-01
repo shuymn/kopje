@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { StoreStub } from "../src/platform/store-client";
-import { freshStore, MIGRATION_NAMES, migratedStore, testKernel } from "./helpers";
+import { freshStore, MIGRATION_NAMES, migratedStore, testKernel, upgradeAll } from "./helpers";
 
 // migratedStore() replays a template Store's schema and rows instead of applying the migrations (test/helpers.ts):
 // the Store it gives is the one the upgrade leaves.
@@ -33,7 +33,7 @@ async function contents(store: StoreStub) {
 describe("migratedStore", () => {
   it("leaves the schema and rows the upgrade leaves", async () => {
     const upgraded = freshStore();
-    const result = await runInDurableObject(upgraded, (_instance, state) => testKernel(state).upgrade());
+    const result = await runInDurableObject(upgraded, (_instance, state) => upgradeAll(testKernel(state)));
     expect(result).toMatchObject({ ok: true, applied: MIGRATION_NAMES });
 
     const replayed = await contents(await migratedStore());
@@ -44,7 +44,7 @@ describe("migratedStore", () => {
   it("is a Store the kernel finds current, with every reference holding", async () => {
     const store = await migratedStore();
     await runInDurableObject(store, async (_instance, state) => {
-      expect(await testKernel(state).upgrade()).toEqual({ ok: true, bookmark: null, applied: [] });
+      expect(await upgradeAll(testKernel(state))).toEqual({ ok: true, bookmark: null, applied: [] });
       const sql = state.storage.sql;
       expect(sql.exec("PRAGMA foreign_key_check").toArray()).toEqual([]);
     });

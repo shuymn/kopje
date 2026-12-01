@@ -22,7 +22,7 @@ import type {
   UpgradePhase,
 } from "../src/platform/store-kernel";
 import fixture from "./fixtures/upgrade-phases.json";
-import { BUILD, deferred, migratedStore, testKernel as kernel } from "./helpers";
+import { BUILD, deferred, migratedStore, testKernel as kernel, upgradeAll } from "./helpers";
 
 // What the Store admits in each state its health reports. test/fixtures/upgrade-phases.json holds docs/upgrade.md's
 // two tables (test-node/upgrade-phases.test.ts compares them): the rules, one row for each combination of
@@ -198,7 +198,7 @@ async function upgradeFailing(
   recorded: string[],
 ): Promise<StoreKernel> {
   const k = kernel(state, NEXT, options);
-  expect(await k.upgrade()).toMatchObject(result);
+  expect(await upgradeAll(k)).toMatchObject(result);
   expect(newFiles(state.storage.sql)).toEqual(recorded);
   return k;
 }

@@ -15,7 +15,7 @@ import { StreamHub } from "../src/stream-hub";
 import { adminClaims, adminHarness, adminTeam, setTeamAccess } from "./access-helpers";
 import { harness, inboxDeps } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
-import { BUILD, freshStore, migratedStore, testKernel } from "./helpers";
+import { BUILD, freshStore, migratedStore, testKernel, upgradeAll } from "./helpers";
 import { bytes, mediaForm, TestCodec, upload } from "./media-helpers";
 import { ACCESS, beginImport, dumpViaRpc, seedStore } from "./ops-helpers";
 import { community } from "./status-helpers";
@@ -298,7 +298,7 @@ describe("log levels", () => {
     await runInDurableObject(freshStore(), async (_instance, state) => {
       const broken = [...MIGRATIONS, { name: "9999_broken", sql: "INSERT INTO missing VALUES (1);" }];
       const kernel = testKernel(state, broken, { log: (entry, level) => entries.push([entry.event, level]) });
-      expect(await kernel.upgrade()).toMatchObject({ ok: false, reason: "upgrade-failed" });
+      expect(await upgradeAll(kernel)).toMatchObject({ ok: false, reason: "upgrade-failed" });
     });
     expect(entries).toContainEqual(["kopje.store.upgrade.failed", "error"]);
     expect(entries).toContainEqual(["kopje.store.upgrade.start", undefined]);

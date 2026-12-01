@@ -8,7 +8,7 @@ import { CREATE_WALK_WAITING } from "../../src/domain/reply-walk-create";
 import { MAX_RUNNING_REFRESHES } from "../../src/domain/reply-walk-reads";
 import { WALK_STATUSES } from "../../src/domain/reply-walks";
 import { JOURNAL_SPAN } from "../../src/domain/stream-journal";
-import { BUILD, freshStore, testKernel } from "../helpers";
+import { BUILD, freshStore, testKernel, upgradeAll } from "../helpers";
 
 // The migration cost benchmark (RELEASING.md): pending migration files applied to a
 // large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The whole
@@ -290,7 +290,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
   // One call: between calls, the Store's own alarm would apply every migration.
   const { seeded, measured } = await runInDurableObject(store, async (_instance, state) => {
     await state.storage.deleteAlarm();
-    expect(await testKernel(state, MIGRATIONS.slice(0, at)).upgrade()).toMatchObject({ ok: true });
+    expect(await upgradeAll(testKernel(state, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
     // A kernel that finds work unfinished sets an alarm for now unless one is set, and the Store's own alarm then runs
     // in any yield of this call: it would apply the files, or verify the retry's marker, untimed. One an hour off
     // keeps it from running here.
@@ -1267,7 +1267,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
     const migrations = MIGRATIONS.slice(0, last + 1);
     const logs: Record<string, unknown>[] = [];
     const { value: result, ms } = await timed(() =>
-      testKernel(state, migrations, { log: (entry) => logs.push(entry) }).upgrade(),
+      upgradeAll(testKernel(state, migrations, { log: (entry) => logs.push(entry) })),
     );
     const foreignKeyCheck = logs.find((entry) => entry.event === "kopje.store.upgrade.start")?.foreignKeyCheck;
     const jamoLeft = jamoKeys();

@@ -44,6 +44,11 @@ export function testKernel(
   return new StoreKernel(state, { build: BUILD, migrations, log: () => {}, ...extra });
 }
 
+// A whole upgrade, as the alarm runs it.
+export function upgradeAll(kernel: StoreKernel): ReturnType<StoreKernel["upgrade"]> {
+  return kernel.upgrade();
+}
+
 // A Store the shipped migrations brought up to date. Applying them costs about 0.4 s a Store, most of a typical
 // test's time, so the upgrade runs once in a template Store per worker and each Store replays its schema and rows
 // (test/migrated-store.test.ts compares the two). The image is the same for every test, so it may outlive a suite
@@ -90,7 +95,7 @@ let migratedImage: Promise<MigratedImage> | undefined;
 
 async function takeMigratedImage(): Promise<MigratedImage> {
   const template = freshStore();
-  const result = await runInDurableObject(template, (_instance, state) => testKernel(state).upgrade());
+  const result = await runInDurableObject(template, (_instance, state) => upgradeAll(testKernel(state)));
   if (!result.ok) {
     throw new Error(`the template Store's upgrade failed: ${result.reason}: ${result.detail}`);
   }

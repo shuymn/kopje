@@ -11,7 +11,7 @@ import {
   storedIdOf,
 } from "../src/domain/ids";
 import { writeOperation } from "../src/domain/operation";
-import { BUILD, freshStore, migratedStore, testKernel } from "./helpers";
+import { BUILD, freshStore, migratedStore, testKernel, upgradeAll } from "./helpers";
 
 const NOW = Date.parse("2026-10-12T12:34:56.789Z");
 const fixed =
@@ -46,7 +46,7 @@ describe("ID generator", () => {
     const store = freshStore();
     await runInDurableObject(store, async (_instance, state) => {
       const k = testKernel(state);
-      await k.upgrade();
+      await upgradeAll(k);
       const allocate = writeOperation<{ now: number; random: RandomInt }, string>((db, { now, random }) =>
         allocateLocalId(db, now, random),
       );

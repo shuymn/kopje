@@ -25,7 +25,7 @@ import { NOW } from "./app-helpers";
 import { deleteSignature } from "./delete-job-helpers";
 import { blockDomain, blockDomainIn } from "./domain-block-helpers";
 import { LEGACY } from "./federation-helpers";
-import { BUILD, freshStore, runStoreJobs, testKernel, deferred, drainDeliveries } from "./helpers";
+import { BUILD, freshStore, runStoreJobs, testKernel, deferred, drainDeliveries, upgradeAll } from "./helpers";
 import { deliveryDeps, gatedHost } from "./quote-helpers";
 import { plannedRun, remoteAccounts, scansOf, staleStatistics } from "./read-helpers";
 import { community, post, remoteAccount, remoteFollows, type User } from "./status-helpers";
@@ -430,7 +430,7 @@ describe("rows queued before migration 0044", () => {
     const at = MIGRATIONS.findIndex((m) => m.name === "0044_delivery_provenance");
     const result = await runInDurableObject(store, async (_instance, state) => {
       const sql = state.storage.sql;
-      await testKernel(state, MIGRATIONS.slice(0, at)).upgrade();
+      await upgradeAll(testKernel(state, MIGRATIONS.slice(0, at)));
       // A local sender, and a remote recipient whose deletion has started.
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain, inbox_url, deleted_at) VALUES
@@ -470,7 +470,7 @@ describe("rows queued before migration 0044", () => {
           NOW,
         );
       }
-      await testKernel(state).upgrade();
+      await upgradeAll(testKernel(state));
       blockDomainIn(sql, "blocked.example");
       const claimed = claimDeliveries.run(sql, { now: NOW, leaseToken: "after" });
       return {
