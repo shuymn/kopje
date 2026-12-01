@@ -617,7 +617,8 @@ it("applies the migration to the benchmark store within the budget", async () =>
       );
     }
     // Follow answers: answer i by local account i mod the local ones, of remote account i's Follow, Accept and
-    // Reject in turn.
+    // Reject in turn, its id ending in i as 64 hex digits where production's ends in a SHA-256 (so the seed is the same
+    // in every run).
     run(
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1),
 			a(i, local, follower, follow) AS (SELECT i, 'https://kopje.bench/ap/users/l' || (i % ?2),
@@ -626,7 +627,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
 			INSERT INTO outbound_activities (account_id, body, object_uri, retracts, superseded, created_at)
 			SELECT CAST(100000000000000000 + i % ?2 AS TEXT),
 				json_object('activity', json_object('@context', 'https://www.w3.org/ns/activitystreams',
-					'id', local || CASE i % 2 WHEN 0 THEN '#accepts' ELSE '#rejects' END || '/follows/' || hex(randomblob(32)),
+					'id', local || CASE i % 2 WHEN 0 THEN '#accepts' ELSE '#rejects' END || '/follows/' || printf('%064x', i),
 					'type', CASE i % 2 WHEN 0 THEN 'Accept' ELSE 'Reject' END, 'actor', local,
 					'object', json_object('id', follow, 'type', 'Follow', 'actor', follower, 'object', local)),
 					'audience', json_object('followers', json('false'), 'accounts',
