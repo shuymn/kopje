@@ -1,14 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,8 +35,8 @@ import {
   monotonicNow,
   noteChild,
   releaseLock,
-  TAKEOVER_STALE_MS,
   takeLock,
+  unlock,
 } from "../bench/migration-cpu/state.mjs";
 import { Q8_SQL } from "../bench/migration-cpu/synthetic.js";
 import promoteStates from "../test/fixtures/bench-cpu-promote-states.json" with { type: "json" };
@@ -123,6 +114,14 @@ function world(over: Partial<Ctx> = {}, root = join(base, `state-${(roots += 1)}
 function next(w: World, over: Partial<Ctx> = {}): World {
   const ctx = { ...w.ctx, pid: w.ctx.pid + 1, crash: undefined, ...over } as Ctx;
   delete (ctx as { crash?: unknown }).crash;
+  // A killed command leaves its lock: the owner runs unlock before the next one (a live holder's stays).
+  try {
+    unlock(ctx.root, ctx.isAlive);
+  } catch (error) {
+    if (!String(error).includes("still runs")) {
+      throw error;
+    }
+  }
   return { ...w, ctx };
 }
 
@@ -592,7 +591,7 @@ describe("the journal and the lock (C18, A3)", () => {
     writeFileSync(join(w.root, "lock"), JSON.stringify({ pid: 4242 }));
     const alive = next(w, { isAlive: (pid: number) => pid === 4242 });
     expect(await rejection(locked(alive.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
-      /another command runs \(pid 4242/,
+      /another command holds the lock \(pid 4242/,
     );
     expect(w.cloud.calls).toEqual([]);
   });
@@ -1083,7 +1082,7 @@ describe("the release scale and the record's kind", () => {
     takeLock(w.root, 4242, () => true);
     expect(verify({ ...w.ctx, isAlive: () => true }, { ref: "HEAD", digest: record.digest })).toMatchObject({
       ok: false,
-      why: expect.stringMatching(/another command runs \(pid 4242/),
+      why: expect.stringMatching(/another command holds the lock \(pid 4242/),
     });
     rmSync(join(w.root, "lock"));
     await main(["retire", "--confirm", "kopje-bench-cpu"], {
@@ -1309,38 +1308,94 @@ describe("the command line's checks", () => {
   });
 });
 
-describe("the lock's takeover", () => {
-  it("lets one of two processes that saw the same dead holder take the lock", () => {
+describe("the lock", () => {
+  it("refuses a command while its holder runs, or a wrangler the holder started does", () => {
     const dir = mkdtempSync(join(base, "lock-"));
     takeLock(dir, 10, () => false);
-    let raced = false;
-    // Process 30 reads the dead holder 10; before it takes over, process 20 takes the lock.
-    const isAlive = (pid: number) => {
-      if (pid === 10 && !raced) {
-        raced = true;
-        takeLock(dir, 20, (p) => p !== 10 && p !== 20);
-        return false;
-      }
-      return pid === 20;
-    };
-    expect(() => takeLock(dir, 30, isAlive)).toThrow(/another command runs \(pid 20/);
-    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 20 });
-    expect(existsSync(join(dir, "lock.takeover"))).toBe(false);
-  });
-
-  it("is held while a wrangler a dead holder started still runs, and taken once it ends", () => {
-    const dir = mkdtempSync(join(base, "lock-"));
-    takeLock(dir, 10, () => false);
+    expect(() => takeLock(dir, 30, (pid) => pid === 10)).toThrow(/another command holds the lock \(pid 10/);
     noteChild(dir, 10, 11, true);
     noteChild(dir, 10, 12, true);
     noteChild(dir, 10, 12, false);
-    // Not the holder's: nothing recorded.
-    noteChild(dir, 99, 13, true);
     expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10, children: [11] });
     // The holder 10 was killed; its wrangler 11 runs on.
-    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/another command runs \(pid 11/);
+    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/another command holds the lock \(pid 11/);
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10, children: [11] });
+  });
+
+  it("is removed from the command line by unlock, which changes nothing else", async () => {
+    const w = await seeded();
+    writeFileSync(join(w.root, "lock"), JSON.stringify({ pid: 4242 }));
+    const before = readdirSync(w.root).toSorted();
+    const logs: string[] = [];
+    expect(await main(["unlock"], { ...cliDeps(w), log: (line: string) => logs.push(line) })).toMatch(
+      /^removed the lock of pid 4242, all exited/,
+    );
+    expect(logs).toEqual([expect.stringMatching(/^unlock: removed the lock of pid 4242/)]);
+    expect(readdirSync(w.root).toSorted()).toEqual(before.filter((name) => name !== "lock"));
+    expect(w.cloud.calls).toEqual([]);
+    expect(w.cloud.deploys).toEqual([]);
+  });
+
+  it("refuses a command once every recorded process exited, and advises unlock", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    takeLock(dir, 10, () => false);
+    expect(() => takeLock(dir, 30, () => false)).toThrow(
+      "its holder (pid 10) has exited; run `bench:migration-cpu unlock` alone, then the command again",
+    );
+    // Never taken over.
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10 });
+  });
+
+  it("is removed by unlock only once every recorded process exited", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    takeLock(dir, 10, () => false);
+    noteChild(dir, 10, 11, true);
+    expect(() => unlock(dir, (pid) => pid === 11)).toThrow(/pid 11 of the lock still runs; nothing was removed/);
+    expect(existsSync(join(dir, "lock"))).toBe(true);
+    expect(unlock(dir, () => false)).toMatch(/^removed the lock of pid 10 and its wrangler 11, all exited/);
+    expect(existsSync(join(dir, "lock"))).toBe(false);
+    expect(unlock(dir, () => false)).toMatch(/^no lock/);
     takeLock(dir, 30, () => false);
     expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 30 });
+  });
+
+  it("refuses on an empty lock, which unlock removes", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    writeFileSync(join(dir, "lock"), "");
+    expect(() => takeLock(dir, 30, () => true)).toThrow(/the lock is empty or unreadable; run `.*unlock` alone/);
+    expect(unlock(dir, () => true)).toMatch(/^removed an empty or unreadable lock/);
+    takeLock(dir, 30, () => false);
+  });
+
+  it("refuses to record a running wrangler without the holder's lock, and drops an ended one only from it", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    expect(() => noteChild(dir, 10, 11, true)).toThrow(/not pid 10's lock; wrangler 11 cannot be recorded/);
+    takeLock(dir, 10, () => false);
+    expect(() => noteChild(dir, 99, 11, true)).toThrow(/not pid 99's lock/);
+    noteChild(dir, 99, 11, false);
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10 });
+  });
+
+  it("stays held at release while a wrangler the holder started runs", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    takeLock(dir, 10, () => false);
+    noteChild(dir, 10, 11, true);
+    releaseLock(dir, 10, (pid) => pid === 11);
+    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/another command holds the lock \(pid 11/);
+    releaseLock(dir, 10, () => false);
+    expect(existsSync(join(dir, "lock"))).toBe(false);
+  });
+
+  it("lets no second command reserve writes while the first holds the lock", async () => {
+    const w = await seeded();
+    const before = readFileSync(join(w.root, "spend.json"), "utf8");
+    takeLock(w.root, 4242, () => false);
+    const second = next(w, { isAlive: (pid) => pid === 4242 });
+    expect(await rejection(locked(second.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      /another command holds the lock \(pid 4242/,
+    );
+    expect(readFileSync(join(w.root, "spend.json"), "utf8")).toBe(before);
+    expect(w.cloud.deploys).toHaveLength(0);
   });
 });
 
@@ -1418,7 +1473,7 @@ describe("fencing a dead operation's calls (A8)", () => {
   }
 });
 
-describe("retire, Q4, interruption and the lock's takeover file", () => {
+describe("retire, Q4 and interruption", () => {
   it("retires a kept Store cut mid-measure, so that a new seed starts afresh", async () => {
     const w = await seeded();
     await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
@@ -1484,57 +1539,6 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
         expect(w.cloud.calls[abortedAt]?.method).toBe("restore");
       }
     }
-  });
-
-  it("clears a takeover file its dead holder left, or one older than the bound, and keeps a live one", () => {
-    const dir = mkdtempSync(join(base, "takeover-"));
-    takeLock(dir, 10, () => false);
-    writeFileSync(join(dir, "lock.takeover"), JSON.stringify({ pid: 11 }));
-    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/taking the lock over/);
-    takeLock(dir, 30, () => false);
-    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 30 });
-    writeFileSync(join(dir, "lock.takeover"), "");
-    const old = (Date.now() - TAKEOVER_STALE_MS - 1_000) / 1_000;
-    utimesSync(join(dir, "lock.takeover"), old, old);
-    takeLock(dir, 40, (pid) => pid === 40);
-    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 40 });
-    expect(existsSync(join(dir, "lock.takeover"))).toBe(false);
-  });
-
-  it("never clears a live holder's takeover file, however old, nor a fresh one with no holder", () => {
-    const dir = mkdtempSync(join(base, "takeover-"));
-    takeLock(dir, 10, () => false);
-    const old = (Date.now() - TAKEOVER_STALE_MS - 1_000) / 1_000;
-    // A takeover by 11, paused past the bound while alive.
-    writeFileSync(join(dir, "lock.takeover"), JSON.stringify({ pid: 11 }));
-    utimesSync(join(dir, "lock.takeover"), old, old);
-    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/taking the lock over/);
-    // One being written: no holder yet, and younger than the bound.
-    writeFileSync(join(dir, "lock.takeover"), "");
-    expect(() => takeLock(dir, 30, () => false)).toThrow(/taking the lock over/);
-    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10 });
-  });
-
-  it("stays held at release while a wrangler the holder started runs", () => {
-    const dir = mkdtempSync(join(base, "lock-"));
-    takeLock(dir, 10, () => false);
-    noteChild(dir, 10, 11, true);
-    releaseLock(dir, 10, (pid) => pid === 11);
-    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/another command runs \(pid 11/);
-    releaseLock(dir, 10, () => false);
-    expect(existsSync(join(dir, "lock"))).toBe(false);
-  });
-
-  it("lets no second command reserve writes while the first holds the lock", async () => {
-    const w = await seeded();
-    const before = readFileSync(join(w.root, "spend.json"), "utf8");
-    takeLock(w.root, 4242, () => false);
-    const second = next(w, { isAlive: (pid) => pid === 4242 });
-    expect(await rejection(locked(second.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
-      /another command runs \(pid 4242/,
-    );
-    expect(readFileSync(join(w.root, "spend.json"), "utf8")).toBe(before);
-    expect(w.cloud.deploys).toHaveLength(0);
   });
 
   it("names both paths of a staged rename among the dirty inputs", () => {

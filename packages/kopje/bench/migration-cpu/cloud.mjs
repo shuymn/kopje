@@ -150,6 +150,9 @@ export function wrangler(state, cwd, args, env) {
         // Unrecorded, the child could outlive this command unseen by the lock: stop it, and answer only once it is gone,
         // whatever the kill reports (its close comes when it ends).
         child.on("error", () => {});
+        // Drained, so that a child the kill did not stop never blocks on a full pipe before it ends.
+        child.stdout.resume();
+        child.stderr.resume();
         child.on("close", (_code, signal) =>
           done({ code: null, output: `wrangler's pid could not be recorded (${String(error)}); stopped by ${signal}` }),
         );
@@ -160,7 +163,13 @@ export function wrangler(state, cwd, args, env) {
         }
         return;
       }
-      child.on("close", () => noteChild(state, process.pid, pid, false));
+      child.on("close", () => {
+        try {
+          noteChild(state, process.pid, pid, false);
+        } catch {
+          // The lock keeps the ended pid: a later command sees it exited.
+        }
+      });
     }
     child.stdout.on("data", (d) => output.push(/** @type {Buffer} */ (d)));
     child.stderr.on("data", (d) => output.push(/** @type {Buffer} */ (d)));

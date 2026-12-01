@@ -406,4 +406,39 @@ describe("a wrangler process in the lock", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("drains an unrecorded child's output, so that one the kill missed ends rather than blocks on a full pipe", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-cpu-lock-"));
+    const kill = vi.spyOn(ChildProcess.prototype, "kill").mockReturnValue(false);
+    try {
+      // Before wrangler starts, the child writes far more than a pipe holds.
+      const loud = join(dir, "loud.cjs");
+      writeFileSync(loud, 'process.stdout.write("x".repeat(4 * 1024 * 1024));\n');
+      takeLock(dir, process.pid, () => false);
+      mkdirSync(join(dir, "lock.tmp"));
+      const ran = await wrangler(dir, dir, ["--version"], {
+        ...process.env,
+        WRANGLER_SEND_METRICS: "false",
+        NODE_OPTIONS: `--require ${loud}`,
+      });
+      expect(ran.output).toMatch(/could not be recorded .*; stopped by null$/);
+    } finally {
+      kill.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("is answered on its close even when the lock cannot drop it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-cpu-lock-"));
+    try {
+      takeLock(dir, process.pid, () => false);
+      const ran = wrangler(dir, dir, ["--version"], { ...process.env, WRANGLER_SEND_METRICS: "false" });
+      // The lock's next rewrite, the drop at close, fails.
+      mkdirSync(join(dir, "lock.tmp"));
+      expect((await ran).code).toBe(0);
+      expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toMatchObject({ children: [expect.any(Number)] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

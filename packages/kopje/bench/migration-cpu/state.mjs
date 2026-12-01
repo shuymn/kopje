@@ -1,7 +1,8 @@
 // The release screen's local state (#1761, `run.mjs`), in `$XDG_STATE_HOME/kopje/bench-migration-cpu` (`~/.local/state`
 // without XDG_STATE_HOME), and in `qual/<name>/` under it for each qualification Worker:
-//   lock           the command running now ({pid, children}), created exclusively; taken before any recovery. `children`
-//                  are its wrangler processes while they run: one can outlive a killed command and still deploy.
+//   lock           the command running now ({pid, children}), published whole and exclusively; taken before any recovery,
+//                  never taken over (a holder that exited leaves it for `unlock`). `children` are its wrangler processes
+//                  while they run: one can outlive a killed command and still deploy.
 //   journal.json   the operation in progress (op, phase, bookmark, runs, …), rewritten with fsync before each phase
 //   baseline.json  the verified baseline: the Store's name, seed identity and ledger, kept apart from the journal
 //   results/<input digest>.json   each measure's record
@@ -16,11 +17,11 @@ import {
   closeSync,
   fsyncSync,
   mkdirSync,
+  linkSync,
   openSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -117,76 +118,73 @@ export function alive(pid) {
 }
 
 /**
- * Creates `file` holding `{pid}`, only if it does not exist.
- * @param {string} file
- * @param {number} pid
- * @returns {boolean} whether it was created
+ * @typedef {{ pid: number, children?: number[] }} Holder the lock's holder and the wrangler processes it started that
+ *   still run
  */
-function createExclusive(file, pid) {
+
+/**
+ * Publishes `value` as `file` only if it does not exist, whole or not at all: it is written and synced to a temp file of
+ * its own, then linked to `file` (EEXIST: it exists). So the lock is never seen empty or partial.
+ * @param {string} file
+ * @param {Holder} value
+ * @returns {boolean} whether it was published
+ */
+function publishExclusive(file, value) {
+  const tmp = `${file}.${value.pid}.${randomBytes(8).toString("hex")}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
   try {
-    const fd = openSync(file, "wx", 0o600);
-    try {
-      writeSync(fd, JSON.stringify({ pid }));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    return true;
+    writeSync(fd, JSON.stringify(value));
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(tmp, file);
   } catch (error) {
     if (/** @type {{ code?: string }} */ (error).code !== "EEXIST") {
       throw error;
     }
     return false;
+  } finally {
+    rmSync(tmp, { force: true });
   }
+  syncDirectory(join(file, ".."));
+  return true;
 }
 
 /**
- * The lock's holder, null when there is no lock; a lock being written, or unreadable, is taken as held.
+ * The lock as it stands: none, a holder, or unreadable (empty or not a holder: damaged, or left by an older writer).
  * @param {string} file
- * @returns {{ pid?: number, children?: number[] } | null}
+ * @returns {{ kind: "none" } | { kind: "unreadable" } | { kind: "held", holder: Holder }}
  */
-function holderOf(file) {
+function lockOf(file) {
   try {
-    return /** @type {{ pid?: number, children?: number[] } | null} */ (readJson(file));
+    const holder = /** @type {Partial<Holder> | null} */ (readJson(file));
+    if (holder === null) {
+      return { kind: "none" };
+    }
+    return typeof holder.pid === "number"
+      ? { kind: "held", holder: /** @type {Holder} */ (holder) }
+      : { kind: "unreadable" };
   } catch (error) {
     if (error instanceof SyntaxError) {
-      throw new Error(`${file}: another command holds the lock`, { cause: error });
+      return { kind: "unreadable" };
     }
     throw error;
   }
 }
 
-// How long a takeover may take before its file is taken as left by a process that died during it.
-export const TAKEOVER_STALE_MS = 60_000;
-
 /**
- * Removes a takeover file a process left when it died during the takeover: its holder is dead, or, when no holder can be
- * read (the file is empty when it died before writing it), the file is older than TAKEOVER_STALE_MS. A live holder's is
- * never removed, however old: a takeover paused that long still finishes, and two would then hold the lock. Answers
- * whether it was removed.
- * @param {string} takeover
+ * The first live process of the holder's: its own or a wrangler it started.
+ * @param {Holder} holder
  * @param {(pid: number) => boolean} isAlive
  */
-function clearStaleTakeover(takeover, isAlive) {
-  let holder = null;
-  let age = 0;
-  try {
-    age = Date.now() - statSync(takeover).mtimeMs;
-    holder = /** @type {{ pid?: number } | null} */ (readJson(takeover));
-  } catch {
-    // Gone, or empty: judged by its age.
-  }
-  if (holder?.pid !== undefined ? isAlive(holder.pid) : age <= TAKEOVER_STALE_MS) {
-    return false;
-  }
-  rmSync(takeover, { force: true });
-  return true;
-}
+const runningOf = (holder, isAlive) => [holder.pid, ...(holder.children ?? [])].find((p) => isAlive(p));
 
 /**
- * Takes the state directory's lock for `pid`: refused while another live process holds it. A dead holder's lock is
- * taken over by one process at a time (`lock.takeover`, created exclusively), which reads the holder again under it and
- * replaces the lock with a rename, so two processes that both saw the dead holder cannot both take it.
+ * Takes the state directory's lock for `pid`. A lock that exists is never taken over: while its holder or a wrangler
+ * it started runs, the command is refused as another's; once all have exited (or the lock is unreadable), the owner
+ * runs `unlock`, and the next command's recovery resolves the journal.
  * @param {string} dir
  * @param {number} pid
  * @param {(pid: number) => boolean} isAlive
@@ -194,41 +192,61 @@ function clearStaleTakeover(takeover, isAlive) {
 export function takeLock(dir, pid, isAlive) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, "lock");
-  // The holder runs while its process or any wrangler it started does: a wrangler deploy that outlived a killed command
-  // would reset the Store under the next one.
-  const refuseLive = (/** @type {{ pid?: number, children?: number[] } | null} */ holder) => {
-    const owner = holder?.pid !== undefined && holder.pid !== pid ? [holder.pid] : [];
-    const running = [...owner, ...(holder?.children ?? [])].find((p) => isAlive(p));
-    if (running !== undefined) {
-      throw new Error(`another command runs (pid ${running}, ${file})`);
-    }
-  };
-  if (createExclusive(file, pid)) {
+  if (publishExclusive(file, { pid })) {
     return;
   }
-  refuseLive(holderOf(file));
-  const takeover = join(dir, "lock.takeover");
-  if (!createExclusive(takeover, pid) && !(clearStaleTakeover(takeover, isAlive) && createExclusive(takeover, pid))) {
-    throw new Error(`${takeover}: another command is taking the lock over`);
-  }
-  try {
-    const holder = holderOf(file);
-    if (holder === null) {
-      if (!createExclusive(file, pid)) {
-        throw new Error(`${file}: the lock was taken meanwhile`);
-      }
-      return;
+  const lock = lockOf(file);
+  if (lock.kind === "held") {
+    const running = runningOf(lock.holder, isAlive);
+    if (running !== undefined) {
+      throw new Error(`another command holds the lock (pid ${running}, ${file})`);
     }
-    refuseLive(holder);
-    writeDurable(file, { pid });
-  } finally {
-    rmSync(takeover, { force: true });
   }
+  const why =
+    lock.kind === "held"
+      ? `its holder (pid ${lock.holder.pid}) has exited`
+      : lock.kind === "none"
+        ? "the lock was released meanwhile"
+        : "the lock is empty or unreadable";
+  throw new Error(`${file}: ${why}; run \`bench:migration-cpu unlock\` alone, then the command again`);
 }
 
 /**
- * Records in the lock that `child`, a process the holder `pid` started, runs (`running`) or has ended; nothing when the
- * lock is not `pid`'s.
+ * Removes the lock when every process it records has exited, or when it is empty or unreadable; refused while one
+ * runs. Touches nothing else: the next command's recovery resolves a pending journal. Run alone: an unlock beside a
+ * command that takes the lock meanwhile could remove that command's lock. Answers what it did.
+ * @param {string} dir
+ * @param {(pid: number) => boolean} isAlive
+ * @returns {string}
+ */
+export function unlock(dir, isAlive) {
+  const file = join(dir, "lock");
+  const lock = lockOf(file);
+  if (lock.kind === "none") {
+    return `no lock (${file})`;
+  }
+  if (lock.kind === "held") {
+    const running = runningOf(lock.holder, isAlive);
+    if (running !== undefined) {
+      throw new Error(`unlock: pid ${running} of the lock still runs; nothing was removed (${file})`);
+    }
+  }
+  removeDurable(file);
+  if (lock.kind === "unreadable") {
+    return `removed an empty or unreadable lock (${file})`;
+  }
+  const children = lock.holder.children ?? [];
+  return (
+    `removed the lock of pid ${lock.holder.pid}` +
+    (children.length > 0 ? ` and its wrangler ${children.join(", ")}` : "") +
+    `, all exited (${file})`
+  );
+}
+
+/**
+ * Records in the lock that `child`, a process the holder `pid` started, runs (`running`) or has ended. A running child
+ * that cannot be recorded (no lock, or another's) throws, and its caller stops it; an ended one is dropped only from
+ * `pid`'s own lock.
  * @param {string} dir
  * @param {number} pid
  * @param {number} child
@@ -236,11 +254,14 @@ export function takeLock(dir, pid, isAlive) {
  */
 export function noteChild(dir, pid, child, running) {
   const file = join(dir, "lock");
-  const holder = /** @type {{ pid?: number, children?: number[] } | null} */ (readJson(file));
-  if (holder?.pid !== pid) {
+  const lock = lockOf(file);
+  if (lock.kind !== "held" || lock.holder.pid !== pid) {
+    if (running) {
+      throw new Error(`${file}: not pid ${pid}'s lock; wrangler ${child} cannot be recorded`);
+    }
     return;
   }
-  const others = (holder.children ?? []).filter((p) => p !== child);
+  const others = (lock.holder.children ?? []).filter((p) => p !== child);
   writeDurable(file, { pid, children: running ? [...others, child] : others });
 }
 
@@ -253,8 +274,12 @@ export function noteChild(dir, pid, child, running) {
 export function releaseLock(dir, pid, isAlive) {
   const file = join(dir, "lock");
   try {
-    const holder = /** @type {{ pid?: number, children?: number[] } | null} */ (readJson(file));
-    if (holder?.pid === pid && !(holder.children ?? []).some((child) => isAlive(child))) {
+    const lock = lockOf(file);
+    if (
+      lock.kind === "held" &&
+      lock.holder.pid === pid &&
+      !(lock.holder.children ?? []).some((child) => isAlive(child))
+    ) {
       rmSync(file, { force: true });
     }
   } catch {
@@ -280,7 +305,16 @@ export function benchToken(dir) {
   } catch {
     const token = randomBytes(32).toString("hex");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const fd = openSync(file, "wx", 0o600);
+    let fd;
+    try {
+      fd = openSync(file, "wx", 0o600);
+    } catch (error) {
+      // Another command's first run made it meanwhile.
+      if (/** @type {{ code?: string }} */ (error).code === "EEXIST") {
+        return readFileSync(file, "utf8").trim();
+      }
+      throw error;
+    }
     try {
       writeSync(fd, token);
       fsyncSync(fd);

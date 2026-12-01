@@ -18,13 +18,17 @@
 //     cleanup                             delete the qualification Workers whose state remains
 //     retire --confirm kopje-bench-cpu    delete the kept Workers and their Store (the owner's word only)
 //     selfcheck                           the local check of chain, oracle, ordinals and recovery (wrangler dev)
+//     unlock                              remove the lock a command left when it and every wrangler it started have
+//                                         exited (or the lock is empty or unreadable); run it alone, and nothing else
+//                                         changes: the next command's recovery resolves the journal
 //   --target <qualification Worker> runs a command on that Worker's Store and state (`qualify delete` needs it);
 //   --fault prefault and --drop-unidentified (Q3b) only there. --approved-writes <rows> carries the owner's approval
 //   past the month's limit (state.mjs chargeSpend); only a Worker `qualify create` made is exempt. A `--synthetic` or
 //   fault measure writes no record; a qualification's records stay in its state directory, and verify never reads them.
 //
-// Every command but `status`, `verify` and the deletions (`qualify delete`, `cleanup`, `retire`) first takes the lock
-// and resolves a pending journal (recover), after fencing the Store with a new operation id (A8: every write carries
+// A lock is never taken over: a command finding one is refused, and once its holder has exited the owner runs `unlock`.
+// Every command but `status`, `verify`, `unlock` and the deletions (`qualify delete`, `cleanup`, `retire`) first takes
+// the lock and resolves a pending journal (recover), after fencing the Store with a new operation id (A8: every write carries
 // its operation's id, and a dead operation's calls still in flight are refused):
 //   seed, before a prepare was sent: a Store that is not empty stops for the owner, on every later command too;
 //   seed, while preparing: abandoned, restarted in a fresh Store name from the journaled catalog;
@@ -91,6 +95,7 @@ import {
   monotonicNow,
   readJson,
   releaseLock,
+  unlock,
   removeDurable,
   resultFile,
   stateRoot,
@@ -2050,6 +2055,11 @@ export async function main(argv, deps = {}) {
     switch (command) {
       case "status":
         return status(ctx);
+      case "unlock": {
+        const done = unlock(ctx.root, ctx.isAlive);
+        ctx.log(`unlock: ${done}`);
+        return done;
+      }
       case "verify": {
         const result = verify(ctx, { ref: required(values.ref, "--ref"), digest: required(values.digest, "--digest") });
         if (!result.ok) {
@@ -2196,6 +2206,15 @@ async function selfcheck(repo) {
     }
     log("crashed after arming the normal path; the lock and the journal name an exited process");
     status(ctx);
+    // The lock is never taken over: the next command is refused until the owner runs unlock.
+    let refused = "";
+    try {
+      await locked(ctx, (c) => measure(c, { ref: "HEAD" }));
+    } catch (error) {
+      refused = String(error);
+    }
+    log(`a measure while the lock is left: ${refused === "" ? "ran (wrong)" : `refused (${refused})`}`);
+    log(`unlock: ${unlock(root, alive)}`);
     const blocked = verify(ctx, { ref: "HEAD", digest: first.digest });
     log(`verify while the journal is pending: ${blocked.ok ? "passed (wrong)" : `refused (${blocked.why})`}`);
     const second = await locked(ctx, (c) => measure(c, { ref: "HEAD" }));
@@ -2203,8 +2222,14 @@ async function selfcheck(repo) {
     const verified = verify(ctx, { ref: "HEAD", digest: second.digest });
     log(`verify: ${verified.ok ? "passed" : `refused (${verified.why})`}`);
     log(`done in ${Math.round((Date.now() - started) / 1000)} s`);
-    const result = { first: first.verdict, second: second.verdict, verified: verified.ok, blocked: !blocked.ok };
-    const expected = { first: "pass", second: "pass", verified: true, blocked: true };
+    const result = {
+      first: first.verdict,
+      second: second.verdict,
+      verified: verified.ok,
+      blocked: !blocked.ok,
+      lockLeft: refused.includes("has exited"),
+    };
+    const expected = { first: "pass", second: "pass", verified: true, blocked: true, lockLeft: true };
     if (JSON.stringify(result) !== JSON.stringify(expected)) {
       throw new Error(`the self-check expected ${JSON.stringify(expected)}, got ${JSON.stringify(result)}`);
     }
