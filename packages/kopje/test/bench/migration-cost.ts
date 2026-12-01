@@ -5,6 +5,7 @@ import { MIGRATIONS } from "../../src/db/migrations";
 import { MAX_REMOTE_PINS } from "../../src/domain/remote-collections";
 import { MAX_RUNNING_REFRESHES } from "../../src/domain/reply-walk-reads";
 import { WALK_STATUSES } from "../../src/domain/reply-walks";
+import { REFERENCING_TABLES_SQL } from "../../src/platform/store-kernel";
 import { BUILD, freshStore, testKernel, upgradeAll } from "../helpers";
 import { alarmRecorder } from "../upgrade-observe";
 import {
@@ -20,6 +21,7 @@ import {
   summarizeSeed,
   WITHDRAWN_QUOTES,
 } from "./seed";
+import { timed, upgradeSteps } from "./steps";
 
 // The migration cost benchmark (RELEASING.md): pending migration files applied to a
 // large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The upgrade
@@ -35,7 +37,10 @@ import {
 // timed run under such a marker after it (which checks only, the files being applied);
 // otherwise the upgrade itself. It is reported, not judged: a real retry applies only the files left, so the estimate
 // overstates it. An estimate past the budget is not fixed by dropping a declaration, which adds the same checks to the
-// upgrade.
+// upgrade. That run must check each table REFERENCING_TABLES_SQL lists, in its order, and nothing else, the last
+// check finishing the upgrade. The output's steps time each step on its own ({path, phase, name, ms},
+// test/bench/steps.ts; path 'normal' for the upgrade, 'marker' for that run), and its seed gives the rows the seed's
+// statements wrote (their rowsWritten, summed) and the database's size after them.
 // Measure each file before its PR merges and the complete pending range before the release branch
 // merges (RELEASING.md). Record file measurements in migration headers and PR descriptions.
 // Upgrade overhead grows with the representative Store and varies with competing machine load;
@@ -109,9 +114,11 @@ it("applies the migration to the benchmark store within the budget", async () =>
     const sql = state.storage.sql;
     const has = schemaProbe(sql);
     const plan = planSeed({ at, last, scale, withdrawnQuotes, sharedHandles, has });
+    let rowsWritten = 0;
     for (const statement of plan.statements) {
-      runSeedStatement(state.storage, statement);
+      rowsWritten += runSeedStatement(state.storage, statement);
     }
+    const seed = { rowsWritten, databaseSize: sql.databaseSize };
     const { pinsPending, descriptionsPending, capPending } = plan;
     const count = (table: string) => sql.exec<{ n: number }>(`SELECT count(*) AS n FROM ${table}`).one().n;
     const heldPast = () => heldPastCount(sql);
@@ -121,19 +128,14 @@ it("applies the migration to the benchmark store within the budget", async () =>
     const seeded = summarizeSeed(sql, plan);
     expect(sql.exec("SELECT count(*) AS n FROM kopje_migrations").one().n).toBe(at);
 
-    // The files, through the kernel, as an upgrade applies them: its steps, run back to back.
-    // Date.now() moves only between I/O events: the clock is read across an await on each side (header).
-    const timed = async <T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> => {
-      await scheduler.wait(1);
-      const started = Date.now();
-      const value = await run();
-      await scheduler.wait(1);
-      return { value, ms: Date.now() - started - 1 };
-    };
+    // The files, through the kernel, as an upgrade applies them: its steps, run back to back, each timed (header).
     const migrations = MIGRATIONS.slice(0, last + 1);
     const logs: Record<string, unknown>[] = [];
-    const { value: result, ms } = await timed(() =>
-      upgradeAll(testKernel(shifted, migrations, { log: (entry) => logs.push(entry) })),
+    const {
+      value: { result, steps },
+      ms,
+    } = await timed(() =>
+      upgradeSteps(testKernel(shifted, migrations, { log: (entry) => logs.push(entry) }), logs, "normal"),
     );
     const foreignKeyCheck = logs.find((entry) => entry.event === "kopje.store.upgrade.start")?.foreignKeyCheck;
     const jamoLeft = jamoKeys();
@@ -287,6 +289,8 @@ it("applies the migration to the benchmark store within the budget", async () =>
           ms,
           foreignKeyCheck,
           retryEstimateMs: ms,
+          steps,
+          seed,
           jamoLeft,
           pinsLeft,
           descriptions,
@@ -314,12 +318,22 @@ it("applies the migration to the benchmark store within the budget", async () =>
       JSON.stringify({ build: BUILD, bookmark: result.bookmark, at: 0, plan: null, step: null }),
     );
     const retryLogs: Record<string, unknown>[] = [];
-    const { value: resumed, ms: resumedMs } = await timed(() =>
-      upgradeAll(testKernel(shifted, migrations, { log: (entry) => retryLogs.push(entry) })),
+    const {
+      value: { result: resumed, steps: retrySteps, doneLogged },
+      ms: resumedMs,
+    } = await timed(() =>
+      upgradeSteps(testKernel(shifted, migrations, { log: (entry) => retryLogs.push(entry) }), retryLogs, "marker"),
     );
-    // It took the marker's path: a check of every table, and the bookmark the marker kept.
+    // It took the marker's path, with the bookmark the marker kept: a check of each table the upgrade checks, in its
+    // order (REFERENCING_TABLES_SQL), and nothing else, the last one finishing the upgrade.
     expect(resumed).toEqual({ ok: true, done: true, bookmark: result.bookmark, applied: [] });
-    expect(retryLogs).toContainEqual(expect.objectContaining({ event: "kopje.store.upgrade.step", phase: "verify" }));
+    const referencing = sql
+      .exec<{ name: string }>(REFERENCING_TABLES_SQL)
+      .toArray()
+      .map((row) => row.name);
+    expect(referencing.length).toBeGreaterThan(1);
+    expect(retrySteps.map((step) => [step.phase, step.name])).toEqual(referencing.map((name) => ["verify", name]));
+    expect(doneLogged).toBe(true);
     await state.storage.deleteAlarm();
     return {
       plan,
@@ -329,6 +343,8 @@ it("applies the migration to the benchmark store within the budget", async () =>
         ms,
         foreignKeyCheck,
         retryEstimateMs: ms + resumedMs,
+        steps: [...steps, ...retrySteps],
+        seed,
         jamoLeft,
         pinsLeft,
         descriptions,
@@ -555,7 +571,8 @@ it("applies the migration to the benchmark store within the budget", async () =>
     ]);
     expect(measured.foreignKeyCheck).toBe("store");
   }
-  const { ms, foreignKeyCheck, retryEstimateMs } = measured;
+  const { ms, foreignKeyCheck, retryEstimateMs, steps, seed } = measured;
+  // scripts/kopje-bench-range.sh reads this line, its keys in this order.
   console.log(
     JSON.stringify({
       migrations: applied,
@@ -566,13 +583,10 @@ it("applies the migration to the benchmark store within the budget", async () =>
       budgetMs,
       foreignKeyCheck,
       retryEstimateMs,
+      steps,
+      seed,
     }),
   );
-  if (scale >= 1 && foreignKeyCheck === "skipped") {
-    // The retry's whole-Store check reads every reference of the full store: a retry no slower than the upgrade
-    // did not run it.
-    expect(retryEstimateMs).toBeGreaterThan(ms);
-  }
   // KOPJE_BENCH_REPORT_ONLY: CI judges the median of several runs against the budget (scripts/kopje-bench-range.sh).
   if (scale >= 1 && !inject("benchReportOnly")) {
     expect(ms).toBeLessThanOrEqual(budgetMs);
