@@ -1,0 +1,6 @@
+{
+  "afterBookmark": { "ledger": "previous", "marker": true, "hold": false, "alarm": true, "latch": true },
+  "finished": { "ledger": "target", "marker": false, "hold": false, "alarm": false, "latch": true },
+  "holdBeforeMarker": { "ledger": "previous", "marker": false, "hold": true, "alarm": false, "latch": true },
+  "heldVerify": { "ledger": "target", "marker": true, "hold": true, "alarm": false, "latch": true }
+}

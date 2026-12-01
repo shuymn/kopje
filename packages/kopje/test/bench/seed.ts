@@ -1138,7 +1138,7 @@ export function runSeedPlan(storage: DurableObjectStorage, plan: SeedPlan): numb
 }
 
 // Runs one statement in a transaction of its own and answers the rows it wrote (its cursor's rowsWritten).
-function runSeedStatement(storage: DurableObjectStorage, { sql: query, params }: SeedStatement): number {
+export function runSeedStatement(storage: DurableObjectStorage, { sql: query, params }: SeedStatement): number {
   // Numbers are bound as REAL by workerd, which SQLite's % keeps REAL: every number is cast to an integer first.
   return storage.transactionSync(() => {
     const cursor = storage.sql.exec(

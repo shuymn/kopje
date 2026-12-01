@@ -1,7 +1,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { expect, inject, it } from "vitest";
 
-import { MIGRATIONS } from "../../src/db/migrations";
+import { syntheticCatalog } from "../../bench/migration-cpu/synthetic";
+import { MIGRATIONS as SHIPPED } from "../../src/db/migrations";
 import { MAX_REMOTE_PINS } from "../../src/domain/remote-collections";
 import { MAX_RUNNING_REFRESHES } from "../../src/domain/reply-walk-reads";
 import { WALK_STATUSES } from "../../src/domain/reply-walks";
@@ -52,6 +53,9 @@ import { checkRecorder, timed, upgradeSteps } from "./steps";
 //   KOPJE_BENCH_SHARED_HANDLES=0.1 pnpm --filter kopje bench:migration
 //                                                                  one remote account in ten sharing an address (the
 //                                                                  rows 0096_remote_handles rewrites)
+//   KOPJE_BENCH_SYNTHETIC=q8 pnpm --filter kopje bench:migration   Q8 of #1761: the shipped catalog and its
+//                                                                  qualification-only workload after it, the newest
+//                                                                  (bench/migration-cpu/synthetic.ts)
 //   KOPJE_BENCH_FROM=0040_report_notifications pnpm --filter kopje bench:migration
 //                                                                  a release: every file from 0040 to the newest (or
 //                                                                  to KOPJE_BENCH_MIGRATION) in one upgrade. Run it
@@ -82,10 +86,13 @@ declare module "vitest" {
     benchReportOnly: boolean;
     benchWithdrawnQuotes: string;
     benchSharedHandles: string;
+    benchSynthetic: string;
   }
 }
 
 it("applies the migration to the benchmark store within the budget", async () => {
+  // The shipped catalog, or it and a qualification-only workload after it (bench/migration-cpu/synthetic.ts, Q8).
+  const MIGRATIONS = syntheticCatalog(SHIPPED, inject("benchSynthetic"));
   const name = inject("benchMigration") || MIGRATIONS.at(-1)!.name;
   const scale = Number(inject("benchScale") || "1");
   const last = MIGRATIONS.findIndex((migration) => migration.name === name);

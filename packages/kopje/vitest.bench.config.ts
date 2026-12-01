@@ -20,6 +20,7 @@ export default defineConfig({
       benchReportOnly: Boolean(process.env.KOPJE_BENCH_REPORT_ONLY),
       benchWithdrawnQuotes: process.env.KOPJE_BENCH_WITHDRAWN_QUOTES ?? "",
       benchSharedHandles: process.env.KOPJE_BENCH_SHARED_HANDLES ?? "",
+      benchSynthetic: process.env.KOPJE_BENCH_SYNTHETIC ?? "",
     },
   },
 });
