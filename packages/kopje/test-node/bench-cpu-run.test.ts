@@ -776,6 +776,39 @@ describe("a promote (C19, A1)", () => {
     expect(journalOf(w)).toBeNull();
   });
 
+  it("reports a last step retried after it committed, and leaves the journal for recovery to finish", async () => {
+    const w = await measured();
+    w.cloud.store("kept").onStep = (_path, _i, n) => (n === 4 ? { retry: "rejected" } : undefined);
+    expect(await rejection(locked(w.ctx, (c) => promote(c, { tag: TAG })))).toMatch(
+      /the promote's chain ended by rejected \(a platform retry at ordinal 5\); the journal stays pending \(.*\); the next command's recovery decides/,
+    );
+    expect(journalOf(w)).not.toBeNull();
+    expect(baselineOf(w).tag).not.toBe(TAG);
+    w.cloud.store("kept").onStep = null;
+    await recoverAfterCrash(w);
+    expect(journalOf(w)).toBeNull();
+    expect(baselineOf(w)).toMatchObject({ ledger: head, tag: TAG });
+  });
+
+  it("reports a retry rejected between its last poll and its disarm", async () => {
+    const w = await measured();
+    const store = w.cloud.store("kept");
+    w.cloud.beforeCall = (_store, method) => {
+      const run = store.state.latch?.run;
+      if (method === "disarm" && run !== undefined) {
+        store.state.rejected[run] = 5;
+      }
+    };
+    expect(await rejection(locked(w.ctx, (c) => promote(c, { tag: TAG })))).toMatch(
+      /ended by rejected \(a platform retry at ordinal 5\); the journal stays pending/,
+    );
+    expect(journalOf(w)).not.toBeNull();
+    w.cloud.beforeCall = null;
+    await recoverAfterCrash(w);
+    expect(journalOf(w)).toBeNull();
+    expect(baselineOf(w)).toMatchObject({ ledger: head, tag: TAG });
+  });
+
   it("does nothing for a tag without migrations", async () => {
     const w = await seeded();
     expect(await locked(w.ctx, (c) => promote(c, { tag: "kopje-v0.2.1" }))).toBeNull();
@@ -1220,6 +1253,21 @@ describe("arming, restoring and the Store's own counts", () => {
     const result = (await main(["qualify", "restore-check", ...target], deps)) as { late: number };
     expect(result).toEqual({ late: 0 });
     expect(q.cloud.methods()).toContain("restore");
+  });
+
+  it("restore-checks a Worker whose apply was seen in the same poll as a rejected retry", async () => {
+    const q = world();
+    const target = ["--target", "kopje-bench-cpu-qual-0a1b2c3d"];
+    const deps = cliDeps(q);
+    await main(["seed", ...target, "--tag", "kopje-v0.2.0", "--scale", "0.001"], deps);
+    Object.assign(q.cloud, { build: head.slice(0, 4) });
+    for (const store of q.cloud.stores.values()) {
+      // The apply commits, and its invocation is then retried and rejected.
+      store.onStep = (_path, invocation) => (invocation.phase === "apply" ? { retry: "rejected" } : undefined);
+    }
+    const result = (await main(["qualify", "restore-check", ...target], deps)) as { late: number };
+    expect(result).toEqual({ late: 0 });
+    expect(q.cloud.methods()).toEqual(expect.arrayContaining(["restore", "bookmarkAt"]));
   });
 
   it("records each step by path, phase and name", async () => {
@@ -1765,6 +1813,40 @@ describe("a seed that recovery finished", () => {
 });
 
 describe("a measured chain's wait (no call to the Store while it runs)", () => {
+  it.each(["rejected", "recovered"] as const)(
+    "ends at once on a platform retry the harness rejected, by reason rejected (recovery %s)",
+    async (retry) => {
+      const w = await seeded();
+      w.cloud.store("kept").onStep = (path, _i, n) =>
+        path === "normal" && n === 2 ? { retry, row: { outcome: "exceededCpu" } } : undefined;
+      let armedAt = -1;
+      let stateReadAt = -1;
+      const call = w.cloud.call.bind(w.cloud);
+      w.cloud.call = (store: string, method: string, args: unknown[]) => {
+        if (method === "start" && armedAt < 0) {
+          armedAt = w.cloud.clock;
+        } else if (method === "state" && armedAt >= 0 && stateReadAt < 0) {
+          stateReadAt = w.cloud.clock;
+        }
+        return call(store, method, args);
+      };
+      const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+      const normal = record.paths.normal!;
+      expect(normal.verdict).toBe("failed");
+      expect(normal.failed).toEqual(
+        expect.arrayContaining([
+          "ordinal 2: outcome exceededCpu",
+          "the chain ended by rejected",
+          "the Store rejected a platform retry at ordinal 3",
+        ]),
+      );
+      expect(normal.failed).not.toContain(EARLY);
+      // The first Store read is the one after the witnessed end: no stall, no deadline.
+      expect(stateReadAt - armedAt).toBeLessThan(w.ctx.timings.stallMs);
+      expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
+    },
+  );
+
   it("reads the Store only once the Tail witnessed the chain's end", async () => {
     const w = await seeded();
     expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");

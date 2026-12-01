@@ -482,14 +482,16 @@ export async function pollChain(ctx, store, run, ended, deadlineMs) {
       throw new Error("interrupted");
     }
     const state = await stateOf(ctx, store, run);
+    // A rejected retry ends the chain whatever ran before it: a last step that committed and was then retried leaves
+    // the chain looking ended.
+    if (state.rejected !== null) {
+      return { state, reason: "rejected" };
+    }
     if (ended(state)) {
       return { state, reason: "ended" };
     }
     if (state.hold !== null) {
       return { state, reason: "hold" };
-    }
-    if (state.rejected !== null) {
-      return { state, reason: "rejected" };
     }
     if (ctx.now() >= until) {
       return { state, reason: "deadline" };
@@ -766,14 +768,15 @@ async function awaitChain(ctx, store, ids, ended, since, calls = []) {
         await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
         continue;
       }
+      // A rejected retry ends the chain whatever ran after it.
+      if (state.rejected !== null) {
+        return { state, reason: "rejected", earlyRead };
+      }
       if (ended(state)) {
         return { state, reason: "ended", earlyRead };
       }
       if (state.hold !== null) {
         return { state, reason: "hold", earlyRead };
-      }
-      if (state.rejected !== null) {
-        return { state, reason: "rejected", earlyRead };
       }
       quietSince = ctx.clock();
     }
@@ -1703,6 +1706,12 @@ export async function promote(ctx, { tag, approved }) {
   crashPoint(ctx, "promote-armed");
   const polled = await pollChain(ctx, baseline.store, journal.run, normalEnded(entry.catalog), ctx.timings.chainMs);
   crashPoint(ctx, "promote-ended");
+  if (polled.reason === "rejected") {
+    throw new Error(
+      `incident: the promote's chain ended by rejected (a platform retry at ordinal ${polled.state.rejected}); the ` +
+        `journal stays pending (${journalFile(ctx.root)}); the next command's recovery decides on the Store's state`,
+    );
+  }
   if (polled.reason !== "ended") {
     throw new Error(
       `incident: the promote's chain ended by ${polled.reason}; the journal stays pending ` +
@@ -1710,7 +1719,15 @@ export async function promote(ctx, { tag, approved }) {
     );
   }
   await fenced(ctx, journal, "disarm", []);
-  const n = (await stateOf(ctx, baseline.store, journal.run)).n ?? 0;
+  const after = await stateOf(ctx, baseline.store, journal.run);
+  // A retry the harness rejected between the last poll and the disarm.
+  if (after.rejected !== null) {
+    throw new Error(
+      `incident: the promote's chain ended by rejected (a platform retry at ordinal ${after.rejected}); the journal ` +
+        `stays pending (${journalFile(ctx.root)}); the next command's recovery decides on the Store's state`,
+    );
+  }
+  const n = after.n ?? 0;
   const rows = await ctx.cloud.events(started - WINDOW_SLACK_MS);
   const window = { run: journal.run, ...pathWindow(started, ctx.now()), versionId: null, objectId: null };
   const ours = bindTraces(rows, window).ours;
@@ -1844,7 +1861,8 @@ async function restoreCheck(ctx, approved) {
   const restoredAt = ctx.now();
   await restoreVerified(ctx, journal, baseline.ledger);
   closeJournal(ctx);
-  if (polled.reason !== "ended") {
+  // Whether a file was applied is the Store's own state: a poll may report a rejected retry after an apply.
+  if (!applied(polled.state)) {
     throw new Error(`restore-check: no file was seen applied before the restore (the chain ended by ${polled.reason})`);
   }
   ctx.log(`watching for alarm traces for ${ctx.timings.lateMs / 1000} s`);

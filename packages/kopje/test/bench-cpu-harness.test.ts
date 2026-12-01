@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import {
+  chainEndWitnessed,
   evaluatePath,
   expectedInvocations,
   finalStateProblems,
@@ -245,25 +246,114 @@ describe("the harness's alarm", () => {
     expect(seen.ran.ledgerCount).toBe(2);
   });
 
-  it("rejects a platform retry after counting it, before any kernel work", async () => {
+  it("rejects a platform retry of an admitted delivery after counting it, before any kernel work", async () => {
     const store = freshStore();
-    for (const info of [
+    for (const [i, info] of [
       { isRetry: true, retryCount: 0 },
       { isRetry: false, retryCount: 1 },
-    ]) {
+    ].entries()) {
+      // A run of its own each: the prefault fires once per run.
+      const run = `${i}`.padStart(32, "a");
       const seen = await runInDurableObject(store, async (_instance, state) => {
         await state.storage.deleteAll();
-        const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
-        await arm(driven.harness, RUN, "normal", 3);
-        const from = driven.logs.length;
-        await driven.harness.alarm({ ...info, scheduledTime: slotOf(state)!.at });
-        const after = await driven.harness.state(RUN);
+        const { base, range } = RANGES.undeclared!;
+        await prepared(state, base, range);
+        const logs: Record<string, unknown>[] = [];
+        const harness = new Harness(alarmRecorder(state).state, {
+          build: BUILD,
+          migrations: [...base, ...range],
+          log: (entry) => logs.push(entry),
+          fault: "prefault",
+        });
+        await harness.start(OP, run, "normal", 3);
+        const at = slotOf(state)!.at;
+        // The first delivery is admitted, then fails before its ordinal (the qualification's fault).
+        const failed = await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at }).then(
+          () => null,
+          (error: unknown) => String(error),
+        );
+        const from = logs.length;
+        await harness.alarm({ ...info, scheduledTime: at });
+        const after = await harness.state(run);
         await state.storage.deleteAlarm();
-        return { logs: driven.logs.slice(from), after };
+        return { failed, logs: logs.slice(from), after, slot: slotOf(state) ?? null };
       });
-      expect(seen.logs).toEqual([expect.objectContaining({ event: "bench.alarm", run: RUN, n: 1, ...info })]);
-      expect(seen.after).toMatchObject({ n: 1, rejected: 1, marker: null, ledgerCount: 1 });
+      expect(seen.failed).toMatch(/the qualification fault/);
+      expect(seen.logs).toEqual([expect.objectContaining({ event: "bench.alarm", run, n: 1, ...info })]);
+      expect(seen.after).toMatchObject({ n: 1, rejected: 1, marker: null, ledgerCount: 1, stale: 0 });
+      // The run's alarm went with the rejection.
+      expect(seen.slot).toBeNull();
     }
+  });
+
+  it("counts as stale a retry of a time this run never admitted, such as another run's", async () => {
+    const store = freshStore();
+    const seen = await runInDurableObject(store, async (_instance, state) => {
+      await state.storage.deleteAll();
+      const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+      await arm(driven.harness, OTHER_RUN, "normal", 3);
+      const earlier = slotOf(state)!.at;
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: earlier });
+      await driven.harness.disarm(OP);
+      await state.storage.deleteAlarm();
+      state.storage.kv.delete("slot");
+      // As the earlier run's restore leaves it: no marker.
+      state.storage.sql.exec("DELETE FROM kopje_state WHERE name = 'upgrade'");
+      await arm(driven.harness, RUN, "normal", 3);
+      // The earlier run's retry, delayed until this run is armed.
+      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: earlier });
+      const after = await driven.harness.state(RUN);
+      await driven.harness.disarm(OP);
+      await state.storage.deleteAlarm();
+      return after;
+    });
+    expect(seen).toMatchObject({ n: 0, rejected: null, stale: 1 });
+  });
+
+  it("rejects a platform retry of a slot the kernel has since moved as a retry, not as a stale slot", async () => {
+    const store = freshStore();
+    const seen = await runInDurableObject(store, async (_instance, state) => {
+      await state.storage.deleteAll();
+      const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+      await arm(driven.harness, RUN, "normal", 3);
+      const first = slotOf(state)!.at;
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: first });
+      // The kernel set its next alarm (as it reserves a recovery one before each step's work, #1761 Q3).
+      const moved = slotOf(state)!.at;
+      const from = driven.logs.length;
+      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: first });
+      const after = await driven.harness.state(RUN);
+      const slot = slotOf(state) ?? null;
+      const logs = driven.logs.slice(from);
+      // The recovery alarm, queued before the rejection deleted it, and its slot as it stood: it never reaches the
+      // kernel.
+      state.storage.kv.put("slot", { at: moved, setAt: 0 });
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: moved });
+      const later = await driven.harness.state(RUN);
+      await driven.harness.disarm(OP);
+      await state.storage.deleteAlarm();
+      return { first, moved, logs, after, slot, later };
+    });
+    expect(seen.moved).not.toBe(seen.first);
+    expect(seen.logs).toEqual([
+      expect.objectContaining({ event: "bench.alarm", run: RUN, n: 2, isRetry: true, retryCount: 1 }),
+    ]);
+    expect(seen.after).toMatchObject({ n: 2, rejected: 2, stale: 0 });
+    expect(seen.slot).toBeNull();
+    expect(seen.later).toMatchObject({ n: 2, rejected: 2, stale: 1, ledgerCount: seen.after.ledgerCount });
+    // The driver's wait ends at once: the retry's trace witnesses the chain's end, and the Store reports the rejection.
+    const row: TraceRow = {
+      eventTimestamp: 1,
+      scheduledTime: seen.first,
+      cpuTime: 1,
+      wallTime: 1,
+      outcome: "ok",
+      truncated: false,
+      scriptVersionId: null,
+      durableObjectId: null,
+      logs: seen.logs,
+    };
+    expect(chainEndWitnessed([row], { run: RUN, versionId: null, objectId: null })).toBe(true);
   });
 
   it("hands the local stand-in for the Tail each invocation's own entries, without CPU time", async () => {
@@ -454,14 +544,16 @@ describe("the harness's alarm", () => {
         await state.storage.deleteAll();
         const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
         await arm(driven.harness, RUN, "normal", 3);
-        await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: slotOf(state)!.at });
+        const first = slotOf(state)!.at;
+        await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: first });
+        await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: first });
         driven.harness.noteRequest("disarm");
         const after = await driven.harness.state(RUN);
         await driven.harness.disarm(OP);
         await state.storage.deleteAlarm();
         return after;
       });
-      expect(seen).toMatchObject({ rejected: 1, overlaps: null });
+      expect(seen).toMatchObject({ rejected: 2, overlaps: null });
     });
   });
 
@@ -472,7 +564,8 @@ describe("the harness's alarm", () => {
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       await arm(driven.harness, RUN, "normal", 3);
       const at = slotOf(state)!.at;
-      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: at - 2 });
+      // A platform retry is rejected as one only of a time the run admitted (above); these are first deliveries.
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at - 2 });
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at + 1 });
       await driven.harness.alarm(undefined);
       state.storage.kv.delete("slot");
