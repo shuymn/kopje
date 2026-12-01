@@ -141,12 +141,21 @@ export function wrangler(state, cwd, args, env) {
   return new Promise((done) => {
     const child = spawn(process.execPath, [WRANGLER, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const pid = child.pid;
-    if (pid !== undefined) {
-      noteChild(state, process.pid, pid, true);
-      child.on("close", () => noteChild(state, process.pid, pid, false));
-    }
     /** @type {Buffer[]} */
     const output = [];
+    if (pid !== undefined) {
+      try {
+        noteChild(state, process.pid, pid, true);
+      } catch (error) {
+        // Unrecorded, the child could outlive this command unseen by the lock: stop it, and answer only once it is gone.
+        child.kill("SIGKILL");
+        child.on("close", (_code, signal) =>
+          done({ code: null, output: `wrangler's pid could not be recorded (${String(error)}); stopped by ${signal}` }),
+        );
+        return;
+      }
+      child.on("close", () => noteChild(state, process.pid, pid, false));
+    }
     child.stdout.on("data", (d) => output.push(/** @type {Buffer} */ (d)));
     child.stderr.on("data", (d) => output.push(/** @type {Buffer} */ (d)));
     child.on("error", (error) => done({ code: null, output: String(error) }));

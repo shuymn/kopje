@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -366,6 +366,20 @@ describe("a wrangler process in the lock", () => {
       expect((await ran).code).toBe(0);
       expect(lock().children).toEqual([]);
       releaseLock(dir, process.pid);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is stopped, and answered only once gone, when its pid cannot be recorded", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-cpu-lock-"));
+    try {
+      takeLock(dir, process.pid, () => false);
+      // The lock's next write lands on a directory and fails.
+      mkdirSync(join(dir, "lock.tmp"));
+      const ran = await wrangler(dir, dir, ["--version"], { ...process.env, WRANGLER_SEND_METRICS: "false" });
+      expect(ran.code).toBeNull();
+      expect(ran.output).toMatch(/could not be recorded .*; stopped by SIGKILL$/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
