@@ -780,7 +780,7 @@ describe("a promote (C19, A1)", () => {
     const w = await measured();
     w.cloud.store("kept").onStep = (_path, _i, n) => (n === 4 ? { retry: "rejected" } : undefined);
     expect(await rejection(locked(w.ctx, (c) => promote(c, { tag: TAG })))).toMatch(
-      /the promote's chain ended by rejected; the journal stays pending/,
+      /the promote's chain ended by rejected \(a platform retry at ordinal 5\); the journal stays pending \(.*\); the next command's recovery decides/,
     );
     expect(journalOf(w)).not.toBeNull();
     expect(baselineOf(w).tag).not.toBe(TAG);
@@ -1253,6 +1253,21 @@ describe("arming, restoring and the Store's own counts", () => {
     const result = (await main(["qualify", "restore-check", ...target], deps)) as { late: number };
     expect(result).toEqual({ late: 0 });
     expect(q.cloud.methods()).toContain("restore");
+  });
+
+  it("restore-checks a Worker whose apply was seen in the same poll as a rejected retry", async () => {
+    const q = world();
+    const target = ["--target", "kopje-bench-cpu-qual-0a1b2c3d"];
+    const deps = cliDeps(q);
+    await main(["seed", ...target, "--tag", "kopje-v0.2.0", "--scale", "0.001"], deps);
+    Object.assign(q.cloud, { build: head.slice(0, 4) });
+    for (const store of q.cloud.stores.values()) {
+      // The apply commits, and its invocation is then retried and rejected.
+      store.onStep = (_path, invocation) => (invocation.phase === "apply" ? { retry: "rejected" } : undefined);
+    }
+    const result = (await main(["qualify", "restore-check", ...target], deps)) as { late: number };
+    expect(result).toEqual({ late: 0 });
+    expect(q.cloud.methods()).toEqual(expect.arrayContaining(["restore", "bookmarkAt"]));
   });
 
   it("records each step by path, phase and name", async () => {

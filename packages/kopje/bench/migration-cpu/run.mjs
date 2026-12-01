@@ -1706,6 +1706,12 @@ export async function promote(ctx, { tag, approved }) {
   crashPoint(ctx, "promote-armed");
   const polled = await pollChain(ctx, baseline.store, journal.run, normalEnded(entry.catalog), ctx.timings.chainMs);
   crashPoint(ctx, "promote-ended");
+  if (polled.reason === "rejected") {
+    throw new Error(
+      `incident: the promote's chain ended by rejected (a platform retry at ordinal ${polled.state.rejected}); the ` +
+        `journal stays pending (${journalFile(ctx.root)}); the next command's recovery decides on the Store's state`,
+    );
+  }
   if (polled.reason !== "ended") {
     throw new Error(
       `incident: the promote's chain ended by ${polled.reason}; the journal stays pending ` +
@@ -1855,7 +1861,8 @@ async function restoreCheck(ctx, approved) {
   const restoredAt = ctx.now();
   await restoreVerified(ctx, journal, baseline.ledger);
   closeJournal(ctx);
-  if (polled.reason !== "ended") {
+  // Whether a file was applied is the Store's own state: a poll may report a rejected retry after an apply.
+  if (!applied(polled.state)) {
     throw new Error(`restore-check: no file was seen applied before the restore (the chain ended by ${polled.reason})`);
   }
   ctx.log(`watching for alarm traces for ${ctx.timings.lateMs / 1000} s`);
