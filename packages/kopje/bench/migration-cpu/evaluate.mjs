@@ -79,7 +79,7 @@ export function expectedInvocations({ path, pending, declared, referencing }) {
 /**
  * @typedef {{ eventTimestamp: number | null, scheduledTime: number | null, cpuTime: unknown, wallTime: unknown,
  *   outcome: string, truncated?: boolean, scriptVersionId: string | null, durableObjectId: string | null,
- *   logs: Record<string, unknown>[] }} TraceRow
+ *   logs: Record<string, unknown>[], kind?: "other" }} TraceRow
  */
 
 /**
@@ -94,6 +94,10 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
   const unidentified = [];
   let other = 0;
   for (const row of rows) {
+    if (row.kind === "other") {
+      // Not an alarm invocation: shown only by a measure's diagnostic.
+      continue;
+    }
     const foreign =
       (row.scriptVersionId !== null && versionId !== null && row.scriptVersionId !== versionId) ||
       (row.durableObjectId !== null && objectId !== null && row.durableObjectId !== objectId);

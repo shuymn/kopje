@@ -265,12 +265,31 @@ async function ownership(run, dir, env, name, owner) {
 }
 
 /**
+ * Whether the Worker at `url` serves: its own refusal of a request without the token (403 "forbidden"), not the 404
+ * page workers.dev answers for a URL that does not serve yet.
+ * @param {string} url
+ */
+async function serves(url) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    return response.status === 403 && (await response.text()) === "forbidden";
+  } catch {
+    return false;
+  }
+}
+
+// How long a fresh deploy's URLs may take to serve, and how often they are tried.
+const SERVE_WAIT_MS = 180_000;
+const SERVE_POLL_MS = 3_000;
+
+/**
  * The Workers on Cloudflare.
- * @param {{ state: string, token: string, tmp: string, owner: string, run?: Runner }} options `state` keeps where the
- *   Workers answer; `run` runs wrangler (tests pass a fake)
+ * @param {{ state: string, token: string, tmp: string, owner: string, run?: Runner,
+ *   serving?: (url: string) => Promise<boolean>, sleep?: (ms: number) => Promise<unknown> }} options `state` keeps
+ *   where the Workers answer; `run` runs wrangler and `serving` tries a URL (tests pass fakes)
  * @returns {Cloud}
  */
-export function wranglerCloud({ state, token, tmp, owner, run = wrangler }) {
+export function wranglerCloud({ state, token, tmp, owner, run = wrangler, serving = serves, sleep = delay }) {
   const where = join(state, "workers.json");
   /** @returns {{ harness: string, tail: string, versionId: string | null }} */
   const urls = () =>
@@ -312,6 +331,17 @@ export function wranglerCloud({ state, token, tmp, owner, run = wrangler }) {
         }
         mkdirSync(state, { recursive: true, mode: 0o700 });
         writeFileSync(where, JSON.stringify({ ...found, versionId }), { mode: 0o600 });
+        // A fresh workers.dev URL answers 404 for a while after the deploy: no call is made before both serve.
+        for (const url of Object.values(found)) {
+          let waited = 0;
+          while (!(await serving(url))) {
+            if (waited >= SERVE_WAIT_MS) {
+              throw new Error(`${url} did not serve within ${SERVE_WAIT_MS / 1000} s of its deploy`);
+            }
+            await sleep(SERVE_POLL_MS);
+            waited += SERVE_POLL_MS;
+          }
+        }
         return { versionId };
       } finally {
         rmSync(dir, { recursive: true, force: true });

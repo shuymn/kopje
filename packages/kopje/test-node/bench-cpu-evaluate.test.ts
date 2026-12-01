@@ -143,6 +143,16 @@ describe("binding and completeness (C4)", () => {
     expect(judge([...traces(), { ...unarmed(START + 5), logs: [] }]).verdict).toBe("failed");
   });
 
+  it("binds no path to another event's trace carrying kernel entries, in the window or not", () => {
+    const misplaced: TraceRow = {
+      ...trace(ORACLE[1]!, 2),
+      scheduledTime: null,
+      logs: trace(ORACLE[1]!, 2).logs.slice(1),
+      kind: "other",
+    };
+    expect(judge([...traces(), misplaced])).toMatchObject({ verdict: "pass", other: 0 });
+  });
+
   it("fails a platform retry by either field, a kernel attempt above 1, and an outcome other than ok", () => {
     const fails = (row: TraceRow) => {
       const rows = traces();

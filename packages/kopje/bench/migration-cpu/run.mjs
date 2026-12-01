@@ -143,7 +143,7 @@ const TIMINGS = {
  *   names: { harness: string, tail: string }, cloud: Cloud, ship: import("./cloud.mjs").Shipped,
  *   log: (line: string) => void, now: () => number, sleep: (ms: number) => Promise<void>, pid: number,
  *   isAlive: (pid: number) => boolean, random: () => string, signal: { aborted: boolean },
- *   timings: typeof TIMINGS, crash?: (point: string) => void, owner: string,
+ *   timings: typeof TIMINGS, crash?: (point: string) => void, owner: string, recovered?: Journal,
  * }} Ctx
  */
 
@@ -523,6 +523,33 @@ async function collectTraces(ctx, run, n, since) {
 }
 
 /**
+ * Writes the evidence behind a path's failures under the state directory, and answers the file (null with nothing to
+ * show): the raw rows of every ordinal a failure names (each trace claiming it, with all its entries, outcome, CPU and
+ * wall time, scheduled time, truncation and retry fields), the run's stale deliveries, and the harness's other traces
+ * in the path's window that carry a kept entry (an entry the platform attributed to another event).
+ * @param {Ctx} ctx
+ * @param {{ path: string, run: string, failed: string[], rows: TraceRow[], windowStart: number, windowEnd: number }} input
+ */
+function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd }) {
+  const ordinals = new Set(failed.flatMap((line) => [...line.matchAll(/\bordinal (\d+)\b/g)].map((m) => Number(m[1]))));
+  const named = rows.filter((row) => row.kind !== "other" && row.logs[0]?.["run"] === run);
+  const failedRows = named.filter(
+    (row) => row.logs[0]?.["event"] === "bench.stale" || ordinals.has(Number(row.logs[0]?.["n"])),
+  );
+  const other = rows.filter(
+    (row) =>
+      row.kind === "other" &&
+      (row.eventTimestamp === null || (row.eventTimestamp >= windowStart && row.eventTimestamp <= windowEnd)),
+  );
+  if (failedRows.length === 0 && other.length === 0) {
+    return null;
+  }
+  const file = join(ctx.root, "diagnostics", `${run}-${path}.json`);
+  writeDurable(file, { path, run, failed, ordinals: [...ordinals].toSorted((a, b) => a - b), rows: failedRows, other });
+  return file;
+}
+
+/**
  * Arms one path, waits for its chain and its traces, and judges it.
  * @param {Ctx} ctx
  * @param {MeasureJournal} journal
@@ -594,6 +621,14 @@ async function runPath(
     judged.failed.push(`the Store rejected a platform retry at ordinal ${final.rejected}`);
   }
   const verdict = pathVerdict(judged.failed, judged.incomplete);
+  const diagnostic = writeDiagnostic(ctx, {
+    path,
+    run,
+    failed: judged.failed,
+    rows: traces.rows,
+    windowStart,
+    windowEnd,
+  });
   const largest = judged.largest;
   ctx.log(
     `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
@@ -603,6 +638,9 @@ async function runPath(
   );
   for (const line of [...judged.failed, ...judged.incomplete]) {
     ctx.log(`  ${line}`);
+  }
+  if (diagnostic !== null) {
+    ctx.log(`  the raw traces: ${diagnostic}`);
   }
   // Per step, for Q8's pairing by (path, phase, name) with the runner's steps.
   for (const step of judged.steps) {
@@ -1050,6 +1088,17 @@ async function seedStore(ctx, journal) {
  */
 export async function seed(ctx, { tag, scale, reseed, approved }) {
   const existing = readBaseline(ctx);
+  const finished = ctx.recovered;
+  if (
+    existing !== null &&
+    finished !== undefined &&
+    finished.op === (reseed ? "reseed" : "seed") &&
+    finished.tag === tag &&
+    finished.scale === scale
+  ) {
+    ctx.log(`the interrupted ${finished.op} at ${tag}, scale ${scale}, was finished by recovery`);
+    return existing;
+  }
   if (!reseed && existing !== null) {
     throw new Error("the Store is seeded already: a reseed is the owner's decision (reseed)");
   }
@@ -1496,10 +1545,13 @@ export async function locked(ctx, body) {
   takeLock(ctx.root, ctx.pid, ctx.isAlive);
   let crashed = false;
   try {
-    if ((await recover(ctx)) === "retry") {
+    const pending = readJournal(ctx);
+    const recovered = await recover(ctx);
+    if (recovered === "retry") {
       ctx.log("the interrupted promote can be run again");
     }
-    return await body(ctx);
+    // The command learns which operation recovery finished: it may be the very one asked for.
+    return await body(recovered === "done" && pending !== null ? { ...ctx, recovered: pending } : ctx);
   } catch (error) {
     crashed = error instanceof Crash;
     throw error;

@@ -57,9 +57,21 @@ function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}) {
   return { run, seen };
 }
 
-function cloudOver(fake: ReturnType<typeof fakeWrangler>) {
+function cloudOver(
+  fake: ReturnType<typeof fakeWrangler>,
+  serving: (url: string) => Promise<boolean> = () => Promise.resolve(true),
+  sleep: (ms: number) => Promise<unknown> = () => Promise.resolve(),
+) {
   const state = mkdtempSync(join(base, "state-"));
-  return wranglerCloud({ state, token: "t".repeat(64), tmp: join(base, "tmp"), owner: OWNER, run: fake.run });
+  return wranglerCloud({
+    state,
+    token: "t".repeat(64),
+    tmp: join(base, "tmp"),
+    owner: OWNER,
+    run: fake.run,
+    serving,
+    sleep,
+  });
 }
 
 const CONFIGS: Configs = { harness: { name: "h" }, tail: { name: "h-tail" } };
@@ -109,6 +121,27 @@ describe("deploying", () => {
       });
       expect(fake.seen.filter((c) => c.startsWith("deploy --config"))).toHaveLength(2);
     }
+  });
+
+  it("answers once every deployed URL serves, and fails when one never does", async () => {
+    const tries: string[] = [];
+    const ready = cloudOver(fakeWrangler(absent), (url) => {
+      tries.push(url);
+      return Promise.resolve(tries.length > 2);
+    });
+    expect(await ready.deploy(CONFIGS)).toEqual({ versionId: "00000000-0000-0000-0000-000000000000" });
+    expect(tries.length).toBeGreaterThanOrEqual(4);
+    let slept = 0;
+    const never = cloudOver(
+      fakeWrangler(absent),
+      () => Promise.resolve(false),
+      (ms) => {
+        slept += ms;
+        return Promise.resolve();
+      },
+    );
+    await expect(never.deploy(CONFIGS)).rejects.toThrow(/did not serve within 180 s/);
+    expect(slept).toBe(180_000);
   });
 
   it("deploys nothing over a Worker of the same name that another owns", async () => {

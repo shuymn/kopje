@@ -34,8 +34,9 @@ export type FakeState = {
 
 type Chain = { run: string; path: "normal" | "marker"; oracle: Invocation[]; i: number; stopped: boolean };
 
-// What a hook may do to a step: drop its trace, change its trace, hold the Store instead, or stop the chain.
-type StepEffect = { drop?: boolean; row?: Partial<TraceRow>; hold?: boolean; stop?: boolean };
+// What a hook may do to a step: drop its trace, change its trace, log the kernel's entries in another event's trace
+// (a fetch or JS RPC the platform attributed them to), hold the Store instead, or stop the chain.
+type StepEffect = { drop?: boolean; row?: Partial<TraceRow>; misplace?: boolean; hold?: boolean; stop?: boolean };
 
 // The writes that carry an operation id (harness.ts).
 const FENCED = new Set(["prepare", "seedPlan", "seed", "seedFinish", "start", "disarm", "bookmark", "restore"]);
@@ -133,19 +134,23 @@ class FakeStore {
       kernel.push({ event: "kopje.store.upgrade.done" });
     }
     chain.i += 1;
+    const row = (logs: Record<string, unknown>[]): TraceRow => ({
+      eventTimestamp: this.cloud.now(),
+      scheduledTime: this.cloud.now(),
+      cpuTime: 10,
+      wallTime: 12,
+      outcome: "ok",
+      truncated: false,
+      scriptVersionId: null,
+      durableObjectId: null,
+      logs,
+    });
+    const alarm = { event: "bench.alarm", run: chain.run, path: chain.path, n, isRetry: false, retryCount: 0 };
     if (effect.drop !== true) {
-      this.cloud.rows.push({
-        eventTimestamp: this.cloud.now(),
-        scheduledTime: this.cloud.now(),
-        cpuTime: 10,
-        wallTime: 12,
-        outcome: "ok",
-        truncated: false,
-        scriptVersionId: null,
-        durableObjectId: null,
-        logs: [{ event: "bench.alarm", run: chain.run, path: chain.path, n, isRetry: false, retryCount: 0 }, ...kernel],
-        ...effect.row,
-      });
+      this.cloud.rows.push({ ...row(effect.misplace === true ? [alarm] : [alarm, ...kernel]), ...effect.row });
+    }
+    if (effect.misplace === true) {
+      this.cloud.rows.push({ ...row(kernel), scheduledTime: null, kind: "other" });
     }
   }
 

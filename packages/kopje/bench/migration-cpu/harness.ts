@@ -81,6 +81,9 @@ export class Harness {
   readonly #localTrace: ((row: TraceRow) => Promise<void>) | undefined;
   readonly #entries: Record<string, unknown>[] = [];
   readonly #kernels = new Map<number, StoreKernel>();
+  // The alarm invocation whose kernel runs now: stamped on the kernel's entries, so that one the platform attributes to
+  // another event still names its invocation. Alarm invocations of one object do not overlap.
+  #invocation: { run: string; n: number } | null = null;
 
   constructor(ctx: DurableObjectState, options: HarnessOptions) {
     this.#ctx = ctx;
@@ -92,7 +95,8 @@ export class Harness {
     this.#fakePitr = options.fakePitr ?? false;
     const log = options.log ?? ((entry) => console.log(entry));
     this.#localTrace = options.localTrace;
-    this.#log = (entry) => {
+    this.#log = (logged) => {
+      const entry = this.#invocation === null ? logged : { ...logged, invocation: this.#invocation };
       if (this.#localTrace !== undefined) {
         this.#entries.push(entry);
       }
@@ -217,7 +221,12 @@ export class Harness {
       this.#kv.put(`rejected:${latch.run}`, n);
       return;
     }
-    await this.#kernel(latch.count).upgrade();
+    this.#invocation = { run: latch.run, n };
+    try {
+      await this.#kernel(latch.count).upgrade();
+    } finally {
+      this.#invocation = null;
+    }
   }
 
   // The build's catalog: each migration's name, checksum (as the kernel computes it) and declaration.

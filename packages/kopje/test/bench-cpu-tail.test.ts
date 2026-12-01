@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import tail from "../bench/migration-cpu/tail";
 import { keptTrace, type TraceRow } from "../bench/migration-cpu/trace";
 
-// The Tail collector keeps only the harness's alarm invocations (bench/migration-cpu/trace.ts, C14): an alarm event
-// carries a scheduled time and no cron, so a fetch, a JS RPC, a Cron, a Tail event and another script's are dropped,
-// and of the logs only the harness's and the kernel's upgrade entries are kept.
+// The Tail collector keeps the harness's alarm invocations (bench/migration-cpu/trace.ts, C14): an alarm event carries a
+// scheduled time and no cron. A fetch or JS RPC of the harness is kept as another event's trace only when it carries a
+// bench or upgrade entry; a Cron, a Tail event and another script's are dropped, and of the logs only the harness's
+// and the kernel's upgrade entries are kept.
 
 const HARNESS = "kopje-bench-cpu";
 
@@ -56,12 +57,35 @@ describe("the collector's filter", () => {
     expect(keptTrace(bare as TraceItem, HARNESS)).toMatchObject({ scriptVersionId: null, durableObjectId: null });
   });
 
-  it("drops a Cron, a fetch, a JS RPC and a Tail event of the harness, and another script's alarm", () => {
+  it("keeps a fetch or JS RPC of the harness carrying a kept entry as another event's trace", () => {
     const fetch = { request: { method: "POST", url: "https://x/rpc/state", headers: {}, cf: {} } };
+    for (const event of [fetch, { rpcMethod: "call" }]) {
+      expect(keptTrace(item(event), HARNESS)).toEqual({
+        eventTimestamp: 1_000,
+        scheduledTime: null,
+        cpuTime: 42,
+        wallTime: 50,
+        outcome: "ok",
+        truncated: false,
+        scriptVersionId: "v1",
+        durableObjectId: "do1",
+        logs: [
+          { event: "bench.alarm", run: "r", n: 1 },
+          { event: "kopje.store.upgrade.step", step: "0001_a" },
+        ],
+        kind: "other",
+      });
+    }
+  });
+
+  it("drops a Cron, a Tail event, a fetch or JS RPC with no kept entry, and another script's alarm", () => {
+    const fetch = { request: { method: "POST", url: "https://x/rpc/state", headers: {}, cf: {} } };
+    const plain = { logs: [{ timestamp: 1, level: "log", message: [{ event: "kopje.request" }] }] };
     const dropped = [
       item({ scheduledTime: 900, cron: "* * * * *" }),
-      item(fetch),
-      item({ rpcMethod: "call" }),
+      item(fetch, plain),
+      item({ rpcMethod: "call" }, plain),
+      item({ rpcMethod: "call" }, { scriptName: "den" }),
       item({ consumedEvents: [{ scriptName: HARNESS }] }),
       item(null),
       item({ scheduledTime: new Date(900) }, { scriptName: "kopje-bench-cpu-tail" }),

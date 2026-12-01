@@ -1,6 +1,8 @@
-// What the Tail collector (`tail.ts`) keeps of a trace: only the harness's alarm invocations (an alarm event carries a
+// What the Tail collector (`tail.ts`) keeps of a trace: the harness's alarm invocations (an alarm event carries a
 // scheduled time and no cron; a Cron event carries both), with the fields the evaluator reads (`evaluate.mjs`) and the
-// harness's and the kernel's own log entries.
+// harness's and the kernel's own log entries. A fetch or JS RPC trace of the harness that carries such an entry is kept
+// too, as `kind: "other"`: the evaluator binds no path to it, and a measure's diagnostic shows it (an entry the
+// platform attributed to another event than the alarm that logged it).
 
 export type TraceRow = {
   eventTimestamp: number | null;
@@ -12,6 +14,7 @@ export type TraceRow = {
   scriptVersionId: string | null;
   durableObjectId: string | null;
   logs: Record<string, unknown>[];
+  kind?: "other";
 };
 
 const KEPT_EVENTS = /^(?:bench\.|kopje\.store\.upgrade\.)/;
@@ -34,11 +37,30 @@ function entryOf(message: unknown): Record<string, unknown> | null {
   return typeof entry["event"] === "string" && KEPT_EVENTS.test(entry["event"]) ? entry : null;
 }
 
-// The row kept of `item`, or null when it is not an alarm invocation of `harness`.
+// The row kept of `item`: an alarm invocation of `harness`, or another fetch or JS RPC trace of it that carries a kept
+// entry; null otherwise.
 export function keptTrace(item: TraceItem, harness: string): TraceRow | null {
   const event = item.event;
-  if (item.scriptName !== harness || event === null || !("scheduledTime" in event) || "cron" in event) {
+  if (item.scriptName !== harness || event === null) {
     return null;
+  }
+  const logs = item.logs.map((log) => entryOf(log.message)).filter((entry) => entry !== null);
+  if (!("scheduledTime" in event) || "cron" in event) {
+    const other = "request" in event || "rpcMethod" in event;
+    return other && logs.length > 0
+      ? {
+          eventTimestamp: item.eventTimestamp,
+          scheduledTime: null,
+          cpuTime: item.cpuTime,
+          wallTime: item.wallTime,
+          outcome: item.outcome,
+          truncated: item.truncated,
+          scriptVersionId: item.scriptVersion?.id ?? null,
+          durableObjectId: item.durableObjectId ?? null,
+          logs,
+          kind: "other",
+        }
+      : null;
   }
   const scheduled: unknown = event.scheduledTime;
   return {
@@ -50,6 +72,6 @@ export function keptTrace(item: TraceItem, harness: string): TraceRow | null {
     truncated: item.truncated,
     scriptVersionId: item.scriptVersion?.id ?? null,
     durableObjectId: item.durableObjectId ?? null,
-    logs: item.logs.map((log) => entryOf(log.message)).filter((entry) => entry !== null),
+    logs,
   };
 }

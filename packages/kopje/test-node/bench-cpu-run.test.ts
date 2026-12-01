@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { shipped, type Shipped } from "../bench/migration-cpu/cloud.mjs";
+import type { TraceRow } from "../bench/migration-cpu/evaluate.mjs";
 import { dirtyInputs } from "../bench/migration-cpu/git.mjs";
 import { inputDigest } from "../bench/migration-cpu/inputs.mjs";
 import {
@@ -1539,5 +1540,75 @@ describe("a lost or reset generation file (A8)", () => {
     const floor = Number(current.slice(0, 15));
     expect(error).toContain(`{"n": ${floor + 1_000_000}}`);
     expect(error).not.toContain(`{"n": ${floor}}`);
+  });
+});
+
+describe("a failed ordinal's evidence", () => {
+  it("writes the raw traces of the failed ordinal and the harness's other traces carrying its entries", async () => {
+    const w = await seeded();
+    w.cloud.store("kept").onStep = (path, _i, n) => (path === "marker" && n === 1 ? { misplace: true } : undefined);
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.verdict).toBe("failed");
+    const line = w.logs.find((l) => l.includes("the raw traces: "));
+    expect(line).toBeDefined();
+    const file = line!.split("the raw traces: ")[1]!;
+    expect(file.startsWith(join(w.root, "diagnostics"))).toBe(true);
+    const written = JSON.parse(readFileSync(file, "utf8")) as {
+      path: string;
+      ordinals: number[];
+      rows: TraceRow[];
+      other: TraceRow[];
+    };
+    expect(written).toMatchObject({ path: "marker", ordinals: [1] });
+    expect(written.rows).toEqual([
+      expect.objectContaining({
+        cpuTime: 10,
+        outcome: "ok",
+        truncated: false,
+        logs: [expect.objectContaining({ n: 1 })],
+      }),
+    ]);
+    expect(written.other).toEqual([
+      expect.objectContaining({
+        kind: "other",
+        logs: expect.arrayContaining([expect.objectContaining({ event: "kopje.store.upgrade.step" })]),
+      }),
+    ]);
+  });
+
+  it("writes none for a path that passes", async () => {
+    const w = await seeded();
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(w.logs.some((l) => l.includes("the raw traces: "))).toBe(false);
+    expect(existsSync(join(w.root, "diagnostics"))).toBe(false);
+  });
+});
+
+describe("a seed that recovery finished", () => {
+  const interrupted = async () => {
+    const w = world();
+    await rejection(
+      locked({ ...w.ctx, crash: crashAt("seeded-0") }, (c) =>
+        seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }),
+      ),
+    );
+    return w;
+  };
+
+  it("is reported done when the same seed is asked for again", async () => {
+    const w = await interrupted();
+    const baseline = await main(["seed", "--tag", "kopje-v0.2.0", "--scale", "0.1"], cliDeps(next(w)));
+    expect(baseline).toMatchObject({ store: "kept", tag: "kopje-v0.2.0", ledger: previous });
+    expect(w.cloud.deploys).toHaveLength(1);
+  });
+
+  it("still refuses another seed, and the same one once nothing was recovered", async () => {
+    const w = await interrupted();
+    expect(await rejection(main(["seed", "--tag", "kopje-v0.1.0", "--scale", "0.1"], cliDeps(next(w))))).toMatch(
+      /seeded already/,
+    );
+    expect(await rejection(main(["seed", "--tag", "kopje-v0.2.0", "--scale", "0.1"], cliDeps(next(w))))).toMatch(
+      /seeded already/,
+    );
   });
 });

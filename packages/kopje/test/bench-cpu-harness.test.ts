@@ -299,6 +299,11 @@ describe("the harness's alarm", () => {
       ["kopje.store.upgrade.start"],
       ["kopje.store.upgrade.step"],
     ]);
+    // Each kernel entry names its invocation, even if the platform puts it in another event's trace.
+    expect(seen.map((row) => row.logs.slice(1).map((entry) => entry["invocation"]))).toEqual([
+      [{ run: RUN, n: 1 }],
+      [{ run: RUN, n: 2 }],
+    ]);
   });
 
   it("does nothing without a latch but log and delete the alarm", async () => {
