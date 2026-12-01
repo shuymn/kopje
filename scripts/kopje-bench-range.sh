@@ -72,23 +72,18 @@ esac
 # separated by tabs. Exits non-zero when the line is not JSON or holds no time or budget.
 # shellcheck disable=SC2016
 PARSE='
-let text = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => (text += chunk));
-process.stdin.on("end", () => {
-  const run = JSON.parse(text);
-  if (!Number.isInteger(run.ms) || !Number.isInteger(run.budgetMs)) process.exit(1);
-  const int = (v) => (Number.isInteger(v) ? v : "-");
-  const word = (v) => (typeof v === "string" && /^[a-z]+$/.test(v) ? v : "-");
-  console.log([run.ms, run.budgetMs, word(run.foreignKeyCheck), int(run.retryEstimateMs), int(run.seed?.rowsWritten),
-    int(run.seed?.databaseSize)].join(" "));
-  for (const step of Array.isArray(run.steps) ? run.steps : []) {
-    const { path, phase, name, ms } = step ?? {};
-    if (word(path) === "-" || word(phase) === "-" || typeof name !== "string" || !Number.isInteger(ms)) continue;
-    const shown = JSON.stringify(name).slice(1, -1).replaceAll("|", "\\|");
-    console.log([JSON.stringify([path, phase, name]), ms, path, phase, shown].join("\t"));
-  }
-});
+const run = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+if (!Number.isInteger(run.ms) || !Number.isInteger(run.budgetMs)) process.exit(1);
+const int = (v) => (Number.isInteger(v) ? v : "-");
+const word = (v) => (typeof v === "string" && /^[a-z]+$/.test(v) ? v : "-");
+console.log([run.ms, run.budgetMs, word(run.foreignKeyCheck), int(run.retryEstimateMs), int(run.seed?.rowsWritten),
+  int(run.seed?.databaseSize)].join(" "));
+for (const step of Array.isArray(run.steps) ? run.steps : []) {
+  const { path, phase, name, ms } = step ?? {};
+  if (word(path) === "-" || word(phase) === "-" || typeof name !== "string" || !Number.isInteger(ms)) continue;
+  const shown = JSON.stringify(name).slice(1, -1).replaceAll("|", "\\|");
+  console.log([JSON.stringify([path, phase, name]), ms, path, phase, shown].join("\t"));
+}
 '
 
 migrations() {
@@ -147,7 +142,7 @@ measure() {
 		cat "$log" >&2
 		return 1
 	fi
-	read -r ms budget check retry rows size <<<"$(head -n 1 <<<"$parsed")"
+	read -r ms budget check retry rows size <<<"$parsed"
 	steps=$(tail -n +2 <<<"$parsed")
 	if [ "${2%%-*}" = head ]; then
 		if [ "$check" = - ] || [ "$retry" = - ]; then
@@ -193,7 +188,7 @@ for scale in "${scales[@]}"; do
 		out=$(measure "$head" "head-$scale-$i" "$scale")
 		read -r ms run_budget check retry rows size <<<"$out"
 		# The budget the scale-1 runs report, which the gate below judges.
-		if [ "$scale" = 1 ] || [ -z "$budget" ]; then budget=$run_budget; fi
+		if [ "$scale" = 1 ]; then budget=$run_budget; fi
 		head_ms+=("$ms") head_check+=("$check") head_retry+=("$retry")
 		seed_rows=${seed_rows:-$rows} seed_size=${seed_size:-$size}
 		echo "head run $i at scale $scale: $ms ms, foreign keys $check, retry estimate $retry ms"
@@ -277,7 +272,7 @@ fi
 				}
 				print ""
 			}
-			if (scales !~ /(^| )1( |$)/ || scales !~ /(^| )0\.1( |$)/) exit
+			if (scales !~ /(^| )0\.1( |$)/) exit
 			print "#### Growth from scale 0.1 to 1"
 			print ""
 			print "| Path | Phase | Name | Runs at 0.1 (ms) | Runs at 1 (ms) | Median at 1 (ms) | Median ratio | Min/max ratio | Class |"
@@ -302,7 +297,7 @@ fi
 		}' "$logs/steps"
 } | tee -a "$summary"
 
-if [ -n "$ratio" ] && awk -v r="$ratio" -v h="$head_median" -v b="$base_median" -v w="$HEAD_BASE_WARN" \
+if [ -n "$ratio" ] && awk -v h="$head_median" -v b="$base_median" -v w="$HEAD_BASE_WARN" \
 	'BEGIN { exit !(h / b > w) }'; then
 	echo "::warning::the head's scale-1 median is $ratio times the base's${model:+ on $model}"
 fi

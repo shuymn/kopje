@@ -82,15 +82,17 @@ before(() => {
 
 after(() => rmSync(work, { recursive: true, force: true }));
 
-const LEGACY = (/** @type {number} */ ms) =>
-  `{"migrations":["0002_b"],"scale":1,"seeded":{"accounts":1},"ms":${ms},"budgetMs":20000}`;
+// The fields every bench line has, in the bench's order; a legacy line ends after them.
+const BASE_FIELDS = (/** @type {number} */ ms) => ({
+  migrations: ["0002_b"],
+  scale: 1,
+  seeded: { accounts: 1 },
+  ms,
+  budgetMs: 20000,
+});
+const LEGACY = (/** @type {number} */ ms) => JSON.stringify(BASE_FIELDS(ms));
 
 /** @typedef {[path: string, phase: string, name: string, ms: number]} Step */
-/**
- * @param {Step[]} steps
- */
-const stepsJson = (steps) => JSON.stringify(steps.map(([path, phase, name, ms]) => ({ path, phase, name, ms })));
-
 /**
  * @param {number} ms
  * @param {string} check
@@ -98,9 +100,13 @@ const stepsJson = (steps) => JSON.stringify(steps.map(([path, phase, name, ms]) 
  * @param {Step[]} [steps]
  */
 const CURRENT = (ms, check, retry, steps = [["normal", "apply", "0002_b", ms]]) =>
-  `{"migrations":["0002_b"],"scale":1,"seeded":{"accounts":1},"ms":${ms},"budgetMs":20000,` +
-  `"foreignKeyCheck":"${check}","retryEstimateMs":${retry},"steps":${stepsJson(steps)},` +
-  `"seed":{"rowsWritten":1234,"databaseSize":5678}}`;
+  JSON.stringify({
+    ...BASE_FIELDS(ms),
+    foreignKeyCheck: check,
+    retryEstimateMs: retry,
+    steps: steps.map(([path, phase, name, stepMs]) => ({ path, phase, name, ms: stepMs })),
+    seed: { rowsWritten: 1234, databaseSize: 5678 },
+  });
 
 /** @typedef {string | string[]} Lines */
 /**
