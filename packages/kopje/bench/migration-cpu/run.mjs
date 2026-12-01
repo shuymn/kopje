@@ -201,12 +201,16 @@ async function probeOf(ctx, store, tables = [], bookmarkedBy = null) {
 /**
  * A new operation id (A8): the state directory's next generation, reserved (written) before any call carries it, then a
  * random part. Generations only grow, whatever the clock does, and one whose fence was accepted but whose answer was
- * lost is never handed out again: a later id is always greater. Runs under the lock.
+ * lost is never handed out again: a later id is always greater. The next generation is past every one recorded here
+ * (the generation file and the pending journal's ids), so a lost or reset generation file never hands out an id older
+ * than the journal's. Runs under the lock.
  * @param {Ctx} ctx
+ * @param {Journal | null} [journal] the pending journal, the saved one by default
  */
-function newFence(ctx) {
+function newFence(ctx, journal = readJournal(ctx)) {
   const file = join(ctx.root, "generation.json");
-  const generation = (/** @type {{ n?: number } | null} */ (readJson(file))?.n ?? 0) + 1;
+  const issued = [journal?.fence, journal?.bookmarkFence].map((id) => (id === undefined ? 0 : Number(id.slice(0, 15))));
+  const generation = Math.max(/** @type {{ n?: number } | null} */ (readJson(file))?.n ?? 0, ...issued) + 1;
   writeDurable(file, { n: generation });
   return `${String(generation).padStart(15, "0")}-${ctx.random()}`;
 }
@@ -218,7 +222,22 @@ function newFence(ctx) {
  * @param {Journal} journal
  */
 async function fence(ctx, journal) {
-  await ctx.cloud.call(journal.store, "fence", [journal.fence]);
+  try {
+    await ctx.cloud.call(journal.store, "fence", [journal.fence]);
+  } catch (error) {
+    const current = /is older than the current operation (\S+)/.exec(String(error))?.[1];
+    if (current === undefined) {
+      throw error;
+    }
+    // The Store has seen a later id than any recorded here: the state directory lost its generations. Retrying would
+    // only creep up one generation at a time, and taking the Store's id is unsafe (a restore brings an older one back).
+    throw new Error(
+      `the Store's current operation ${current} is newer than ${journal.fence}, the latest this state directory ` +
+        `records: its generation.json was lost or reset. Stop for the owner: confirm no other runner uses the ` +
+        `Store, then set ${join(ctx.root, "generation.json")} to {"n": ${Number(current.slice(0, 15))}}`,
+      { cause: error },
+    );
+  }
 }
 
 /**
@@ -253,7 +272,7 @@ async function stateOf(ctx, store, run) {
 async function journalBookmark(ctx, journal, phase) {
   const { bookmark, at } = /** @type {{ bookmark: string, at: number }} */ (await fenced(ctx, journal, "bookmark", []));
   Object.assign(journal, { bookmark, bookmarkTime: at, bookmarkFence: journal.fence, phase });
-  journal.fence = newFence(ctx);
+  journal.fence = newFence(ctx, journal);
   await openJournal(ctx, journal);
 }
 
@@ -655,7 +674,7 @@ export async function restoreVerified(ctx, journal, ledger, guard) {
   }
   // The restore brought back the id of the bookmark's time (F_pre): a fresh closing id is fenced in before the proof is
   // read and the journal closed, so no call of this operation is accepted from here on.
-  journal.fence = newFence(ctx);
+  journal.fence = newFence(ctx, journal);
   await openJournal(ctx, journal);
   const proven = await probeOf(ctx, journal.store, [], journal.bookmarkFence ?? null);
   const problems = finalStateProblems(proven, ledger);
@@ -1284,7 +1303,7 @@ export async function recover(ctx) {
   journal.pid = ctx.pid;
   // A new operation id, fenced in the Store before anything is read or restored (A8): every call still in flight from
   // the dead operation is refused from here on. A seed stopped for the owner is left as it is.
-  journal.fence = newFence(ctx);
+  journal.fence = newFence(ctx, journal);
   saveJournal(ctx, journal);
   if (journal.phase !== "stopped") {
     await fence(ctx, journal);

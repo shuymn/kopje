@@ -1556,3 +1556,29 @@ describe("the id a restore brings back, and the generation of ids (A8)", () => {
     expect(seen.every((g, i) => i === 0 || g > seen[i - 1]!)).toBe(true);
   });
 });
+
+describe("a lost or reset generation file (A8)", () => {
+  for (const [name, lose] of [
+    ["deleted", (root: string) => rmSync(join(root, "generation.json"))],
+    ["reset", (root: string) => writeFileSync(join(root, "generation.json"), JSON.stringify({ n: 0 }))],
+  ] as const) {
+    it(`recovers a pending measure past the journal's generation when the file is ${name}`, async () => {
+      const w = await seeded();
+      await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
+      lose(w.root);
+      await locked(next(w).ctx, () => Promise.resolve(null));
+      expect(journalOf(w)).toBeNull();
+      expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
+    });
+  }
+
+  it("stops for the owner with the Store's current id when nothing here records a later generation", async () => {
+    const w = await seeded();
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    const current = String(w.cloud.store("kept").state.op);
+    rmSync(join(w.root, "generation.json"));
+    const error = await rejection(locked(next(w).ctx, (c) => measure(c, { ref: "HEAD" })));
+    expect(error).toContain(`current operation ${current}`);
+    expect(error).toContain("Stop for the owner");
+  });
+});
