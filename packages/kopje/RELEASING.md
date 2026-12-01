@@ -235,16 +235,16 @@ the result records `verify` reads, the month's writes and a lock.
 
 What the screen leaves open:
 
-- Full-scale CPU. A step at the threshold reaches 30 seconds at the full size if its CPU grows forty times from a
-  tenth, and the 60-second limit at eighty times; a step at half the threshold (375 ms) reaches it at 160 times. Rows
-  alone grow ten times, and B-tree depth and sorts add about 1.6 times. A step that grows faster than forty times (a
-  cache or memory cliff, a plan that changes with size, quadratic per-row work) passes the screen and can exceed the
-  60-second limit on a Store of the benchmark's full shape. Nothing measures the growth from a tenth to the full size
-  on Cloudflare. On the range of `0126_directory_unmoved`, the largest step at a tenth was the foreign-key check of
+- Full-scale CPU. A step at the threshold reaches 30 seconds at the full size if its CPU grows forty times from a tenth,
+  and the 60-second limit at eighty times; a step at half the threshold (375 ms) reaches it at 160 times. Rows alone
+  grow ten times, and B-tree depth and sorts add about 1.6 times. A step at or under S at a tenth that grows faster than
+  forty times (a cache or memory cliff, a plan that changes with size, quadratic per-row work) can exceed the 60-second
+  limit on a Store of the benchmark's full shape. Nothing measures the growth from a tenth to the full size on
+  Cloudflare. On the range of `0126_directory_unmoved`, the largest step at a tenth was the foreign-key check of
   `favourites`, at 502 ms of CPU against S = 750 ms. From a hundredth to a tenth it grew about 39 times on Cloudflare,
   against about 22 times on the runner: if it grows as fast from a tenth to the full size, it reaches about 20 seconds,
-  within the 60-second limit. A pass means only that every step's CPU at a tenth was at most S. Watch this step in
-  every range that checks foreign keys.
+  within the 60-second limit. A pass means only that every step's CPU at a tenth was at most S. Watch this step in every
+  range that checks foreign keys.
 - The benchmark's shape. A Store larger than the benchmark, or shaped differently (`SHAPE` in
   `test/bench/seed.ts`), is not covered.
 - Empty tables. Tables created after the tag the kept Store was seeded at stay empty until it is reseeded, as do the
