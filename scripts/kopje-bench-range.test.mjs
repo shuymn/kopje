@@ -296,21 +296,60 @@ describe("kopje-bench-range.sh", () => {
     const growth = summary.split("#### Growth from scale 0.1 to 1\n")[1] ?? "";
     assert.match(
       growth,
-      /\| verify \| coarse \| 49 60 60 \| 4000 4000 4000 \| 66\.7 \| 66\.7 \| insufficient timing resolution \|/,
+      /\| verify \| coarse \| 49 60 60 \| 4000 4000 4000 \| 4000 \| 66\.7 \| 66\.7 \| insufficient timing resolution \|/,
     );
     assert.match(
       growth,
-      /\| verify \| clear \| 100 101 102 \| 4200 4300 4400 \| 42\.6 \| 41\.2 \| clear exceedance \|/,
+      /\| verify \| clear \| 100 101 102 \| 4200 4300 4400 \| 4300 \| 42\.6 \| 41\.2 \| clear exceedance \|/,
     );
-    assert.match(growth, /\| verify \| unsure \| 95 100 110 \| 3900 4100 4300 \| 41\.0 \| 35\.5 \| inconclusive \|/);
-    assert.match(growth, /\| verify \| flat \| 100 100 100 \| 1000 1000 1000 \| 10\.0 \| 10\.0 \| within \|/);
-    assert.match(growth, /\| verify \| later \| - \| 500 500 500 \| - \| - \| unpaired \|/);
+    assert.match(
+      growth,
+      /\| verify \| unsure \| 95 100 110 \| 3900 4100 4300 \| 4100 \| 41\.0 \| 35\.5 \| inconclusive \|/,
+    );
+    assert.match(growth, /\| verify \| flat \| 100 100 100 \| 1000 1000 1000 \| 1000 \| 10\.0 \| 10\.0 \| within \|/);
+    assert.match(growth, /\| verify \| later \| - \| 500 500 500 \| 500 \| - \| - \| unpaired \|/);
     assert.match(
       out,
       /::warning::normal verify clear grew 42\.6 times \(median\) from scale 0\.1 to 1: clear exceedance/,
     );
     assert.match(out, /::warning::normal verify unsure grew 41\.0 times \(median\) from scale 0\.1 to 1: inconclusive/);
     assert.doesNotMatch(out, /::warning::normal verify (coarse|flat|later)/);
+  });
+
+  it("keeps each step's path, phase and name whole, spaces, quotes and bars included", () => {
+    /** @type {(ms: number) => Step[]} */
+    const steps = (ms) => [
+      ["normal", "verify", "two words", ms],
+      ["normal", "verify", "two names", 2 * ms],
+      ["marker", "verify", 'with"quote', 3 * ms],
+      ["marker", "verify", "a|b", 4 * ms],
+    ];
+    const { status, out, summary } = run({
+      head: { 1: CURRENT(400, "store", 400, steps(1000)), 0.1: CURRENT(40, "store", 40, steps(100)) },
+      scales: "1 0.1",
+    });
+    assert.equal(status, 0, out);
+    const growth = (summary.split("#### Growth from scale 0.1 to 1\n")[1] ?? "")
+      .split("\n")
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| Path "));
+    assert.deepEqual(growth, [
+      "| normal | verify | two words | 100 | 1000 | 1000 | 10.0 | 10.0 | within |",
+      "| normal | verify | two names | 200 | 2000 | 2000 | 10.0 | 10.0 | within |",
+      '| marker | verify | with\\"quote | 300 | 3000 | 3000 | 10.0 | 10.0 | within |',
+      "| marker | verify | a\\|b | 400 | 4000 | 4000 | 10.0 | 10.0 | within |",
+    ]);
+  });
+
+  it("judges the budget at scale 1 however SCALES spells it, and refuses a scale that is not a positive decimal", () => {
+    const over = CURRENT(40001, "store", 40001).replace('"budgetMs":20000', '"budgetMs":40000');
+    const spelled = run({ head: { 1: over, 0.1: CURRENT(40, "store", 40) }, scales: "1.0 0.10" });
+    assert.notEqual(spelled.status, 0);
+    assert.match(spelled.out, /median 40001 ms is past the 40000 ms budget/);
+    for (const scales of ["1x", "0", "-1", "1 1.0", ""]) {
+      const refused = run({ head: CURRENT(400, "store", 400), scales: scales === "" ? " " : scales });
+      assert.notEqual(refused.status, 0, scales);
+      assert.match(refused.out, /::error::SCALES holds/, scales);
+    }
   });
 
   it("gives no growth table without both scales", () => {

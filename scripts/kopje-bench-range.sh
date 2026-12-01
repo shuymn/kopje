@@ -5,8 +5,8 @@
 #
 # The range starts at the first migration the newest release does not carry: the highest kopje-v* tag on main's
 # history (origin/main) that is also in the head's, so a tag pushed to a branch never shortens it. The head runs its
-# range RUNS times (default 3) at each scale of SCALES (default "1 0.1"); at scale 1 each head run is followed by a base
-# run, so a slow machine shows in both. A run's own budget check is off (KOPJE_BENCH_REPORT_ONLY); the head's median at
+# range RUNS times (default 3) at each scale of SCALES (default "1 0.1"; each a positive decimal, read as the number it
+# is, so 1.0 is the full scale 1); at scale 1 each head run is followed by a base run, so a slow machine shows in both. A run's own budget check is off (KOPJE_BENCH_REPORT_ONLY); the head's median at
 # scale 1 must be within the budget, and any other failure of a run fails the script. Each run also reports its
 # foreign-key check ('store' or 'skipped'), a retry estimate (retryEstimateMs, reported, and warned about past the
 # budget, but not judged: see the bench's header), each step's time (steps) and the seed's rows written and database
@@ -17,7 +17,7 @@
 # head/base ratio of the scale-1 medians, with the runner's CPU model, warned about above HEAD_BASE_WARN (never a
 # failure; none for a head-only run or a base without the range's first file); the head's five largest steps at each
 # scale by median; and, when SCALES holds 1 and 0.1, each step's growth between them, its runs paired by (path, phase,
-# name), in the first of these classes that applies:
+# name) as the bench's JSON gives them, with its median at 1, in the first of these classes that applies:
 #   unpaired                         the step ran at one scale only;
 #   insufficient timing resolution   its fastest run at 0.1 took under RESOLUTION_MS;
 #   clear exceedance                 its fastest run at 1 over its slowest at 0.1 is above GROWTH, and that fastest run
@@ -31,7 +31,6 @@ set -euo pipefail
 head=$1
 base=${2:-}
 runs=${RUNS:-3}
-scales=${SCALES:-1 0.1}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 GROWTH=40
 CLEAR_MS=1000
@@ -39,6 +38,51 @@ RESOLUTION_MS=50
 HEAD_BASE_WARN=1.10
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
+
+# SCALES, each a positive decimal written as the number it is (1.0 is 1, the scale the budget judges), each once.
+scales=()
+for token in ${SCALES:-1 0.1}; do
+	if ! [[ $token =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]] || ! awk -v s="$token" 'BEGIN { exit !(s + 0 > 0) }'; then
+		echo "::error::SCALES holds '$token', which is not a positive decimal"
+		exit 1
+	fi
+	value=$(awk -v s="$token" 'BEGIN { printf "%.10g", s + 0 }')
+	case " ${scales[*]} " in
+	*" $value "*)
+		echo "::error::SCALES holds the scale $value twice"
+		exit 1
+		;;
+	esac
+	scales+=("$value")
+done
+if [ ${#scales[@]} -eq 0 ]; then
+	echo "::error::SCALES holds no scale"
+	exit 1
+fi
+
+# Reads a bench run's output line (JSON) on stdin and prints "<ms> <budget ms> <foreign-key check or -> <retry
+# estimate ms or -> <seed rows written or -> <seed database size or ->", then one line per well-formed step: its
+# identity (the JSON of [path, phase, name]), its ms, path, phase and name (JSON-escaped, | escaped for Markdown),
+# separated by tabs. Exits non-zero when the line is not JSON or holds no time or budget.
+# shellcheck disable=SC2016
+PARSE='
+let text = "";
+process.stdin.on("data", (chunk) => (text += chunk));
+process.stdin.on("end", () => {
+  const run = JSON.parse(text);
+  if (!Number.isInteger(run.ms) || !Number.isInteger(run.budgetMs)) process.exit(1);
+  const int = (v) => (Number.isInteger(v) ? v : "-");
+  const word = (v) => (typeof v === "string" && /^[a-z]+$/.test(v) ? v : "-");
+  console.log([run.ms, run.budgetMs, word(run.foreignKeyCheck), int(run.retryEstimateMs), int(run.seed?.rowsWritten),
+    int(run.seed?.databaseSize)].join(" "));
+  for (const step of Array.isArray(run.steps) ? run.steps : []) {
+    const { path, phase, name, ms } = step ?? {};
+    if (word(path) === "-" || word(phase) === "-" || typeof name !== "string" || !Number.isInteger(ms)) continue;
+    const shown = JSON.stringify(name).slice(1, -1).replaceAll("|", "\\|");
+    console.log([JSON.stringify([path, phase, name]), ms, path, phase, shown].join("\t"));
+  }
+});
+'
 
 migrations() {
 	git -C "$1" ls-tree --name-only "$2" packages/kopje/migrations/ \
@@ -77,44 +121,40 @@ fi
 
 # One run of checkout $1 at scale $3, named $2 (head-<scale>-N or base-1-N): prints "<ms> <budget ms> <foreign-key
 # check> <retry estimate ms or -> <seed rows written or -> <seed database size or ->", and appends a head run's steps to
-# $logs/steps as "<scale> <path> <phase> <name> <ms>". Fails, showing the run's output, when the run fails or reports
-# no time, or a head run omits a field.
+# $logs/steps as PARSE prints them, after the scale and a tab. Fails, showing the run's output, when the run fails or
+# reports no time, or a head run omits a field.
 measure() {
-	local log=$logs/$2.log line ms budget check retry steps rows size
+	local log=$logs/$2.log line parsed ms budget check retry steps rows size
 	if ! (cd "$1" && KOPJE_BENCH_SCALE=$3 KOPJE_BENCH_MIGRATION='' KOPJE_BENCH_FROM="$from" KOPJE_BENCH_REPORT_ONLY=1 \
 		pnpm --filter kopje bench:migration) >"$log" 2>&1; then
 		echo "::error::$2 failed" >&2
 		cat "$log" >&2
 		return 1
 	fi
-	line=$(grep -o '"ms":[0-9]*,"budgetMs":[0-9]*.*' "$log" | tail -n 1 || true)
-	if [ -z "$line" ]; then
+	line=$(grep -o '{"migrations":.*"ms":[0-9]*,"budgetMs":[0-9]*.*' "$log" | tail -n 1 || true)
+	parsed=$(node -e "$PARSE" <<<"$line" 2>/dev/null || true)
+	if [ -z "$parsed" ]; then
 		echo "::error::$2 reported no time" >&2
 		cat "$log" >&2
 		return 1
 	fi
-	ms=$(sed -n 's/^"ms":\([0-9]*\),.*/\1/p' <<<"$line")
-	budget=$(sed -n 's/^"ms":[0-9]*,"budgetMs":\([0-9]*\).*/\1/p' <<<"$line")
-	check=$(sed -n 's/.*"foreignKeyCheck":"\([a-z]*\)".*/\1/p' <<<"$line")
-	retry=$(sed -n 's/.*"retryEstimateMs":\([0-9]*\).*/\1/p' <<<"$line")
-	rows=$(sed -n 's/.*"seed":{"rowsWritten":\([0-9]*\),"databaseSize":[0-9]*}.*/\1/p' <<<"$line")
-	size=$(sed -n 's/.*"seed":{"rowsWritten":[0-9]*,"databaseSize":\([0-9]*\)}.*/\1/p' <<<"$line")
-	steps=$(grep -o '{"path":"[a-z]*","phase":"[a-z]*","name":"[^"]*","ms":[0-9]*}' <<<"$line" \
-		| sed 's/^{"path":"\([a-z]*\)","phase":"\([a-z]*\)","name":"\([^"]*\)","ms":\([0-9]*\)}$/\1 \2 \3 \4/' || true)
+	read -r ms budget check retry rows size <<<"$(head -n 1 <<<"$parsed")"
+	steps=$(tail -n +2 <<<"$parsed")
 	if [ "${2%%-*}" = head ]; then
-		if [ -z "$check" ] || [ -z "$retry" ]; then
+		if [ "$check" = - ] || [ "$retry" = - ]; then
 			echo "::error::$2 reported no foreignKeyCheck or retryEstimateMs" >&2
 			cat "$log" >&2
 			return 1
 		fi
-		if [ -z "$steps" ] || [ -z "$rows" ] || [ -z "$size" ]; then
+		if [ -z "$steps" ] || [ "$rows" = - ] || [ "$size" = - ]; then
 			echo "::error::$2 reported no steps or seed" >&2
 			cat "$log" >&2
 			return 1
 		fi
-		awk -v scale="$3" '{ print scale, $0 }' <<<"$steps" >>"$logs/steps"
+		awk -v scale="$3" '{ print scale "\t" $0 }' <<<"$steps" >>"$logs/steps"
 	fi
-	echo "$ms $budget ${check:-store} ${retry:--} ${rows:--} ${size:--}"
+	[ "$check" = - ] && check=store
+	echo "$ms $budget $check $retry $rows $size"
 }
 
 median() {
@@ -138,11 +178,13 @@ row() { printf '| %s ' "$@"; printf '|'; }
 : >"$logs/steps"
 rows_table=()
 budget='' head_median='' head_retry_median='' base_median=''
-for scale in $scales; do
+for scale in "${scales[@]}"; do
 	head_ms=() head_check=() head_retry=() base_ms=() base_check=() base_retry=() seed_rows='' seed_size=''
 	for i in $(seq "$runs"); do
 		out=$(measure "$head" "head-$scale-$i" "$scale")
-		read -r ms budget check retry rows size <<<"$out"
+		read -r ms run_budget check retry rows size <<<"$out"
+		# The budget the scale-1 runs report, which the gate below judges.
+		if [ "$scale" = 1 ] || [ -z "$budget" ]; then budget=$run_budget; fi
 		head_ms+=("$ms") head_check+=("$check") head_retry+=("$retry")
 		seed_rows=${seed_rows:-$rows} seed_size=${seed_size:-$size}
 		echo "head run $i at scale $scale: $ms ms, foreign keys $check, retry estimate $retry ms"
@@ -190,7 +232,7 @@ fi
 	fi
 	echo
 	# The head's steps: the five largest at each scale by median, and the growth from 0.1 to 1.
-	awk -v scales="$scales" -v growth="$GROWTH" -v clear="$CLEAR_MS" -v resolution="$RESOLUTION_MS" '
+	awk -F '\t' -v scales="${scales[*]}" -v growth="$GROWTH" -v clear="$CLEAR_MS" -v resolution="$RESOLUTION_MS" '
 		function sorted(list, out,    n, i, j, t) {
 			n = split(list, out, " ")
 			for (i = 2; i <= n; i++) { t = out[i] + 0; for (j = i - 1; j >= 1 && out[j] + 0 > t; j--) out[j + 1] = out[j]; out[j + 1] = t }
@@ -201,9 +243,9 @@ fi
 		function hi(list,    v, n) { n = sorted(list, v); return v[n] + 0 }
 		function ratio(a, b) { return b > 0 ? sprintf("%.1f", a / b) : "-" }
 		{
-			key = $2 " " $3 " " $4
-			if (!((key) in order)) { order[key] = ++keys; names[keys] = key }
-			ms[$1, key] = ms[$1, key] (ms[$1, key] == "" ? "" : " ") $5
+			key = $2
+			if (!((key) in order)) { order[key] = ++keys; names[keys] = key; shown[keys] = $4 " | " $5 " | " $6; warned[keys] = $4 " " $5 " " $6 }
+			ms[$1, key] = ms[$1, key] (ms[$1, key] == "" ? "" : " ") $3
 		}
 		END {
 			n = split(scales, sc, " ")
@@ -222,19 +264,18 @@ fi
 					}
 					if (best == 0) break
 					taken[best] = 1
-					split(names[best], p, " ")
-					printf "| %s | %s | %s | %s | %s |\n", p[1], p[2], p[3], ms[sc[s], names[best]], bestm ""
+					printf "| %s | %s | %s |\n", shown[best], ms[sc[s], names[best]], bestm ""
 				}
 				print ""
 			}
 			if (scales !~ /(^| )1( |$)/ || scales !~ /(^| )0\.1( |$)/) exit
 			print "#### Growth from scale 0.1 to 1"
 			print ""
-			print "| Path | Phase | Name | Runs at 0.1 (ms) | Runs at 1 (ms) | Median ratio | Min/max ratio | Class |"
-			print "|---|---|---|---|---|---|---|---|"
+			print "| Path | Phase | Name | Runs at 0.1 (ms) | Runs at 1 (ms) | Median at 1 (ms) | Median ratio | Min/max ratio | Class |"
+			print "|---|---|---|---|---|---|---|---|---|"
 			for (k = 1; k <= keys; k++) {
 				a = ms["0.1", names[k]]; b = ms["1", names[k]]
-				split(names[k], p, " ")
+				m1 = (b == "" ? "-" : med(b) "")
 				if (a == "" || b == "") {
 					class = "unpaired"; mr = "-"; xr = "-"
 				} else {
@@ -244,9 +285,9 @@ fi
 					else if (med(b) / med(a) > growth) class = "inconclusive"
 					else class = "within"
 				}
-				printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n", p[1], p[2], p[3], (a == "" ? "-" : a), (b == "" ? "-" : b), mr, xr, class
+				printf "| %s | %s | %s | %s | %s | %s | %s |\n", shown[k], (a == "" ? "-" : a), (b == "" ? "-" : b), m1, mr, xr, class
 				if (class == "clear exceedance" || class == "inconclusive") {
-					printf "::warning::%s %s %s grew %s times (median) from scale 0.1 to 1: %s\n", p[1], p[2], p[3], mr, class > "/dev/stderr"
+					printf "::warning::%s grew %s times (median) from scale 0.1 to 1: %s\n", warned[k], mr, class > "/dev/stderr"
 				}
 			}
 		}' "$logs/steps"
