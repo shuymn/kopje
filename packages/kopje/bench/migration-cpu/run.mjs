@@ -121,6 +121,7 @@ const TIMINGS = {
   pollMs: 5_000,
   chainMs: 30 * 60_000,
   stallMs: 60_000,
+  callMs: 30_000,
   tailProofMs: 2 * 60_000,
   quietMs: 60_000,
   tailMs: 10 * 60_000,
@@ -140,7 +141,7 @@ const TIMINGS = {
  *   overlaps?: { count: number, methods: string[] } | null }} State
  * @typedef {State & { ledger: Entry[], catalog: (Entry & { declared: boolean })[], seed: SeedIdentity | null,
  *   seedNext: number | null, referencing: string[], tables: Record<string, { rows: number, indexes: number }>,
- *   empty: boolean, objectId: string, afterBookmark: boolean | null }} Probe
+ *   empty: boolean, objectId: string, version?: string | null, afterBookmark: boolean | null }} Probe
  * @typedef {{ store: string, seed: SeedIdentity, ledger: Entry[], tag: string, verifiedAt: string }} Baseline
  * @typedef {{ store: string, seed: string, ledger: string }} BaselineKey
  * @typedef {{ pid: number, phase: string, startedAt: number, store: string, fence: string, bookmark?: string,
@@ -158,7 +159,7 @@ const TIMINGS = {
  *   log: (line: string) => void, now: () => number, sleep: (ms: number) => Promise<void>, pid: number,
  *   isAlive: (pid: number) => boolean, random: () => string, signal: { aborted: boolean },
  *   timings: typeof TIMINGS, crash?: (point: string) => void, owner: string, recovered?: Journal,
- *   clock: () => number,
+ *   clock: () => number, timer: (ms: number, signal: AbortSignal) => Promise<unknown>,
  * }} Ctx
  */
 
@@ -209,9 +210,10 @@ function baselineKey(baseline) {
  * @param {string} store
  * @param {string[]} [tables]
  * @param {string | null} [bookmarkedBy] the operation whose post-bookmark record to look for
+ * @param {import("./cloud.mjs").CallOptions} [options]
  */
-async function probeOf(ctx, store, tables = [], bookmarkedBy = null) {
-  return /** @type {Probe} */ (await ctx.cloud.call(store, "probe", [tables, bookmarkedBy]));
+async function probeOf(ctx, store, tables = [], bookmarkedBy = null, options = {}) {
+  return /** @type {Probe} */ (await ctx.cloud.call(store, "probe", [tables, bookmarkedBy], options));
 }
 
 // How far above the Store's generation the owner's recovery value goes after generation.json was lost: the Store only
@@ -512,8 +514,9 @@ export const normalEnded = (target) => (state) =>
  * @param {import("./evaluate.mjs").PathIds} ids
  * @param {number} n
  * @param {number} since
+ * @param {TailCall[]} [calls] each Tail read noted here
  */
-async function collectTraces(ctx, ids, n, since) {
+async function collectTraces(ctx, ids, n, since, calls = []) {
   const until = ctx.clock() + ctx.timings.tailMs;
   const left = () => until - ctx.clock();
   let seen = -1;
@@ -527,13 +530,17 @@ async function collectTraces(ctx, ids, n, since) {
     if (left() <= 0) {
       return { rows, end: ctx.now() };
     }
-    const answer = await ctx.cloud.events(since, { timeoutMs: left() });
+    const answer = await readTail(ctx, left(), since, "collect", calls);
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
     if (left() <= 0) {
       // An answer that came after the deadline is not taken: the rows are those read in time.
       return { rows, end: ctx.now() };
+    }
+    if (answer === CAPPED) {
+      await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
+      continue;
     }
     rows = answer;
     if (rows.length !== seen) {
@@ -555,9 +562,10 @@ async function collectTraces(ctx, ids, n, since) {
  * scheduled time, truncation and retry fields, and the event the platform delivered), the run's stale deliveries, the
  * unidentified alarm traces in the path's window, and the other events' traces carrying an entry of the run.
  * @param {Ctx} ctx
- * @param {{ path: string, run: string, failed: string[], rows: TraceRow[], windowStart: number, windowEnd: number }} input
+ * @param {{ path: string, run: string, failed: string[], rows: TraceRow[], windowStart: number, windowEnd: number,
+ *   tailCalls: TailCall[], since: number }} input
  */
-function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd }) {
+async function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd, tailCalls, since }) {
   const ordinals = new Set(failed.flatMap((line) => [...line.matchAll(/\bordinal (\d+)\b/g)].map((m) => Number(m[1]))));
   const named = rows.filter((row) => row.kind !== "other" && row.logs[0]?.["run"] === run);
   const failedRows = named.filter(
@@ -565,6 +573,24 @@ function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd 
   );
   const { unidentified } = bindTraces(rows, { run, windowStart, windowEnd, versionId: null, objectId: null });
   const other = rows.filter((row) => row.kind === "other" && misplacedOf([row], run).length > 0);
+  // Every row the collector answered, by version, kind and first entry: a run whose rows all carry another version
+  // (an object that kept an older one), or none at all.
+  /** @type {Record<string, number>} */
+  const byVersion = {};
+  for (const row of rows) {
+    const event = row.logs[0]?.["event"];
+    const key = `${String(row.scriptVersionId)} ${row.kind ?? "alarm"} ${typeof event === "string" ? event : "none"}`;
+    byVersion[key] = (byVersion[key] ?? 0) + 1;
+  }
+  // What the collector itself received over the path: each Tail delivery, kept or not.
+  /** @type {unknown} */
+  let received;
+  try {
+    const answer = await capped(ctx, ctx.timings.callMs, (o) => ctx.cloud.stats(since, o));
+    received = answer === CAPPED ? { capped: ctx.timings.callMs } : answer;
+  } catch (error) {
+    received = { error: String(error).slice(0, 200) };
+  }
   const file = join(ctx.root, "diagnostics", `${run}-${path}.json`);
   writeDurable(file, {
     path,
@@ -574,8 +600,78 @@ function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd 
     rows: failedRows,
     unidentified,
     other,
+    rowsAnswered: rows.length,
+    byVersion,
+    tailCalls,
+    received,
   });
   return file;
+}
+
+// What a capped call answers when its cap passed first.
+/** @type {unique symbol} */
+const CAPPED = Symbol("capped");
+
+/**
+ * One Tail or Store call, capped at the time left or `callMs`, whichever is shorter: a call that hangs answers CAPPED
+ * when the cap passes (its fetch aborted too), so the wait around it keeps its stall and deadline checks on time.
+ * @template T
+ * @param {Ctx} ctx
+ * @param {number} left the wait's time left
+ * @param {(options: import("./cloud.mjs").CallOptions) => Promise<T>} call
+ * @returns {Promise<T | typeof CAPPED>}
+ */
+async function capped(ctx, left, call) {
+  const cap = Math.max(1, Math.ceil(Math.min(left, ctx.timings.callMs)));
+  const stop = new AbortController();
+  const pending = call({ timeoutMs: cap });
+  pending.catch(() => {});
+  /** @type {Promise<typeof CAPPED>} */
+  const expired = ctx.timer(cap, stop.signal).then(
+    () => CAPPED,
+    () => CAPPED,
+  );
+  try {
+    return await Promise.race([pending, expired]);
+  } catch (error) {
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      return CAPPED;
+    }
+    throw error;
+  } finally {
+    stop.abort();
+  }
+}
+
+/**
+ * @typedef {{ phase: string, at: number, ms: number, outcome: "rows" | "capped" | "error", rows?: number,
+ *   error?: string }} TailCall
+ */
+
+/**
+ * One capped read of the Tail's rows from `since` on, its outcome noted in `calls` (a failed path's diagnostic).
+ * @param {Ctx} ctx
+ * @param {number} left
+ * @param {number} since
+ * @param {string} phase
+ * @param {TailCall[]} calls
+ * @returns {Promise<TraceRow[] | typeof CAPPED>}
+ */
+async function readTail(ctx, left, since, phase, calls) {
+  const at = ctx.now();
+  const began = ctx.clock();
+  try {
+    const answer = await capped(ctx, left, (o) => ctx.cloud.events(since, o));
+    calls.push(
+      answer === CAPPED
+        ? { phase, at, ms: ctx.clock() - began, outcome: "capped" }
+        : { phase, at, ms: ctx.clock() - began, outcome: "rows", rows: answer.length },
+    );
+    return answer;
+  } catch (error) {
+    calls.push({ phase, at, ms: ctx.clock() - began, outcome: "error", error: String(error).slice(0, 200) });
+    throw error;
+  }
 }
 
 /**
@@ -583,15 +679,16 @@ function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, windowEnd 
  * CPU to its newest unfinished incoming request, so a call arriving during an alarm would take the alarm's later
  * entries and CPU into its own trace. The end is witnessed in the Tail, by the path's own alarm traces only
  * (chainEndWitnessed), and only then is the Store read. With no new alarm trace of the path for `stallMs`, or at the
- * deadline (`chainMs`, on the monotonic clock, every call bounded by the time left), the Store is read anyway, and the
+ * deadline (`chainMs`, on the monotonic clock, each call capped: `capped`), the Store is read anyway, and the
  * path fails (`earlyRead`): that read may have started during an alarm. The reads go on while the chain has not ended.
  * @param {Ctx} ctx
  * @param {string} store
  * @param {import("./evaluate.mjs").PathIds} ids
  * @param {(state: State) => boolean} ended
  * @param {number} since the Tail rows read are those from `since` on
+ * @param {TailCall[]} [calls] each Tail read noted here
  */
-async function awaitChain(ctx, store, ids, ended, since) {
+async function awaitChain(ctx, store, ids, ended, since, calls = []) {
   const until = ctx.clock() + ctx.timings.chainMs;
   const left = () => until - ctx.clock();
   let seen = -1;
@@ -601,12 +698,14 @@ async function awaitChain(ctx, store, ids, ended, since) {
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
-    const rows = left() > 0 ? await ctx.cloud.events(since, { timeoutMs: left() }) : [];
+    const answer = left() > 0 ? await readTail(ctx, left(), since, "chain", calls) : CAPPED;
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
+    // A read that hit its cap brings no new rows.
+    const rows = answer === CAPPED ? [] : answer;
     const ours = rows.filter((row) => isAlarmOf(row, ids)).length;
-    if (ours !== seen) {
+    if (answer !== CAPPED && ours !== seen) {
       seen = ours;
       quietSince = ctx.clock();
     }
@@ -616,10 +715,16 @@ async function awaitChain(ctx, store, ids, ended, since) {
       // A read before the end is witnessed may start during an alarm still running and take its CPU: the path fails,
       // and the reads from then on only see the chain end.
       earlyRead ||= !witnessed;
-      // Bounded by the time left: an answer after the deadline decides nothing (the path fails by the deadline).
-      const state = await stateOf(ctx, store, ids.run, { timeoutMs: left() > 0 ? left() : ctx.timings.pollMs });
+      // Capped: an answer after the deadline decides nothing (the path fails by the deadline), and a read that hit its
+      // cap failed.
+      const state = await capped(ctx, left() > 0 ? left() : ctx.timings.pollMs, (o) => stateOf(ctx, store, ids.run, o));
       if (left() <= 0) {
-        return { state, reason: "deadline", earlyRead };
+        return { state: state === CAPPED ? null : state, reason: "deadline", earlyRead };
+      }
+      if (state === CAPPED) {
+        quietSince = ctx.clock();
+        await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
+        continue;
       }
       if (ended(state)) {
         return { state, reason: "ended", earlyRead };
@@ -661,8 +766,9 @@ async function proveTail(ctx, versionId) {
           "was armed; deploy again later",
       );
     }
-    await ctx.cloud.probe(id, { timeoutMs: left() });
-    const rows = left() > 0 ? await ctx.cloud.events(since, { timeoutMs: left() }) : [];
+    await capped(ctx, left(), (o) => ctx.cloud.probe(id, o));
+    const answer = left() > 0 ? await capped(ctx, left(), (o) => ctx.cloud.events(since, o)) : CAPPED;
+    const rows = answer === CAPPED ? [] : answer;
     const delivered = rows.some(
       (row) =>
         row.kind === "other" &&
@@ -697,12 +803,15 @@ async function runPath(
   await fenced(ctx, journal, "start", [run, path, target.length]);
   crashPoint(ctx, `armed-${path}`);
   const ids = { run, versionId, objectId };
+  /** @type {TailCall[]} */
+  const tailCalls = [];
   const polled = await awaitChain(
     ctx,
     store,
     ids,
     path === "normal" ? normalEnded(target) : markerEnded,
     started - WINDOW_SLACK_MS,
+    tailCalls,
   );
   const elapsedMs = ctx.now() - started;
   await fenced(ctx, journal, "disarm", []);
@@ -711,7 +820,7 @@ async function runPath(
   const n = final.n ?? 0;
   journal.runs[path] = { run, n };
   saveJournal(ctx, journal);
-  const traces = await collectTraces(ctx, ids, n, started - WINDOW_SLACK_MS);
+  const traces = await collectTraces(ctx, ids, n, started - WINDOW_SLACK_MS, tailCalls);
   const { windowStart, windowEnd } = pathWindow(started, traces.end);
   const after = await probeOf(ctx, store);
   const oracle = expectedInvocations({ path, pending, declared, referencing: after.referencing });
@@ -743,8 +852,8 @@ async function runPath(
   const overlaps = final.overlaps ?? null;
   if (overlaps !== null && overlaps.count > 0) {
     judged.failed.push(
-      `the Store took ${overlaps.count} calls while the run's alarms ran (${overlaps.methods.join(", ")}): ` +
-        "each took an alarm's CPU from its start",
+      `the Store took ${overlaps.count} calls while the run's chain was armed (${overlaps.methods.join(", ")}): ` +
+        "each may have taken an alarm's CPU",
     );
   }
   if (polled.earlyRead) {
@@ -766,10 +875,20 @@ async function runPath(
   const diagnostic =
     verdict === "pass"
       ? null
-      : writeDiagnostic(ctx, { path, run, failed: judged.failed, rows: traces.rows, windowStart, windowEnd });
+      : await writeDiagnostic(ctx, {
+          path,
+          run,
+          failed: judged.failed,
+          rows: traces.rows,
+          windowStart,
+          windowEnd,
+          tailCalls,
+          since: started - WINDOW_SLACK_MS,
+        });
   const largest = judged.largest;
   ctx.log(
     `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
+      (judged.other > 0 ? `; ${judged.other} traces of another run or version` : "") +
       (largest === null
         ? ""
         : `; largest ${largest.phase} ${largest.name}: ${largest.cpuTime} ms CPU, ${JSON.stringify(largest.wallTime)} ms wall`),
@@ -836,16 +955,17 @@ async function restoreVerified(ctx, journal, ledger, guard) {
     }
     throw new Error("the restore was answered, so the object did not restart; the journal stays pending");
   }
-  const until = ctx.now() + ctx.timings.restoreMs;
+  const until = ctx.clock() + ctx.timings.restoreMs;
   for (;;) {
     try {
-      if (sameCatalog((await probeOf(ctx, journal.store)).ledger, ledger)) {
+      const read = await capped(ctx, until - ctx.clock(), (o) => probeOf(ctx, journal.store, [], null, o));
+      if (read !== CAPPED && sameCatalog(read.ledger, ledger)) {
         break;
       }
     } catch {
       // The object restarting.
     }
-    if (ctx.now() >= until) {
+    if (ctx.clock() >= until) {
       throw new Error("the restored Store did not come back at its catalog in time; the journal stays pending");
     }
     await ctx.sleep(ctx.timings.pollMs);
@@ -908,6 +1028,13 @@ export async function measure(ctx, options) {
   await proveTail(ctx, versionId);
   const names = [...namedIdentifiers(synthetic === undefined ? texts : [...texts, synthetic])];
   const probe = await probeOf(ctx, store, names);
+  // The Store must run this deploy: an object that kept an older version would trace under that version's id.
+  if (ctx.ship.local !== true && probe.version !== versionId) {
+    throw new Error(
+      `the Store runs version ${String(probe.version)}, not this deploy's ${String(versionId)}: nothing was armed; ` +
+        "measure again",
+    );
+  }
   requireLedger(probe.ledger, previous, tags);
   requireAtRest(probe, baseline);
   requireBuildCarries(probe, refCatalog);
@@ -1633,6 +1760,7 @@ export function makeContext({ repo, root, target, cloud, ship, log, mainRef }) {
     log: log ?? ((line) => console.log(`bench-cpu: ${line}`)),
     now: () => Date.now(),
     clock: monotonicNow,
+    timer: (ms, signal) => delay(ms, undefined, { signal }),
     sleep: (ms) => delay(ms),
     pid: process.pid,
     isAlive: alive,

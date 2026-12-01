@@ -83,6 +83,7 @@ export function harnessConfig(names, ship, { build, owner, synthetic, fault, fak
     durable_objects: { bindings: [{ name: "KEPT", class_name: "KeptStore" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["KeptStore"] }],
     tail_consumers: [{ service: names.tail }],
+    version_metadata: { binding: "CF_VERSION_METADATA" },
     ...(tailProxy === true ? { services: [{ binding: "TAIL_PROXY", service: names.tail }] } : {}),
   };
 }
@@ -115,6 +116,7 @@ export function tailConfig(names, ship, owner) {
  *   call(store: string, method: string, args: unknown[], options?: CallOptions): Promise<unknown>,
  *   events(since: number, options?: CallOptions): Promise<import("./evaluate.mjs").TraceRow[]>,
  *   probe(id: string, options?: CallOptions): Promise<void>,
+ *   stats(since: number, options?: CallOptions): Promise<unknown>,
  *   remove(name: string, owner: string): Promise<boolean>,
  *   close?(): Promise<void>,
  * }} Cloud
@@ -476,6 +478,7 @@ export function wranglerCloud({
     call: async (store, method, args, options) => rpc(urls().harness, token, store, method, args, options),
     events: async (since, options) => eventsSince(urls().tail, token, since, options),
     probe: async (id, options) => probeTail(urls().harness, token, id, options),
+    stats: async (since, options) => request(`${urls().tail}/stats?since=${since}`, token, {}, options),
     async remove(name, owner) {
       mkdirSync(tmp, { recursive: true });
       const dir = mkdtempSync(join(tmp, "bench-cpu-remove-"));
@@ -596,6 +599,7 @@ export function localCloud({ dir, token, log }) {
     call: (store, method, args, options) => rpc(base, token, store, method, args, options),
     events: (since, options) => eventsSince(base, token, since, options),
     probe: (id, options) => probeTail(base, token, id, options),
+    stats: (since, options) => request(`${base}/stats?since=${since}`, token, {}, options),
     async remove() {
       await stop();
       return true;

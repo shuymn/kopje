@@ -229,6 +229,7 @@ class FakeStore {
           tables: named,
           empty: !this.state.prepared,
           objectId: `object-${this.name}`,
+          version: this.cloud.versionId,
           afterBookmark: typeof args[1] === "string" ? this.state.after[args[1]] !== undefined : null,
         };
       }
@@ -394,6 +395,13 @@ export class FakeCloud implements Cloud {
   // The deployed harness version, which the Tail probe's trace carries (`probeVersion` when another's does).
   versionId = "fake-version";
   probeVersion: string | null = null;
+  // What the collector received (a measure's diagnostic).
+  stats() {
+    return Promise.resolve([
+      { received: this.now(), batch: { events: this.rows.length, kept: this.rows.length, by: {} } },
+    ]);
+  }
+
   // The Tail probe: the harness Worker's trace of it, unless the Tail delivers nothing (`tailDown`).
   tailDown = false;
   probes: string[] = [];

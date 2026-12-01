@@ -23,6 +23,7 @@ interface Env {
   SYNTHETIC_SQL?: string;
   BENCH_FAULT?: string;
   FAKE_PITR?: string;
+  CF_VERSION_METADATA?: { id: string };
   // The local self-check only: the collector, read through this Worker (`wrangler dev` serves only the first config).
   TAIL_PROXY?: Fetcher;
 }
@@ -53,6 +54,7 @@ export class KeptStore extends DurableObject<Env> {
       syntheticSql: env.SYNTHETIC_SQL === undefined || env.SYNTHETIC_SQL === "" ? undefined : env.SYNTHETIC_SQL,
       fault: env.BENCH_FAULT === "prefault" ? "prefault" : undefined,
       fakePitr: env.FAKE_PITR === "1",
+      version: env.CF_VERSION_METADATA?.id ?? null,
       localTrace:
         env.TAIL_PROXY === undefined
           ? undefined
@@ -121,7 +123,7 @@ export default {
       });
       return Response.json({ id });
     }
-    if (env.TAIL_PROXY !== undefined && pathname === "/events") {
+    if (env.TAIL_PROXY !== undefined && (pathname === "/events" || pathname === "/stats")) {
       return env.TAIL_PROXY.fetch(request);
     }
     const method = /^\/rpc\/(\w+)$/.exec(pathname)?.[1];

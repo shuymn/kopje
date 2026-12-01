@@ -52,6 +52,9 @@ const OP = /^\d{15}-[0-9a-f]{32}$/;
 
 export type HarnessOptions = {
   build: string;
+  // The deployed version the object runs (CF_VERSION_METADATA), which `probe` reports: an object that kept running an
+  // older version across a deploy sends its traces under that version's id.
+  version?: string | null;
   migrations?: readonly Migration[];
   syntheticSql?: string | undefined;
   // Qualification only (Q3b): the first delivery of each run throws before its ordinal is committed.
@@ -65,6 +68,9 @@ export type HarnessOptions = {
   inject?: KernelOptions["inject"];
 };
 
+// How long after `start` the chain's first alarm is set for.
+export const ARM_DELAY_MS = 1_000;
+
 // Faults already raised by this isolate (Q3b): one per run, even if the KV write of the first is lost with the throw.
 const faulted = new Set<string>();
 
@@ -76,6 +82,7 @@ export class Harness {
   readonly #migrations: readonly Migration[];
   readonly #fault: "prefault" | undefined;
   readonly #fakePitr: boolean;
+  readonly #version: string | null;
   readonly #log: (entry: Record<string, unknown>) => void;
   readonly #inject: KernelOptions["inject"];
   readonly #localTrace: ((row: TraceRow) => Promise<void>) | undefined;
@@ -84,8 +91,6 @@ export class Harness {
   // The alarm invocation whose kernel runs now: stamped on the kernel's entries, so that one the platform attributes to
   // another event still names its invocation. Alarm invocations of one object do not overlap.
   #invocation: { run: string; n: number } | null = null;
-  // How many alarm invocations of this object are running now (one at most: the platform does not overlap them).
-  #alarmsRunning = 0;
 
   constructor(ctx: DurableObjectState, options: HarnessOptions) {
     this.#ctx = ctx;
@@ -95,6 +100,7 @@ export class Harness {
     this.#migrations = options.syntheticSql === undefined ? base : [...base, syntheticMigration(options.syntheticSql)];
     this.#fault = options.fault;
     this.#fakePitr = options.fakePitr ?? false;
+    this.#version = options.version ?? null;
     const log = options.log ?? ((entry) => console.log(entry));
     this.#localTrace = options.localTrace;
     this.#log = (logged) => {
@@ -162,13 +168,16 @@ export class Harness {
     return kernel;
   }
 
-  // Notes a call that enters the object while one of its alarms runs, under the armed run (`overlap:<run>`, a count
-  // and the first methods): workerd charges the object's resource use to its newest unfinished request, so such a call
-  // takes the running alarm's CPU from its start, whether or not its own trace ever reaches the Tail. The driver reads
-  // the record with the run's counters and fails the path on any entry.
+  // Notes a call that enters the object inside the run's window (`window:<run>` open), under the run (`overlap:<run>`,
+  // a count and the first methods). The window opens when `start` arms the chain and closes when the kernel ends it,
+  // inside the last alarm (or where the chain fails: a rejected platform retry), before a local trace is sent. Every
+  // call but `start` that runs in it is recorded, whatever order the platform delivered it and an alarm in: workerd
+  // charges an object's resource use to its newest unfinished request from the request's delivery, so a call delivered
+  // during the chain may take an alarm's CPU even when its handler runs before the alarm's first line. The driver sends
+  // nothing in the window; it reads the record with the run's counters and fails the path on any entry.
   noteRequest(method: string): void {
-    const latch = this.#alarmsRunning > 0 ? this.#kv.get<Latch>("latch") : undefined;
-    if (latch === undefined) {
+    const latch = this.#kv.get<Latch>("latch");
+    if (method === "start" || latch === undefined || this.#kv.get(`window:${latch.run}`) !== "open") {
       return;
     }
     const key = `overlap:${latch.run}`;
@@ -179,13 +188,13 @@ export class Harness {
     } satisfies Overlaps);
   }
 
+  // Closes the run's window (noteRequest): the chain has ended.
+  #closeWindow(run: string): void {
+    this.#kv.put(`window:${run}`, "closed");
+  }
+
   async alarm(info: AlarmInvocationInfo | undefined): Promise<void> {
-    this.#alarmsRunning += 1;
-    try {
-      await this.#tracedAlarm(info);
-    } finally {
-      this.#alarmsRunning -= 1;
-    }
+    await this.#tracedAlarm(info);
   }
 
   async #tracedAlarm(info: AlarmInvocationInfo | undefined): Promise<void> {
@@ -247,6 +256,8 @@ export class Harness {
     this.#log({ event: "bench.alarm", run: latch.run, path: latch.path, n, isRetry, retryCount, scheduledTime });
     if (isRetry || retryCount > 0) {
       this.#kv.put(`rejected:${latch.run}`, n);
+      // The chain fails here: the window closes at the failure.
+      this.#closeWindow(latch.run);
       return;
     }
     this.#invocation = { run: latch.run, n };
@@ -254,6 +265,11 @@ export class Harness {
       await this.#kernel(latch.count).upgrade();
     } finally {
       this.#invocation = null;
+    }
+    // The kernel ended the chain (no marker left) or held it: the window closes in this alarm, before any local trace
+    // is sent.
+    if (this.#stateRow("upgrade") === null || this.#stateRow("hold") !== null) {
+      this.#closeWindow(latch.run);
     }
   }
 
@@ -463,6 +479,7 @@ export class Harness {
       throw new Error("start: bad run or count");
     }
     this.#kv.put("latch", { run, path, count } satisfies Latch);
+    this.#kv.put(`window:${run}`, "open");
     if (path === "marker") {
       const bookmark = await this.#storage.getCurrentBookmark();
       this.#sql.exec(
@@ -470,7 +487,8 @@ export class Harness {
         JSON.stringify({ build: this.#build, bookmark, at: 0, plan: null, step: null }),
       );
     }
-    const armedAt = Date.now() + 1;
+    // The first alarm comes a while after `start` has answered, so that `start` itself stays out of the window.
+    const armedAt = Date.now() + ARM_DELAY_MS;
     await this.#wrapped.storage.setAlarm(armedAt);
     return { armedAt };
   }
@@ -540,6 +558,7 @@ export class Harness {
       tables: named,
       empty: existing.size === 0,
       objectId: this.#ctx.id.toString(),
+      version: this.#version,
       // Whether the record operation `bookmarkedBy` wrote after its bookmark is here (a restore to it removes it).
       afterBookmark: bookmarkedBy === null ? null : this.#kv.get(`after:${bookmarkedBy}`) !== undefined,
       ...(await this.state(null)),
@@ -658,5 +677,7 @@ export type Probe = StoreState & {
   tables: Record<string, { rows: number; indexes: number }>;
   empty: boolean;
   objectId: string;
+  // The version the object runs (null when not known).
+  version: string | null;
   afterBookmark: boolean | null;
 };

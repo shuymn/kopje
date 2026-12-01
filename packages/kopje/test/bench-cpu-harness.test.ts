@@ -7,7 +7,7 @@ import {
   finalStateProblems,
   type TraceRow,
 } from "../bench/migration-cpu/evaluate.mjs";
-import { Harness } from "../bench/migration-cpu/harness";
+import { ARM_DELAY_MS, Harness } from "../bench/migration-cpu/harness";
 import { MIGRATIONS } from "../src/db/migrations";
 import { type Migration, REFERENCING_TABLES_SQL, sha256, type UpgradeInjection } from "../src/platform/store-kernel";
 import promoteStates from "./fixtures/bench-cpu-promote-states.json";
@@ -329,7 +329,8 @@ describe("the harness's alarm", () => {
       await state.storage.deleteAlarm();
       return set;
     });
-    expect(slot.at).toBeGreaterThan(slot.setAt);
+    // A while after `start`, so that `start` has answered before the first alarm and stays out of the window.
+    expect(slot.at - slot.setAt).toBeGreaterThanOrEqual(ARM_DELAY_MS);
   });
 
   it("refuses every write of an operation once a later one is fenced in, and an older fence", async () => {
@@ -366,27 +367,83 @@ describe("the harness's alarm", () => {
     expect(seen).toMatchObject({ latch: null, alarm: null });
   });
 
-  it("records a call that enters while an alarm of the run runs, and none outside one", async () => {
-    const store = freshStore();
-    const seen = await runInDurableObject(store, async (_instance, state) => {
-      await state.storage.deleteAll();
-      const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
-      await arm(driven.harness, RUN, "normal", 3);
-      driven.harness.noteRequest("state");
-      const before = await driven.harness.state(RUN);
-      // The alarm yields at its first storage wait: a call delivered then enters during it.
-      const running = driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
-      driven.harness.noteRequest("state");
-      driven.harness.noteRequest("probe");
-      await running;
-      driven.harness.noteRequest("disarm");
-      const after = await driven.harness.state(RUN);
-      await driven.harness.disarm(OP);
-      await state.storage.deleteAlarm();
-      return { before: before.overlaps, after: after.overlaps };
+  describe("records every call between the arm and the kernel's end (the window), and none outside it", () => {
+    it("records a call whose handler runs after the arm and before the first alarm, and one during the chain", async () => {
+      const store = freshStore();
+      const seen = await runInDurableObject(store, async (_instance, state) => {
+        await state.storage.deleteAll();
+        const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+        driven.harness.noteRequest("state");
+        await arm(driven.harness, RUN, "normal", 3);
+        driven.harness.noteRequest("start");
+        // Delivered with the first alarm, run before its first line.
+        driven.harness.noteRequest("state");
+        await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
+        driven.harness.noteRequest("probe");
+        const overlaps = (await driven.harness.state(RUN)).overlaps;
+        await driven.harness.disarm(OP);
+        await state.storage.deleteAlarm();
+        return overlaps;
+      });
+      expect(seen).toEqual({ count: 2, methods: ["state", "probe"] });
     });
-    expect(seen.before).toBeNull();
-    expect(seen.after).toEqual({ count: 2, methods: ["state", "probe"] });
+
+    it("records nothing after the kernel ended the chain, nor during a local trace's send", async () => {
+      const store = freshStore();
+      const seen = await runInDurableObject(store, async (_instance, state) => {
+        await state.storage.deleteAll();
+        const { base, range } = RANGES.unreferenced!;
+        await prepared(state, base, range);
+        const harness: Harness = new Harness(alarmRecorder(state).state, {
+          build: BUILD,
+          migrations: [...base, ...range],
+          log: () => {},
+          // A call the platform delivers while the last invocation's trace is being sent.
+          localTrace: () => {
+            harness.noteRequest("state");
+            return Promise.resolve();
+          },
+        });
+        await arm(harness, RUN, "normal", base.length + range.length);
+        let invocations = 0;
+        for (
+          let now = await harness.state(RUN);
+          now.marker !== null || now.alarm !== null;
+          now = await harness.state(RUN)
+        ) {
+          await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
+          invocations += 1;
+        }
+        const ended = { ...(await harness.state(RUN)), invocations };
+        harness.noteRequest("state");
+        harness.noteRequest("disarm");
+        await harness.disarm(OP);
+        return { ended, overlaps: (await harness.state(RUN)).overlaps };
+      });
+      expect(seen.ended).toMatchObject({ marker: null, alarm: null });
+      // Each invocation's send but the last fell inside the window; the last one's, after the kernel's end, none.
+      expect(seen.overlaps).toEqual({
+        count: seen.ended.invocations - 1,
+        methods: Array.from({ length: seen.ended.invocations - 1 }, () => "state"),
+      });
+      expect(seen.ended.invocations).toBeGreaterThan(1);
+    });
+
+    it("closes the window where a platform retry ends the chain", async () => {
+      const store = freshStore();
+      const seen = await runInDurableObject(store, async (_instance, state) => {
+        await state.storage.deleteAll();
+        const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+        await arm(driven.harness, RUN, "normal", 3);
+        await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: slotOf(state)!.at });
+        driven.harness.noteRequest("disarm");
+        const after = await driven.harness.state(RUN);
+        await driven.harness.disarm(OP);
+        await state.storage.deleteAlarm();
+        return after;
+      });
+      expect(seen).toMatchObject({ rejected: 1, overlaps: null });
+    });
   });
 
   it("counts a delivery of any time but the slot's exact one, or with no slot, as stale in the Store", async () => {

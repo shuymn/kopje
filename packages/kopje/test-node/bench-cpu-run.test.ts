@@ -70,6 +70,20 @@ beforeAll(async () => {
 
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
+// A call's cap on the fake clock: it passes only when nothing else answered first (a macrotask later), and then moves
+// the clock by its length.
+const fakeTimer = (cloud: FakeCloud) => (ms: number, signal: AbortSignal) =>
+  new Promise((done, fail) =>
+    setImmediate(() => {
+      if (signal.aborted) {
+        fail(new Error("aborted"));
+        return;
+      }
+      cloud.clock += ms;
+      done(undefined);
+    }),
+  );
+
 type World = { cloud: FakeCloud; ctx: Ctx; logs: string[]; root: string };
 
 let roots = 0;
@@ -81,6 +95,7 @@ function world(over: Partial<Ctx> = {}, root = join(base, `state-${(roots += 1)}
   Object.assign(ctx, {
     now: cloud.now,
     clock: cloud.now,
+    timer: fakeTimer(cloud),
     sleep: (ms: number) => {
       cloud.clock += ms;
       return Promise.resolve();
@@ -119,7 +134,14 @@ const cliDeps = (w: World) => ({
   ship,
   log: () => {},
   cloud: () => w.cloud,
-  context: { now: w.ctx.now, clock: w.ctx.clock, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
+  context: {
+    now: w.ctx.now,
+    clock: w.ctx.clock,
+    timer: w.ctx.timer,
+    sleep: w.ctx.sleep,
+    random: w.ctx.random,
+    isAlive: () => false,
+  },
 });
 
 // A new process on the same state directory that only takes the lock, recovering whatever is pending.
@@ -942,6 +964,7 @@ describe("the spending rule (A6)", () => {
     Object.assign(ctx, {
       now: q.cloud.now,
       clock: q.cloud.now,
+      timer: q.ctx.timer,
       sleep: q.ctx.sleep,
       random: q.ctx.random,
       isAlive: () => false,
@@ -1752,7 +1775,7 @@ describe("the Store's own record of calls during an alarm, and late answers", ()
     const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
     expect(record.verdict).toBe("failed");
     expect(record.paths.normal?.failed).toContain(
-      "the Store took 1 calls while the run's alarms ran (probe): each took an alarm's CPU from its start",
+      "the Store took 1 calls while the run's chain was armed (probe): each may have taken an alarm's CPU",
     );
     // Read before the restore: the record is gone with it.
     expect(store.state.overlaps).toEqual({});
@@ -1800,5 +1823,94 @@ describe("the Store's own record of calls during an alarm, and late answers", ()
       /the Tail delivered no trace of this deploy's probe/,
     );
     expect(w.cloud.methods()).not.toContain("start");
+  });
+});
+
+describe("a Tail or Store call that never answers, and a run with no traces", () => {
+  const hangAfterStart = (w: World) => {
+    const read = w.cloud.events.bind(w.cloud);
+    w.cloud.events = (since: number) =>
+      w.cloud.methods().includes("start") && !w.cloud.methods().includes("disarm")
+        ? new Promise<never>(() => {})
+        : read(since);
+  };
+
+  it("reads the Store on the stall within stallMs and one call's cap, not at the chain's deadline", async () => {
+    const w = await seeded();
+    hangAfterStart(w);
+    const call = w.cloud.call.bind(w.cloud);
+    let startedAt = -1;
+    let firstRead = -1;
+    w.cloud.call = (store: string, method: string, args: unknown[]) => {
+      if (method === "start") {
+        startedAt = w.cloud.clock;
+      } else if (method === "state" && startedAt >= 0 && firstRead < 0) {
+        firstRead = w.cloud.clock;
+      }
+      return call(store, method, args);
+    };
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.verdict).not.toBe("pass");
+    expect(record.paths.normal?.failed).toContain(EARLY);
+    const { stallMs, callMs, pollMs } = w.ctx.timings;
+    expect(firstRead - startedAt).toBeGreaterThanOrEqual(stallMs);
+    expect(firstRead - startedAt).toBeLessThanOrEqual(stallMs + callMs + pollMs);
+  });
+
+  it("notes each Tail read's outcome, the rows by version and what the collector received", async () => {
+    const w = await seeded();
+    hangAfterStart(w);
+    await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    const line = w.logs.find((l) => l.includes("the raw traces: "))!;
+    const written = JSON.parse(readFileSync(line.split("the raw traces: ")[1]!, "utf8")) as {
+      tailCalls: { phase: string; outcome: string }[];
+      byVersion: Record<string, number>;
+      received: unknown;
+      rowsAnswered: number;
+    };
+    expect(written.tailCalls).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ phase: "chain", outcome: "capped" }),
+        expect.objectContaining({ phase: "collect", outcome: "rows" }),
+      ]),
+    );
+    expect(written.rowsAnswered).toBeGreaterThan(0);
+    expect(Object.keys(written.byVersion).length).toBeGreaterThan(0);
+    expect(written.received).toEqual([expect.objectContaining({ batch: expect.any(Object) })]);
+  });
+
+  it("arms nothing when the Store runs another version than this deploy's", async () => {
+    const w = await seeded();
+    const store = w.cloud.store("kept");
+    const handle = store.handle.bind(store);
+    store.handle = (method: string, args: unknown[]) => {
+      const answer = handle(method, args);
+      return method === "probe" ? { ...(answer as object), version: "an-older-version" } : answer;
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      /the Store runs version an-older-version, not this deploy's fake-version: nothing was armed/,
+    );
+    expect(w.cloud.methods()).not.toContain("start");
+  });
+
+  it("keeps waiting for the restored Store past a read that never answers", async () => {
+    const w = await seeded();
+    const call = w.cloud.call.bind(w.cloud);
+    let hung = false;
+    w.cloud.call = (store: string, method: string, args: unknown[]) => {
+      if (method === "probe" && w.cloud.methods().includes("restore") && !hung) {
+        hung = true;
+        return new Promise<never>(() => {});
+      }
+      return call(store, method, args);
+    };
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(hung).toBe(true);
+  });
+
+  it("never passes a path whose traces all went missing", async () => {
+    const w = await seeded();
+    w.cloud.store("kept").onStep = () => ({ drop: true });
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).not.toBe("pass");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import tail from "../bench/migration-cpu/tail";
+import tail, { batchOf } from "../bench/migration-cpu/tail";
 import { keptTrace, type TraceRow } from "../bench/migration-cpu/trace";
 
 // The Tail collector keeps the harness's alarm invocations (bench/migration-cpu/trace.ts, C14): an alarm event carries a
@@ -108,6 +108,36 @@ describe("the collector's filter", () => {
       item({ scheduledTime: new Date(900) }, { scriptName: "den" }),
     ];
     expect(dropped.map((i) => keptTrace(i, HARNESS))).toEqual(dropped.map(() => null));
+  });
+});
+
+describe("the collector's note of each delivery", () => {
+  it("notes every Tail delivery, kept or not, by script, version and event type", async () => {
+    const noted: unknown[] = [];
+    const added: TraceRow[][] = [];
+    const env = {
+      HARNESS_SCRIPT: HARNESS,
+      COLLECTOR: {
+        getByName: () => ({
+          note: (batch: unknown) => {
+            noted.push(batch);
+            return Promise.resolve();
+          },
+          add: (rows: TraceRow[]) => {
+            added.push(rows);
+            return Promise.resolve(rows.length);
+          },
+        }),
+      },
+    } as unknown as Parameters<typeof tail.tail>[1];
+    await tail.tail([item({ scheduledTime: new Date(900) }), item({ scheduledTime: 900, cron: "* * * * *" })], env);
+    await tail.tail([item({ scheduledTime: new Date(900) }, { scriptName: "den" })], env);
+    expect(noted).toEqual([
+      { events: 2, kept: 1, by: { [`${HARNESS} v1 alarm`]: 1, [`${HARNESS} v1 other`]: 1 } },
+      { events: 1, kept: 0, by: { "den v1 alarm": 1 } },
+    ]);
+    expect(added).toHaveLength(1);
+    expect(batchOf([item(null)], 0)).toEqual({ events: 1, kept: 0, by: { [`${HARNESS} v1 none`]: 1 } });
   });
 });
 
