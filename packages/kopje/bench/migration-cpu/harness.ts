@@ -31,7 +31,7 @@ import {
   sha256,
   StoreKernel,
 } from "../../src/platform/store-kernel";
-import { planSeed, runSeedPlan, schemaProbe } from "../../test/bench/seed";
+import { planSeed, runSeedPlan, runSeedStatement, schemaProbe } from "../../test/bench/seed";
 import { syntheticMigration } from "./synthetic";
 import type { TraceRow } from "./trace";
 
@@ -64,11 +64,6 @@ export type HarnessOptions = {
   // Tests only: the kernel's fault-injection seam (KernelOptions.inject).
   inject?: KernelOptions["inject"];
 };
-
-// Whether a delivery scheduled at `scheduled` is of the slot the run last set: its exact time.
-export function isCurrentSlot(slot: Slot | undefined, scheduled: number): boolean {
-  return slot !== undefined && scheduled === slot.at;
-}
 
 // Faults already raised by this isolate (Q3b): one per run, even if the KV write of the first is lost with the throw.
 const faulted = new Set<string>();
@@ -203,7 +198,8 @@ export class Harness {
       return;
     }
     const slot = this.#kv.get<Slot>("slot");
-    if (scheduledTime === null || !isCurrentSlot(slot, scheduledTime)) {
+    // A delivery is of the slot the run last set only at its exact time.
+    if (scheduledTime === null || scheduledTime !== slot?.at) {
       this.#kv.put(`stale:${latch.run}`, (this.#kv.get<number>(`stale:${latch.run}`) ?? 0) + 1);
       this.#log({ event: "bench.stale", run: latch.run, isRetry, retryCount, scheduledTime, slot: slot ?? null });
       return;
@@ -248,7 +244,7 @@ export class Harness {
   }
 
   #ledger(): { name: string; checksum: string }[] {
-    if (!this.#tables().includes("kopje_migrations")) {
+    if (!schemaProbe(this.#sql)("kopje_migrations")) {
       return [];
     }
     return this.#sql
@@ -257,7 +253,7 @@ export class Harness {
   }
 
   #stateRow(name: string): string | null {
-    if (!this.#tables().includes("kopje_state")) {
+    if (!schemaProbe(this.#sql)("kopje_state")) {
       return null;
     }
     return (
@@ -358,7 +354,7 @@ export class Harness {
       throw new Error(`seed: the plan has no statement ${i}`);
     }
     const rowsWritten = this.#storage.transactionSync(() => {
-      const rows = runSeedPlan(this.#storage, { ...plan, statements: [statement] });
+      const rows = runSeedStatement(this.#storage, statement);
       this.#kv.put("seed:next", i + 1);
       this.#kv.put("seed:rows", (this.#kv.get<number>("seed:rows") ?? 0) + rows);
       return rows;
@@ -455,7 +451,7 @@ export class Harness {
 
   // What the driver polls: about ten rows.
   async state(run: string | null): Promise<StoreState> {
-    const ledger = this.#tables().includes("kopje_migrations")
+    const ledger = schemaProbe(this.#sql)("kopje_migrations")
       ? this.#sql
           .exec<{ n: number; name: string | null; checksum: string | null }>(
             "SELECT count(*) AS n, max(name) AS name, (SELECT checksum FROM kopje_migrations ORDER BY name DESC LIMIT 1) AS checksum FROM kopje_migrations",

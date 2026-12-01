@@ -145,19 +145,13 @@ function createExclusive(file, pid) {
  * @returns {{ pid?: number } | null}
  */
 function holderOf(file) {
-  let text;
   try {
-    text = readFileSync(file, "utf8");
+    return /** @type {{ pid?: number } | null} */ (readJson(file));
   } catch (error) {
-    if (/** @type {{ code?: string }} */ (error).code === "ENOENT") {
-      return null;
+    if (error instanceof SyntaxError) {
+      throw new Error(`${file}: another command holds the lock`, { cause: error });
     }
     throw error;
-  }
-  try {
-    return /** @type {{ pid?: number }} */ (JSON.parse(text));
-  } catch {
-    throw new Error(`${file}: another command holds the lock`);
   }
 }
 
@@ -175,7 +169,7 @@ function clearStaleTakeover(takeover, isAlive) {
   let age = 0;
   try {
     age = Date.now() - statSync(takeover).mtimeMs;
-    holder = /** @type {{ pid?: number }} */ (JSON.parse(readFileSync(takeover, "utf8")));
+    holder = /** @type {{ pid?: number } | null} */ (readJson(takeover));
   } catch {
     // Gone, or empty: judged by its age.
   }
@@ -233,7 +227,7 @@ export function takeLock(dir, pid, isAlive) {
 export function releaseLock(dir, pid) {
   const file = join(dir, "lock");
   try {
-    if (/** @type {{ pid?: number }} */ (JSON.parse(readFileSync(file, "utf8"))).pid === pid) {
+    if (/** @type {{ pid?: number } | null} */ (readJson(file))?.pid === pid) {
       rmSync(file, { force: true });
     }
   } catch {

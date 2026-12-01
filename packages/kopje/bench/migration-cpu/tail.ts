@@ -7,6 +7,7 @@
 // Rows older than RETENTION_MS are pruned on read.
 import { DurableObject } from "cloudflare:workers";
 
+import { authorized } from "./auth";
 import { keptTrace, type TraceRow } from "./trace";
 
 interface Env {
@@ -49,15 +50,6 @@ export class Collector extends DurableObject<Env> {
       .map((r) => r.row);
     return `[${rows.join(",")}]`;
   }
-}
-
-async function authorized(request: Request, token: string): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(request.headers.get("authorization") ?? "")),
-    crypto.subtle.digest("SHA-256", encoder.encode(`Bearer ${token}`)),
-  ]);
-  return token.length >= 32 && crypto.subtle.timingSafeEqual(a, b);
 }
 
 export default {

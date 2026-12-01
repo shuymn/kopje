@@ -9,6 +9,7 @@
 // recovery and for the collector's own URL.
 import { DurableObject } from "cloudflare:workers";
 
+import { authorized } from "./auth";
 import { Harness } from "./harness";
 
 interface Env {
@@ -77,17 +78,6 @@ export class KeptStore extends DurableObject<Env> {
     const value: unknown = await fn.apply(this.#harness, args);
     return JSON.stringify(value ?? null);
   }
-}
-
-// Whether the request carries the token: a constant-time comparison of the SHA-256 digests.
-async function authorized(request: Request, token: string): Promise<boolean> {
-  const given = request.headers.get("authorization") ?? "";
-  const encoder = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(given)),
-    crypto.subtle.digest("SHA-256", encoder.encode(`Bearer ${token}`)),
-  ]);
-  return token.length >= 32 && crypto.subtle.timingSafeEqual(a, b);
 }
 
 export default {

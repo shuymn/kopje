@@ -172,11 +172,16 @@ async function request(url, token, init = {}) {
 }
 
 /**
- * The value of a harness answer.
- * @param {unknown} body
- * @returns {unknown}
+ * Calls the harness Worker at `base`: the value of its answer.
+ * @param {string} base
+ * @param {string} token
+ * @param {string} store
+ * @param {string} method
+ * @param {unknown[]} args
+ * @returns {Promise<unknown>}
  */
-function valueOf(body) {
+async function rpc(base, token, store, method, args) {
+  const body = await request(`${base}/rpc/${method}`, token, { method: "POST", body: JSON.stringify({ store, args }) });
   if (typeof body !== "object" || body === null || !("value" in body)) {
     throw new Error("the harness answered no value");
   }
@@ -184,11 +189,14 @@ function valueOf(body) {
 }
 
 /**
- * The collector's rows.
- * @param {unknown} body
- * @returns {import("./evaluate.mjs").TraceRow[]}
+ * The rows the collector at `base` keeps from `since` on.
+ * @param {string} base
+ * @param {string} token
+ * @param {number} since
+ * @returns {Promise<import("./evaluate.mjs").TraceRow[]>}
  */
-function rowsOf(body) {
+async function eventsSince(base, token, since) {
+  const body = await request(`${base}/events?since=${since}`, token);
   if (!Array.isArray(body)) {
     throw new Error("the collector answered no rows");
   }
@@ -309,17 +317,8 @@ export function wranglerCloud({ state, token, tmp, owner, run = wrangler }) {
         rmSync(dir, { recursive: true, force: true });
       }
     },
-    async call(store, method, args) {
-      return valueOf(
-        await request(`${urls().harness}/rpc/${method}`, token, {
-          method: "POST",
-          body: JSON.stringify({ store, args }),
-        }),
-      );
-    },
-    async events(since) {
-      return rowsOf(await request(`${urls().tail}/events?since=${since}`, token));
-    },
+    call: (store, method, args) => rpc(urls().harness, token, store, method, args),
+    events: (since) => eventsSince(urls().tail, token, since),
     async remove(name, owner) {
       mkdirSync(tmp, { recursive: true });
       const dir = mkdtempSync(join(tmp, "bench-cpu-remove-"));
@@ -437,14 +436,8 @@ export function localCloud({ dir, token, log }) {
       log(`local: wrangler dev on ${base} (${out})`);
       return { versionId: null };
     },
-    async call(store, method, args) {
-      return valueOf(
-        await request(`${base}/rpc/${method}`, token, { method: "POST", body: JSON.stringify({ store, args }) }),
-      );
-    },
-    async events(since) {
-      return rowsOf(await request(`${base}/events?since=${since}`, token));
-    },
+    call: (store, method, args) => rpc(base, token, store, method, args),
+    events: (since) => eventsSince(base, token, since),
     async remove() {
       await stop();
       return true;

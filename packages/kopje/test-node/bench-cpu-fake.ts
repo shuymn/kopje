@@ -35,7 +35,7 @@ export type FakeState = {
 type Chain = { run: string; path: "normal" | "marker"; oracle: Invocation[]; i: number; stopped: boolean };
 
 // What a hook may do to a step: drop its trace, change its trace, hold the Store instead, or stop the chain.
-export type StepEffect = { drop?: boolean; row?: Partial<TraceRow>; hold?: boolean; stop?: boolean };
+type StepEffect = { drop?: boolean; row?: Partial<TraceRow>; hold?: boolean; stop?: boolean };
 
 // The writes that carry an operation id (harness.ts).
 const FENCED = new Set(["prepare", "seedPlan", "seed", "seedFinish", "start", "disarm", "bookmark", "restore"]);
@@ -57,7 +57,7 @@ const fresh = (): FakeState => ({
   prepared: false,
 });
 
-export class FakeStore {
+class FakeStore {
   state: FakeState = fresh();
   chain: Chain | null = null;
   snapshots = new Map<string, FakeState>();
@@ -424,5 +424,5 @@ export function fixtureRepo(dir: string) {
   migration("0003_d", "UPDATE c1 SET k = k;\n");
   migration("0004_e", "-- empty_t\nCREATE INDEX c1_k ON c1 (k);\n");
   commit("candidate");
-  return { git, write, commit, catalog: (ref: string) => catalogAt(dir, ref) };
+  return { git, write, catalog: (ref: string) => catalogAt(dir, ref) };
 }

@@ -7,7 +7,7 @@ import {
   finalStateProblems,
   type TraceRow,
 } from "../bench/migration-cpu/evaluate.mjs";
-import { Harness, isCurrentSlot } from "../bench/migration-cpu/harness";
+import { Harness } from "../bench/migration-cpu/harness";
 import { MIGRATIONS } from "../src/db/migrations";
 import { type Migration, REFERENCING_TABLES_SQL, sha256, type UpgradeInjection } from "../src/platform/store-kernel";
 import promoteStates from "./fixtures/bench-cpu-promote-states.json";
@@ -314,13 +314,6 @@ describe("the harness's alarm", () => {
     expect(seen.alarm).toBeNull();
   });
 
-  it("takes a delivery of the slot's exact time only", () => {
-    expect(isCurrentSlot({ at: 5_001, setAt: 5_000 }, 5_001)).toBe(true);
-    expect(isCurrentSlot({ at: 5_000, setAt: 5_000 }, 5_001)).toBe(false);
-    expect(isCurrentSlot({ at: 1_000, setAt: 5_000 }, 5_000)).toBe(false);
-    expect(isCurrentSlot(undefined, 1_000)).toBe(false);
-  });
-
   it("arms the first slot in the future, so that its delivery carries that time", async () => {
     const store = freshStore();
     const slot = await runInDurableObject(store, async (_instance, state) => {
@@ -368,20 +361,25 @@ describe("the harness's alarm", () => {
     expect(seen).toMatchObject({ latch: null, alarm: null });
   });
 
-  it("counts a stale delivery of the run in the Store", async () => {
+  it("counts a delivery of any time but the slot's exact one, or with no slot, as stale in the Store", async () => {
     const store = freshStore();
     const seen = await runInDurableObject(store, async (_instance, state) => {
       await state.storage.deleteAll();
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       await arm(driven.harness, RUN, "normal", 3);
-      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: slotOf(state)!.at - 2 });
+      const at = slotOf(state)!.at;
+      await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: at - 2 });
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at + 1 });
+      await driven.harness.alarm(undefined);
+      state.storage.kv.delete("slot");
+      await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at });
       const after = await driven.harness.state(RUN);
       await driven.harness.disarm(OP);
       await state.storage.deleteAlarm();
       return { after, final: await driven.harness.state(RUN) };
     });
-    expect(seen.after).toMatchObject({ n: 0, stale: 1, rejected: null });
-    expect(seen.final).toMatchObject({ stale: 1 });
+    expect(seen.after).toMatchObject({ n: 0, stale: 4, rejected: null });
+    expect(seen.final).toMatchObject({ stale: 4 });
   });
 
   it("records each operation's bookmark after it, and refuses a guarded restore when the Store holds or its ledger moved", async () => {

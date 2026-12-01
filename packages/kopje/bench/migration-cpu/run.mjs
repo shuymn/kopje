@@ -61,6 +61,7 @@ import {
   ordinalsOf,
   overallVerdict,
   pathWindow,
+  pathVerdict,
   screenThreshold,
   WINDOW_SLACK_MS,
 } from "./evaluate.mjs";
@@ -95,17 +96,17 @@ import {
 } from "./state.mjs";
 import { Q8_SQL } from "./synthetic.ts";
 
-export const KEPT_NAMES = { harness: "kopje-bench-cpu", tail: "kopje-bench-cpu-tail" };
-export const KEPT_STORE = "kept";
+const KEPT_NAMES = { harness: "kopje-bench-cpu", tail: "kopje-bench-cpu-tail" };
+const KEPT_STORE = "kept";
 const QUALIFICATION = /^kopje-bench-cpu-qual-[0-9a-f]{8}$/;
 // The write estimate of a seed at scale 0.1 (D9), scaled linearly for a smaller one.
 const SEED_ESTIMATE_ROWS = 21_000_000;
 // The kept Store's scale (the owner's approval): a release measure, and so a record verify accepts, is at it.
-export const RELEASE_SCALE = 0.1;
+const RELEASE_SCALE = 0.1;
 
 // The driver's waits (D4): the poll, a chain's deadline, the Tail's quiet time and deadline, a restore's deadline, how
 // long a promote's recovery waits for a chain still running, and how long Q4 watches for late alarms.
-export const TIMINGS = {
+const TIMINGS = {
   pollMs: 5_000,
   chainMs: 30 * 60_000,
   quietMs: 60_000,
@@ -472,6 +473,12 @@ export async function pollChain(ctx, store, run, ended, deadlineMs) {
 }
 
 /**
+ * Whether the marker path's chain has ended: neither marker nor alarm.
+ * @type {(state: State) => boolean}
+ */
+export const markerEnded = (state) => state.marker === null && state.alarm === null;
+
+/**
  * Whether the normal path's chain has ended: the ledger at the target's last entry, and neither marker nor alarm.
  * @param {Entry[]} target
  * @returns {(state: State) => boolean}
@@ -480,11 +487,7 @@ export const normalEnded = (target) => (state) =>
   state.ledgerCount === target.length &&
   state.last?.name === target.at(-1)?.name &&
   state.last?.checksum === target.at(-1)?.checksum &&
-  state.marker === null &&
-  state.alarm === null;
-
-/** @type {(state: State) => boolean} */
-export const markerEnded = (state) => state.marker === null && state.alarm === null;
+  markerEnded(state);
 
 /**
  * Collects the run's traces: until ordinals 1..n have all arrived and `quietMs` passed with no new row in the window,
@@ -494,7 +497,7 @@ export const markerEnded = (state) => state.marker === null && state.alarm === n
  * @param {number} n
  * @param {number} since
  */
-export async function collectTraces(ctx, run, n, since) {
+async function collectTraces(ctx, run, n, since) {
   const until = ctx.now() + ctx.timings.tailMs;
   let seen = -1;
   let quietSince = ctx.now();
@@ -513,7 +516,7 @@ export async function collectTraces(ctx, run, n, since) {
     const ordinals = new Set(ordinalsOf(rows, run));
     const complete = Array.from({ length: n }, (_, i) => i + 1).every((k) => ordinals.has(k));
     if ((complete && ctx.now() - quietSince >= ctx.timings.quietMs) || ctx.now() >= until) {
-      return { rows, end: ctx.now(), complete };
+      return { rows, end: ctx.now() };
     }
     await ctx.sleep(ctx.timings.pollMs);
   }
@@ -574,28 +577,23 @@ async function runPath(
     cpuMs: ctx.ship.cpuMs,
     finalProblems: finalStateProblems(after, target),
   });
-  /** @type {"pass" | "failed" | "incomplete"} */
-  let verdict = judged.verdict;
   if (ctx.ship.local === true) {
     // The local self-check's traces are the harness's own, which carry no CPU time: it judges the rest.
     const noCpu = judged.failed.filter((line) => line.endsWith(": no numeric cpuTime"));
     judged.failed = judged.failed.filter((line) => !noCpu.includes(line));
     ctx.log(`${path}: ${noCpu.length} local traces carry no CPU time, as expected of the local stand-in`);
-    verdict = judged.failed.length > 0 ? "failed" : judged.incomplete.length > 0 ? "incomplete" : "pass";
   }
   if (polled.reason !== "ended") {
     judged.failed.push(`the chain ended by ${polled.reason}`);
-    verdict = "failed";
   }
   // What the Store counted itself, whether or not the Tail delivered the traces.
   if ((final.stale ?? 0) > 0) {
     judged.failed.push(`the Store counted ${String(final.stale)} stale deliveries of the run`);
-    verdict = "failed";
   }
   if (final.rejected !== null) {
     judged.failed.push(`the Store rejected a platform retry at ordinal ${final.rejected}`);
-    verdict = "failed";
   }
+  const verdict = pathVerdict(judged.failed, judged.incomplete);
   const largest = judged.largest;
   ctx.log(
     `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
@@ -616,7 +614,7 @@ async function runPath(
 }
 
 // A guarded restore the harness refused (a promote's rollback, A1), with the state it saw.
-export class RestoreRefused extends Error {
+class RestoreRefused extends Error {
   /** @param {State} state */
   constructor(state) {
     super("the Store refused the rollback: it holds, or its ledger moved");
@@ -635,7 +633,7 @@ export class RestoreRefused extends Error {
  * @param {Entry[]} ledger the catalog the bookmark holds
  * @param {{ ledgerCount: number }} [guard]
  */
-export async function restoreVerified(ctx, journal, ledger, guard) {
+async function restoreVerified(ctx, journal, ledger, guard) {
   const baseline = readBaseline(ctx);
   if (journal.bookmark === undefined) {
     throw new Error("no bookmark is journaled; the journal stays pending");
@@ -663,13 +661,9 @@ export async function restoreVerified(ctx, journal, ledger, guard) {
     throw new Error("the restore was answered, so the object did not restart; the journal stays pending");
   }
   const until = ctx.now() + ctx.timings.restoreMs;
-  /** @type {Probe | null} */
-  let back = null;
-  while (back === null) {
+  for (;;) {
     try {
-      const read = await probeOf(ctx, journal.store);
-      if (sameCatalog(read.ledger, ledger)) {
-        back = read;
+      if (sameCatalog((await probeOf(ctx, journal.store)).ledger, ledger)) {
         break;
       }
     } catch {
@@ -1130,20 +1124,19 @@ async function finalizePromote(ctx, journal) {
  * @param {PromoteJournal} journal
  * @returns {Promise<"done" | "retry">}
  */
-export async function recoverPromote(ctx, journal) {
+async function recoverPromote(ctx, journal) {
   const incident = (/** @type {string} */ why) =>
     new Error(
       `incident: ${why}; the journal stays pending (${journalFile(ctx.root)}); the owner decides (a restore to ` +
         "the journaled bookmark, or a fix release)",
     );
-  const settled = (/** @type {State} */ s) => s.marker === null && s.alarm === null;
   let state = await probeOf(ctx, journal.store);
   if (state.hold !== null) {
     throw incident(`the Store holds (${state.hold})`);
   }
   if (sameCatalog(state.ledger, journal.target)) {
     const until = ctx.now() + ctx.timings.promoteWaitMs;
-    while (!settled(state)) {
+    while (!markerEnded(state)) {
       if (ctx.now() >= until) {
         throw incident("the promoted chain did not finish in time");
       }
@@ -1159,7 +1152,7 @@ export async function recoverPromote(ctx, journal) {
   if (!sameCatalog(state.ledger, journal.previous)) {
     throw incident("the ledger is neither the previous tag's catalog nor the target's");
   }
-  if (settled(state) && state.latch === null) {
+  if (markerEnded(state) && state.latch === null) {
     // Fenced already (recover): a `start` still in flight is refused, and one that arrived before shows as a latch.
     closeJournal(ctx);
     return "retry";
@@ -1297,7 +1290,7 @@ export async function promote(ctx, { tag, approved }) {
  * @param {Ctx} ctx
  * @returns {Promise<"none" | "closed" | "retry" | "done">}
  */
-export async function recover(ctx) {
+async function recover(ctx) {
   const journal = readJournal(ctx);
   if (journal === null) {
     return "none";
@@ -1467,7 +1460,7 @@ const ownerOfToken = (token) => createHash("sha256").update(token).digest("hex")
  * @param {(ctx: Ctx) => Promise<T>} body
  * @returns {Promise<T>}
  */
-export async function lockedOnly(ctx, body) {
+async function lockedOnly(ctx, body) {
   takeLock(ctx.root, ctx.pid, ctx.isAlive);
   try {
     return await body(ctx);

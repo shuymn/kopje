@@ -1,6 +1,6 @@
 // The release screen's judgement of one armed path (#1761): the oracle of the invocations the kernel runs, which traces
 // are the path's, and the verdict. Pure: `run.mjs` feeds it the collector's rows (`trace.ts`) and the Store's final
-// state, and test/bench-cpu-oracle.test.ts holds the oracle to the kernel's own transitions.
+// state, and test/bench-cpu-harness.test.ts holds the oracle to the kernel's own transitions.
 //
 // Oracle (StoreKernel.upgrade, src/platform/store-kernel.ts):
 //   normal path (files f1..fn pending, no marker): the bookmark (its start log names the pending files and
@@ -318,10 +318,19 @@ export function evaluatePath({
     incomplete.push(`the oracle's invocations ${n + 1}..${oracle.length} have no ordinal`);
   }
   failed.push(...finalProblems.map((problem) => `final state: ${problem}`));
-  /** @type {"failed" | "incomplete" | "pass"} */
-  const verdict = failed.length > 0 ? "failed" : incomplete.length > 0 ? "incomplete" : "pass";
+  const verdict = pathVerdict(failed, incomplete);
   const largest = steps.toSorted((a, b) => b.cpuTime - a.cpuTime)[0] ?? null;
   return { verdict, failed, incomplete, steps, largest, other, threshold };
+}
+
+/**
+ * A path's verdict from its diagnostics: failed with any failure, otherwise incomplete with anything missing.
+ * @param {string[]} failed
+ * @param {string[]} incomplete
+ * @returns {"failed" | "incomplete" | "pass"}
+ */
+export function pathVerdict(failed, incomplete) {
+  return failed.length > 0 ? "failed" : incomplete.length > 0 ? "incomplete" : "pass";
 }
 
 /**

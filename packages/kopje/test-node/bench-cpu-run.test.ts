@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { shipped, type Shipped } from "../bench/migration-cpu/cloud.mjs";
 import { dirtyInputs } from "../bench/migration-cpu/git.mjs";
+import { inputDigest } from "../bench/migration-cpu/inputs.mjs";
 import {
   approvedWrites,
   configsOf,
@@ -100,6 +101,20 @@ async function seeded(w: World = world()) {
   w.cloud.deploys.length = 0;
   return w;
 }
+
+// The command line's dependencies over a world's state directory, fake cloud and clock.
+const cliDeps = (w: World) => ({
+  repo,
+  root: w.root,
+  mainRef: "main",
+  ship,
+  log: () => {},
+  cloud: () => w.cloud,
+  context: { now: w.ctx.now, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
+});
+
+// A new process on the same state directory that only takes the lock, recovering whatever is pending.
+const recoverAfterCrash = (w: World) => locked(next(w).ctx, () => Promise.resolve(null));
 
 const crashAt = (point: string) => (at: string) => {
   if (at === point) {
@@ -388,7 +403,7 @@ describe("the deployed cap (C15)", () => {
 });
 
 describe("verify (C7)", () => {
-  let v: { w: World; digest: string; a: string };
+  let v: { w: World; digest: string; a: string; git: (...args: string[]) => string };
   const vrepo = () => join(base, "verify-repo");
 
   beforeAll(async () => {
@@ -398,27 +413,10 @@ describe("verify (C7)", () => {
     await seeded(w);
     const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
     expect(record.verdict).toBe("pass");
-    v = { w, digest: record.digest, a: own.git("rev-parse", "HEAD") };
+    v = { w, digest: record.digest, a: own.git("rev-parse", "HEAD"), git: own.git };
   });
 
-  const vgit = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-C",
-        vrepo(),
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@example.com",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "tag.gpgsign=false",
-        ...args,
-      ],
-      { encoding: "utf8" },
-    ).trim();
+  const vgit = (...args: string[]) => v.git(...args);
   // A commit on A with one file changed, made without moving the checkout.
   const commitOnA = (path: string) => {
     vgit("checkout", "-q", "--detach", v.a);
@@ -459,14 +457,7 @@ describe("verify (C7)", () => {
 
   it("refuses inputs with no record", () => {
     const other = commitOnA("pnpm-lock.yaml");
-    const digest = execFileSync(
-      "node",
-      [fileURLToPath(new URL("../bench/migration-cpu/inputs.mjs", import.meta.url)), other],
-      {
-        cwd: vrepo(),
-        encoding: "utf8",
-      },
-    ).trim();
+    const digest = inputDigest(vrepo(), other);
     expect(verify(v.w.ctx, { ref: other, digest })).toEqual({ ok: false, why: `no record of a measure of ${digest}` });
   });
 
@@ -584,7 +575,7 @@ describe("the journal and the lock (C18, A3)", () => {
     expect(journalOf(w)).toMatchObject({ phase: "started" });
     w.cloud.beforeCall = null;
     w.cloud.calls.length = 0;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(journalOf(w)).toBeNull();
     expect(w.cloud.methods()).toEqual(["fence"]);
   });
@@ -598,7 +589,7 @@ describe("the journal and the lock (C18, A3)", () => {
     );
     expect(journalOf(w)).toMatchObject({ op: "seed", phase: "seeding", plan: "plan-digest", total: 3 });
     w.cloud.calls.length = 0;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(w.cloud.calls.filter((c) => c.method === "seed").map((c) => c.args[1])).toEqual([1, 2]);
     expect(w.cloud.methods()).not.toContain("prepare");
     expect(JSON.parse(readFileSync(join(w.root, "baseline.json"), "utf8"))).toMatchObject({
@@ -618,7 +609,7 @@ describe("the journal and the lock (C18, A3)", () => {
     const journaled = journalOf(w)!;
     expect(journaled).toMatchObject({ phase: "preparing", store: "kept" });
     w.cloud.calls.length = 0;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     const prepares = w.cloud.calls.filter((c) => c.method === "prepare");
     expect(prepares).toHaveLength(1);
     expect(prepares[0]!.store).toMatch(/^kept-[0-9a-f]{12}$/);
@@ -665,7 +656,7 @@ describe("the journal and the lock (C18, A3)", () => {
     );
     w.cloud.newStoresUsed = true;
     w.cloud.calls.length = 0;
-    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
+    expect(await rejection(recoverAfterCrash(w))).toMatch(
       /the Store kept-[0-9a-f]{12} was not empty before its first prepare: stop for the owner/,
     );
     expect(w.cloud.methods()).not.toContain("prepare");
@@ -753,7 +744,7 @@ describe("a promote (C19, A1)", () => {
     const after = await measured();
     await rejection(locked({ ...after.ctx, crash: crashAt("promote-ended") }, (c) => promote(c, { tag: TAG })));
     after.cloud.calls.length = 0;
-    await locked(next(after).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(after);
     expect(after.cloud.methods()).toEqual(["fence", "probe", "probe", "disarm", "probe"]);
     expect(baselineOf(after).tag).toBe(TAG);
 
@@ -775,9 +766,7 @@ describe("a promote (C19, A1)", () => {
     const between = await measured();
     await rejection(locked({ ...between.ctx, crash: crashAt("promote-armed") }, (c) => promote(c, { tag: TAG })));
     between.cloud.store("kept").state.ledger = head.slice(0, 4);
-    expect(await rejection(locked(next(between).ctx, () => Promise.resolve(null)))).toMatch(
-      /incident: the ledger is neither/,
-    );
+    expect(await rejection(recoverAfterCrash(between))).toMatch(/incident: the ledger is neither/);
     expect(journalOf(between)).toMatchObject({ op: "promote" });
 
     const held = await measured();
@@ -808,7 +797,7 @@ describe("a promote (C19, A1)", () => {
 
   it("restores and retries after the bookmark's step", async () => {
     const w = await cutWith("afterBookmark");
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(w.cloud.methods()).toEqual(["fence", "probe", "probe", "restore", "probe", "fence", "probe"]);
     expect(journalOf(w)).toBeNull();
     expect(baselineOf(w).ledger).toEqual(previous);
@@ -817,7 +806,7 @@ describe("a promote (C19, A1)", () => {
   for (const name of ["holdBeforeMarker", "heldVerify"] as const) {
     it(`never restores a hold (${name})`, async () => {
       const w = await cutWith(name);
-      expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(/incident: the Store holds/);
+      expect(await rejection(recoverAfterCrash(w))).toMatch(/incident: the Store holds/);
       // The first read decides: no wait for the chain and no second read.
       expect(w.cloud.methods()).toEqual(["fence", "probe"]);
       expect(journalOf(w)).toMatchObject({ op: "promote" });
@@ -830,7 +819,7 @@ describe("a promote (C19, A1)", () => {
     store.beforeRestore = (s) => {
       s.state.hold = '{"reason":"upgrade-failed"}';
     };
-    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(/incident: the Store holds/);
+    expect(await rejection(recoverAfterCrash(w))).toMatch(/incident: the Store holds/);
     expect(store.state.hold).not.toBeNull();
     expect(journalOf(w)).toMatchObject({ op: "promote" });
   });
@@ -840,9 +829,7 @@ describe("a promote (C19, A1)", () => {
     const store = w.cloud.store("kept");
     store.state.marker = "{}";
     store.state.alarm = 5;
-    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
-      /incident: the promoted chain did not finish in time/,
-    );
+    expect(await rejection(recoverAfterCrash(w))).toMatch(/incident: the promoted chain did not finish in time/);
     expect(w.cloud.methods()).not.toContain("restore");
     expect(w.cloud.methods().filter((m) => m === "probe").length).toBeGreaterThan(2);
     expect(journalOf(w)).toMatchObject({ op: "promote" });
@@ -853,7 +840,7 @@ describe("a promote (C19, A1)", () => {
     const state = w.cloud.store("kept").state;
     Object.assign(state, { marker: null, alarm: null, latch: null });
     const dead = state.op;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(w.cloud.methods()).toEqual(["fence", "probe"]);
     expect(journalOf(w)).toBeNull();
     expect(await rejection(w.cloud.call("kept", "start", [dead, "f".repeat(32), "normal", head.length]))).toMatch(
@@ -874,7 +861,7 @@ describe("a promote (C19, A1)", () => {
         s.state.alarm = done.alarm ? 5 : null;
       }
     };
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(w.cloud.methods()).not.toContain("restore");
     expect(w.cloud.methods()).toContain("disarm");
     expect(baselineOf(w)).toMatchObject({ ledger: head, tag: TAG });
@@ -882,7 +869,7 @@ describe("a promote (C19, A1)", () => {
 
   it("finishes when the chain had finished before the runner disarmed", async () => {
     const w = await cutWith("finished");
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(w.cloud.methods()).toEqual(["fence", "probe", "probe", "disarm", "probe"]);
     expect(baselineOf(w).tag).toBe(TAG);
   });
@@ -922,7 +909,7 @@ describe("the spending rule (A6)", () => {
     const w = await seeded();
     await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
     const before = readFileSync(join(w.root, "spend.json"), "utf8");
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(readFileSync(join(w.root, "spend.json"), "utf8")).toBe(before);
   });
 
@@ -1092,7 +1079,7 @@ describe("arming, restoring and the Store's own counts", () => {
     await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })));
     const late = w.cloud.calls.find((c) => c.method === "start")!;
     w.cloud.beforeCall = null;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(journalOf(w)).toBeNull();
     expect(await rejection(w.cloud.call("kept", "start", late.args))).toMatch(/is not the current one/);
     expect(w.cloud.store("kept").state.latch).toBeNull();
@@ -1106,9 +1093,7 @@ describe("arming, restoring and the Store's own counts", () => {
         throw new Error("fetch failed");
       }
     };
-    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
-      /the operation's record after its bookmark is still there/,
-    );
+    expect(await rejection(recoverAfterCrash(w))).toMatch(/the operation's record after its bookmark is still there/);
     expect(journalOf(w)).toMatchObject({ op: "measure", phase: "bookmarked" });
   });
 
@@ -1156,15 +1141,7 @@ describe("arming, restoring and the Store's own counts", () => {
   it("restore-checks a qualification Worker whose build carries one file past its ledger", async () => {
     const q = world();
     const target = ["--target", "kopje-bench-cpu-qual-0a1b2c3d"];
-    const deps = {
-      repo,
-      root: q.root,
-      mainRef: "main",
-      ship,
-      log: () => {},
-      cloud: () => q.cloud,
-      context: { now: q.ctx.now, sleep: q.ctx.sleep, random: q.ctx.random, isAlive: () => false },
-    };
+    const deps = cliDeps(q);
     await main(["seed", ...target, "--tag", "kopje-v0.2.0", "--scale", "0.001"], deps);
     Object.assign(q.cloud, { build: head.slice(0, 4) });
     const result = (await main(["qualify", "restore-check", ...target], deps)) as { late: number };
@@ -1186,19 +1163,9 @@ describe("arming, restoring and the Store's own counts", () => {
 });
 
 describe("the command line's checks", () => {
-  const deps = (w: World) => ({
-    repo,
-    root: w.root,
-    mainRef: "main",
-    ship,
-    log: () => {},
-    cloud: () => w.cloud,
-    context: { now: w.ctx.now, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
-  });
-
   it("deletes a qualification Worker only when --target names one", async () => {
     const w = world();
-    expect(await rejection(main(["qualify", "delete"], deps(w)))).toMatch(/qualify delete needs --target/);
+    expect(await rejection(main(["qualify", "delete"], cliDeps(w)))).toMatch(/qualify delete needs --target/);
     expect(w.cloud.removed).toEqual([]);
   });
 
@@ -1217,14 +1184,14 @@ describe("the command line's checks", () => {
   it("exits non-zero on a measure that did not pass, after restoring and recording it", async () => {
     const w = await seeded();
     w.cloud.store("kept").onStep = (_path, i) => (i.phase === "apply" ? { row: { cpuTime: 751 } } : undefined);
-    expect(await rejection(main(["measure", "--ref", "HEAD"], deps(w)))).toMatch(/the verdict is failed/);
+    expect(await rejection(main(["measure", "--ref", "HEAD"], cliDeps(w)))).toMatch(/the verdict is failed/);
     expect(w.cloud.methods()).toContain("restore");
     expect(journalOf(w)).toBeNull();
   });
 
   it("deploys Q8's shared workload for --synthetic q8", async () => {
     const w = await seeded();
-    await main(["measure", "--ref", "HEAD", "--synthetic", "q8"], deps(w)).catch(() => null);
+    await main(["measure", "--ref", "HEAD", "--synthetic", "q8"], cliDeps(w)).catch(() => null);
     expect((w.cloud.deploys[0]!.harness["vars"] as Record<string, string>)["SYNTHETIC_SQL"]).toBe(Q8_SQL);
   });
 
@@ -1244,7 +1211,7 @@ describe("the command line's checks", () => {
     };
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "journal.json"), JSON.stringify(held));
-    expect(await main(["cleanup"], deps(w))).toEqual({ removed: [target] });
+    expect(await main(["cleanup"], cliDeps(w))).toEqual({ removed: [target] });
     expect(w.cloud.removed).toEqual([target, `${target}-tail`]);
     expect(w.cloud.calls).toEqual([]);
     expect(existsSync(dir)).toBe(false);
@@ -1332,11 +1299,9 @@ describe("fencing a dead operation's calls (A8)", () => {
         throw new Error("fetch failed");
       }
     };
-    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
-      /the operation's record after its bookmark is still there/,
-    );
+    expect(await rejection(recoverAfterCrash(w))).toMatch(/the operation's record after its bookmark is still there/);
     w.cloud.beforeCall = null;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(journalOf(w)).toBeNull();
   });
 
@@ -1345,7 +1310,7 @@ describe("fencing a dead operation's calls (A8)", () => {
       const w = await seeded();
       await rejection(locked({ ...w.ctx, crash: crashAt(point) }, (c) => measure(c, { ref: "HEAD" })));
       expect(journalOf(w)).toMatchObject({ op: "measure", phase: point });
-      await locked(next(w).ctx, () => Promise.resolve(null));
+      await recoverAfterCrash(w);
       expect(journalOf(w)).toBeNull();
       expect(w.cloud.store("kept").state).toMatchObject({ ledger: previous, latch: null, marker: null, alarm: null });
     });
@@ -1357,7 +1322,7 @@ describe("fencing a dead operation's calls (A8)", () => {
       await rejection(
         locked({ ...w.ctx, crash: crashAt(point) }, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false })),
       );
-      await locked(next(w).ctx, () => Promise.resolve(null));
+      await recoverAfterCrash(w);
       expect(journalOf(w)).toBeNull();
       expect(JSON.parse(readFileSync(join(w.root, "baseline.json"), "utf8"))).toMatchObject({ ledger: previous });
     });
@@ -1365,24 +1330,14 @@ describe("fencing a dead operation's calls (A8)", () => {
 });
 
 describe("retire, Q4, interruption and the lock's takeover file", () => {
-  const deps = (w: World) => ({
-    repo,
-    root: w.root,
-    mainRef: "main",
-    ship,
-    log: () => {},
-    cloud: () => w.cloud,
-    context: { now: w.ctx.now, sleep: w.ctx.sleep, random: w.ctx.random, isAlive: () => false },
-  });
-
   it("retires a kept Store cut mid-measure, so that a new seed starts afresh", async () => {
     const w = await seeded();
     await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
     writeFileSync(join(w.root, "workers.json"), "{}");
-    await main(["retire", "--confirm", "kopje-bench-cpu"], deps(next(w)));
+    await main(["retire", "--confirm", "kopje-bench-cpu"], cliDeps(next(w)));
     expect(journalOf(w)).toBeNull();
     expect(existsSync(join(w.root, "workers.json"))).toBe(false);
-    await main(["retire", "--confirm", "kopje-bench-cpu"], deps(next(w)));
+    await main(["retire", "--confirm", "kopje-bench-cpu"], cliDeps(next(w)));
     await locked(next(w).ctx, (c) => seed(c, { tag: "kopje-v0.2.0", scale: 0.1, reseed: false }));
     expect(JSON.parse(readFileSync(join(w.root, "baseline.json"), "utf8"))).toMatchObject({ store: "kept" });
   });
@@ -1390,7 +1345,7 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
   const qualified = async () => {
     const q = world();
     const target = ["--target", "kopje-bench-cpu-qual-0a1b2c3d"];
-    await main(["seed", ...target, "--tag", "kopje-v0.2.0", "--scale", "0.001"], deps(q));
+    await main(["seed", ...target, "--tag", "kopje-v0.2.0", "--scale", "0.001"], cliDeps(q));
     return { q, target, dir: join(q.root, "qual", "kopje-bench-cpu-qual-0a1b2c3d") };
   };
 
@@ -1399,14 +1354,14 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
     const month = new Date(q.cloud.clock).toISOString().slice(0, 7);
     writeFileSync(join(dir, "spend.json"), JSON.stringify({ [month]: { rows: MONTH_LIMIT_ROWS, entries: [] } }));
     q.cloud.calls.length = 0;
-    expect(await rejection(main(["qualify", "restore-check", ...target], deps(q)))).toMatch(/--approved-writes/);
+    expect(await rejection(main(["qualify", "restore-check", ...target], cliDeps(q)))).toMatch(/--approved-writes/);
     expect(q.cloud.methods()).not.toContain("start");
   });
 
   it("fails Q4 when no file was seen applied before the restore, after restoring", async () => {
     const { q, target, dir } = await qualified();
     q.cloud.store("kept").onStep = () => ({ hold: true });
-    expect(await rejection(main(["qualify", "restore-check", ...target], deps(q)))).toMatch(
+    expect(await rejection(main(["qualify", "restore-check", ...target], cliDeps(q)))).toMatch(
       /no file was seen applied before the restore/,
     );
     expect(q.cloud.methods()).toContain("restore");
@@ -1517,7 +1472,7 @@ describe("the id a restore brings back, and the generation of ids (A8)", () => {
     await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
     const late = w.cloud.calls.findLast((c) => c.method === "start")!.args;
     const answers = lateStartAfterRestore(w, () => late);
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(answers).toEqual([expect.stringMatching(/is not the current one/)]);
     expect(journalOf(w)).toBeNull();
     expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
@@ -1530,7 +1485,7 @@ describe("the id a restore brings back, and the generation of ids (A8)", () => {
     const w = await seeded();
     await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
     w.cloud.clock -= 500;
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    await recoverAfterCrash(w);
     expect(journalOf(w)).toBeNull();
   });
 
@@ -1548,8 +1503,8 @@ describe("the id a restore brings back, and the generation of ids (A8)", () => {
       return answer;
     };
     w.cloud.calls.length = 0;
-    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(/fetch failed/);
-    await locked(next(w).ctx, () => Promise.resolve(null));
+    expect(await rejection(recoverAfterCrash(w))).toMatch(/fetch failed/);
+    await recoverAfterCrash(w);
     expect(journalOf(w)).toBeNull();
     const seen = generations(w);
     expect(seen.length).toBeGreaterThan(2);
@@ -1566,7 +1521,7 @@ describe("a lost or reset generation file (A8)", () => {
       const w = await seeded();
       await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
       lose(w.root);
-      await locked(next(w).ctx, () => Promise.resolve(null));
+      await recoverAfterCrash(w);
       expect(journalOf(w)).toBeNull();
       expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
     });
