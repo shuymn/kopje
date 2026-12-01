@@ -344,18 +344,25 @@ describe("the alarm slot", () => {
   });
 });
 
+// The time one step may take as a real alarm delivery: about 8 ms each on CI.
+const STEP_DELIVERY_MS = 50;
+
 describe("the platform's scheduler", () => {
   it("runs a whole upgrade from one wake-up it delivers (C3, C4)", async () => {
     // Nothing records or shifts this Store's alarm, and nothing reads its health: workerd's scheduler alone runs it.
     const store = freshStore();
     created.push(store);
-    await inside(store, async (state) => {
+    const tables = await inside(store, async (state) => {
       expect(await upgradeAll(testKernel(state, MIGRATIONS.slice(0, -1)))).toMatchObject({ ok: true, done: true });
       expect(await state.storage.getAlarm()).toBeNull();
+      return referencing(state.storage.sql).length;
     });
+    // At most the bookmark, the file, every table's check and the finish, each one real delivery: the wait is sized by
+    // their count (STEP_DELIVERY_MS each), since a loaded machine delivers them slower.
+    const steps = 3 + tables;
     await inside(store, (state) => state.storage.setAlarm(Date.now()));
     let finished = false;
-    for (let wait = 0; wait < 100 && !finished; wait += 1) {
+    for (let waited = 0; waited < steps * STEP_DELIVERY_MS && !finished; waited += 50) {
       await new Promise((resolve) => setTimeout(resolve, 50));
       finished = await inside(
         store,
@@ -367,7 +374,7 @@ describe("the platform's scheduler", () => {
       expect(readHold(state.storage.sql)).toBeNull();
       expect(await state.storage.getAlarm()).toBeNull();
     });
-  });
+  }, 60_000);
 });
 
 describe("the bound of one invocation", () => {

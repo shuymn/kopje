@@ -471,8 +471,28 @@ describe("the triggers in force", () => {
   });
 });
 
+// The tables of a migrated Store that declare a reference: one check step each when the upgrade checks them.
+async function referencingTables(): Promise<number> {
+  return runInDurableObject(
+    await migratedStore(),
+    (_instance, state) =>
+      state.storage.sql
+        .exec<{ n: number }>(
+          "SELECT count(*) AS n FROM sqlite_schema AS s WHERE s.type = 'table' AND s.name NOT LIKE '\\_cf\\_%' ESCAPE '\\' " +
+            "AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name))",
+        )
+        .one().n,
+  );
+}
+
+// The time a chain of real alarm deliveries may take: each step is one delivery, which took about 8 ms on CI (a fresh
+// Store's ~200 steps outlast vi.waitFor's default second there), so each step is allowed STEP_DELIVERY_MS.
+const STEP_DELIVERY_MS = 50;
+
 describe("Store migration runner", () => {
   it("applies the schema on a fresh Store through the alarm, never on construction", async () => {
+    // At most the bookmark, every file, every table's check and the finish.
+    const steps = 2 + NAMES.length + (await referencingTables());
     const store = freshStore();
 
     const before = await store.health(BUILD);
@@ -481,8 +501,9 @@ describe("Store migration runner", () => {
 
     // Detecting the pending file scheduled an immediate alarm; nothing else upgrades the schema. Each step schedules
     // the next, and the last deletes the alarm.
-    await vi.waitFor(async () =>
-      expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, upgrading: false }),
+    await vi.waitFor(
+      async () => expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, upgrading: false }),
+      { timeout: steps * STEP_DELIVERY_MS, interval: 50 },
     );
     expect(await runDurableObjectAlarm(store)).toBe(false);
 
@@ -495,7 +516,8 @@ describe("Store migration runner", () => {
     await runInDurableObject(store, (_instance, state) => {
       expect(tableNames(state.storage.sql)).toEqual(expect.arrayContaining([...SCHEMA_TABLES, "kopje_migrations"]));
     });
-  });
+    // Above the default: the wait for the steps is sized by their count.
+  }, 60_000);
 
   it("0001 adds mute expiry and domain block cleanups to a Store with data, keeping every mute indefinite", async () => {
     const store = freshStore();
