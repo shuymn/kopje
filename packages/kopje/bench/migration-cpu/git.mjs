@@ -174,8 +174,20 @@ export function dirtyInputs(repo) {
     ["-C", repo, "status", "--porcelain", "-z", "--untracked-files=all", "--", ...INPUTS.map((p) => `:(top)${p}`)],
     { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
   );
-  return status
-    .split("\0")
-    .filter((entry) => entry.length > 3)
-    .map((entry) => entry.slice(3));
+  /** @type {string[]} */
+  const paths = [];
+  const entries = status.split("\0");
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = /** @type {string} */ (entries[i]);
+    if (entry.length <= 3) {
+      continue;
+    }
+    paths.push(entry.slice(3));
+    // A rename or a copy is followed by its source path, with no status letters.
+    if (/^[RC]|^.[RC]/.test(entry)) {
+      i += 1;
+      paths.push(entries[i] ?? "");
+    }
+  }
+  return paths.filter((path) => path !== "");
 }

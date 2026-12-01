@@ -24,8 +24,8 @@ export type FakeState = {
   counters: Record<string, number>;
   rejected: Record<string, number>;
   stale: Record<string, number>;
-  permit: string | null;
-  mark: string | null;
+  op: string | null;
+  after: Record<string, string>;
   seed: { id: string; tag: string; scale: number; plan: string; rowsWritten: number } | null;
   seedPlan: { digest: string; total: number; scale: number } | null;
   seedNext: number | null;
@@ -37,6 +37,9 @@ type Chain = { run: string; path: "normal" | "marker"; oracle: Invocation[]; i: 
 // What a hook may do to a step: drop its trace, change its trace, hold the Store instead, or stop the chain.
 export type StepEffect = { drop?: boolean; row?: Partial<TraceRow>; hold?: boolean; stop?: boolean };
 
+// The writes that carry an operation id (harness.ts).
+const FENCED = new Set(["prepare", "seedPlan", "seed", "seedFinish", "start", "disarm", "bookmark", "restore"]);
+
 const fresh = (): FakeState => ({
   ledger: [],
   marker: null,
@@ -46,8 +49,8 @@ const fresh = (): FakeState => ({
   counters: {},
   rejected: {},
   stale: {},
-  permit: null,
-  mark: null,
+  op: null,
+  after: {},
   seed: null,
   seedPlan: null,
   seedNext: null,
@@ -162,9 +165,25 @@ export class FakeStore {
     };
   }
 
-  handle(method: string, args: unknown[]): unknown {
+  handle(method: string, call: unknown[]): unknown {
     this.#restart();
+    // A write carries its operation's id first, refused unless it is the Store's current one (A8).
+    let args = call;
+    if (FENCED.has(method)) {
+      if (call[0] !== this.state.op) {
+        throw new Error(`fenced: operation ${String(call[0])} is not the current one (${String(this.state.op)})`);
+      }
+      args = call.slice(1);
+    }
     switch (method) {
+      case "fence": {
+        const op = args[0] as string;
+        if (this.state.op !== null && op < this.state.op) {
+          throw new Error(`fence: ${op} is older than the current operation ${this.state.op}`);
+        }
+        this.state.op = op;
+        return { op };
+      }
       case "probe": {
         this.onProbe?.(this);
         const tables = args[0] as string[];
@@ -187,25 +206,15 @@ export class FakeStore {
           tables: named,
           empty: !this.state.prepared,
           objectId: `object-${this.name}`,
-          mark: this.state.mark,
+          afterBookmark: typeof args[1] === "string" ? this.state.after[args[1]] !== undefined : null,
         };
       }
       case "state":
         this.#advance();
         return this.#stateAnswer(args[0] as string | null);
-      case "permit":
-        this.state.permit = args[0] as string;
-        return { run: args[0] };
-      case "revoke":
-        this.state.permit = null;
-        return this.#stateAnswer(null);
       case "start": {
         const [run, path, count] = args as [string, "normal" | "marker", number];
         const s = this.state;
-        if (s.permit !== run) {
-          throw new Error("start: no permit for this run");
-        }
-        s.permit = null;
         if (s.latch !== null || s.marker !== null || s.hold !== null || s.alarm !== null) {
           throw new Error("start: the Store is not at rest");
         }
@@ -234,8 +243,8 @@ export class FakeStore {
       case "bookmark": {
         const id = `bookmark-${this.snapshots.size + 1}`;
         this.snapshots.set(id, structuredClone(this.state));
-        this.state.mark = `mark-${id}`;
-        return { bookmark: id, at: this.cloud.now(), mark: this.state.mark };
+        this.state.after[call[0] as string] = id;
+        return { bookmark: id, at: this.cloud.now() };
       }
       case "restore": {
         const guard = args[1] as { ledgerCount: number } | undefined;
@@ -350,6 +359,10 @@ export class FakeCloud implements Cloud {
 
   remove(name: string) {
     this.removed.push(name);
+    // The harness Worker goes with its Stores.
+    if (!name.endsWith("-tail")) {
+      this.stores.clear();
+    }
     return Promise.resolve(true);
   }
 

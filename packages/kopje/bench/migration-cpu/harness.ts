@@ -16,9 +16,11 @@
 //   4. otherwise `kernel.upgrade()`, as the Store's own alarm does (src/store.ts), and nothing more.
 // Every alarm write of the kernel or of the harness goes through `#storage`, which records it as the slot.
 //
-// Arming takes a one-time permit (`permit`, then `start` with the same run): a recovery revokes it or restores to a
-// bookmark taken before it, so a `start` still in flight from a runner that died cannot arm the Store afterwards. A
-// bookmark writes a mark after itself (`mark`), so that a restore to it is seen to have happened: the mark is gone.
+// Fencing (A8): the object keeps the current operation's id (`op`, ordered by its time prefix); every call that writes
+// carries the caller's id and is refused unless it is the current one, and `fence` moves the current id forward only.
+// A recovery fences first, so no call still in flight from a runner that died (a start, a bookmark, a restore) can
+// act afterwards. A bookmark records itself after it is taken (`after:<op>`): a restore to it is proven when that
+// record, the operation's own, is gone.
 
 import { MIGRATIONS } from "../../src/db/migrations";
 import {
@@ -35,16 +37,17 @@ import type { TraceRow } from "./trace";
 export type UpgradePath = "normal" | "marker";
 // The run's id (random per arm), the path it runs and how many of the build's migrations its kernel carries.
 export type Latch = { run: string; path: UpgradePath; count: number };
-// The alarm time the run last asked for, and the clock when it asked: a time already past is delivered at once, with
-// the scheduled time the runtime then gives it.
+// The alarm time the run last asked for, and the clock when it asked. Every slot is in the future (the kernel's
+// successors are a millisecond ahead, and an arm asks for the next millisecond), so a delivery of it carries exactly
+// that time.
 type Slot = { at: number; setAt: number };
 // The seed's identity: random per seed (a reseed changes it), with the tag and the plan it was seeded at.
 export type SeedIdentity = { id: string; tag: string; scale: number; plan: string; rowsWritten: number };
 type SeedPlanRecord = { scale: number; at: number; last: number; digest: string; total: number };
 
-// How late after the request a delivery of a slot asked for in the past may be scheduled.
-export const PAST_SLOT_SLACK_MS = 60_000;
 const RUN = /^[0-9a-f]{32}$/;
+// An operation id: the runner's clock (15 digits), then a random part, so that ids order by time.
+const OP = /^\d{15}-[0-9a-f]{32}$/;
 
 export type HarnessOptions = {
   build: string;
@@ -61,15 +64,9 @@ export type HarnessOptions = {
   inject?: KernelOptions["inject"];
 };
 
-// Whether a delivery scheduled at `scheduled` is of the slot the run last set.
+// Whether a delivery scheduled at `scheduled` is of the slot the run last set: its exact time.
 export function isCurrentSlot(slot: Slot | undefined, scheduled: number): boolean {
-  if (slot === undefined) {
-    return false;
-  }
-  if (scheduled === slot.at) {
-    return true;
-  }
-  return slot.at <= slot.setAt && scheduled >= slot.at && scheduled <= slot.setAt + PAST_SLOT_SLACK_MS;
+  return slot !== undefined && scheduled === slot.at;
 }
 
 // Faults already raised by this isolate (Q3b): one per run, even if the KV write of the first is lost with the throw.
@@ -270,8 +267,18 @@ export class Harness {
 
   // The empty Store brought to the build's first `count` migrations through the kernel, which must leave exactly the
   // ledger `checksums` names (the seed tag's catalog, from git). Only on a Store with no table of its own.
-  async prepare(count: number, checksums: { name: string; checksum: string }[]): Promise<{ steps: number }> {
-    if (this.#tables().length > 0 || [...this.#kv.list({ limit: 1 })].length > 0) {
+  async prepare(
+    op: string,
+    count: number,
+    checksums: { name: string; checksum: string }[],
+  ): Promise<{ steps: number }> {
+    this.#fenced(op);
+    return this.#prepare(count, checksums);
+  }
+
+  async #prepare(count: number, checksums: { name: string; checksum: string }[]): Promise<{ steps: number }> {
+    // Empty but for the current operation's id, which the caller fenced in first.
+    if (this.#tables().length > 0 || [...this.#kv.list()].some(([key]) => key !== "op")) {
       throw new Error("prepare: the Store is not empty");
     }
     const kernel = this.#kernel(count);
@@ -303,7 +310,8 @@ export class Harness {
 
   // Pins the seed's plan for the Store as it is now (the statements of test/bench/seed.ts at `scale`, from the ledger's
   // length on): its digest and statement count. A plan pinned already is answered as it is, and a different one refused.
-  async seedPlan(scale: number): Promise<SeedPlanRecord> {
+  async seedPlan(op: string, scale: number): Promise<SeedPlanRecord> {
+    this.#fenced(op);
     const at = this.#ledger().length;
     const last = this.#migrations.length - 1;
     const plan = this.#plan({ scale, at, last });
@@ -327,7 +335,8 @@ export class Harness {
 
   // Seed statement `i` of the pinned plan, with the progress index, in one transaction: a statement run already is
   // skipped, one out of order refused.
-  async seed(i: number, digest: string): Promise<{ next: number; rowsWritten: number; skipped: boolean }> {
+  async seed(op: string, i: number, digest: string): Promise<{ next: number; rowsWritten: number; skipped: boolean }> {
+    this.#fenced(op);
     const pinned = this.#kv.get<SeedPlanRecord>("seedplan");
     if (pinned === undefined || pinned.digest !== digest) {
       throw new Error("seed: no such plan is pinned");
@@ -357,7 +366,8 @@ export class Harness {
   }
 
   // After the last statement: the seed's identity.
-  seedFinish(id: string, tag: string): SeedIdentity {
+  seedFinish(op: string, id: string, tag: string): SeedIdentity {
+    this.#fenced(op);
     const pinned = this.#kv.get<SeedPlanRecord>("seedplan");
     if (pinned === undefined || this.#kv.get<number>("seed:next") !== pinned.total) {
       throw new Error("seedFinish: the seed is not complete");
@@ -380,28 +390,32 @@ export class Harness {
     return identity;
   }
 
-  // The one-time permit the next `start` of `run` takes.
-  permit(run: string): { run: string } {
-    if (!RUN.test(run)) {
-      throw new Error("permit: bad run");
+  // Makes `op` the current operation: refused for an id older than the current one (a late call of an operation a
+  // recovery has fenced out). The same id again is accepted (a restore brings back the id of its bookmark's time).
+  fence(op: string): { op: string } {
+    if (!OP.test(op)) {
+      throw new Error("fence: bad operation id");
     }
-    this.#kv.put("permit", run);
-    return { run };
+    const current = this.#kv.get<string>("op");
+    if (current !== undefined && op < current) {
+      throw new Error(`fence: ${op} is older than the current operation ${current}`);
+    }
+    this.#kv.put("op", op);
+    return { op };
   }
 
-  // Revokes an unused permit, and answers the Store's state as it is after: a `start` that arrives later is refused.
-  async revoke(): Promise<StoreState> {
-    this.#kv.delete("permit");
-    return this.state(null);
+  #fenced(op: string): void {
+    const current = this.#kv.get<string>("op");
+    if (current === undefined || op !== current) {
+      throw new Error(`fenced: operation ${op} is not the current one (${String(current)})`);
+    }
   }
 
-  // Arms a path: only with the run's permit, on a Store with no latch, marker, hold or alarm. The marker path writes a
-  // marker without a plan (as a retry that cleared a hold leaves it), so the kernel checks every referencing table.
-  async start(run: string, path: UpgradePath, count: number): Promise<{ armedAt: number }> {
-    if (this.#kv.get("permit") !== run) {
-      throw new Error("start: no permit for this run (revoked, restored away or never given)");
-    }
-    this.#kv.delete("permit");
+  // Arms a path: only on a Store with no latch, marker, hold or alarm. The marker path writes a marker without a plan
+  // (as a retry that cleared a hold leaves it), so the kernel checks every referencing table. The first slot is the
+  // next millisecond, a time in the future like every other.
+  async start(op: string, run: string, path: UpgradePath, count: number): Promise<{ armedAt: number }> {
+    this.#fenced(op);
     const blockers = [
       this.#kv.get("latch") === undefined ? null : "a latch",
       this.#stateRow("upgrade") === null ? null : "a marker",
@@ -422,13 +436,14 @@ export class Harness {
         JSON.stringify({ build: this.#build, bookmark, at: 0, plan: null, step: null }),
       );
     }
-    const armedAt = Date.now();
+    const armedAt = Date.now() + 1;
     await this.#wrapped.storage.setAlarm(armedAt);
     return { armedAt };
   }
 
   // Ends the arm: the latch goes, and the alarm too while no marker is left.
-  async disarm(): Promise<{ latch: Latch | null }> {
+  async disarm(op: string): Promise<{ latch: Latch | null }> {
+    this.#fenced(op);
     const latch = this.#kv.get<Latch>("latch") ?? null;
     this.#kv.delete("latch");
     if (this.#stateRow("upgrade") === null) {
@@ -461,7 +476,7 @@ export class Harness {
 
   // The Store as a measure starts from it, and the tables a range names: the ledger, the seed, the referencing tables
   // in the kernel's order, and per named table that exists, its rows and indexes.
-  async probe(tables: string[]): Promise<Probe> {
+  async probe(tables: string[], bookmarkedBy: string | null = null): Promise<Probe> {
     const existing = new Map(this.#tables().map((name) => [name.toLowerCase(), name]));
     const named: Probe["tables"] = {};
     for (const wanted of new Set(tables.map((t) => t.toLowerCase()))) {
@@ -490,20 +505,21 @@ export class Harness {
       tables: named,
       empty: existing.size === 0,
       objectId: this.#ctx.id.toString(),
-      mark: this.#kv.get<string>("mark") ?? null,
+      // Whether the record operation `bookmarkedBy` wrote after its bookmark is here (a restore to it removes it).
+      afterBookmark: bookmarkedBy === null ? null : this.#kv.get(`after:${bookmarkedBy}`) !== undefined,
       ...(await this.state(null)),
     };
   }
 
-  // The bookmark, then a mark written after it: a restore to the bookmark removes the mark.
-  async bookmark(): Promise<{ bookmark: string; at: number; mark: string }> {
+  // The bookmark, then the operation's own record after it (`after:<op>`): a restore to the bookmark removes it.
+  async bookmark(op: string): Promise<{ bookmark: string; at: number }> {
+    this.#fenced(op);
     const taken = this.#fakePitr
       ? await this.#fakeBookmark()
       : { bookmark: await this.#storage.getCurrentBookmark(), at: Date.now() };
-    const mark = crypto.randomUUID();
-    this.#kv.put("mark", mark);
+    this.#kv.put(`after:${op}`, taken.bookmark);
     await this.#storage.sync();
-    return { ...taken, mark };
+    return taken;
   }
 
   async bookmarkAt(time: number): Promise<{ bookmark: string }> {
@@ -513,7 +529,12 @@ export class Harness {
   // Restores the Store to `bookmark` when the object next starts, and ends this one: the call is answered with an error.
   // With `guard` (a promote's rollback, A1), the restore is refused, and the state answered, when the Store holds or its
   // ledger is no longer `guard.ledgerCount` long: the decision and the restore in one turn of the object.
-  async restore(bookmark: string, guard?: { ledgerCount: number }): Promise<{ refused: true; state: StoreState }> {
+  async restore(
+    op: string,
+    bookmark: string,
+    guard?: { ledgerCount: number },
+  ): Promise<{ refused: true; state: StoreState }> {
+    this.#fenced(op);
     if (guard !== undefined) {
       const now = await this.state(null);
       if (now.hold !== null || now.ledgerCount !== guard.ledgerCount) {
@@ -563,7 +584,7 @@ export class Harness {
     await this.#storage.deleteAll();
     await this.#storage.deleteAlarm();
     this.#kernels.clear();
-    await this.prepare(record.ledger.length, record.ledger);
+    await this.#prepare(record.ledger.length, record.ledger);
     const seedPlan = record.kv.find(([key]) => key === "seedplan")?.[1] as SeedPlanRecord | undefined;
     if (seedPlan !== undefined) {
       runSeedPlan(this.#storage, this.#plan(seedPlan));
@@ -598,5 +619,5 @@ export type Probe = StoreState & {
   tables: Record<string, { rows: number; indexes: number }>;
   empty: boolean;
   objectId: string;
-  mark: string | null;
+  afterBookmark: boolean | null;
 };

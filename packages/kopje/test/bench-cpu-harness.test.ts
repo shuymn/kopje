@@ -7,7 +7,7 @@ import {
   finalStateProblems,
   type TraceRow,
 } from "../bench/migration-cpu/evaluate.mjs";
-import { Harness, isCurrentSlot, PAST_SLOT_SLACK_MS } from "../bench/migration-cpu/harness";
+import { Harness, isCurrentSlot } from "../bench/migration-cpu/harness";
 import { MIGRATIONS } from "../src/db/migrations";
 import { type Migration, REFERENCING_TABLES_SQL, sha256, type UpgradeInjection } from "../src/platform/store-kernel";
 import promoteStates from "./fixtures/bench-cpu-promote-states.json";
@@ -67,10 +67,13 @@ function harnessOver(state: DurableObjectState, migrations: Migration[], inject?
   return { harness, logs, state };
 }
 
-// Arms a path as the driver does: the run's one-time permit, then the start that takes it.
+// The operation the tests run as (A8): fenced in before the first write.
+const OP = `${"1".padStart(15, "0")}-${"a".repeat(32)}`;
+const LATER_OP = `${"2".padStart(15, "0")}-${"b".repeat(32)}`;
+
+// Arms a path as the driver does, under the current operation.
 function arm(harness: Harness, run: string, path: "normal" | "marker", count: number) {
-  harness.permit(run);
-  return harness.start(run, path, count);
+  return harness.start(OP, run, path, count);
 }
 
 async function checksums(migrations: Migration[]) {
@@ -114,7 +117,8 @@ async function prepared(
   inject?: (at: UpgradeInjection) => void,
 ) {
   const driven = harnessOver(state, [...base, ...range], inject);
-  await driven.harness.prepare(base.length, await checksums(base));
+  driven.harness.fence(OP);
+  await driven.harness.prepare(OP, base.length, await checksums(base));
   return driven;
 }
 
@@ -136,12 +140,12 @@ describe("the oracle", () => {
             // The marker path runs on the Store at the candidate's catalog, as a measure arms it after the normal path.
             await arm(driven.harness, OTHER_RUN, "normal", all.length);
             await deliverAll(driven, OTHER_RUN);
-            await driven.harness.disarm();
+            await driven.harness.disarm(OP);
             driven = harnessOver(state, all);
           }
           await arm(driven.harness, RUN, path, all.length);
           const rows = await deliverAll(driven, RUN);
-          await driven.harness.disarm();
+          await driven.harness.disarm(OP);
           const n = (await driven.harness.state(RUN)).n ?? 0;
           const probe = await driven.harness.probe([]);
           const oracle = expectedInvocations({
@@ -203,6 +207,8 @@ describe("the harness's alarm", () => {
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       const { armedAt } = await arm(driven.harness, RUN, "normal", 3);
       const first = slotOf(state)!;
+      // A delivery comes at its slot's time or later: the clock moves past it first.
+      await new Promise((done) => setTimeout(done, 5));
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: first.at });
       const successor = slotOf(state)!;
       const marker = (await driven.harness.state(RUN)).marker;
@@ -279,7 +285,7 @@ describe("the harness's alarm", () => {
       await arm(harness, RUN, "normal", base.length + range.length);
       await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
       await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
-      await harness.disarm();
+      await harness.disarm(OP);
       await state.storage.deleteAlarm();
       return traces;
     });
@@ -308,42 +314,58 @@ describe("the harness's alarm", () => {
     expect(seen.alarm).toBeNull();
   });
 
-  it("takes a past slot's delivery at the time it was asked or until the slack after it", () => {
-    const slot = { at: 1_000, setAt: 5_000 };
-    expect(isCurrentSlot(slot, 1_000)).toBe(true);
-    expect(isCurrentSlot(slot, 5_000 + PAST_SLOT_SLACK_MS)).toBe(true);
-    expect(isCurrentSlot(slot, 5_001 + PAST_SLOT_SLACK_MS)).toBe(false);
-    expect(isCurrentSlot(slot, 999)).toBe(false);
-    expect(isCurrentSlot({ at: 9_000, setAt: 5_000 }, 9_001)).toBe(false);
+  it("takes a delivery of the slot's exact time only", () => {
+    expect(isCurrentSlot({ at: 5_001, setAt: 5_000 }, 5_001)).toBe(true);
+    expect(isCurrentSlot({ at: 5_000, setAt: 5_000 }, 5_001)).toBe(false);
+    expect(isCurrentSlot({ at: 1_000, setAt: 5_000 }, 5_000)).toBe(false);
     expect(isCurrentSlot(undefined, 1_000)).toBe(false);
-    // A slot asked for at the clock's own millisecond is a past slot as well.
-    expect(isCurrentSlot({ at: 5_000, setAt: 5_000 }, 5_001)).toBe(true);
   });
 
-  it("arms only with the run's permit, once, and not after it is revoked", async () => {
+  it("arms the first slot in the future, so that its delivery carries that time", async () => {
+    const store = freshStore();
+    const slot = await runInDurableObject(store, async (_instance, state) => {
+      const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+      await arm(driven.harness, RUN, "normal", 3);
+      const set = slotOf(state)!;
+      await driven.harness.disarm(OP);
+      await state.storage.deleteAlarm();
+      return set;
+    });
+    expect(slot.at).toBeGreaterThan(slot.setAt);
+  });
+
+  it("refuses every write of an operation once a later one is fenced in, and an older fence", async () => {
     const store = freshStore();
     const seen = await runInDurableObject(store, async (_instance, state) => {
       const { harness } = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
-      const refusal = (run: string) =>
-        harness.start(run, "normal", 3).then(
-          () => null,
-          (error: unknown) => String(error),
-        );
-      const none = await refusal(RUN);
-      harness.permit(OTHER_RUN);
-      const other = await refusal(RUN);
-      await harness.revoke();
-      const revoked = await refusal(OTHER_RUN);
-      harness.permit(RUN);
-      await harness.start(RUN, "normal", 3);
-      await harness.disarm();
-      await state.storage.deleteAlarm();
-      const reused = await refusal(RUN);
-      return { none, other, revoked, reused };
+      const { bookmark } = await harness.bookmark(OP);
+      harness.fence(LATER_OP);
+      const refusal = (call: () => unknown) =>
+        Promise.resolve()
+          .then(call)
+          .then(
+            () => null,
+            (error: unknown) => String(error),
+          );
+      const refused = {
+        start: await refusal(() => harness.start(OP, RUN, "normal", 3)),
+        bookmark: await refusal(() => harness.bookmark(OP)),
+        restore: await refusal(() => harness.restore(OP, bookmark)),
+        disarm: await refusal(() => harness.disarm(OP)),
+        seedPlan: await refusal(() => harness.seedPlan(OP, 0.001)),
+        seed: await refusal(() => harness.seed(OP, 0, "0".repeat(64))),
+        seedFinish: await refusal(() => harness.seedFinish(OP, "a".repeat(32), "t")),
+        prepare: await refusal(() => harness.prepare(OP, 1, [])),
+      };
+      const olderFence = await refusal(() => harness.fence(OP));
+      const probe = await harness.probe([]);
+      return { refused, olderFence, latch: probe.latch, alarm: probe.alarm };
     });
-    for (const refusal of Object.values(seen)) {
-      expect(refusal).toMatch(/no permit for this run/);
+    for (const refusal of Object.values(seen.refused)) {
+      expect(refusal).toMatch(/is not the current one/);
     }
+    expect(seen.olderFence).toMatch(/is older than the current operation/);
+    expect(seen).toMatchObject({ latch: null, alarm: null });
   });
 
   it("counts a stale delivery of the run in the Store", async () => {
@@ -354,7 +376,7 @@ describe("the harness's alarm", () => {
       await arm(driven.harness, RUN, "normal", 3);
       await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: slotOf(state)!.at - 2 });
       const after = await driven.harness.state(RUN);
-      await driven.harness.disarm();
+      await driven.harness.disarm(OP);
       await state.storage.deleteAlarm();
       return { after, final: await driven.harness.state(RUN) };
     });
@@ -362,20 +384,20 @@ describe("the harness's alarm", () => {
     expect(seen.final).toMatchObject({ stale: 1 });
   });
 
-  it("writes a mark after each bookmark, and refuses a guarded restore when the Store holds or its ledger moved", async () => {
+  it("records each operation's bookmark after it, and refuses a guarded restore when the Store holds or its ledger moved", async () => {
     const store = freshStore();
     const seen = await runInDurableObject(store, async (_instance, state) => {
       const { harness } = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
-      const first = await harness.bookmark();
-      const second = await harness.bookmark();
-      const mark = (await harness.probe([])).mark;
-      const moved = await harness.restore(second.bookmark, { ledgerCount: 2 });
+      const before = (await harness.probe([], OP)).afterBookmark;
+      const { bookmark } = await harness.bookmark(OP);
+      const after = (await harness.probe([], OP)).afterBookmark;
+      const other = (await harness.probe([], LATER_OP)).afterBookmark;
+      const moved = await harness.restore(OP, bookmark, { ledgerCount: 2 });
       state.storage.sql.exec("INSERT INTO kopje_state (name, value) VALUES ('hold', '{}')");
-      const held = await harness.restore(second.bookmark, { ledgerCount: 1 });
-      return { first: first.mark, second: second.mark, mark, moved, held };
+      const held = await harness.restore(OP, bookmark, { ledgerCount: 1 });
+      return { before, after, other, moved, held };
     });
-    expect(seen.first).not.toBe(seen.second);
-    expect(seen.mark).toBe(seen.second);
+    expect(seen).toMatchObject({ before: false, after: true, other: false });
     expect(seen.moved).toMatchObject({ refused: true, state: { ledgerCount: 1, hold: null } });
     expect(seen.held).toMatchObject({ refused: true, state: { ledgerCount: 1, hold: "{}" } });
   });
@@ -467,26 +489,27 @@ describe("prepare and seed", () => {
     const seen = await runInDurableObject(store, async (_instance, state) => {
       const driven = harnessOver(state, [...MIGRATIONS]);
       const catalog = await checksums(MIGRATIONS.slice(0, at));
-      await driven.harness.prepare(at, catalog);
-      const again = await driven.harness.prepare(at, catalog).then(
+      driven.harness.fence(OP);
+      await driven.harness.prepare(OP, at, catalog);
+      const again = await driven.harness.prepare(OP, at, catalog).then(
         () => null,
         (error: unknown) => String(error),
       );
-      const plan = await driven.harness.seedPlan(0.0001);
-      const outOfOrder = await driven.harness.seed(1, plan.digest).then(
+      const plan = await driven.harness.seedPlan(OP, 0.0001);
+      const outOfOrder = await driven.harness.seed(OP, 1, plan.digest).then(
         () => null,
         (error: unknown) => String(error),
       );
-      const wrongPlan = await driven.harness.seed(0, "0".repeat(64)).then(
+      const wrongPlan = await driven.harness.seed(OP, 0, "0".repeat(64)).then(
         () => null,
         (error: unknown) => String(error),
       );
       for (let i = 0; i < plan.total; i += 1) {
-        await driven.harness.seed(i, plan.digest);
+        await driven.harness.seed(OP, i, plan.digest);
       }
-      const repeated = await driven.harness.seed(0, plan.digest);
+      const repeated = await driven.harness.seed(OP, 0, plan.digest);
       const early = await driven.harness.probe([]);
-      const identity = driven.harness.seedFinish("a".repeat(32), "kopje-v0.0.0");
+      const identity = driven.harness.seedFinish(OP, "a".repeat(32), "kopje-v0.0.0");
       const probe = await driven.harness.probe(["accounts", "ACCOUNTS", "no_such_table"]);
       return { again, outOfOrder, wrongPlan, repeated, early, identity, probe, catalog };
     });

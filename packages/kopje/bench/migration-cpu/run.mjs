@@ -24,14 +24,16 @@
 //   fault measure writes no record; a qualification's records stay in its state directory, and verify never reads them.
 //
 // Every command but `status`, `verify` and the deletions (`qualify delete`, `cleanup`, `retire`) first takes the lock
-// and resolves a pending journal (recover):
+// and resolves a pending journal (recover), after fencing the Store with a new operation id (A8: every write carries
+// its operation's id, and a dead operation's calls still in flight are refused):
+//   seed, before a prepare was sent: a Store that is not empty stops for the owner, on every later command too;
 //   seed, while preparing: abandoned, restarted in a fresh Store name from the journaled catalog;
 //   seed, while seeding: resumed from the Store's progress index under the journaled plan digest;
-//   measure, before its bookmark: closed; after: restored to the bookmark and the baseline verified, the mark written
-//     after the bookmark gone;
+//   measure, before its bookmark: closed; after: restored to the bookmark and the baseline verified, the operation's
+//     own record after its bookmark gone;
 //   promote: decided on the Store's state read at the moment of each decision (A1): a hold stops for the owner; the
 //     target ledger clean finishes; the target ledger unfinished is waited for, then stops; the previous ledger clean
-//     has its arming permit revoked and is retried; the previous ledger with a marker, an alarm or a latch is restored
+//     is retried; the previous ledger with a marker, an alarm or a latch is restored
 //     to the bookmark (the harness refusing when it holds or its ledger moved) and retried; anything else stops for
 //     the owner.
 // A recovery that cannot verify leaves the journal pending, and every command but `status` refuses until it can.
@@ -123,11 +125,11 @@ export const TIMINGS = {
  *   alarm: number | null, latch: Latch | null, n: number | null, rejected: number | null, stale: number | null }} State
  * @typedef {State & { ledger: Entry[], catalog: (Entry & { declared: boolean })[], seed: SeedIdentity | null,
  *   seedNext: number | null, referencing: string[], tables: Record<string, { rows: number, indexes: number }>,
- *   empty: boolean, objectId: string, mark: string | null }} Probe
+ *   empty: boolean, objectId: string, afterBookmark: boolean | null }} Probe
  * @typedef {{ store: string, seed: SeedIdentity, ledger: Entry[], tag: string, verifiedAt: string }} Baseline
  * @typedef {{ store: string, seed: string, ledger: string }} BaselineKey
- * @typedef {{ pid: number, phase: string, startedAt: number, store: string, bookmark?: string,
- *   bookmarkTime?: number, mark?: string }} JournalBase
+ * @typedef {{ pid: number, phase: string, startedAt: number, store: string, fence: string, bookmark?: string,
+ *   bookmarkTime?: number, bookmarkFence?: string }} JournalBase
  * @typedef {JournalBase & { op: "measure", commit: string, digest: string,
  *   previous: { tag: string, catalog: Entry[] }, runs: Record<string, { run: string, n?: number }> }} MeasureJournal
  * @typedef {JournalBase & { op: "promote", tag: string, target: Entry[], previous: Entry[], run?: string }}
@@ -190,9 +192,37 @@ function baselineKey(baseline) {
  * @param {Ctx} ctx
  * @param {string} store
  * @param {string[]} [tables]
+ * @param {string | null} [bookmarkedBy] the operation whose post-bookmark record to look for
  */
-async function probeOf(ctx, store, tables = []) {
-  return /** @type {Probe} */ (await ctx.cloud.call(store, "probe", [tables]));
+async function probeOf(ctx, store, tables = [], bookmarkedBy = null) {
+  return /** @type {Probe} */ (await ctx.cloud.call(store, "probe", [tables, bookmarkedBy]));
+}
+
+/**
+ * A new operation id (A8): the runner's clock, then a random part, so that a later operation's id is greater.
+ * @param {Ctx} ctx
+ */
+const newFence = (ctx) => `${String(ctx.now()).padStart(15, "0")}-${ctx.random()}`;
+
+/**
+ * Makes the journal's operation the Store's current one (A8): from then on, every write of an older operation (a
+ * call still in flight from a runner that died) is refused.
+ * @param {Ctx} ctx
+ * @param {Journal} journal
+ */
+async function fence(ctx, journal) {
+  await ctx.cloud.call(journal.store, "fence", [journal.fence]);
+}
+
+/**
+ * A write to the Store under the journal's operation.
+ * @param {Ctx} ctx
+ * @param {Journal} journal
+ * @param {string} method
+ * @param {unknown[]} args
+ */
+function fenced(ctx, journal, method, args) {
+  return ctx.cloud.call(journal.store, method, [journal.fence, ...args]);
 }
 
 /**
@@ -205,37 +235,26 @@ async function stateOf(ctx, store, run) {
 }
 
 /**
- * @param {Ctx} ctx
- * @param {string} store
- */
-async function bookmarkOf(ctx, store) {
-  return /** @type {{ bookmark: string, at: number, mark: string }} */ (await ctx.cloud.call(store, "bookmark", []));
-}
-
-/**
- * Takes the Store's bookmark into the journal, with the mark the harness writes after it (a restore removes it).
+ * Takes the Store's bookmark into the journal, under the operation that took it: the harness records it after the
+ * bookmark (`after:<op>`), and a restore to the bookmark is proven when that record is gone.
  * @param {Ctx} ctx
  * @param {Journal} journal
  * @param {string} phase
  */
 async function journalBookmark(ctx, journal, phase) {
-  const { bookmark, at, mark } = await bookmarkOf(ctx, journal.store);
-  Object.assign(journal, { bookmark, bookmarkTime: at, mark, phase });
+  const { bookmark, at } = /** @type {{ bookmark: string, at: number }} */ (await fenced(ctx, journal, "bookmark", []));
+  Object.assign(journal, { bookmark, bookmarkTime: at, bookmarkFence: journal.fence, phase });
   saveJournal(ctx, journal);
 }
 
 /**
- * Arms a path with the one-time permit the harness checks: a `start` that arrives after a recovery revoked the permit,
- * or restored the Store to before it, cannot arm the Store.
+ * Starts a journal's operation: saved, then fenced in the Store.
  * @param {Ctx} ctx
- * @param {string} store
- * @param {string} run
- * @param {"normal" | "marker"} path
- * @param {number} count
+ * @param {Journal} journal
  */
-async function arm(ctx, store, run, path, count) {
-  await ctx.cloud.call(store, "permit", [run]);
-  await ctx.cloud.call(store, "start", [run, path, count]);
+async function openJournal(ctx, journal) {
+  saveJournal(ctx, journal);
+  await fence(ctx, journal);
 }
 
 /**
@@ -447,6 +466,9 @@ export async function collectTraces(ctx, run, n, since) {
       throw new Error("interrupted");
     }
     const rows = await ctx.cloud.events(since);
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
     if (rows.length !== seen) {
       seen = rows.length;
       quietSince = ctx.now();
@@ -477,7 +499,7 @@ async function runPath(
   journal.phase = `armed-${path}`;
   saveJournal(ctx, journal);
   const started = ctx.now();
-  await arm(ctx, store, run, path, target.length);
+  await fenced(ctx, journal, "start", [run, path, target.length]);
   crashPoint(ctx, `armed-${path}`);
   const polled = await pollChain(
     ctx,
@@ -487,7 +509,7 @@ async function runPath(
     ctx.timings.chainMs,
   );
   const elapsedMs = ctx.now() - started;
-  await ctx.cloud.call(store, "disarm", []);
+  await fenced(ctx, journal, "disarm", []);
   // No handler of this run starts once the latch is gone: its counters are final.
   const final = await stateOf(ctx, store, run);
   const n = final.n ?? 0;
@@ -567,7 +589,8 @@ export class RestoreRefused extends Error {
 
 /**
  * Restores the Store to the journaled bookmark and verifies the baseline: the ledger at `ledger`, no marker, hold,
- * alarm or latch, the seed identity unchanged, and the mark written after the bookmark gone (so the restore happened).
+ * alarm or latch, the seed identity unchanged, and the record its operation wrote after the bookmark gone (so the
+ * restore to that bookmark happened).
  * Throws, leaving the journal pending, when it cannot verify. With `guard`, the harness refuses the restore when the
  * Store holds or its ledger is no longer `guard.ledgerCount` long (RestoreRefused).
  * @param {Ctx} ctx
@@ -585,14 +608,15 @@ export async function restoreVerified(ctx, journal, ledger, guard) {
   let answer;
   let answered = false;
   try {
-    answer = await ctx.cloud.call(
-      journal.store,
+    answer = await fenced(
+      ctx,
+      journal,
       "restore",
       guard === undefined ? [journal.bookmark] : [journal.bookmark, guard],
     );
     answered = true;
   } catch {
-    // Expected: the object ends itself once the restore is scheduled (or the call never arrived: the mark tells).
+    // Expected: the object ends itself once the restore is scheduled (or the call never arrived: the proof tells).
   }
   if (answered) {
     const refused = /** @type {{ refused?: boolean, state?: State } | null} */ (answer);
@@ -619,12 +643,15 @@ export async function restoreVerified(ctx, journal, ledger, guard) {
     }
     await ctx.sleep(ctx.timings.pollMs);
   }
-  const problems = finalStateProblems(back, ledger);
-  if (baseline !== null && JSON.stringify(back.seed) !== JSON.stringify(baseline.seed)) {
+  // The restore brought back the operation id of the bookmark's time: fence again before reading the proof.
+  await fence(ctx, journal);
+  const proven = await probeOf(ctx, journal.store, [], journal.bookmarkFence ?? null);
+  const problems = finalStateProblems(proven, ledger);
+  if (baseline !== null && JSON.stringify(proven.seed) !== JSON.stringify(baseline.seed)) {
     problems.push("the seed identity changed");
   }
-  if (journal.mark === undefined || back.mark === journal.mark) {
-    problems.push("the mark written after the bookmark is still there (no restore happened)");
+  if (journal.bookmarkFence === undefined || proven.afterBookmark !== false) {
+    problems.push("the operation's record after its bookmark is still there (no restore to it happened)");
   }
   if (problems.length > 0) {
     throw new Error(`the restore left ${problems.join("; ")}; the journal stays pending`);
@@ -707,12 +734,13 @@ export async function measure(ctx, options) {
     phase: "started",
     startedAt: ctx.now(),
     store,
+    fence: newFence(ctx),
     commit,
     digest,
     previous,
     runs: {},
   };
-  saveJournal(ctx, journal);
+  await openJournal(ctx, journal);
   await journalBookmark(ctx, journal, "bookmarked");
   crashPoint(ctx, "bookmarked");
 
@@ -753,6 +781,9 @@ export async function measure(ctx, options) {
   // Always: whatever the verdict, a deadline, an error or a signal.
   await restoreVerified(ctx, journal, previous.catalog);
   closeJournal(ctx);
+  if (failure === null && ctx.signal.aborted) {
+    failure = new Error("interrupted");
+  }
   if (failure !== null) {
     throw failure;
   }
@@ -891,34 +922,45 @@ function verifyLocked(ctx, { ref, digest }) {
 }
 
 /**
- * Prepares and seeds a Store (seed and reseed) from its journal, resuming where it stopped: a seed cut short resumes
- * under its pinned plan; a prepare cut short (`resumed`) is abandoned for a fresh Store (A3). A Store that is not empty
- * when a seed first prepares it, or a fresh one that is not, stops for the owner.
+ * Prepares and seeds a Store (seed and reseed) from its journal, resuming where it stopped (A3). Its phases:
+ *   checking   the Store has not been sent a prepare: one that is not empty stops for the owner (`stopped`), and stays
+ *              stopped on every later command until the owner resolves it;
+ *   preparing  a prepare may have been sent: a Store that is not empty is a prepare cut short, abandoned for a fresh,
+ *              unpublished name that is checked in turn;
+ *   seeding    the plan is pinned: the seed resumes on the same Store from its progress index.
  * @param {Ctx} ctx
  * @param {SeedJournal} journal
- * @param {boolean} resumed whether a recovery runs it
  */
-async function seedStore(ctx, journal, resumed) {
-  let fresh = !resumed;
-  while (journal.phase === "preparing") {
+async function seedStore(ctx, journal) {
+  for (;;) {
+    if (journal.phase === "stopped") {
+      throw new Error(`the Store ${journal.store} was not empty before its first prepare: stop for the owner`);
+    }
+    if (journal.phase === "seeding") {
+      break;
+    }
     const probe = await probeOf(ctx, journal.store);
+    if (!probe.empty && journal.phase === "checking") {
+      journal.phase = "stopped";
+      saveJournal(ctx, journal);
+      continue;
+    }
     if (!probe.empty) {
-      if (fresh) {
-        throw new Error(`the Store ${journal.store} is not empty before its first prepare: stop for the owner`);
-      }
       // A prepare cut short: abandoned, and restarted in a fresh name, so that prepare's precondition holds (A3).
       journal.abandoned.push(journal.store);
       journal.store = `kept-${ctx.random().slice(0, 12)}`;
-      saveJournal(ctx, journal);
+      journal.phase = "checking";
+      await openJournal(ctx, journal);
       ctx.log(`an interrupted prepare is abandoned; preparing ${journal.store}`);
-      fresh = true;
       continue;
     }
     requireBuildCarries(probe, journal.catalog);
-    await ctx.cloud.call(journal.store, "prepare", [journal.catalog.length, journal.catalog]);
+    journal.phase = "preparing";
+    saveJournal(ctx, journal);
+    await fenced(ctx, journal, "prepare", [journal.catalog.length, journal.catalog]);
     crashPoint(ctx, "prepared");
     const plan = /** @type {{ digest: string, total: number }} */ (
-      await ctx.cloud.call(journal.store, "seedPlan", [journal.scale])
+      await fenced(ctx, journal, "seedPlan", [journal.scale])
     );
     journal.plan = plan.digest;
     journal.total = plan.total;
@@ -926,7 +968,7 @@ async function seedStore(ctx, journal, resumed) {
     saveJournal(ctx, journal);
   }
   const plan = /** @type {{ digest: string, total: number }} */ (
-    await ctx.cloud.call(journal.store, "seedPlan", [journal.scale])
+    await fenced(ctx, journal, "seedPlan", [journal.scale])
   );
   if (plan.digest !== journal.plan || journal.total === undefined) {
     throw new Error(
@@ -936,13 +978,13 @@ async function seedStore(ctx, journal, resumed) {
   const from = (await probeOf(ctx, journal.store)).seedNext ?? 0;
   for (let i = from; i < journal.total; i += 1) {
     const done = /** @type {{ rowsWritten: number, skipped: boolean }} */ (
-      await ctx.cloud.call(journal.store, "seed", [i, journal.plan])
+      await fenced(ctx, journal, "seed", [i, journal.plan])
     );
     ctx.log(`seed ${i + 1}/${journal.total}: ${done.rowsWritten} rows${done.skipped ? " (done already)" : ""}`);
     crashPoint(ctx, `seeded-${i}`);
   }
   const identity = /** @type {SeedIdentity} */ (
-    await ctx.cloud.call(journal.store, "seedFinish", [journal.seedId, journal.tag])
+    await fenced(ctx, journal, "seedFinish", [journal.seedId, journal.tag])
   );
   const after = await probeOf(ctx, journal.store);
   const problems = finalStateProblems(after, journal.catalog);
@@ -990,7 +1032,8 @@ export async function seed(ctx, { tag, scale, reseed, approved }) {
     op: `${reseed ? "reseed" : "seed"} ${tag}`,
     estimate: Math.round(SEED_ESTIMATE_ROWS * (scale / 0.1)),
     approved: approved ?? null,
-    exempt: !reseed || createdQualification(ctx),
+    // The first seed of the kept Store is the owner's approval; a qualification's only when `qualify create` made it.
+    exempt: ctx.target === null ? !reseed : createdQualification(ctx),
     now: ctx.now(),
   });
   await deploy(ctx);
@@ -998,17 +1041,18 @@ export async function seed(ctx, { tag, scale, reseed, approved }) {
   const journal = {
     op: reseed ? "reseed" : "seed",
     pid: ctx.pid,
-    phase: "preparing",
+    phase: "checking",
     startedAt: ctx.now(),
     store: reseed ? `kept-${ctx.random().slice(0, 12)}` : KEPT_STORE,
+    fence: newFence(ctx),
     tag,
     scale,
     catalog,
     seedId: ctx.random(),
     abandoned: [],
   };
-  saveJournal(ctx, journal);
-  return seedStore(ctx, journal, false);
+  await openJournal(ctx, journal);
+  return seedStore(ctx, journal);
 }
 
 /**
@@ -1019,7 +1063,7 @@ export async function seed(ctx, { tag, scale, reseed, approved }) {
 async function finalizePromote(ctx, journal) {
   const probe = await probeOf(ctx, journal.store);
   if (probe.latch !== null && probe.marker === null && probe.alarm === null && probe.hold === null) {
-    await ctx.cloud.call(journal.store, "disarm", []);
+    await fenced(ctx, journal, "disarm", []);
   }
   const after = await probeOf(ctx, journal.store);
   const problems = finalStateProblems(after, journal.target);
@@ -1077,18 +1121,9 @@ export async function recoverPromote(ctx, journal) {
     throw incident("the ledger is neither the previous tag's catalog nor the target's");
   }
   if (settled(state) && state.latch === null) {
-    // The permit goes first: a `start` still in flight is refused once it arrives. Then the state as it is after.
-    const after = /** @type {State} */ (await ctx.cloud.call(journal.store, "revoke", []));
-    if (
-      settled(after) &&
-      after.latch === null &&
-      after.hold === null &&
-      after.ledgerCount === journal.previous.length
-    ) {
-      closeJournal(ctx);
-      return "retry";
-    }
-    return recoverPromote(ctx, journal);
+    // Fenced already (recover): a `start` still in flight is refused, and one that arrived before shows as a latch.
+    closeJournal(ctx);
+    return "retry";
   }
   // Read again right before rolling back: the chain may have finished, or held, since.
   state = await probeOf(ctx, journal.store);
@@ -1146,10 +1181,10 @@ export async function promote(ctx, { tag, approved }) {
   // What is deployed is the checkout: its inputs must be the tag's, as for a measure.
   requireCheckoutOf(ctx, git(ctx.repo, ["rev-parse", `${tag}^{commit}`]));
   const digest = inputDigest(ctx.repo, tag);
-  const record = /** @type {{ verdict: string, baseline: BaselineKey } | null} */ (
+  const record = /** @type {{ verdict: string, baseline: BaselineKey, digest: string, kind?: string } | null} */ (
     readJson(resultFile(ctx.root, digest))
   );
-  if (record === null || record.verdict !== "pass") {
+  if (record === null || record.verdict !== "pass" || record.digest !== digest || record.kind !== recordKind(ctx)) {
     throw new Error(`no passing measure of ${tag}'s inputs (${digest}): measure --ref ${tag} first`);
   }
   if (JSON.stringify(record.baseline) !== JSON.stringify(baselineKey(baseline))) {
@@ -1184,15 +1219,16 @@ export async function promote(ctx, { tag, approved }) {
     phase: "started",
     startedAt: ctx.now(),
     store: baseline.store,
+    fence: newFence(ctx),
     tag,
     target: entry.catalog,
     previous: previous.catalog,
   };
-  saveJournal(ctx, journal);
+  await openJournal(ctx, journal);
   journal.run = ctx.random();
   await journalBookmark(ctx, journal, "armed");
   const started = ctx.now();
-  await arm(ctx, baseline.store, journal.run, "normal", entry.catalog.length);
+  await fenced(ctx, journal, "start", [journal.run, "normal", entry.catalog.length]);
   crashPoint(ctx, "promote-armed");
   const polled = await pollChain(ctx, baseline.store, journal.run, normalEnded(entry.catalog), ctx.timings.chainMs);
   crashPoint(ctx, "promote-ended");
@@ -1202,7 +1238,7 @@ export async function promote(ctx, { tag, approved }) {
         `(${journalFile(ctx.root)}); the owner decides (a restore to the journaled bookmark, or a fix release)`,
     );
   }
-  await ctx.cloud.call(baseline.store, "disarm", []);
+  await fenced(ctx, journal, "disarm", []);
   const n = (await stateOf(ctx, baseline.store, journal.run)).n ?? 0;
   const rows = await ctx.cloud.events(started - WINDOW_SLACK_MS);
   const window = { run: journal.run, ...pathWindow(started, ctx.now()), versionId: null, objectId: null };
@@ -1234,11 +1270,17 @@ export async function recover(ctx) {
     `recovering a pending ${journal.op} (phase ${journal.phase}, started ${new Date(journal.startedAt).toISOString()})`,
   );
   journal.pid = ctx.pid;
+  // A new operation id, fenced in the Store before anything is read or restored (A8): every call still in flight from
+  // the dead operation is refused from here on. A seed stopped for the owner is left as it is.
+  journal.fence = newFence(ctx);
   saveJournal(ctx, journal);
+  if (journal.phase !== "stopped") {
+    await fence(ctx, journal);
+  }
   switch (journal.op) {
     case "seed":
     case "reseed":
-      await seedStore(ctx, journal, true);
+      await seedStore(ctx, journal);
       return "done";
     case "measure":
       if (journal.bookmark !== undefined) {
@@ -1280,21 +1322,33 @@ export function status(ctx) {
 }
 
 /**
- * Q4: arm, let the chain apply a file (the build carries at least one past the Store's ledger), restore; the Store as at the bookmark, no alarm trace for TIMINGS.lateMs, and one
- * bookmark by time.
+ * Q4: charge the range (A6), arm, let the chain apply a file (the build carries at least one past the Store's ledger),
+ * restore; it passes only when a file was seen applied before the restore and the restore verified. Then no alarm trace
+ * for TIMINGS.lateMs, and one bookmark by time.
  * @param {Ctx} ctx
+ * @param {number | null} approved
  */
-async function restoreCheck(ctx) {
+async function restoreCheck(ctx, approved) {
   const baseline = readBaseline(ctx);
   if (baseline === null || ctx.target === null) {
     throw new Error("restore-check runs on a seeded qualification Worker");
   }
   await deploy(ctx);
-  const probe = await probeOf(ctx, baseline.store);
-  requireAtRest(probe, baseline);
-  if (probe.catalog.length <= baseline.ledger.length) {
+  const catalog = (await probeOf(ctx, baseline.store)).catalog;
+  const pending = catalog.slice(baseline.ledger.length).map((m) => m.name);
+  if (pending.length === 0) {
     throw new Error("the build carries no file past the Store's ledger");
   }
+  const names = [...namedIdentifiers(migrationTexts(ctx.repo, "HEAD", pending))];
+  const probe = await probeOf(ctx, baseline.store, names);
+  requireAtRest(probe, baseline);
+  chargeSpend(ctx.root, {
+    op: "restore-check",
+    estimate: rangeEstimate(probe.tables),
+    approved: approved ?? null,
+    exempt: createdQualification(ctx),
+    now: ctx.now(),
+  });
   /** @type {MeasureJournal} */
   const journal = {
     op: "measure",
@@ -1302,22 +1356,26 @@ async function restoreCheck(ctx) {
     phase: "started",
     startedAt: ctx.now(),
     store: baseline.store,
+    fence: newFence(ctx),
     commit: "",
     digest: "",
     previous: { tag: baseline.tag, catalog: baseline.ledger },
     runs: {},
   };
-  saveJournal(ctx, journal);
+  await openJournal(ctx, journal);
   await journalBookmark(ctx, journal, "bookmarked");
   const at = /** @type {number} */ (journal.bookmarkTime);
   const bookmark = /** @type {string} */ (journal.bookmark);
   const run = ctx.random();
-  await arm(ctx, baseline.store, run, "normal", probe.catalog.length);
+  await fenced(ctx, journal, "start", [run, "normal", probe.catalog.length]);
   const applied = (/** @type {State} */ s) => s.ledgerCount > baseline.ledger.length;
-  await pollChain(ctx, baseline.store, run, applied, ctx.timings.chainMs);
+  const polled = await pollChain(ctx, baseline.store, run, applied, ctx.timings.chainMs);
   const restoredAt = ctx.now();
   await restoreVerified(ctx, journal, baseline.ledger);
   closeJournal(ctx);
+  if (polled.reason !== "ended") {
+    throw new Error(`restore-check: no file was seen applied before the restore (the chain ended by ${polled.reason})`);
+  }
   ctx.log(`watching for alarm traces for ${ctx.timings.lateMs / 1000} s`);
   await ctx.sleep(ctx.timings.lateMs);
   const late = (await ctx.cloud.events(restoredAt + 1)).filter((row) => (row.eventTimestamp ?? 0) > restoredAt);
@@ -1573,7 +1631,7 @@ export async function main(argv, deps = {}) {
           return { target };
         }
         if (sub === "restore-check") {
-          return await locked(ctx, restoreCheck);
+          return await locked(ctx, (c) => restoreCheck(c, approved));
         }
         if (sub === "delete") {
           if (ctx.target === null) {
@@ -1602,7 +1660,13 @@ export async function main(argv, deps = {}) {
         return await lockedOnly(ctx, async (c) => {
           // The records of a Store about to go no longer verify, whatever the deletion's outcome.
           removeDurable(baselineFile(c.root));
-          return removeWorkers(c);
+          const removed = await removeWorkers(c);
+          if (removed.gone.length === 2) {
+            // Nothing is left to recover or to call: an operation cut short goes with its Store, and seed starts anew.
+            removeDurable(journalFile(c.root));
+            removeDurable(join(c.root, "workers.json"));
+          }
+          return removed;
         });
       default:
         throw new Error(

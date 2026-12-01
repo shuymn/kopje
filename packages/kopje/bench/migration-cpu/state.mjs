@@ -19,6 +19,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -160,6 +161,32 @@ function holderOf(file) {
   }
 }
 
+// How long a takeover may take before its file is taken as left by a process that died during it.
+export const TAKEOVER_STALE_MS = 60_000;
+
+/**
+ * Removes a takeover file a process left when it died during the takeover: its holder is dead, or the file (empty when
+ * it died before writing it) is older than TAKEOVER_STALE_MS. Answers whether it was removed.
+ * @param {string} takeover
+ * @param {(pid: number) => boolean} isAlive
+ */
+function clearStaleTakeover(takeover, isAlive) {
+  let holder = null;
+  let age = 0;
+  try {
+    age = Date.now() - statSync(takeover).mtimeMs;
+    holder = /** @type {{ pid?: number }} */ (JSON.parse(readFileSync(takeover, "utf8")));
+  } catch {
+    // Gone, or empty: judged by its age.
+  }
+  const dead = holder?.pid !== undefined && !isAlive(holder.pid);
+  if (!dead && age <= TAKEOVER_STALE_MS) {
+    return false;
+  }
+  rmSync(takeover, { force: true });
+  return true;
+}
+
 /**
  * Takes the state directory's lock for `pid`: refused while another live process holds it. A dead holder's lock is
  * taken over by one process at a time (`lock.takeover`, created exclusively), which reads the holder again under it and
@@ -181,8 +208,8 @@ export function takeLock(dir, pid, isAlive) {
   }
   refuseLive(holderOf(file));
   const takeover = join(dir, "lock.takeover");
-  if (!createExclusive(takeover, pid)) {
-    throw new Error(`${takeover}: another command is taking the lock over (remove the file if none runs)`);
+  if (!createExclusive(takeover, pid) && !(clearStaleTakeover(takeover, isAlive) && createExclusive(takeover, pid))) {
+    throw new Error(`${takeover}: another command is taking the lock over`);
   }
   try {
     const holder = holderOf(file);
