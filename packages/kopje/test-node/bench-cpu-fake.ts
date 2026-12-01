@@ -44,8 +44,10 @@ type StepEffect = {
   stamp?: Record<string, unknown>;
   hold?: boolean;
   stop?: boolean;
-  // The platform retries the invocation (after it exceeded a limit), and the harness rejects the retry.
-  retry?: boolean;
+  // The platform retries the invocation (after it exceeded a limit), and the harness rejects the retry; the kernel's
+  // recovery alarm is then delivered too: "rejected" as the harness does (a stale delivery, no kernel work), and
+  // "recovered" as one that let it reach the kernel would (the chain runs on to its end).
+  retry?: "rejected" | "recovered";
 };
 
 // The writes that carry an operation id (harness.ts).
@@ -171,11 +173,20 @@ class FakeStore {
     if (effect.misplace === true) {
       this.cloud.rows.push({ ...row(stamped), scheduledTime: null, kind: "other" });
     }
-    if (effect.retry === true) {
+    if (effect.retry !== undefined) {
       this.state.counters[chain.run] = n + 1;
       this.state.rejected[chain.run] = n + 1;
-      chain.stopped = true;
       this.cloud.rows.push(row([{ ...alarm, n: n + 1, isRetry: true, retryCount: 1 }]));
+      if (effect.retry === "rejected") {
+        chain.stopped = true;
+        this.state.stale[chain.run] = (this.state.stale[chain.run] ?? 0) + 1;
+        this.cloud.rows.push(row([{ event: "bench.stale", run: chain.run, isRetry: false, retryCount: 0 }]));
+      } else {
+        // The recovery alarm and its successors run the chain to its end before the driver reads the Store.
+        while (chain.i < chain.oracle.length && this.state.hold === null) {
+          this.advance();
+        }
+      }
     }
   }
 

@@ -766,14 +766,15 @@ async function awaitChain(ctx, store, ids, ended, since, calls = []) {
         await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
         continue;
       }
+      // A rejected retry ends the chain whatever ran after it.
+      if (state.rejected !== null) {
+        return { state, reason: "rejected", earlyRead };
+      }
       if (ended(state)) {
         return { state, reason: "ended", earlyRead };
       }
       if (state.hold !== null) {
         return { state, reason: "hold", earlyRead };
-      }
-      if (state.rejected !== null) {
-        return { state, reason: "rejected", earlyRead };
       }
       quietSince = ctx.clock();
     }

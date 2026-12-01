@@ -1765,36 +1765,39 @@ describe("a seed that recovery finished", () => {
 });
 
 describe("a measured chain's wait (no call to the Store while it runs)", () => {
-  it("ends at once on a platform retry the harness rejected, by reason rejected", async () => {
-    const w = await seeded();
-    w.cloud.store("kept").onStep = (path, _i, n) =>
-      path === "normal" && n === 2 ? { retry: true, row: { outcome: "exceededCpu" } } : undefined;
-    let armedAt = -1;
-    let stateReadAt = -1;
-    const call = w.cloud.call.bind(w.cloud);
-    w.cloud.call = (store: string, method: string, args: unknown[]) => {
-      if (method === "start" && armedAt < 0) {
-        armedAt = w.cloud.clock;
-      } else if (method === "state" && armedAt >= 0 && stateReadAt < 0) {
-        stateReadAt = w.cloud.clock;
-      }
-      return call(store, method, args);
-    };
-    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
-    const normal = record.paths.normal!;
-    expect(normal.verdict).toBe("failed");
-    expect(normal.failed).toEqual(
-      expect.arrayContaining([
-        "ordinal 2: outcome exceededCpu",
-        "the chain ended by rejected",
-        "the Store rejected a platform retry at ordinal 3",
-      ]),
-    );
-    expect(normal.failed).not.toContain(EARLY);
-    // The first Store read is the one after the witnessed end: no stall, no deadline.
-    expect(stateReadAt - armedAt).toBeLessThan(w.ctx.timings.stallMs);
-    expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
-  });
+  it.each(["rejected", "recovered"] as const)(
+    "ends at once on a platform retry the harness rejected, by reason rejected (recovery %s)",
+    async (retry) => {
+      const w = await seeded();
+      w.cloud.store("kept").onStep = (path, _i, n) =>
+        path === "normal" && n === 2 ? { retry, row: { outcome: "exceededCpu" } } : undefined;
+      let armedAt = -1;
+      let stateReadAt = -1;
+      const call = w.cloud.call.bind(w.cloud);
+      w.cloud.call = (store: string, method: string, args: unknown[]) => {
+        if (method === "start" && armedAt < 0) {
+          armedAt = w.cloud.clock;
+        } else if (method === "state" && armedAt >= 0 && stateReadAt < 0) {
+          stateReadAt = w.cloud.clock;
+        }
+        return call(store, method, args);
+      };
+      const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+      const normal = record.paths.normal!;
+      expect(normal.verdict).toBe("failed");
+      expect(normal.failed).toEqual(
+        expect.arrayContaining([
+          "ordinal 2: outcome exceededCpu",
+          "the chain ended by rejected",
+          "the Store rejected a platform retry at ordinal 3",
+        ]),
+      );
+      expect(normal.failed).not.toContain(EARLY);
+      // The first Store read is the one after the witnessed end: no stall, no deadline.
+      expect(stateReadAt - armedAt).toBeLessThan(w.ctx.timings.stallMs);
+      expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
+    },
+  );
 
   it("reads the Store only once the Tail witnessed the chain's end", async () => {
     const w = await seeded();

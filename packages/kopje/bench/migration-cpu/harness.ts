@@ -3,17 +3,22 @@
 // that does kernel work is counted and named in the Tail before the kernel runs.
 //
 // The latch `{run, path, count}` lives in the synchronous KV (`_cf_KV`, which the kernel's table enumeration leaves
-// out) with the run's ordinal counter `inv:<run>`, the slot the run last set (`slot`) and the seed's progress and
-// identity. A PITR restore brings KV, the alarm and the tables back together, so an old chain's later deliveries find
+// out) with the run's ordinal counter `inv:<run>`, the scheduled times of its deliveries admitted so far
+// (`admitted:<run>`), the slot the run last set (`slot`) and the seed's progress and identity. A PITR restore brings KV, the alarm and the tables back together, so an old chain's later deliveries find
 // no latch, or a slot that is not theirs.
 //
 // An alarm invocation:
 //   1. no latch: logs bench.unarmed, deletes the alarm, returns;
-//   2. a scheduled time that is not the slot the run last set (a delivery of an older chain, or of a slot replaced
-//      since): counts itself in `stale:<run>`, logs bench.stale and returns, the current slot left as it is;
-//   3. counts itself in `inv:<run>` and flushes the count, then logs bench.alarm with the run, its ordinal and the
-//      platform's retry fields; a platform retry stops there (`rejected:<run>`), before any kernel work;
-//   4. otherwise `kernel.upgrade()`, as the Store's own alarm does (src/store.ts), and nothing more.
+//   2. a platform retry (isRetry, or a retry count) of a delivery the run admitted: counts itself in `inv:<run>`,
+//      logs bench.alarm with the run, its ordinal and the retry fields, records `rejected:<run>`, deletes the alarm
+//      (the kernel's recovery one) and returns, before any kernel work. The retry carries the failed delivery's time,
+//      which the kernel's recovery reservation has replaced as the slot by then (#1761, Q3);
+//   3. a delivery of a run already rejected, a retry of a time the run never admitted (another run's), or a first
+//      delivery whose time is not the slot the run last set (an older chain's, or a slot replaced since): counts
+//      itself in `stale:<run>`, logs bench.stale and returns, the current slot left as it is;
+//   4. records its time in `admitted:<run>` and flushes it, then counts itself in `inv:<run>` and flushes the count,
+//      then logs bench.alarm with the run, its ordinal and the platform's retry fields;
+//   5. `kernel.upgrade()`, as the Store's own alarm does (src/store.ts), and nothing more.
 // Every alarm write of the kernel or of the harness goes through `#storage`, which records it as the slot.
 //
 // Fencing (A8): the object keeps the current operation's id (`op`, ordered by its generation prefix); every call that
@@ -250,24 +255,30 @@ export class Harness {
       await this.#wrapped.storage.deleteAlarm();
       return;
     }
-    // A platform retry is of the run's slot as it stood when the failed invocation began: by then the kernel has
-    // reserved its recovery alarm, which moved the slot (#1761, Q3). It is rejected as a retry (A2) before the slot
-    // check, so the chain ends here and the driver's wait with it.
-    if (isRetry || retryCount > 0) {
+    const admitted = this.#kv.get<number[]>(`admitted:${latch.run}`) ?? [];
+    const rejected = this.#kv.get<number>(`rejected:${latch.run}`) !== undefined;
+    // A platform retry of a delivery this run admitted carries that delivery's time, which the kernel's recovery
+    // reservation has replaced as the slot by then (#1761, Q3). It is rejected as a retry (A2) before the slot check,
+    // and the recovery alarm goes with it, so the chain ends here and the driver's wait with it.
+    if (!rejected && (isRetry || retryCount > 0) && scheduledTime !== null && admitted.includes(scheduledTime)) {
       const n = await this.#commitOrdinal(latch.run);
       this.#log({ event: "bench.alarm", run: latch.run, path: latch.path, n, isRetry, retryCount, scheduledTime });
       this.#kv.put(`rejected:${latch.run}`, n);
+      await this.#wrapped.storage.deleteAlarm();
       // The chain fails here: the window closes at the failure.
       this.#closeWindow(latch.run);
       return;
     }
-    // A delivery is of the slot the run last set only at its exact time.
+    // A delivery is of the slot the run last set only at its exact time, a first one, and while the run stands.
     const slot = this.#kv.get<Slot>("slot");
-    if (scheduledTime === null || scheduledTime !== slot?.at) {
+    if (rejected || isRetry || retryCount > 0 || scheduledTime === null || scheduledTime !== slot?.at) {
       this.#kv.put(`stale:${latch.run}`, (this.#kv.get<number>(`stale:${latch.run}`) ?? 0) + 1);
       this.#log({ event: "bench.stale", run: latch.run, isRetry, retryCount, scheduledTime, slot: slot ?? null });
       return;
     }
+    // Admitted before any work or fault: a platform retry of this delivery is then known as this run's.
+    this.#kv.put(`admitted:${latch.run}`, [...admitted, scheduledTime]);
+    await this.#storage.sync();
     if (this.#fault === "prefault" && !faulted.has(latch.run) && this.#kv.get(`faulted:${latch.run}`) === undefined) {
       faulted.add(latch.run);
       this.#kv.put(`faulted:${latch.run}`, 1);
