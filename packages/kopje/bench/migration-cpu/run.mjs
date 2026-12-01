@@ -447,6 +447,13 @@ async function runPath(
   });
   /** @type {"pass" | "failed" | "incomplete"} */
   let verdict = judged.verdict;
+  if (ctx.ship.local === true) {
+    // The local self-check's traces are the harness's own, which carry no CPU time: it judges the rest.
+    const noCpu = judged.failed.filter((line) => line.endsWith(": no numeric cpuTime"));
+    judged.failed = judged.failed.filter((line) => !noCpu.includes(line));
+    ctx.log(`${path}: ${noCpu.length} local traces carry no CPU time, as expected of the local stand-in`);
+    verdict = judged.failed.length > 0 ? "failed" : judged.incomplete.length > 0 ? "incomplete" : "pass";
+  }
   if (polled.reason !== "ended") {
     judged.failed.push(`the chain ended by ${polled.reason}`);
     verdict = "failed";

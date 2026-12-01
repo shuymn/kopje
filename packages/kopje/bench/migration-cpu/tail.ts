@@ -1,6 +1,7 @@
 // The release screen's Tail collector (#1761): the harness Worker names it as its tail consumer, and it keeps the
 // harness's alarm traces (`trace.ts`) in a collector object, read back by `run.mjs` with the bench's token.
 //
+//   POST /local               (LOCAL_TRACES only) the harness's own rows, in the local self-check
 //   GET /events?since=<ms>   the kept rows with eventTimestamp at or after `since` (or no timestamp), oldest first
 //
 // Rows older than RETENTION_MS are pruned on read.
@@ -12,6 +13,7 @@ interface Env {
   COLLECTOR: DurableObjectNamespace<Collector>;
   BENCH_TOKEN: string;
   HARNESS_SCRIPT: string;
+  LOCAL_TRACES?: string;
 }
 
 const RETENTION_MS = 30 * 24 * 3_600_000;
@@ -71,6 +73,11 @@ export default {
       return new Response("forbidden", { status: 403 });
     }
     const url = new URL(request.url);
+    if (env.LOCAL_TRACES === "1" && request.method === "POST" && url.pathname === "/local") {
+      // The local self-check only: the harness's own traces, as `wrangler dev` delivers no Tail events.
+      const rows = await request.json<TraceRow[]>();
+      return Response.json(await env.COLLECTOR.getByName("traces").add(rows));
+    }
     if (request.method !== "GET" || url.pathname !== "/events") {
       return new Response("not found", { status: 404 });
     }

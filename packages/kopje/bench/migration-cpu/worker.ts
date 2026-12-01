@@ -47,6 +47,16 @@ export class KeptStore extends DurableObject<Env> {
       syntheticSql: env.SYNTHETIC_SQL === undefined || env.SYNTHETIC_SQL === "" ? undefined : env.SYNTHETIC_SQL,
       fault: env.BENCH_FAULT === "prefault" ? "prefault" : undefined,
       fakePitr: env.FAKE_PITR === "1",
+      localTrace:
+        env.TAIL_PROXY === undefined
+          ? undefined
+          : async (row) => {
+              await env.TAIL_PROXY?.fetch("http://collector/local", {
+                method: "POST",
+                headers: { authorization: `Bearer ${env.BENCH_TOKEN}` },
+                body: JSON.stringify([row]),
+              });
+            },
     });
     void ctx.blockConcurrencyWhile(() => this.#harness.startup());
   }

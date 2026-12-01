@@ -25,6 +25,7 @@ import {
   StoreKernel,
 } from "../../src/platform/store-kernel";
 import { planSeed, runSeedPlan, schemaProbe } from "../../test/bench/seed";
+import type { TraceRow } from "./trace";
 
 export type UpgradePath = "normal" | "marker";
 // The run's id (random per arm), the path it runs and how many of the build's migrations its kernel carries.
@@ -49,6 +50,8 @@ export type HarnessOptions = {
   fault?: "prefault" | undefined;
   // Local self-check only: a stand-in for PITR, which workerd does not offer locally (rebuild from the seed).
   fakePitr?: boolean;
+  // Local self-check only: where each alarm invocation's trace goes, in place of the Tail.
+  localTrace?: ((row: TraceRow) => Promise<void>) | undefined;
   log?: (entry: Record<string, unknown>) => void;
   // Tests only: the kernel's fault-injection seam (KernelOptions.inject).
   inject?: KernelOptions["inject"];
@@ -78,6 +81,8 @@ export class Harness {
   readonly #fakePitr: boolean;
   readonly #log: (entry: Record<string, unknown>) => void;
   readonly #inject: KernelOptions["inject"];
+  readonly #localTrace: ((row: TraceRow) => Promise<void>) | undefined;
+  readonly #entries: Record<string, unknown>[] = [];
   readonly #kernels = new Map<number, StoreKernel>();
 
   constructor(ctx: DurableObjectState, options: HarnessOptions) {
@@ -89,7 +94,14 @@ export class Harness {
       options.syntheticSql === undefined ? base : [...base, { name: SYNTHETIC_NAME, sql: options.syntheticSql }];
     this.#fault = options.fault;
     this.#fakePitr = options.fakePitr ?? false;
-    this.#log = options.log ?? ((entry) => console.log(entry));
+    const log = options.log ?? ((entry) => console.log(entry));
+    this.#localTrace = options.localTrace;
+    this.#log = (entry) => {
+      if (this.#localTrace !== undefined) {
+        this.#entries.push(entry);
+      }
+      log(entry);
+    };
     this.#inject = options.inject;
     const storage = ctx.storage;
     const kv = storage.kv;
@@ -149,6 +161,37 @@ export class Harness {
   }
 
   async alarm(info: AlarmInvocationInfo | undefined): Promise<void> {
+    const trace = this.#localTrace;
+    if (trace === undefined) {
+      return this.#alarm(info);
+    }
+    // The local self-check's stand-in for the Tail (which `wrangler dev` does not deliver): the invocation's own
+    // entries, with no CPU or wall time.
+    const from = this.#entries.length;
+    const eventTimestamp = Date.now();
+    let outcome = "ok";
+    try {
+      await this.#alarm(info);
+    } catch (error) {
+      outcome = "exception";
+      throw error;
+    } finally {
+      const logs = this.#entries.splice(from);
+      await trace({
+        eventTimestamp,
+        scheduledTime: info?.scheduledTime ?? null,
+        cpuTime: null,
+        wallTime: null,
+        outcome,
+        truncated: false,
+        scriptVersionId: null,
+        durableObjectId: null,
+        logs,
+      });
+    }
+  }
+
+  async #alarm(info: AlarmInvocationInfo | undefined): Promise<void> {
     const isRetry = info?.isRetry ?? false;
     const retryCount = info?.retryCount ?? 0;
     const scheduledTime = info?.scheduledTime ?? null;

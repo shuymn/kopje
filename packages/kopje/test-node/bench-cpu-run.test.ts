@@ -315,6 +315,20 @@ describe("a measure", () => {
       expect(record.verdict).toBe("failed");
       expect(verify(w.ctx, { ref: "HEAD", digest: record.digest })).toMatchObject({ ok: false });
     });
+
+    it("fails a trace without CPU time, which only the local self-check's stand-in may carry", async () => {
+      const noCpu = (_path: string) => ({ row: { cpuTime: null } });
+      const cloudRun = await seeded();
+      cloudRun.cloud.store("kept").onStep = noCpu;
+      const failed = await locked(cloudRun.ctx, (c) => measure(c, { ref: "HEAD" }));
+      expect(failed.paths.normal?.failed).toContainEqual(expect.stringMatching(/: no numeric cpuTime$/));
+      expect(failed.verdict).toBe("failed");
+      const local = await seeded(world({ ship: { ...ship, local: true } }));
+      local.cloud.store("kept").onStep = noCpu;
+      const passed = await locked(local.ctx, (c) => measure(c, { ref: "HEAD" }));
+      expect(passed.paths.marker?.verdict).toBe("pass");
+      expect(passed.verdict).toBe("pass");
+    });
   });
 
   it("refuses a range that names an empty table before arming, unless accepted (C10)", async () => {

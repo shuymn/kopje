@@ -254,6 +254,41 @@ describe("the harness's alarm", () => {
     }
   });
 
+  it("hands the local stand-in for the Tail each invocation's own entries, without CPU time", async () => {
+    const store = freshStore();
+    const seen = await runInDurableObject(store, async (_instance, state) => {
+      await state.storage.deleteAll();
+      const { base, range } = RANGES.unreferenced!;
+      await prepared(state, base, range);
+      const traces: TraceRow[] = [];
+      const harness = new Harness(alarmRecorder(state).state, {
+        build: BUILD,
+        migrations: [...base, ...range],
+        log: () => {},
+        localTrace: (row) => {
+          traces.push(row);
+          return Promise.resolve();
+        },
+      });
+      await harness.start(RUN, "normal", base.length + range.length);
+      await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
+      await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
+      await harness.disarm();
+      await state.storage.deleteAlarm();
+      return traces;
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen.map((row) => row.logs[0])).toEqual([
+      expect.objectContaining({ event: "bench.alarm", run: RUN, n: 1 }),
+      expect.objectContaining({ event: "bench.alarm", run: RUN, n: 2 }),
+    ]);
+    expect(seen.every((row) => row.cpuTime === null && row.outcome === "ok")).toBe(true);
+    expect(seen.map((row) => row.logs.slice(1).map((entry) => entry["event"]))).toEqual([
+      ["kopje.store.upgrade.start"],
+      ["kopje.store.upgrade.step"],
+    ]);
+  });
+
   it("does nothing without a latch but log and delete the alarm", async () => {
     const store = freshStore();
     const seen = await runInDurableObject(store, async (_instance, state) => {

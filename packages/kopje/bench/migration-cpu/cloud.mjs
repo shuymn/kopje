@@ -339,7 +339,10 @@ export function localCloud({ dir, token, log }) {
         ...configs.harness,
         vars: { .../** @type {object} */ (configs.harness["vars"]), BENCH_TOKEN: token },
       };
-      const tail = { ...configs.tail, vars: { .../** @type {object} */ (configs.tail["vars"]), BENCH_TOKEN: token } };
+      const tail = {
+        ...configs.tail,
+        vars: { .../** @type {object} */ (configs.tail["vars"]), BENCH_TOKEN: token, LOCAL_TRACES: "1" },
+      };
       writeFileSync(join(dir, "harness.json"), JSON.stringify(harness, null, 2));
       writeFileSync(join(dir, "tail.json"), JSON.stringify(tail, null, 2));
       const port = await freePort();
