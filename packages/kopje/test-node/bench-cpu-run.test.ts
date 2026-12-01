@@ -1738,3 +1738,67 @@ describe("the deadlines' clock", () => {
     }
   });
 });
+
+describe("the Store's own record of calls during an alarm, and late answers", () => {
+  it("fails a path whose Store took a call during an alarm, with no trace of that call at all", async () => {
+    const w = await seeded();
+    const store = w.cloud.store("kept");
+    store.onStep = (path, _i, n) => {
+      if (path === "normal" && n === 2) {
+        store.noteOverlap(store.state.latch!.run, "probe");
+      }
+      return undefined;
+    };
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.verdict).toBe("failed");
+    expect(record.paths.normal?.failed).toContain(
+      "the Store took 1 calls while the run's alarms ran (probe): each took an alarm's CPU from its start",
+    );
+    // Read before the restore: the record is gone with it.
+    expect(store.state.overlaps).toEqual({});
+  });
+
+  it("takes no decision from a Store answer that came after the chain's deadline", async () => {
+    const w = await seeded();
+    const call = w.cloud.call.bind(w.cloud);
+    let late = true;
+    w.cloud.call = async (store: string, method: string, args: unknown[]) => {
+      const answer = await call(store, method, args);
+      if (method === "state" && late && w.cloud.methods().includes("start")) {
+        late = false;
+        w.cloud.clock += w.ctx.timings.chainMs + 1;
+      }
+      return answer;
+    };
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.failed).toContain("the chain ended by deadline");
+  });
+
+  it("takes no traces from a collection answer that came after the Tail's deadline", async () => {
+    const w = await seeded();
+    const read = w.cloud.events.bind(w.cloud);
+    w.cloud.events = async (since: number) => {
+      const rows = await read(since);
+      // Once the normal path is disarmed, its collection's first answer comes past the deadline.
+      if (w.cloud.methods().includes("disarm") && !w.cloud.methods().includes("restore") && rows.length > 0) {
+        w.cloud.clock += w.ctx.timings.tailMs + 1;
+        w.cloud.events = read;
+      }
+      return rows;
+    };
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.verdict).toBe("incomplete");
+  });
+
+  it("refuses a deploy without a version id, and a probe trace of another version", async () => {
+    const w = await seeded();
+    w.cloud.versionId = null as unknown as string;
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/gave no version id/);
+    w.cloud.versionId = "fake-version";
+    w.cloud.probeVersion = "an-older-version";
+    expect(await rejection(locked(next(w).ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      /the Tail delivered no trace of this deploy's probe/,
+    );
+    expect(w.cloud.methods()).not.toContain("start");
+  });
+});

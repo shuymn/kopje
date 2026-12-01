@@ -24,6 +24,7 @@ export type FakeState = {
   counters: Record<string, number>;
   rejected: Record<string, number>;
   stale: Record<string, number>;
+  overlaps: Record<string, { count: number; methods: string[] }>;
   op: string | null;
   after: Record<string, string>;
   seed: { id: string; tag: string; scale: number; plan: string; rowsWritten: number } | null;
@@ -57,6 +58,7 @@ const fresh = (): FakeState => ({
   counters: {},
   rejected: {},
   stale: {},
+  overlaps: {},
   op: null,
   after: {},
   seed: null,
@@ -78,6 +80,11 @@ class FakeStore {
   // Called on each probe before it answers (a state changing under the driver).
   onProbe: ((store: FakeStore) => void) | null = null;
   statesWhileArmed = 0;
+
+  noteOverlap(run: string, method: string) {
+    const seen = this.state.overlaps[run] ?? { count: 0, methods: [] };
+    this.state.overlaps[run] = { count: seen.count + 1, methods: [...seen.methods, method].slice(0, 5) };
+  }
   // Called when a restore arrives, before the harness decides on it.
   beforeRestore: ((store: FakeStore) => void) | null = null;
 
@@ -177,6 +184,7 @@ class FakeStore {
       n: run === null ? null : (s.counters[run] ?? 0),
       rejected: run === null ? null : (s.rejected[run] ?? null),
       stale: run === null ? null : (s.stale[run] ?? 0),
+      overlaps: run === null ? null : (s.overlaps[run] ?? null),
     };
   }
 
@@ -227,7 +235,11 @@ class FakeStore {
       case "state": {
         // A read of the Store while its chain runs (the driver of a measure makes none: awaitChain).
         const running = this.chain !== null && !this.chain.stopped && this.chain.i < this.chain.oracle.length;
-        this.statesWhileArmed += running && this.state.latch !== null ? 1 : 0;
+        if (running && this.state.latch !== null) {
+          // As the harness notes a call entering during an alarm (the fake's chain runs between calls).
+          this.statesWhileArmed += 1;
+          this.noteOverlap(this.state.latch.run, "state");
+        }
         this.advance();
         return this.#stateAnswer(args[0] as string | null);
       }
@@ -357,7 +369,7 @@ export class FakeCloud implements Cloud {
       vars["SYNTHETIC_SQL"] === undefined
         ? this.build
         : [...this.build, { name: "9999_bench_synthetic", checksum: "s" }];
-    return Promise.resolve({ versionId: null });
+    return Promise.resolve({ versionId: this.versionId });
   }
 
   call(store: string, method: string, args: unknown[]) {
@@ -379,6 +391,9 @@ export class FakeCloud implements Cloud {
     return Promise.resolve(structuredClone(rows));
   }
 
+  // The deployed harness version, which the Tail probe's trace carries (`probeVersion` when another's does).
+  versionId = "fake-version";
+  probeVersion: string | null = null;
   // The Tail probe: the harness Worker's trace of it, unless the Tail delivers nothing (`tailDown`).
   tailDown = false;
   probes: string[] = [];
@@ -392,7 +407,7 @@ export class FakeCloud implements Cloud {
         wallTime: 1,
         outcome: "ok",
         truncated: false,
-        scriptVersionId: null,
+        scriptVersionId: this.probeVersion ?? this.versionId,
         durableObjectId: null,
         logs: [{ event: "bench.probe", id }],
         kind: "other",

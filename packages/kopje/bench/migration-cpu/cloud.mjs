@@ -188,7 +188,7 @@ async function request(url, token, init = {}, { timeoutMs = 15 * 60_000 } = {}) 
  * @param {CallOptions} [options]
  * @returns {Promise<unknown>}
  */
-async function rpc(base, token, store, method, args, options = {}) {
+export async function rpc(base, token, store, method, args, options = {}) {
   const body = await request(
     `${base}/rpc/${method}`,
     token,
@@ -248,6 +248,19 @@ function workerUrl(output, name) {
   }
   const subdomain = /** @type {string} */ ([...found][0]);
   return { url: `https://${name}.${subdomain}.workers.dev`, subdomain };
+}
+
+/**
+ * The workers.dev subdomain of `url` when it is the Worker `name`'s (`https://<name>.<subdomain>.workers.dev`), else
+ * null.
+ * @param {unknown} url
+ * @param {string} name
+ */
+function subdomainOf(url, name) {
+  if (typeof url !== "string" || !/^[a-z0-9-]+$/i.test(name)) {
+    return null;
+  }
+  return new RegExp(`^https://${name}\\.([a-z0-9-]+)\\.workers\\.dev$`, "i").exec(url)?.[1] ?? null;
 }
 
 /**
@@ -348,7 +361,8 @@ const READY_POLL_MS = 3_000;
 /**
  * The Workers on Cloudflare.
  * @param {{ state: string, token: string, tmp: string, owner: string, run?: Runner, readiness?: Readiness,
- *   now?: () => number, sleep?: (ms: number) => Promise<unknown>, deployId?: () => string }} options `state` keeps
+ *   now?: () => number, sleep?: (ms: number) => Promise<unknown>, deployId?: () => string,
+ *   names: { harness: string, tail: string } }} options `state` keeps
  *   where the Workers answer; `run` runs wrangler and `readiness` tries a URL (tests pass fakes, and a clock)
  * @returns {Cloud}
  */
@@ -362,15 +376,31 @@ export function wranglerCloud({
   now = monotonicNow,
   sleep = delay,
   deployId = () => randomBytes(16).toString("hex"),
+  names,
 }) {
   const where = join(state, "workers.json");
-  /** @returns {{ harness: string, tail: string, versionId: string | null }} */
-  const urls = () =>
-    /** @type {{ harness: string, tail: string, versionId: string | null }} */ (
+  /**
+   * Where the Workers answer, checked before any token is sent: each the Worker's own URL, both on one workers.dev
+   * subdomain.
+   * @returns {{ harness: string, tail: string, versionId: string | null }}
+   */
+  const urls = () => {
+    const saved = /** @type {{ harness: string, tail: string, versionId: string | null }} */ (
       JSON.parse(readFileSync(where, "utf8"))
     );
+    const harness = subdomainOf(saved.harness, names.harness);
+    if (harness === null || harness !== subdomainOf(saved.tail, names.tail)) {
+      throw new Error(
+        `${where} does not name ${names.harness}'s and ${names.tail}'s URLs on one subdomain: deploy again`,
+      );
+    }
+    return saved;
+  };
   return {
     async deploy(configs) {
+      if (configs.harness["name"] !== names.harness || configs.tail["name"] !== names.tail) {
+        throw new Error(`the configs do not name ${names.harness} and ${names.tail}`);
+      }
       mkdirSync(tmp, { recursive: true });
       const dir = mkdtempSync(join(tmp, "bench-cpu-deploy-"));
       try {
@@ -406,6 +436,9 @@ export function wranglerCloud({
             versionId = /Current Version ID:\s*([0-9a-f-]{36})/.exec(result.output)?.[1] ?? null;
           }
         }
+        if (versionId === null) {
+          throw new Error(`wrangler deploy of ${names.harness} printed no version id: its traces cannot be told apart`);
+        }
         // Both Workers on one account: the same workers.dev subdomain, and the one the last deploy recorded, if any.
         const before = /** @type {{ harness?: string } | null} */ (readJson(where))?.harness;
         if (before !== undefined) {
@@ -424,6 +457,9 @@ export function wranglerCloud({
               throw new Error(`${url} was not ready within ${READY_WAIT_MS / 1000} s of its deploy`);
             }
             if (await readiness(url, token, { role, deploy }, Math.min(READY_TRY_MS, left))) {
+              if (now() >= deadline) {
+                throw new Error(`${url} answered ready only after ${READY_WAIT_MS / 1000} s`);
+              }
               break;
             }
             await sleep(Math.min(READY_POLL_MS, Math.max(0, deadline - now())));

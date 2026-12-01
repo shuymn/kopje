@@ -73,6 +73,7 @@ export class KeptStore extends DurableObject<Env> {
 
   // The method's answer as JSON text (null for none).
   async call(method: string, args: unknown[]): Promise<string> {
+    this.#harness.noteRequest(method);
     const fn = METHODS.has(method)
       ? (this.#harness as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>)[method]
       : undefined;

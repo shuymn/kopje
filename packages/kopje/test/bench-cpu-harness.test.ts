@@ -366,6 +366,29 @@ describe("the harness's alarm", () => {
     expect(seen).toMatchObject({ latch: null, alarm: null });
   });
 
+  it("records a call that enters while an alarm of the run runs, and none outside one", async () => {
+    const store = freshStore();
+    const seen = await runInDurableObject(store, async (_instance, state) => {
+      await state.storage.deleteAll();
+      const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+      await arm(driven.harness, RUN, "normal", 3);
+      driven.harness.noteRequest("state");
+      const before = await driven.harness.state(RUN);
+      // The alarm yields at its first storage wait: a call delivered then enters during it.
+      const running = driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
+      driven.harness.noteRequest("state");
+      driven.harness.noteRequest("probe");
+      await running;
+      driven.harness.noteRequest("disarm");
+      const after = await driven.harness.state(RUN);
+      await driven.harness.disarm(OP);
+      await state.storage.deleteAlarm();
+      return { before: before.overlaps, after: after.overlaps };
+    });
+    expect(seen.before).toBeNull();
+    expect(seen.after).toEqual({ count: 2, methods: ["state", "probe"] });
+  });
+
   it("counts a delivery of any time but the slot's exact one, or with no slot, as stale in the Store", async () => {
     const store = freshStore();
     const seen = await runInDurableObject(store, async (_instance, state) => {

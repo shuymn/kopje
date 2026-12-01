@@ -84,6 +84,8 @@ export class Harness {
   // The alarm invocation whose kernel runs now: stamped on the kernel's entries, so that one the platform attributes to
   // another event still names its invocation. Alarm invocations of one object do not overlap.
   #invocation: { run: string; n: number } | null = null;
+  // How many alarm invocations of this object are running now (one at most: the platform does not overlap them).
+  #alarmsRunning = 0;
 
   constructor(ctx: DurableObjectState, options: HarnessOptions) {
     this.#ctx = ctx;
@@ -160,7 +162,33 @@ export class Harness {
     return kernel;
   }
 
+  // Notes a call that enters the object while one of its alarms runs, under the armed run (`overlap:<run>`, a count
+  // and the first methods): workerd charges the object's resource use to its newest unfinished request, so such a call
+  // takes the running alarm's CPU from its start, whether or not its own trace ever reaches the Tail. The driver reads
+  // the record with the run's counters and fails the path on any entry.
+  noteRequest(method: string): void {
+    const latch = this.#alarmsRunning > 0 ? this.#kv.get<Latch>("latch") : undefined;
+    if (latch === undefined) {
+      return;
+    }
+    const key = `overlap:${latch.run}`;
+    const seen = this.#kv.get<Overlaps>(key) ?? { count: 0, methods: [] };
+    this.#kv.put(key, {
+      count: seen.count + 1,
+      methods: seen.methods.length < 5 ? [...seen.methods, method] : seen.methods,
+    } satisfies Overlaps);
+  }
+
   async alarm(info: AlarmInvocationInfo | undefined): Promise<void> {
+    this.#alarmsRunning += 1;
+    try {
+      await this.#tracedAlarm(info);
+    } finally {
+      this.#alarmsRunning -= 1;
+    }
+  }
+
+  async #tracedAlarm(info: AlarmInvocationInfo | undefined): Promise<void> {
     const trace = this.#localTrace;
     if (trace === undefined) {
       return this.#alarm(info);
@@ -477,6 +505,7 @@ export class Harness {
       n: run === null ? null : (this.#kv.get<number>(`inv:${run}`) ?? 0),
       rejected: run === null ? null : (this.#kv.get<number>(`rejected:${run}`) ?? null),
       stale: run === null ? null : (this.#kv.get<number>(`stale:${run}`) ?? 0),
+      overlaps: run === null ? null : (this.#kv.get<Overlaps>(`overlap:${run}`) ?? null),
     };
   }
 
@@ -613,7 +642,11 @@ export type StoreState = {
   n: number | null;
   rejected: number | null;
   stale: number | null;
+  // The calls that entered the object while one of the run's alarms ran (noteRequest).
+  overlaps: Overlaps | null;
 };
+
+type Overlaps = { count: number; methods: string[] };
 
 export type Probe = StoreState & {
   ledger: { name: string; checksum: string }[];

@@ -107,13 +107,15 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
       // Not an alarm invocation: never bound to a path (an entry of the run in it fails the path: misplacedOf).
       continue;
     }
-    const foreign = foreignTo(row, { versionId, objectId });
+    const ids = { run, versionId, objectId };
     const first = row.logs[0];
-    const named = first !== undefined && (first.event === "bench.alarm" || first.event === "bench.stale");
-    if (foreign || (named && first.run !== run)) {
-      other += 1;
-    } else if (named) {
+    // A stale delivery of the run is bound too, to fail the path; any other trace naming a run is another run's.
+    const stale = first?.event === "bench.stale" && first.run === run && !foreignTo(row, ids);
+    const named = first?.event === "bench.alarm" || first?.event === "bench.stale";
+    if (isAlarmOf(row, ids) || stale) {
       ours.push(row);
+    } else if (named || foreignTo(row, ids)) {
+      other += 1;
     } else if (row.eventTimestamp === null || (row.eventTimestamp >= windowStart && row.eventTimestamp <= windowEnd)) {
       unidentified.push(row);
     }

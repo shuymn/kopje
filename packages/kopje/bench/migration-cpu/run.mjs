@@ -44,7 +44,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -102,6 +102,12 @@ import { Q8_SQL } from "./synthetic.ts";
 
 const KEPT_NAMES = { harness: "kopje-bench-cpu", tail: "kopje-bench-cpu-tail" };
 const KEPT_STORE = "kept";
+
+/**
+ * The Workers' names: the kept Store's, or a qualification's (`target`, and its Tail collector).
+ * @param {string | null} target
+ */
+const namesFor = (target) => (target === null ? KEPT_NAMES : { harness: target, tail: `${target}-tail` });
 const QUALIFICATION = /^kopje-bench-cpu-qual-[0-9a-f]{8}$/;
 // The write estimate of a seed at scale 0.1 (D9), scaled linearly for a smaller one.
 const SEED_ESTIMATE_ROWS = 21_000_000;
@@ -130,7 +136,8 @@ const TIMINGS = {
  * @typedef {{ run: string, path: "normal" | "marker", count: number }} Latch
  * @typedef {{ id: string, tag: string, scale: number, plan: string, rowsWritten: number }} SeedIdentity
  * @typedef {{ ledgerCount: number, last: Entry | null, marker: string | null, hold: string | null,
- *   alarm: number | null, latch: Latch | null, n: number | null, rejected: number | null, stale: number | null }} State
+ *   alarm: number | null, latch: Latch | null, n: number | null, rejected: number | null, stale: number | null,
+ *   overlaps?: { count: number, methods: string[] } | null }} State
  * @typedef {State & { ledger: Entry[], catalog: (Entry & { declared: boolean })[], seed: SeedIdentity | null,
  *   seedNext: number | null, referencing: string[], tables: Record<string, { rows: number, indexes: number }>,
  *   empty: boolean, objectId: string, afterBookmark: boolean | null }} Probe
@@ -272,9 +279,10 @@ function fenced(ctx, journal, method, args) {
  * @param {Ctx} ctx
  * @param {string} store
  * @param {string | null} run
+ * @param {import("./cloud.mjs").CallOptions} [options]
  */
-async function stateOf(ctx, store, run) {
-  return /** @type {State} */ (await ctx.cloud.call(store, "state", [run]));
+async function stateOf(ctx, store, run, options = {}) {
+  return /** @type {State} */ (await ctx.cloud.call(store, "state", [run], options));
 }
 
 /**
@@ -519,10 +527,15 @@ async function collectTraces(ctx, ids, n, since) {
     if (left() <= 0) {
       return { rows, end: ctx.now() };
     }
-    rows = await ctx.cloud.events(since, { timeoutMs: left() });
+    const answer = await ctx.cloud.events(since, { timeoutMs: left() });
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
+    if (left() <= 0) {
+      // An answer that came after the deadline is not taken: the rows are those read in time.
+      return { rows, end: ctx.now() };
+    }
+    rows = answer;
     if (rows.length !== seen) {
       seen = rows.length;
       quietSince = ctx.clock();
@@ -603,7 +616,11 @@ async function awaitChain(ctx, store, ids, ended, since) {
       // A read before the end is witnessed may start during an alarm still running and take its CPU: the path fails,
       // and the reads from then on only see the chain end.
       earlyRead ||= !witnessed;
-      const state = await stateOf(ctx, store, ids.run);
+      // Bounded by the time left: an answer after the deadline decides nothing (the path fails by the deadline).
+      const state = await stateOf(ctx, store, ids.run, { timeoutMs: left() > 0 ? left() : ctx.timings.pollMs });
+      if (left() <= 0) {
+        return { state, reason: "deadline", earlyRead };
+      }
       if (ended(state)) {
         return { state, reason: "ended", earlyRead };
       }
@@ -612,9 +629,6 @@ async function awaitChain(ctx, store, ids, ended, since) {
       }
       if (state.rejected !== null) {
         return { state, reason: "rejected", earlyRead };
-      }
-      if (left() <= 0) {
-        return { state, reason: "deadline", earlyRead };
       }
       quietSince = ctx.clock();
     }
@@ -630,6 +644,9 @@ async function awaitChain(ctx, store, ids, ended, since) {
  * @param {string | null} versionId the deployed harness version (null locally)
  */
 async function proveTail(ctx, versionId) {
+  if (versionId === null && ctx.ship.local !== true) {
+    throw new Error("the deploy gave no version id: the Tail's traces of this deploy cannot be told apart; not armed");
+  }
   const id = ctx.random();
   const since = ctx.now() - WINDOW_SLACK_MS;
   const until = ctx.clock() + ctx.timings.tailProofMs;
@@ -721,6 +738,14 @@ async function runPath(
     const noCpu = judged.failed.filter((line) => line.endsWith(": no numeric cpuTime"));
     judged.failed = judged.failed.filter((line) => !noCpu.includes(line));
     ctx.log(`${path}: ${noCpu.length} local traces carry no CPU time, as expected of the local stand-in`);
+  }
+  // The Store's own record, read before the restore: it does not depend on any trace arriving.
+  const overlaps = final.overlaps ?? null;
+  if (overlaps !== null && overlaps.count > 0) {
+    judged.failed.push(
+      `the Store took ${overlaps.count} calls while the run's alarms ran (${overlaps.methods.join(", ")}): ` +
+        "each took an alarm's CPU from its start",
+    );
   }
   if (polled.earlyRead) {
     judged.failed.push(
@@ -1602,7 +1627,7 @@ export function makeContext({ repo, root, target, cloud, ship, log, mainRef }) {
     mainRef: mainRef ?? "origin/main",
     root: dir,
     target,
-    names: target === null ? KEPT_NAMES : { harness: target, tail: `${target}-tail` },
+    names: namesFor(target),
     cloud,
     ship,
     log: log ?? ((line) => console.log(`bench-cpu: ${line}`)),
@@ -1752,7 +1777,9 @@ export async function main(argv, deps = {}) {
     deps.cloud ??
     ((/** @type {string} */ dir) => {
       const token = benchToken(dir);
-      return wranglerCloud({ state: dir, token, tmp, owner: ownerOfToken(token) });
+      // A qualification's state directory is qual/<its Worker's name>.
+      const names = namesFor(dir === root ? null : basename(dir));
+      return wranglerCloud({ state: dir, token, tmp, owner: ownerOfToken(token), names });
     });
   const contextFor = (/** @type {string | null} */ target) => ({
     ...makeContext({

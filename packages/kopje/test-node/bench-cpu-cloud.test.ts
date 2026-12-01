@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { type Configs, ready, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
+import { type Configs, ready, rpc, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
 
 // The release screen's Cloudflare side (bench/migration-cpu/cloud.mjs) over a fake wrangler: a Worker is deployed over
 // or deleted only when every version of its current deployment carries this state directory's BENCH_OWNER, and
@@ -31,7 +31,12 @@ const version = (owner: string | null): Answer => ({
 
 // A wrangler that answers `deployments status` with `status` (then `absent` once deleted), `versions view <id>` from
 // `versions`, and records every command.
-function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}, subdomain = (_name: string) => "acct") {
+function fakeWrangler(
+  status: Answer,
+  versions: Record<string, Answer> = {},
+  subdomain = (_name: string) => "acct",
+  versionLine = "Current Version ID: 00000000-0000-0000-0000-000000000000",
+) {
   const seen: string[] = [];
   const configs: Record<string, unknown>[] = [];
   let deleted = false;
@@ -57,7 +62,7 @@ function fakeWrangler(status: Answer, versions: Record<string, Answer> = {}, sub
         code: 0,
         output:
           `see https://unrelated.elsewhere.workers.dev\nhttps://${String(config["name"])}.${subdomain(String(config["name"]))}` +
-          ".workers.dev\nCurrent Version ID: 00000000-0000-0000-0000-000000000000",
+          `.workers.dev\n${versionLine}`,
       });
     }
     return Promise.resolve({ code: 1, output: "unexpected" });
@@ -75,11 +80,13 @@ function cloudOver(fake: ReturnType<typeof fakeWrangler>, over: Partial<Paramete
     run: fake.run,
     readiness: () => Promise.resolve(true),
     sleep: () => Promise.resolve(),
+    names: NAMES,
     ...over,
   });
 }
 
 const CONFIGS: Configs = { harness: { name: "h" }, tail: { name: "h-tail" } };
+const NAMES = { harness: "h", tail: "h-tail" };
 
 describe("deleting a Worker", () => {
   it("deletes one whose every version carries the owner, and confirms it is gone", async () => {
@@ -175,6 +182,7 @@ describe("deploying", () => {
       tmp: join(base, "tmp"),
       owner: OWNER,
       run: fakeWrangler(absent).run,
+      names: NAMES,
       readiness: () => Promise.resolve(false),
       sleep: () => Promise.resolve(),
       now: (() => {
@@ -206,6 +214,67 @@ describe("deploying", () => {
     });
     await expect(never.deploy(CONFIGS)).rejects.toThrow(/was not ready within 180 s/);
     expect(overruns).toEqual([]);
+  });
+
+  it("refuses a deploy that printed no version id, and a Worker ready only past the deadline", async () => {
+    await expect(cloudOver(fakeWrangler(absent, {}, () => "acct", "")).deploy(CONFIGS)).rejects.toThrow(
+      /printed no version id/,
+    );
+    let clock = 0;
+    const state = mkdtempSync(join(base, "state-"));
+    const late = wranglerCloud({
+      state,
+      token: "t".repeat(64),
+      tmp: join(base, "tmp"),
+      owner: OWNER,
+      run: fakeWrangler(absent).run,
+      names: NAMES,
+      now: () => clock,
+      sleep: () => Promise.resolve(),
+      // The answer comes back after the deadline.
+      readiness: () => {
+        clock += 181_000;
+        return Promise.resolve(true);
+      },
+    });
+    await expect(late.deploy(CONFIGS)).rejects.toThrow(/answered ready only after 180 s/);
+    expect(existsSync(join(state, "workers.json"))).toBe(false);
+  });
+
+  it("sends no token to a recorded URL that is not the Worker's own on one subdomain", async () => {
+    const sent: string[] = [];
+    const fetched = globalThis.fetch;
+    globalThis.fetch = ((url: string) => {
+      sent.push(url);
+      return Promise.reject(new Error("no network here"));
+    }) as typeof fetch;
+    try {
+      for (const saved of [
+        { harness: "https://other.acct.workers.dev", tail: "https://h-tail.acct.workers.dev" },
+        { harness: "https://h.acct.workers.dev", tail: "https://h-tail.another.workers.dev" },
+        { harness: "https://h.acct.workers.dev.evil.example", tail: "https://h-tail.acct.workers.dev" },
+      ]) {
+        const state = mkdtempSync(join(base, "state-"));
+        writeFileSync(join(state, "workers.json"), JSON.stringify({ ...saved, versionId: null }));
+        const cloud = cloudOver(fakeWrangler(absent), { state });
+        const refused = /does not name h's and h-tail's URLs on one subdomain/;
+        await expect(cloud.call("kept", "state", [null])).rejects.toThrow(refused);
+        await expect(cloud.events(0)).rejects.toThrow(refused);
+        await expect(cloud.probe("a".repeat(32))).rejects.toThrow(refused);
+      }
+      expect(sent).toEqual([]);
+      const state = mkdtempSync(join(base, "state-"));
+      writeFileSync(
+        join(state, "workers.json"),
+        JSON.stringify({ harness: "https://h.acct.workers.dev", tail: "https://h-tail.acct.workers.dev" }),
+      );
+      await expect(cloudOver(fakeWrangler(absent), { state }).call("kept", "state", [null])).rejects.toThrow(
+        /no network here/,
+      );
+      expect(sent).toEqual(["https://h.acct.workers.dev/rpc/state"]);
+    } finally {
+      globalThis.fetch = fetched;
+    }
   });
 
   it("deploys nothing over a Worker of the same name that another owns", async () => {
@@ -264,14 +333,10 @@ describe("a Worker's readiness", () => {
   });
 
   it("follows no redirect on a call to the Workers either", async () => {
-    const state = mkdtempSync(join(base, "state-"));
-    const cloud = wranglerCloud({ state, token: "t".repeat(64), tmp: join(base, "tmp"), owner: OWNER });
-    writeFileSync(join(state, "workers.json"), JSON.stringify({ harness: `${origin}/ok`, tail: origin }));
-    expect(await cloud.call("kept", "state", [null])).toBe(1);
+    expect(await rpc(`${origin}/ok`, "t".repeat(64), "kept", "state", [null])).toBe(1);
     // A bound from the monotonic clock is fractional.
-    expect(await cloud.call("kept", "state", [null], { timeoutMs: 1_000.5 })).toBe(1);
-    writeFileSync(join(state, "workers.json"), JSON.stringify({ harness: `${origin}/moved`, tail: origin }));
-    await expect(cloud.call("kept", "state", [null])).rejects.toThrow(/^302/);
+    expect(await rpc(`${origin}/ok`, "t".repeat(64), "kept", "state", [null], { timeoutMs: 1_000.5 })).toBe(1);
+    await expect(rpc(`${origin}/moved`, "t".repeat(64), "kept", "state", [null])).rejects.toThrow(/^302/);
   });
 
   it("is this deploy's role and id answered directly with the token, and nothing else", async () => {
