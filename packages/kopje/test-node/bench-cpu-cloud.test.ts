@@ -178,15 +178,17 @@ describe("deploying", () => {
 
 describe("a Worker's readiness", () => {
   // A local responder: each path answers as one kind of URL a deploy may meet.
-  const answers: Record<string, (res: ServerResponse) => void> = {
-    "/ok/ready": (res) =>
-      res.writeHead(200, { "content-type": "application/json" }).end('{"role":"harness","deploy":"d1"}'),
-    "/old/ready": (res) => res.writeHead(200).end('{"role":"harness","deploy":"d0"}'),
-    "/tail/ready": (res) => res.writeHead(200).end('{"role":"tail","deploy":"d1"}'),
-    "/moved/ready": (res) => res.writeHead(302, { location: "/ok/ready" }).end(),
-    "/forbidden/ready": (res) => res.writeHead(403).end("forbidden"),
-    "/slow/ready": () => {},
-  };
+  const answers = new Map<string, (res: ServerResponse) => void>([
+    [
+      "/ok/ready",
+      (res) => res.writeHead(200, { "content-type": "application/json" }).end('{"role":"harness","deploy":"d1"}'),
+    ],
+    ["/old/ready", (res) => res.writeHead(200).end('{"role":"harness","deploy":"d0"}')],
+    ["/tail/ready", (res) => res.writeHead(200).end('{"role":"tail","deploy":"d1"}')],
+    ["/moved/ready", (res) => res.writeHead(302, { location: "/ok/ready" }).end()],
+    ["/forbidden/ready", (res) => res.writeHead(403).end("forbidden")],
+    ["/slow/ready", () => {}],
+  ]);
   let server: Server;
   let origin: string;
   const tokens: (string | undefined)[] = [];
@@ -194,7 +196,7 @@ describe("a Worker's readiness", () => {
   beforeAll(async () => {
     server = createServer((req, res) => {
       tokens.push(req.headers.authorization);
-      (answers[req.url ?? ""] ?? ((r: ServerResponse) => r.writeHead(404).end("<html>")))(res);
+      (answers.get(req.url ?? "") ?? ((r: ServerResponse) => r.writeHead(404).end("<html>")))(res);
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
