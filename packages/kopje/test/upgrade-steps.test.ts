@@ -1073,24 +1073,38 @@ describe("a step that throws", () => {
     });
   });
 
-  it("finds nothing to do after a finish that committed before its error and its hold failed (C18)", async () => {
-    const { store } = await stepStore();
-    const files = [...MIGRATIONS, declared(FILE_A)];
-    expect(await invoke(store, files)).toMatchObject({ ok: true, step: null });
-    await inside(store, async (state) => {
-      const logs: Record<string, unknown>[] = [];
-      const k = testKernel(state, files, {
-        log: (e) => void logs.push(e),
-        inject: (at) => {
-          if (at === "step-end" || at === "hold") {
-            throw new Error(`injected ${at} failure`);
-          }
-        },
+  it.each([
+    ["the last file's step", [declared(FILE_A)]],
+    ["the last table's check", [FILE_A]],
+  ] as const)(
+    "answers done for a finish %s committed before its error and its failed hold, and leaves nothing to run (C18)",
+    async (_, added) => {
+      const { store } = await stepStore();
+      const files = [...MIGRATIONS, ...added];
+      const tables = await inside(store, (state) => referencing(state.storage.sql));
+      // The bookmark's step, the file's, then a table's check each: the last one finishes the upgrade.
+      const steps = 2 + (added[0].foreignKeys === "unchanged" ? 0 : tables.length);
+      await inside(store, async (state) => {
+        let ends = 0;
+        const k = testKernel(state, files, {
+          inject: (at) => {
+            if ((at === "step-end" && ++ends === steps) || (at === "hold" && ends === steps)) {
+              throw new Error(`injected ${at} failure`);
+            }
+          },
+        });
+        for (let call = 1; call < steps; call += 1) {
+          expect(await k.upgrade()).toMatchObject({ ok: true, done: false });
+          await state.storage.sync();
+        }
+        expect(await k.upgrade()).toMatchObject({ ok: true, done: true, step: null });
+        await state.storage.sync();
+        expect(readHold(state.storage.sql)).toBeNull();
+        expect(await state.storage.getAlarm()).toBeNull();
       });
-      await expect(k.upgrade()).rejects.toThrow("injected step-end failure");
-      expect(readMarker(state.storage.sql)).toBeNull();
-      logs.length = 0;
-      expect(await testKernel(state, files, { log: (e) => void logs.push(e) }).upgrade()).toEqual({
+      // A new isolate, after the flush, finds the finish durable and nothing to run.
+      const logs: Record<string, unknown>[] = [];
+      expect(await invoke(store, files, { log: (e) => void logs.push(e) })).toEqual({
         ok: true,
         done: true,
         bookmark: null,
@@ -1098,6 +1112,34 @@ describe("a step that throws", () => {
         step: null,
       });
       expect(stepLogs(logs)).toEqual([]);
+      await inside(store, async (state) => {
+        expect(readMarker(state.storage.sql)).toBeNull();
+        expect(await state.storage.getAlarm()).toBeNull();
+      });
+    },
+  );
+
+  it("keeps a wake-up in an empty slot when a step fails with work left and no hold could be stored (C18)", async () => {
+    const { store } = await stepStore();
+    await inside(store, async (state) => {
+      expect(await state.storage.getAlarm()).toBeNull();
+      const k = testKernel(state, NEXT, {
+        inject: (at) => {
+          if (at === "bookmark" || at === "hold") {
+            throw new Error(`injected ${at} failure`);
+          }
+        },
+      });
+      await expect(k.upgrade()).rejects.toThrow("injected bookmark failure");
+      await state.storage.sync();
+    });
+    await inside(store, async (state) => {
+      expect(readHold(state.storage.sql)).toBeNull();
+      expect(readMarker(state.storage.sql)).toBeNull();
+      const slot = await state.storage.getAlarm();
+      expect(slot).not.toBeNull();
+      expect(slot).toBeGreaterThan(Date.now());
+      expect(slot).toBeLessThanOrEqual(Date.now() + UPGRADE_RECOVERY_MS);
     });
   });
 

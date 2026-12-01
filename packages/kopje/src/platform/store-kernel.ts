@@ -780,10 +780,11 @@ export class StoreKernel {
     }
   }
 
-  // Records the hold of a failed step (OPS-3), then reads the state back. Only a hold read back is answered and
-  // schedules nothing more (the alarm is deleted); otherwise this isolate forgets its state and the error is thrown, so
-  // that the platform delivers the alarm again and that delivery judges what is stored: the hold, or the step to run
-  // again, or nothing left to do when the failed step had committed the finish.
+  // Records the hold of a failed step (OPS-3), then reads the state back. A hold read back is answered and schedules
+  // nothing more (the alarm is deleted). A finish the step committed before its error is answered as done. Otherwise
+  // this isolate forgets its state, keeps a wake-up in the slot (the recovery one when the slot is empty), and throws,
+  // so that the platform delivers the alarm again and that delivery judges what is stored: the hold, or the step to
+  // run again.
   async #fail(
     expected: ExpectedMigration[],
     bookmark: string | null,
@@ -811,6 +812,27 @@ export class StoreKernel {
       this.#state = durable;
       await cleared;
       return { ok: false, bookmark, reason, detail };
+    }
+    if (
+      durable !== null &&
+      durable.hold === null &&
+      durable.schema.status === "current" &&
+      durable.upgrading === null
+    ) {
+      // The step committed the finish before its error: the upgrade is done, and nothing is left to wake.
+      const cleared = this.#ctx.storage.deleteAlarm();
+      this.#state = durable;
+      await cleared;
+      this.#log({ event: "kopje.store.upgrade.done", bookmark });
+      return { ok: true, done: true, bookmark, applied: [], step: null };
+    }
+    // Work remains: a step may have deleted the slot before it failed, and a lost delivery is run again only by a slot.
+    try {
+      if ((await this.#ctx.storage.getAlarm()) === null) {
+        await this.#ctx.storage.setAlarm(this.#now() + UPGRADE_RECOVERY_MS);
+      }
+    } catch (rearmError) {
+      this.#log({ event: "kopje.store.upgrade.rearm.failed", ...errorFields(rearmError) }, "error");
     }
     this.#state = undefined;
     throw error instanceof Error ? error : new Error(detail, { cause: error });

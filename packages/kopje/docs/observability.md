@@ -121,6 +121,8 @@ deployment, and the third that does not finish is followed by `kopje.store.upgra
 (level log) records a wake-up of the upgrade that no step scheduled, by `entry`: `request` (a request found the
 upgrade's wake-up lost or overdue), `lease` (a dump or an import that deferred it ended) or `retry`
 (`kopje-admin upgrade retry`). An upgrade that runs by itself logs none after the first request.
+`kopje.store.upgrade.rearm.failed` (error) follows a step that failed with work left and could store neither its hold
+nor a wake-up: the next request schedules the upgrade again.
 
 `kopje.jobs.item.parked` is logged at warn, not error: the attempt that parks the job also logs `kopje.jobs.item.failed`
 at error with `parked: true`, and error is kept for events whose name says they failed. Family `handshake_replays` is a
