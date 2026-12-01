@@ -141,6 +141,10 @@ it("applies the migration to the benchmark store within the budget", async () =>
       upgradeSteps(testKernel(shifted, migrations, { log: (entry) => logs.push(entry) }), logs, "normal"),
     );
     const foreignKeyCheck = logs.find((entry) => entry.event === "kopje.store.upgrade.start")?.foreignKeyCheck;
+    // A failed step keeps its marker by design: its cause is reported first.
+    if (!result.ok) {
+      throw new Error(`the upgrade failed: ${result.reason}: ${result.detail}`);
+    }
     expect([steps[0]?.phase, marker()]).toEqual(["bookmark", []]);
     const jamoLeft = jamoKeys();
     const pinsLeft = pinsPending ? [count("status_pins"), excessPins()] : [0, 0];
