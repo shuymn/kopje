@@ -1417,9 +1417,11 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
     for (const when of ["events", "restore"]) {
       const w = await seeded();
       const read = w.cloud.events.bind(w.cloud);
+      let abortedAt = -1;
       w.cloud.events = (since: number) => {
         if (when === "events" && w.cloud.methods().filter((m) => m === "start").length === 2) {
           w.ctx.signal.aborted = true;
+          abortedAt = w.cloud.calls.length;
         }
         return read(since);
       };
@@ -1431,6 +1433,10 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
       expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
       expect(existsSync(join(w.root, "results"))).toBe(false);
       expect(journalOf(w)).toBeNull();
+      if (when === "events") {
+        // Nothing more is read once the Tail's answer comes back interrupted: the next call is the restore.
+        expect(w.cloud.calls[abortedAt]?.method).toBe("restore");
+      }
     }
   });
 
