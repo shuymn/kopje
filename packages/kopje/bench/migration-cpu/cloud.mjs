@@ -317,8 +317,9 @@ export function wranglerCloud({ state, token, tmp, owner, run = wrangler }) {
         rmSync(dir, { recursive: true, force: true });
       }
     },
-    call: (store, method, args) => rpc(urls().harness, token, store, method, args),
-    events: (since) => eventsSince(urls().tail, token, since),
+    // async, so a missing workers.json rejects the returned promise rather than throwing synchronously
+    call: async (store, method, args) => rpc(urls().harness, token, store, method, args),
+    events: async (since) => eventsSince(urls().tail, token, since),
     async remove(name, owner) {
       mkdirSync(tmp, { recursive: true });
       const dir = mkdtempSync(join(tmp, "bench-cpu-remove-"));
