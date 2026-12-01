@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { type Configs, ready, rpc, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
+import { type Configs, ready, rpc, wrangler, wranglerCloud } from "../bench/migration-cpu/cloud.mjs";
+import { releaseLock, takeLock } from "../bench/migration-cpu/state.mjs";
 
 // The release screen's Cloudflare side (bench/migration-cpu/cloud.mjs) over a fake wrangler: a Worker is deployed over
 // or deleted only when every version of its current deployment carries this state directory's BENCH_OWNER, and
@@ -351,5 +352,22 @@ describe("a Worker's readiness", () => {
     const started = Date.now();
     expect(await at("/slow", 200)).toBe(false);
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+});
+
+describe("a wrangler process in the lock", () => {
+  it("is recorded in the command's lock while it runs, and removed when it ends", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-cpu-lock-"));
+    try {
+      takeLock(dir, process.pid, () => false);
+      const lock = () => JSON.parse(readFileSync(join(dir, "lock"), "utf8")) as { children?: number[] };
+      const ran = wrangler(dir, dir, ["--version"], { ...process.env, WRANGLER_SEND_METRICS: "false" });
+      expect(lock().children).toEqual([expect.any(Number)]);
+      expect((await ran).code).toBe(0);
+      expect(lock().children).toEqual([]);
+      releaseLock(dir, process.pid);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

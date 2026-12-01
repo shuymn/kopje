@@ -1,6 +1,7 @@
 // The release screen's local state (#1761, `run.mjs`), in `$XDG_STATE_HOME/kopje/bench-migration-cpu` (`~/.local/state`
 // without XDG_STATE_HOME), and in `qual/<name>/` under it for each qualification Worker:
-//   lock           the command running now ({pid}), created exclusively; taken before any recovery
+//   lock           the command running now ({pid, children}), created exclusively; taken before any recovery. `children`
+//                  are its wrangler processes while they run: one can outlive a killed command and still deploy.
 //   journal.json   the operation in progress (op, phase, bookmark, runs, …), rewritten with fsync before each phase
 //   baseline.json  the verified baseline: the Store's name, seed identity and ledger, kept apart from the journal
 //   results/<input digest>.json   each measure's record
@@ -142,11 +143,11 @@ function createExclusive(file, pid) {
 /**
  * The lock's holder, null when there is no lock; a lock being written, or unreadable, is taken as held.
  * @param {string} file
- * @returns {{ pid?: number } | null}
+ * @returns {{ pid?: number, children?: number[] } | null}
  */
 function holderOf(file) {
   try {
-    return /** @type {{ pid?: number } | null} */ (readJson(file));
+    return /** @type {{ pid?: number, children?: number[] } | null} */ (readJson(file));
   } catch (error) {
     if (error instanceof SyntaxError) {
       throw new Error(`${file}: another command holds the lock`, { cause: error });
@@ -192,9 +193,13 @@ function clearStaleTakeover(takeover, isAlive) {
 export function takeLock(dir, pid, isAlive) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, "lock");
-  const refuseLive = (/** @type {{ pid?: number } | null} */ holder) => {
-    if (holder?.pid !== undefined && holder.pid !== pid && isAlive(holder.pid)) {
-      throw new Error(`another command runs (pid ${holder.pid}, ${file})`);
+  // The holder runs while its process or any wrangler it started does: a wrangler deploy that outlived a killed command
+  // would reset the Store under the next one.
+  const refuseLive = (/** @type {{ pid?: number, children?: number[] } | null} */ holder) => {
+    const owner = holder?.pid !== undefined && holder.pid !== pid ? [holder.pid] : [];
+    const running = [...owner, ...(holder?.children ?? [])].find((p) => isAlive(p));
+    if (running !== undefined) {
+      throw new Error(`another command runs (pid ${running}, ${file})`);
     }
   };
   if (createExclusive(file, pid)) {
@@ -218,6 +223,24 @@ export function takeLock(dir, pid, isAlive) {
   } finally {
     rmSync(takeover, { force: true });
   }
+}
+
+/**
+ * Records in the lock that `child`, a process the holder `pid` started, runs (`running`) or has ended; nothing when the
+ * lock is not `pid`'s.
+ * @param {string} dir
+ * @param {number} pid
+ * @param {number} child
+ * @param {boolean} running
+ */
+export function noteChild(dir, pid, child, running) {
+  const file = join(dir, "lock");
+  const holder = /** @type {{ pid?: number, children?: number[] } | null} */ (readJson(file));
+  if (holder?.pid !== pid) {
+    return;
+  }
+  const others = (holder.children ?? []).filter((p) => p !== child);
+  writeDurable(file, { pid, children: running ? [...others, child] : others });
 }
 
 /**

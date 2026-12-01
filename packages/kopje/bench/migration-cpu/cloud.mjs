@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { monotonicNow, readJson } from "./state.mjs";
+import { monotonicNow, noteChild, readJson } from "./state.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const packageRoot = resolve(here, "../..");
@@ -129,15 +129,22 @@ export function tailConfig(names, ship, owner) {
  */
 
 /**
- * Runs wrangler and answers its exit code and output.
+ * Runs wrangler and answers its exit code and output. While it runs, its pid is in the lock of `state` (noteChild), so
+ * that a later command waits for a deploy that outlived this one.
+ * @param {string} state
  * @param {string} cwd
  * @param {string[]} args
  * @param {NodeJS.ProcessEnv} env
  * @returns {Promise<{ code: number | null, output: string }>}
  */
-function wrangler(cwd, args, env) {
+export function wrangler(state, cwd, args, env) {
   return new Promise((done) => {
     const child = spawn(process.execPath, [WRANGLER, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const pid = child.pid;
+    if (pid !== undefined) {
+      noteChild(state, process.pid, pid, true);
+      child.on("close", () => noteChild(state, process.pid, pid, false));
+    }
     /** @type {Buffer[]} */
     const output = [];
     child.stdout.on("data", (d) => output.push(/** @type {Buffer} */ (d)));
@@ -379,7 +386,7 @@ export function wranglerCloud({
   token,
   tmp,
   owner,
-  run = wrangler,
+  run = (cwd, args, env) => wrangler(state, cwd, args, env),
   readiness = ready,
   now = monotonicNow,
   sleep = delay,

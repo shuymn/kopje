@@ -855,8 +855,8 @@ async function probeOnVersion(ctx, store, names, versionId) {
           "armed; measure again",
       );
     }
-    // A match that came after the deadline is not taken.
-    if (left() < 0) {
+    // A match that came at or after the deadline is not taken.
+    if (left() <= 0) {
       break;
     }
     if (ctx.ship.local === true || probe.version === versionId) {

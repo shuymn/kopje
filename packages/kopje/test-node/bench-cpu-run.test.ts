@@ -42,6 +42,7 @@ import {
   chargeSpend,
   MONTH_LIMIT_ROWS,
   monotonicNow,
+  noteChild,
   TAKEOVER_STALE_MS,
   takeLock,
 } from "../bench/migration-cpu/state.mjs";
@@ -1325,6 +1326,21 @@ describe("the lock's takeover", () => {
     expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 20 });
     expect(existsSync(join(dir, "lock.takeover"))).toBe(false);
   });
+
+  it("is held while a wrangler a dead holder started still runs, and taken once it ends", () => {
+    const dir = mkdtempSync(join(base, "lock-"));
+    takeLock(dir, 10, () => false);
+    noteChild(dir, 10, 11, true);
+    noteChild(dir, 10, 12, true);
+    noteChild(dir, 10, 12, false);
+    // Not the holder's: nothing recorded.
+    noteChild(dir, 99, 13, true);
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 10, children: [11] });
+    // The holder 10 was killed; its wrangler 11 runs on.
+    expect(() => takeLock(dir, 30, (pid) => pid === 11)).toThrow(/another command runs \(pid 11/);
+    takeLock(dir, 30, () => false);
+    expect(JSON.parse(readFileSync(join(dir, "lock"), "utf8"))).toEqual({ pid: 30 });
+  });
 });
 
 describe("fencing a dead operation's calls (A8)", () => {
@@ -2012,8 +2028,8 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
 
   it("takes no match that answered past the wait's deadline, and sends no probe after it", async () => {
     const w = await seeded();
-    // A deadline inside the first probe's cap (the cap rounds up to the millisecond).
-    w.ctx.timings.versionMs = 0.5;
+    // A deadline the first probe's answer reaches exactly.
+    w.ctx.timings.versionMs = 1;
     const call = w.cloud.call.bind(w.cloud);
     w.cloud.call = (store: string, method: string, args: unknown[]) =>
       method === "probe" && w.cloud.deploys.length > 0 && !w.cloud.methods().includes("start")
@@ -2023,7 +2039,7 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
           })
         : call(store, method, args);
     expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
-      /not this deploy's fake-version, after 0\.0005 s: nothing was armed/,
+      /not this deploy's fake-version, after 0\.001 s: nothing was armed/,
     );
     expect(afterDeploy(w).filter((m) => m === "probe")).toHaveLength(1);
     expect(w.cloud.methods()).not.toContain("start");
