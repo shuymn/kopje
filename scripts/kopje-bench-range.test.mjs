@@ -285,7 +285,7 @@ describe("kopje-bench-range.sh", () => {
     const lines = (/** @type {0 | 1} */ at) =>
       [0, 1, 2].map((i) => {
         /** @type {Record<string, number>} */
-        const runs = Object.fromEntries(Object.entries(fixture).map(([name, values]) => [name, values[at][i]]));
+        const runs = Object.fromEntries(Object.entries(fixture).map(([name, values]) => [name, values[at][i] ?? 0]));
         if (at === 1) {
           runs.later = 500;
         }
