@@ -41,9 +41,10 @@ Planned topics: the KV sweep (expired signed-fetch cache rows: NET-4, RES-4) and
   Durable Object, the Store, holds all state; each operation runs in `transactionSync` with no external I/O.
 - A request, a Queue batch and a Store invocation (a call or an alarm) may each use up to 60 s of CPU: the shipped
   configs set `limits.cpu_ms` to 60,000, twice the platform's default, so that each step of the Store's upgrade fits
-  in one invocation (`test-node/wrangler-configs.test.ts`). Cloudflare lists the cron's CPU limit apart, at 30 s, and the backup is
-  sized to that (OPS-5). The bounds below are stated in rows, bytes, calls and turns and do not grow with the limit;
-  what it sets is how long one Store call within them may hold the Store before the platform stops it (A11).
+  in one invocation (`test-node/wrangler-configs.test.ts`). Cloudflare lists the cron's CPU limit apart, at 30 s, and
+  the backup is sized to that (OPS-5). The bounds below are stated in rows, bytes, calls and turns and do not grow
+  with the limit; what it sets is how long one Store call within them may hold the Store before the platform stops it
+  (A11).
 - Access protects only `/oauth/authorize` and `/admin/*`, each with its own application; the Worker verifies the JWT.
 - Media originals live in R2 and are re-encoded by Images; cached remote files live in R2 under `remote/`, verified
   but not re-encoded (MEDIA-6, MEDIA-7). Backups are age-encrypted to an offline key.
