@@ -1,10 +1,11 @@
 import { type Account, presentAccountsWithin } from "../accounts";
 import type { Collection } from "../collection-presenter";
 import { localCollectionOf, localCollectionPath } from "../collections";
+import { tagPageName } from "../tag-page-name";
 import { admitMandatory, pageBudget } from "./budget";
 import { pageAccountById } from "./profile";
 import { pagePresent, pageRead, type Site } from "./site";
-import { tagPageName } from "./tags";
+import { publicTagKeyCarried } from "./tags";
 
 export type CollectionPage =
   | {
@@ -50,7 +51,7 @@ export const webCollectionPage = pageRead<{ id: string; document?: true }, Colle
     accounts: [],
     site,
   } satisfies Record<keyof Extract<CollectionPage, { status: "ok" }>, unknown> & { site: Site });
-  const tag = collection.tag === null ? null : tagPageName(collection.tag.name);
+  const tag = collection.tag === null ? null : tagPageName(collection.tag.name, (key) => publicTagKeyCarried(db, key));
   admitMandatory(budget, collection);
   admitMandatory(budget, owner);
   admitMandatory(budget, tag);

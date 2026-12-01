@@ -433,8 +433,8 @@ export function publicPageRoutes(deps: PublicDeps): Hono<{ Bindings: Env }> {
   });
 
   // A hashtag's local public posts: HTML only, for an ActivityPub client too (Mastodon also serves a
-  // collection and RSS here; docs/mastodon-deviations.md). Any spelling of a name serves the page of its normalized
-  // name, which the page names as canonical, without a redirect.
+  // collection and RSS here; docs/mastodon-deviations.md). A spelling serves the page of its normalized name when
+  // tagPageName admits it (domain/tag-page-name.ts), which the page names as canonical, without a redirect.
   pageGet("/tags/:name", async (c) => {
     const cursor = pageCursor(c.req.query("max_id"), c.req.query("min_id"));
     const page = await pageCall(c, (s, b) => s.webTagPage(b, { name: c.req.param("name"), cursor, now: deps.now() }));

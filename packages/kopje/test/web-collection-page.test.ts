@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { type ApiHarness, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { community } from "./status-helpers";
+import { community, post } from "./status-helpers";
 import { attr, one, parseHtml, query, text } from "./web-dom";
 import { countedHarness } from "./web-helpers";
 
@@ -120,6 +120,26 @@ describe("a local collection's page", () => {
       .filter((link) => attr(link, "rel") === "alternate")
       .map((link) => [attr(link, "type"), attr(link, "href")]);
     expect(alternates).toEqual([["application/activity+json", `https://kopje.test/ap/users/alice/collections/${id}`]]);
+  });
+
+  // C7 (#1888). The page links its hashtag exactly when the hashtag page serves it (tag-page-name.ts): a stored `_́_`
+  // (which the owner API refuses; a restored row) presents `__`, no hashtag name, served while a public post carries it.
+  it("links its hashtag exactly when the hashtag page serves it", async () => {
+    const { h, alice } = await world();
+    const id = await seedCollection(h, alice, 1, { tag: "_\u0301_" });
+    expect(await sql(h.store, "SELECT tag FROM collections WHERE id = ?", id)).toEqual([{ tag: "_\u0301_" }]);
+    const hashtag = async () => {
+      const { status, doc } = await page(h, id);
+      expect(status).toBe(200);
+      const shown = query(doc, "p").filter((p) => text(p) === "#__");
+      expect(shown).toHaveLength(1);
+      return query(shown[0]!, "a").map((a) => attr(a, "href"));
+    };
+    expect(await hashtag()).toEqual([]);
+    expect((await h.request("/tags/__")).status).toBe(404);
+    await post(h, h.users.alice, { status: "#_\u0301_ walking" });
+    expect(await hashtag()).toEqual(["/tags/__"]);
+    expect((await h.request("/tags/__")).status).toBe(200);
   });
 
   // W-T2. Fails if the item arm's state test is dropped (the pending member shown), or its availability test (the

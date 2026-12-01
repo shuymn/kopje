@@ -269,6 +269,7 @@ function subjectOf(
   withdraws: boolean,
   answer?: OutboundOptions["answer"],
   audience?: DeliveryAudience,
+  member?: OutboundOptions["member"],
 ): { object: string | null; retracts: boolean } {
   if (answer !== undefined) {
     const object = idOf(activity.object);
@@ -289,13 +290,13 @@ function subjectOf(
     case "Undo":
     case "Reject":
       return { object: idOf(activity.object), retracts };
-    // An Add or Remove is about its object in its collection (a featured hashtag, by its href when it has no id), so a
-    // later one about the same pair supersedes it.
+    // An Add or Remove is about its object in its collection (a featured hashtag, by its href when it has no id, else
+    // by the `member` its writer gives), so a later one about the same pair supersedes it.
     case "Add":
     case "Remove": {
       const target = idOf(activity.target);
-      const member = idOf(activity.object) ?? hrefOf(activity.object);
-      return { object: target === null || member === null ? null : `${target} ${member}`, retracts };
+      const about = idOf(activity.object) ?? hrefOf(activity.object) ?? member ?? null;
+      return { object: target === null || about === null ? null : `${target} ${about}`, retracts };
     }
     default:
       return { object: typeof activity.id === "string" ? activity.id : null, retracts };
@@ -696,11 +697,14 @@ function supersedeAnswer(db: Db, signerId: string, object: string): void {
 // like new work, superseding nothing).
 // Returns whether this call inserted an intent with at least one target (a chunk); the expansion it runs, which may
 // expand other intents, does not count. A handshake replay ends its hold only then (handshake-replays.ts).
+// options.member: the member an Add or Remove is about when its object has neither an id nor an href (a featured
+// hashtag's Remove by name alone, featured-tags.ts removeFeatured), so it shares the subject of an Add with that href.
 export type OutboundOptions = {
   withdraws?: boolean;
   audienceOnly?: boolean;
   personalInbox?: boolean;
   answer?: "retraction" | "ordinary";
+  member?: string;
 };
 
 export function enqueueActivity(
@@ -741,6 +745,7 @@ export function enqueueActivity(
     options.withdraws === true,
     options.answer,
     envelope.audience,
+    options.member,
   );
   // The destination is resolved first: an answer waiting for the owner's current inbox stands for this one, and one
   // with no destination (no owner) records nothing and supersedes nothing.

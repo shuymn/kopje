@@ -8,7 +8,7 @@ import type { StoreStub } from "../src/platform/store-client";
 import { STRINGS } from "../src/web/strings";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
-import { attr, type Element, one, parseHtml, query, text } from "./web-dom";
+import { attr, type Document, type Element, one, parseHtml, query, text } from "./web-dom";
 import { olderOf } from "./web-helpers";
 
 // The page reads of the feed pages (the profile tabs, the hashtag page) in tests: walking their older pages, their
@@ -152,8 +152,8 @@ export function shownAccounts(html: string, pager: { newer: string; older: strin
 
 // What a feed page shows: its pinned posts and its list (each card's link: its date link, or a stub's), the links of
 // its reply-to lines, and its pager.
-export function shownFeed(html: string) {
-  const main = one(parseHtml(html), "main");
+export function shownFeed(page: string | Document) {
+  const main = one(typeof page === "string" ? parseHtml(page) : page, "main");
   const pins: string[] = [];
   const items: string[] = [];
   for (const article of query(main, "article")) {

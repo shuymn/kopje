@@ -79,7 +79,7 @@ const BUILT = {
   // An actor's featured and tags collections, which are not a collection of #1589.
   "src/federation/federation.ts createKopjeFederation": 2,
   "src/domain/activities.ts featuredUri": 1,
-  "src/domain/featured-tags.ts recordFeaturedChange": 1,
+  "src/domain/featured-tags.ts featuredChangeEnvelope": 1,
   "src/domain/actor-update.ts documentOf": 1,
   "src/federation/routes.ts FEATURED": 1,
 };

@@ -83,7 +83,11 @@ describe("one Store call a page", () => {
       ["/@alice/no-such-page", 404, ["webSite"]],
       ["/tags/cats", 200, ["webTagPage"]],
       ["/tags/Cats?max_id=1", 200, ["webTagPage"]],
-      ["/tags/a-b", 404, ["webTagPage"]],
+      ["/tags/a-b", 200, ["webTagPage"]],
+      ["/tags/%23cats", 200, ["webTagPage"]],
+      ["/tags/cats.html", 200, ["webTagPage"]],
+      ["/tags/-", 404, ["webTagPage"]],
+      ["/tags/cats.rss", 404, ["webTagPage"]],
       ["/tags/cats/x", 404, ["webSite"]],
     ];
     for (const [page, status, names] of expected) {
@@ -263,9 +267,10 @@ describe("the HTML 404", () => {
       "/@alice/123x",
       "/tags",
       "/tags/cats/x",
-      // A hashtag page for a name that is not a hashtag, or past the bound of the hashtags Kopje lists.
-      "/tags/a-b",
-      "/tags/%23cats",
+      // A hashtag page for a name that normalizes to nothing, a format Kopje does not serve, or a name past the bound of
+      // the hashtags Kopje lists.
+      "/tags/-",
+      "/tags/cats.rss",
       "/tags/%20",
       `/tags/${"a".repeat(257)}`,
     ];

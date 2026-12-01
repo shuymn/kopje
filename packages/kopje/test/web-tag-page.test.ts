@@ -9,7 +9,7 @@ import type { Site } from "../src/domain/web-pages/site";
 import { TAG_PAGE_SIZE, tagPageWithin } from "../src/domain/web-pages/tags";
 import { TagPage } from "../src/web/pages/tag";
 import { STRINGS } from "../src/web/strings";
-import { sql } from "./api-helpers";
+import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { growConditionWorld, WALKED_TABLES } from "./condition-walk-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -182,7 +182,7 @@ describe("the hashtag page", () => {
   }, 300_000);
 
   // Every page is noindex, as Mastodon's (tags/show.html.haml).
-  it("serves any spelling of a name, its normalized path canonical, and marks every page noindex", async () => {
+  it("serves accepted spellings of a name, its normalized path canonical, and marks every page noindex", async () => {
     const h = await community(["alice"]);
     await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public", tags: ["cafe"] });
     await seedStatus(h.store, { accountId: h.users.alice.id, visibility: "public", tags: ["自宅サーバー"] });
@@ -441,4 +441,147 @@ describe('the hashtag page’s reads (RES-7, docs/visibility.md "Read bounds")',
     });
     expect(after).toBe(before);
   }, 120_000);
+});
+
+// The page a /tags/:name segment names (tag-page-name.ts tagPageName): served by its normalized name, a hashtag name or
+// the key of a public post's hashtag, and naming that name as canonical, which answers in turn (#1888).
+describe("the hashtag page's name", () => {
+  const enc = encodeURIComponent;
+  // What `path` answers: its status, heading, the posts' links and the canonical path.
+  const opened = async (h: Harness, path: string) => {
+    const response = await h.request(path);
+    const html = await response.text();
+    if (response.status !== 200) {
+      return { status: response.status, h1: null, items: [], canonical: null };
+    }
+    const doc = parseHtml(html);
+    const canonical = query(doc, "link").filter((l) => attr(l, "rel") === "canonical");
+    return {
+      status: response.status,
+      h1: text(one(doc, "h1")),
+      items: shownFeed(doc).items,
+      canonical: canonical.length === 1 ? new URL(attr(canonical[0]!, "href")!).pathname : null,
+    };
+  };
+  const keysOf = (h: Harness, id: string) =>
+    sql(h.store, "SELECT name, public FROM status_tags WHERE status_id = ?", id);
+
+  // C1, C3b. A spelling whose normalized name is a hashtag name, a name a public post carries, and `<name>.html`.
+  it("names a canonical page that answers with the same heading and posts", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    for (const [status, key] of [
+      ["#_́_ one", "__"],
+      ["#café two", "cafe"],
+      ["#ab three", "ab"],
+      ["#cats four", "cats"],
+      ["#ᄀ́ᅡ five", "가"],
+    ] as const) {
+      const posted = await post(h, alice, { status });
+      expect(await keysOf(h, posted.id)).toEqual([{ name: key, public: 1 }]);
+    }
+    for (const [path, key] of [
+      [`/tags/${enc("_́_")}`, "__"],
+      [`/tags/${enc("Café")}`, "cafe"],
+      [`/tags/${enc("ＣＡＦＥ")}`, "cafe"],
+      ["/tags/a-b", "ab"],
+      ["/tags/%23cats", "cats"],
+      [`/tags/${enc("ᄀ́ᅡ")}`, "가"],
+      ["/tags/cats.html", "cats"],
+      ["/tags/CAFE.html", "cafe"],
+      [`/tags/${enc("_́_")}.html`, "__"],
+    ] as const) {
+      const page = await opened(h, path);
+      expect([path, page.status, page.h1, page.canonical]).toEqual([path, 200, `#${key}`, `/tags/${enc(key)}`]);
+      expect(page.items, path).toHaveLength(1);
+      expect([path, await opened(h, page.canonical!)]).toEqual([path, page]);
+    }
+  });
+
+  // C2. Step 5: a normalized name that is no hashtag name, served only while a public post carries it.
+  it("serves a name that is no hashtag name only while a public post carries it", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    const both = async () => [(await opened(h, "/tags/__")).status, (await opened(h, `/tags/${enc("_́_")}`)).status];
+    expect(await both()).toEqual([404, 404]);
+    const hidden = await post(h, alice, { status: "#_́_ private", visibility: "private" });
+    const unlisted = await post(h, alice, { status: "#_́_ unlisted", visibility: "unlisted" });
+    // The guarded rows exist: the hashtag is stored, but on no public post.
+    expect([await keysOf(h, hidden.id), await keysOf(h, unlisted.id)]).toEqual([
+      [{ name: "__", public: 0 }],
+      [{ name: "__", public: 0 }],
+    ]);
+    expect(await both()).toEqual([404, 404]);
+    const shown = await post(h, alice, { status: "#_́_ public" });
+    expect(await both()).toEqual([200, 200]);
+    const deleted = await h.request(`/api/v1/statuses/${shown.id}`, bearer(alice.token, { method: "DELETE" }));
+    expect(deleted.status).toBe(200);
+    await settle(h.store);
+    expect(await keysOf(h, shown.id)).toEqual([]);
+    expect(await both()).toEqual([404, 404]);
+    // Other names that are no hashtag name: 404 with no public post, 200 while a public post, even a remote one,
+    // carries the key.
+    const carol = await remoteAccount(h.store, "carol", "carol.example");
+    for (const [path, key] of [
+      ["/tags/123", "123"],
+      ["/tags/_", "_"],
+      ["/tags/%E2%80%8C", "‌"],
+    ] as const) {
+      expect([path, (await opened(h, path)).status]).toEqual([path, 404]);
+      await seedStatus(h.store, { accountId: carol, visibility: "public", tags: [key] });
+      expect([path, (await opened(h, path)).status]).toEqual([path, 200]);
+    }
+  });
+
+  // C3. Mastodon's route reads a `.` as the start of the format: only `.html` after a dotless name serves.
+  it("answers 404 for a segment with a dot other than one trailing .html", async () => {
+    const h = await community(["alice"]);
+    await post(h, h.users.alice, { status: "#cats #ab" });
+    expect((await opened(h, "/tags/cats")).status).toBe(200);
+    for (const path of [
+      "/tags/cats.rss",
+      "/tags/cats.json",
+      "/tags/a.b",
+      "/tags/.html",
+      "/tags/a.b.html",
+      "/tags/cats.HTML",
+    ]) {
+      expect([path, (await opened(h, path)).status]).toEqual([path, 404]);
+    }
+  });
+
+  // C4. The segment bound the tagged route shares (taggedSegmentServes), in UTF-16 code units of the segment as
+  // requested, before a stripped .html.
+  it("answers 404 for a segment past 1,000 UTF-16 code units, and serves one at it", async () => {
+    const h = await community(["alice"]);
+    await post(h, h.users.alice, { status: "#a" });
+    const bold = "\u{1D400}";
+    expect(bold.length).toBe(2);
+    for (const [segment, status] of [
+      [`a${"-".repeat(999)}`, 200],
+      [`${bold}${"-".repeat(998)}`, 200],
+      [`a${"-".repeat(999)}.html`, 200],
+      [`a${"-".repeat(1000)}`, 404],
+      [`${bold}${"-".repeat(999)}`, 404],
+      [`a${"-".repeat(1000)}.html`, 404],
+    ] as const) {
+      const page = await opened(h, `/tags/${enc(segment)}`);
+      expect([segment.length, page.status, page.canonical]).toEqual([
+        segment.length,
+        status,
+        status === 200 ? "/tags/a" : null,
+      ]);
+    }
+  });
+
+  // C5. A normalized name past the bound every hashtag Kopje lists is read by; normalizing the longest segment the
+  // page takes stays quick (RES-2).
+  it("answers 404 for a name that normalizes past the bound, quickly", async () => {
+    const h = await community(["alice"]);
+    expect((await opened(h, `/tags/${"a".repeat(256)}`)).status).toBe(200);
+    expect((await opened(h, `/tags/${"a".repeat(257)}`)).status).toBe(404);
+    const started = performance.now();
+    expect((await opened(h, `/tags/${enc("ﷺ".repeat(1000))}`)).status).toBe(404);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
 });

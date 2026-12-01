@@ -153,6 +153,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   `GET /api/v1/featured_tags`, `GET /api/v1/accounts/:id/featured_tags`, the actor's `featuredTags` and the Featured
   tab: its `url` would name another page, since a URL reads that name as a dot segment. It takes none of the ten
   hashtags an account may feature or the Featured tab shows.
+- `/tags/:name` serves a spelling whose normalized name is a hashtag name, as Mastodon finds a tag by its normalized
+  name, where it answered 404 for one that is not a hashtag name itself: `/tags/a-b` opens `#ab`, `/tags/%23ab` too. A
+  name that is not a hashtag name once normalized, such as `__` (stored for `_` U+0301 `_`), has a page while a public
+  post carries it, and `/tags/_́_` names that page, which now opens; with no such post both answer 404.
+  `/tags/cats.html` opens the page of `#cats`, as on Mastodon; any other name with a `.`, such as `cats.rss`, and a
+  name of more than 1,000 UTF-16 code units, not counting a trailing `.html`, answer 404.
+- Deleting or unfeaturing an imported featured hashtag whose stored name or spelling is too large for its activity no
+  longer fails and leaves it featured. Its `Remove` names it by `name` alone when its stored name is `.`, `..` or past
+  the bound of a hashtag name, which made an `href` naming another page or overflowing the Store; none is sent when its
+  spelling is malformed or longer than any spelling an `Add` named, or when another featured hashtag of the account is
+  stored under the same normalized name, so a follower keeps it.
 - Authorizing a follow request through the API (`POST /api/v1/follow_requests/:id/authorize`) writes a `follow`
   notification from the new follower, pushed and streamed as any other, as Mastodon does. Unlocking the account still
   writes none.

@@ -29,8 +29,9 @@ export function tagPath(tag: string): string {
   return `/tags/${encodeURIComponent(tag)}`;
 }
 
-// /tags/:name: the hashtag's local public posts newest first, paged both ways. Any spelling of the name serves the
-// page, with the normalized one canonical; there is no redirect.
+// /tags/:name: the hashtag's local public posts newest first, paged both ways. A spelling serves the page of its
+// normalized name when the domain admits it (tag-page-name.ts), which serves itself, so the canonical path answers;
+// there is no redirect.
 export const TagPage: FC<TagView> = ({ tag, statuses, stub, parents, cursor, paging, site }) => {
   const { m } = useUi();
   const { domain } = site;
