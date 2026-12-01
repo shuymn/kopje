@@ -182,40 +182,57 @@ function counter(at: UpgradeInjection) {
 
 // Runs the Store's own alarm until none is set: the writes of each invocation. runDurableObjectAlarm deletes the alarm
 // through the storage before it runs the handler, as the platform consumes it; that deletion is not the handler's.
-async function driveAlarms(store: StoreStub, writes: AlarmWrite[], each?: () => void): Promise<AlarmWrite[][]> {
-  const invocations: AlarmWrite[][] = [];
+async function driveAlarms(store: StoreStub, writes: AlarmWrite[], each?: () => void): Promise<Invocation[]> {
+  const invocations: Invocation[] = [];
   for (let n = 0; n < 1000; n += 1) {
     each?.();
     const from = writes.length;
+    const started = Date.now();
     if (!(await runDurableObjectAlarm(again(store)))) {
       return invocations;
     }
     const written = writes.slice(from);
     expect(written[0]).toBe("delete");
-    invocations.push(written.slice(1));
+    invocations.push({ writes: written.slice(1), started, ended: Date.now() });
   }
   throw new Error("the alarm never stopped");
 }
 
-// The writes of one invocation, as D3 says: a step that leaves work sets now after its reservation's recovery
-// wake-up (UPGRADE_RECOVERY_MS later, as the clock read then); the bookmark step sets now; the last deletes the alarm.
-function shape(invocation: AlarmWrite[]): string {
-  const [first, second] = invocation;
-  if (invocation.length === 1 && typeof first === "object") {
-    return "now";
+// The alarm writes of one invocation, and the clock before and after it.
+type Invocation = { writes: AlarmWrite[]; started: number; ended: number };
+
+async function timed(fn: () => Promise<unknown>, writes: AlarmWrite[]): Promise<Invocation> {
+  const from = writes.length;
+  const started = Date.now();
+  await fn();
+  return { writes: writes.slice(from), started, ended: Date.now() };
+}
+
+// The writes of one invocation, as D3 says: a step that leaves work sets its successor (UPGRADE_SUCCESSOR_MS after the
+// clock it reads, so after the slot being delivered) after its reservation's recovery wake-up (UPGRADE_RECOVERY_MS
+// after the clock); the bookmark step sets its successor alone; the last deletes the alarm.
+function shape({ writes, started, ended }: Invocation): string {
+  const [first, second] = writes;
+  const successor = (at: number) => {
+    expect(at).toBeGreaterThan(started);
+    expect(at).toBeLessThanOrEqual(ended + 1);
+  };
+  if (writes.length === 1 && typeof first === "object") {
+    successor(first.set);
+    return "successor";
   }
-  if (invocation.length === 2 && typeof first === "object") {
+  if (writes.length === 2 && typeof first === "object") {
+    expect(first.set - started).toBeGreaterThanOrEqual(UPGRADE_RECOVERY_MS);
+    expect(first.set - ended).toBeLessThanOrEqual(UPGRADE_RECOVERY_MS);
     if (second === "delete") {
       return "recovery, delete";
     }
     if (typeof second === "object") {
-      const gap = first.set - second.set;
-      expect(gap).toBeGreaterThan(UPGRADE_RECOVERY_MS - 1000);
-      expect(gap).toBeLessThanOrEqual(UPGRADE_RECOVERY_MS);
-      return "recovery, now";
+      successor(second.set);
+      return "recovery, successor";
     }
   }
-  return JSON.stringify(invocation);
+  return JSON.stringify(writes);
 }
 
 describe("a step lost with its invocation", () => {
@@ -298,8 +315,8 @@ describe("the alarm slot", () => {
     const invocations = await driveAlarms(store, writes);
     const checked = MIGRATIONS.slice(-2).every((m) => m.foreignKeys === "unchanged") ? 0 : tables.length;
     expect(invocations.map(shape)).toEqual([
-      "now",
-      ...Array<string>(2 + checked - 1).fill("recovery, now"),
+      "successor",
+      ...Array<string>(2 + checked - 1).fill("recovery, successor"),
       "recovery, delete",
     ]);
     expect(await again(store).health(BUILD)).toMatchObject({ schema: { status: "current" }, upgrading: false });
@@ -308,23 +325,48 @@ describe("the alarm slot", () => {
 
   it("is written as the steps say by a new isolate for each invocation (C3, cold)", async () => {
     const { store, writes } = await stepStore();
-    const invocations: AlarmWrite[][] = [];
+    const invocations: Invocation[] = [];
     for (let call = 0; call < 400; call += 1) {
-      const from = writes.length;
-      const result = await invoke(store, NEXT);
+      let result: Awaited<ReturnType<typeof invoke>> | undefined;
       // A cold kernel's first read finds its own successor in the slot, and writes nothing more.
-      invocations.push(writes.slice(from));
-      expect(result.ok).toBe(true);
-      if (result.ok && result.done) {
+      invocations.push(await timed(async () => (result = await invoke(store, NEXT)), writes));
+      expect(result?.ok).toBe(true);
+      if (result?.ok && result.done) {
         break;
       }
     }
     const tables = await inside(store, (state) => referencing(state.storage.sql));
     expect(invocations.map(shape)).toEqual([
-      "now",
-      ...Array<string>(2 + tables.length - 1).fill("recovery, now"),
+      "successor",
+      ...Array<string>(2 + tables.length - 1).fill("recovery, successor"),
       "recovery, delete",
     ]);
+  });
+});
+
+describe("the platform's scheduler", () => {
+  it("runs a whole upgrade from one wake-up it delivers (C3, C4)", async () => {
+    // Nothing records or shifts this Store's alarm, and nothing reads its health: workerd's scheduler alone runs it.
+    const store = freshStore();
+    created.push(store);
+    await inside(store, async (state) => {
+      expect(await upgradeAll(testKernel(state, MIGRATIONS.slice(0, -1)))).toMatchObject({ ok: true, done: true });
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+    await inside(store, (state) => state.storage.setAlarm(Date.now()));
+    let finished = false;
+    for (let wait = 0; wait < 100 && !finished; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      finished = await inside(
+        store,
+        (state) => readMarker(state.storage.sql) === null && ledger(state.storage.sql).length === MIGRATIONS.length,
+      );
+    }
+    expect(finished).toBe(true);
+    await inside(store, async (state) => {
+      expect(readHold(state.storage.sql)).toBeNull();
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
   });
 });
 
@@ -851,7 +893,7 @@ describe("the wake-ups that are not steps", () => {
       const options = { now: () => clock, log: (e: Record<string, unknown>) => void logs.push(e) };
       const k = testKernel(state, NEXT, options);
       expect(await k.upgrade()).toMatchObject({ ok: true, step: null });
-      expect(await state.storage.getAlarm()).toBe(clock);
+      expect(await state.storage.getAlarm()).toBe(clock + 1);
 
       // A fresh successor is left alone, by a warm isolate's health and a cold one's first request.
       writes.length = 0;
@@ -928,7 +970,7 @@ describe("a step that throws", () => {
       let failed = false;
       const setAlarm = async (at: number) => {
         await state.storage.setAlarm(at);
-        if (!failed && at <= Date.now()) {
+        if (!failed && at < Date.now() + UPGRADE_RECOVERY_MS / 2) {
           failed = true;
           await state.storage.sync();
           throw new Error("alarm write failed after the flush");

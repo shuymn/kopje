@@ -147,6 +147,11 @@ const UPGRADE_STEP_ATTEMPTS = 3;
 // retry comes first when there is one. A step that commits replaces it with its own successor.
 export const UPGRADE_RECOVERY_MS = 10_000;
 
+// How far after the clock a step's successor is set. workerd sets a time in the past to its clock, keeps a write equal
+// to the stored slot as no change (SqliteMetadata::setAlarm) and tells its scheduler nothing of it: a successor at the
+// time being delivered, which the handler's clock reads when the delivery is on time, would end with that delivery.
+const UPGRADE_SUCCESSOR_MS = 1;
+
 // One step of the upgrade (upgrade()): done once the marker is gone; applied holds the file this step applied, and step
 // names the counted step it ran (a file or a table), or null.
 export type UpgradeResult =
@@ -561,7 +566,7 @@ export class StoreKernel {
         this.#writeState("upgrade_bookmark", bookmark);
         this.#writeState("upgrade", JSON.stringify(started));
       });
-      const woken = this.#ctx.storage.setAlarm(now);
+      const woken = this.#ctx.storage.setAlarm(now + UPGRADE_SUCCESSOR_MS);
       this.#state = { ...state, upgrading: started };
       const pending = pendingOf(state.schema);
       const declared = expected.filter((m) => pending.includes(m.name)).every((m) => m.foreignKeys === "unchanged");
@@ -619,7 +624,9 @@ export class StoreKernel {
         problem = outcome.problem;
       } else {
         const done = outcome.marker === null;
-        const next = done ? this.#ctx.storage.deleteAlarm() : this.#ctx.storage.setAlarm(this.#now());
+        const next = done
+          ? this.#ctx.storage.deleteAlarm()
+          : this.#ctx.storage.setAlarm(this.#now() + UPGRADE_SUCCESSOR_MS);
         this.#state = { schema: outcome.schema, hold: null, upgrading: outcome.marker };
         this.#inject("step-end");
         await next;
