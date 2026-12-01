@@ -81,9 +81,10 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
      unpaired), the head/base ratio of the medians, whether the upgrade checked foreign keys, and an estimate of a
      marker-bearing retry's cost (which checks every table). It warns when the upgrade's median is past 40 seconds,
      when a step's median is above 30 seconds, and for each step whose growth is inconclusive or a clear exceedance
-     (above forty times). After a clear exceedance, dispatch the workflow again on the same digest; if the second run
-     confirms it, the release stops for the owner. Note an inconclusive step in the notes. A local run on an otherwise
-     idle machine prints the same per-step times and judges nothing by time:
+     (above forty times). After a clear exceedance, dispatch the workflow again on the same digest and go on only
+     once that run has succeeded and judged the step; if it confirms the exceedance, the release stops for the owner.
+     Note an inconclusive step in the notes. A local run on an otherwise idle machine prints the same per-step times
+     and judges nothing by time:
 
      ```sh
      KOPJE_BENCH_SCALE=1 KOPJE_BENCH_MIGRATION= KOPJE_BENCH_FROM=0049_instance_bounds pnpm --filter kopje bench:migration
@@ -93,7 +94,8 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
 
    - The release screen on Cloudflare ([below](#the-release-screen-on-cloudflare)), required for a version that adds
      migrations, on the release branch's head. Run it only once a dispatch of the Migration bench on that head has
-     succeeded and the input digest it printed equals the head's (`node bench/migration-cpu/inputs.mjs <head>`):
+     succeeded and the input digest it printed equals the head's, which
+     `node packages/kopje/bench/migration-cpu/inputs.mjs <head>` prints from the repository's root;
      `--dispatch-run` records the run's id and checks neither. The checkout must be clean, its inputs those of the
      ref, since the measure deploys the checkout:
 
@@ -240,8 +242,9 @@ What the screen leaves open:
   60-second limit on a Store of the benchmark's full shape. Nothing measures the growth from a tenth to the full size
   on Cloudflare. On the range of `0126_directory_unmoved`, the largest step at a tenth was the foreign-key check of
   `favourites`, at 502 ms of CPU against S = 750 ms. From a hundredth to a tenth it grew about 39 times on Cloudflare,
-  against about 22 times on the runner: if it grows as fast from a tenth to the full size, it stays within the limit,
-  but with little room. Watch it in every range that checks foreign keys.
+  against about 22 times on the runner: if it grows as fast from a tenth to the full size, it reaches about 20 seconds,
+  within the 60-second limit. A pass means only that every step's CPU at a tenth was at most S. Watch this step in
+  every range that checks foreign keys.
 - The benchmark's shape. A Store larger than the benchmark, or shaped differently (`SHAPE` in
   `test/bench/seed.ts`), is not covered.
 - Empty tables. Tables created after the tag the kept Store was seeded at stay empty until it is reseeded, as do the
