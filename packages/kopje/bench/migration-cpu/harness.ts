@@ -16,11 +16,12 @@
 //   4. otherwise `kernel.upgrade()`, as the Store's own alarm does (src/store.ts), and nothing more.
 // Every alarm write of the kernel or of the harness goes through `#storage`, which records it as the slot.
 //
-// Fencing (A8): the object keeps the current operation's id (`op`, ordered by its time prefix); every call that writes
-// carries the caller's id and is refused unless it is the current one, and `fence` moves the current id forward only.
-// A recovery fences first, so no call still in flight from a runner that died (a start, a bookmark, a restore) can
-// act afterwards. A bookmark records itself after it is taken (`after:<op>`): a restore to it is proven when that
-// record, the operation's own, is gone.
+// Fencing (A8): the object keeps the current operation's id (`op`, ordered by its generation prefix); every call that
+// writes carries the caller's id and is refused unless it is the current one, and `fence` moves the current id forward
+// only. A recovery fences first, so no call still in flight from a runner that died (a start, a bookmark, a restore)
+// can act afterwards. A bookmark records itself after it is taken (`after:<op>`): a restore to it is proven when that
+// record, the operation's own, is gone. The driver fences a new id right after the bookmark, and nothing else runs
+// under the bookmark's id: the id a restore brings back accepts no start, disarm or restore.
 
 import { MIGRATIONS } from "../../src/db/migrations";
 import {
@@ -46,7 +47,7 @@ export type SeedIdentity = { id: string; tag: string; scale: number; plan: strin
 type SeedPlanRecord = { scale: number; at: number; last: number; digest: string; total: number };
 
 const RUN = /^[0-9a-f]{32}$/;
-// An operation id: the runner's clock (15 digits), then a random part, so that ids order by time.
+// An operation id: the state directory's generation (15 digits, only growing), then a random part.
 const OP = /^\d{15}-[0-9a-f]{32}$/;
 
 export type HarnessOptions = {

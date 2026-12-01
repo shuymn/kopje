@@ -1483,3 +1483,76 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
     }
   });
 });
+
+describe("the id a restore brings back, and the generation of ids (A8)", () => {
+  // Delivers `args` as a late `start` the moment the Store comes back from a restore, before the driver fences again.
+  function lateStartAfterRestore(w: World, args: () => unknown[]) {
+    const store = w.cloud.store("kept");
+    const answers: string[] = [];
+    w.cloud.beforeCall = (_store, method) => {
+      if (method === "probe" && store.pendingRestore !== null) {
+        try {
+          store.handle("start", args());
+          answers.push("accepted");
+        } catch (error) {
+          answers.push(String(error));
+        }
+      }
+    };
+    return answers;
+  }
+
+  it("refuses a measure's own start delivered again after its restore, and after it closed", async () => {
+    const w = await seeded();
+    const startArgs = () => w.cloud.calls.find((c) => c.method === "start")!.args;
+    const answers = lateStartAfterRestore(w, startArgs);
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(answers).toEqual([expect.stringMatching(/is not the current one/)]);
+    expect(await rejection(w.cloud.call("kept", "start", startArgs()))).toMatch(/is not the current one/);
+    expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
+  });
+
+  it("refuses a dead measure's start delivered between the recovery's restore and its fence", async () => {
+    const w = await seeded();
+    await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
+    const late = w.cloud.calls.findLast((c) => c.method === "start")!.args;
+    const answers = lateStartAfterRestore(w, () => late);
+    await locked(next(w).ctx, () => Promise.resolve(null));
+    expect(answers).toEqual([expect.stringMatching(/is not the current one/)]);
+    expect(journalOf(w)).toBeNull();
+    expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
+  });
+
+  const generations = (w: World) =>
+    w.cloud.calls.filter((c) => c.method === "fence").map((c) => Number(String(c.args[0]).split("-")[0]));
+
+  it("recovers with a clock stepped back between the crash and the recovery", async () => {
+    const w = await seeded();
+    await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
+    w.cloud.clock -= 500;
+    await locked(next(w).ctx, () => Promise.resolve(null));
+    expect(journalOf(w)).toBeNull();
+  });
+
+  it("hands out a greater id after a fence the Store accepted but whose answer was lost", async () => {
+    const w = await seeded();
+    await rejection(locked({ ...w.ctx, crash: crashAt("armed-normal") }, (c) => measure(c, { ref: "HEAD" })));
+    const call = w.cloud.call.bind(w.cloud);
+    let lost = false;
+    w.cloud.call = async (store: string, method: string, args: unknown[]) => {
+      const answer = await call(store, method, args);
+      if (method === "fence" && !lost) {
+        lost = true;
+        throw new Error("fetch failed");
+      }
+      return answer;
+    };
+    w.cloud.calls.length = 0;
+    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(/fetch failed/);
+    await locked(next(w).ctx, () => Promise.resolve(null));
+    expect(journalOf(w)).toBeNull();
+    const seen = generations(w);
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen.every((g, i) => i === 0 || g > seen[i - 1]!)).toBe(true);
+  });
+});

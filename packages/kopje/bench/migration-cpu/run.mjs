@@ -199,10 +199,17 @@ async function probeOf(ctx, store, tables = [], bookmarkedBy = null) {
 }
 
 /**
- * A new operation id (A8): the runner's clock, then a random part, so that a later operation's id is greater.
+ * A new operation id (A8): the state directory's next generation, reserved (written) before any call carries it, then a
+ * random part. Generations only grow, whatever the clock does, and one whose fence was accepted but whose answer was
+ * lost is never handed out again: a later id is always greater. Runs under the lock.
  * @param {Ctx} ctx
  */
-const newFence = (ctx) => `${String(ctx.now()).padStart(15, "0")}-${ctx.random()}`;
+function newFence(ctx) {
+  const file = join(ctx.root, "generation.json");
+  const generation = (/** @type {{ n?: number } | null} */ (readJson(file))?.n ?? 0) + 1;
+  writeDurable(file, { n: generation });
+  return `${String(generation).padStart(15, "0")}-${ctx.random()}`;
+}
 
 /**
  * Makes the journal's operation the Store's current one (A8): from then on, every write of an older operation (a
@@ -235,8 +242,10 @@ async function stateOf(ctx, store, run) {
 }
 
 /**
- * Takes the Store's bookmark into the journal, under the operation that took it: the harness records it after the
- * bookmark (`after:<op>`), and a restore to the bookmark is proven when that record is gone.
+ * Takes the Store's bookmark into the journal, under the operation that took it (F_pre): the harness records it after
+ * the bookmark (`after:<op>`), and a restore to the bookmark is proven when that record is gone. Then a new id (F_run)
+ * is fenced in before anything is armed or restored: a restore to the bookmark brings back F_pre, under which nothing
+ * but that bookmark ever ran, so no start, disarm or restore of the operation is accepted again after it.
  * @param {Ctx} ctx
  * @param {Journal} journal
  * @param {string} phase
@@ -244,7 +253,8 @@ async function stateOf(ctx, store, run) {
 async function journalBookmark(ctx, journal, phase) {
   const { bookmark, at } = /** @type {{ bookmark: string, at: number }} */ (await fenced(ctx, journal, "bookmark", []));
   Object.assign(journal, { bookmark, bookmarkTime: at, bookmarkFence: journal.fence, phase });
-  saveJournal(ctx, journal);
+  journal.fence = newFence(ctx);
+  await openJournal(ctx, journal);
 }
 
 /**
@@ -643,8 +653,10 @@ export async function restoreVerified(ctx, journal, ledger, guard) {
     }
     await ctx.sleep(ctx.timings.pollMs);
   }
-  // The restore brought back the operation id of the bookmark's time: fence again before reading the proof.
-  await fence(ctx, journal);
+  // The restore brought back the id of the bookmark's time (F_pre): a fresh closing id is fenced in before the proof is
+  // read and the journal closed, so no call of this operation is accepted from here on.
+  journal.fence = newFence(ctx);
+  await openJournal(ctx, journal);
   const proven = await probeOf(ctx, journal.store, [], journal.bookmarkFence ?? null);
   const problems = finalStateProblems(proven, ledger);
   if (baseline !== null && JSON.stringify(proven.seed) !== JSON.stringify(baseline.seed)) {
