@@ -21,7 +21,7 @@ import { measuredStatements, scopedToken } from "../read-helpers";
 // The annual report cost benchmark (RES-7; the caps of src/domain/annual-reports.ts are chosen with it): `state` and
 // `generate` for the campaign year on the all-caps witness (test/annual-report-fixtures.ts buildWitness, the
 // admissible hashtag ranked REPORT_TAG_CANDIDATES-th, every statement on its slowest path), in a Store whose tables
-// those statements read are populated as test/bench/migration-cost.ts populates them (scaled by KOPJE_BENCH_SCALE):
+// those statements read are populated as test/bench/seed.ts populates them (scaled by KOPJE_BENCH_SCALE):
 // 1,000,000 accounts, 3,000,000 accepted follows (three per account), 2,000,000 statuses of the remote accounts in
 // turn, every other one a reply, each with a hashtag of 1,000 names. Statistics are taken before the witness is built,
 // so they are older than the data, as on a Store that grew since its last ANALYZE.
@@ -50,7 +50,7 @@ declare module "vitest" {
 
 const SHAPE = { accounts: 1_000_000, local: 20, domains: 1_000, follows: 3, statuses: 2_000_000, tagNames: 1_000 };
 
-// The tables the year's statements read, in migration-cost.ts's shape, through its batch form.
+// The tables the year's statements read, in seed.ts's shape, through its batch form.
 function populate(storage: DurableObjectStorage, scale: number): void {
   const sqlStorage = storage.sql;
   // Numbers are bound as REAL by workerd, which SQLite's % keeps REAL: every number is cast to an integer first.

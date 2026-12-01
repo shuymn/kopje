@@ -10,6 +10,7 @@ on:
       - "packages/kopje/src/db/migrations.ts"
       - "packages/kopje/test/bench/**"
       - "packages/kopje/vitest.bench.config.ts"
+      - "packages/kopje/bench/migration-cpu/**"
       - "scripts/kopje-bench-range.sh"
       - ".github/workflows/bench.yml"
   workflow_dispatch:

@@ -1,0 +1,974 @@
+{
+  "0089_pin_cap": {
+    "seeded": {
+      "accounts": 1000,
+      "directorySchema": true,
+      "movesSchema": true,
+      "discoverable": 755,
+      "moved": 9,
+      "local": 20,
+      "follows": 3000,
+      "statuses": 2000,
+      "boosts": 200,
+      "favourites": 2000,
+      "mentions": 2000,
+      "tags": 2300,
+      "notifications": 2000,
+      "reports": 10,
+      "retractions": 1000,
+      "reportNotifications": 10,
+      "pushes": 1,
+      "moderationLog": 10,
+      "localJobs": 180,
+      "remoteJobs": 12,
+      "quotes": 400,
+      "localQuotes": 200,
+      "withdrawnQuotes": 200,
+      "outbound": 550,
+      "deliveries": 550,
+      "media": 6524,
+      "edits": 100,
+      "instanceBlocks": 100,
+      "cards": 200,
+      "pendingCards": 10,
+      "featuredTags": 140,
+      "policies": 20,
+      "inboundJobs": 10,
+      "revocations": 10,
+      "familyJobs": [1, 1, 20, 1],
+      "journal": 4097,
+      "jamoKeys": 50,
+      "pins": 40000,
+      "excessPins": 20,
+      "pastDescriptions": 0,
+      "malformedDescriptions": 0,
+      "scheduled": 6,
+      "held": 6024,
+      "heldPast": 6000,
+      "collectionSyncs": 10,
+      "pendingPins": 200,
+      "collections": [0, 0],
+      "replyWalks": [0, 0],
+      "sharedHandles": 0,
+      "reservedHandles": 0
+    },
+    "tables": {
+      "account_invitations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_notes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_pins": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_trend_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_warnings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "accounts": {
+        "rows": 1000,
+        "sha256": "25f8aad6ab6d7127e1ab40a29f85096cac08c5b6207f816c83313ce0d245f80d"
+      },
+      "activity_counts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "activity_logins": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "admin_actions": {
+        "rows": 10,
+        "sha256": "c99cc646fd7265304512fa2ba88e53ccfdfce8930e49532059e49356447ed699"
+      },
+      "announcement_dismissals": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "announcement_reactions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "announcements": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "backup_media": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "blocks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "bookmarks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "card_images": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "card_oembed_endpoints": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_pins_pending": {
+        "rows": 200,
+        "sha256": "6df11c9bb36a9916ca6973a2e602985ff99090d83c51ecece6f0193400472a5c"
+      },
+      "collection_syncs": {
+        "rows": 10,
+        "sha256": "74f2abdd845da112e4964f6861ea04ef24480f402bf477e826ff0bfb595a70c2"
+      },
+      "conversation_mutes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "conversation_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "conversations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "custom_emojis": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "deliveries": {
+        "rows": 550,
+        "sha256": "20cb3d78b1e1c17556dbed05a7e25a82abb6381a2cf62a623ecea3d33a997f8c"
+      },
+      "domain_block_cleanups": {
+        "rows": 1,
+        "sha256": "4b02eef6ee932b97acfe38580cc9dd5ab1c113394c7899cbf05648447548e168"
+      },
+      "domain_blocks": {
+        "rows": 1,
+        "sha256": "2ab50bcc147fcc39ca1cf5ffbfdbe7e971f62006336a924e0a39477eedfd1b41"
+      },
+      "favourite_likes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "favourites": {
+        "rows": 2000,
+        "sha256": "a6f8207e78d9d5da586dd366216d15253976b3a712f3d39619227aa92f308d50"
+      },
+      "featured_tags": {
+        "rows": 140,
+        "sha256": "878193c78e38a9bcd4e0989afd27a8d6442db9718d55023720814605385c98b5"
+      },
+      "fedify_kv": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "filter_keywords": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "filter_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "filters": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "follow_recommendation_mutes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "follows": {
+        "rows": 3000,
+        "sha256": "ad8dd8942ec681c5501219326fb5887938cdefe7fda0d0dbf16a0c4e7afd61d1"
+      },
+      "handshake_replays": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "inbound_jobs": {
+        "rows": 10,
+        "sha256": "a6c9fbe4c579f9c2ea851b791d75e91e6845362330676e177d6050df257d4eac"
+      },
+      "inbound_retractions": {
+        "rows": 1000,
+        "sha256": "ea2746f4db770fefa376364bf0a2cff0a2e5215706a2a97b36e5780eea5ee473"
+      },
+      "inbound_spool": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instance_domain_blocks": {
+        "rows": 100,
+        "sha256": "de6a367bb1cd51fdbbae1bb6a6732e4abab5a241ba6bae1ce18e60635506a688"
+      },
+      "instance_settings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "link_provider_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "link_trend_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "list_accounts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "lists": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "local_accounts": {
+        "rows": 20,
+        "sha256": "573d5dc0045bf2a3cb5a15c84dc2046d6a58c004942fe72760ff362c681e1af6"
+      },
+      "markers": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "media_attachments": {
+        "rows": 6524,
+        "sha256": "6149cbe125089f23b46053d4ee37a96536f3e3454ffc67105a20573a95e90ab2"
+      },
+      "media_orphans": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "moderation_jobs": {
+        "rows": 180,
+        "sha256": "e65baf87c3baf223b486abef21870fd04f055992ff8d98bfdc576015f2eb056a"
+      },
+      "moderation_reach": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "mutes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "notification_clears": {
+        "rows": 20,
+        "sha256": "a2c93638c3b96d1dd29e221d5e910ef4cd8c7e86ddb3eb24e7fd5b0c3e055bf1"
+      },
+      "notification_dismissals": {
+        "rows": 1,
+        "sha256": "3de974da5909b93a1635eaf6537ad203d680bb865fb18a0367d1ffde914fd7c7"
+      },
+      "notification_permissions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "notification_policies": {
+        "rows": 20,
+        "sha256": "1d92c3ccf2f9ce234dc29720ca07417a239cb45d59540da6cc81d2c2f95a726e"
+      },
+      "notification_request_jobs": {
+        "rows": 1,
+        "sha256": "61391768f991b0eddd81bc79b359b9da92cda2e887e025ff9b12670fde375ee7"
+      },
+      "notification_requests": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "notifications": {
+        "rows": 2010,
+        "sha256": "738ef80e9c06702c41890feb64de33f68a600c40a5f6b9ba6803c3f449e206df"
+      },
+      "oauth_clients": {
+        "rows": 1,
+        "sha256": "af3cdc4e77dd33f4afe73583b1d76dc72944fdb49559ae877e69fbc9569c1986"
+      },
+      "oauth_tokens": {
+        "rows": 1,
+        "sha256": "6306db45ab736b72b5b18501cc7a3679ba845d74b347339826436cd703fcf9ee"
+      },
+      "outbound_activities": {
+        "rows": 550,
+        "sha256": "f0f985f894ef790b6c034fa445d1a36a5087df9e6d702c1e638c34a408651878"
+      },
+      "outbound_receipts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "outbound_targets": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "poll_votes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "polls": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "push_deliveries": {
+        "rows": 1,
+        "sha256": "8b900c50ca1b567003369d0cb2d35f06d49a2a4fc1f65c220c29554227a55fd4"
+      },
+      "push_subscriptions": {
+        "rows": 1,
+        "sha256": "bad3e75274f2aa1b293617e0154d81e0b00f6c91a267fc57871b18ce2fee7dcc"
+      },
+      "quote_requests": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "quote_revocations": {
+        "rows": 10,
+        "sha256": "84c47b7fbb04a02a2f9ddaf20c8538e95ad3a46726a844588f74189ddc511098"
+      },
+      "quotes": {
+        "rows": 400,
+        "sha256": "5ba2162f09eb6047e5111bf1a45287409d802a8376752395d0371066cfe05ec6"
+      },
+      "remote_field_links": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_keys": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media_objects": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media_usage": {
+        "rows": 1,
+        "sha256": "1c402f25d1c0409ad401ed8aa213b3e075ac92265694c616eb2ffce8c64e2435"
+      },
+      "remote_moderation_jobs": {
+        "rows": 12,
+        "sha256": "6c120d0a921e341f59533098bf85ac756630572bf3c93285952ee47e8d0f1189"
+      },
+      "reports": {
+        "rows": 10,
+        "sha256": "c17be6c63baf17862ce408a3546bbec8a2958f680d6bf7a02a1faab20f540af1"
+      },
+      "retraction_reach": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "retraction_stagings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scheduled_statuses": {
+        "rows": 6,
+        "sha256": "77bb6d168c3363cb7b3367f9625b57898c1b37d10632f7506d03fa2f58f6a823"
+      },
+      "status_cards": {
+        "rows": 210,
+        "sha256": "9dd7c73114fe44689b16727ccde06bc904b2bd362d24a21a370cd5b5dd01f4b6"
+      },
+      "status_edits": {
+        "rows": 100,
+        "sha256": "820ccc2d587e8f90f2b273ad4d376899a826b2a95aa886e78d2eeb94a9e181e7"
+      },
+      "status_mentions": {
+        "rows": 2000,
+        "sha256": "58e2b5f383cd513187ce9d7b0ef9947315b3f63ed4ee0f097de1c171320a2f64"
+      },
+      "status_pins": {
+        "rows": 40000,
+        "sha256": "fc75056cf6444b06f03fffbeb5a83b97197920c5c475309f2ee7bc0c2db1f957"
+      },
+      "status_tags": {
+        "rows": 2300,
+        "sha256": "b3da22b6c3e80708291cebff88efb08845d772bb6e38dbbe02968632de4bc358"
+      },
+      "status_trend_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "statuses": {
+        "rows": 2400,
+        "sha256": "e91b5b96c716a2b494524c9b0d29a4a5c6806a3b5dfa6d23534c50df708a8b8a"
+      },
+      "stream_conversation_marks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stream_cursor": {
+        "rows": 1,
+        "sha256": "9feb8bc5272c007c87b2b79e8256d6eada0c1f37bb047f435e87d841c015a165"
+      },
+      "stream_delete_tombstones": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stream_delete_viewers": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stream_events": {
+        "rows": 4097,
+        "sha256": "aa425bf7f39ae20854e68f3c6f4d02b04786ac8720396884f9b49074e941a81b"
+      },
+      "stream_subscriptions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "tag_follows": {
+        "rows": 40,
+        "sha256": "d82b4d69020224de18c3beaba27893ad4db3bc5804a56edf250ed4522de79561"
+      },
+      "tag_trend_reviews": {
+        "rows": 10000,
+        "sha256": "d404c609c9d26bfe3e08b0d29b25e2399361fb182555bb18d28a16f650dd93c4"
+      },
+      "trend_links": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "trend_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "trend_tags": {
+        "rows": 250,
+        "sha256": "ae9e996de4a8cbbe96b71aface2dcbe3085c05d54fb98f41c872761441e11f9b"
+      }
+    }
+  },
+  "0126_directory_unmoved": {
+    "seeded": {
+      "accounts": 1000,
+      "directorySchema": true,
+      "movesSchema": true,
+      "discoverable": 755,
+      "moved": 9,
+      "local": 20,
+      "follows": 3000,
+      "statuses": 2000,
+      "boosts": 200,
+      "favourites": 2000,
+      "mentions": 2000,
+      "tags": 2300,
+      "notifications": 2000,
+      "reports": 10,
+      "retractions": 1000,
+      "reportNotifications": 10,
+      "pushes": 1,
+      "moderationLog": 10,
+      "localJobs": 180,
+      "remoteJobs": 12,
+      "quotes": 400,
+      "localQuotes": 200,
+      "withdrawnQuotes": 200,
+      "outbound": 550,
+      "deliveries": 550,
+      "media": 500,
+      "edits": 100,
+      "instanceBlocks": 100,
+      "cards": 200,
+      "pendingCards": 10,
+      "featuredTags": 140,
+      "policies": 20,
+      "inboundJobs": 10,
+      "revocations": 10,
+      "familyJobs": [1, 1, 20, 1],
+      "journal": 4097,
+      "jamoKeys": 50,
+      "pins": 0,
+      "excessPins": 0,
+      "pastDescriptions": 0,
+      "malformedDescriptions": 0,
+      "scheduled": 0,
+      "held": 0,
+      "heldPast": 0,
+      "collectionSyncs": 0,
+      "pendingPins": 0,
+      "collections": [0, 0],
+      "replyWalks": [0, 0],
+      "sharedHandles": 0,
+      "reservedHandles": 0
+    },
+    "tables": {
+      "account_invitations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_notes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_pins": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_trend_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "account_warnings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "accounts": {
+        "rows": 1000,
+        "sha256": "917f6cd8304459d4595420b5b38bcc7cde092276c907feb2828685cf92b15a97"
+      },
+      "activity_counts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "activity_logins": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "admin_actions": {
+        "rows": 10,
+        "sha256": "c99cc646fd7265304512fa2ba88e53ccfdfce8930e49532059e49356447ed699"
+      },
+      "announcement_dismissals": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "announcement_reactions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "announcements": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "annual_reports": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "backup_media": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "blocks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "bookmarks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "card_images": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "card_oembed_endpoints": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_check_quotas": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_items": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_job_intents": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_jobs": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_pins_pending": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_reach": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collection_syncs": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "collections": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "conversation_mutes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "conversation_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "conversations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "custom_emojis": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "deliveries": {
+        "rows": 550,
+        "sha256": "20cb3d78b1e1c17556dbed05a7e25a82abb6381a2cf62a623ecea3d33a997f8c"
+      },
+      "delivery_hosts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "domain_block_cleanups": {
+        "rows": 1,
+        "sha256": "4b02eef6ee932b97acfe38580cc9dd5ab1c113394c7899cbf05648447548e168"
+      },
+      "domain_blocks": {
+        "rows": 1,
+        "sha256": "2ab50bcc147fcc39ca1cf5ffbfdbe7e971f62006336a924e0a39477eedfd1b41"
+      },
+      "favourite_likes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "favourites": {
+        "rows": 2000,
+        "sha256": "a6f8207e78d9d5da586dd366216d15253976b3a712f3d39619227aa92f308d50"
+      },
+      "featured_tags": {
+        "rows": 140,
+        "sha256": "878193c78e38a9bcd4e0989afd27a8d6442db9718d55023720814605385c98b5"
+      },
+      "fedify_kv": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "filter_keywords": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "filter_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "filters": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "follow_recommendation_mutes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "follows": {
+        "rows": 3000,
+        "sha256": "ad8dd8942ec681c5501219326fb5887938cdefe7fda0d0dbf16a0c4e7afd61d1"
+      },
+      "handshake_replays": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "inbound_jobs": {
+        "rows": 10,
+        "sha256": "a6c9fbe4c579f9c2ea851b791d75e91e6845362330676e177d6050df257d4eac"
+      },
+      "inbound_retractions": {
+        "rows": 1000,
+        "sha256": "ea2746f4db770fefa376364bf0a2cff0a2e5215706a2a97b36e5780eea5ee473"
+      },
+      "inbound_spool": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instance_domain_blocks": {
+        "rows": 100,
+        "sha256": "de6a367bb1cd51fdbbae1bb6a6732e4abab5a241ba6bae1ce18e60635506a688"
+      },
+      "instance_settings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "link_provider_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "link_trend_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "list_accounts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "lists": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "local_accounts": {
+        "rows": 20,
+        "sha256": "573d5dc0045bf2a3cb5a15c84dc2046d6a58c004942fe72760ff362c681e1af6"
+      },
+      "markers": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "media_attachments": {
+        "rows": 500,
+        "sha256": "89798910c5a3118abd409583f1d2f5f47cf69afd12f82a82c3e716cf21d7f8fc"
+      },
+      "media_av_slots": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "media_orphans": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "media_processing": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "moderation_jobs": {
+        "rows": 180,
+        "sha256": "e65baf87c3baf223b486abef21870fd04f055992ff8d98bfdc576015f2eb056a"
+      },
+      "moderation_reach": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "mutes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "notification_clears": {
+        "rows": 20,
+        "sha256": "a2c93638c3b96d1dd29e221d5e910ef4cd8c7e86ddb3eb24e7fd5b0c3e055bf1"
+      },
+      "notification_dismissals": {
+        "rows": 1,
+        "sha256": "3de974da5909b93a1635eaf6537ad203d680bb865fb18a0367d1ffde914fd7c7"
+      },
+      "notification_permissions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "notification_policies": {
+        "rows": 20,
+        "sha256": "6f2e0016bf9cb3003c7e032bf2e082f187ca7862986627fc8f2a44bde6b11146"
+      },
+      "notification_request_jobs": {
+        "rows": 1,
+        "sha256": "61391768f991b0eddd81bc79b359b9da92cda2e887e025ff9b12670fde375ee7"
+      },
+      "notification_requests": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "notifications": {
+        "rows": 2010,
+        "sha256": "f8182b5090fedb6eed8a78901d8b2207184ce1b9c06cb4b2822c7447333bf225"
+      },
+      "oauth_clients": {
+        "rows": 1,
+        "sha256": "af3cdc4e77dd33f4afe73583b1d76dc72944fdb49559ae877e69fbc9569c1986"
+      },
+      "oauth_tokens": {
+        "rows": 1,
+        "sha256": "6306db45ab736b72b5b18501cc7a3679ba845d74b347339826436cd703fcf9ee"
+      },
+      "outbound_activities": {
+        "rows": 550,
+        "sha256": "f0f985f894ef790b6c034fa445d1a36a5087df9e6d702c1e638c34a408651878"
+      },
+      "outbound_receipts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "outbound_targets": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "poll_votes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "polls": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "push_deliveries": {
+        "rows": 1,
+        "sha256": "8b900c50ca1b567003369d0cb2d35f06d49a2a4fc1f65c220c29554227a55fd4"
+      },
+      "push_subscriptions": {
+        "rows": 1,
+        "sha256": "bad3e75274f2aa1b293617e0154d81e0b00f6c91a267fc57871b18ce2fee7dcc"
+      },
+      "quote_requests": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "quote_revocations": {
+        "rows": 10,
+        "sha256": "84c47b7fbb04a02a2f9ddaf20c8538e95ad3a46726a844588f74189ddc511098"
+      },
+      "quotes": {
+        "rows": 400,
+        "sha256": "0c66eee3609b15afb4c2a19b6cbf567a5c60b3489617e47d5ed4015465a4c461"
+      },
+      "reject_replays": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_field_links": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_keys": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media_objects": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media_stills": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "remote_media_usage": {
+        "rows": 1,
+        "sha256": "1c402f25d1c0409ad401ed8aa213b3e075ac92265694c616eb2ffce8c64e2435"
+      },
+      "remote_moderation_jobs": {
+        "rows": 12,
+        "sha256": "6c120d0a921e341f59533098bf85ac756630572bf3c93285952ee47e8d0f1189"
+      },
+      "reply_walk_cursors": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "reply_walk_debts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "reply_walk_nodes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "reply_walks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "reports": {
+        "rows": 10,
+        "sha256": "a3a5146b75643218c6ab5ee1724e48f29f483c2a85344c19a7d3368c7d4b36bb"
+      },
+      "retraction_reach": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "retraction_stagings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "scheduled_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "status_cards": {
+        "rows": 210,
+        "sha256": "9a470f0fbd5726ae6ae748ec6e97b6e92c6f865e1908e087e68764aa18329dd1"
+      },
+      "status_collections": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "status_edits": {
+        "rows": 100,
+        "sha256": "820ccc2d587e8f90f2b273ad4d376899a826b2a95aa886e78d2eeb94a9e181e7"
+      },
+      "status_mentions": {
+        "rows": 2000,
+        "sha256": "58e2b5f383cd513187ce9d7b0ef9947315b3f63ed4ee0f097de1c171320a2f64"
+      },
+      "status_pins": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "status_tags": {
+        "rows": 2300,
+        "sha256": "b3da22b6c3e80708291cebff88efb08845d772bb6e38dbbe02968632de4bc358"
+      },
+      "status_trend_reviews": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "statuses": {
+        "rows": 2400,
+        "sha256": "183268198dcf9f44d7b3c103d0d5e865628a4ca359428c441b3baf984424d495"
+      },
+      "stream_conversation_marks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stream_cursor": {
+        "rows": 1,
+        "sha256": "9feb8bc5272c007c87b2b79e8256d6eada0c1f37bb047f435e87d841c015a165"
+      },
+      "stream_delete_tombstones": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stream_delete_viewers": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stream_events": {
+        "rows": 4097,
+        "sha256": "aa425bf7f39ae20854e68f3c6f4d02b04786ac8720396884f9b49074e941a81b"
+      },
+      "stream_subscriptions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "tag_follows": {
+        "rows": 40,
+        "sha256": "d82b4d69020224de18c3beaba27893ad4db3bc5804a56edf250ed4522de79561"
+      },
+      "tag_trend_reviews": {
+        "rows": 10000,
+        "sha256": "d404c609c9d26bfe3e08b0d29b25e2399361fb182555bb18d28a16f650dd93c4"
+      },
+      "trend_links": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "trend_statuses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "trend_tags": {
+        "rows": 250,
+        "sha256": "ae9e996de4a8cbbe96b71aface2dcbe3085c05d54fb98f41c872761441e11f9b"
+      }
+    }
+  }
+}
