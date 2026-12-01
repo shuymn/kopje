@@ -92,7 +92,10 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
      Replace `0049_instance_bounds` with the first migration absent from the previous release.
 
    - The release screen on Cloudflare ([below](#the-release-screen-on-cloudflare)), required for a version that adds
-     migrations, on the release branch's head once the dispatch has run:
+     migrations, on the release branch's head. Run it only once a dispatch of the Migration bench on that head has
+     succeeded and the input digest it printed equals the head's (`node bench/migration-cpu/inputs.mjs <head>`):
+     `--dispatch-run` records the run's id and checks neither. The checkout must be clean, its inputs those of the
+     ref, since the measure deploys the checkout:
 
      ```sh
      pnpm --filter kopje bench:migration-cpu measure --ref <release branch head> --dispatch-run <run id>
@@ -144,24 +147,30 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
 
    Merge it.
 
-2. Tag the merge commit on `main` and push the tag. For a version that adds migrations, `verify` comes first, in the
-   same block, which stops on its failure: it passes only when a passing measure has the inputs of `$sha` (`<digest>`
-   is the one the notes record) and was taken on the kept Store as it is now, and otherwise names why. A version
-   without migrations drops that line.
+2. Tag the merge commit on `main` and push the tag, in one block that stops at the first failure. For a version that
+   adds migrations, `verify` comes before the tag: it passes only when a passing measure has the inputs of `$sha`
+   (`<digest>` is the one the notes record) and was taken on the kept Store as it is now, and otherwise names why. A
+   version without migrations drops that line. The block runs in a subshell, so a failure ends the block with a
+   non-zero status and leaves your shell open; nothing after the failing command runs, the push included. A local
+   tag left by an earlier attempt makes `git tag` fail: delete it (`git tag -d kopje-v<version>`) once you know why
+   that attempt stopped.
 
    ```sh
-   git fetch origin main
    (
      set -e
+     git fetch origin main
      sha=$(git rev-parse origin/main)
      pnpm --filter kopje bench:migration-cpu verify --ref "$sha" --digest <digest>
      git tag -s kopje-v<version> "$sha" -m "kopje <version>"
+     git push origin kopje-v<version>
    )
-   git push origin kopje-v<version>
    ```
 
-   Once the tag is pushed, for a version that adds migrations, replay its range on the kept Store, so that the next
-   release is measured from it:
+3. Watch the workflow. If it fails in the check job, nothing was published: fix the cause on `main`, delete the tag
+   and tag again. Once the check job has passed, for a version that adds migrations, replay its range on the kept
+   Store, so that the next release is measured from it. Not before: a promote moves the kept Store's ledger to the
+   tag, and a tag deleted after that cannot be measured again on it. The checkout must be clean, its inputs those of
+   the tag:
 
    ```sh
    pnpm --filter kopje bench:migration-cpu promote --tag kopje-v<version>
@@ -169,8 +178,6 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
 
    A version without migrations needs no measure and no promote.
 
-3. Watch the workflow. If it fails in the check job, nothing was published: fix the cause on `main`, delete the tag
-   and tag again.
 4. Update the template: bump `kopje` in `deploy/package.json` and `deploy/package-lock.json` to the new version, and,
    if the release notes say so, change `deploy/wrangler.jsonc` the same way. Renovate opens this pull request as soon
    as a stable version is on npm; for a release candidate the template should install, bump `deploy/package.json` by
@@ -209,8 +216,8 @@ the result records `verify` reads, the month's writes and a lock.
 - Only one machine, the one that holds this state, runs the harness, and it runs one command at a time. A command
   that finds the lock is refused; the lock is never taken over. When its holder has exited (killed, or the machine
   restarted), run `pnpm --filter kopje bench:migration-cpu unlock` alone, with no other command running: it removes
-  the lock only when every process it records has exited, and the next command resolves the pending operation from
-  its journal.
+  the lock only when every process it records has exited. `status` and `verify` do not recover; the next `measure`
+  or `promote` resolves the pending operation from its journal, and until then `verify` refuses.
 - Before an operation writes to the kept Store, the harness estimates its rows written (three times the rows of the
   tables the range names, each with its indexes, or 2 M rows when it cannot tell) and adds them to the month's. An
   operation that would take the month past 5 M rows is refused, printing the projected total; with the owner's
@@ -228,13 +235,13 @@ What the screen leaves open:
 
 - Full-scale CPU. A step at the threshold reaches 30 seconds at the full size if its CPU grows forty times from a
   tenth, and the 60-second limit at eighty times; a step at half the threshold (375 ms) reaches it at 160 times. Rows
-  alone grow ten times, and B-tree depth and sorts add about 1.6 times; a step that grows faster (a cache or memory
-  cliff, a plan that changes with size, quadratic per-row work) passes the screen and fails on a Store of the
-  benchmark's full shape. Nothing measures the growth from a tenth to the full size on Cloudflare. From a hundredth to
-  a tenth, on the range of `0126_directory_unmoved`, the largest step at a tenth was the foreign-key check of
-  `favourites`, at 502 ms of CPU against S = 750 ms; it grew about 39 times on Cloudflare from a hundredth to a tenth,
-  against about 22 times on the runner, so the forty-times assumption is close to its limit for that step. Watch it in
-  every range that checks foreign keys.
+  alone grow ten times, and B-tree depth and sorts add about 1.6 times. A step that grows faster than forty times (a
+  cache or memory cliff, a plan that changes with size, quadratic per-row work) passes the screen and can exceed the
+  60-second limit on a Store of the benchmark's full shape. Nothing measures the growth from a tenth to the full size
+  on Cloudflare. On the range of `0126_directory_unmoved`, the largest step at a tenth was the foreign-key check of
+  `favourites`, at 502 ms of CPU against S = 750 ms. From a hundredth to a tenth it grew about 39 times on Cloudflare,
+  against about 22 times on the runner: if it grows as fast from a tenth to the full size, it stays within the limit,
+  but with little room. Watch it in every range that checks foreign keys.
 - The benchmark's shape. A Store larger than the benchmark, or shaped differently (`SHAPE` in
   `test/bench/seed.ts`), is not covered.
 - Empty tables. Tables created after the tag the kept Store was seeded at stay empty until it is reseeded, as do the

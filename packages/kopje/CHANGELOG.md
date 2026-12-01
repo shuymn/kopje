@@ -110,8 +110,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   acceptance, and a suspension's Updates reach, within their inbox bound, a followed account whose acceptance is recent
   when the job runs. Follows accepted before this version keep their request's time.
 - For contributors: the Migration bench workflow no longer fails on wall time. It prints each step's time, each
-  step's growth from a tenth of the benchmark's size to the full size, and the head/base ratio, and warns on a median
-  past 40 seconds, a step above 30 seconds or a step that grew more than forty times. A release that adds migrations
+  step's growth from a tenth of the benchmark's size to the full size, and the head/base ratio, and warns on an
+  upgrade's median at scale 1 past 40 seconds, a step's median at scale 1 over 30 seconds, or a step whose growth
+  class is inconclusive or a clear exceedance. A release that adds migrations
   is screened on Cloudflare instead: each step of its upgrade, on a benchmark Store at a tenth of the size, must stay
   within a CPU threshold before the release is tagged ([RELEASING.md](RELEASING.md)).
 
