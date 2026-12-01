@@ -95,3 +95,30 @@ export async function upgradeSteps(
     }
   }
 }
+
+const CHECK = /^PRAGMA main\.foreign_key_check\("((?:[^"]|"")*)"\)$/;
+
+// A stand-in for `state` whose SQL records the table of each foreign-key check a kernel over it runs (StoreKernel's
+// `PRAGMA main.foreign_key_check(<quoted name>)`), so that a step logged without its check shows.
+export function checkRecorder(state: DurableObjectState): { state: DurableObjectState; checked: string[] } {
+  const checked: string[] = [];
+  const sql = state.storage.sql;
+  const exec = (query: string, ...bindings: SqlStorageValue[]) => {
+    const table = CHECK.exec(query)?.[1];
+    if (table !== undefined) {
+      checked.push(table.replaceAll('""', '"'));
+    }
+    return sql.exec(query, ...bindings);
+  };
+  const recording = new Proxy(sql, { get: (target, key) => (key === "exec" ? exec : bound(target, key)) });
+  const storage = new Proxy(state.storage, { get: (target, key) => (key === "sql" ? recording : bound(target, key)) });
+  return {
+    checked,
+    state: new Proxy(state, { get: (target, key) => (key === "storage" ? storage : bound(target, key)) }),
+  };
+}
+
+function bound(target: object, key: string | symbol): unknown {
+  const value: unknown = Reflect.get(target, key, target);
+  return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+}

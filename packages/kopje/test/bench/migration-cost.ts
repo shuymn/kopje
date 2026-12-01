@@ -21,7 +21,7 @@ import {
   summarizeSeed,
   WITHDRAWN_QUOTES,
 } from "./seed";
-import { timed, upgradeSteps } from "./steps";
+import { checkRecorder, timed, upgradeSteps } from "./steps";
 
 // The migration cost benchmark (RELEASING.md): pending migration files applied to a
 // large, representative Store in workerd's local Durable Object SQLite, as an upgrade applies them, timed. The upgrade
@@ -112,6 +112,9 @@ it("applies the migration to the benchmark store within the budget", async () =>
     const shifted = alarmRecorder(state).state;
     expect(await upgradeAll(testKernel(shifted, MIGRATIONS.slice(0, at)))).toMatchObject({ ok: true });
     const sql = state.storage.sql;
+    // The upgrade marker: none once an upgrade has finished, so the measured one starts from the bookmark.
+    const marker = () => sql.exec("SELECT value FROM kopje_state WHERE name = 'upgrade'").toArray();
+    expect(marker()).toEqual([]);
     const has = schemaProbe(sql);
     const plan = planSeed({ at, last, scale, withdrawnQuotes, sharedHandles, has });
     let rowsWritten = 0;
@@ -138,6 +141,7 @@ it("applies the migration to the benchmark store within the budget", async () =>
       upgradeSteps(testKernel(shifted, migrations, { log: (entry) => logs.push(entry) }), logs, "normal"),
     );
     const foreignKeyCheck = logs.find((entry) => entry.event === "kopje.store.upgrade.start")?.foreignKeyCheck;
+    expect([steps[0]?.phase, marker()]).toEqual(["bookmark", []]);
     const jamoLeft = jamoKeys();
     const pinsLeft = pinsPending ? [count("status_pins"), excessPins()] : [0, 0];
     // 0105_media_description_bytes: the descriptions left past its bound, and the malformed runs it cut to it.
@@ -318,14 +322,20 @@ it("applies the migration to the benchmark store within the budget", async () =>
       JSON.stringify({ build: BUILD, bookmark: result.bookmark, at: 0, plan: null, step: null }),
     );
     const retryLogs: Record<string, unknown>[] = [];
+    const recorded = checkRecorder(shifted);
     const {
       value: { result: resumed, steps: retrySteps, doneLogged },
       ms: resumedMs,
     } = await timed(() =>
-      upgradeSteps(testKernel(shifted, migrations, { log: (entry) => retryLogs.push(entry) }), retryLogs, "marker"),
+      upgradeSteps(
+        testKernel(recorded.state, migrations, { log: (entry) => retryLogs.push(entry) }),
+        retryLogs,
+        "marker",
+      ),
     );
     // It took the marker's path, with the bookmark the marker kept: a check of each table the upgrade checks, in its
-    // order (REFERENCING_TABLES_SQL), and nothing else, the last one finishing the upgrade.
+    // order (REFERENCING_TABLES_SQL), each run (its PRAGMA seen) and nothing else, the last one finishing the upgrade
+    // and clearing the marker.
     expect(resumed).toEqual({ ok: true, done: true, bookmark: result.bookmark, applied: [] });
     const referencing = sql
       .exec<{ name: string }>(REFERENCING_TABLES_SQL)
@@ -333,7 +343,9 @@ it("applies the migration to the benchmark store within the budget", async () =>
       .map((row) => row.name);
     expect(referencing.length).toBeGreaterThan(1);
     expect(retrySteps.map((step) => [step.phase, step.name])).toEqual(referencing.map((name) => ["verify", name]));
+    expect(recorded.checked).toEqual(referencing);
     expect(doneLogged).toBe(true);
+    expect(marker()).toEqual([]);
     await state.storage.deleteAlarm();
     return {
       plan,
