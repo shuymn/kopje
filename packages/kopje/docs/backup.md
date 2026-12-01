@@ -98,10 +98,12 @@ request and its retries end in time for a last checkpoint.
    is released first, before the upload is cleaned up, even if the start's answer was lost (the job aborts by its own
    id). If the Worker dies, the dump lease ends it. The whole dump is never held in memory. The dump does not start
    while the Store's schema is mid-upgrade ([upgrade.md](upgrade.md), "Dumps during an upgrade"): while upgrade steps
-   run it is refused (`upgrade-in-progress`) and the run pauses until the next cron, like a run out of time; while the
-   upgrade is held or the schema diverged it is refused as `store-not-ready` and the run fails, keeping the earlier
-   backups. An operator's `kopje-admin dump` is refused while upgrade steps run, and can still export a held or
-   diverged Store.
+   run it is refused (`upgrade-in-progress`) and the run pauses until the next cron, like a run out of time. Otherwise
+   it starts only while the schema is current and no upgrade marker is left: an upgrade held with its marker, or a
+   diverged schema, refuses it as `store-not-ready`, and the run fails, keeping the earlier backups (a held Store whose
+   applied migrations end at an earlier release's included, until the hold clears). A hold recorded after the marker
+   was deleted does not stop it. An operator's `kopje-admin dump` is refused while upgrade steps run, and can still
+   export a held or diverged Store.
 2. **Media.** Each referenced original that this bucket does not hold yet is copied, and progress is saved after each
    one. An original of at most 16 MiB is read whole, encrypted and put as one object. A larger one, a video or audio
    file of up to 64 MiB (the largest original Kopje writes is 63 MiB), streams from R2 through age into a multipart

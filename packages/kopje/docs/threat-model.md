@@ -7185,9 +7185,12 @@ so the Store isolate's 128 MB holds them together.
     runs older than the newest `BACKUP_RETENTION` complete ones, and manifests first. Nothing is deleted from R2 or
     `media/`.
   - **Upgrades.** The scheduled backup's dump, recognised by the op id its run saved, starts only while the schema is
-    current and no upgrade marker exists: it pauses while upgrade steps run, and fails as `store-not-ready` while the
-    upgrade is held or the schema diverged, so no manifest records a part-applied range of migrations and retention
-    never counts one. A dump begun before a release's Store took over finishes as before: no step runs under its lease.
+    current and no upgrade marker exists: it pauses while upgrade steps run, and fails as `store-not-ready` while a
+    marker is held or the schema diverged, so no manifest records a part-applied range of migrations and retention
+    never counts one. A hold without a marker does not stop it. Stated limit: a Store held part way loses its daily
+    backup until the hold clears even when its applied migrations end at an earlier release's catalog, which could
+    import it; `kopje-admin dump` still exports it. A dump begun before a release's Store took over finishes as before:
+    no step runs under its lease.
 
   _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-state.ts`,
   `dumpAbort` in `src/platform/store-admin.ts`; `test/backup.test.ts` ("backup fencing", "backup resumption",

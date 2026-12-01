@@ -71,22 +71,27 @@ it with its own (both are the same script, so after the deploy both run the new 
   request waits only for the step running when it arrives. An upgrade waits for a backup dump or an import that is
   running, and goes on when it ends.
 
-- **Dumps during an upgrade.** A dump (`kopje-admin dump` or the daily backup) is refused (`upgrade-in-progress`)
-  while an upgrade's steps run; the daily backup pauses, and its next run resumes once they end. While an upgrade is
-  unfinished or the schema does not match the code, the daily backup does not dump the Store: its run fails with
-  `store-not-ready` while the upgrade is held or the schema diverged, and earlier backups are kept. `kopje-admin dump`
-  still exports such a Store as a rescue copy, which no release can import while its migrations are part applied. The
-  Store knows the daily backup's dump by the op id its run saved before asking, for as long as the run keeps it; a dump
-  begun before this release's Store took over finishes as before, since no step runs under its lease and so it cannot
-  hold a part-applied range of this release's steps.
+- **Dumps during an upgrade.** A dump (`kopje-admin dump` or the daily backup) is refused (`upgrade-in-progress`) while
+  an upgrade's steps run; the daily backup pauses, and its next run resumes once they end. The daily backup dumps the
+  Store only while its schema is current and no upgrade marker is left: when the upgrade is held with its marker, or the
+  schema diverged, its run fails with `store-not-ready`, and earlier backups are kept. A hold recorded after the marker
+  was deleted does not stop it. A Store held part way loses its daily backup until the hold clears even when the
+  migrations it has applied end at an earlier release's (whose catalog would import its dump). `kopje-admin dump` still
+  exports a held or diverged Store as a rescue copy; like any dump, it imports only into a release whose catalog lists
+  the migrations it records ([backup.md](backup.md#restore), step 4), which no release does when the upgrade
+  stopped between two releases' migrations. The Store knows the daily backup's dump by the op id its run saved before
+  asking, for as long as the run keeps it; a dump begun before this release's Store took over finishes as before, since
+  no step runs under its lease and so it cannot hold a part-applied range of this release's steps.
 
 - **If a step fails**, or is stopped three times, the Store holds (`bookmark-failed`, `upgrade-failed` or
   `verify-failed`) and logs the reason (`kopje.store.upgrade.failed`; [observability.md](observability.md) says where
   to find it). A held Store refuses every request while `schema.status` is not `current`, and is readonly once it is.
   The hold stays until the next deployment, or until you run `kopje-admin upgrade retry`, which clears it and
   schedules the upgrade; the upgrade then continues in the background (check `kopje-admin health`). Without a hold, the
-  command only schedules an unfinished upgrade. Nothing is lost while the Store holds: the inbox keeps spooling. Fix
-  the cause (or roll back, below), then retry or deploy.
+  command only schedules an unfinished upgrade. A retry checks every table again from the first, so a table whose check
+  the CPU limit stopped is reached again after the others are repeated, and stops again under the same limit: raise
+  the limit first. Nothing is lost while the Store holds: the inbox keeps spooling. Fix the cause (or roll back,
+  below), then retry or deploy.
 - **If the Store's schema has migrations the code does not know** (`schema-diverged`), for example after a rollback
   across a schema change, the Store refuses every request until the code and the schema match again.
 
