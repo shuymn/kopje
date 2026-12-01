@@ -5,9 +5,10 @@
 #
 # The range starts at the first migration the newest release does not carry: the highest kopje-v* tag on main's
 # history (origin/main) that is also in the head's, so a tag pushed to a branch never shortens it. The head runs its
-# range RUNS times (default 3) at each scale of SCALES (default "1 0.1"; each a positive decimal, read as the number it
-# is, so 1.0 is the full scale 1); at scale 1 each head run is followed by a base run, so a slow machine shows in both. A run's own budget check is off (KOPJE_BENCH_REPORT_ONLY); the head's median at
-# scale 1 must be within the budget, and any other failure of a run fails the script. Each run also reports its
+# range RUNS times (default 3) at each scale of SCALES (default "1 0.1" when unset; each a positive decimal, read as the
+# number it is, so 1.0 is 1, and 1 must be among them); at scale 1 each head run is followed by a base run, so a slow
+# machine shows in both. A run's own budget check is off (KOPJE_BENCH_REPORT_ONLY); the head's median at scale 1 must
+# be within the budget, and any other failure of a run fails the script. Each run also reports its
 # foreign-key check ('store' or 'skipped'), a retry estimate (retryEstimateMs, reported, and warned about past the
 # budget, but not judged: see the bench's header), each step's time (steps) and the seed's rows written and database
 # size (seed). A base that predates those fields counts as 'store' with no estimate ('-'); the head must report them.
@@ -36,12 +37,14 @@ GROWTH=40
 CLEAR_MS=1000
 RESOLUTION_MS=50
 HEAD_BASE_WARN=1.10
+ESC=$'\e'
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
-# SCALES, each a positive decimal written as the number it is (1.0 is 1, the scale the budget judges), each once.
+# SCALES (default "1 0.1" when unset), each a positive decimal written as the number it is, each once, and 1 among
+# them: the budget judges the scale-1 runs, so a list without that scale is refused rather than left unjudged.
 scales=()
-for token in ${SCALES:-1 0.1}; do
+for token in ${SCALES-1 0.1}; do
 	if ! [[ $token =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]] || ! awk -v s="$token" 'BEGIN { exit !(s + 0 > 0) }'; then
 		echo "::error::SCALES holds '$token', which is not a positive decimal"
 		exit 1
@@ -55,10 +58,13 @@ for token in ${SCALES:-1 0.1}; do
 	esac
 	scales+=("$value")
 done
-if [ ${#scales[@]} -eq 0 ]; then
-	echo "::error::SCALES holds no scale"
+case " ${scales[*]} " in
+*" 1 "*) ;;
+*)
+	echo "::error::SCALES holds no scale 1 (it holds '${scales[*]}'): the budget judges the scale-1 runs"
 	exit 1
-fi
+	;;
+esac
 
 # Reads a bench run's output line (JSON) on stdin and prints "<ms> <budget ms> <foreign-key check or -> <retry
 # estimate ms or -> <seed rows written or -> <seed database size or ->", then one line per well-formed step: its
@@ -67,6 +73,7 @@ fi
 # shellcheck disable=SC2016
 PARSE='
 let text = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => (text += chunk));
 process.stdin.on("end", () => {
   const run = JSON.parse(text);
@@ -131,7 +138,9 @@ measure() {
 		cat "$log" >&2
 		return 1
 	fi
-	line=$(grep -o '{"migrations":.*"ms":[0-9]*,"budgetMs":[0-9]*.*' "$log" | tail -n 1 || true)
+	# The JSON line, terminal escapes (colour, reset) removed.
+	line=$(sed "s/${ESC}\[[0-9;]*[A-Za-z]//g" "$log" | grep -o '{"migrations":.*"ms":[0-9]*,"budgetMs":[0-9]*.*' \
+		| tail -n 1 || true)
 	parsed=$(node -e "$PARSE" <<<"$line" 2>/dev/null || true)
 	if [ -z "$parsed" ]; then
 		echo "::error::$2 reported no time" >&2

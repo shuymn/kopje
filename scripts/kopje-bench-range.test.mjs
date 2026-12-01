@@ -340,16 +340,41 @@ describe("kopje-bench-range.sh", () => {
     ]);
   });
 
-  it("judges the budget at scale 1 however SCALES spells it, and refuses a scale that is not a positive decimal", () => {
+  it("judges the budget at scale 1 however SCALES spells it, and refuses a list without 1 or with a bad scale", () => {
     const over = CURRENT(40001, "store", 40001).replace('"budgetMs":20000', '"budgetMs":40000');
     const spelled = run({ head: { 1: over, 0.1: CURRENT(40, "store", 40) }, scales: "1.0 0.10" });
     assert.notEqual(spelled.status, 0);
     assert.match(spelled.out, /median 40001 ms is past the 40000 ms budget/);
-    for (const scales of ["1x", "0", "-1", "1 1.0", ""]) {
-      const refused = run({ head: CURRENT(400, "store", 400), scales: scales === "" ? " " : scales });
+    for (const scales of ["1x", "0", "-1", "1 1.0", "", " ", "0.1", "1.000000001 0.1"]) {
+      const refused = run({ head: { 1: over, 0.1: CURRENT(40, "store", 40) }, scales });
       assert.notEqual(refused.status, 0, scales);
       assert.match(refused.out, /::error::SCALES holds/, scales);
+      // Refused before any run.
+      assert.equal(readFileSync(join(work, "head", "bench-1.runs"), "utf8"), "0", scales);
     }
+  });
+
+  it("reads a line among terminal escapes", () => {
+    const { status, out, summary } = run({
+      head: `\u001b[32m${CURRENT(400, "store", 400)}\u001b[0m`,
+      base: `${LEGACY(13000)}\u001b[0m`,
+    });
+    assert.equal(status, 0, out);
+    assert.match(summary, /\| head \| 1 \| 0002_b \| store \| 400 \| 400 \| 400 \| 1234 \| 5678 \|/);
+    assert.match(summary, /\| base \| 1 \| 0002_b \| store \| 13000 \| 13000 \| - \| - \| - \|/);
+  });
+
+  it("reads a step name whole when a character's bytes straddle a 64 KiB read", () => {
+    const at = (/** @type {number} */ pad) =>
+      CURRENT(400, "store", 400, [["normal", "verify", `${"x".repeat(pad)}café`, 400]]);
+    // The pad that puts the first byte of é last in the first 65,536 bytes of the line.
+    const base = at(0);
+    const pad = 65_535 - Buffer.byteLength(base.slice(0, base.indexOf("é")));
+    const line = at(pad);
+    assert.equal(Buffer.from(line).subarray(65_535, 65_537).toString(), "é");
+    const { status, out, summary } = run({ head: line });
+    assert.equal(status, 0, out);
+    assert.ok(summary.includes(`| normal | verify | ${"x".repeat(pad)}café | 400 | 400 |`), "café whole");
   });
 
   it("gives no growth table without both scales", () => {
