@@ -198,6 +198,10 @@ async function probeOf(ctx, store, tables = [], bookmarkedBy = null) {
   return /** @type {Probe} */ (await ctx.cloud.call(store, "probe", [tables, bookmarkedBy]));
 }
 
+// How far above the Store's generation the owner's recovery value goes after generation.json was lost: the Store only
+// shows a lower bound of what was issued, and a fence still in flight may carry any generation this runner reserved.
+const GENERATION_MARGIN = 1_000_000;
+
 /**
  * A new operation id (A8): the state directory's next generation, reserved (written) before any call carries it, then a
  * random part. Generations only grow, whatever the clock does, and one whose fence was accepted but whose answer was
@@ -231,10 +235,14 @@ async function fence(ctx, journal) {
     }
     // The Store has seen a later id than any recorded here: the state directory lost its generations. Retrying would
     // only creep up one generation at a time, and taking the Store's id is unsafe (a restore brings an older one back).
+    // The Store's id is only a lower bound of what was issued: a fence still in flight may carry a later one, so the
+    // owner's value leaves a wide margin above it.
+    const floor = Number(current.slice(0, 15));
     throw new Error(
       `the Store's current operation ${current} is newer than ${journal.fence}, the latest this state directory ` +
-        `records: its generation.json was lost or reset. Stop for the owner: confirm no other runner uses the ` +
-        `Store, then set ${join(ctx.root, "generation.json")} to {"n": ${Number(current.slice(0, 15))}}`,
+        `records: its generation.json was lost or reset. Stop for the owner: the Store's generation ${floor} is ` +
+        `only a lower bound of the generations issued. Confirm no runner is alive and no call is still in flight, ` +
+        `then set ${join(ctx.root, "generation.json")} to {"n": ${floor + GENERATION_MARGIN}}`,
       { cause: error },
     );
   }

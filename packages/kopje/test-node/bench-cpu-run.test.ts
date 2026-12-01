@@ -1580,5 +1580,9 @@ describe("a lost or reset generation file (A8)", () => {
     const error = await rejection(locked(next(w).ctx, (c) => measure(c, { ref: "HEAD" })));
     expect(error).toContain(`current operation ${current}`);
     expect(error).toContain("Stop for the owner");
+    // The Store's generation is only a lower bound of what was issued: the value to write leaves a margin above it.
+    const floor = Number(current.slice(0, 15));
+    expect(error).toContain(`{"n": ${floor + 1_000_000}}`);
+    expect(error).not.toContain(`{"n": ${floor}}`);
   });
 });
