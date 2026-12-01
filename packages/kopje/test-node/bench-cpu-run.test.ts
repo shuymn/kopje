@@ -610,6 +610,22 @@ describe("the journal and the lock (C18, A3)", () => {
     expect(w.logs.join("\n")).toMatch(/abandoned Stores: kept/);
   });
 
+  it("stops for the owner rather than abandon a fresh Store that is not empty", async () => {
+    const w = world();
+    await rejection(
+      locked({ ...w.ctx, crash: crashAt("prepared") }, (c) =>
+        seed(c, { tag: "kopje-v0.2.0", scale: 0.001, reseed: false }),
+      ),
+    );
+    w.cloud.newStoresUsed = true;
+    w.cloud.calls.length = 0;
+    expect(await rejection(locked(next(w).ctx, () => Promise.resolve(null)))).toMatch(
+      /the fresh Store kept-[0-9a-f]{12} is not empty: stop for the owner/,
+    );
+    expect(w.cloud.methods()).not.toContain("prepare");
+    expect(journalOf(w)).toMatchObject({ phase: "preparing", abandoned: ["kept"] });
+  });
+
   it("stops for the owner when the Store has a latch and no journal is pending", async () => {
     const w = await seeded();
     w.cloud.store("kept").state.latch = { run: "x", path: "normal", count: 5 };

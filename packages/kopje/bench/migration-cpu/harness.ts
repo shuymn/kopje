@@ -190,10 +190,13 @@ export class Harness {
     );
   }
 
+  // The Store's own tables: not workerd's (_cf_*), SQLite's (sqlite_*) or Miniflare's (__miniflare_*, which local
+  // `wrangler dev` adds to every object).
   #tables(): string[] {
     return this.#sql
       .exec<{ name: string }>(
-        "SELECT name FROM sqlite_schema WHERE type = 'table' AND lower(substr(name, 1, 4)) <> '_cf_' ORDER BY name",
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND lower(substr(name, 1, 4)) <> '_cf_' " +
+          "AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 12) <> '__miniflare_' ORDER BY name",
       )
       .toArray()
       .map((row) => row.name);
@@ -396,7 +399,7 @@ export class Harness {
     const named: Probe["tables"] = {};
     for (const wanted of new Set(tables.map((t) => t.toLowerCase()))) {
       const name = existing.get(wanted);
-      if (name === undefined || name.startsWith("sqlite_")) {
+      if (name === undefined) {
         continue;
       }
       const quoted = `"${name.replaceAll('"', '""')}"`;

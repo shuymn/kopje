@@ -726,14 +726,19 @@ export function verify(ctx, { ref, digest }) {
  * @param {SeedJournal} journal
  */
 async function seedStore(ctx, journal) {
+  let fresh = false;
   while (journal.phase === "preparing") {
     const probe = await probeOf(ctx, journal.store);
     if (!probe.empty) {
+      if (fresh) {
+        throw new Error(`the fresh Store ${journal.store} is not empty: stop for the owner`);
+      }
       // A prepare cut short: abandoned, and restarted in a fresh name, so that prepare's precondition holds (A3).
       journal.abandoned.push(journal.store);
       journal.store = `kept-${ctx.random().slice(0, 12)}`;
       saveJournal(ctx, journal);
       ctx.log(`an interrupted prepare is abandoned; preparing ${journal.store}`);
+      fresh = true;
       continue;
     }
     requireBuildCarries(probe, journal.catalog);

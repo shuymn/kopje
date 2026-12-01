@@ -268,6 +268,8 @@ export class FakeCloud implements Cloud {
   removed: string[] = [];
   // The deployed build's catalog: the checkout's, and the synthetic file when one is deployed.
   deployed: Entry[];
+  // Whether a Store first named now already holds tables.
+  newStoresUsed = false;
   // Called before each RPC (a signal, a crash).
   beforeCall: ((store: string, method: string) => void) | null = null;
 
@@ -285,6 +287,7 @@ export class FakeCloud implements Cloud {
     let store = this.stores.get(name);
     if (store === undefined) {
       store = new FakeStore(this, name);
+      store.state.prepared = this.newStoresUsed;
       this.stores.set(name, store);
     }
     return store;
