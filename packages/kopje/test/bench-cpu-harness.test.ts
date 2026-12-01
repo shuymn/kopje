@@ -374,7 +374,10 @@ describe("the harness's alarm", () => {
         await state.storage.deleteAll();
         const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
         driven.harness.noteRequest("state");
+        // The start that opens the window runs before the latch exists.
+        driven.harness.noteRequest("start");
         await arm(driven.harness, RUN, "normal", 3);
+        // A late start (a dead operation's) whose handler runs in the window.
         driven.harness.noteRequest("start");
         // Delivered with the first alarm, run before its first line.
         driven.harness.noteRequest("state");
@@ -385,7 +388,23 @@ describe("the harness's alarm", () => {
         await state.storage.deleteAlarm();
         return overlaps;
       });
-      expect(seen).toEqual({ count: 2, methods: ["state", "probe"] });
+      expect(seen).toEqual({ count: 3, methods: ["start", "state", "probe"] });
+    });
+
+    it("closes the window at disarm, the chain not ended", async () => {
+      const store = freshStore();
+      const seen = await runInDurableObject(store, async (_instance, state) => {
+        await state.storage.deleteAll();
+        const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
+        await arm(driven.harness, RUN, "normal", 3);
+        await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
+        const open = state.storage.kv.get(`window:${RUN}`);
+        await driven.harness.disarm(OP);
+        const closed = state.storage.kv.get(`window:${RUN}`);
+        await state.storage.deleteAlarm();
+        return { open, closed };
+      });
+      expect(seen).toEqual({ open: "open", closed: "closed" });
     });
 
     it("records nothing after the kernel ended the chain, nor during a local trace's send", async () => {
@@ -483,6 +502,39 @@ describe("the harness's alarm", () => {
     expect(seen).toMatchObject({ before: false, after: true, other: false });
     expect(seen.moved).toMatchObject({ refused: true, state: { ledgerCount: 1, hold: null } });
     expect(seen.held).toMatchObject({ refused: true, state: { ledgerCount: 1, hold: "{}" } });
+  });
+
+  it("refuses to arm when the Store runs another version than the driver's, or none it knows", async () => {
+    const store = freshStore();
+    const seen = await runInDurableObject(store, async (_instance, state) => {
+      await state.storage.deleteAll();
+      const { base, range } = RANGES.undeclared!;
+      await prepared(state, base, range);
+      const over = (version: string | null) =>
+        new Harness(alarmRecorder(state).state, {
+          build: BUILD,
+          migrations: [...base, ...range],
+          log: () => {},
+          version,
+        });
+      const refusal = (call: () => Promise<unknown>) =>
+        call().then(
+          () => null,
+          (error: unknown) => String(error),
+        );
+      const other = await refusal(() => over("v-old").start(OP, RUN, "normal", 3, "v-new"));
+      const none = await refusal(() => over(null).start(OP, RUN, "normal", 3, "v-new"));
+      const latchBefore = state.storage.kv.get("latch") ?? null;
+      await over("v-new").start(OP, RUN, "normal", 3, "v-new");
+      const latch = state.storage.kv.get("latch") ?? null;
+      await over("v-new").disarm(OP);
+      await state.storage.deleteAlarm();
+      return { other, none, latchBefore, latch };
+    });
+    expect(seen.other).toMatch(/runs version v-old, not v-new/);
+    expect(seen.none).toMatch(/runs version null, not v-new/);
+    expect(seen.latchBefore).toBeNull();
+    expect(seen.latch).toMatchObject({ run: RUN });
   });
 
   it("refuses to arm a Store with a latch, a marker, a hold or an alarm", async () => {

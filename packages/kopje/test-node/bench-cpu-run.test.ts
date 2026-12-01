@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1598,6 +1607,17 @@ describe("a failed ordinal's evidence", () => {
       other: TraceRow[];
     };
     expect(written).toMatchObject({ path: "marker", ordinals: [1], unidentified: [] });
+    // Each alarm trace of the run in brief: its ordinal, slot, start and version.
+    expect((written as unknown as { alarms: unknown[] }).alarms).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          n: 1,
+          event: "bench.alarm",
+          scheduledTime: expect.any(Number),
+          version: "fake-version",
+        }),
+      ]),
+    );
     expect(written.rows).toEqual([
       expect.objectContaining({
         cpuTime: 10,
@@ -1912,5 +1932,81 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
     const w = await seeded();
     w.cloud.store("kept").onStep = () => ({ drop: true });
     expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).not.toBe("pass");
+  });
+});
+
+describe("the version armed, the collection's confirmation, the final reads and a Tail read that throws", () => {
+  it("asks the Store to arm only on this deploy's version", async () => {
+    const w = await seeded();
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    const starts = w.cloud.calls.filter((c) => c.method === "start");
+    expect(starts.map((c) => c.args[4])).toEqual(["fake-version", "fake-version"]);
+  });
+
+  it("is incomplete when no read that answered in time confirmed the quiet period", async () => {
+    const w = await seeded();
+    const read = w.cloud.events.bind(w.cloud);
+    let collecting = 0;
+    w.cloud.events = (since: number) => {
+      if (w.cloud.methods().includes("disarm") && !w.cloud.methods().includes("restore")) {
+        collecting += 1;
+        // The collection's first read answers every ordinal; every later one hangs.
+        return collecting === 1 ? read(since) : new Promise<never>(() => {});
+      }
+      return read(since);
+    };
+    const record = await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }));
+    expect(record.paths.normal?.verdict).toBe("incomplete");
+    expect(record.paths.normal?.incomplete).toEqual([
+      `no Tail read answered in time confirmed every ordinal after ${w.ctx.timings.quietMs / 1000} s quiet by the ` +
+        "collection's deadline",
+    ]);
+  });
+
+  it.each([
+    ["disarm", "disarm"],
+    ["state", "the final state read"],
+    ["probe", "the final probe"],
+  ])("caps the final %s at one call's cap, and the recovery restores the Store", async (method, what) => {
+    const w = await seeded();
+    const call = w.cloud.call.bind(w.cloud);
+    let hung = false;
+    w.cloud.call = (store: string, name: string, args: unknown[]) => {
+      const methods = w.cloud.methods();
+      const after = method === "disarm" ? methods.includes("start") : methods.includes("disarm");
+      if (name === method && after && !methods.includes("restore") && !hung) {
+        hung = true;
+        return new Promise<never>(() => {});
+      }
+      return call(store, name, args);
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      `${what} did not answer within ${w.ctx.timings.callMs / 1000} s`,
+    );
+    w.cloud.call = call;
+    expect((await locked(next(w).ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(w.cloud.store("kept").state).toMatchObject({ latch: null, ledger: previous });
+  });
+
+  it.each([
+    ["chain's wait", "start"],
+    ["collection", "disarm"],
+  ])("writes the evidence when a Tail read throws in the %s", async (phase, after) => {
+    const w = await seeded();
+    const read = w.cloud.events.bind(w.cloud);
+    w.cloud.events = (since: number) =>
+      w.cloud.methods().includes(after) ? Promise.reject(new Error("the collector broke")) : read(since);
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/the collector broke/);
+    const dir = join(w.root, "diagnostics");
+    const files = readdirSync(dir);
+    expect(files).toHaveLength(1);
+    const written = JSON.parse(readFileSync(join(dir, files[0]!), "utf8")) as {
+      failed: string[];
+      tailCalls: { outcome: string }[];
+      received: unknown;
+    };
+    expect(written.failed).toEqual([`the ${phase} threw: Error: the collector broke`]);
+    expect(written.tailCalls.at(-1)).toMatchObject({ outcome: "error" });
+    expect(written.received).toEqual([expect.objectContaining({ batch: expect.any(Object) })]);
   });
 });

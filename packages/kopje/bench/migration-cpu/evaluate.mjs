@@ -92,7 +92,8 @@ export function expectedInvocations({ path, pending, declared, referencing }) {
  */
 
 /**
- * The path's traces, the unidentified ones in its window, and how many were another run's.
+ * The path's traces, the unidentified ones in its window, the alarm traces in its window of another version or none
+ * (`unversioned`: a deployment's alarms all carry its version), and how many were another run's.
  * @param {TraceRow[]} rows
  * @param {{ run: string, windowStart: number, windowEnd: number, versionId: string | null, objectId: string | null }} at
  */
@@ -101,6 +102,8 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
   const ours = [];
   /** @type {TraceRow[]} */
   const unidentified = [];
+  /** @type {TraceRow[]} */
+  const unversioned = [];
   let other = 0;
   for (const row of rows) {
     if (row.kind === "other") {
@@ -110,17 +113,22 @@ export function bindTraces(rows, { run, windowStart, windowEnd, versionId, objec
     const ids = { run, versionId, objectId };
     const first = row.logs[0];
     // A stale delivery of the run is bound too, to fail the path; any other trace naming a run is another run's.
-    const stale = first?.event === "bench.stale" && first.run === run && !foreignTo(row, ids);
+    const stale =
+      first?.event === "bench.stale" && first.run === run && ofVersion(row, versionId) && !foreignTo(row, ids);
     const named = first?.event === "bench.alarm" || first?.event === "bench.stale";
+    const inWindow =
+      row.eventTimestamp === null || (row.eventTimestamp >= windowStart && row.eventTimestamp <= windowEnd);
     if (isAlarmOf(row, ids) || stale) {
       ours.push(row);
+    } else if (inWindow && !ofVersion(row, versionId)) {
+      unversioned.push(row);
     } else if (named || foreignTo(row, ids)) {
       other += 1;
-    } else if (row.eventTimestamp === null || (row.eventTimestamp >= windowStart && row.eventTimestamp <= windowEnd)) {
+    } else if (inWindow) {
       unidentified.push(row);
     }
   }
-  return { ours, unidentified, other };
+  return { ours, unidentified, unversioned, other };
 }
 
 /**
@@ -141,6 +149,16 @@ function foreignTo(row, { versionId, objectId }) {
 }
 
 /**
+ * Whether `row` carries the deployment's version: always when it is not known (locally); a trace without a version is
+ * never the deployment's.
+ * @param {TraceRow} row
+ * @param {string | null} versionId
+ */
+function ofVersion(row, versionId) {
+  return versionId === null || row.scriptVersionId === versionId;
+}
+
+/**
  * Whether `row` is an alarm invocation of the path by its own stamp: an alarm trace of the deployment's version and the
  * Store whose first entry is the harness's bench.alarm naming the run. The one rule the chain's end, the collection,
  * the barrier and the verdict bind by.
@@ -149,7 +167,13 @@ function foreignTo(row, { versionId, objectId }) {
  */
 export function isAlarmOf(row, ids) {
   const first = row.logs[0];
-  return row.kind !== "other" && first?.event === "bench.alarm" && first.run === ids.run && !foreignTo(row, ids);
+  return (
+    row.kind !== "other" &&
+    first?.event === "bench.alarm" &&
+    first.run === ids.run &&
+    ofVersion(row, ids.versionId) &&
+    !foreignTo(row, ids)
+  );
 }
 
 /**
@@ -361,7 +385,13 @@ export function evaluatePath({
   finalProblems,
 }) {
   const threshold = screenThreshold(cpuMs);
-  const { ours, unidentified, other } = bindTraces(rows, { run, windowStart, windowEnd, versionId, objectId });
+  const { ours, unidentified, unversioned, other } = bindTraces(rows, {
+    run,
+    windowStart,
+    windowEnd,
+    versionId,
+    objectId,
+  });
   /** @type {string[]} */
   const failed = [];
   /** @type {string[]} */
@@ -445,7 +475,24 @@ export function evaluatePath({
         `event's trace (at ${String(entry.at)})`,
     );
   }
+  for (const row of unversioned) {
+    failed.push(
+      `an alarm trace in the window of version ${String(row.scriptVersionId)}, not this deploy's ` +
+        `${String(versionId)} (at ${String(row.eventTimestamp)})`,
+    );
+  }
+  const chainEnd = Math.max(
+    ...ours.map((row) =>
+      row.eventTimestamp !== null && typeof row.wallTime === "number" ? row.eventTimestamp + row.wallTime : Infinity,
+    ),
+  );
+  /** @type {TraceRow[]} */
+  const afterChain = [];
   for (const row of unidentified) {
+    if (canceledAfter(row, chainEnd)) {
+      afterChain.push(row);
+      continue;
+    }
     failed.push(
       `an unidentified trace in the window (at ${String(row.eventTimestamp)}, first entry ` +
         `${JSON.stringify(row.logs[0]?.event ?? "none")})`,
@@ -467,7 +514,25 @@ export function evaluatePath({
   failed.push(...finalProblems.map((problem) => `final state: ${problem}`));
   const verdict = pathVerdict(failed, incomplete);
   const largest = steps.toSorted((a, b) => b.cpuTime - a.cpuTime)[0] ?? null;
-  return { verdict, failed, incomplete, steps, largest, other, threshold };
+  return { verdict, failed, incomplete, steps, largest, other, afterChain: afterChain.length, threshold };
+}
+
+/**
+ * Whether an unidentified alarm trace is a delivery the platform canceled after the chain had ended (#1761, run 20):
+ * no handler line, no CPU, and a start after every bound invocation's end, so it shares no time with any of them. An
+ * unidentified trace that ran anything, took any CPU or started before the chain's end still fails the path.
+ * @param {TraceRow} row
+ * @param {number} chainEnd the latest end of the path's bound invocations (Infinity when one has no time, none bound)
+ */
+function canceledAfter(row, chainEnd) {
+  return (
+    row.outcome === "canceled" &&
+    row.cpuTime === 0 &&
+    row.logs.length === 0 &&
+    row.eventTimestamp !== null &&
+    Number.isFinite(chainEnd) &&
+    row.eventTimestamp >= chainEnd
+  );
 }
 
 /**

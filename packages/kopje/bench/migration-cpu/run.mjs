@@ -272,9 +272,10 @@ async function fence(ctx, journal) {
  * @param {Journal} journal
  * @param {string} method
  * @param {unknown[]} args
+ * @param {import("./cloud.mjs").CallOptions} [options]
  */
-function fenced(ctx, journal, method, args) {
-  return ctx.cloud.call(journal.store, method, [journal.fence, ...args]);
+function fenced(ctx, journal, method, args, options = {}) {
+  return ctx.cloud.call(journal.store, method, [journal.fence, ...args], options);
 }
 
 /**
@@ -509,7 +510,8 @@ export const normalEnded = (target) => (state) =>
 
 /**
  * Collects the run's traces: until ordinals 1..n have all arrived and `quietMs` passed with no new row in the window,
- * or the deadline.
+ * or the deadline. `confirmed` only when a read that answered before the deadline saw them all after the quiet period:
+ * an earlier snapshot is never taken as complete.
  * @param {Ctx} ctx
  * @param {import("./evaluate.mjs").PathIds} ids
  * @param {number} n
@@ -528,7 +530,7 @@ async function collectTraces(ctx, ids, n, since, calls = []) {
       throw new Error("interrupted");
     }
     if (left() <= 0) {
-      return { rows, end: ctx.now() };
+      return { rows, end: ctx.now(), confirmed: false };
     }
     const answer = await readTail(ctx, left(), since, "collect", calls);
     if (ctx.signal.aborted) {
@@ -536,7 +538,7 @@ async function collectTraces(ctx, ids, n, since, calls = []) {
     }
     if (left() <= 0) {
       // An answer that came after the deadline is not taken: the rows are those read in time.
-      return { rows, end: ctx.now() };
+      return { rows, end: ctx.now(), confirmed: false };
     }
     if (answer === CAPPED) {
       await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
@@ -549,8 +551,8 @@ async function collectTraces(ctx, ids, n, since, calls = []) {
     }
     const ordinals = new Set(ordinalsOf(rows, ids));
     const complete = Array.from({ length: n }, (_, i) => i + 1).every((k) => ordinals.has(k));
-    if ((complete && ctx.clock() - quietSince >= ctx.timings.quietMs) || left() <= 0) {
-      return { rows, end: ctx.now() };
+    if (complete && ctx.clock() - quietSince >= ctx.timings.quietMs) {
+      return { rows, end: ctx.now(), confirmed: true };
     }
     await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
   }
@@ -560,7 +562,8 @@ async function collectTraces(ctx, ids, n, since, calls = []) {
  * Writes the evidence behind a failed path under the state directory, and answers the file: the raw rows of every
  * ordinal a failure names (each trace claiming it, with all its entries and their log times, outcome, CPU and wall time,
  * scheduled time, truncation and retry fields, and the event the platform delivered), the run's stale deliveries, the
- * unidentified alarm traces in the path's window, and the other events' traces carrying an entry of the run.
+ * unidentified alarm traces in the path's window, the other events' traces carrying an entry of the run, and each alarm
+ * trace naming the run in brief (ordinal, slot, start, wall time, outcome, version).
  * @param {Ctx} ctx
  * @param {{ path: string, run: string, failed: string[], rows: TraceRow[], windowStart: number, windowEnd: number,
  *   tailCalls: TailCall[], since: number }} input
@@ -573,6 +576,16 @@ async function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, wind
   );
   const { unidentified } = bindTraces(rows, { run, windowStart, windowEnd, versionId: null, objectId: null });
   const other = rows.filter((row) => row.kind === "other" && misplacedOf([row], run).length > 0);
+  // Every alarm trace naming the run, in brief: which slot each ordinal ran, when, and under which version.
+  const alarms = named.map((row) => ({
+    n: row.logs[0]?.["n"] ?? null,
+    event: row.logs[0]?.["event"],
+    scheduledTime: row.scheduledTime,
+    eventTimestamp: row.eventTimestamp,
+    wallTime: row.wallTime,
+    outcome: row.outcome,
+    version: row.scriptVersionId,
+  }));
   // Every row the collector answered, by version, kind and first entry: a run whose rows all carry another version
   // (an object that kept an older one), or none at all.
   /** @type {Record<string, number>} */
@@ -600,6 +613,7 @@ async function writeDiagnostic(ctx, { path, run, failed, rows, windowStart, wind
     rows: failedRows,
     unidentified,
     other,
+    alarms,
     rowsAnswered: rows.length,
     byVersion,
     tailCalls,
@@ -641,6 +655,23 @@ async function capped(ctx, left, call) {
   } finally {
     stop.abort();
   }
+}
+
+/**
+ * A Store call after the chain, capped at `callMs`: one that does not answer throws, and the recovery restores the
+ * Store.
+ * @template T
+ * @param {Ctx} ctx
+ * @param {string} what
+ * @param {(options: import("./cloud.mjs").CallOptions) => Promise<T>} call
+ * @returns {Promise<T>}
+ */
+async function finalCall(ctx, what, call) {
+  const answer = await capped(ctx, ctx.timings.callMs, call);
+  if (answer === CAPPED) {
+    throw new Error(`${what} did not answer within ${ctx.timings.callMs / 1000} s`);
+  }
+  return answer;
 }
 
 /**
@@ -800,29 +831,49 @@ async function runPath(
   journal.phase = `armed-${path}`;
   saveJournal(ctx, journal);
   const started = ctx.now();
-  await fenced(ctx, journal, "start", [run, path, target.length]);
+  // The Store refuses to arm unless it runs this deploy's version.
+  await fenced(ctx, journal, "start", [run, path, target.length, versionId]);
   crashPoint(ctx, `armed-${path}`);
   const ids = { run, versionId, objectId };
   /** @type {TailCall[]} */
   const tailCalls = [];
-  const polled = await awaitChain(
-    ctx,
-    store,
-    ids,
-    path === "normal" ? normalEnded(target) : markerEnded,
-    started - WINDOW_SLACK_MS,
-    tailCalls,
+  const since = started - WINDOW_SLACK_MS;
+  // A Tail or Store read that throws leaves its evidence before the recovery restores the Store.
+  /** @type {<T>(phase: string, wait: () => Promise<T>) => Promise<T>} */
+  const evidenced = async (phase, wait) => {
+    try {
+      return await wait();
+    } catch (error) {
+      if (!ctx.signal.aborted) {
+        const { windowStart, windowEnd } = pathWindow(started, ctx.now());
+        const file = await writeDiagnostic(ctx, {
+          path,
+          run,
+          failed: [`the ${phase} threw: ${String(error).slice(0, 200)}`],
+          rows: [],
+          windowStart,
+          windowEnd,
+          tailCalls,
+          since,
+        });
+        ctx.log(`${path}: the ${phase} threw; the evidence: ${file}`);
+      }
+      throw error;
+    }
+  };
+  const polled = await evidenced("chain's wait", () =>
+    awaitChain(ctx, store, ids, path === "normal" ? normalEnded(target) : markerEnded, since, tailCalls),
   );
   const elapsedMs = ctx.now() - started;
-  await fenced(ctx, journal, "disarm", []);
+  await finalCall(ctx, "disarm", (o) => fenced(ctx, journal, "disarm", [], o));
   // No handler of this run starts once the latch is gone: its counters are final.
-  const final = await stateOf(ctx, store, run);
+  const final = await finalCall(ctx, "the final state read", (o) => stateOf(ctx, store, run, o));
   const n = final.n ?? 0;
   journal.runs[path] = { run, n };
   saveJournal(ctx, journal);
-  const traces = await collectTraces(ctx, ids, n, started - WINDOW_SLACK_MS, tailCalls);
+  const traces = await evidenced("collection", () => collectTraces(ctx, ids, n, since, tailCalls));
   const { windowStart, windowEnd } = pathWindow(started, traces.end);
-  const after = await probeOf(ctx, store);
+  const after = await finalCall(ctx, "the final probe", (o) => probeOf(ctx, store, [], null, o));
   const oracle = expectedInvocations({ path, pending, declared, referencing: after.referencing });
   let rows = traces.rows;
   if (dropUnidentified) {
@@ -864,6 +915,12 @@ async function runPath(
   if (polled.reason !== "ended") {
     judged.failed.push(`the chain ended by ${polled.reason}`);
   }
+  if (!traces.confirmed) {
+    judged.incomplete.push(
+      `no Tail read answered in time confirmed every ordinal after ${ctx.timings.quietMs / 1000} s quiet by the ` +
+        "collection's deadline",
+    );
+  }
   // What the Store counted itself, whether or not the Tail delivered the traces.
   if ((final.stale ?? 0) > 0) {
     judged.failed.push(`the Store counted ${String(final.stale)} stale deliveries of the run`);
@@ -883,12 +940,13 @@ async function runPath(
           windowStart,
           windowEnd,
           tailCalls,
-          since: started - WINDOW_SLACK_MS,
+          since,
         });
   const largest = judged.largest;
   ctx.log(
     `${path}: ${verdict}; ${n} invocations, chain ${Math.round(elapsedMs / 1000)} s` +
       (judged.other > 0 ? `; ${judged.other} traces of another run or version` : "") +
+      (judged.afterChain > 0 ? `; ${judged.afterChain} alarm deliveries canceled after the chain's end` : "") +
       (largest === null
         ? ""
         : `; largest ${largest.phase} ${largest.name}: ${largest.cpuTime} ms CPU, ${JSON.stringify(largest.wallTime)} ms wall`),

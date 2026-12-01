@@ -156,7 +156,7 @@ class FakeStore {
       wallTime: 12,
       outcome: "ok",
       truncated: false,
-      scriptVersionId: null,
+      scriptVersionId: this.cloud.versionId,
       durableObjectId: null,
       logs,
     });
@@ -245,7 +245,10 @@ class FakeStore {
         return this.#stateAnswer(args[0] as string | null);
       }
       case "start": {
-        const [run, path, count] = args as [string, "normal" | "marker", number];
+        const [run, path, count, version] = args as [string, "normal" | "marker", number, string | null | undefined];
+        if (version != null && version !== this.cloud.versionId) {
+          throw new Error(`start: the Store runs version ${this.cloud.versionId}, not ${version}`);
+        }
         const s = this.state;
         if (s.latch !== null || s.marker !== null || s.hold !== null || s.alarm !== null) {
           throw new Error("start: the Store is not at rest");

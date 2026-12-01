@@ -170,14 +170,18 @@ export class Harness {
 
   // Notes a call that enters the object inside the run's window (`window:<run>` open), under the run (`overlap:<run>`,
   // a count and the first methods). The window opens when `start` arms the chain and closes when the kernel ends it,
-  // inside the last alarm (or where the chain fails: a rejected platform retry), before a local trace is sent. Every
-  // call but `start` that runs in it is recorded, whatever order the platform delivered it and an alarm in: workerd
-  // charges an object's resource use to its newest unfinished request from the request's delivery, so a call delivered
-  // during the chain may take an alarm's CPU even when its handler runs before the alarm's first line. The driver sends
-  // nothing in the window; it reads the record with the run's counters and fails the path on any entry.
+  // inside the last alarm (or where the chain fails: a rejected platform retry), before a local trace is sent, or at
+  // `disarm`. Every call whose handler runs in it is recorded, a late `start` too (only the `start` that opens it runs
+  // before the latch exists), whatever order the platform delivered it and an alarm in: workerd charges an object's
+  // resource use to its newest unfinished request from the request's delivery, so a call delivered during the chain may
+  // take an alarm's CPU even when its handler runs before the alarm's first line. The driver sends nothing in the
+  // window; it reads the record with the run's counters and fails the path on any entry.
+  // Stated limit: a call delivered before the arm that passed this note then (no latch yet) and runs on only later, into
+  // the chain, is not recorded. It needs a dead operation's delayed call, which the single runner, the lock and the
+  // operation fence make unlikely, and its share would be the first alarm's first turn. No Worker-level gate is added.
   noteRequest(method: string): void {
     const latch = this.#kv.get<Latch>("latch");
-    if (method === "start" || latch === undefined || this.#kv.get(`window:${latch.run}`) !== "open") {
+    if (latch === undefined || this.#kv.get(`window:${latch.run}`) !== "open") {
       return;
     }
     const key = `overlap:${latch.run}`;
@@ -463,9 +467,19 @@ export class Harness {
 
   // Arms a path: only on a Store with no latch, marker, hold or alarm. The marker path writes a marker without a plan
   // (as a retry that cleared a hold leaves it), so the kernel checks every referencing table. The first slot is the
-  // next millisecond, a time in the future like every other.
-  async start(op: string, run: string, path: UpgradePath, count: number): Promise<{ armedAt: number }> {
+  // next millisecond, a time in the future like every other. With `version`, the deployment the driver measures, it
+  // refuses a Store object that runs any other version (or none it knows).
+  async start(
+    op: string,
+    run: string,
+    path: UpgradePath,
+    count: number,
+    version: string | null = null,
+  ): Promise<{ armedAt: number }> {
     this.#fenced(op);
+    if (version !== null && version !== this.#version) {
+      throw new Error(`start: the Store runs version ${String(this.#version)}, not ${version}`);
+    }
     const blockers = [
       this.#kv.get("latch") === undefined ? null : "a latch",
       this.#stateRow("upgrade") === null ? null : "a marker",
@@ -497,6 +511,9 @@ export class Harness {
   async disarm(op: string): Promise<{ latch: Latch | null }> {
     this.#fenced(op);
     const latch = this.#kv.get<Latch>("latch") ?? null;
+    if (latch !== null) {
+      this.#closeWindow(latch.run);
+    }
     this.#kv.delete("latch");
     if (this.#stateRow("upgrade") === null) {
       await this.#wrapped.storage.deleteAlarm();

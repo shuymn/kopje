@@ -291,12 +291,72 @@ describe("binding and completeness (C4)", () => {
     ]);
   });
 
-  it("ignores a populated version or object id other than the deployment's, and accepts an absent one", () => {
-    const foreign = traces().map((row) => ({ ...row, scriptVersionId: "v-old" }));
-    expect(judge(foreign, { versionId: "v-new" })).toMatchObject({ verdict: "incomplete", other: 4 });
-    expect(judge(traces(), { versionId: "v-new", objectId: "o" }).verdict).toBe("pass");
-    const otherObject = traces().map((row) => ({ ...row, durableObjectId: "o2" }));
-    expect(judge(otherObject, { objectId: "o" })).toMatchObject({ verdict: "incomplete", other: 4 });
+  it("fails an alarm trace in the window of another version or none, and ignores one outside it", () => {
+    const versioned = (version: string | null) => traces().map((row) => ({ ...row, scriptVersionId: version }));
+    expect(judge(versioned("v-new"), { versionId: "v-new", objectId: "o" }).verdict).toBe("pass");
+    for (const version of ["v-old", null]) {
+      const judged = judge(versioned(version), { versionId: "v-new" });
+      expect(judged.verdict).toBe("failed");
+      expect(judged.failed).toContain(
+        `an alarm trace in the window of version ${String(version)}, not this deploy's v-new (at ${START + 1})`,
+      );
+    }
+    // Locally no version is known: an absent one binds.
+    expect(judge(versioned(null)).verdict).toBe("pass");
+    const before = traces().map((row) => ({ ...row, scriptVersionId: "v-old", eventTimestamp: 1 }));
+    expect(judge([...versioned("v-new"), ...before], { versionId: "v-new" })).toMatchObject({
+      verdict: "pass",
+      other: 4,
+    });
+    const otherObject = versioned("v-new").map((row) => ({ ...row, durableObjectId: "o2" }));
+    expect(judge(otherObject, { versionId: "v-new", objectId: "o" })).toMatchObject({
+      verdict: "incomplete",
+      other: 4,
+    });
+  });
+
+  describe("an unidentified alarm delivery the platform canceled (#1761, run 20)", () => {
+    const rows = () => traces().map((row) => ({ ...row, scriptVersionId: "v" }));
+    // The chain's end: the last bound invocation's start and wall time.
+    const end = () => {
+      const last = rows().at(-1)!;
+      return last.eventTimestamp! + (last.wallTime as number);
+    };
+    const canceled = (over: Partial<TraceRow> = {}): TraceRow => ({
+      eventTimestamp: end(),
+      scheduledTime: end() - 500,
+      cpuTime: 0,
+      wallTime: 2,
+      outcome: "canceled",
+      truncated: false,
+      scriptVersionId: "v",
+      durableObjectId: null,
+      logs: [],
+      ...over,
+    });
+
+    it("passes after the chain's end, with no line and no CPU, and is counted", () => {
+      expect(judge([...rows(), canceled()], { versionId: "v" })).toMatchObject({ verdict: "pass", afterChain: 1 });
+    });
+
+    it.each([
+      ["before the chain's end", { eventTimestamp: end() - 1 }],
+      ["with CPU", { cpuTime: 1 }],
+      ["with a line", { logs: [{ event: "kopje.store.upgrade.step" }] }],
+      ["not canceled", { outcome: "exception" }],
+      ["without a start", { eventTimestamp: null }],
+    ] as [string, Partial<TraceRow>][])("fails %s", (_label, over) => {
+      const judged = judge([...rows(), canceled(over)], { versionId: "v" });
+      expect(judged.verdict).toBe("failed");
+      expect(judged.afterChain).toBe(0);
+    });
+
+    it("fails one of another version, and one when no invocation is bound or one has no time", () => {
+      expect(judge([...rows(), canceled({ scriptVersionId: "w" })], { versionId: "v" }).verdict).toBe("failed");
+      expect(judge([canceled()], { versionId: "v" }).verdict).toBe("failed");
+      const timeless = rows().map((row, i) => (i === 0 ? { ...row, wallTime: undefined } : row));
+      expect(judge([...timeless, canceled()], { versionId: "v" }).verdict).toBe("failed");
+    });
   });
 
   it("fails a stale delivery of the run", () => {
