@@ -830,9 +830,14 @@ export class StoreKernel {
     }
   }
 
-  // The first table after `after` (by name) that declares a reference: the next one to check.
+  // The first table after `after` (by name; the first of all for null) that declares a reference: the next one to
+  // check.
   #nextReferencing(after: string | null): string | null {
-    return this.#sql.exec<{ name: string }>(NEXT_REFERENCING_SQL, after ?? "").toArray()[0]?.name ?? null;
+    const found =
+      after === null
+        ? this.#sql.exec<{ name: string }>(FIRST_REFERENCING_SQL)
+        : this.#sql.exec<{ name: string }>(NEXT_REFERENCING_SQL, after);
+    return found.toArray()[0]?.name ?? null;
   }
 
   // The state requests are admitted by: this isolate's, or loaded from storage when it has none, and then an unfinished
@@ -965,12 +970,15 @@ export class StoreKernel {
 // and a failed check's problem (nothing written).
 type StepOutcome = { schema: SchemaState; marker: UpgradeMarker | null; problem: string | null };
 
-// The next table to check: the first after ?1 by name that declares a reference, workerd's tables (_cf_*, refused by
-// its pragmas) and SQLite's own left out.
-const NEXT_REFERENCING_SQL =
+// The next table to check: the first by name that declares a reference (FIRST_REFERENCING_SQL: '' names a table too,
+// so no name is a bound below every table), or the first after ?1, workerd's tables (_cf_*, refused by its pragmas)
+// and SQLite's own left out.
+const referencingSql = (bound: string) =>
   "SELECT s.name FROM main.sqlite_schema AS s WHERE s.type = 'table' AND lower(substr(s.name, 1, 4)) <> '_cf_' " +
-  "AND substr(s.name, 1, 7) <> 'sqlite_' AND s.name > ?1 AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name)) " +
-  "ORDER BY s.name LIMIT 1";
+  `AND substr(s.name, 1, 7) <> 'sqlite_' ${bound}` +
+  "AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(s.name)) ORDER BY s.name LIMIT 1";
+const FIRST_REFERENCING_SQL = referencingSql("");
+const NEXT_REFERENCING_SQL = referencingSql("AND s.name > ?1 ");
 
 // A plan is valid only for the build that wrote it and while the last file applied is the one it names (null for none,
 // never an absent field).

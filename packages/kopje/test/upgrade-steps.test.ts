@@ -480,6 +480,29 @@ describe("the check, one table at a time", () => {
       });
     });
   });
+
+  it("checks a table whose name is empty, as the whole-Store check does (C5)", async () => {
+    const { store } = await stepStore();
+    const next = [
+      ...MIGRATIONS,
+      {
+        name: "9996_steps_empty_name",
+        sql:
+          "CREATE TABLE p (k TEXT); CREATE UNIQUE INDEX p_k ON p (k);" +
+          'CREATE TABLE "" (k TEXT REFERENCES p (k));' +
+          `INSERT INTO p VALUES ('x'); INSERT INTO "" VALUES ('x');`,
+      },
+      { name: "9997_steps_empty_drop", sql: "DROP INDEX p_k;" },
+    ];
+    await inside(store, async (state) => {
+      const result = await upgradeAll(testKernel(state, next));
+      expect(referencing(state.storage.sql)[0]).toBe("");
+      expect(() => state.storage.sql.exec("PRAGMA foreign_key_check").toArray()).toThrow(/foreign key mismatch/);
+      expect(result).toMatchObject({ ok: false, reason: "verify-failed" });
+      expect(!result.ok && result.detail).toMatch(/^foreign_key_check\(\): foreign key mismatch/);
+      expect(readMarker(state.storage.sql)).not.toBeNull();
+    });
+  });
 });
 
 describe("what the Store serves between steps", () => {
