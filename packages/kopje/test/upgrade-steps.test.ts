@@ -1111,7 +1111,7 @@ describe("a step that throws", () => {
     ["the last file's step", [declared(FILE_A)]],
     ["the last table's check", [FILE_A]],
   ] as const)(
-    "answers done for a finish %s committed before its error and its failed hold, and leaves nothing to run (C18)",
+    "answers done for a finish %s made durable before its error and its failed hold, and leaves nothing to run (C18)",
     async (_, added) => {
       const { store } = await stepStore();
       const files = [...MIGRATIONS, ...added];
@@ -1119,11 +1119,20 @@ describe("a step that throws", () => {
       // The bookmark's step, the file's, then a table's check each: the last one finishes the upgrade.
       const steps = 2 + (added[0].foreignKeys === "unchanged" ? 0 : tables.length);
       await inside(store, async (state) => {
-        let ends = 0;
-        const k = testKernel(state, files, {
+        // On the last step, the alarm's deletion fails once the step's transaction is flushed, and so does the hold.
+        let last = false;
+        const deleteAlarm = async () => {
+          await state.storage.deleteAlarm();
+          if (last) {
+            last = false;
+            await state.storage.sync();
+            throw new Error("alarm deletion failed after the flush");
+          }
+        };
+        const k = testKernel(overriding(state, { deleteAlarm }), files, {
           inject: (at) => {
-            if ((at === "step-end" && ++ends === steps) || (at === "hold" && ends === steps)) {
-              throw new Error(`injected ${at} failure`);
+            if (at === "hold" && !last) {
+              throw new Error("injected hold failure");
             }
           },
         });
@@ -1131,7 +1140,9 @@ describe("a step that throws", () => {
           expect(await k.upgrade()).toMatchObject({ ok: true, done: false });
           await state.storage.sync();
         }
+        last = true;
         expect(await k.upgrade()).toMatchObject({ ok: true, done: true, step: null });
+        expect(last).toBe(false);
         await state.storage.sync();
         expect(readHold(state.storage.sql)).toBeNull();
         expect(await state.storage.getAlarm()).toBeNull();
