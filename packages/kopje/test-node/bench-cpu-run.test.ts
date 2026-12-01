@@ -1416,6 +1416,8 @@ describe("retire, Q4, interruption and the lock's takeover file", () => {
   it("records nothing when interrupted during the last Tail read or the restore", async () => {
     for (const when of ["events", "restore"]) {
       const w = await seeded();
+      // The first complete read is the last: the interrupt comes with the answer that would end the wait.
+      w.ctx.timings.quietMs = 0;
       const read = w.cloud.events.bind(w.cloud);
       let abortedAt = -1;
       w.cloud.events = (since: number) => {
