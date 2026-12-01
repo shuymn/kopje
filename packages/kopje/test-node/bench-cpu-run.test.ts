@@ -1953,6 +1953,15 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
       from = deployed();
       return deploy(configs);
     };
+    // A probe sent at or past the deadline would repeat without the clock moving: the fake refuses past one per poll.
+    const call = w.cloud.call.bind(w.cloud);
+    let probes = 0;
+    w.cloud.call = (store: string, method: string, args: unknown[]) => {
+      if (method === "probe" && from >= 0 && (probes += 1) > w.ctx.timings.versionMs / w.ctx.timings.pollMs + 1) {
+        return Promise.reject(new Error("a probe past the wait's deadline"));
+      }
+      return call(store, method, args);
+    };
     expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
       `the Store runs version an-older-version, not this deploy's fake-version, after ${w.ctx.timings.versionMs / 1000} s: nothing was armed`,
     );
@@ -1962,7 +1971,13 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
     expect(w.cloud.clock - from).toBeLessThanOrEqual(tailProofMs + versionMs + pollMs);
   });
 
-  it("caps each version read: one that never answers is followed by the next", async () => {
+  // Every call after the measure's deploy.
+  const afterDeploy = (w: World) => {
+    const at = w.cloud.calls.findIndex((c) => c.method === "probe");
+    return w.cloud.calls.slice(at).map((c) => c.method);
+  };
+
+  it("arms nothing once a version read hit its cap, which may still reach the Store", async () => {
     const w = await seeded();
     const call = w.cloud.call.bind(w.cloud);
     let hung = false;
@@ -1973,8 +1988,73 @@ describe("a Tail or Store call that never answers, and a run with no traces", ()
       }
       return call(store, method, args);
     };
-    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      `a probe of the Store's version did not answer within ${w.ctx.timings.callMs / 1000} s, and may still reach ` +
+        "it: nothing was armed; measure again",
+    );
     expect(hung).toBe(true);
+    expect(w.cloud.methods()).not.toContain("start");
+  });
+
+  it("takes no match that answered past its own cap, the timers starved", async () => {
+    const w = await seeded();
+    const call = w.cloud.call.bind(w.cloud);
+    w.cloud.call = (store: string, method: string, args: unknown[]) =>
+      method === "probe" && w.cloud.deploys.length > 0 && !w.cloud.methods().includes("start")
+        ? call(store, method, args).then((answer) => {
+            w.cloud.clock += w.ctx.timings.callMs + 1;
+            return answer;
+          })
+        : call(store, method, args);
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/did not answer within 30 s/);
+    expect(w.cloud.methods()).not.toContain("start");
+  });
+
+  it("takes no match that answered past the wait's deadline, and sends no probe after it", async () => {
+    const w = await seeded();
+    // A deadline inside the first probe's cap (the cap rounds up to the millisecond).
+    w.ctx.timings.versionMs = 0.5;
+    const call = w.cloud.call.bind(w.cloud);
+    w.cloud.call = (store: string, method: string, args: unknown[]) =>
+      method === "probe" && w.cloud.deploys.length > 0 && !w.cloud.methods().includes("start")
+        ? call(store, method, args).then((answer) => {
+            w.cloud.clock += 1;
+            return answer;
+          })
+        : call(store, method, args);
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(
+      /not this deploy's fake-version, after 0\.0005 s: nothing was armed/,
+    );
+    expect(afterDeploy(w).filter((m) => m === "probe")).toHaveLength(1);
+    expect(w.cloud.methods()).not.toContain("start");
+  });
+
+  it("sends nothing to the Store when interrupted with a matching answer, nor arms when interrupted after", async () => {
+    const w = await seeded();
+    w.cloud.beforeCall = (_store, method) => {
+      if (method === "probe" && w.cloud.deploys.length > 0) {
+        w.ctx.signal.aborted = true;
+      }
+    };
+    expect(await rejection(locked(w.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
+    expect(afterDeploy(w)).not.toContain("bookmark");
+    expect(w.cloud.methods()).not.toContain("start");
+    const v = next(w);
+    v.cloud.beforeCall = (_store, method) => {
+      if (method === "bookmark") {
+        v.ctx.signal.aborted = true;
+      }
+    };
+    v.ctx.signal.aborted = false;
+    expect(await rejection(locked(v.ctx, (c) => measure(c, { ref: "HEAD" })))).toMatch(/interrupted/);
+    expect(v.cloud.methods()).not.toContain("start");
+  });
+
+  it("deploys the harness for its Store object to adopt each deploy at once", async () => {
+    const w = await seeded();
+    expect((await locked(w.ctx, (c) => measure(c, { ref: "HEAD" }))).verdict).toBe("pass");
+    const configs = w.cloud.deploys[0]!;
+    expect(configs.harness["durable_objects"]).toMatchObject({ code_update_strategy: { mode: "immediate" } });
   });
 
   it("arms once the Store runs this deploy's version, every version read before the arm", async () => {

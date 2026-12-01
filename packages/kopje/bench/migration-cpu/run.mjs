@@ -820,9 +820,11 @@ async function proveTail(ctx, versionId) {
 
 /**
  * The Store's probe once it runs this deploy, which it must before anything is armed: an object that kept an older
- * version would trace under that version's id. A Store object has been seen to keep the previous version a while after
- * a deploy (#1761, runs 17 and 32), so the driver probes it every `pollMs`, each call capped, for up to `versionMs`, and
- * refuses when it never does. Nothing is armed meanwhile, so no read falls in a chain's window.
+ * version would trace under that version's id. The harness is deployed for the Store to adopt it at once (cloud.mjs);
+ * should it still answer the previous version, the driver probes it every `pollMs` for up to `versionMs`, and refuses
+ * when it never does. A match counts only when it answered within its own cap and the wait's deadline, and no probe is
+ * sent past the deadline. A probe that hit its cap may still reach the Store later, inside a chain's window: then
+ * nothing is armed. Nothing is armed meanwhile, so no read falls in a chain's window.
  * @param {Ctx} ctx
  * @param {string} store
  * @param {string[]} names
@@ -838,21 +840,35 @@ async function probeOnVersion(ctx, store, names, versionId) {
     if (ctx.signal.aborted) {
       throw new Error("interrupted");
     }
-    const probe = await capped(ctx, Math.max(1, left()), (o) => probeOf(ctx, store, names, null, o));
-    if (probe !== CAPPED) {
-      if (ctx.ship.local === true || probe.version === versionId) {
-        return probe;
-      }
-      seen = probe.version;
-    }
     if (left() <= 0) {
+      break;
+    }
+    const began = ctx.clock();
+    const cap = Math.max(1, Math.ceil(Math.min(left(), ctx.timings.callMs)));
+    const probe = await capped(ctx, cap, (o) => probeOf(ctx, store, names, null, o));
+    if (ctx.signal.aborted) {
+      throw new Error("interrupted");
+    }
+    if (probe === CAPPED || ctx.clock() - began > cap) {
       throw new Error(
-        `the Store runs version ${String(seen)}, not this deploy's ${String(versionId)}, after ` +
-          `${ctx.timings.versionMs / 1000} s: nothing was armed; measure again`,
+        `a probe of the Store's version did not answer within ${cap / 1000} s, and may still reach it: nothing was ` +
+          "armed; measure again",
       );
     }
+    // A match that came after the deadline is not taken.
+    if (left() < 0) {
+      break;
+    }
+    if (ctx.ship.local === true || probe.version === versionId) {
+      return probe;
+    }
+    seen = probe.version;
     await ctx.sleep(Math.min(ctx.timings.pollMs, Math.max(0, left())));
   }
+  throw new Error(
+    `the Store runs version ${String(seen)}, not this deploy's ${String(versionId)}, after ` +
+      `${ctx.timings.versionMs / 1000} s: nothing was armed; measure again`,
+  );
 }
 
 /**
@@ -872,6 +888,9 @@ async function runPath(
   journal.phase = `armed-${path}`;
   saveJournal(ctx, journal);
   const started = ctx.now();
+  if (ctx.signal.aborted) {
+    throw new Error("interrupted");
+  }
   // The Store refuses to arm unless it runs this deploy's version.
   await fenced(ctx, journal, "start", [run, path, target.length, versionId]);
   crashPoint(ctx, `armed-${path}`);

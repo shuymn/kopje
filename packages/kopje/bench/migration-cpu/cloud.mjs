@@ -80,7 +80,13 @@ export function harnessConfig(names, ship, { build, owner, synthetic, fault, fak
     workers_dev: true,
     limits: { cpu_ms: ship.cpuMs },
     vars,
-    durable_objects: { bindings: [{ name: "KEPT", class_name: "KeptStore" }] },
+    // The Store object adopts each deploy at once. The default (deferred, up to 300 s) keeps an object that does not
+    // hibernate, such as one the driver probes, on its previous code until then (Cloudflare's "Durable Objects code
+    // updates"), and a measure arms only on this deploy's version.
+    durable_objects: {
+      bindings: [{ name: "KEPT", class_name: "KeptStore" }],
+      code_update_strategy: { mode: "immediate" },
+    },
     migrations: [{ tag: "v1", new_sqlite_classes: ["KeptStore"] }],
     tail_consumers: [{ service: names.tail }],
     version_metadata: { binding: "CF_VERSION_METADATA" },
