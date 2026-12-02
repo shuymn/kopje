@@ -4447,7 +4447,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   count each at 2^53−1, 16 JSON bytes (`test/status-bounds.test.ts`); a dump or converted row holding another value
   presents 0. _Gap:_ the decrements of an ended accepted follow (`endFollow` in `src/domain/blocks.ts`, `undoAccept`
   in `src/domain/inbox.ts`: the count less one, at least 0) do not normalize an imported value outside the range, so a
-  REAL stays REAL and a value past `MAX_ACCOUNT_COUNT` + 1 stays past it; reads present it as 0. _Enforced (main)_ for
+  REAL or a value past `MAX_ACCOUNT_COUNT` + 1 can remain one after the decrement (a REAL 0.5 becomes the integer 0,
+  but 2.5 becomes 1.5); reads present it as 0. _Enforced (main)_ for
   untrusted status counts: `statuses.untrusted_favourites_count` and
   `untrusted_reblogs_count` hold NULL or an integer from 0 to 100,000,000 (`MAX_UNTRUSTED_COUNT`, Mastodon's clamp); the
   triggers `statuses_untrusted_favourites_insert`, `statuses_untrusted_favourites_update`,
@@ -6331,13 +6332,14 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   counts, tag history, login, outbound reach (the status, its parent, quoters and followers), the send-time check, the
   personal-inbox fallback, receipts, inbound Flag objects and follow-answer discovery (`test/context-work.test.ts`,
   `test/conversations.test.ts`, `test/featured-tags.test.ts`, `test/tags.test.ts`, `test/oauth.test.ts`,
-  `test/delivery-send-check.test.ts`, `test/inbox-flag.test.ts`, `test/follow-answers.test.ts`). An inbound `Accept`
-  or `Reject` whose Follow names no follower finds our follow by its id as the smallest id among one `follows_pair`
-  point lookup per local account, each a scalar subquery, then reads that follow by its key: at most 2L + 1 rows for L
-  local accounts, whatever else `follows` holds, under any statistics a real `ANALYZE` takes; the `Accept` then adds
-  its one edge to the follower's `following_count`, reading one row, instead of recounting the follower's follows
-  (`test/inbox-accept-reads.test.ts` ("an Accept by the Follow id alone under stale statistics (RES-7)"),
-  `test/relationship-edge-plans.test.ts` ("an Accept's follow by its id alone, beside main's")). The followers' and
+  `test/delivery-send-check.test.ts`, `test/inbox-flag.test.ts`, `test/follow-answers.test.ts`). An inbound `Accept` or
+  `Reject` whose Follow names no follower finds our follow by its id as the smallest id among one `follows_pair` point
+  lookup per local account, each a scalar subquery, then reads that follow by its key: at most 2L + 1 rows for L local
+  accounts, whatever else `follows` holds, under any statistics a real `ANALYZE` takes; the `Accept`, whether its follow
+  was found by the id or by the pair, then adds its one edge to the follower's `following_count`, reading one row,
+  instead of recounting the follower's follows (`test/inbox-accept-reads.test.ts` ("an Accept under stale statistics
+  (RES-7)"), `test/relationship-edge-plans.test.ts` ("an Accept's follow by its id alone, beside main's")). The
+  followers' and
   poll voters' readers, whole and staged, judge each inbox in their projection alone (`reachInboxSql`): beside main's
   statements they return main's targets by main's plans, reading no more rows than main's (the staged pages as many),
   linear in the signer's own followers or voters as main's are and flat as other accounts' grow, under singleton
