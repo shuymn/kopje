@@ -7,8 +7,9 @@
 export const ACTOR_URI_LIMIT = 2048;
 export const STATUS_URI_LIMIT = 4096;
 // An activity id Kopje stores: a Like id (favourite_likes.uri, migration 0052_favourite_likes) and a Flag id
-// (reports.uri, migration 0054_remote_reports), each held by a CHECK for imports too; bounded as a status's uri is.
-// Mastodon sets no bound; the inbox's body bound is 1 MiB.
+// (reports.uri, migration 0054_remote_reports), each held by a CHECK for imports too; and an inbound Follow or Block
+// id (follows.uri, blocks.uri), checked at ingestion only, with no CHECK (an import or the cutover may hold a longer
+// one). Bounded as a status's uri is. Mastodon sets no bound; the inbox's body bound is 1 MiB.
 export const ACTIVITY_ID_LIMIT = 4096;
 
 // The accounts a local status addresses at most (its mentions that are not silent, which its Note's to or cc lists

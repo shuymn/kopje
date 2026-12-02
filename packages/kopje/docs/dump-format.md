@@ -228,6 +228,12 @@ legacy; an Undo naming its status removes it. A chunk holding more than four out
 including a retained URI, fails with `favourite_likes: more than 4 Like ids for one favourite`, a repeated id with
 `UNIQUE constraint failed: favourite_likes.uri`, and a longer one with `like_id_within_4096_json_bytes`.
 
+`follows.uri` and `blocks.uri` carry any value a dump or a legacy database holds, with no length bound beyond the
+row limit. Past 4,096 bytes the only sources are an import, the cutover, an inbound `Follow` or `Block` that a release
+before the inbox bounded their ids stored (at most the 1 MiB inbox body), and a local follow or block whose id was
+generated from a restored local actor uri past about 4,066 bytes. Only an import stores a value that is not valid
+UTF-8, or a BLOB.
+
 The custom emoji an object tagged are `statuses.emojis`, `status_edits.emojis` and `accounts.emojis` (migration
 `0053_custom_emoji_snapshots`): NULL for none, or a JSON array of 1 to 64 `[shortcode, url]` pairs in tag order. A
 shortcode is 1 to 128 ASCII characters of `A-Z a-z 0-9 _ + -`, each once in the array; a url is `http://` or

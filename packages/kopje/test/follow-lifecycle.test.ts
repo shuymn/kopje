@@ -3,6 +3,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import type { DeliveryOutcome } from "../src/domain/deliveries";
+import { ACTIVITY_ID_LIMIT } from "../src/platform/identity-bounds";
 import { bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { keptReject, net2Answer } from "./follow-exceptions";
@@ -1112,7 +1113,10 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     expect(lane(w)).toEqual([["Accept", F1]]);
   });
 
-  // NET-2 tests the pair shape only within 4,096 bytes: past it the Reject names another generation, and is kept.
+  // NET-2 tests the pair shape only within 4,096 bytes: past it the Reject names another generation, and is kept. The
+  // inbox ignores a Follow whose id is past ACTIVITY_ID_LIMIT (#1781), so the longer one is a follow an earlier release
+  // stored: a follow under another id whose stored id is then rewritten, as the policy's (its Accept goes with the next
+  // Follow, as every Accept does).
   it.each([
     [PAIR_SHAPE_BYTES, false],
     [PAIR_SHAPE_BYTES + 1, true],
@@ -1121,7 +1125,13 @@ describe("follow lifecycle: pair-shaped and unnamed answers against the policy",
     const id = `${prefix}${"a".repeat(bytes - prefix.length - "/alice".length)}/alice`;
     expect(new TextEncoder().encode(id).byteLength).toBe(bytes);
     const w = await setup();
-    await inbound(w, { k: "inFollow", id });
+    if (bytes > ACTIVITY_ID_LIMIT) {
+      await inbound(w, { k: "inFollow", id: F2! });
+      await sql(w.store, "UPDATE follows SET uri = ? WHERE account_id = ?", id, w.r);
+      w.policy.rl = { state: "accepted", uri: id };
+    } else {
+      await inbound(w, { k: "inFollow", id });
+    }
     await inbound(w, { k: "removeFollower" });
     await inbound(w, { k: "inFollow", id: F1! });
     expect(lane(w)).toEqual([...(kept ? [["Reject", id]] : []), ["Accept", F1]]);

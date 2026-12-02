@@ -369,6 +369,10 @@ const SAFE_INTERPOLATIONS = new Set([
   "cutSql",
   // Whether a job may run now: a predicate on its retry columns (domain/job-attempts.ts).
   "jobDueSql",
+  // A follows or blocks uri, none bounded here: whether it is an id (a predicate), and its form and its value within
+  // ACTIVITY_ID_LIMIT raw bytes (domain/retractions.ts).
+  "edgeSameSql",
+  "edgeUriSql",
   // Whether a remote media slot may be claimed, recorded or kept: a predicate (domain/remote-media.ts).
   "slotEligibleSql",
   // A snapshot's cached emoji: a JSON array of entry indexes and packed server tokens, naming no bounded column

@@ -349,8 +349,8 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
   ];
 
   // g followed and its Accept delivered, then the lane held behind a failed head.
-  async function accepted(t: T, g = followId()): Promise<string> {
-    const { id } = await followFrom(t, g);
+  async function accepted(t: T): Promise<string> {
+    const { id } = await followFrom(t);
     expect(await claimOnce(t, OK)).toEqual(["Accept"]);
     await outage(t);
     return id;
@@ -377,11 +377,14 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
   });
 
   // A Follow id too long for the pair-shape test (over ACTIVITY_ID_LIMIT bytes) is still compared in SQL, which shows
-  // that g names neither h nor the edge, so the Reject of g is kept.
+  // that g names neither h nor the edge, so the Reject of g is kept. The inbox ignores such a Follow (#1781), so g is
+  // the id an earlier release stored: the accepted follow's id is rewritten to it.
   it("keeps the Reject of a g whose id is longer than 4,096 bytes", async () => {
     const t = await setup();
-    const g = await accepted(t, `${REMOTE}/follows/${"a".repeat(4_100)}`);
+    await accepted(t);
+    const g = `${REMOTE}/follows/${"a".repeat(4_100)}`;
     expect(new TextEncoder().encode(g).length).toBeGreaterThan(ACTIVITY_ID_LIMIT);
+    await sql(t.store, "UPDATE follows SET uri = ? WHERE account_id = ?", g, t.r);
     await api(t, `/api/v1/accounts/${t.r}/remove_from_followers`);
     const h = await followFrom(t);
     expect(h.result).toMatchObject({ applied: true, reason: "followed" });

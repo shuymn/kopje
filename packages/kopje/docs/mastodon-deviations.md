@@ -3242,6 +3242,16 @@ and RES-2 in [threat-model.md](threat-model.md))
   Mastodon stores any. Every later Note of the quoting status carries the stamp, which would carry its activities
   toward the bound inboxes accept (RES-3). Accepted, 2026-11-30.
 
+### Inbound Follow and Block ids
+
+(Mastodon's `ActivityPub::Activity::Follow` and `ActivityPub::Activity::Block`; ID-7 and RES-2 in
+[threat-model.md](threat-model.md))
+
+- An inbound `Follow` or `Block` whose id is longer than 4,096 JSON-escaped UTF-8 bytes (`ACTIVITY_ID_LIMIT`) is
+  ignored: no follow, request, block, answer or retraction is recorded, and a `Block` ends no follow. Mastodon stores
+  any length (`follow.rb:14, 26, 31`; `block.rb:10, 20`). Kopje stores the id, names it in its answers and records it
+  as retracted (ID-7). The ids Mastodon and Misskey generate are far shorter. Accepted, 2026-12-03.
+
 ### Quote verification
 
 (a received quote and its stamp; Mastodon's `ActivityPub::VerifyQuoteService` and `ProcessStatusUpdateService`; VIS-28

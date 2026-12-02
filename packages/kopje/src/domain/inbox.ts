@@ -14,6 +14,7 @@ import {
   STATUSES_URI_INDEX,
 } from "../db/indexes";
 import type { Db } from "../db/sql";
+import { INBOX_BODY_LIMIT } from "../platform/body";
 import { sameOrigin } from "../platform/http-url";
 import { ACTIVITY_ID_LIMIT, withinIdentityBound } from "../platform/identity-bounds";
 import type { MaintenanceReason } from "../platform/store-errors";
@@ -28,6 +29,7 @@ import {
   statusMediaWindowSql,
   storedTime,
 } from "../platform/stored-bounds";
+import { jsonStringBytes } from "../security/html";
 import { followActivity, followAnswerActivity, followAnswerId, followUri, recordOutbound } from "./activities";
 import { instanceDomainOf } from "./actors";
 import {
@@ -162,6 +164,9 @@ import { createWalkDue } from "./reply-walk-create";
 import { fileRemoteReports } from "./reports";
 import {
   canRetract,
+  edgeIdOf,
+  edgeSameSql,
+  edgeUriSql,
   isDeleted,
   isMisskeyPairId,
   isRetracted,
@@ -170,6 +175,7 @@ import {
   retractEdge,
   retractFollow,
   retractMatched,
+  type SeekedEdge,
   type StoredEdge,
 } from "./retractions";
 import { RowBudget, totalChanges } from "./row-budget";
@@ -623,8 +629,12 @@ type Handler<T extends InboundActivity["type"]> = (
   input: HandlerInput,
 ) => ReceiveResult;
 
-// Mastodon's ActivityPub::Activity::Follow, for a local target.
+// Mastodon's ActivityPub::Activity::Follow, for a local target. A Follow whose id is past ACTIVITY_ID_LIMIT is
+// ignored before anything is read, as parseActivity refuses it (RES-2, ID-7; docs/mastodon-deviations.md).
 const follow: Handler<"Follow"> = (db, actor, activity, { now }) => {
+  if (!withinIdentityBound(activity.id, ACTIVITY_ID_LIMIT)) {
+    return ignored("id-past-bound");
+  }
   const target = localAccount(db, activity.object);
   if (target === undefined || target.suspended === 1) {
     return ignored("unknown-target");
@@ -633,11 +643,15 @@ const follow: Handler<"Follow"> = (db, actor, activity, { now }) => {
     return ignored("retracted");
   }
   // A follower that blocks the target is not refused: its Follow may arrive after its Block, and Mastodon's
-  // Follow#perform (follow.rb:18) refuses only a follower the target blocks.
-  const existing = db.first<{ id: string; state: string; uri: string | null }>(
-    "SELECT CAST(id AS TEXT) AS id, state, uri FROM follows WHERE account_id = ? AND target_account_id = ?",
+  // Follow#perform (follow.rb:18) refuses only a follower the target blocks. The edge's id stays in SQL (#1779):
+  // compared there with the new id, and counted and copied from the row (StoredEdge).
+  const existing = db.first<SeekedEdge & { state: string; same: number }>(
+    `SELECT CAST(id AS TEXT) AS id, state, ${edgeSameSql("?3")}, ${edgeUriSql("?4")}
+		FROM follows INDEXED BY follows_pair WHERE account_id = ?1 AND target_account_id = ?2`,
     actor.id,
     target.id,
+    activity.id,
+    ACTIVITY_ID_LIMIT,
   );
   const blocked = db.first(`SELECT 1 AS x WHERE ${blockedSql("?1", "?2")}`, target.id, actor.id);
   if (blocked !== undefined) {
@@ -649,7 +663,7 @@ const follow: Handler<"Follow"> = (db, actor, activity, { now }) => {
     recordFollowAnswer(db, "Reject", target, actor, activity.id, now);
     return applied("follow-rejected");
   }
-  if (existing !== undefined && existing.uri === activity.id) {
+  if (existing?.same === 1) {
     return ignored("duplicate");
   }
   // Every Follow stored from here on defines the pair's next state (its own answer, or the owner's decision on a
@@ -669,13 +683,19 @@ const follow: Handler<"Follow"> = (db, actor, activity, { now }) => {
     // A newer generation: the edge takes the new id, and the superseded one is recorded as dead, so a late Undo,
     // or a replay, of it changes nothing (ID-7). A pending request keeps waiting; an accepted follow is accepted
     // again under the new id (Mastodon's fast-forward: the follower lost track of our Accept).
-    // Checked before the cancellation, so a Follow ignored at the cap cancels nothing; then it is recorded.
-    if (existing.uri !== null && !isMisskeyPairId(existing.uri) && !canRetract(db, actor.uri, [existing.uri], now)) {
+    // Recorded when it is of the sender's origin and not a pair id (retractFollow's rule), checked before the
+    // cancellation, so a Follow ignored at the cap cancels nothing; then it is recorded.
+    const value = edgeIdOf(db, "follows", existing);
+    const stored: StoredEdge | undefined =
+      value !== undefined && sameOrigin(value, actor.uri) && !isMisskeyPairId(value)
+        ? { table: "follows", id: existing.id }
+        : undefined;
+    if (stored !== undefined && !canRetract(db, actor.uri, [], now, stored)) {
       return ignored("retraction-cap");
     }
     cancelFollowAnswers(db, answers, now);
-    if (existing.uri !== null) {
-      retractFollow(db, actor.uri, existing.uri, now);
+    if (stored !== undefined) {
+      retractEdge(db, actor.uri, stored, now);
     }
     db.run("UPDATE follows SET uri = ? WHERE id = CAST(? AS INTEGER)", activity.id, existing.id);
     if (existing.state === "pending") {
@@ -1143,8 +1163,8 @@ function undoRelationship(
   // The edge's uri is classified whole, read only within ACTIVITY_ID_LIMIT bytes, the bound of a stored activity id;
   // its bytes stay in SQL (an import's may be malformed UTF-8, which decodes lossily): whether it is the undone id is
   // compared there, and its retraction is copied from the row (retractEdge). A uri past the bound (an import's, or a
-  // Follow or Block whose id the inbox stored unbounded) is not recorded, nor taken for a pair id: the edge ends, and
-  // only the undone id is recorded (docs/threat-model.md, accepted risks).
+  // Follow or Block an earlier release stored before the inbox bounded their ids) is not recorded, nor taken for a
+  // pair id: the edge ends, and only the undone id is recorded (docs/threat-model.md, accepted risks).
   const edge = db.first<{ id: string; unnamed: number; same: number; uri: string | null }>(
     `SELECT CAST(id AS TEXT) AS id, uri IS NULL AS unnamed, coalesce(CAST(uri AS BLOB) = CAST(?3 AS BLOB), 0) AS same,
 			CASE WHEN length(CAST(uri AS BLOB)) <= ?4 THEN CAST(uri AS TEXT) END AS uri
@@ -1218,6 +1238,9 @@ function undoRelationship(
 // authorize or reject as any other. The ended follow's id is recorded as retracted, so a replayed Follow does not
 // restore it (ID-7), and its Reject withdraws it: an Accept of it still waiting is superseded, never sent (NET-2).
 const block: Handler<"Block"> = (db, actor, activity, { now }) => {
+  if (!withinIdentityBound(activity.id, ACTIVITY_ID_LIMIT)) {
+    return ignored("id-past-bound");
+  }
   const target = localAccount(db, activity.object);
   if (target === undefined) {
     return ignored("unknown-target");
@@ -1225,33 +1248,61 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
   if (isRetracted(db, actor.uri, activity.id, now)) {
     return ignored("retracted");
   }
-  const existing = db.first<{ id: string; uri: string | null }>(
-    "SELECT CAST(id AS TEXT) AS id, uri FROM blocks WHERE account_id = ? AND target_account_id = ?",
+  // The edges' ids stay in SQL (#1779): compared there with the new id, and counted and copied from the row
+  // (StoredEdge).
+  const existing = db.first<SeekedEdge & { same: number }>(
+    `SELECT CAST(id AS TEXT) AS id, ${edgeSameSql("?3")}, ${edgeUriSql("?4")}
+		FROM blocks INDEXED BY blocks_pair WHERE account_id = ?1 AND target_account_id = ?2`,
     actor.id,
     target.id,
+    activity.id,
+    ACTIVITY_ID_LIMIT,
   );
   if (existing !== undefined) {
-    if (existing.uri === activity.id) {
+    if (existing.same === 1) {
       return ignored("duplicate");
     }
     // A new id for the same block: the old one is recorded as retracted first, so a redelivery of it after an Undo
-    // of the new one does not bring the block back (ID-7). If it cannot be recorded, nothing changes.
-    if (existing.uri !== null && !retract(db, actor.uri, existing.uri, now)) {
-      return ignored("retraction-cap");
+    // of the new one does not bring the block back (ID-7). If it cannot be recorded (not TEXT, another origin, or
+    // the cap), nothing changes.
+    if (existing.form !== "none") {
+      const value = edgeIdOf(db, "blocks", existing);
+      const stored: StoredEdge = { table: "blocks", id: existing.id };
+      if (value === undefined || !sameOrigin(value, actor.uri) || !canRetract(db, actor.uri, [], now, stored)) {
+        return ignored("retraction-cap");
+      }
+      retractEdge(db, actor.uri, stored, now);
     }
     db.run("UPDATE blocks SET uri = ? WHERE id = CAST(? AS INTEGER)", activity.id, existing.id);
     return applied("block-updated");
   }
-  const accepted = db.first<{ id: string; uri: string | null }>(
-    `SELECT CAST(id AS TEXT) AS id, uri FROM follows
-		WHERE account_id = ? AND target_account_id = ? AND state = 'accepted'`,
+  const accepted = db.first<SeekedEdge>(
+    `SELECT CAST(id AS TEXT) AS id, ${edgeUriSql("?3")} FROM follows INDEXED BY follows_pair
+		WHERE account_id = ?1 AND target_account_id = ?2 AND state = 'accepted'`,
     actor.id,
     target.id,
+    ACTIVITY_ID_LIMIT,
   );
   if (accepted !== undefined) {
-    // The ended follow's generation must be recorded, or the Block changes nothing (ID-7).
-    if (accepted.uri !== null && !retractFollow(db, actor.uri, accepted.uri, now)) {
-      return ignored("retraction-cap");
+    // The ended follow's generation must be recorded, or the Block changes nothing (ID-7): a pair id needs no record
+    // (retractFollow's rule), and an id of another origin or not TEXT cannot be. The id is read once, and the Reject
+    // names it as read; one whose JSON form is past the inbox body bound (only an import's) is refused before any
+    // write, as no Follow could have carried it.
+    const value = edgeIdOf(db, "follows", accepted);
+    if (accepted.form !== "none") {
+      if (value === undefined) {
+        return ignored("retraction-cap");
+      }
+      const stored: StoredEdge | undefined = isMisskeyPairId(value) ? undefined : { table: "follows", id: accepted.id };
+      if (stored !== undefined && (!sameOrigin(value, actor.uri) || !canRetract(db, actor.uri, [], now, stored))) {
+        return ignored("retraction-cap");
+      }
+      if (jsonStringBytes(value) > INBOX_BODY_LIMIT) {
+        return ignored("id-past-bound");
+      }
+      if (stored !== undefined) {
+        retractEdge(db, actor.uri, stored, now);
+      }
     }
     removeFollow(db, actor.id, target.id);
     recordOutbound(
@@ -1261,7 +1312,7 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
         localActorUri: target.uri,
         followerUri: actor.uri,
         followerId: actor.id,
-        followUri: accepted.uri,
+        followUri: value ?? null,
         edgeId: accepted.id,
       }),
       now,
