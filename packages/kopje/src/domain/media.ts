@@ -511,8 +511,9 @@ export const startTransforms = userWriteOperation.atStoreTime("storeNow")<
   Started
 >((db, { id, monthlyTransforms, now, storeNow, restoredAt }, { accountId }) => {
   const open = db.first<{ type: string; created_at: string }>(
-    `SELECT type, created_at FROM media_attachments WHERE id = ? AND account_id = ? AND processed = 0 AND gc_at <> ?
-			AND gc_at <> ? AND type IN ('image', ?) AND created_at > ? AND meta IS NOT ?`,
+    `SELECT m.type, m.created_at FROM media_attachments m WHERE m.id = ?1 AND m.account_id = ?2 AND m.processed = 0
+			AND m.gc_at <> ?3 AND m.gc_at <> ?4 AND m.type IN ('image', ?5) AND m.created_at > ?6
+			AND NOT ${emojiReservationSql("m", "?7")}`,
     id,
     accountId,
     DOOMED_AT,

@@ -1416,6 +1416,21 @@ describe("the emoji reservation marker on imported and legacy rows (T13, T14, T1
     ]);
   });
 
+  it("starts a marked row outside the reservation shape as an unmarked one: a candidate, and one with a URL", async () => {
+    const w = await avWorld();
+    clock(AT);
+    const open = { processed: 0, gc_at: new Date(T0 + HOUR).toISOString() };
+    const candidate = await imported(w, "300000000000000006", { ...open, type: "unknown", url: "" });
+    const withUrl = await imported(w, "300000000000000007", {
+      ...open,
+      type: "image",
+      url: "https://kopje.test/media/z/full.webp",
+    });
+    for (const up of [candidate, withUrl]) {
+      expect([up.id, await startImage(w, up.id)]).toMatchObject([up.id, { value: { status: "ok" } }]);
+    }
+  });
+
   it("answers a completed row's repeated completion whatever its meta (T13)", async () => {
     const w = await avWorld();
     const up = await build(w, "image completed");
