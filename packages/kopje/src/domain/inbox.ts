@@ -816,7 +816,8 @@ type OurFollow = { id: string; follower: string };
 // By the id, the local accounts drive, each one's follow of the actor sought by follows_pair (no index holds a follow's
 // uri; local accounts are operator-sized: docs/threat-model.md, "Deployment assumptions"). The uri is not unique (an
 // import may repeat it): the follow of the follower the object names is probed first by its pair, and only when it does
-// not carry the uri does the oldest under the uri answer.
+// not carry the uri does the oldest under the uri answer: the smallest id among the local accounts' point lookups, each
+// a scalar subquery so that no statistics can plan a walk of follows (RES-7), the chosen row then read by its key.
 function ourFollowById(db: Db, actor: RemoteRow, ref: ActivityRef): OurFollow | undefined {
   if (ref.id === null) {
     return undefined;
@@ -833,10 +834,10 @@ function ourFollowById(db: Db, actor: RemoteRow, ref: ActivityRef): OurFollow | 
           ref.id,
         )) ??
     db.first<OurFollow>(
-      `SELECT CAST(f.id AS TEXT) AS id, f.account_id AS follower FROM local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX}
-				CROSS JOIN follows f INDEXED BY follows_pair ON f.account_id = l.account_id AND f.target_account_id = ?2
-				WHERE f.uri = ?1
-				ORDER BY f.id LIMIT 1`,
+      `SELECT CAST(o.id AS TEXT) AS id, o.account_id AS follower FROM follows o
+				WHERE o.id = (SELECT min((SELECT f.id FROM follows f INDEXED BY follows_pair
+						WHERE f.account_id = l.account_id AND f.target_account_id = ?2 AND f.uri = ?1))
+					FROM local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX})`,
       ref.id,
       actor.id,
     )
