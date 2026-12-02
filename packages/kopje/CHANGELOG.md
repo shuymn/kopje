@@ -164,6 +164,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Posting).
 - An `Accept` of a local quote whose stamp is longer than 4,096 bytes is ignored, and the quote stays pending
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Quote approvals).
+- An inbound `Follow` or `Block` whose id is longer than 4,096 JSON-escaped bytes is ignored: no follow, request,
+  block, answer or retraction is recorded for it, where Kopje stored an id of any length and named it in its answers
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), Inbound Follow and Block ids).
+- A `Follow` or `Block` under a new id compares the edge's stored id with it, counts it against the retraction cap and
+  records it as retracted in the Store's SQL, so an imported id that is not valid UTF-8 is recorded as its stored bytes
+  rather than as its decoded spelling, and a stored id longer than 4,096 bytes is read into the Worker only to classify
+  it. A `Block` that ends a follow whose imported id would make its `Reject` larger than the 1 MiB inbox body is
+  ignored, with nothing written, where its `Reject` was written or the activity failed.
 - An instance domain block's rule reads at most seven suffixes of a host or an account's key, however many labels it
   has: the walk starts at the key's last eight labels, the most a block can name, where it stepped through every label
   of a long key, up to 1,012 rows per key. A remote server could choose such a name for itself and make every read

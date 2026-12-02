@@ -4649,6 +4649,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   cut, and reads as '' where a converted row holds one. An inbound `Follow` or `Block` id over 4,096 JSON-escaped
   bytes (`ACTIVITY_ID_LIMIT`) is refused at ingestion (ID-7), but `follows.uri` and `blocks.uri` carry no stored bound:
   a dump, the cutover or an earlier release's inbound row may hold a longer value ([dump-format.md](dump-format.md)).
+  The inbound `Follow` and `Block` handlers compare, count and copy a stored id in SQL and read it into the Worker
+  within 4,096 raw bytes; a longer one is read whole only to classify it (its origin, a Misskey pair id) and, when a
+  `Block` ends that follow, to name it in the `Reject`, which is refused before any write past the 1 MiB inbox body
+  (an accepted limit: only an import or an earlier release's inbound row holds one).
   `test-node/bounded-columns.test.ts` fails when a column that
   keeps a read-time projection (uris included) is read outside its helper in `src/domain` or a helper is given another
   column; its header states what it checks, where it fails closed, and its known gaps. It is an architectural aid; the
