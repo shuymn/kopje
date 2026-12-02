@@ -4794,9 +4794,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   a 10,001st import", "forgets idle failing hosts SWEEP_BATCH a sweep, keeping a younger one and an unavailable one",
   "evicts the available host of the oldest day for a stop of a new host; with none, answers 409 and writes nothing").
   Retractions: _Enforced (main):_ they expire after 30 days, each
-  inbound activity sweeps 100 expired rows, and an actor has at most 10,000 live rows. Finished inbound jobs (and
+  inbound activity and inbound job round sweeps `SWEEP_BATCH` (100) expired rows, the oldest first, and an actor has at
+  most 10,000 live rows. Finished inbound jobs (and
   with them deleted actors' tombstones) expire 30 days after they finish. `test/inbox.test.ts`,
-  `test/inbox-regressions.test.ts`.
+  `test/inbox-regressions.test.ts`, `test/retraction-reads.test.ts` ("removes the oldest, the boundary's ties first in
+  key order by their bytes, and keeps live rows").
   _Enforced (main)_ for announcements: at most 1,000 kept and 16 published or scheduled (triggers and writers), 8
   reaction names per announcement, so reactions grow at most 8 rows and dismissals one per local account and
   announcement; `test/migrations.test.ts`,
@@ -6326,7 +6328,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   counts, tag history, login, outbound reach (the status, its parent, quoters and followers), the send-time check, the
   personal-inbox fallback, receipts, inbound Flag objects and follow-answer discovery (`test/context-work.test.ts`,
   `test/conversations.test.ts`, `test/featured-tags.test.ts`, `test/tags.test.ts`, `test/oauth.test.ts`,
-  `test/delivery-send-check.test.ts`, `test/inbox-flag.test.ts`, `test/follow-answers.test.ts`). The followers' and
+  `test/delivery-send-check.test.ts`, `test/inbox-flag.test.ts`, `test/follow-answers.test.ts`). The sweep of expired
+  retractions deletes one row a statement, the oldest by the walk of `inbound_retractions_expires`, by its whole key,
+  so it reads at most 2 · `SWEEP_BATCH` rows a sweep however many rows share an expiry or an actor (`sweep` in
+  `src/domain/inbox.ts`; `test/retraction-reads.test.ts` ("reads 2 rows a deleted row with …")). The followers' and
   poll voters' readers, whole and staged, judge each inbox in their projection alone (`reachInboxSql`): beside main's
   statements they return main's targets by main's plans, reading no more rows than main's (the staged pages as many),
   linear in the signer's own followers or voters as main's are and flat as other accounts' grow, under singleton
