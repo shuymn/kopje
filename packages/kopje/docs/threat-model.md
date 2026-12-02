@@ -3352,7 +3352,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `src/platform/media-files.ts`, never served) before scheduling it, and the
   rebuild counts readiness only from it: an unpublished flag from before it is not ready, and maintenance settles from
   the later of its start and the restore. An import reset or cutover reset never writes the maintenance flag, so they
-  leave no stale start. Per row the other steps are bounded: two R2 reads, six Images calls and five Store calls, each
+  leave no stale start. Per row the other steps are bounded: two R2 reads, six Images calls and five Store calls (a row
+  whose preview facts are recorded from its `small`: two R2 heads, a custom emoji's ranged read and `info()`, and two
+  Store calls), each
   given up a minute before the renewed 10-minute lease ends. As defence in depth the rebuild records the row before it
   writes the files and, once both writes have completed, asks whether the row is still live, deleting the files it wrote
   if not. It deletes nothing else. `test/media-rebuild.test.ts` ("leaves out remote, doomed and unfinished rows", "runs
@@ -3372,9 +3374,21 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   preview adopts the object stored last and brings the row's metadata into agreement, or gives the row the poster when
   that object's size does not fit the row's metadata, and a row left with the poster is processed again only by
   `--stills`: `test/media-rebuild-av.test.ts` ("converges when an earlier holder's still put
-  lands over the small a later call recorded"). An image's files: re-encodes of the same original through the same
-  checks, but the row's preview dimensions or blurhash can be left disagreeing with the stored `small`, which a later
-  run skips; this is pre-existing (#1835).
+  lands over the small a later call recorded"). An image's `small` carries `{width, height, blurhash}` of its own
+  encode (the hash only when one was measured from the RGBA output of the same input and transformation, otherwise
+  empty). The first rebuild call that handles the row once every put has landed, and finds that metadata disagreeing
+  with the row, records the file's edges and any measured hash in the Store (`recordRebuildSmall`), with no Images call,
+  charge or R2 write; every later call skips the row. Where the served `small` carries no measured hash, the row keeps
+  the hash it had, a preview's of the same original, as after any failed RGBA output: `test/media-rebuild.test.ts`
+  ("converges when an earlier holder's preview lands after the later call's", "takes a late preview's edges but no
+  unmeasured hash", "reconciles a preview that lands after a call passed the row"). A `small` without that metadata is
+  skipped whatever the row says: an upload's (its puts settle before the row is complete, so nothing overlaps them), one
+  written before this version, or by an earlier version during the deploy; so is a row that had such a `small` and no
+  `full` when a call recorded it and lost its lease with its `full` put pending, which then landed. A `small` whose
+  metadata is not a valid set, or a row whose `meta` cannot take the facts in place (not an object, more than one
+  `small` member, or past `MEDIA_META_BYTES`), is rebuilt and charged as a row missing a file, and only that `small`
+  gets the metadata. An image's `full` is a re-encode of the same original through the same checks, and its recorded
+  size and animated flag can still be left disagreeing with it.
   A video or audio row (`src/mastodon/media-rebuild-av.ts`, #1828) is rebuilt under the same lease and fences, one a
   call, within `REBUILD_AV_MS` (120 s, its stages bounded at 60, 60 and 75 s). Its `files/<token>/full` is the original
   read once and streamed through the output verifier (`avVerifier`, MEDIA-3) into the put; the last chunk is held until
@@ -4376,9 +4390,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `media_attachments_blurhash_update` of migration `0065_media_blurhash` refuse any other value, imports included,
   judged by storage class, bytes, NUL, the characters, then the size flag and length (`blurhashPastBoundSql` in
   `src/platform/stored-bounds.ts`). The writers (`mediaOf` in `src/federation/remote-status.ts` for remote media,
-  `completeMedia` in `src/domain/media.ts` and `recordRebuild` in `src/domain/media-rebuild.ts` for a local upload's
-  preview blurhash, in the Store) keep a value through `storedBlurhash`, which shares the acceptance rule, and store
-  none for any other (the rebuild then keeps the stored one), so the row is never refused for it; the presenter applies
+  `completeMedia` in `src/domain/media.ts`, and `recordRebuild` and `recordRebuildSmall` in
+  `src/domain/media-rebuild.ts` for a local upload's preview blurhash, in the Store) keep a value through
+  `storedBlurhash`, which shares the acceptance rule, and store none for any other (the rebuild then keeps the stored
+  one), so the row is never refused for it; the presenter applies
   `storedBlurhash` again to every stored and snapshot value (`test/migrations.test.ts` ("0065_media_blurhash"),
   `test/stored-bounds.test.ts` ("media blurhash"), `test/inbox-statuses.test.ts` ("remote media URLs and blurhash"),
   `test/dump-import.test.ts` ("round-trips media blurhash")).

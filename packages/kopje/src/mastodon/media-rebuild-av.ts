@@ -139,7 +139,9 @@ function stillFailure(made: Extract<StillOutcome, { ok: false }>): Fallback | Av
 // A still's geometry and blurhash, as recorded and as the small's metadata says.
 type StillFacts = Size & { blurhash: string | null };
 
-function metadataOf(facts: StillFacts): Record<string, string> {
+// The `small` metadata of a preview's facts ("" for no blurhash); an image's `small` carries it too (media-rebuild.ts
+// smallMetadata).
+export function metadataOf(facts: StillFacts): Record<string, string> {
   return { width: String(facts.width), height: String(facts.height), blurhash: facts.blurhash ?? "" };
 }
 
