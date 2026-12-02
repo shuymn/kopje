@@ -898,17 +898,18 @@ const accept: Handler<"Accept"> = (db, actor, activity, { now }) => {
     new Date(now).toISOString(),
     edge.id,
   );
+  if (changed === 0) {
+    return ignored("duplicate");
+  }
   // The one edge it accepted, not a recount of the follower's edges (RES-7): the follower is local (both lookups find
   // only local followers), the target remote, whose counts are its server's. The stored count as presented, so the
   // result is an integer within storedCount's range whatever an import stored (docs/threat-model.md, "account counts").
-  if (changed > 0) {
-    db.run(
-      `UPDATE accounts SET following_count = min(${presentedCountSql("following_count")} + 1, ${MAX_ACCOUNT_COUNT})
-				WHERE id = ? AND domain IS NULL`,
-      edge.follower,
-    );
-  }
-  return changed > 0 ? applied("follow-accepted") : ignored("duplicate");
+  db.run(
+    `UPDATE accounts SET following_count = min(${presentedCountSql("following_count")} + 1, ${MAX_ACCOUNT_COUNT})
+			WHERE id = ? AND domain IS NULL`,
+    edge.follower,
+  );
+  return applied("follow-accepted");
 };
 
 // Mastodon's Reject removes our Follow, including an accepted one; quote handling: quotes.ts rejectOurQuote.
