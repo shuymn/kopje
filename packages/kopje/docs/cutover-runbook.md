@@ -453,7 +453,10 @@ kopje-admin media-rebuild
 
 It re-encodes each such original as an upload is, writes `files/<token>/{full,small}`, corrects the row's sizes in
 `meta` (the conversion took them from the image header, which ignores EXIF rotation) and records its preview's blurhash;
-rows whose files exist are skipped, so it can be run again. Its writes are the only ones the unpublished Store admits,
+rows whose files exist are skipped, so it can be run again. The exception is a row whose preview an earlier rebuild
+wrote and whose recorded size or blurhash disagrees with it: that row takes the preview's values without re-encoding or
+charging, and counts as `built`. A preview with unreadable rebuild metadata is re-encoded and charged as a missing
+file. Its writes are the only ones the unpublished Store admits,
 and only for the Access admin. It runs only while the Store refuses other writes, as here (an unpublished import needs
 no wait), so nothing deletes media meanwhile, and one call at a time under a lease: while a call holds it the Store
 refuses `import`, `import-reset`, `cutover reset`, `publish` and leaving maintenance (`rebuild-in-progress`; wait until
