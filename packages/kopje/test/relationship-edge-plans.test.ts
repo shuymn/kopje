@@ -12,8 +12,8 @@ import { migratedStore } from "./helpers";
 import { LOCAL } from "./inbox-helpers";
 import { PUBLIC } from "./inbox-status-helpers";
 import { singletonStatistics } from "./plan-audit-store";
-import { expectBeside, PlanWitness } from "./plan-witness";
-import { type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
+import { expectBeside, PlanWitness, STATISTICS } from "./plan-witness";
+import { localAccounts, type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 
 // RES-7 witnesses of the edges a relationship, an answered follow request and an inbound activity read by their keys
 // (follows_pair, follows_accepted, blocks_pair, mutes_pair, favourites_pair, favourite_likes_uri and
@@ -33,7 +33,6 @@ const BOB_URI = "https://far.example/users/bob";
 const STATUS = "920000000000000000";
 const STATUS_URI = "https://kopje.test/ap/o/viewer1";
 const AT = new Date(NOW).toISOString();
-const STATISTICS = ["singleton", "analyzed"] as const;
 // Neighbours per side: each side's accepted follows of the viewer past ACCOUNT_RECENT_LIMIT (5,000), so the following
 // search's first source is full of the lower side's in either world.
 const FEW = 7_800;
@@ -672,26 +671,10 @@ describe("an Accept's follow by its id alone, beside main's", () => {
 
   async function accepted(statistics: (typeof STATISTICS)[number], uri: string) {
     const store = await migratedStore();
+    // VIEWER, OTHER, L3 and L4.
+    await localAccounts({ store }, 4, BigInt(VIEWER));
     return runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
-      for (const [id, name] of [
-        [VIEWER, "viewer"],
-        [OTHER, "other"],
-        [L3, "l3"],
-        [L4, "l4"],
-      ]) {
-        sql.exec(
-          "INSERT INTO accounts (id, uri, username) VALUES (?, ?, ?)",
-          id,
-          `https://kopje.test/ap/users/${name}`,
-          name,
-        );
-        sql.exec(
-          `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, ?, X'00', X'00', 'k')`,
-          id,
-          `${name}@example.com`,
-        );
-      }
       for (const [id, name] of [
         [BOB, "bob"],
         [CAROL, "carol"],
@@ -723,24 +706,11 @@ describe("an Accept's follow by its id alone, beside main's", () => {
         statistics,
         expected: ["a099efaec4b6c8dd"],
         populations: {},
-        run: (view, transact) =>
-          receiveActivity.run(
-            view,
-            {
-              now: NOW,
-              storeNow: NOW,
-              origin: LOCAL,
-              actorUri: BOB_URI,
-              actor: null,
-              actorRevision: null,
-              activity: {
-                type: "Accept",
-                id: `${BOB_URI}#accept`,
-                object: { id: uri, type: "Follow", actor: null, object: BOB_URI },
-              },
-            },
-            transact,
-          ),
+        run: inbound({
+          type: "Accept",
+          id: `${BOB_URI}#accept`,
+          object: { id: uri, type: "Follow", actor: null, object: BOB_URI },
+        }),
       });
       const follows = sql
         .exec<{ id: number; state: string }>("SELECT id, state FROM follows ORDER BY id")

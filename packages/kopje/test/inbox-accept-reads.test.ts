@@ -6,7 +6,7 @@ import { MAX_ACCOUNT_COUNT } from "../src/platform/stored-bounds";
 import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { LOCAL } from "./inbox-helpers";
-import { type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
+import { localAccounts, type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 
 // #1789: an Accept of a local account's Follow finds the follow by a point lookup per local account (ourFollowById,
 // src/domain/inbox.ts), and the follower's following count gains the one edge the Accept moved from pending to
@@ -16,7 +16,8 @@ const VIEWER = "600000000000000001";
 const OTHER = "600000000000000002";
 const BOB = "550000000000000000";
 const BOB_URI = "https://far.example/users/bob";
-const FOLLOW = "https://kopje.test/ap/users/viewer#follows/1";
+const VIEWER_URI = "https://kopje.test/ap/users/local0";
+const FOLLOW = `${VIEWER_URI}#follows/1`;
 const GROWN = 10_000;
 
 // The Follow the Accept embeds names no follower, so the lookup by the id alone answers.
@@ -31,30 +32,18 @@ const ACCEPT: InboundActivity = {
 const PAIR_ACCEPT: InboundActivity = {
   type: "Accept",
   id: `${BOB_URI}#accept`,
-  object: { id: FOLLOW, type: "Follow", actor: "https://kopje.test/ap/users/viewer", object: BOB_URI },
+  object: { id: FOLLOW, type: "Follow", actor: VIEWER_URI, object: BOB_URI },
 };
 
-// Five local accounts, bob (remote), and the viewer's pending follow of bob under FOLLOW.
+// Five local accounts from VIEWER (local0) and OTHER (local1) on, bob (remote), and the viewer's pending follow of bob
+// under FOLLOW.
+async function world() {
+  const store = await migratedStore();
+  await localAccounts({ store }, 5, BigInt(VIEWER));
+  return store;
+}
+
 function build(db: SqlStorage): void {
-  for (const [id, name] of [
-    [VIEWER, "viewer"],
-    [OTHER, "other"],
-    ["600000000000000003", "l3"],
-    ["600000000000000004", "l4"],
-    ["600000000000000005", "l5"],
-  ]) {
-    db.exec(
-      "INSERT INTO accounts (id, uri, username) VALUES (?, ?, ?)",
-      id,
-      `https://kopje.test/ap/users/${name}`,
-      name,
-    );
-    db.exec(
-      `INSERT INTO local_accounts (account_id, email, privkey, privkey_salt, pubkey) VALUES (?, ?, X'00', X'00', 'k')`,
-      id,
-      `${name}@example.com`,
-    );
-  }
   db.exec(
     "INSERT INTO accounts (id, uri, username, domain, inbox_url) VALUES (?, ?, 'bob', 'far.example', 'https://far.example/inbox')",
     BOB,
@@ -68,18 +57,15 @@ function build(db: SqlStorage): void {
   );
 }
 
-function accept(
-  db: SqlStorage,
-  state: DurableObjectState,
-  plans: PlannedStatement[] = [],
-  pattern = /./,
-  activity = ACCEPT,
-) {
-  return receiveActivity.run(
-    plannedSql(db, pattern, plans),
+// The Accept received, and the statements matching `pattern` it ran.
+function accept(state: DurableObjectState, pattern: RegExp, activity = ACCEPT) {
+  const plans: PlannedStatement[] = [];
+  const result = receiveActivity.run(
+    plannedSql(state.storage.sql, pattern, plans),
     { now: NOW, storeNow: NOW, origin: LOCAL, actorUri: BOB_URI, actor: null, actorRevision: null, activity },
     (fn) => state.storage.transactionSync(fn),
   );
+  return { result, plans };
 }
 
 const LOOKUP = /SELECT min\(\(SELECT f\.id FROM follows f INDEXED BY follows_pair/;
@@ -90,7 +76,7 @@ const INCREMENT = /UPDATE accounts SET following_count = /;
 // pair.
 describe("an Accept under stale statistics (RES-7)", () => {
   async function measured(grow: boolean, path: "id" | "pair") {
-    const store = await migratedStore();
+    const store = await world();
     return runInDurableObject(store, (_instance, state) => {
       const db = state.storage.sql;
       build(db);
@@ -123,8 +109,7 @@ describe("an Accept under stale statistics (RES-7)", () => {
         follows("310000000000000000", VIEWER, "accepted");
       }
       const grown = db.exec<{ n: number }>("SELECT count(*) AS n FROM follows").one().n;
-      const plans: PlannedStatement[] = [];
-      const result = accept(db, state, plans, /./, path === "pair" ? PAIR_ACCEPT : ACCEPT);
+      const { result, plans } = accept(state, /./, path === "pair" ? PAIR_ACCEPT : ACCEPT);
       const count = db.exec<{ n: number }>("SELECT following_count AS n FROM accounts WHERE id = ?", VIEWER).one().n;
       return { result, count, plans, grown };
     });
@@ -169,7 +154,7 @@ describe("an Accept's following count", () => {
   type Stored = { type: string; value: number | string };
 
   async function accepted(stored: string, pending = true) {
-    const store = await migratedStore();
+    const store = await world();
     return runInDurableObject(store, (_instance, state) => {
       const db = state.storage.sql;
       build(db);
@@ -187,8 +172,7 @@ describe("an Accept's following count", () => {
           )
           .toArray();
       const before = read();
-      const plans: PlannedStatement[] = [];
-      const result = accept(db, state, plans, INCREMENT);
+      const { result, plans } = accept(state, INCREMENT);
       const after = read();
       const viewer = (rows: typeof before): Stored => {
         const row = rows.find((r) => r.id === VIEWER)!;
@@ -220,7 +204,6 @@ describe("an Accept's following count", () => {
     expect(r.increments).toBe(1);
   });
 
-  // The guarded branch ran: the Accept found the follow and answered it as a duplicate.
   it("a redelivered Accept changes no count", async () => {
     const r = await accepted("4", false);
     expect(r.result).toMatchObject({ applied: false, reason: "duplicate" });
@@ -230,15 +213,18 @@ describe("an Accept's following count", () => {
   });
 
   it.each<[string, Stored, Stored]>([
-    ["the largest", { type: "integer", value: MAX_ACCOUNT_COUNT }, { type: "integer", value: MAX_ACCOUNT_COUNT }],
+    [
+      String(MAX_ACCOUNT_COUNT),
+      { type: "integer", value: MAX_ACCOUNT_COUNT },
+      { type: "integer", value: MAX_ACCOUNT_COUNT },
+    ],
     [String(MAX_ACCOUNT_COUNT + 1), { type: "integer", value: MAX_ACCOUNT_COUNT + 1 }, { type: "integer", value: 1 }],
     ["'5x'", { type: "text", value: "5x" }, { type: "integer", value: 1 }],
     ["2.5", { type: "real", value: 2.5 }, { type: "integer", value: 1 }],
     ["-5", { type: "integer", value: -5 }, { type: "integer", value: 1 }],
     ["X'35'", { type: "blob", value: "35" }, { type: "integer", value: 1 }],
   ])("stored %s: an integer within the stored range", async (stored, before, after) => {
-    const literal = stored === "the largest" ? String(MAX_ACCOUNT_COUNT) : stored;
-    const r = await accepted(literal);
+    const r = await accepted(stored);
     expect(r.result).toMatchObject({ applied: true, reason: "follow-accepted" });
     expect([r.before, r.after]).toEqual([before, after]);
     expect(r.unchanged).toEqual(r.expected);
