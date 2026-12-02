@@ -499,8 +499,8 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       return `${head}${"a".repeat(bytes - head.length)}`;
     };
     // The edge's uri is classified whole within ACTIVITY_ID_LIMIT bytes: of r's origin it is recorded, so it applies no
-    // more; a pair id is not. Past the bound nothing is recorded for it, so it applies again, and the Undo needs only
-    // its own id's place under the cap (docs/threat-model.md, accepted risks).
+    // more; a pair id is not. Past the bound nothing is recorded for it, and the Undo needs only its own id's place
+    // under the cap (docs/threat-model.md, accepted risks); a replay under it is ignored at ingestion (#1781).
     it.each([
       ["Follow", "of r's origin by its userinfo", ACTIVITY_ID_LIMIT, true, "follows", userinfo],
       ["Block", "of r's origin by its userinfo", ACTIVITY_ID_LIMIT, true, "blocks", userinfo],
@@ -521,7 +521,11 @@ describe("ID-6: an Undo ends what its undone activity's object names", () => {
       expect(await sql(t.store, `SELECT 1 FROM ${table} WHERE account_id = ?`, t.r)).toEqual([]);
       expect(await retractions(t)).toEqual((recorded ? [other, uri] : [other]).toSorted());
       expect(await receive(t.store, t.rUri, { id: uri, type, object: t.aliceUri })).toMatchObject(
-        recorded ? { applied: false, reason: "retracted" } : { applied: true },
+        recorded
+          ? { applied: false, reason: "retracted" }
+          : bytes > ACTIVITY_ID_LIMIT
+            ? { applied: false, reason: "id-past-bound" }
+            : { applied: true },
       );
     });
 

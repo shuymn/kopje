@@ -623,8 +623,12 @@ type Handler<T extends InboundActivity["type"]> = (
   input: HandlerInput,
 ) => ReceiveResult;
 
-// Mastodon's ActivityPub::Activity::Follow, for a local target.
+// Mastodon's ActivityPub::Activity::Follow, for a local target. A Follow whose id is past ACTIVITY_ID_LIMIT is
+// ignored before anything is read, as parseActivity refuses it (RES-2, ID-7; docs/mastodon-deviations.md).
 const follow: Handler<"Follow"> = (db, actor, activity, { now }) => {
+  if (!withinIdentityBound(activity.id, ACTIVITY_ID_LIMIT)) {
+    return ignored("id-past-bound");
+  }
   const target = localAccount(db, activity.object);
   if (target === undefined || target.suspended === 1) {
     return ignored("unknown-target");
@@ -1216,8 +1220,12 @@ function undoRelationship(
 // UnfollowService#unfollow! answers a remote follower of a local account (unfollow_service.rb:35-36), the local
 // account's follow and request end, then the block is recorded. The blocker's pending request stays, for the owner to
 // authorize or reject as any other. The ended follow's id is recorded as retracted, so a replayed Follow does not
-// restore it (ID-7), and its Reject withdraws it: an Accept of it still waiting is superseded, never sent (NET-2).
+// restore it (ID-7), and its Reject withdraws it: an Accept of it still waiting is superseded, never sent (NET-2). A
+// Block whose id is past ACTIVITY_ID_LIMIT is ignored, as a Follow's is.
 const block: Handler<"Block"> = (db, actor, activity, { now }) => {
+  if (!withinIdentityBound(activity.id, ACTIVITY_ID_LIMIT)) {
+    return ignored("id-past-bound");
+  }
   const target = localAccount(db, activity.object);
   if (target === undefined) {
     return ignored("unknown-target");

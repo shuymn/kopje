@@ -7,6 +7,7 @@ import { parseActivity } from "../src/federation/inbound";
 import type { LegacyInboxMessage } from "../src/federation/legacy-inbox";
 import { handleQueue } from "../src/jobs/queue";
 import { createMaintenanceWorker, type MaintenanceSnapshot, SPOOL_QUEUE_BINDING } from "../src/maintenance";
+import { ACTIVITY_ID_LIMIT, withinIdentityBound } from "../src/platform/identity-bounds";
 import { DRAIN_LEASE_MS } from "../src/platform/store-admin";
 import type { StoreStub } from "../src/platform/store-client";
 import { type AccessTeam, adminClaims, adminHarness, adminTeam, setTeamAccess } from "./access-helpers";
@@ -492,6 +493,31 @@ describe("the rollback drain (OPS-9)", () => {
     expect(r.kopje.pending).toEqual([]);
     expect((await r.drain()).body).toMatchObject({ sent: 0, unverified: 3, waiting: null });
     expect(r.handed).toEqual([]);
+  });
+
+  // #1781: Kopje's inbox ignores a Follow whose id is past ACTIVITY_ID_LIMIT, but the rollback returns the instance to
+  // legacy and its rules, so the verifier hands it on (inbound.ts verifySpooledRequest); Kopje stores nothing of it.
+  it("hands a Follow whose id is past ACTIVITY_ID_LIMIT to legacy, storing nothing of it", async () => {
+    const store = await importedStore();
+    const r = await rollback(store);
+    const relationships = async () => ({
+      follows: await sql(store, "SELECT * FROM follows ORDER BY id"),
+      blocks: await sql(store, "SELECT * FROM blocks ORDER BY id"),
+      outbound: await sql(store, "SELECT * FROM outbound_activities ORDER BY id"),
+      retractions: await sql(store, "SELECT * FROM inbound_retractions ORDER BY actor_uri, target_uri"),
+    });
+    const before = await relationships();
+    const long = { ...follow(r.carol.uri, 1), id: `${r.carol.uri}#follows/${"a".repeat(ACTIVITY_ID_LIMIT)}` };
+    expect(withinIdentityBound(long.id, ACTIVITY_ID_LIMIT)).toBe(false);
+    await r.spool("/ap/users/alice/inbox", long);
+    await r.consume();
+    expect((await store.cutoverStatus(BUILD)).journal.pending).toBe(1);
+    expect((await r.drain()).body).toMatchObject({ sent: 1, waiting: null });
+    r.ackLegacy();
+    expect((await r.drain()).body).toMatchObject({ sent: 0, journal: { pending: 0, sending: 0, done: 1 } });
+    expect(r.handed.map((m) => m.activity.id)).toEqual([long.id]);
+    expect((await store.cutoverStatus(BUILD)).journal).toMatchObject({ pending: 0, done: 1 });
+    expect(await relationships()).toEqual(before);
   });
 
   it("journals nothing once the instance is published: the Queue holds the requests as in maintenance", async () => {

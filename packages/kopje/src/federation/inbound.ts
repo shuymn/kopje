@@ -410,9 +410,11 @@ function activityOf(
     return object === null ? null : { type: "Like", id, object };
   }
   switch (type) {
+    // A Follow or a Block whose id is past ACTIVITY_ID_LIMIT is unsupported: its id is stored, named in the answers
+    // and recorded as retracted (ID-7, RES-2; docs/mastodon-deviations.md). The Store checks it again.
     case "Follow":
     case "Block":
-      return object === null ? null : { type, id, object };
+      return object === null || !withinIdentityBound(id, ACTIVITY_ID_LIMIT) ? null : { type, id, object };
     // An Accept of a QuoteRequest names the stamp it grants in result (Accept#accept_quote!: its first value, by id).
     case "Accept": {
       const result: unknown = Array.isArray(json.result) ? json.result[0] : json.result;
@@ -1542,10 +1544,11 @@ export async function verifySpooledRequest(
   if (!isObject(json) || refusal !== null) {
     return { ok: false, transient: false, reason: "not-an-object" };
   }
-  // What Kopje's inbox would ignore is not handed to the legacy instance either, and what it reads is read alike: a
-  // FeatureRequest that names no actor takes the one its signature's key id names, as parseActivity reads it on the
-  // inbox. The key-owner rule below refuses any other owner of the key, which the inbox refuses for such a request too
-  // (receiveInbound).
+  // What Kopje's inbox would ignore is not handed to the legacy instance either, except a Follow or a Block whose id
+  // is past ACTIVITY_ID_LIMIT: the rollback returns the instance to legacy, whose rules take it. What it reads is read
+  // alike: a FeatureRequest that names no actor takes the one its signature's key id names, as parseActivity reads it
+  // on the inbox. The key-owner rule below refuses any other owner of the key, which the inbox refuses for such a
+  // request too (receiveInbound).
   const envelope = await activityEnvelope(json, {}, signerOf(signatureKeyId(headers)));
   if (!envelope.ok) {
     return { ok: false, transient: false, reason: envelope.reason };
