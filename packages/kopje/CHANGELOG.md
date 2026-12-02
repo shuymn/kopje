@@ -123,6 +123,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   thumbnail, or completed, even if the Store's clock reads earlier during the deletion or a cancelled scheduled post
   held the upload. A failed sweep keeps its claim, and a later one finishes it. Writes already under way when the
   sweep selects are not stopped ([docs/threat-model.md](docs/threat-model.md), MEDIA-2).
+- An emoji upload's decision to start writing its files counts from the Worker's own clock reading before the
+  reservation, as a media upload's does, so a Store clock off the Worker's no longer moves it. The Store's completion
+  deadline is unchanged.
 - A new local account, the setup's admin or an invited identity's, counts as active from the UTC day it is made in
   `/api/v2/instance`'s `usage.users.active_month` and NodeInfo's `activeMonth` and `activeHalfyear`, as Mastodon counts
   the sign-up's login. Earlier it counted only from its first authenticated request. An account made before this

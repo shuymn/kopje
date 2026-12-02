@@ -8,6 +8,7 @@ import { localEmojiSnapshot, localEmojiTags } from "../src/domain/custom-emojis"
 import { adminEmojis, completeEmoji, customEmojis } from "../src/domain/local-emojis";
 import { expiredMedia, purgeMedia, WRITE_WINDOW_MS } from "../src/domain/media";
 import { REBUILD_SETTLE_MS, rebuildCandidates } from "../src/domain/media-rebuild";
+import { uploadEmoji } from "../src/mastodon/emoji-upload";
 import { reconcileMedia, sweepMedia } from "../src/mastodon/media";
 import { rebuildMedia } from "../src/mastodon/media-rebuild";
 import { EMOJI_IMAGE_LIMIT, EMOJI_PREVIEW_LIMIT } from "../src/platform/emoji-image";
@@ -310,6 +311,7 @@ async function reserveCall(store: StoreStub, email: string) {
     shortcode: "aa",
     replace: false,
     limit: 5000,
+    now: Date.now(),
   });
 }
 
@@ -322,6 +324,7 @@ describe("emoji completion", () => {
       shortcode: "late",
       replace: false,
       limit: 5000,
+      now: Date.now(),
     });
     if (!reserved.ok) {
       throw new Error(reserved.code);
@@ -535,6 +538,7 @@ describe("POST /admin/emojis", () => {
         shortcode: "aa",
         replace: false,
         limit: 5000,
+        now: Date.now(),
       });
       expect(reserved).toMatchObject({ ok: false, code: "wrong-authority" });
       expect(
@@ -846,5 +850,141 @@ describe("an emoji while video and audio uploads are active", () => {
     expect(await addEmoji(store, "clip", { image: video })).toMatchObject({ ok: false, code: "invalid-image" });
     expect(await sql(store, "SELECT id FROM media_attachments")).toEqual([]);
     expect(await sql(store, "SELECT media_id FROM media_processing")).toEqual([]);
+  });
+});
+
+// #1843 item 2 (MEDIA-2): the route starts its batch of three puts only while its own elapsed time since the reading it
+// takes right before reserveEmoji is below WRITE_WINDOW_MS, whatever the Store's clock is off by (d, the Worker's clock
+// less the Store's) or the reservation took (q, from the reading to the Store's stamp). The Store's completion limit,
+// its created_at plus WRITE_WINDOW_MS, is unchanged. Each clock is set by phase: at the end of inspectImage (the
+// Worker's at `inspect` past the start), as the Store stamps the reservation (q later), and at the end of
+// processImage (the Worker's at the reading plus `elapsed`).
+describe("an emoji upload's write start, on the route's clock", () => {
+  const SECOND = 1000;
+  const MINUTE = 60 * SECOND;
+  const W = WRITE_WINDOW_MS;
+
+  type Phases = {
+    // The Worker's clock less the Store's.
+    d: number;
+    elapsed: number;
+    q?: number;
+    inspect?: number;
+    // The Worker's clock at the start (default NOW + 1 h); the Store's is it less d.
+    start?: number;
+    // The Store's clock at the completion, when not the Worker's less d.
+    storeAtCompletion?: number;
+  };
+
+  async function upload(p: Phases) {
+    const { store } = await emojiStore();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let worker = p.start ?? NOW + 60 * MINUTE;
+      vi.setSystemTime(worker - p.d);
+      let reading: number | null = null;
+      let inspected = false;
+      const codec = new TestCodec();
+      const phased = {
+        info: async (input: Uint8Array) => {
+          const info = await codec.info(input);
+          if (!inspected) {
+            inspected = true;
+            worker += p.inspect ?? 0;
+            vi.setSystemTime(worker - p.d);
+          }
+          return info;
+        },
+        encode: async (input: Uint8Array, options: EncodeOptions) => {
+          const output = await codec.encode(input, options);
+          worker = reading! + p.elapsed;
+          vi.setSystemTime(p.storeAtCompletion ?? worker - p.d);
+          return output;
+        },
+      };
+      let completions = 0;
+      const stub = store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      const proxied = new Proxy(store, {
+        get(_target, key: string) {
+          return async (...args: unknown[]) => {
+            if (key === "reserveEmoji") {
+              reading = worker;
+              vi.setSystemTime(Date.now() + (p.q ?? 0));
+            }
+            if (key === "completeEmoji") {
+              completions++;
+            }
+            return stub[key]!(...args);
+          };
+        },
+      });
+      const puts: string[] = [];
+      const bucket = new Proxy(env.MEDIA, {
+        get(target, property) {
+          if (property === "put") {
+            return (key: string, ...rest: unknown[]) => {
+              puts.push(key);
+              return (target.put as (...a: unknown[]) => Promise<unknown>)(key, ...rest);
+            };
+          }
+          const value = Reflect.get(target, property) as unknown;
+          return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+      const result = await uploadEmoji(
+        {
+          build: BUILD,
+          store: proxied,
+          bucket,
+          images: phased,
+          now: () => worker,
+          authority: ACCESS,
+          monthlyTransforms: 5000,
+          token: "t".repeat(43),
+        },
+        { shortcode: "phased", image: base64(await pngOf(16, 16)) },
+      );
+      return { store, result: result.ok ? "ok" : result.code, puts: puts.length, completions };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([
+    ["the Store's clock 5 s behind", { d: 5 * SECOND, elapsed: W - 2 * SECOND }, "ok", 3],
+    ["the Store's clock 5 s ahead", { d: -5 * SECOND, elapsed: W + SECOND }, "upload-expired", 0],
+    ["the Store's clock 10 min behind", { d: 10 * MINUTE, elapsed: 6 * MINUTE }, "ok", 3],
+    ["the Store's clock 10 min ahead", { d: -10 * MINUTE, elapsed: W + SECOND }, "upload-expired", 0],
+    ["a stamp 3 s late", { d: 0, q: 3 * SECOND, elapsed: W + SECOND }, "upload-expired", 0],
+    ["at the boundary", { d: 0, elapsed: W }, "upload-expired", 0],
+    ["the reading after inspectImage", { d: 0, inspect: 2 * MINUTE, elapsed: W - MINUTE }, "ok", 3],
+  ] as const)("%s", async (_name, phases, result, puts) => {
+    const run = await upload(phases);
+    expect({ result: run.result, puts: run.puts, completions: run.completions }).toEqual({
+      result,
+      puts,
+      completions: puts === 0 ? 0 : 1,
+    });
+  });
+
+  it("charges the month of the Store's time and stamps its time, the Worker past midnight", async () => {
+    const storeAt = Date.parse("2026-12-31T23:59:59.000Z");
+    const workerAt = Date.parse("2027-01-01T00:00:05.000Z");
+    const run = await upload({ start: workerAt, d: workerAt - storeAt, elapsed: SECOND });
+    expect(run.result).toBe("ok");
+    expect(
+      await sql(run.store, "SELECT name FROM kopje_state WHERE name LIKE 'images_transforms:%' ORDER BY name"),
+    ).toEqual([{ name: "images_transforms:2026-12" }]);
+    expect(await sql(run.store, "SELECT created_at FROM media_attachments")).toEqual([
+      { created_at: "2026-12-31T23:59:59.000Z" },
+    ]);
+  });
+
+  it("reaches the Store's completion limit after the batch: refused, abandoned, the keys deleted", async () => {
+    const start = NOW + 60 * MINUTE;
+    const run = await upload({ start, d: 0, elapsed: W - SECOND, storeAtCompletion: start + W + SECOND });
+    expect(run).toMatchObject({ result: "upload-expired", puts: 3, completions: 1 });
+    expect(await sql(run.store, "SELECT processed, url FROM media_attachments")).toEqual([{ processed: 1, url: "" }]);
+    expect(await r2Keys("files/" + "t".repeat(43))).toEqual([]);
   });
 });

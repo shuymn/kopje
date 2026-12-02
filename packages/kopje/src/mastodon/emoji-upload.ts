@@ -140,12 +140,15 @@ export async function uploadEmoji(deps: EmojiUploadDeps, body: Record<string, un
     return refused(problem, problem === "invalid-image" ? INVALID : TOO_LARGE);
   }
   const { build, store, token } = deps;
+  // The write window counts from this reading, after inspectImage and right before the reservation (reserveEmoji's
+  // deadline), so the one decision below to start the writes is the route's own clock.
   const reserved = await store.reserveEmoji(build, {
     authority: deps.authority,
     token,
     shortcode: request.shortcode,
     replace: request.replace,
     limit: deps.monthlyTransforms,
+    now: deps.now(),
   });
   if (!reserved.ok) {
     return reserved;
@@ -178,7 +181,8 @@ async function finish(
     return refused(problem, problem === "invalid-image" ? INVALID : TOO_LARGE);
   }
   const expired = refusalOf("upload-expired", "the upload expired before it completed; add the emoji again");
-  // No write starts after the writer deadline, and the Store refuses to complete after it (domain/media.ts).
+  // The batch of three puts starts only before the deadline, the route's reading before the reservation plus
+  // WRITE_WINDOW_MS, decided once; the Store refuses a completion past its own limit (domain/local-emojis.ts).
   if (deps.now() >= upload.deadline) {
     return expired;
   }

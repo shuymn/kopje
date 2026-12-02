@@ -285,7 +285,14 @@ describe("completion and the image path's start of a selected reservation (T3)",
     const reserveEmoji = async (at: number, shortcode: string) => {
       clock(at);
       const token = `emo${crypto.randomUUID().replaceAll("-", "")}${"x".repeat(8)}`;
-      const reserved = await w.store.reserveEmoji(BUILD, { authority, token, shortcode, replace: false, limit: 5000 });
+      const reserved = await w.store.reserveEmoji(BUILD, {
+        authority,
+        token,
+        shortcode,
+        replace: false,
+        limit: 5000,
+        now: at,
+      });
       if (!reserved.ok) {
         throw new Error(reserved.code);
       }

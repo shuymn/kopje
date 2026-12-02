@@ -130,11 +130,22 @@ function placeRefusal(db: Db, shortcode: string, replace: boolean): EmojiRefusal
 export type EmojiReserved = { ok: true; id: string; deadline: number } | EmojiRefusal;
 
 // Step 1 of an upload. `limit` is IMAGES_MONTHLY_TRANSFORMS: the two transformations are charged to the instance's
-// budget of the month `now` is in, as the media rebuild charges them (RES-6).
-export const reserveEmoji = writeOperation.atStoreTime("now")<
-  { authority: ImportAuthority; token: string; shortcode: string; replace: boolean; limit: number; now: number },
+// budget of the month the Store's time `storeNow` is in, as the media rebuild charges them (RES-6), and the reservation
+// is stamped at `storeNow`. The answer's deadline is the route's own reading `now`, taken right before the call, plus
+// WRITE_WINDOW_MS, as reserveMedia answers: the route decides on its own clock whether it starts its writes (MEDIA-2),
+// whatever the two clocks differ by or the call took; completeEmoji keeps the Store's limit, created_at plus it.
+export const reserveEmoji = writeOperation.atStoreTime("storeNow")<
+  {
+    authority: ImportAuthority;
+    token: string;
+    shortcode: string;
+    replace: boolean;
+    limit: number;
+    now: number;
+    storeNow: number;
+  },
   EmojiReserved
->((db, { authority, token, shortcode, replace, limit, now }) => {
+>((db, { authority, token, shortcode, replace, limit, now, storeNow }) => {
   const admin = accessAdmin(db, authority, ACCESS_ONLY);
   if (!admin.ok) {
     return admin;
@@ -154,10 +165,10 @@ export const reserveEmoji = writeOperation.atStoreTime("now")<
   if (mediaTokenTaken(db, token)) {
     return refusal("upload-retry", "the upload could not be reserved; add the emoji again");
   }
-  if (!chargeInstanceTransforms(db, TRANSFORMS_PER_EMOJI, limit, now)) {
+  if (!chargeInstanceTransforms(db, TRANSFORMS_PER_EMOJI, limit, storeNow)) {
     return refusal("budget-exhausted", "this server's media processing budget for the month is used up");
   }
-  const reserved = insertReservation(db, owner.accountId, token, now);
+  const reserved = insertReservation(db, owner.accountId, token, storeNow);
   if ("retry" in reserved) {
     // Unreachable after the check above, in one transaction; thrown so the charge rolls back with it.
     throw new Error("the reservation token was taken within its transaction");

@@ -3406,7 +3406,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   the attach check of posting and of a profile update (`liveMediaSql`), a status's or scheduled status's detach, and
   the sweep's selection, its purge (the tombstone at `max(t, write deadline) + ORPHAN_GRACE_MS`) and reconciliation,
   and the card-image claim's reading and writing of the tombstones it shares (`claimCardImages`); the Worker counts its
-  own deadline from its own reading. One path per reservation: a candidate (`avCandidate`, type
+  own deadline from its own reading, taken right before the reservation (`reserveMedia`, `reserveEmoji` answer that
+  reading plus `WRITE_WINDOW_MS`), so an emoji upload's route starts its batch of puts only while its own elapsed time
+  since then is below the window, whatever the two clocks differ by or the call took (`test/local-emojis.test.ts` ("an
+  emoji upload's write start, on the route's clock")). One path per reservation: a candidate (`avCandidate`, type
   `unknown`) takes the image path (`startTransforms` sets `image`) or the AV path (`takeAvSlot` sets the provisional
   AV type), whichever comes first; each refuses a reservation the other chose, a doomed one and a finished one;
   `completeMedia` and `completeEmoji` take only an image row not doomed, and `abandonEmoji` leaves another path's
