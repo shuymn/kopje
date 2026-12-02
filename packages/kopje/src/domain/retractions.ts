@@ -182,10 +182,9 @@ export function retractMatched(
   return retractAll(db, actorUri, matchedUri === null ? [objectId] : [objectId, matchedUri], now);
 }
 
-// Records a Follow id given as a string as retracted (a stored edge's is copied from its row, retractEdge). A Misskey
-// pair id (`/follows/<follower>/<followee>`) names every generation of a follow, so it is never recorded: true without
-// writing anything. Its limit, on every path: a pair activity delivered again after a new Follow cannot be told from a
-// new one.
+// Records a Follow id given as a string as retracted. A Misskey pair id (`/follows/<follower>/<followee>`) names every
+// generation of a follow, so it is never recorded: true without writing anything. Its limit, on every path: a pair
+// activity delivered again after a new Follow cannot be told from a new one.
 export function retractFollow(db: Db, actorUri: string, followUri: string, now: number): boolean {
   return isMisskeyPairId(followUri) || retract(db, actorUri, followUri, now);
 }
