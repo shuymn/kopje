@@ -98,8 +98,28 @@ const HASHTAG_FEEDS = [
 // The feed keys as the hub names them in a unit: sorted (src/stream-hub.ts #units).
 const FEED_KEYS: string[] = [...PUBLIC_FEEDS.map(([key]) => key), ...HASHTAG_FEEDS.map(([key]) => key)].toSorted();
 
+// Each feed key with the broader feed that holds whatever it holds: media within its feed, local or remote within
+// public, the local hashtag within the hashtag.
+const BROADER: Record<string, string> = {
+  "public:media": "public",
+  "public:local:media": "public:local",
+  "public:remote:media": "public:remote",
+  "public:local": "public",
+  "public:remote": "public",
+  "hashtag:local:cats": "hashtag:cats",
+};
+
+// Values compared by their structure: object keys in any order, arrays in theirs.
+const canonical = (value: unknown) =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+
 // The one-token units the coverage requires: sent with no list or feed named (bare), naming the lists, or naming the
-// feeds.
+// feeds; and naming one list or feed key whose reference leaves out a status a near reference holds (home, the broader
+// feed), sent nothing on it.
 const SINGLETONS = [
   "status by statuses alone: bare",
   "status by statuses alone: lists",
@@ -108,6 +128,10 @@ const SINGLETONS = [
   "edit by statuses alone: lists",
   "edit by statuses alone: feeds",
   "edit by notifications alone: bare",
+  "status by statuses alone: a list without a home status",
+  "status by statuses alone: a feed without its broader feed's status",
+  "edit by statuses alone: a list without a home status",
+  "edit by statuses alone: a feed without its broader feed's status",
 ];
 
 function writeCase(sql: SqlStorage, { world, filtered }: Case): void {
@@ -279,9 +303,7 @@ function check(sql: SqlStorage, c: Case): string[] {
         });
         const where = `${kind} [${grants.join(" ")}] lists [${unitLists.join(" ")}] feeds [${unitFeeds.join(" ")}] ${world.accounts[viewer]?.name} ${world.statuses[s]?.name}`;
         const expectedGrants = Object.fromEntries(grants.map((grant) => [tokenOf(viewer, grant), GRANTED[grant]]));
-        const sortedEntries = (o: object) =>
-          JSON.stringify(Object.entries(o).toSorted(([a], [b]) => a.localeCompare(b)));
-        if (sortedEntries(made.grants) !== sortedEntries(expectedGrants)) {
+        if (canonical(made.grants) !== canonical(expectedGrants)) {
           problems.push(
             `${where}: grants ${JSON.stringify(made.grants)}, the tokens ${JSON.stringify(expectedGrants)}`,
           );
@@ -301,7 +323,7 @@ function check(sql: SqlStorage, c: Case): string[] {
           ...(mentionRead ? [{ stream: "user:notification", needs: NOTIFICATIONS }] : []),
           ...scoped.map((stream) => ({ stream, needs: STATUSES })),
         ];
-        if (JSON.stringify(made.streams) !== JSON.stringify(targets)) {
+        if (canonical(made.streams) !== canonical(targets)) {
           problems.push(`${where}: targets ${JSON.stringify(made.streams)}, the references ${JSON.stringify(targets)}`);
         }
         const reference: Record<Grant, string[]> = {
@@ -359,6 +381,20 @@ function check(sql: SqlStorage, c: Case): string[] {
         if (kind === "edit" && mention) {
           checkUnit(kind, ["notifications"], [], []);
           shown.add("edit by notifications alone: bare");
+        }
+        // And one list or feed key alone where its reference leaves out what a near reference holds: a unit naming
+        // only it may not fall back on the near one.
+        if (positioned) {
+          for (const list of allLists.filter((list) => !listed.includes(list))) {
+            checkUnit(kind, ["statuses"], [list], []);
+            shown.add(`${kind} by statuses alone: a list without a home status`);
+          }
+        }
+        for (const [key, found] of feeds) {
+          if (!found && feeds.some(([broader, holds]) => broader === BROADER[key] && holds)) {
+            checkUnit(kind, ["statuses"], [], [key]);
+            shown.add(`${kind} by statuses alone: a feed without its broader feed's status`);
+          }
         }
       }
       if (listed.length > 0) {
