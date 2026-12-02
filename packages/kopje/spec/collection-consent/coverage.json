@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "f8728b273919c19908174aee29f55e59b0ce547a",
+  "confirmed": "206198014d66e5df6dcd3b6188f03e1a0d26ed46",
   "files": [
     {
       "path": "src/store.ts",
@@ -100,7 +100,7 @@
         "retryDeliveries"
       ],
       "spec": "CollectionConsent.tla's atomicity: each Kopje step is one of these RPCs",
-      "blob": "8766e8569f6dae424d3e8a411926ad33efb14d4a"
+      "blob": "a388ce37f6cca11682cab15682967b1a026ddbe2"
     },
     {
       "path": "src/mastodon/collections.ts",

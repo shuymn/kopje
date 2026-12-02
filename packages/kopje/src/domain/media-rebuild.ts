@@ -81,6 +81,10 @@ export type RebuildRow = {
   emoji: boolean;
   role: ImageRole | null;
   av: RebuildAv | null;
+  // The row's preview facts as an image's `small` is compared with them (#1835, mastodon/media-rebuild.ts): `small`
+  // its meta.small edges, only when meta has one `small` member, that member one `width` and one `height`, each a JSON
+  // integer (PREVIEW_COMPARABLE_SQL), else null; `blurhash` as stored.
+  preview: { small: Size | null; blurhash: string | null };
 };
 
 // meta.small of one-digit edges: a still's meta.small is longer by its edges' further digits.
@@ -93,8 +97,22 @@ export function avMetaFits(av: Pick<RebuildAv, "metaBytes">, small: Size): boole
   return av.metaBytes !== null && av.metaBytes + digits(small.width) + digits(small.height) <= MEDIA_META_BYTES;
 }
 
-// A video or audio row by its served type and its kind, which must agree.
-const AV_SQL = `((type = 'video' AND content_type = 'video/mp4') OR (type = 'audio' AND content_type = 'audio/mpeg'))`;
+// A video or audio row by its served type and its kind, which must agree: 1, or 0 for every other row, a NULL
+// content_type's included. The listing's `av` and recordRebuildSmall's refusal partition rows by it alike.
+const AV_SQL = `COALESCE((type = 'video' AND content_type = 'video/mp4')
+	OR (type = 'audio' AND content_type = 'audio/mpeg'), 0)`;
+
+// The members of meta named `small` (json_each decodes escaped names, as JSON.parse does).
+const SMALL_MEMBERS_SQL = `(SELECT count(*) FROM json_each(meta) WHERE key = 'small')`;
+
+// Whether the listing may compare meta.small's edges (RebuildRow.preview). SQLite's JSON functions resolve a duplicated
+// name to its first member and JSON.parse (the presenter, domain/status-presenter.ts storedMeta) to its last, so a
+// duplicated `small`, `width` or `height` is never taken as agreeing; json_type keeps a JSON `true`, which
+// json_extract reads as 1, from counting as an edge.
+const PREVIEW_COMPARABLE_SQL = `${SMALL_MEMBERS_SQL} = 1
+	AND (SELECT count(*) = 2 AND count(DISTINCT key) = 2 FROM json_each(meta, '$.small')
+		WHERE key IN ('width', 'height'))
+	AND json_type(meta, '$.small.width') = 'integer' AND json_type(meta, '$.small.height') = 'integer'`;
 
 // rows: the candidates; next: the id the listing scanned to (the next listing starts after it); done: nothing is after
 // it.
@@ -116,7 +134,7 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
   if (last === undefined) {
     return { rows: [], next: after, done: true };
   }
-  type Listed = Omit<RebuildRow, "emoji" | "av"> & {
+  type Listed = Omit<RebuildRow, "emoji" | "av" | "preview"> & {
     emoji: number;
     kind: "video" | "audio" | null;
     preview: number;
@@ -125,6 +143,7 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
     smallHeight: SqlStorageValue;
     hasSmall: number;
     blurhash: string | null;
+    comparable: number | null;
   };
   const rows = db
     .all<Listed>(
@@ -135,7 +154,7 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
 				CASE WHEN meta IS NULL OR json_type(meta) = 'object'
 					THEN length(CAST(json_set(COALESCE(meta, '{}'), '$.small', json(?)) AS BLOB)) END AS metaBytes,
 				json_extract(meta, '$.small.width') AS smallWidth, json_extract(meta, '$.small.height') AS smallHeight,
-				blurhash,
+				blurhash, ${PREVIEW_COMPARABLE_SQL} AS comparable,
 				(SELECT CASE WHEN pa.header_url = media_attachments.url THEN 'header'
 						WHEN pa.avatar_url = media_attachments.url THEN 'avatar' END
 					FROM accounts pa INDEXED BY ${ACCOUNTS_ID_INDEX}
@@ -147,22 +166,30 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
       last,
       REBUILD_PAGE,
     )
-    .map(({ emoji, kind, preview, metaBytes, smallWidth, smallHeight, hasSmall, blurhash, role, ...row }) => ({
-      ...row,
-      emoji: emoji === 1,
-      // An emoji's row has no role, whatever names it (it is built under the emoji limits).
-      role: emoji === 1 ? null : role,
-      av:
-        kind === null
-          ? null
-          : {
-              kind,
-              preview: preview === 1,
-              metaBytes,
-              small: hasSmall === 1 ? { width: smallWidth as StoredScalar, height: smallHeight as StoredScalar } : null,
-              blurhash,
-            },
-    }));
+    .map(
+      ({ emoji, kind, preview, metaBytes, smallWidth, smallHeight, hasSmall, blurhash, comparable, role, ...row }) => ({
+        ...row,
+        emoji: emoji === 1,
+        // An emoji's row has no role, whatever names it (it is built under the emoji limits).
+        role: emoji === 1 ? null : role,
+        av:
+          kind === null
+            ? null
+            : {
+                kind,
+                preview: preview === 1,
+                metaBytes,
+                small:
+                  hasSmall === 1 ? { width: smallWidth as StoredScalar, height: smallHeight as StoredScalar } : null,
+                blurhash,
+              },
+        preview: {
+          // JSON integers when comparable (PREVIEW_COMPARABLE_SQL, 1; 0 or NULL otherwise).
+          small: comparable === 1 ? { width: smallWidth as number, height: smallHeight as number } : null,
+          blurhash,
+        },
+      }),
+    );
   if (rows.length === REBUILD_PAGE) {
     return { rows, next: rows.at(-1)?.id ?? last, done: false };
   }
@@ -361,7 +388,8 @@ type Size = { width: number; height: number };
 export type RebuildRecord =
   | { status: "ok" }
   | { status: "gone" }
-  // recordAvStill: the row is there, but its meta cannot take the still (not an object, or past MEDIA_META_BYTES).
+  // recordAvStill, recordRebuildSmall: the row is there, but its meta cannot take the facts (not an object, or past
+  // MEDIA_META_BYTES; for recordRebuildSmall also more than one `small` member).
   | { status: "meta" }
   | { status: "lease-lost" }
   | { status: "denied"; reason: string };
@@ -405,6 +433,60 @@ export const recordRebuild = mediaRebuildOperation.atStoreTime("now")<
     iso(now),
   );
   return changed === 0 ? { status: "gone" } : { status: "ok" };
+});
+
+// Records the facts an image row's served `small` carries (#1835, mastodon/media-rebuild.ts): meta.small its edges and,
+// when given, the blurhash measured from it, as storedBlurhash keeps it (null keeps the stored one). Nothing else of
+// meta changes, no account is touched (the statics follow from `full` and the token, FINISH_REBUILD_SQL) and nothing is
+// written to R2. The row must still be eligible with the same token and not a video or audio row (AV_SQL, as the
+// listing tells them). A meta that is not an object, that has more than one `small` member (its readers would differ,
+// PREVIEW_COMPARABLE_SQL), or that the preview would take past MEDIA_META_BYTES is not written: "meta" while the row
+// is there, "gone" once it is not. It takes no content type, and reads no restore marker: the lease it checks was
+// taken under the restore's fences (rebuildLease), as finishRebuild's.
+export const recordRebuildSmall = mediaRebuildOperation.atStoreTime("now")<
+  {
+    authority: ImportAuthority;
+    holder: string;
+    id: string;
+    token: string;
+    small: Size;
+    blurhash: string | null;
+    now: number;
+  },
+  RebuildRecord
+>((db, { authority, holder, id, token, small, blurhash, now }) => {
+  const refused = adminRefused(db, authority);
+  if (refused !== null) {
+    return { status: "denied", reason: refused };
+  }
+  if (!holds(db, holder, now)) {
+    return { status: "lease-lost" };
+  }
+  const meta = `json_set(COALESCE(meta, '{}'), '$.small', json(?1))`;
+  const changed = db.run(
+    `UPDATE media_attachments SET meta = ${meta}, blurhash = COALESCE(?2, blurhash)
+		WHERE id = ?3 AND file_token = ?4 AND NOT ${AV_SQL}
+			AND (meta IS NULL OR (json_type(meta) = 'object' AND ${SMALL_MEMBERS_SQL} <= 1))
+			AND length(CAST(${meta} AS BLOB)) <= ?5
+			AND ${ELIGIBLE.replace("?", "?6")}`,
+    JSON.stringify({ width: small.width, height: small.height }),
+    storedBlurhash(blurhash),
+    id,
+    token,
+    MEDIA_META_BYTES,
+    iso(now),
+  );
+  if (changed > 0) {
+    return { status: "ok" };
+  }
+  const live = db.first(
+    `SELECT 1 AS found FROM media_attachments WHERE id = ?1 AND file_token = ?2 AND NOT ${AV_SQL}
+			AND ${ELIGIBLE.replace("?", "?3")}`,
+    id,
+    token,
+    iso(now),
+  );
+  return live === undefined ? { status: "gone" } : { status: "meta" };
 });
 
 // The statics of the row ?1 (with token ?2) for its own account, probed by key, when that account is local

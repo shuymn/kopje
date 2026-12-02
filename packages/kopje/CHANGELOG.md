@@ -118,6 +118,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- `kopje-admin media-rebuild` no longer leaves an image's recorded preview size or blurhash out of step with its served
+  preview after two calls overlap (a call whose lease ended while a write was still pending). The preview it writes
+  now carries its size and, when one was computed, its blurhash. Once every write has landed, the next run that
+  reaches the row and finds them disagreeing with the row records the preview's size, and its blurhash where it carries
+  one, without re-encoding or charging; where it carries none, the row keeps the blurhash it had. Previews written
+  before this version, by an upload, or by an earlier version during the deploy are skipped as before.
 - A new local account, the setup's admin or an invited identity's, counts as active from the UTC day it is made in
   `/api/v2/instance`'s `usage.users.active_month` and NodeInfo's `activeMonth` and `activeHalfyear`, as Mastodon counts
   the sign-up's login. Earlier it counted only from its first authenticated request. An account made before this

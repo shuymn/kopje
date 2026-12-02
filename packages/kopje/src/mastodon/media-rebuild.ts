@@ -21,11 +21,18 @@ import { fileKey, MEDIA_VARIANTS, originalKey } from "../platform/media-files";
 import type { StillMaker } from "../platform/media-transcoder";
 import type { ImportAuthority } from "../platform/store-admin";
 import type { StoreStub } from "../platform/store-client";
-import { avComplete, MAX_AV_BUILDS_PER_CALL, rebuildAv } from "./media-rebuild-av";
+import { storedBlurhash } from "../platform/stored-bounds";
+import { avComplete, MAX_AV_BUILDS_PER_CALL, metadataOf, rebuildAv } from "./media-rebuild-av";
 
 // Rebuilds the served files of local media from their originals (domain/media-rebuild.ts), one bounded call at a time
 // from /admin/media/rebuild; the CLI (`kopje-admin media-rebuild`) follows the cursor to the end. A row whose two files
-// exist is skipped, so running it again resumes, and a finished run changes nothing.
+// exist is skipped, so running it again resumes, and a finished run changes nothing; except, for an image row, when
+// its `small` carries the facts a rebuild wrote with it (smallMetadata, #1835) and the row's preview facts disagree
+// with them (RebuildRow.preview): the row then takes them in the Store (recordRebuildSmall, counted `built`), with no
+// Images call, charge or R2 write, and the next call skips it. A `small` whose metadata is not a valid set
+// (readPreview) is built as a missing file is, charged; so is a row whose meta cannot take the facts in place
+// (recordRebuildSmall's `meta`: not an object, more than one `small` member, or past MEDIA_META_BYTES), whose
+// recordRebuild writes a whole fresh meta. Each counts once toward MAX_BUILDS_PER_CALL.
 //
 // A call that writes runs only while nothing can delete media (the Store unpublished after a verified import, or in
 // readonly maintenance that began at least REBUILD_SETTLE_MS ago; otherwise `rebuild-needs-readonly` or
@@ -48,18 +55,29 @@ import { avComplete, MAX_AV_BUILDS_PER_CALL, rebuildAv } from "./media-rebuild-a
 // lease.
 //
 // The accepted limit: R2 cannot check a generation, so a write already pending when its call's lease ended (its
-// heartbeats all delayed, or its Worker stopped) can land after a newer holder's write of the same key, for image rows
-// as it was on main. Every such write passes the checks, and what an overlap leaves differs by file:
+// heartbeats all delayed, or its Worker stopped) can land after a newer holder's write of the same key. Every such
+// write passes the checks, and what an overlap leaves differs by file:
 //   - a video's or audio's `full`: every write is a byte-identical copy of the original the verifier accepted;
 //   - a video's `small`: two writes may differ, each carrying its own {width, height, blurhash} metadata; the next
 //     rebuild that processes the preview adopts the object stored last and brings the row's metadata into agreement,
 //     or gives the row the poster when that object's size does not fit the row's metadata (media-rebuild-av.ts), and a
 //     row left with the poster is processed again only by `--stills`;
-//   - an image's files: re-encodes through the same checks, but the row's preview dimensions or blurhash can be left
-//     disagreeing with the stored `small`, which a later run skips (pre-existing, #1835).
+//   - an image's `small`: carries its own {width, height, blurhash} (smallMetadata); the first call that handles the
+//     row once every put has landed records the facts of the one stored last, where they disagree with the row, and
+//     every later call skips it. A blurhash is recorded only where one was measured from that `small`, so after an
+//     overlap in which it was not, the row keeps the hash it had, a preview's of the same original. A `small` without
+//     the metadata is skipped whatever the row says: an upload's (its puts settle before the row is complete, so
+//     nothing overlaps them), one written before #1835, or by an older version during the deploy; and a row whose
+//     `full` was missing beside such a `small`, where a call that recorded the row lost its lease with its `full` put
+//     pending, which then landed: nothing put the `small` the row describes;
+//   - an image's `full`: a re-encode of the same original through the same checks, whose recorded size and animated
+//     flag can be left disagreeing with it.
 // A call that gave up a step keeps the lease until it expires. The bound: per row, at most two R2 reads, seven Images
 // calls (an emoji's: the preflight info() and processImage's five; any other row's: processImage's six, its preview's
-// RGBA included, or seven for a header made again as a still, of which three are outputs) and five Store calls, each given up within the lease, then at most three R2 writes, each awaited.
+// RGBA included, or seven for a header made again as a still, of which three are outputs) and five Store calls, each
+// given up within the lease, then at most three R2 writes, each awaited; for a row whose preview facts are recorded
+// from its `small`, two R2 heads, an emoji's ranged read and info() (existingEmoji), and two Store calls (the renewal
+// and recordRebuildSmall), then the build's when its meta cannot take them.
 //
 // Each row that lacks a file: its original is read from originals/<id>; the original's type must be served as the
 // row's content_type (its URLs name that type, so a mismatch is reported and left alone, never rewritten); the
@@ -188,6 +206,51 @@ function emptyCounts(): RebuildCounts {
     failed: 0,
     gone: 0,
   };
+}
+
+// The facts a rebuilt image's `small` carries in its R2 metadata (#1835): its own edges, and the blurhash measured from
+// it (processImage's, of the RGBA output of the same input and transformation) as storedBlurhash keeps it, "" when none
+// was (an emoji's, a failed or 9422 RGBA output): never the row's stored hash, which nothing measured from these bytes.
+// A change of this format makes an older version build every tagged row once (readPreview's "invalid").
+export function smallMetadata(
+  preview: { width: number; height: number },
+  measured: string | null,
+): Record<string, string> {
+  return metadataOf({ width: preview.width, height: preview.height, blurhash: storedBlurhash(measured) });
+}
+
+type PreviewFacts = { width: number; height: number; blurhash: string | null };
+
+const EDGE = /^[1-9][0-9]{0,5}$/;
+
+// The facts a served `small` carries: "none" when it has none of smallMetadata's keys (an upload's, a thumbnail's, an
+// emoji upload's or a rebuild's before #1835); the facts when all three are there, the edges decimal integers from 1
+// and the blurhash "" (none) or one storedBlurhash keeps as it is; any other set is "invalid".
+function readPreview(object: R2Object): "none" | "invalid" | PreviewFacts {
+  const { width, height, blurhash } = object.customMetadata ?? {};
+  if (width === undefined && height === undefined && blurhash === undefined) {
+    return "none";
+  }
+  if (
+    width === undefined ||
+    height === undefined ||
+    blurhash === undefined ||
+    !EDGE.test(width) ||
+    !EDGE.test(height) ||
+    (blurhash !== "" && storedBlurhash(blurhash) !== blurhash)
+  ) {
+    return "invalid";
+  }
+  return { width: Number(width), height: Number(height), blurhash: blurhash === "" ? null : blurhash };
+}
+
+function agrees(row: RebuildRow["preview"], served: PreviewFacts): boolean {
+  return (
+    row.small !== null &&
+    row.small.width === served.width &&
+    row.small.height === served.height &&
+    (served.blurhash === null || served.blurhash === row.blurhash)
+  );
 }
 
 // The longest signature sniffImageType reads.
@@ -491,9 +554,49 @@ async function pass(
             continue;
           }
         }
-        counts["skipped-existing"]++;
-        handled = row.id;
-        continue;
+        const tagged = readPreview(small);
+        if (tagged === "none" || (tagged !== "invalid" && agrees(row.preview, tagged))) {
+          counts["skipped-existing"]++;
+          handled = row.id;
+          continue;
+        }
+        // A valid tag that disagrees with the row: the row takes the served preview's facts (Store only). An invalid
+        // one is built as a row missing a file.
+        if (tagged !== "invalid") {
+          if (control === null) {
+            counts["would-build"]++;
+            handled = row.id;
+            continue;
+          }
+          if (builds >= MAX_BUILDS_PER_CALL) {
+            return step(null, false);
+          }
+          const recorded = await bounded<RebuildRecord>(
+            async () =>
+              await store.recordMediaRebuildSmall(build, {
+                authority: deps.authority,
+                holder: control.holder,
+                id: row.id,
+                token: row.token,
+                small: { width: tagged.width, height: tagged.height },
+                blurhash: tagged.blurhash,
+              }),
+          );
+          if (recorded.status === "denied") {
+            throw new Refused("wrong-authority", recorded.reason);
+          }
+          if (recorded.status === "lease-lost") {
+            throw new Refused("rebuild-lease-lost", "the rebuild lease expired during the call");
+          }
+          // `meta`: the row's meta cannot take the facts in place, so the row is built below, counted there once.
+          if (recorded.status !== "meta") {
+            builds++;
+            // `gone`: nothing was written, so nothing is deleted.
+            counts[recorded.status === "ok" ? "built" : "gone"]++;
+            handled = row.id;
+            continue;
+          }
+        }
       }
       if (control !== null && builds >= MAX_BUILDS_PER_CALL) {
         return step(null, false);
@@ -631,7 +734,12 @@ async function pass(
       }
       const keys = [fileKey(row.token, "full"), fileKey(row.token, "small")] as const;
       await settled(() => bucket.put(keys[0], built.bytes, { httpMetadata: { contentType: built.contentType } }));
-      await settled(() => bucket.put(keys[1], preview.bytes, { httpMetadata: { contentType: preview.contentType } }));
+      await settled(() =>
+        bucket.put(keys[1], preview.bytes, {
+          httpMetadata: { contentType: preview.contentType },
+          customMetadata: smallMetadata(preview, processed.image.blurhash),
+        }),
+      );
       // Defence in depth: nothing deletes rows while a rebuild holds the lease, but if the row went while the files
       // were written, they are deleted again so nothing serves them. A live row's account takes its statics now.
       const finished = await bounded<RebuildFinish>(

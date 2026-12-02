@@ -10,9 +10,15 @@ import {
   rebuildCandidates,
   SCAN_WINDOW,
 } from "../src/domain/media-rebuild";
+import { type MediaRow, presentMedia } from "../src/domain/status-presenter";
 import { handleScheduled } from "../src/jobs/scheduled";
 import { sweepMedia } from "../src/mastodon/media";
-import { MAX_BUILDS_PER_CALL, REBUILD_CALL_BUDGET_MS, rebuildMedia } from "../src/mastodon/media-rebuild";
+import {
+  MAX_BUILDS_PER_CALL,
+  REBUILD_CALL_BUDGET_MS,
+  rebuildMedia,
+  smallMetadata,
+} from "../src/mastodon/media-rebuild";
 import { imageBlurhash } from "../src/platform/blurhash";
 import { EMOJI_IMAGE_LIMIT, EMOJI_PREVIEW_LIMIT } from "../src/platform/emoji-image";
 import { isAnimated } from "../src/platform/image-bytes";
@@ -21,10 +27,11 @@ import { restoreMarkerKey } from "../src/platform/media-files";
 import type { StoreStub } from "../src/platform/store-client";
 import { toStoreUnavailable } from "../src/platform/store-errors";
 import { admitFlags, type OperatorGate } from "../src/platform/store-flags";
+import { MEDIA_META_BYTES } from "../src/platform/stored-bounds";
 import { randomToken } from "../src/security/tokens";
 import { type AccessTeam, adminClaims, adminHarness, adminTeam, serviceClaims, setTeamAccess } from "./access-helpers";
 import { sql } from "./api-helpers";
-import { NOW } from "./app-helpers";
+import { countingStore, NOW } from "./app-helpers";
 import { ANIMATED_WEBP, JPEG_ORIENTATION_6, PNG_PLAIN, WIDE_PNG } from "./fixtures/images";
 import { BUILD, completeSetup, deferred, holdingMarker, migratedStore, rejectionOf } from "./helpers";
 import { pngOf, pngOfBytes } from "./local-emoji-helpers";
@@ -41,6 +48,7 @@ import {
   seedStore,
 } from "./ops-helpers";
 import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
+import { storeWith } from "./setup-helpers";
 import { twoFrameWebp } from "./webp-fixtures";
 
 // kopje-admin media-rebuild (mastodon/media-rebuild.ts): served files made again from the originals of restored or moved
@@ -105,6 +113,8 @@ async function addRow(
     files?: boolean;
     gcAt?: string | null;
     account?: string;
+    // The `small` file's R2 metadata (with `files`).
+    smallTag?: Record<string, string>;
   } = {},
 ): Promise<Row> {
   const id = mediaId();
@@ -130,7 +140,10 @@ async function addRow(
   }
   if (options.files === true) {
     for (const variant of ["full", "small"]) {
-      await env.MEDIA.put(`files/${token}/${variant}`, bytes(PNG_PLAIN), { httpMetadata: { contentType } });
+      await env.MEDIA.put(`files/${token}/${variant}`, bytes(PNG_PLAIN), {
+        httpMetadata: { contentType },
+        ...(variant === "small" && options.smallTag !== undefined ? { customMetadata: options.smallTag } : {}),
+      });
     }
   }
   return { id, token };
@@ -497,16 +510,26 @@ describe("media rebuild (MEDIA-2, MEDIA-3)", () => {
     // An avatar and a header stored before profile images were shaped keep their files and URLs.
     const header = await addRow(h.store, { files: true });
     await nameImages(h.store, ACCOUNT, { avatar: existing, header });
+    // An emoji's files, untagged as an emoji upload leaves them, whose recorded preview is not its file's (#1835).
+    const emoji = await emojiRow(h.store, {
+      files: true,
+      meta: '{"original":{"width":1,"height":1},"small":{"width":9,"height":9}}',
+    });
     const named = await sql(h.store, "SELECT avatar_url, header_url FROM accounts WHERE id = ?", ACCOUNT);
     const first = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
-    expect(first.counts).toMatchObject({ built: 1, "skipped-existing": 2 });
+    expect(first.counts).toMatchObject({ built: 1, "skipped-existing": 3 });
     expect(await meta(h.store, existing.id)).toMatchObject({ original: { width: 1, height: 1 } });
-    const calls = h.codec.calls;
+    const charged = await transforms(h.store);
+    const { infoCalls, encodeCalls } = { infoCalls: h.codec.infoCalls, encodeCalls: h.codec.encodeCalls.length };
     const second = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
-    expect(second.counts).toMatchObject({ built: 0, "skipped-existing": 3 });
-    expect(h.codec.calls).toBe(calls);
+    expect(second.counts).toMatchObject({ built: 0, "skipped-existing": 4 });
+    // As before #1835: the emoji's one info() (existingEmoji), no encode, charge or record.
+    expect(h.codec.infoCalls - infoCalls).toBe(1);
+    expect(h.codec.encodeCalls.length).toBe(encodeCalls);
+    expect(await transforms(h.store)).toBe(charged);
+    expect(await meta(h.store, emoji.id)).toMatchObject({ small: { width: 9, height: 9 } });
     expect(await files(missing)).toEqual([true, true]);
-    for (const row of [existing, header]) {
+    for (const row of [existing, header, emoji]) {
       for (const variant of ["full", "small"]) {
         const kept = await env.MEDIA.get(`files/${row.token}/${variant}`);
         expect(new Uint8Array(await kept!.arrayBuffer())).toEqual(bytes(PNG_PLAIN));
@@ -1100,6 +1123,197 @@ describe("media rebuild authorization", () => {
   });
 });
 
+// A second blurhash, 4 × 3 components (28 characters).
+const OTHER_HASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+
+// A row as addRow makes it, then given `meta` (raw text), `type`, `storedType` (its content_type, null for none) and
+// `blurhash`.
+async function shapedRow(
+  store: StoreStub,
+  shape: { meta?: string | null; type?: string; storedType?: string | null; blurhash?: string } & Parameters<
+    typeof addRow
+  >[1],
+): Promise<Row> {
+  const row = await addRow(store, shape);
+  const set = (column: string, value: string | null) =>
+    sql(store, `UPDATE media_attachments SET ${column} = ? WHERE id = ?`, value, row.id);
+  if (shape.meta !== undefined) {
+    await set("meta", shape.meta);
+  }
+  if (shape.type !== undefined) {
+    await set("type", shape.type);
+  }
+  if (shape.storedType !== undefined) {
+    await set("content_type", shape.storedType);
+  }
+  if (shape.blurhash !== undefined) {
+    await set("blurhash", shape.blurhash);
+  }
+  return row;
+}
+
+async function storedRow(store: StoreStub, id: string) {
+  const [row] = await sql<{ meta: string | null; blurhash: string | null }>(
+    store,
+    "SELECT meta, blurhash FROM media_attachments WHERE id = ?",
+    id,
+  );
+  return row!;
+}
+
+describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
+  const admin = () => ({ ...ACCESS, teamDomain: team.teamDomain });
+  const record = (
+    h: Awaited<ReturnType<typeof setup>>,
+    row: Row,
+    input: { holder?: string; small?: { width: number; height: number }; blurhash?: string | null } = {},
+    authority: Parameters<StoreStub["recordMediaRebuildSmall"]>[1]["authority"] = admin(),
+  ) =>
+    h.store.recordMediaRebuildSmall(BUILD, {
+      authority,
+      holder: input.holder ?? "h",
+      id: row.id,
+      token: row.token,
+      small: input.small ?? { width: 640, height: 160 },
+      blurhash: input.blurhash === undefined ? null : input.blurhash,
+    });
+
+  it("changes only meta.small and, when given, the blurhash, under the lease and the Access admin", async () => {
+    const h = await setup();
+    const original = '{"original":{"width":3840,"height":960},"small":{"width":1,"height":1},"animated":true,"x":"y"}';
+    const row = await shapedRow(h.store, { meta: original, blurhash: SEEDED });
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
+      status: "ok",
+    });
+    // A null hash keeps the stored one.
+    expect(await record(h, row)).toEqual({ status: "ok" });
+    expect(await storedRow(h.store, row.id)).toEqual({
+      meta: '{"original":{"width":3840,"height":960},"small":{"width":640,"height":160},"animated":true,"x":"y"}',
+      blurhash: SEEDED,
+    });
+    // A hash the Store would not keep is none (storedBlurhash), so the trigger of 0065 is never reached.
+    expect(await record(h, row, { small: { width: 320, height: 80 }, blurhash: "not a blurhash" })).toEqual({
+      status: "ok",
+    });
+    expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: SEEDED });
+    expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "ok" });
+    expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: OTHER_HASH });
+    expect(await meta(h.store, row.id)).toMatchObject({ small: { width: 640, height: 160 } });
+    // Another holder, and another identity, change nothing.
+    expect(await record(h, row, { holder: "other", blurhash: SEEDED })).toEqual({ status: "lease-lost" });
+    expect(await record(h, row, { blurhash: SEEDED }, { kind: "import-token" })).toMatchObject({ status: "denied" });
+    expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: OTHER_HASH });
+  });
+
+  it("answers lease-lost to the holder whose lease another call took once it ended", async () => {
+    const h = await setup();
+    const row = await shapedRow(h.store, { blurhash: SEEDED });
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "A" })).toMatchObject({
+      status: "ok",
+    });
+    expect(await record(h, row, { holder: "A", small: { width: 2, height: 2 } })).toEqual({ status: "ok" });
+    await sql(
+      h.store,
+      "UPDATE kopje_state SET value = json_set(value, '$.until', 1) WHERE name = 'media_rebuild_lease'",
+    );
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "B" })).toMatchObject({
+      status: "ok",
+    });
+    expect(await record(h, row, { holder: "A", blurhash: OTHER_HASH })).toEqual({ status: "lease-lost" });
+    expect(await storedRow(h.store, row.id)).toEqual({
+      meta: '{"original":{"width":1,"height":1},"small":{"width":2,"height":2}}',
+      blurhash: SEEDED,
+    });
+  });
+
+  it("answers gone for a row that went or is a video's or audio's, and meta for a meta that cannot take it", async () => {
+    const h = await setup();
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
+      status: "ok",
+    });
+    const video = await shapedRow(h.store, { type: "video", storedType: "video/mp4" });
+    const audio = await shapedRow(h.store, { type: "audio", storedType: "audio/mpeg" });
+    const doomed = await shapedRow(h.store, { gcAt: new Date(Date.now() - 1000).toISOString() });
+    // Past MEDIA_META_BYTES once meta.small's edges have their further digits.
+    const filler = (extra: number) =>
+      `{"small":{"width":1,"height":1},"x":"${"a".repeat(MEDIA_META_BYTES - 43 + extra)}"}`;
+    expect(new TextEncoder().encode(filler(0)).length).toBe(MEDIA_META_BYTES - 4);
+    const fits = await shapedRow(h.store, { meta: filler(0) });
+    const over = await shapedRow(h.store, { meta: filler(1) });
+    const shapes = {
+      scalar: await shapedRow(h.store, { meta: '"x"' }),
+      array: await shapedRow(h.store, { meta: "[1]" }),
+      over,
+      duplicated: await shapedRow(h.store, {
+        meta: '{"small":{"width":640,"height":160},"small":{"width":9,"height":9}}',
+      }),
+    };
+    for (const row of [video, audio, doomed]) {
+      const before = await storedRow(h.store, row.id);
+      expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "gone" });
+      expect(await storedRow(h.store, row.id)).toEqual(before);
+    }
+    expect(await record(h, { ...fits, token: "another" })).toEqual({ status: "gone" });
+    for (const row of Object.values(shapes)) {
+      const before = await storedRow(h.store, row.id);
+      expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "meta" });
+      expect(await storedRow(h.store, row.id)).toEqual(before);
+    }
+    // The guarded branch: the same meta one byte shorter takes it.
+    expect(await record(h, fits)).toEqual({ status: "ok" });
+    expect(new TextEncoder().encode((await storedRow(h.store, fits.id)).meta!).length).toBe(MEDIA_META_BYTES);
+    // A NULL meta takes meta.small alone.
+    const none = await shapedRow(h.store, { meta: null });
+    expect(await record(h, none)).toEqual({ status: "ok" });
+    expect(await storedRow(h.store, none.id)).toMatchObject({ meta: '{"small":{"width":640,"height":160}}' });
+  });
+
+  it("takes the image path's rows as the listing gives them, a video row with no or an image type included", async () => {
+    const h = await setup();
+    const untyped = await shapedRow(h.store, { type: "video", storedType: null });
+    const image = await shapedRow(h.store, { type: "video", storedType: "image/png" });
+    const page = await h.store.mediaRebuildCandidates(BUILD, { after: null });
+    expect(page.rows.map((row) => [row.id, row.av])).toEqual([
+      [untyped.id, null],
+      [image.id, null],
+    ]);
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
+      status: "ok",
+    });
+    for (const row of [untyped, image]) {
+      expect(await record(h, row)).toEqual({ status: "ok" });
+      expect(await meta(h.store, row.id)).toMatchObject({ small: { width: 640, height: 160 } });
+    }
+  });
+
+  it("lists an image row's preview facts only where its readers agree on them", async () => {
+    const h = await setup();
+    const shapes: [string | null, { width: number; height: number } | null][] = [
+      ['{"original":{"width":9,"height":9},"small":{"width":640,"height":160}}', { width: 640, height: 160 }],
+      // Imported, not JSON integers (REST omits them).
+      ['{"small":{"width":true,"height":1}}', null],
+      ['{"small":{"width":1.0,"height":1}}', null],
+      ['{"small":{"width":"1","height":1}}', null],
+      // Read as the first member by SQLite and as the last by JSON.parse.
+      ['{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}', null],
+      // The same with the first name escaped, which json_each decodes as JSON.parse does.
+      [String.raw`{"sm\u0061ll":{"width":1,"height":1},"small":{"width":9,"height":9}}`, null],
+      ['{"small":{"width":1,"width":9,"height":1}}', null],
+      ['{"small":{"width":1}}', null],
+      ['{"small":[1,1]}', null],
+      ['"x"', null],
+      [null, null],
+    ];
+    const rows = [];
+    for (const [stored] of shapes) {
+      rows.push(await shapedRow(h.store, { meta: stored, blurhash: SEEDED }));
+    }
+    const page = await h.store.mediaRebuildCandidates(BUILD, { after: null });
+    expect(page.rows.map((row) => row.preview)).toEqual(shapes.map(([, small]) => ({ small, blurhash: SEEDED })));
+    expect(rows.map((row) => row.id)).toEqual(page.rows.map((row) => row.id));
+  });
+});
+
 // kopje-admin through the admin app, as the service token.
 async function cli(h: Awaited<ReturnType<typeof setup>>, argv: string[]) {
   const out: string[] = [];
@@ -1290,6 +1504,641 @@ describe("media rebuild: races, bounds and real conversions", () => {
     }
     // Still unpublished: the rebuild was the only write let through.
     expect((await store.cutoverStatus(BUILD)).unpublished).toBe(true);
+  });
+});
+
+// The attachment as REST presents the stored row (domain/status-presenter.ts presentMedia).
+async function presented(store: StoreStub, id: string) {
+  const [row] = await sql<MediaRow>(
+    store,
+    `SELECT id, type, url, preview_url, description, meta, NULL AS focus_x, 0 AS focus_y, blurhash, 0 AS remote,
+			1 AS has_file, NULL AS cached, NULL AS cached_preview
+		FROM media_attachments WHERE id = ?`,
+    id,
+  );
+  return presentMedia(row!);
+}
+
+// ---- #1835: a rebuilt image's `small` carries its facts, and the rebuild reconciles the row's preview with them.
+
+type Size2 = { width: number; height: number };
+
+// The row's preview facts as stored.
+async function previewFacts(store: StoreStub, id: string) {
+  const stored = (await meta(store, id)) as { small?: Size2 } | null;
+  return { small: stored?.small ?? null, blurhash: await blurhashOf(store, id) };
+}
+
+// The metadata of a row's served `small`.
+async function tagOf(row: Row): Promise<Record<string, string> | undefined> {
+  return (await env.MEDIA.head(`files/${row.token}/small`))?.customMetadata;
+}
+
+// Raw RGBA of `pixels` pixels `width` wide: a gradient across (`horizontal`) or down, so its blurhash is the codec's own.
+function gradient(pixels: number, width: number, direction: "horizontal" | "vertical"): Uint8Array {
+  const height = pixels / width;
+  const out = new Uint8Array(pixels * 4);
+  for (let i = 0; i < pixels; i++) {
+    const x = i % width;
+    const y = Math.floor(i / width);
+    out[i * 4] = direction === "horizontal" ? Math.round((255 * x) / Math.max(1, width - 1)) : 0;
+    out[i * 4 + 1] = direction === "vertical" ? Math.round((255 * y) / Math.max(1, height - 1)) : 0;
+    out[i * 4 + 3] = 255;
+  }
+  return out;
+}
+
+// A TestCodec whose preview RGBA is a fixed gradient, so each codec's preview has its own blurhash. `halve`: the encodes
+// it names are asked at half the box: "full" (codecA: its full is distinct from another codec's), "preview" (codecB: the
+// preview and its RGBA at 320×80, so the RGBA is the preview's size).
+function raceCodec(direction: "horizontal" | "vertical", halve: "full" | "preview" | null): TestCodec {
+  const codec = new TestCodec();
+  const encode = codec.encode.bind(codec);
+  codec.encode = async (input: Uint8Array, options: EncodeOptions) => {
+    const preview = options.still === true || options.format === "rgba";
+    const halved =
+      halve !== null &&
+      (halve === "preview") === preview &&
+      options.width !== undefined &&
+      options.height !== undefined;
+    const asked = halved ? { ...options, width: options.width! / 2, height: options.height! / 2 } : options;
+    const output = await encode(input, asked);
+    return options.format === "rgba" ? gradient(output.length / 4, asked.width!, direction) : output;
+  };
+  return codec;
+}
+
+type Gate = { reached: PromiseWithResolvers<void>; open: PromiseWithResolvers<void> };
+const gateOf = (): Gate => ({ reached: deferred(), open: deferred() });
+
+// The media bucket, each put of a variant `holds` names held at its gate (reached, then waiting for open), and every put
+// and delete that landed recorded in `writes` as "<who> <variant>".
+function gatedBucket(who: string, writes: string[], holds: Partial<Record<"full" | "small", Gate>> = {}): R2Bucket {
+  return {
+    head: (key: string) => env.MEDIA.head(key),
+    get: (key: string, options?: R2GetOptions) => env.MEDIA.get(key, options),
+    delete: async (keys: string | string[]) => {
+      writes.push(`${who} delete`);
+      return env.MEDIA.delete(keys);
+    },
+    put: async (key: string, value: Uint8Array, options?: R2PutOptions) => {
+      const variant = key.endsWith("/full") ? "full" : "small";
+      const gate = holds[variant];
+      if (gate !== undefined) {
+        gate.reached.resolve();
+        await gate.open.promise;
+      }
+      const put = await env.MEDIA.put(key, value, options);
+      writes.push(`${who} ${variant}`);
+      return put;
+    },
+  } as unknown as R2Bucket;
+}
+
+// One call through /admin/media/rebuild as the Access admin.
+const rebuild = async (h: Awaited<ReturnType<typeof setup>>, body: unknown = {}) =>
+  await (await h.post(adminClaims(), "/admin/media/rebuild", body)).json<Step>();
+
+// How many of the Store calls countingStore recorded are `name`.
+const callsOf = (calls: string[], name: string) => calls.filter((called) => called === name).length;
+
+describe("media rebuild: overlapping calls on an image row (#1835)", () => {
+  const admin = () => ({ ...ACCESS, teamDomain: team.teamDomain });
+  // A direct call as `holder`, by default with the setup's codec, the media bucket and the Store.
+  const call = (
+    h: Awaited<ReturnType<typeof setup>>,
+    holder: string,
+    input: {
+      images?: TestCodec;
+      bucket?: R2Bucket;
+      store?: StoreStub;
+      after?: string | null;
+      dryRun?: boolean;
+    } = {},
+  ) =>
+    rebuildMedia(
+      {
+        build: BUILD,
+        store: input.store ?? h.store,
+        bucket: input.bucket ?? env.MEDIA,
+        images: input.images ?? h.codec,
+        now: () => Date.now(),
+        authority: admin(),
+        monthlyTransforms: 100,
+        holder,
+        heartbeatMs: 10,
+      },
+      { after: input.after ?? null, dryRun: input.dryRun ?? false },
+    );
+
+  // A later call with a fresh codec, its Store calls, codec calls, R2 writes and the transformations it charged.
+  async function later(h: Awaited<ReturnType<typeof setup>>, holder: string) {
+    const codec = new TestCodec();
+    const writes: string[] = [];
+    const counted = countingStore(h.store);
+    const charged = await transforms(h.store);
+    const step = await call(h, holder, { images: codec, bucket: gatedBucket(holder, writes), store: counted.stub });
+    return { step, writes, calls: counted.calls, images: codec.calls, charged: (await transforms(h.store)) - charged };
+  }
+
+  // A (codecA, holder "A") rebuilds `row` until its put of `hold` is pending; A's lease then ends (its `until` in the
+  // past, its generation kept), and the test waits until one of A's heartbeats answers `lost`. `rowA`: the row as A
+  // recorded it.
+  async function startA(
+    h: Awaited<ReturnType<typeof setup>>,
+    row: Row,
+    codecA: TestCodec,
+    hold: "full" | "small",
+    writes: string[],
+  ) {
+    const gate = gateOf();
+    const counted = countingStore(h.store);
+    const running = call(h, "A", {
+      images: codecA,
+      bucket: gatedBucket("A", writes, { [hold]: gate }),
+      store: counted.stub,
+    });
+    // A's put is pending, or A ended without reaching it (which fails the test with its answer).
+    const ended = await Promise.race([gate.reached.promise.then(() => null), running]);
+    expect(ended).toBeNull();
+    const rowA = await previewFacts(h.store, row.id);
+    await sql(
+      h.store,
+      "UPDATE kopje_state SET value = json_set(value, '$.until', 1) WHERE name = 'media_rebuild_lease'",
+    );
+    // A lease call that had not answered by now, answering `lost`.
+    const settled = new Set(counted.records.filter((record) => record.settled));
+    await vi.waitFor(() =>
+      expect(
+        counted.records.some(
+          (record) =>
+            !settled.has(record) &&
+            record.settled &&
+            record.name === "mediaRebuildLease" &&
+            (record.answer as { status?: string } | undefined)?.status === "lost",
+        ),
+      ).toBe(true),
+    );
+    return { running, gate, rowA };
+  }
+
+  // B (holder "B") through the production call, with its own gates.
+  const runB = (
+    h: Awaited<ReturnType<typeof setup>>,
+    codecB: TestCodec,
+    writes: string[],
+    holds: Partial<Record<"full" | "small", Gate>> = {},
+  ) => call(h, "B", { images: codecB, bucket: gatedBucket("B", writes, holds) });
+
+  // The preconditions every schedule rests on: A's and B's recorded facts differ (the edges unless `sameEdges`) and
+  // each has a measured hash, so no assertion passes vacuously.
+  function distinct(rowA: Awaited<ReturnType<typeof previewFacts>>, rowB: typeof rowA, sameEdges = false) {
+    expect(rowA.blurhash).toMatch(/^.{6,}$/);
+    expect(rowB.blurhash).toMatch(/^.{6,}$/);
+    expect(rowA.blurhash).not.toBe(rowB.blurhash);
+    if (sameEdges) {
+      expect(rowA.small).toEqual(rowB.small);
+    } else {
+      expect(rowA.small).not.toEqual(rowB.small);
+    }
+  }
+
+  it("writes the preview with its edges and the hash measured from it, or none", async () => {
+    const plain = await setup();
+    const row = await addRow(plain.store, { original: bytes(WIDE_PNG) });
+    const failing = new TestCodec();
+    failing.failRgba = 9520;
+    const failed = await setup({ codec: failing });
+    const seeded = await addRow(failed.store, { original: bytes(WIDE_PNG) });
+    await setBlurhash(failed.store, seeded.id, SEEDED);
+    const quota = new TestCodec();
+    quota.failRgba = 9422;
+    const quotaed = await setup({ codec: quota });
+    const stopped = await addRow(quotaed.store, { original: bytes(WIDE_PNG) });
+    const emojis = await setup();
+    const emoji = await emojiRow(emojis.store, { original: await pngOf(32, 32) });
+    const cases: [Awaited<ReturnType<typeof setup>>, Row, Record<string, string>][] = [
+      // The plain row's blurhash is read once it is built.
+      [plain, row, { width: "640", height: "160", blurhash: "" }],
+      [failed, seeded, { width: "640", height: "160", blurhash: "" }],
+      [quotaed, stopped, { width: "640", height: "160", blurhash: "" }],
+      [emojis, emoji, { width: "32", height: "32", blurhash: "" }],
+    ];
+    for (const [h, built, expected] of cases) {
+      const step = await rebuild(h);
+      expect(step.counts).toMatchObject({ built: 1 });
+      if (built === row) {
+        expected.blurhash = (await blurhashOf(h.store, built.id))!;
+        expect(expected.blurhash).toMatch(/^U.{35}$/);
+      }
+      expect(await tagOf(built)).toEqual(expected);
+      // The row describes the same preview.
+      expect(await meta(h.store, built.id)).toMatchObject({
+        small: { width: Number(expected.width), height: Number(expected.height) },
+      });
+      h.codec.failRgba = null;
+      const calls = h.codec.calls;
+      const next = await rebuild(h);
+      expect(next.counts).toMatchObject({ built: 0, "skipped-existing": 1 });
+      expect(h.codec.calls - calls).toBe(built === emoji ? 1 : 0);
+    }
+    // The row kept its hash after the failed RGBA output; the preview's metadata claims none.
+    expect(await blurhashOf(failed.store, seeded.id)).toBe(SEEDED);
+  });
+
+  // processImage's measured hash is always one the Store keeps, so the guard is shown at its seam: a value storedBlurhash
+  // would not keep is never written into a preview's metadata, which readPreview would then judge invalid.
+  it("tags a preview with a measured hash only when the Store would keep it", () => {
+    const edges = { width: 640, height: 160 };
+    expect(smallMetadata(edges, SEEDED)).toEqual({ width: "640", height: "160", blurhash: SEEDED });
+    expect(smallMetadata(edges, null)).toEqual({ width: "640", height: "160", blurhash: "" });
+    // Base83, but not of the length its size flag gives; and not base83 at all.
+    for (const unstorable of [SEEDED.slice(0, -2), "not a blurhash"]) {
+      expect(smallMetadata(edges, unstorable)).toEqual({ width: "640", height: "160", blurhash: "" });
+    }
+  });
+
+  it("converges when an earlier holder's preview lands after the later call's", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), "small", writes);
+    try {
+      expect(await runB(h, raceCodec("vertical", "preview"), writes)).toMatchObject({
+        ok: true,
+        counts: { built: 1 },
+      });
+      const rowB = await previewFacts(h.store, row.id);
+      distinct(a.rowA, rowB);
+      expect(rowB.small).toEqual({ width: 320, height: 80 });
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: false, code: "rebuild-lease-lost" });
+      expect(writes).toEqual(["A full", "B full", "B small", "A small"]);
+      expect(await tagOf(row)).toEqual({ width: "640", height: "160", blurhash: a.rowA.blurhash });
+      // The next call records the served preview's facts: no Images call, charge or R2 write.
+      const next = await later(h, "C");
+      expect(next.step).toMatchObject({ ok: true, counts: { built: 1, "skipped-existing": 0 } });
+      expect(next).toMatchObject({ writes: [], images: 0, charged: 0 });
+      expect(callsOf(next.calls, "recordMediaRebuildSmall")).toBe(1);
+      expect(callsOf(next.calls, "chargeMediaRebuild")).toBe(0);
+      expect(await previewFacts(h.store, row.id)).toEqual(a.rowA);
+      const shown = await presented(h.store, row.id);
+      expect(shown.meta?.small).toMatchObject({ width: 640, height: 160 });
+      expect(shown.blurhash).toBe(a.rowA.blurhash);
+      const after = await later(h, "D");
+      expect(after.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+      expect(callsOf(after.calls, "recordMediaRebuildSmall")).toBe(0);
+    } finally {
+      a.gate.open.resolve();
+    }
+  });
+
+  it("converges when only the preview's hash differs", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), "small", writes);
+    try {
+      expect(await runB(h, raceCodec("vertical", null), writes)).toMatchObject({ ok: true });
+      distinct(a.rowA, await previewFacts(h.store, row.id), true);
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: false, code: "rebuild-lease-lost" });
+      const next = await later(h, "C");
+      expect(next.step).toMatchObject({ ok: true, counts: { built: 1 } });
+      expect(next).toMatchObject({ writes: [], images: 0, charged: 0 });
+      expect(await previewFacts(h.store, row.id)).toEqual(a.rowA);
+      expect((await later(h, "D")).step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+    } finally {
+      a.gate.open.resolve();
+    }
+  });
+
+  it("takes a late preview's edges but no unmeasured hash", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    await setBlurhash(h.store, row.id, SEEDED);
+    const codecA = raceCodec("horizontal", "full");
+    codecA.failRgba = 9520;
+    const writes: string[] = [];
+    const a = await startA(h, row, codecA, "small", writes);
+    try {
+      expect(a.rowA).toEqual({ small: { width: 640, height: 160 }, blurhash: SEEDED });
+      expect(await runB(h, raceCodec("vertical", "preview"), writes)).toMatchObject({ ok: true });
+      const rowB = await previewFacts(h.store, row.id);
+      expect(rowB.small).toEqual({ width: 320, height: 80 });
+      expect(rowB.blurhash).toMatch(/^.{6,}$/);
+      expect(rowB.blurhash).not.toBe(SEEDED);
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: false, code: "rebuild-lease-lost" });
+      expect(await tagOf(row)).toEqual({ width: "640", height: "160", blurhash: "" });
+      const next = await later(h, "C");
+      expect(next.step).toMatchObject({ ok: true, counts: { built: 1 } });
+      expect(next).toMatchObject({ writes: [], images: 0, charged: 0 });
+      expect(await previewFacts(h.store, row.id)).toEqual({
+        small: { width: 640, height: 160 },
+        blurhash: rowB.blurhash,
+      });
+      expect((await later(h, "D")).step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+    } finally {
+      a.gate.open.resolve();
+    }
+  });
+
+  it.each(["full", "small"] as const)("needs nothing when an earlier holder's %s put lands first", async (variant) => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), variant, writes);
+    const gateB = gateOf();
+    try {
+      const b = runB(h, raceCodec("vertical", "preview"), writes, { [variant]: gateB });
+      await gateB.reached.promise;
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject(
+        variant === "small" ? { ok: false, code: "rebuild-lease-lost" } : { ok: true, stopped: "lease-overrun" },
+      );
+      gateB.open.resolve();
+      expect(await b).toMatchObject({ ok: true, counts: { built: 1 } });
+      const rowB = await previewFacts(h.store, row.id);
+      distinct(a.rowA, rowB);
+      expect(writes).toEqual(
+        variant === "small" ? ["A full", "B full", "A small", "B small"] : ["A full", "B full", "B small"],
+      );
+      expect(await tagOf(row)).toEqual({ width: "320", height: "80", blurhash: rowB.blurhash });
+      const next = await later(h, "C");
+      expect(next.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+      expect(next).toMatchObject({ writes: [], images: 0, charged: 0 });
+      expect(await previewFacts(h.store, row.id)).toEqual(rowB);
+    } finally {
+      a.gate.open.resolve();
+      gateB.open.resolve();
+    }
+  });
+
+  it("a held full leaves the later call's preview", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), "full", writes);
+    try {
+      expect(await runB(h, raceCodec("vertical", "preview"), writes)).toMatchObject({ ok: true });
+      const rowB = await previewFacts(h.store, row.id);
+      distinct(a.rowA, rowB);
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: true, stopped: "lease-overrun" });
+      // A put no `small`: its `full` landed last.
+      expect(writes).toEqual(["B full", "B small", "A full"]);
+      const next = await later(h, "C");
+      expect(next.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+      expect(await previewFacts(h.store, row.id)).toEqual(rowB);
+    } finally {
+      a.gate.open.resolve();
+    }
+  });
+
+  it("a later call that finds the earlier holder's files skips them", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), "small", writes);
+    try {
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: false, code: "rebuild-lease-lost" });
+      expect(writes).toEqual(["A full", "A small"]);
+      const b = await later(h, "B");
+      expect(b.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+      expect(b).toMatchObject({ writes: [], images: 0, charged: 0 });
+      expect(callsOf(b.calls, "recordMediaRebuild")).toBe(0);
+      expect(callsOf(b.calls, "recordMediaRebuildSmall")).toBe(0);
+      expect(await previewFacts(h.store, row.id)).toEqual(a.rowA);
+      expect(await tagOf(row)).toEqual({ width: "640", height: "160", blurhash: a.rowA.blurhash });
+    } finally {
+      a.gate.open.resolve();
+    }
+  });
+
+  it("a full landing between the later call's puts leaves the preview agreeing", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), "full", writes);
+    const gateB = gateOf();
+    try {
+      const b = runB(h, raceCodec("vertical", "preview"), writes, { small: gateB });
+      await gateB.reached.promise;
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: true, stopped: "lease-overrun" });
+      gateB.open.resolve();
+      expect(await b).toMatchObject({ ok: true, counts: { built: 1 } });
+      const rowB = await previewFacts(h.store, row.id);
+      distinct(a.rowA, rowB);
+      expect(writes).toEqual(["B full", "A full", "B small"]);
+      // A's `full` (its half-box encode) and B's `small` are served.
+      const full = await env.MEDIA.get(`files/${row.token}/full`);
+      const info = await h.codec.real.info(new Uint8Array(await full!.arrayBuffer()));
+      expect([info.width, info.height]).toEqual([1920, 480]);
+      expect(await tagOf(row)).toEqual({ width: "320", height: "80", blurhash: rowB.blurhash });
+      const next = await later(h, "C");
+      expect(next.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+      expect(await previewFacts(h.store, row.id)).toEqual(rowB);
+    } finally {
+      a.gate.open.resolve();
+      gateB.open.resolve();
+    }
+  });
+
+  // A row whose files exist (PNG_PLAIN), its `small` carrying `tag`.
+  const taggedRow = (store: StoreStub, tag: Record<string, string>, shape: Parameters<typeof shapedRow>[1] = {}) =>
+    shapedRow(store, { files: true, smallTag: tag, ...shape });
+  const ONE = { width: "1", height: "1", blurhash: "" };
+  // The metadata a rebuild writes for the row as recorded (PNG_PLAIN, 8×6, builds a preview of its size).
+  async function recordedTag(store: StoreStub, row: Row) {
+    const { small } = (await meta(store, row.id)) as { small: Size2 };
+    return {
+      width: String(small.width),
+      height: String(small.height),
+      blurhash: (await blurhashOf(store, row.id)) ?? "",
+    };
+  }
+
+  it.each([
+    ["no width", { height: "1", blurhash: "" }],
+    ["a zero edge", { width: "0", height: "1", blurhash: "" }],
+    ["a leading zero", { width: "1", height: "01", blurhash: "" }],
+    ["a blurhash the Store would not keep", { width: "1", height: "1", blurhash: "not a blurhash" }],
+    ["no blurhash", { width: "1", height: "1" }],
+  ])("builds again a row whose preview metadata is not valid: %s", async (_name, tag) => {
+    const h = await setup();
+    const row = await taggedRow(h.store, tag);
+    const step = await rebuild(h);
+    expect(step.counts).toMatchObject({ built: 1, "skipped-existing": 0 });
+    expect(await transforms(h.store)).toBe(3);
+    expect(await tagOf(row)).toEqual(await recordedTag(h.store, row));
+    expect(await tagOf(row)).toMatchObject({ width: "8", height: "6" });
+    const next = await rebuild(h);
+    expect(next.counts).toMatchObject({ built: 0, "skipped-existing": 1 });
+  });
+
+  it("reports an invalid preview's missing original, and stops at it when the budget is spent", async () => {
+    const h = await setup();
+    const missing = await taggedRow(h.store, { width: "1" }, { original: null });
+    const step = await rebuild(h);
+    expect(step.problems).toEqual([{ id: missing.id, outcome: "original-missing" }]);
+    const spent = await setup({ env: { IMAGES_MONTHLY_TRANSFORMS: "1" } });
+    await taggedRow(spent.store, { width: "1" });
+    expect(await rebuild(spent)).toMatchObject({
+      stopped: "budget",
+      next: null,
+      counts: { built: 0 },
+    });
+  });
+
+  it("does not take imported non-integer edges as agreeing", async () => {
+    const h = await setup();
+    const row = await taggedRow(h.store, ONE, { meta: '{"small":{"width":true,"height":1}}' });
+    expect((await presented(h.store, row.id)).meta?.small).toBeUndefined();
+    const step = await rebuild(h);
+    expect(step.counts).toMatchObject({ built: 1, "skipped-existing": 0 });
+    expect(await transforms(h.store)).toBe(0);
+    expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 1, height: 1 });
+    expect((await rebuild(h)).counts).toMatchObject({
+      built: 0,
+      "skipped-existing": 1,
+    });
+  });
+
+  it("leaves no `small` member its readers disagree on", async () => {
+    const h = await setup();
+    // SQLite reads the first `small`, which agrees with the file; JSON.parse, and REST, the last.
+    const row = await taggedRow(h.store, ONE, {
+      meta: '{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}',
+    });
+    expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 9, height: 9 });
+    const step = await rebuild(h);
+    expect(step.counts).toMatchObject({ built: 1 });
+    // Built as a row missing a file (recordRebuildSmall answers `meta`): REST shows the preview served now.
+    expect(await transforms(h.store)).toBe(3);
+    expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 8, height: 6 });
+    expect(await tagOf(row)).toEqual(await recordedTag(h.store, row));
+    expect(
+      await sql(
+        h.store,
+        "SELECT count(*) AS n FROM json_each((SELECT meta FROM media_attachments WHERE id = ?)) WHERE key = 'small'",
+        row.id,
+      ),
+    ).toEqual([{ n: 1 }]);
+    expect((await rebuild(h)).counts).toMatchObject({
+      built: 0,
+      "skipped-existing": 1,
+    });
+    expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 8, height: 6 });
+  });
+
+  it("builds a row whose meta cannot take the preview once, in the last of a call's builds", async () => {
+    const h = await setup();
+    for (let i = 0; i < MAX_BUILDS_PER_CALL - 1; i++) {
+      await addRow(h.store);
+    }
+    const scalar = await taggedRow(h.store, ONE, { meta: '"x"' });
+    const after = await addRow(h.store);
+    const first = await call(h, "R");
+    expect(first).toMatchObject({
+      ok: true,
+      done: false,
+      stopped: null,
+      next: scalar.id,
+      counts: { built: MAX_BUILDS_PER_CALL },
+    });
+    expect(await transforms(h.store)).toBe(3 * MAX_BUILDS_PER_CALL);
+    expect(await meta(h.store, scalar.id)).toEqual({
+      original: { width: 8, height: 6 },
+      small: { width: 8, height: 6 },
+    });
+    expect(await tagOf(scalar)).toEqual(await recordedTag(h.store, scalar));
+    expect(await files(after)).toEqual([false, false]);
+    const second = await call(h, "R", { after: first.ok ? first.next : null });
+    expect(second).toMatchObject({ ok: true, done: true, counts: { built: 1 } });
+  });
+
+  it("stops before recording a preview once the call's builds are spent", async () => {
+    const h = await setup();
+    for (let i = 0; i < MAX_BUILDS_PER_CALL; i++) {
+      await addRow(h.store);
+    }
+    const disagreeing = await taggedRow(h.store, { width: "2", height: "2", blurhash: "" });
+    const first = await call(h, "R");
+    expect(first).toMatchObject({ ok: true, done: false, counts: { built: MAX_BUILDS_PER_CALL } });
+    expect(await meta(h.store, disagreeing.id)).toMatchObject({ small: { width: 1, height: 1 } });
+    const second = await call(h, "R", { after: first.ok ? first.next : null });
+    expect(second).toMatchObject({ ok: true, done: true, counts: { built: 1 } });
+    expect(await meta(h.store, disagreeing.id)).toMatchObject({ small: { width: 2, height: 2 } });
+  });
+
+  it("a row that went before its preview is recorded keeps its files", async () => {
+    const h = await setup();
+    const row = await taggedRow(h.store, { width: "2", height: "2", blurhash: "" });
+    // The row is doomed just before its record reaches the Store.
+    const store = storeWith(h.store, {
+      recordMediaRebuildSmall: async (...args: unknown[]) => {
+        await sql(
+          h.store,
+          "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
+          new Date(Date.now() - 1000).toISOString(),
+          row.id,
+        );
+        return h.store.recordMediaRebuildSmall(...(args as Parameters<StoreStub["recordMediaRebuildSmall"]>));
+      },
+    });
+    const step = await call(h, "R", { store });
+    expect(step).toMatchObject({ ok: true, counts: { gone: 1, built: 0 } });
+    expect(await files(row)).toEqual([true, true]);
+    expect(await transforms(h.store)).toBe(0);
+  });
+
+  it("dry-runs disagreeing and invalid previews as would-build, past a call's builds, with no lease or record", async () => {
+    const h = await setup();
+    for (let i = 0; i < MAX_BUILDS_PER_CALL + 1; i++) {
+      await taggedRow(h.store, { width: "2", height: "2", blurhash: "" });
+    }
+    const invalid = await taggedRow(h.store, { width: "2" });
+    const counted = countingStore(h.store);
+    const gets: string[] = [];
+    const bucket = {
+      head: (key: string) => env.MEDIA.head(key),
+      get: (key: string, options?: R2GetOptions) => {
+        gets.push(`${key} ${JSON.stringify(options?.range ?? null)}`);
+        return env.MEDIA.get(key, options);
+      },
+    } as unknown as R2Bucket;
+    const step = await call(h, "dry", { bucket, store: counted.stub, dryRun: true });
+    expect(step).toMatchObject({ ok: true, done: true, counts: { "would-build": MAX_BUILDS_PER_CALL + 2, built: 0 } });
+    expect(counted.calls).toEqual(["mediaRebuildCandidates"]);
+    // Only the invalid row's original is read, its signature only, as for a missing file.
+    expect(gets).toEqual([`originals/${invalid.id} {"offset":0,"length":16}`]);
+    expect(h.codec.calls).toBe(0);
+  });
+
+  it("reconciles a preview that lands after a call passed the row", async () => {
+    const h = await setup();
+    const row = await addRow(h.store, { original: bytes(WIDE_PNG) });
+    const writes: string[] = [];
+    const a = await startA(h, row, raceCodec("horizontal", "full"), "small", writes);
+    try {
+      expect(await runB(h, raceCodec("vertical", "preview"), writes)).toMatchObject({ ok: true });
+      distinct(a.rowA, await previewFacts(h.store, row.id));
+      // C passes the row while A's put is still pending.
+      const c = await later(h, "C");
+      expect(c.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+      a.gate.open.resolve();
+      expect(await a.running).toMatchObject({ ok: false, code: "rebuild-lease-lost" });
+      const d = await later(h, "D");
+      expect(d.step).toMatchObject({ ok: true, counts: { built: 1 } });
+      expect(d).toMatchObject({ writes: [], images: 0, charged: 0 });
+      expect(await previewFacts(h.store, row.id)).toEqual(a.rowA);
+      expect((await later(h, "E")).step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
+    } finally {
+      a.gate.open.resolve();
+    }
   });
 });
 
@@ -1903,9 +2752,6 @@ function flagsWith(lease: { until: number }): OperatorGate {
 // A custom emoji's image (migration 0055_local_custom_emojis) is held to the emoji limits of platform/emoji-image.ts
 // by the rebuild too, each a per-row problem that retains the row and writes nothing (mastodon/media-rebuild.ts).
 describe("media rebuild of custom emoji images", () => {
-  const rebuild = async (h: Awaited<ReturnType<typeof setup>>, body: unknown = {}) =>
-    await (await h.post(adminClaims(), "/admin/media/rebuild", body)).json<Step>();
-
   it("builds the files of emoji restored from their originals, as an originals-only restore leaves them", async () => {
     const h = await setup();
     const emoji = await emojiRow(h.store, { original: await pngOf(32, 32) });
@@ -1973,6 +2819,22 @@ describe("media rebuild of custom emoji images", () => {
     expect(h.codec.encodeCalls).toEqual([]);
     expect(await transforms(h.store)).toBe(0);
     expect((await env.MEDIA.get(`files/${emoji.token}/full`))?.size).toBe(actual.length);
+  });
+
+  it("judges an emoji's files before taking their preview's facts", async () => {
+    const h = await setup();
+    const actual = await pngOf(2048, 2048);
+    const emoji = await emojiRow(h.store, { files: true, meta: '{"original":{"width":64,"height":64}}' });
+    await env.MEDIA.put(`files/${emoji.token}/full`, actual);
+    await env.MEDIA.put(`files/${emoji.token}/small`, bytes(PNG_PLAIN), {
+      customMetadata: { width: "1", height: "1", blurhash: "" },
+    });
+    const step = await rebuild(h);
+    expect(step.problems).toEqual([{ id: emoji.id, outcome: "failed", detail: "emoji-actual" }]);
+    expect(step.counts).toMatchObject({ built: 0 });
+    expect(h.codec.infoCalls).toBe(1);
+    expect(await meta(h.store, emoji.id)).toEqual({ original: { width: 64, height: 64 } });
+    expect(await transforms(h.store)).toBe(0);
   });
 
   it("reports an original past the emoji input limits before charging; a corrupt first row does not stop the page", async () => {
