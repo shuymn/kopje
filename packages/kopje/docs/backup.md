@@ -381,8 +381,9 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    original as an upload is (metadata removed, long edge capped, a preview made), writes both files and records their
    real sizes and its preview's blurhash. Rows whose files exist are skipped, except a row whose preview an earlier
    rebuild wrote and whose recorded size or blurhash disagrees with it: that row takes the preview's values without
-   re-encoding or charging, and counts as `built`. A preview with unreadable rebuild metadata is re-encoded and charged
-   as a missing file. So it can be run again at any time, also
+   re-encoding or charging, and counts as `built`. A preview with unreadable rebuild metadata, or a row whose `meta`
+   cannot take the preview's values (not a JSON object, more than one `small` member, or past 1,024 bytes with them),
+   is re-encoded and charged as a missing file. So it can be run again at any time, also
    after an interrupted run: a call the command stopped waiting for (the CLI was stopped, or Node's fetch gave up after
    300 seconds) goes on under its lease, which lasts 10 minutes from its last renewal (a call renews it while a write
    settles); the next run waits for it or reports that another run holds it, and the rows still lacking a file are
