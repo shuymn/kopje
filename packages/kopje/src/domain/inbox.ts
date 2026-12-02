@@ -19,8 +19,10 @@ import { ACTIVITY_ID_LIMIT, withinIdentityBound } from "../platform/identity-bou
 import type { MaintenanceReason } from "../platform/store-errors";
 import {
   isoTimeSql,
+  MAX_ACCOUNT_COUNT,
   MOVED_TO_INDEX,
   nextDocumentRevisionSql,
+  presentedCountSql,
   REMOTE_MEDIA_ACCOUNT_INDEX,
   REMOTE_MEDIA_OWNER_INDEX,
   statusMediaWindowSql,
@@ -896,7 +898,16 @@ const accept: Handler<"Accept"> = (db, actor, activity, { now }) => {
     new Date(now).toISOString(),
     edge.id,
   );
-  recountLocal(db, [edge.follower]);
+  // The one edge it accepted, not a recount of the follower's edges (RES-7): the follower is local (both lookups find
+  // only local followers), the target remote, whose counts are its server's. The stored count as presented, so the
+  // result is an integer within storedCount's range whatever an import stored (docs/threat-model.md, "account counts").
+  if (changed > 0) {
+    db.run(
+      `UPDATE accounts SET following_count = min(${presentedCountSql("following_count")} + 1, ${MAX_ACCOUNT_COUNT})
+				WHERE id = ? AND domain IS NULL`,
+      edge.follower,
+    );
+  }
   return changed > 0 ? applied("follow-accepted") : ignored("duplicate");
 };
 
