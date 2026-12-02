@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "67258f96763491eb6a8b1c29d41f408dce9e1618",
+  "confirmed": "71baf6a13d89ffb61b09f3408a979bb8dcaa70f3",
   "files": [
     {
       "path": "src/store.ts",
@@ -130,7 +130,7 @@
       "path": "src/domain/retractions.ts",
       "functions": ["isRetracted", "isDeleted", "recordDeletedObject", "canRetract", "retract"],
       "spec": "CollectionConsentKopje.tla ret (ID-7 retractions and the cap's 503) and rk (R's tombstone, checked by ApplyFetch and ApplyRead)",
-      "blob": "c3dd042e4550e311792ef03e14a10fc55970eff1"
+      "blob": "55aae51df78711f6f1634ad241ea45d646c7238e"
     },
     {
       "path": "src/domain/delivery-hosts.ts",
