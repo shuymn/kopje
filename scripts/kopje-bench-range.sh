@@ -7,10 +7,12 @@
 # history (origin/main) that is also in the head's, so a tag pushed to a branch never shortens it. The head runs its
 # range RUNS times (default 3) at each scale of SCALES (default "1 0.1" when unset; each a positive decimal, read as the
 # number it is, so 1.0 is 1, and 1 must be among them); at scale 1 each head run is followed by a base run, so a slow
-# machine shows in both. A run's own budget check is off (KOPJE_BENCH_REPORT_ONLY); the head's median at scale 1 must
-# be within the budget, and any other failure of a run fails the script. Each run also reports its
-# foreign-key check ('store' or 'skipped'), a retry estimate (retryEstimateMs, reported, and warned about past the
-# budget, but not judged: see the bench's header), each step's time (steps) and the seed's rows written and database
+# machine shows in both. Wall time is advisory: the release screen on Cloudflare (packages/kopje/RELEASING.md) is the
+# gate. The script fails only when a run fails (an error or one of the bench's assertions) or reports too little; it
+# warns when the head's median at scale 1 is past the budget the runs report (UPGRADE_BUDGET_MS) or a step's median at
+# scale 1 is above STEP_WARN_MS. KOPJE_BENCH_REPORT_ONLY turns off the budget check of a base that still has one. Each
+# run also reports its foreign-key check ('store' or 'skipped'), a retry estimate (retryEstimateMs, reported, and warned
+# about past the budget: see the bench's header), each step's time (steps) and the seed's rows written and database
 # size (seed). A base that predates those fields counts as 'store' with no estimate ('-'); the head must report them.
 #
 # Printed, and written as Markdown to GITHUB_STEP_SUMMARY when it is set: the input digest of the head
@@ -37,12 +39,15 @@ GROWTH=40
 CLEAR_MS=1000
 RESOLUTION_MS=50
 HEAD_BASE_WARN=1.10
+# Half of the 60 seconds of CPU the shipped wrangler.jsonc gives one Store invocation, each step being one.
+STEP_WARN_MS=30000
 ESC=$'\e'
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
 # SCALES (default "1 0.1" when unset), each a positive decimal written as the number it is, each once, and 1 among
-# them: the budget judges the scale-1 runs, so a list without that scale is refused rather than left unjudged.
+# them: the budget, the step warning and the head/base ratio read the scale-1 runs, so a list without that scale is
+# refused rather than left unread.
 scales=()
 for token in ${SCALES-1 0.1}; do
 	if ! [[ $token =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]] || ! awk -v s="$token" 'BEGIN { exit !(s + 0 > 0) }'; then
@@ -61,7 +66,7 @@ done
 case " ${scales[*]} " in
 *" 1 "*) ;;
 *)
-	echo "::error::SCALES holds no scale 1 (it holds '${scales[*]}'): the budget judges the scale-1 runs"
+	echo "::error::SCALES holds no scale 1 (it holds '${scales[*]}'): the budget reads the scale-1 runs"
 	exit 1
 	;;
 esac
@@ -187,7 +192,7 @@ for scale in "${scales[@]}"; do
 	for i in $(seq "$runs"); do
 		out=$(measure "$head" "head-$scale-$i" "$scale")
 		read -r ms run_budget check retry rows size <<<"$out"
-		# The budget the scale-1 runs report, which the gate below judges.
+		# The budget the scale-1 runs report, which the warning below reads.
 		if [ "$scale" = 1 ]; then budget=$run_budget; fi
 		head_ms+=("$ms") head_check+=("$check") head_retry+=("$retry")
 		seed_rows=${seed_rows:-$rows} seed_size=${seed_size:-$size}
@@ -235,8 +240,10 @@ fi
 		echo "Head/base ratio of the scale-1 medians: $ratio${model:+ ($model)}."
 	fi
 	echo
-	# The head's steps: the five largest at each scale by median, and the growth from 0.1 to 1.
-	awk -F '\t' -v scales="${scales[*]}" -v growth="$GROWTH" -v clear="$CLEAR_MS" -v resolution="$RESOLUTION_MS" '
+	# The head's steps: the five largest at each scale by median, a warning for each above STEP_WARN_MS at scale 1, and
+	# the growth from 0.1 to 1.
+	awk -F '\t' -v scales="${scales[*]}" -v growth="$GROWTH" -v clear="$CLEAR_MS" -v resolution="$RESOLUTION_MS" \
+		-v stepwarn="$STEP_WARN_MS" '
 		function sorted(list, out,    n, i, j, t) {
 			n = split(list, out, " ")
 			for (i = 2; i <= n; i++) { t = out[i] + 0; for (j = i - 1; j >= 1 && out[j] + 0 > t; j--) out[j + 1] = out[j]; out[j + 1] = t }
@@ -272,6 +279,11 @@ fi
 				}
 				print ""
 			}
+			for (k = 1; k <= keys; k++) {
+				if (ms["1", names[k]] == "") continue
+				m = med(ms["1", names[k]])
+				if (m > stepwarn) printf "::warning::%s took %s ms (median) at scale 1, above %s ms\n", warned[k], m "", stepwarn > "/dev/stderr"
+			}
 			if (scales !~ /(^| )0\.1( |$)/) exit
 			print "#### Growth from scale 0.1 to 1"
 			print ""
@@ -305,6 +317,5 @@ if [ -n "$head_retry_median" ] && [ "$head_retry_median" -gt "$budget" ]; then
 	echo "::warning::the head's retry estimate ${head_retry_median} ms is past the ${budget} ms budget"
 fi
 if [ -n "$head_median" ] && [ "$head_median" -gt "$budget" ]; then
-	echo "::error::the release-range upgrade's median ${head_median} ms is past the ${budget} ms budget"
-	exit 1
+	echo "::warning::the release-range upgrade's median ${head_median} ms is past the ${budget} ms budget"
 fi

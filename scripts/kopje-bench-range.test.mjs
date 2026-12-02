@@ -187,10 +187,30 @@ describe("kopje-bench-range.sh", () => {
     });
   }
 
-  it("fails when the head's upgrade is past the budget", () => {
-    const { status, out } = run({ head: CURRENT(20001, "store", 20001), base: CURRENT(13000, "store", 13000) });
-    assert.notEqual(status, 0);
-    assert.match(out, /median 20001 ms is past the 20000 ms budget/);
+  it("warns, without failing, when the head's upgrade is past the budget", () => {
+    const over = run({ head: CURRENT(20001, "store", 400), base: CURRENT(13000, "store", 13000) });
+    assert.equal(over.status, 0, over.out);
+    assert.match(over.out, /::warning::the release-range upgrade's median 20001 ms is past the 20000 ms budget/);
+    const at = run({ head: CURRENT(20000, "store", 400), base: CURRENT(13000, "store", 13000) });
+    assert.equal(at.status, 0, at.out);
+    assert.doesNotMatch(at.out, /past the 20000 ms budget/);
+  });
+
+  it("warns, without failing, about a step whose median at scale 1 is above 30,000 ms", () => {
+    /** @type {(ms: number) => Step[]} */
+    const steps = (ms) => [
+      ["normal", "apply", "0002_b", ms],
+      ["marker", "verify", "follows", 30000],
+    ];
+    const head = {
+      1: [30001, 29000, 31000].map((ms) => CURRENT(400, "store", 400, steps(ms))),
+      // A step's time at another scale is not read.
+      0.1: [0, 1, 2].map(() => CURRENT(40, "store", 40, [["marker", "verify", "accounts", 40000]])),
+    };
+    const { status, out } = run({ head, runs: 3, scales: "1 0.1" });
+    assert.equal(status, 0, out);
+    assert.match(out, /::warning::normal apply 0002_b took 30001 ms \(median\) at scale 1, above 30000 ms/);
+    assert.equal((out.match(/ms \(median\) at scale 1, above/g) ?? []).length, 1, out);
   });
 
   it("takes the medians of three varying runs, and lists each foreign-key check once", () => {
@@ -346,11 +366,11 @@ describe("kopje-bench-range.sh", () => {
     ]);
   });
 
-  it("judges the budget at scale 1 however SCALES spells it, and refuses a list without 1 or with a bad scale", () => {
+  it("reads the budget at scale 1 however SCALES spells it, and refuses a list without 1 or with a bad scale", () => {
     const over = CURRENT(40001, "store", 40001).replace('"budgetMs":20000', '"budgetMs":40000');
     const spelled = run({ head: { 1: over, 0.1: CURRENT(40, "store", 40) }, scales: "1.0 0.10" });
-    assert.notEqual(spelled.status, 0);
-    assert.match(spelled.out, /median 40001 ms is past the 40000 ms budget/);
+    assert.equal(spelled.status, 0, spelled.out);
+    assert.match(spelled.out, /::warning::the release-range upgrade's median 40001 ms is past the 40000 ms budget/);
     for (const scales of ["1x", "0", "-1", "1 1.0", "", " ", "0.1", "1.000000001 0.1"]) {
       const refused = run({ head: { 1: over, 0.1: CURRENT(40, "store", 40) }, scales });
       assert.notEqual(refused.status, 0, scales);
