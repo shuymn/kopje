@@ -119,6 +119,26 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
     },
   );
 
+  // The handlers check the bound before any read: to an account Kopje does not hold, the answer is id-past-bound,
+  // not unknown-target.
+  it.each(TYPES)("a %s past the bound to an unknown account: id-past-bound before any read", async (type) => {
+    const t = await setup();
+    const actor = await mastodonActor(t.web, "bob");
+    await followed(t, actor);
+    const past = idOfBytes(MASTODON, ACTIVITY_ID_LIMIT + 1, "a");
+    const nobody = ALICE_URI.replace("/alice", "/nobody");
+    expect(await storeReceive(t.store, actor.uri, { type, id: past, object: nobody })).toMatchObject({
+      applied: false,
+      reason: "id-past-bound",
+    });
+    // The guarded branch: within the bound, the same activity reaches the target's read.
+    const at = idOfBytes(MASTODON, ACTIVITY_ID_LIMIT, "a");
+    expect(await storeReceive(t.store, actor.uri, { type, id: at, object: nobody })).toMatchObject({
+      applied: false,
+      reason: "unknown-target",
+    });
+  });
+
   // T1 (c): a Follow from a sender the target blocks is refused with a Reject and its id recorded, but not past the
   // bound: no Reject and no retraction.
   it("a Follow past the bound from a sender the target blocks: no Reject, no retraction", async () => {

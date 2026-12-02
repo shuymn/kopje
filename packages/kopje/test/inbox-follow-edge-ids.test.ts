@@ -6,6 +6,7 @@ import { type InboundActivity, type ReceiveResult, receiveActivity } from "../sr
 import { SWEEP_BATCH } from "../src/domain/remote-actors";
 import { MAX_RETRACTIONS_PER_ACTOR, RETRACTION_TTL_MS } from "../src/domain/retractions";
 import { parseActivity } from "../src/federation/inbound";
+import { INBOX_BODY_LIMIT } from "../src/platform/body";
 import { ACTIVITY_ID_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -421,6 +422,33 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
     expect(await retractions(t)).toEqual([{ target: await hexOf(t, MALFORMED), expires_at: RENEWED }]);
   });
 
+  // A BLOB of the new id's own bytes is not that id, and cannot be recorded: retraction-cap, as on main.
+  it("refuses a block stored as a BLOB of the new id's bytes", async () => {
+    const t = await setup();
+    const n = nextId(t, "blocks");
+    await edge(t, "blocks", `CAST(${quoted(n)} AS BLOB)`);
+    const before = await state(t);
+    expect(await storeReceive(t.store, t.rUri, blockOf(t, n))).toMatchObject({
+      applied: false,
+      reason: "retraction-cap",
+    });
+    expect(await state(t)).toEqual(before);
+  });
+
+  // The existing-block seek reads a long id only as its form, and the id is read whole once, to classify it.
+  it("records a long block id of r's origin, read whole once", async () => {
+    const t = await setup();
+    await edge(t, "blocks", quoted(LONG));
+    const observed = await observedReceive(t, blockOf(t, nextId(t, "blocks")));
+    expect(observed).toEqual({
+      result: { applied: true, reason: "block-updated" },
+      seeks: [null],
+      wholeReads: 1,
+      seekBeforeWhole: true,
+    });
+    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(LONG)), expires_at: RENEWED }]);
+  });
+
   it("records CX2 as of the sender's origin", async () => {
     const t = await setup("0a.example.test");
     await edge(t, "blocks", quoted(CX2));
@@ -551,6 +579,30 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
       reason: "blocked",
     });
     expect(await retractions(t)).toEqual([{ target: "bytes:1000029", expires_at: RENEWED }]);
+  });
+
+  // The size check's boundary: an ASCII id whose JSON form is exactly INBOX_BODY_LIMIT bytes applies; one byte more is
+  // refused with nothing written.
+  it.each([
+    [INBOX_BODY_LIMIT, "blocked"],
+    [INBOX_BODY_LIMIT + 1, "id-past-bound"],
+  ])("an id whose JSON form is %i bytes: %s", async (jsonBytes, reason) => {
+    const t = await setup();
+    const head = `${REMOTE}/edges/`;
+    const uri = `'${head}' || substr(replace(hex(zeroblob(600000)), '0', 'a'), 1, ${jsonBytes - 2 - head.length})`;
+    expect(await sql(t.store, `SELECT length(CAST(${uri} AS BLOB)) + 2 AS n`)).toEqual([{ n: jsonBytes }]);
+    await edge(t, "follows", uri);
+    await aliceFollows(t);
+    const before = await state(t);
+    expect(await storeReceive(t.store, t.rUri, blockOf(t, nextId(t, "blocks")))).toMatchObject({
+      applied: reason === "blocked",
+      reason,
+    });
+    if (reason === "blocked") {
+      expect(await retractions(t)).toEqual([{ target: `bytes:${jsonBytes - 2}`, expires_at: RENEWED }]);
+    } else {
+      expect(await state(t)).toEqual(before);
+    }
   });
 });
 
