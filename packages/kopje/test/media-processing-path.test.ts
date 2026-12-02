@@ -591,10 +591,11 @@ describe("one path per reservation: every (path state × operation)", () => {
     const built = await build(w, state);
     clock(AT);
     expect(await stateOf(w, built.id)).toBe(BEFORE[state]);
-    const before = await untouched(w, built.id);
+    const watched = after === SAME && state === "emoji reserved";
+    const before = watched ? await untouched(w, built.id) : undefined;
     expect(await OPS[op](w, built)).toEqual(answer);
     expect(await stateOf(w, built.id)).toBe(after === SAME ? BEFORE[state] : after);
-    if (after === SAME && state === "emoji reserved") {
+    if (watched) {
       expect(await untouched(w, built.id)).toEqual(before);
     }
   });

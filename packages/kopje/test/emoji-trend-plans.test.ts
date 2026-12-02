@@ -320,7 +320,6 @@ type Case = {
 const OWN_WORLD = 20;
 const NEIGHBOURS = "SELECT count(*) AS n FROM local_accounts";
 const EMOJI_UPLOAD = {
-  token: PENDING_TOKEN,
   category: null,
   visibleInPicker: true,
   replace: false,

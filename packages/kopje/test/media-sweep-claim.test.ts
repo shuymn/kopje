@@ -18,6 +18,7 @@ import {
   completed,
   held,
   HOUR,
+  imageCompletion,
   MINUTE,
   queue,
   reserve,
@@ -325,17 +326,6 @@ describe("completion and the image path's start of a selected reservation (T3)",
       ]);
       clock(S + MINUTE);
       const before = await charges();
-      const completion = (up: Up) => ({
-        credential: w.alice,
-        id: up.id,
-        contentType: "image/webp",
-        original: { width: 10, height: 10 },
-        small: { width: 10, height: 10 },
-        animated: false,
-        blurhash: null,
-        description: "",
-        focus: undefined,
-      });
       const emoji = (up: Up, shortcode: string) =>
         w.store.completeEmoji(BUILD, {
           authority,
@@ -350,12 +340,12 @@ describe("completion and the image path's start of a selected reservation (T3)",
           small: { width: 16, height: 16 },
         });
       // An image reservation selected before its start: a fresh one of alice's, its start refused.
-      expect(await w.store.completeMedia(BUILD, completion(r))).toEqual({ status: "ok", value: null });
+      expect(await w.store.completeMedia(BUILD, imageCompletion(w, r.id))).toEqual({ status: "ok", value: null });
       expect(await emoji(e, "claimed")).toMatchObject({ ok: false, code: "upload-expired" });
       expect(await sql(w.store, "SELECT id FROM custom_emojis")).toEqual([]);
       expect(await charges()).toEqual(before);
       // The controls.
-      expect(await w.store.completeMedia(BUILD, completion(r2))).toMatchObject({ value: { id: r2.id } });
+      expect(await w.store.completeMedia(BUILD, imageCompletion(w, r2.id))).toMatchObject({ value: { id: r2.id } });
       expect(await emoji(e2, "control")).toMatchObject({ ok: true });
       clock(S + HOUR);
     } finally {

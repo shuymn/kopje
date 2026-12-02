@@ -325,7 +325,7 @@ export const EMOJI_RESERVATION_META = '{"reservation":"emoji"}';
 // The shape of a reservation row `m` (insertReservation's, an image's): no URL yet, not a thumbnail and not an emoji's
 // image. Only such a row carries a reservation's kind: the emoji operations act only on one marked
 // EMOJI_RESERVATION_META, and the upload operations refuse or keep a marked one. A primary-key probe of custom_emojis.
-export function reservationShapeSql(m: string): string {
+function reservationShapeSql(m: string): string {
   return `(${m}.url = '' AND ${m}.thumbnail_of IS NULL AND ${m}.type = 'image' AND ${notEmojiSql(m)})`;
 }
 
@@ -639,8 +639,8 @@ export type Abandoned = "abandoned" | "kept" | "gone";
 
 // A failed upload, released from its writer: an image-path one is due at once at the Store's time, so the sweep takes
 // it right away; a candidate (no path chosen) or an AV-path one (after S2 or S3 refused its input) is doomed
-// (DOOMED_AT, which nothing revives), and so is one already doomed: a doom is never overwritten. One the sweep claimed
-// keeps its claim (media-gc.ts). A completed upload is never doomed here.
+// (DOOMED_AT, which nothing revives), and one already doomed stays so and one the sweep claimed keeps its claim, as
+// gcAtSet keeps both whatever it is passed (media-gc.ts). A completed upload is never doomed here.
 export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: string; now: number }, Abandoned>((
   db,
   { id, now },
@@ -650,11 +650,10 @@ export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: st
     processed: number;
     url: string;
     type: string;
-    gc_at: string | null;
     child: number;
     emoji: number;
   }>(
-    `SELECT processed, url, type, gc_at, thumbnail_of IS NOT NULL AS child, ${emojiReservationSql("m", "?3")} AS emoji
+    `SELECT processed, url, type, thumbnail_of IS NOT NULL AS child, ${emojiReservationSql("m", "?3")} AS emoji
 			FROM media_attachments m WHERE id = ?1 AND account_id = ?2`,
     id,
     accountId,
@@ -674,7 +673,7 @@ export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: st
   }
   db.run(
     `UPDATE media_attachments SET processed = 1, ${gcAtSet("?1")} WHERE id = ?2 AND status_id IS NULL`,
-    row.type === "image" && row.gc_at !== DOOMED_AT ? iso(now) : DOOMED_AT,
+    row.type === "image" ? iso(now) : DOOMED_AT,
     id,
   );
   return "abandoned";

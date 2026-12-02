@@ -15,6 +15,7 @@ import {
   MEDIA_KEY_INDEX,
   SWEPT_AT,
 } from "../src/domain/media-gc.js";
+import { normalized } from "../test/sql-text.js";
 import { lintProbe } from "./lint-probe.js";
 
 // media_attachments.gc_at's writes (src/domain/media-gc.ts, MEDIA-2): the lint rule kopje/gc-at-writes, the writes
@@ -97,8 +98,6 @@ const MIGRATION_WRITES = [
   "0109_scheduled_media_cap.sql: gc_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day')",
   "0123_media_thumbnails.sql: UPDATE media_attachments SET gc_at = '1970-01-01T00:00:00.000Z', url = '' WHERE thumbnail_of = OLD.id AND gc_at IS NULL;",
 ];
-
-const normalized = (text: string) => text.replace(/\s+/g, " ").trim();
 
 describe("the writes of gc_at outside media-gc.ts", () => {
   it("are the migrations' listed statements", () => {

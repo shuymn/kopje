@@ -13,7 +13,6 @@ import {
   EMOJI_RESERVATION_META,
   emojiReservationSql,
   insertReservation,
-  reservationShapeSql,
   mediaTokenTaken,
   TRANSFORMS_PER_EMOJI,
   WRITE_WINDOW_MS,
@@ -275,10 +274,10 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
 export type EmojiAbandoned = "abandoned" | "kept" | "gone" | "denied";
 
 // A failed emoji upload, as abandonMedia dooms a failed upload: only an emoji's reservation (media.ts
-// reservationShapeSql, marked EMOJI_RESERVATION_META) of this id and token (the Worker's own, so no other upload in
+// emojiReservationSql: a reservation's shape, marked EMOJI_RESERVATION_META) of this id and token (the Worker's own, so no other upload in
 // flight is touched), refused while the media rebuild holds its lease (a mediaDeleteOperation, platform/store-flags.ts).
-// The shape is judged first, then the marker, then the doom, so no other row is ever answered `abandoned`, the answer
-// on which the route deletes its keys.
+// The reservation is judged before the doom, so no other row is ever answered `abandoned`, the answer on which the route
+// deletes its keys.
 export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; token: string; now: number },
   EmojiAbandoned
@@ -286,8 +285,8 @@ export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   if (!accessAdmin(db, authority, ACCESS_ONLY).ok) {
     return "denied";
   }
-  const row = db.first<{ processed: number; gc_at: string | null; shape: number; marked: number }>(
-    `SELECT processed, gc_at, ${reservationShapeSql("m")} AS shape, meta IS ?3 AS marked
+  const row = db.first<{ processed: number; gc_at: string | null; emoji: number }>(
+    `SELECT processed, gc_at, ${emojiReservationSql("m", "?3")} AS emoji
 		FROM media_attachments m WHERE id = ?1 AND file_token = ?2`,
     id,
     token,
@@ -299,10 +298,9 @@ export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   // Only an emoji's reservation is this operation's (MEDIA-5): an emoji's image, a thumbnail, another type, a row with a
   // URL (completed, or imported so), and an unmarked one (an ordinary image's) are kept, their files left to their own
   // path and the sweep.
-  if (row.shape !== 1 || row.marked !== 1) {
+  if (row.emoji !== 1) {
     return "kept";
   }
-  // A doomed or abandoned reservation stays so, and its objects may go.
   if (row.gc_at === DOOMED_AT || row.processed === 1) {
     return "abandoned";
   }
