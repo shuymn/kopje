@@ -270,13 +270,18 @@ export async function localStatus(t: Setup, body: Record<string, unknown>, as: "
   return await response.json<{ id: string; uri: string }>();
 }
 
-// The actor's live retractions at MAX_RETRACTIONS_PER_ACTOR (fillers of its origin, expiring in a day).
-export async function retractionsAtCap(t: Setup, actor: TestActor): Promise<void> {
+// `count` live retractions of the actor, by default MAX_RETRACTIONS_PER_ACTOR (fillers of its origin, expiring in a
+// day).
+export async function retractionsAtCap(
+  t: Pick<Setup, "store">,
+  actor: Pick<TestActor, "uri">,
+  count = MAX_RETRACTIONS_PER_ACTOR,
+): Promise<void> {
   await sql(
     t.store,
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
 		INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) SELECT ?, ? || '/filler/' || i, ? FROM n`,
-    MAX_RETRACTIONS_PER_ACTOR,
+    count,
     actor.uri,
     actor.uri,
     NOW + 24 * 60 * 60 * 1000,

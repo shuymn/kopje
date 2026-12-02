@@ -7,11 +7,13 @@ import { SWEEP_BATCH } from "../src/domain/remote-actors";
 import { MAX_RETRACTIONS_PER_ACTOR, RETRACTION_TTL_MS } from "../src/domain/retractions";
 import { parseActivity } from "../src/federation/inbound";
 import { INBOX_BODY_LIMIT } from "../src/platform/body";
+import { textLiteral } from "../src/platform/dump-literals";
 import { ACTIVITY_ID_LIMIT } from "../src/platform/identity-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { drainDeliveries } from "./helpers";
 import { LOCAL } from "./inbox-helpers";
+import { retractionsAtCap } from "./inbox-status-helpers";
 import { storeReceive, writtenBy } from "./inbox-store-helpers";
 import { type SqlRow, observedSql } from "./read-helpers";
 import { uriOf, world } from "./remote-suspension-helpers";
@@ -66,18 +68,6 @@ const aliceFollows = (t: T) =>
     `${t.aliceUri}#follows/1`,
   );
 
-// `count` live retractions of r's origin, expiring at LATER.
-const fillers = (t: T, count: number) =>
-  sql(
-    t.store,
-    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) SELECT ?, ? || '/filler/' || i, ? FROM n`,
-    count,
-    t.rUri,
-    t.rUri,
-    LATER,
-  );
-
 // r's retraction of the SQL expression `uri`, expiring at `expiresAt`.
 const tombstone = (t: T, uri: string, expiresAt = LATER) =>
   sql(
@@ -87,9 +77,10 @@ const tombstone = (t: T, uri: string, expiresAt = LATER) =>
     expiresAt,
   );
 
-// The cap reached: MAX_RETRACTIONS_PER_ACTOR live retractions of r, `tomb` (an SQL expression) one of them.
+// The cap reached: MAX_RETRACTIONS_PER_ACTOR live retractions of r expiring at LATER, `tomb` (an SQL expression) one
+// of them.
 async function atCap(t: T, tomb?: string): Promise<void> {
-  await fillers(t, MAX_RETRACTIONS_PER_ACTOR - (tomb === undefined ? 0 : 1));
+  await retractionsAtCap(t, { uri: t.rUri }, MAX_RETRACTIONS_PER_ACTOR - (tomb === undefined ? 0 : 1));
   if (tomb !== undefined) {
     await tombstone(t, tomb);
   }
@@ -124,8 +115,13 @@ async function state(t: T) {
 
 // An activity of r's through the Store's receive, observed: its result, the uri column of every pair seek (its UTF-8
 // bytes, or null) in order, and how many whole-value seeks ran, with their position among the statements.
-type Observed = { result: ReceiveResult; seeks: (number | null)[]; wholeReads: number; seekBeforeWhole: boolean };
-function observedReceive(t: T, activity: InboundActivity, actorUri = t.rUri): Promise<Observed> {
+type Observed = {
+  result: Pick<ReceiveResult, "applied" | "reason">;
+  seeks: (number | null)[];
+  wholeReads: number;
+  seekBeforeWhole: boolean;
+};
+function observedReceive(t: T, activity: InboundActivity): Promise<Observed> {
   return runInDurableObject(t.store, (_instance, storage) => {
     const seeks: (number | null)[] = [];
     let wholeReads = 0;
@@ -142,11 +138,11 @@ function observedReceive(t: T, activity: InboundActivity, actorUri = t.rUri): Pr
     });
     const result = receiveActivity.run(
       observed,
-      { now: NOW, storeNow: NOW, origin: LOCAL, actorUri, actor: null, actorRevision: null, activity },
+      { now: NOW, storeNow: NOW, origin: LOCAL, actorUri: t.rUri, actor: null, actorRevision: null, activity },
       (fn) => storage.storage.transactionSync(fn),
     );
     return {
-      result: { applied: result.applied, reason: result.reason } as ReceiveResult,
+      result: { applied: result.applied, reason: result.reason },
       seeks,
       wholeReads,
       seekBeforeWhole,
@@ -163,24 +159,23 @@ function padded(head: string, bytes: number, pad = "a", tail = ""): string {
   expect(bytesOf(id)).toBe(bytes);
   return id;
 }
-const quoted = (id: string) => `'${id.replaceAll("'", "''")}'`;
 
 // Stored ids, as SQL expressions.
 const MALFORMED = `'${REMOTE}/edges/malformed' || CAST(X'80' AS TEXT)`;
-const DECODED = quoted(`${REMOTE}/edges/malformed\u{FFFD}`);
+const DECODED = textLiteral(`${REMOTE}/edges/malformed\u{FFFD}`);
 // Of r's origin, past ACTIVITY_ID_LIMIT bytes, with its malformed byte after byte 4,096.
-const LONG_MALFORMED = `${quoted(padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 100))} || CAST(X'80' AS TEXT)`;
-const LONG_DECODED = quoted(`${padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 100)}\u{FFFD}`);
-const VALID = quoted(`${REMOTE}/edges/old`);
+const LONG_MALFORMED = `${textLiteral(padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 100))} || CAST(X'80' AS TEXT)`;
+const LONG_DECODED = textLiteral(`${padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 100)}\u{FFFD}`);
+const VALID = textLiteral(`${REMOTE}/edges/old`);
 const LONG = padded(`${REMOTE}/edges/`, ACTIVITY_ID_LIMIT + 1);
 const LONG_OTHER = padded(`${OTHER}/edges/`, ACTIVITY_ID_LIMIT + 1);
 const LONG_PAIR = padded(`${REMOTE}/follows/a/b?`, ACTIVITY_ID_LIMIT + 1);
-// The counterexamples to a classifier of the first 4,096 bytes: CX1 and CX3 end in a dot segment split at byte 4,096,
-// so they are no pair ids, though their first 4,096 bytes look like one; CX2's host is 0a.example.test, though its
-// first 4,096 bytes name host 0.
-const CX1 = `${padded(`${REMOTE}/follows/`, ACTIVITY_ID_LIMIT, "p", "/%2")}e`;
-const CX3 = `${padded(`${REMOTE}/follows/`, ACTIVITY_ID_LIMIT, "p", "/%")}2e`;
-const CX2 = `https://${"u".repeat(4086)}@0a.example.test/edge`;
+// Ids whose classification needs the whole value, past byte 4,096. Two end in a percent-encoded dot segment, `/%2e`,
+// split at byte 4,096 after `%2` or after `%`: their first 4,096 bytes look like a pair id, and the whole path is not
+// one. The third's host, 0a.example.test, continues past byte 4,096, where its first 4,096 bytes name host 0.
+const DOT_SPLIT_AFTER_PCT2 = `${padded(`${REMOTE}/follows/`, ACTIVITY_ID_LIMIT, "p", "/%2")}e`;
+const DOT_SPLIT_AFTER_PCT = `${padded(`${REMOTE}/follows/`, ACTIVITY_ID_LIMIT, "p", "/%")}2e`;
+const HOST_PAST_BOUND = `https://${"u".repeat(4086)}@0a.example.test/edge`;
 
 describe("a Follow from a follower whose edge has another id (#1779)", () => {
   // T2: a malformed id is recorded as its stored bytes, for an accepted follow and a request.
@@ -194,7 +189,7 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     expect(stored).toMatch(/80$/);
     const n = nextId(t, "follows");
     expect(await storeReceive(t.store, t.rUri, followOf(t, n))).toMatchObject({ applied: true, reason });
-    expect(await edgeUri(t, "follows")).toBe(await hexOf(t, quoted(n)));
+    expect(await edgeUri(t, "follows")).toBe(await hexOf(t, textLiteral(n)));
     expect(await retractions(t)).toEqual([{ target: stored, expires_at: RENEWED }]);
   });
 
@@ -221,7 +216,7 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     const t = await setup();
     const head = `${REMOTE}/edges/${"a".repeat((bytes - `${REMOTE}/edges/`.length) % 2)}`;
     const old = padded(head, bytes, "é");
-    await edge(t, "follows", quoted(old));
+    await edge(t, "follows", textLiteral(old));
     const observed = await observedReceive(t, followOf(t, nextId(t, "follows")));
     expect(observed).toEqual({
       result: { applied: true, reason: "follow-reaccepted" },
@@ -229,14 +224,14 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
       wholeReads: whole,
       seekBeforeWhole: true,
     });
-    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(old)), expires_at: RENEWED }]);
+    expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(old)), expires_at: RENEWED }]);
   });
 
   // T5: a stored id past the bound keeps main's outcome: read whole once, to classify it, and counted and recorded from
   // the row.
   it("records a long id of r's origin, read whole once", async () => {
     const t = await setup();
-    await edge(t, "follows", quoted(LONG));
+    await edge(t, "follows", textLiteral(LONG));
     const observed = await observedReceive(t, followOf(t, nextId(t, "follows")));
     expect(observed).toEqual({
       result: { applied: true, reason: "follow-reaccepted" },
@@ -244,12 +239,12 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
       wholeReads: 1,
       seekBeforeWhole: true,
     });
-    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(LONG)), expires_at: RENEWED }]);
+    expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(LONG)), expires_at: RENEWED }]);
   });
 
   it("refuses a long id of r's origin at the cap, writing nothing", async () => {
     const t = await setup();
-    await edge(t, "follows", quoted(LONG));
+    await edge(t, "follows", textLiteral(LONG));
     await atCap(t);
     const before = await state(t);
     expect(await storeReceive(t.store, t.rUri, followOf(t, nextId(t, "follows")))).toMatchObject({
@@ -261,30 +256,30 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
 
   it("renews a long id's live tombstone at the cap", async () => {
     const t = await setup();
-    await edge(t, "follows", quoted(LONG));
-    await atCap(t, quoted(LONG));
+    await edge(t, "follows", textLiteral(LONG));
+    await atCap(t, textLiteral(LONG));
     expect(await storeReceive(t.store, t.rUri, followOf(t, nextId(t, "follows")))).toMatchObject({
       applied: true,
       reason: "follow-reaccepted",
     });
-    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(LONG)), expires_at: RENEWED }]);
+    expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(LONG)), expires_at: RENEWED }]);
   });
 
   it.each([
     ["of another origin", LONG_OTHER, "remote.example", false],
     ["shaped as a pair id", LONG_PAIR, "remote.example", false],
-    ["CX1", CX1, "remote.example", true],
-    ["CX3", CX3, "remote.example", true],
-    ["CX2", CX2, "0a.example.test", true],
+    ["a dot segment split after %2", DOT_SPLIT_AFTER_PCT2, "remote.example", true],
+    ["a dot segment split after %", DOT_SPLIT_AFTER_PCT, "remote.example", true],
+    ["a host past byte 4,096", HOST_PAST_BOUND, "0a.example.test", true],
   ])("a long id, %s, as on main", async (_, old, domain, recorded) => {
     const t = await setup(domain);
-    await edge(t, "follows", quoted(old));
+    await edge(t, "follows", textLiteral(old));
     expect(await storeReceive(t.store, t.rUri, followOf(t, nextId(t, "follows")))).toMatchObject({
       applied: true,
       reason: "follow-reaccepted",
     });
     expect(await retractions(t)).toEqual(
-      recorded ? [{ target: await hexOf(t, quoted(old)), expires_at: RENEWED }] : [],
+      recorded ? [{ target: await hexOf(t, textLiteral(old)), expires_at: RENEWED }] : [],
     );
   });
 
@@ -295,8 +290,8 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
     ["(iii) no id", "NULL", undefined, "follow-reaccepted"],
     ["(iv) an id of r's origin", VALID, undefined, "retraction-cap"],
     ["(v) an id of r's origin with a live tombstone", VALID, VALID, "follow-reaccepted"],
-    ["(vii) an id of another origin", quoted(`${OTHER}/edges/old`), undefined, "follow-reaccepted"],
-    ["(viii) a pair id", quoted(`${REMOTE}/follows/r/alice`), undefined, "follow-reaccepted"],
+    ["(vii) an id of another origin", textLiteral(`${OTHER}/edges/old`), undefined, "follow-reaccepted"],
+    ["(viii) a pair id", textLiteral(`${REMOTE}/follows/r/alice`), undefined, "follow-reaccepted"],
     ["(x) a long malformed id with an exact-bytes tombstone", LONG_MALFORMED, LONG_MALFORMED, "follow-reaccepted"],
     [
       "(x) a long malformed id with a tombstone of its decoded spelling",
@@ -349,14 +344,14 @@ describe("a Follow from a follower whose edge has another id (#1779)", () => {
   it("at the cap, (ix) a BLOB of the new id's bytes: a new generation, not recorded", async () => {
     const t = await setup();
     const n = nextId(t, "follows");
-    await edge(t, "follows", `CAST(${quoted(n)} AS BLOB)`);
+    await edge(t, "follows", `CAST(${textLiteral(n)} AS BLOB)`);
     await atCap(t);
     expect(await storeReceive(t.store, t.rUri, followOf(t, n))).toMatchObject({
       applied: true,
       reason: "follow-reaccepted",
     });
     expect(await retractions(t)).toEqual([]);
-    expect(await edgeUri(t, "follows")).toBe(await hexOf(t, quoted(n)));
+    expect(await edgeUri(t, "follows")).toBe(await hexOf(t, textLiteral(n)));
   });
 });
 
@@ -384,11 +379,11 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
     ],
     ["no id, at the cap", "NULL", true, undefined, "block-updated", undefined],
     ["an id of r's origin, at the cap", VALID, true, undefined, "retraction-cap", null],
-    ["an id of another origin, with room", quoted(`${OTHER}/edges/old`), false, undefined, "retraction-cap", null],
+    ["an id of another origin, with room", textLiteral(`${OTHER}/edges/old`), false, undefined, "retraction-cap", null],
     ["a BLOB", `CAST(${VALID} AS BLOB)`, false, undefined, "retraction-cap", null],
-    ["a long id of r's origin, with room", quoted(LONG), false, undefined, "block-updated", quoted(LONG)],
-    ["a long id of r's origin, at the cap", quoted(LONG), true, undefined, "retraction-cap", null],
-    ["a long id of another origin, with room", quoted(LONG_OTHER), false, undefined, "retraction-cap", null],
+    ["a long id of r's origin, with room", textLiteral(LONG), false, undefined, "block-updated", textLiteral(LONG)],
+    ["a long id of r's origin, at the cap", textLiteral(LONG), true, undefined, "retraction-cap", null],
+    ["a long id of another origin, with room", textLiteral(LONG_OTHER), false, undefined, "retraction-cap", null],
   ])("%s", async (_, old, cap, tomb, reason, recorded) => {
     const t = await setup();
     await edge(t, "blocks", old);
@@ -405,7 +400,7 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
       expect(await state(t)).toEqual(before);
       return;
     }
-    expect(await edgeUri(t, "blocks")).toBe(await hexOf(t, quoted(n)));
+    expect(await edgeUri(t, "blocks")).toBe(await hexOf(t, textLiteral(n)));
     expect(await retractions(t)).toEqual(
       recorded === undefined ? [] : [{ target: await hexOf(t, recorded), expires_at: RENEWED }],
     );
@@ -426,7 +421,7 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
   it("refuses a block stored as a BLOB of the new id's bytes", async () => {
     const t = await setup();
     const n = nextId(t, "blocks");
-    await edge(t, "blocks", `CAST(${quoted(n)} AS BLOB)`);
+    await edge(t, "blocks", `CAST(${textLiteral(n)} AS BLOB)`);
     const before = await state(t);
     expect(await storeReceive(t.store, t.rUri, blockOf(t, n))).toMatchObject({
       applied: false,
@@ -438,7 +433,7 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
   // The existing-block seek reads a long id only as its form, and the id is read whole once, to classify it.
   it("records a long block id of r's origin, read whole once", async () => {
     const t = await setup();
-    await edge(t, "blocks", quoted(LONG));
+    await edge(t, "blocks", textLiteral(LONG));
     const observed = await observedReceive(t, blockOf(t, nextId(t, "blocks")));
     expect(observed).toEqual({
       result: { applied: true, reason: "block-updated" },
@@ -446,17 +441,19 @@ describe("a Block from a blocker whose block has another id (#1779)", () => {
       wholeReads: 1,
       seekBeforeWhole: true,
     });
-    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(LONG)), expires_at: RENEWED }]);
+    expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(LONG)), expires_at: RENEWED }]);
   });
 
-  it("records CX2 as of the sender's origin", async () => {
+  it("records an id whose host continues past byte 4,096 as of the sender's origin", async () => {
     const t = await setup("0a.example.test");
-    await edge(t, "blocks", quoted(CX2));
+    await edge(t, "blocks", textLiteral(HOST_PAST_BOUND));
     expect(await storeReceive(t.store, t.rUri, blockOf(t, nextId(t, "blocks")))).toMatchObject({
       applied: true,
       reason: "block-updated",
     });
-    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(CX2)), expires_at: RENEWED }]);
+    expect(await retractions(t)).toEqual([
+      { target: await hexOf(t, textLiteral(HOST_PAST_BOUND)), expires_at: RENEWED },
+    ]);
   });
 });
 
@@ -484,13 +481,20 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
       null,
     ],
     ["no id, at the cap", "NULL", true, undefined, "blocked", undefined],
-    ["a pair id, at the cap", quoted(`${OTHER}/follows/r/alice`), true, undefined, "blocked", undefined],
-    ["an id of another origin", quoted(`${OTHER}/edges/old`), false, undefined, "retraction-cap", null],
+    ["a pair id, at the cap", textLiteral(`${OTHER}/follows/r/alice`), true, undefined, "blocked", undefined],
+    ["an id of another origin", textLiteral(`${OTHER}/edges/old`), false, undefined, "retraction-cap", null],
     ["a BLOB", `CAST(${VALID} AS BLOB)`, false, undefined, "retraction-cap", null],
     ["an id of r's origin, at the cap", VALID, true, undefined, "retraction-cap", null],
-    ["a long id of r's origin, at the cap", quoted(LONG), true, undefined, "retraction-cap", null],
-    ["a long id of another origin, at the cap", quoted(LONG_OTHER), true, undefined, "retraction-cap", null],
-    ["CX1, at the cap", quoted(CX1), true, undefined, "retraction-cap", null],
+    ["a long id of r's origin, at the cap", textLiteral(LONG), true, undefined, "retraction-cap", null],
+    ["a long id of another origin, at the cap", textLiteral(LONG_OTHER), true, undefined, "retraction-cap", null],
+    [
+      "a dot segment split after %2, at the cap",
+      textLiteral(DOT_SPLIT_AFTER_PCT2),
+      true,
+      undefined,
+      "retraction-cap",
+      null,
+    ],
   ])("%s", async (_, old, cap, tomb, reason, recorded) => {
     const t = await setup();
     await edge(t, "follows", old);
@@ -515,7 +519,7 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
 
   it("records a long id of r's origin read once, names it in the Reject, and withdraws its waiting Accept", async () => {
     const t = await setup();
-    await edge(t, "follows", quoted(LONG));
+    await edge(t, "follows", textLiteral(LONG));
     const [row] = await sql<{ id: string }>(
       t.store,
       "SELECT CAST(id AS TEXT) AS id FROM follows WHERE account_id = ?",
@@ -542,7 +546,7 @@ describe("a Block that ends the blocker's accepted follow (#1779)", () => {
       wholeReads: 1,
       seekBeforeWhole: true,
     });
-    expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(LONG)), expires_at: RENEWED }]);
+    expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(LONG)), expires_at: RENEWED }]);
     const sent = await drainDeliveries(
       t.store,
       (row) => JSON.parse(row.body) as { type: string; object: { id?: string } },
@@ -627,20 +631,20 @@ describe("the generation fence of a long stored Follow id (#1779)", () => {
   it.each([
     ["a long id, with room", LONG, "remote.example", false],
     ["a long id, its live tombstone at the cap", LONG, "remote.example", true],
-    ["CX2, with room", CX2, "0a.example.test", false],
+    ["a host past byte 4,096, with room", HOST_PAST_BOUND, "0a.example.test", false],
   ])("%s", async (_, f, domain, cap) => {
     for (const typed of [true, false]) {
       const t = await setup(domain);
-      await edge(t, "follows", quoted(f));
+      await edge(t, "follows", textLiteral(f));
       if (cap) {
-        await atCap(t, quoted(f));
+        await atCap(t, textLiteral(f));
       }
       const n = nextId(t, "follows");
       expect(await storeReceive(t.store, t.rUri, followOf(t, n))).toMatchObject({
         applied: true,
         reason: "follow-reaccepted",
       });
-      expect(await retractions(t)).toEqual([{ target: await hexOf(t, quoted(f)), expires_at: RENEWED }]);
+      expect(await retractions(t)).toEqual([{ target: await hexOf(t, textLiteral(f)), expires_at: RENEWED }]);
       expect(await undo(t, f, typed)).toMatchObject({ applied: false, reason: "retracted" });
       expect(await sql(t.store, "SELECT uri FROM follows WHERE account_id = ?", t.r)).toEqual([{ uri: n }]);
     }

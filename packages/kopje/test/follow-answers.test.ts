@@ -349,8 +349,8 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
   ];
 
   // g followed and its Accept delivered, then the lane held behind a failed head.
-  async function accepted(t: T, g = followId()): Promise<string> {
-    const { id } = await followFrom(t, g);
+  async function accepted(t: T): Promise<string> {
+    const { id } = await followFrom(t);
     expect(await claimOnce(t, OK)).toEqual(["Accept"]);
     await outage(t);
     return id;

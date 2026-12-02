@@ -3,15 +3,17 @@ import { describe, expect, it } from "vitest";
 
 import { KEY_REFRESH_MS, type ReceiveResult } from "../src/domain/inbox";
 import { handleQueue } from "../src/jobs/queue";
+import { toHex } from "../src/platform/hex";
 import { ACTIVITY_ID_LIMIT, withinIdentityBound } from "../src/platform/identity-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { sql } from "./api-helpers";
 import { countingStore, harness, inboxDeps, NOW } from "./app-helpers";
 import { fixtureKeyGen } from "./federation-helpers";
-import { BUILD } from "./helpers";
+import { BUILD, tableNames } from "./helpers";
 import { MASTODON, mastodonActor, signedInit, type TestActor } from "./inbox-helpers";
 import { accountId, ALICE, ALICE_URI, AS, followed, setup } from "./inbox-status-helpers";
 import { storeReceive } from "./inbox-store-helpers";
+import { block } from "./status-helpers";
 
 // #1781: an inbound Follow or Block whose id is past ACTIVITY_ID_LIMIT (4,096 JSON-escaped UTF-8 bytes) is ignored,
 // by parseActivity (unsupported, so receiveActivity is never called) and by the follow and block handlers
@@ -42,12 +44,9 @@ const activityOf = (actor: TestActor, type: "Follow" | "Block", id: string) => (
 // once, by the first signed fetch (the sender's key, ensureInstanceActorKey), whatever the activity.
 function everyRow(store: StoreStub): Promise<string> {
   return runInDurableObject(store, (_instance, state) =>
-    state.storage.sql
-      .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' ORDER BY name",
-      )
-      .toArray()
-      .map(({ name }) => {
+    tableNames(state.storage.sql)
+      .filter((name) => !name.toLowerCase().startsWith("_cf_"))
+      .map((name) => {
         const rows = state.storage.sql
           .exec(
             name === "instance_settings"
@@ -72,8 +71,7 @@ async function relationships(store: StoreStub) {
   };
 }
 
-const hexOf = (text: string) =>
-  [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, "0").toUpperCase()).join("");
+const hexOf = (text: string) => toHex(new TextEncoder().encode(text)).toUpperCase();
 
 describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
   // T1 (a): through the Worker, from an actor Kopje has not stored: 4,097 bytes changes nothing in the Store, the
@@ -144,10 +142,9 @@ describe("an inbound Follow or Block id past ACTIVITY_ID_LIMIT (#1781)", () => {
   it("a Follow past the bound from a sender the target blocks: no Reject, no retraction", async () => {
     const t = await setup();
     const actor = await mastodonActor(t.web, "bob");
-    await followed(t, actor);
-    const id = (await accountId(t.store, actor.uri))!;
+    const id = await followed(t, actor);
     await sql(t.store, "DELETE FROM follows");
-    await sql(t.store, "INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", ALICE, id);
+    await block(t.store, ALICE, id);
     const before = await relationships(t.store);
     const past = idOfBytes(MASTODON, ACTIVITY_ID_LIMIT + 1, "a");
     expect(await storeReceive(t.store, actor.uri, { type: "Follow", id: past, object: ALICE_URI })).toMatchObject({
