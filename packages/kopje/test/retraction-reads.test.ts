@@ -273,11 +273,15 @@ describe("the retraction cap's count (#1787)", () => {
 });
 
 // The sweep of expired retractions (#1793, RES-4, RES-7), through both of its callers: a job round and a receive.
-// Each of the sweep's statements, in any form of the DELETE, with its plan and the rows it read; the key of each row
-// in its stored bytes (typeof and hex, never decoded); main's statement, run first in a transaction rolled back, as
-// the baseline of the rows removed.
+// Each statement the sweep runs on inbound_retractions, with its plan and the rows it read: in a job round, which
+// runs no job in these Stores, every statement that names the table; in a receive, whose handler reads the table too,
+// every DELETE of it, in any spelling and spacing. The key of each row in its stored bytes (typeof and hex, never
+// decoded); main's statement, run first in a transaction rolled back, as the baseline of the rows removed.
 
-const SWEEP_DELETE = /^\s*DELETE FROM inbound_retractions\b/;
+const ON_RETRACTIONS: Record<Caller, RegExp> = {
+  jobs: /\binbound_retractions\b/i,
+  receive: /^\s*DELETE\s+FROM\s+inbound_retractions\b/i,
+};
 const WALK = "SEARCH inbound_retractions USING COVERING INDEX inbound_retractions_expires (expires_at<?)";
 const KEY_SQL = "typeof(actor_uri) || ':' || hex(actor_uri) || ' ' || typeof(target_uri) || ':' || hex(target_uri)";
 // Main's statement before #1793, literally, returning the keys it removes.
@@ -325,7 +329,7 @@ async function swept(store: StoreStub, caller: Caller) {
     // Measured from after the rollback, which does not reduce total_changes().
     const from = number("SELECT total_changes() AS n");
     const plans: PlannedStatement[] = [];
-    const db = plannedSql(real, SWEEP_DELETE, plans);
+    const db = plannedSql(real, ON_RETRACTIONS[caller], plans);
     const nested = <T>(fn: () => T) => state.storage.transactionSync(fn);
     state.storage.transactionSync(() =>
       caller === "jobs"
@@ -454,6 +458,23 @@ describe("the sweep of expired retractions (#1793)", () => {
       // The rows main's statement removes, by their stored bytes.
       expect(run.main).toHaveLength(growth.deleted);
       expect(run.removed).toEqual(run.main);
+    },
+    60_000,
+  );
+
+  it.each(["jobs", "receive"] as const)(
+    "runs one DELETE and deletes nothing when every row is live (%s)",
+    async (caller) => {
+      const store = await migratedStore();
+      await seed(store, ACTOR, "live", 0, 5, LIVE);
+      await seed(store, OTHER, "live", 0, 5, NOW + 1);
+      await sql(store, "ANALYZE");
+      const run = await swept(store, caller);
+      expect(run.statements).toHaveLength(1);
+      expect(run.statements[0]).toMatchObject({ plan: [...KEY, WALK], sorted: false });
+      expect(run.statements[0]!.rows).toBeLessThanOrEqual(1);
+      expect([run.deleted, run.written, run.main]).toEqual([0, 0, []]);
+      expect(await live(store, ACTOR)).toBe(5);
     },
     60_000,
   );
