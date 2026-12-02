@@ -505,13 +505,24 @@ export const getRemoteKey = readOperation<{ keyId: string; now: number }, Stored
 // Sweep of expired retractions, jobs and mutes (RES-4)
 // ---------------------------------------------------------------------------------------------------------------
 
+// Expired retractions are deleted one row per statement, by the full key copied in SQL (RES-4): under statistics a
+// real ANALYZE took while the table was small, a batch delete by `(actor_uri, target_uri) IN (…)` planned its lookup by
+// actor_uri alone and read every row, live ones included, of each actor in the batch (#1793), while an equality on the
+// whole primary key is a one-row lookup. Under statistics a real ANALYZE produces, a sweep reads at most
+// 2 * SWEEP_BATCH rows (RES-7).
 function sweep(db: Db, now: number): void {
-  db.run(
-    `DELETE FROM inbound_retractions WHERE (actor_uri, target_uri) IN
-			(SELECT actor_uri, target_uri FROM inbound_retractions WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`,
-    now,
-    SWEEP_BATCH,
-  );
+  for (let i = 0; i < SWEEP_BATCH; i++) {
+    const written = db.run(
+      `DELETE FROM inbound_retractions WHERE (actor_uri, target_uri) =
+				(SELECT actor_uri, target_uri FROM inbound_retractions INDEXED BY inbound_retractions_expires
+					WHERE expires_at <= ?1 ORDER BY expires_at, actor_uri, target_uri LIMIT 1)`,
+      now,
+    );
+    // rowsWritten counts index entries too: zero only when no row was deleted.
+    if (written === 0) {
+      break;
+    }
+  }
   db.run(
     `DELETE FROM inbound_jobs WHERE (kind, key) IN
 			(SELECT kind, key FROM inbound_jobs WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)`,

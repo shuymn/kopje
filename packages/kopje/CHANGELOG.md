@@ -118,6 +118,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- The sweep of expired retractions, run by every received activity and every inbound job round, reads at most 200
+  rows (`2 · SWEEP_BATCH`), whatever the Store's statistics and however many retractions share an expiry: two for each
+  of the at most 100 rows it deletes and, when fewer than 100 are expired, at most one for the final check that finds
+  none left (at most 2n + 1 rows for n expired). With statistics taken while the table was small, it read every
+  retraction, live ones included, of each actor whose row it deleted: over 20,000 rows for each received activity once
+  one actor held 20,000 (#1793). It deletes the same rows as before. No migration.
 - `kopje-admin media-rebuild` no longer leaves an image's recorded preview size or blurhash out of step with its served
   preview after two calls overlap (a call whose lease ended while a write was still pending). The preview it writes
   now carries its size and, when one was computed, its blurhash. Once every write has landed, the next run that
