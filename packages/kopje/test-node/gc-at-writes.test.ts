@@ -40,6 +40,7 @@ new RuleTester().run("gc-at-writes", gcAtWrites, {
     at("src/domain/probe.ts", 'const s = "SELECT 1 FROM media_attachments WHERE gc_at <> ? AND gc_at >= ?";'),
     at("src/domain/probe.ts", 'const s = "SELECT gc_at == ? AS same FROM media_attachments";'),
     at("src/domain/probe.ts", 'const s = "INSERT INTO media_attachments (id, gc_at) VALUES (?, ?)";'),
+    at("src/domain/probe.ts", 'const s = "INSERT INTO media_attachments (id, url) SELECT id, url FROM t";'),
     at("src/domain/media-gc.ts", "const s = \"UPDATE media_attachments SET gc_at = '1970-01-01T00:00:00.001Z'\";"),
     at("test/probe.ts", 'const s = "UPDATE media_attachments SET gc_at = ?";'),
     at("src/domain/media-thumbnails.ts", TRIGGER_SOURCE),
@@ -59,6 +60,10 @@ new RuleTester().run("gc-at-writes", gcAtWrites, {
     refused('const s = "INSERT INTO t (id) VALUES (?) ON CONFLICT DO UPDATE SET position = 0, \\"gc_at\\" = NULL";'),
     refused('const s = "INSERT OR REPLACE INTO media_attachments (id, url) VALUES (?, ?)";'),
     refused('const s = "REPLACE INTO media_attachments (id, url) VALUES (?, ?)";'),
+    refused("const s = 'REPLACE INTO \"media_attachments\" (id, url) VALUES (?, ?)';"),
+    refused('const s = "REPLACE INTO main.media_attachments (id, url) VALUES (?, ?)";'),
+    refused('const s = "INSERT INTO media_attachments VALUES (?, ?, ?)";'),
+    refused('const s = "INSERT INTO main.[media_attachments] SELECT * FROM t";'),
     refused('const s = "update media_attachments set GC_AT = ?";'),
     // The trigger's text is the exception in its own module only, and only as it stands.
     refused(TRIGGER_SOURCE),

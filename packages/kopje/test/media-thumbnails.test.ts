@@ -972,6 +972,35 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await expired()).toEqual([child.id]);
   });
 
+  // The hold moves only the held rows (expiredMedia passes its held ids alone): a doomed child of another parent, which
+  // no backup run holds, selected in the same batch is returned and stays DOOMED_AT.
+  it("holds only the held child of a batch, returning a doomed child no run holds as doomed", async () => {
+    const w = await avWorld();
+    const held = await thumbnailed(w);
+    const unheld = await thumbnailed(w);
+    await updateThumbnail(w, held.parent, null);
+    await updateThumbnail(w, unheld.parent, null);
+    for (const { child } of [held, unheld]) {
+      await sql(w.store, "UPDATE media_attachments SET gc_at = ? WHERE id = ?", DOOMED_AT, child.id);
+    }
+    await sql(
+      w.store,
+      "INSERT INTO kopje_state (name, value) VALUES ('backup', ?)",
+      JSON.stringify({ run: { id: "run-1", stage: "media" } }),
+    );
+    await sql(
+      w.store,
+      "INSERT INTO backup_media (source, required_run, state) VALUES (?, 'run-1', 'pending')",
+      `originals/${held.child.id}`,
+    );
+    expect((await w.store.expiredMedia(BUILD, { limit: 10 })).map((row) => row.id)).toEqual([unheld.child.id]);
+    expect(await sql(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", unheld.child.id)).toEqual([
+      { gc_at: DOOMED_AT },
+    ]);
+    const [moved] = await sql(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", held.child.id);
+    expect(moved!.gc_at).not.toBe(DOOMED_AT);
+  });
+
   // T6 (#1843, amendment B2): a held child the sweep claimed earlier keeps SWEPT_AT and its original while the copying
   // run holds it, the rows behind it are taken in gc_at order, and the release deletes its served files as for any
   // retired child (releasedThumbnails); once the run leaves its copy stage the child is taken.

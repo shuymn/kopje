@@ -850,33 +850,34 @@ const COPYING_RUN_SQL = `(SELECT CASE WHEN json_valid(value) AND json_extract(va
 // transaction reads an earlier time than the selection's cannot attach an upload whose files are being deleted. A
 // selection whose reply, R2 delete or purge failed leaves the claim, and a later sweep selects the row again (both
 // sentinels sort first).
-export const expiredMedia = mediaDeleteOperation.atStoreTime("now")<{ now: number; limit: number }, ExpiredMedia[]>((
-  db,
-  { now, limit },
-) => {
-  if (!setUp(db)) {
-    return [];
-  }
-  const due = db.all<ExpiredMedia & { held: number }>(
-    `SELECT d.id, d.token, CASE WHEN d.child THEN EXISTS (SELECT 1 FROM backup_media b
+//
+// The handler is named: the suites' gc_at audit (test/gc-at-audit.ts) admits the backup hold's statement only from it.
+export const expiredMedia = mediaDeleteOperation.atStoreTime("now")<{ now: number; limit: number }, ExpiredMedia[]>(
+  function sweepSelection(db, { now, limit }) {
+    if (!setUp(db)) {
+      return [];
+    }
+    const due = db.all<ExpiredMedia & { held: number }>(
+      `SELECT d.id, d.token, CASE WHEN d.child THEN EXISTS (SELECT 1 FROM backup_media b
 				WHERE b.source = 'originals/' || d.id AND b.state = 'pending' AND b.required_run = ${COPYING_RUN_SQL})
 				ELSE 0 END AS held
 			FROM (SELECT id, file_token AS token, thumbnail_of IS NOT NULL AS child FROM media_attachments
 				WHERE status_id IS NULL AND gc_at IS NOT NULL AND gc_at <= ? AND ${notEmojiSql("media_attachments")}
 				ORDER BY gc_at LIMIT ?) d`,
-    iso(now),
-    Math.min(limit, SWEEP_BATCH),
-  );
-  const held = due.filter((row) => row.held === 1).map((row) => row.id);
-  if (held.length > 0) {
-    db.run(BACKUP_HOLD_SQL, iso(now + BACKUP_HOLD_RECHECK_MS), JSON.stringify(held));
-  }
-  const swept = due.filter((row) => row.held !== 1).map(({ id, token }) => ({ id, token }));
-  if (swept.length > 0) {
-    db.run(claimSql(), JSON.stringify(swept.map((row) => row.id)));
-  }
-  return swept;
-});
+      iso(now),
+      Math.min(limit, SWEEP_BATCH),
+    );
+    const held = due.filter((row) => row.held === 1).map((row) => row.id);
+    if (held.length > 0) {
+      db.run(BACKUP_HOLD_SQL, iso(now + BACKUP_HOLD_RECHECK_MS), JSON.stringify(held));
+    }
+    const swept = due.filter((row) => row.held !== 1).map(({ id, token }) => ({ id, token }));
+    if (swept.length > 0) {
+      db.run(claimSql(), JSON.stringify(swept.map((row) => row.id)));
+    }
+    return swept;
+  },
+);
 
 // Deletes swept rows whose R2 objects are gone; a row attached again meanwhile cannot match (it has no gc_at). A row
 // that never completed leaves a tombstone: its writer may still put an object after this, and reconciliation deletes

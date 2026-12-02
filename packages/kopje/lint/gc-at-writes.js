@@ -3,23 +3,27 @@ import { packagePath } from "./paths.js";
 // media_attachments.gc_at is written only through src/domain/media-gc.ts (MEDIA-2, #1843): its helpers keep the
 // sweep's claim and a doom once written, whatever value a later write passes. This rule reports a string or template
 // literal elsewhere under src/ that writes the column: `gc_at =` (bare or quoted, not `==`), a tuple assignment naming
-// it, an UPSERT that sets it, and a REPLACE of a media row, which rewrites every column. It is an author-slip check, not
-// a proof: a column name built from separate strings passes it, and the suites' statement audit (test/gc-at-audit.ts)
-// checks the SQL production builds. A template literal is read with each expression as one placeholder, so
-// `${gcAtSet("?1")}` writes nothing here. The one exception is the trigger media_attachments_thumbnail_delete
-// (src/domain/media-thumbnails.ts), which SQLite runs: its text is pinned by test-node/gc-at-writes.test.ts. The root
-// .oxlintrc.json turns the rule on for packages/kopje/src, and test-node/gc-at-writes.test.ts pins the rule and that
-// wiring.
+// it, an UPSERT that sets it, a REPLACE of a media row, which rewrites every column, and an INSERT of a media row
+// without a column list. It is an author-slip check, not a proof: a column name built from separate strings, or a
+// comment between it and `=`, passes it, and the suites' statement audit (test/gc-at-audit.ts) checks the SQL
+// production builds. A read written `gc_at = ?` is reported too; compare with IS or an inequality. A template literal
+// is read with each expression as one placeholder, so `${gcAtSet("?1")}` writes nothing here. The one exception is the
+// trigger media_attachments_thumbnail_delete (src/domain/media-thumbnails.ts), which SQLite runs: its text is pinned by
+// test-node/gc-at-writes.test.ts. The root .oxlintrc.json turns the rule on for packages/kopje/src, and
+// test-node/gc-at-writes.test.ts pins the rule and that wiring.
 const HELPERS = "src/domain/media-gc.ts";
 const MESSAGE =
   "Write gc_at through src/domain/media-gc.ts (gcAtSet, claimSql, BACKUP_HOLD_SQL), which keeps its sentinels.";
 
 const COLUMN = String.raw`(?:gc_at|"gc_at"|\`gc_at\`|\[gc_at\])`;
+// The media table, bare, quoted or schema-qualified.
+const TABLE = String.raw`(?:\w+\.)?["\`[]?media_attachments\b["\`\]]?`;
 const WRITES = [
   new RegExp(String.raw`${COLUMN}\s*=(?!=)`, "i"),
   new RegExp(String.raw`\bSET\s*\([^)]*${COLUMN}[^)]*\)\s*=`, "i"),
   new RegExp(String.raw`\bON\s+CONFLICT\b[\s\S]*\bDO\s+UPDATE\s+SET\b[\s\S]*${COLUMN}`, "i"),
-  /\bREPLACE\s+INTO\s+media_attachments\b/i,
+  new RegExp(String.raw`\bREPLACE\s+INTO\s+${TABLE}`, "i"),
+  new RegExp(String.raw`\bINTO\s+${TABLE}\s*(?:VALUES|SELECT|DEFAULT)\b`, "i"),
 ];
 
 const PLACEHOLDER = "${}";

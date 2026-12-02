@@ -5,7 +5,7 @@ import { gcAtViolations } from "./gc-at-audit";
 
 // The gc_at audit (test/gc-at-audit.ts) over probes of each form; every Workers suite runs it over what it observed.
 const DOMAIN = ["src/domain/scheduled-statuses.ts:371 removeScheduled"];
-const HOLD = ["src/domain/media.ts:840 <anonymous>"];
+const HOLD = ["src/domain/media.ts:871 sweepSelection < src/store.ts:100 <anonymous>"];
 
 const reported = (sql: string, sites = DOMAIN) => gcAtViolations([{ sql, sites }]).length;
 
@@ -40,6 +40,10 @@ describe("the gc_at audit", () => {
       "INSERT INTO media_attachments (id, account_id, gc_at) VALUES (?, ?, ?)",
       "REPLACE INTO media_attachments (id, url) VALUES (?, ?)",
       "INSERT OR REPLACE INTO media_attachments (id, url) VALUES (?, ?)",
+      'REPLACE INTO "media_attachments" (id, url) VALUES (?, ?)',
+      "REPLACE INTO main.media_attachments (id, url) VALUES (?, ?)",
+      "INSERT INTO media_attachments VALUES (?, ?, ?)",
+      "INSERT INTO main.[media_attachments] SELECT * FROM t",
       gcAtSet("?1").replace("ELSE (?1) END", "ELSE (?2) END"),
     ]) {
       expect([sql, reported(sql)]).toEqual([sql, 1]);
@@ -49,5 +53,10 @@ describe("the gc_at audit", () => {
   it("reports the backup hold's statement run from anywhere but expiredMedia", () => {
     expect(reported(BACKUP_HOLD_SQL, ["src/domain/statuses.ts:10 deleteStatus"])).toBe(1);
     expect(reported(BACKUP_HOLD_SQL, [...HOLD, "src/domain/inbox.ts:20 <anonymous>"])).toBe(1);
+    expect(reported(BACKUP_HOLD_SQL, ["src/domain/media.ts:817 deleteOwnMedia"])).toBe(1);
+    expect(reported(BACKUP_HOLD_SQL, ["src/domain/media.ts:871 <anonymous>"])).toBe(1);
+    expect(reported(BACKUP_HOLD_SQL, ["src/domain/media.ts:900 helper < src/domain/media.ts:871 sweepSelection"])).toBe(
+      1,
+    );
   });
 });
