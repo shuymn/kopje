@@ -12,7 +12,8 @@ import { migratedStore } from "./helpers";
 import { LOCAL } from "./inbox-helpers";
 import { PUBLIC } from "./inbox-status-helpers";
 import { singletonStatistics } from "./plan-audit-store";
-import { type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
+import { expectBeside, PlanWitness, STATISTICS } from "./plan-witness";
+import { localAccounts, type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 
 // RES-7 witnesses of the edges a relationship, an answered follow request and an inbound activity read by their keys
 // (follows_pair, follows_accepted, blocks_pair, mutes_pair, favourites_pair, favourite_likes_uri and
@@ -32,7 +33,6 @@ const BOB_URI = "https://far.example/users/bob";
 const STATUS = "920000000000000000";
 const STATUS_URI = "https://kopje.test/ap/o/viewer1";
 const AT = new Date(NOW).toISOString();
-const STATISTICS = ["singleton", "analyzed"] as const;
 // Neighbours per side: each side's accepted follows of the viewer past ACCOUNT_RECENT_LIMIT (5,000), so the following
 // search's first source is full of the lower side's in either world.
 const FEW = 7_800;
@@ -263,8 +263,8 @@ const CASES: Record<string, Case> = {
     answer: { status: "ok", value: { status: "ok", relationship: { id: BOB, followed_by: false, requested: false } } },
   },
   "Accept of our follow": {
-    pattern: /AS follower FROM follows INDEXED BY follows_pair|WHERE f\.uri = \?1/,
-    scanned: ["f"],
+    pattern: /AS follower FROM follows (INDEXED BY follows_pair|o\s)/,
+    scanned: ["f", "o"],
     subject: [
       `INSERT INTO follows (account_id, target_account_id, state, uri) VALUES ('${VIEWER}', '${BOB}', 'pending', '${VIEWER_URI}#f')`,
     ],
@@ -645,5 +645,120 @@ describe("follows sharing one uri", () => {
         follows: rows.map(([follower, target, state]) => ({ follower, target, state })),
       });
     }
+  });
+});
+
+// An Accept whose Follow names no follower answers the oldest of the local accounts' follows of the actor carrying its id
+// (ourFollowById's second lookup, src/domain/inbox.ts), beside main's statement: the same follow under the plan audit's
+// singleton statistics and ANALYZE, read in no more rows under ANALYZE. Among bob's follows: a remote follower's carrying
+// the id, of the lowest id; two local accounts' carrying it, the later-numbered account's of the lower id (2 and 10, so
+// an order of the ids' text picks the other); a local account's without an id; one whose id is the shared one, a NUL
+// byte and more.
+describe("an Accept's follow by its id alone, beside main's", () => {
+  const L3 = "600000000000000003";
+  const L4 = "600000000000000004";
+  const NUL = `${SHARED}\u0000x`;
+  const WITNESS = new PlanWitness(
+    {
+      a099efaec4b6c8dd: {
+        // ourFollowById's second lookup, origin/main.
+        sql: "SELECT CAST(f.id AS TEXT) AS id, f.account_id AS follower FROM local_accounts l INDEXED BY sqlite_autoindex_local_accounts_1 CROSS JOIN follows f INDEXED BY follows_pair ON f.account_id = l.account_id AND f.target_account_id = ?2 WHERE f.uri = ?1 ORDER BY f.id LIMIT 1",
+        text: "SELECT CAST(o.id AS TEXT) AS id, o.account_id AS follower FROM follows o WHERE o.id = (SELECT min((SELECT f.id FROM follows f INDEXED BY follows_pair WHERE f.account_id = l.account_id AND f.target_account_id = ?2 AND f.uri = ?1)) FROM local_accounts l INDEXED BY sqlite_autoindex_local_accounts_1)",
+      },
+    },
+    /AS follower FROM follows/,
+  );
+
+  async function accepted(statistics: (typeof STATISTICS)[number], uri: string) {
+    const store = await migratedStore();
+    // VIEWER, OTHER, L3 and L4.
+    await localAccounts({ store }, 4, BigInt(VIEWER));
+    return runInDurableObject(store, (_instance, state) => {
+      const sql = state.storage.sql;
+      for (const [id, name] of [
+        [BOB, "bob"],
+        [CAROL, "carol"],
+      ]) {
+        sql.exec(
+          "INSERT INTO accounts (id, uri, username, domain, inbox_url) VALUES (?, ?, ?, 'far.example', 'https://far.example/inbox')",
+          id,
+          `https://far.example/users/${name}`,
+          name,
+        );
+      }
+      for (const [id, follower, followState, followUri] of [
+        [1, CAROL, "accepted", SHARED],
+        [10, VIEWER, "accepted", SHARED],
+        [2, OTHER, "pending", SHARED],
+        [20, L3, "pending", null],
+        [30, L4, "pending", NUL],
+      ] as const) {
+        sql.exec(
+          "INSERT INTO follows (id, account_id, target_account_id, state, uri) VALUES (?, ?, ?, ?, ?)",
+          id,
+          follower,
+          BOB,
+          followState,
+          followUri,
+        );
+      }
+      const run = WITNESS.measure(state, {
+        statistics,
+        expected: ["a099efaec4b6c8dd"],
+        populations: {},
+        run: inbound({
+          type: "Accept",
+          id: `${BOB_URI}#accept`,
+          object: { id: uri, type: "Follow", actor: null, object: BOB_URI },
+        }),
+      });
+      const follows = sql
+        .exec<{ id: number; state: string }>("SELECT id, state FROM follows ORDER BY id")
+        .toArray()
+        .map(({ id, state }) => [id, state]);
+      return { run, follows };
+    });
+  }
+
+  it("is main's audited statement", async () => {
+    await WITNESS.expectAudited();
+  });
+
+  it.each(STATISTICS)("%s statistics: the oldest local follow carrying the id, byte for byte", async (statistics) => {
+    const shared = await accepted(statistics, SHARED);
+    expect(shared.run.result).toMatchObject({ applied: true, reason: "follow-accepted" });
+    expect(shared.follows).toEqual([
+      [1, "accepted"],
+      [2, "accepted"],
+      [10, "accepted"],
+      [20, "pending"],
+      [30, "pending"],
+    ]);
+    expectBeside(statistics, shared.run);
+    expect(shared.run.sides[0]!.mine.result).toEqual([{ id: "2", follower: OTHER }]);
+
+    const nul = await accepted(statistics, NUL);
+    expect(nul.follows).toEqual([
+      [1, "accepted"],
+      [2, "pending"],
+      [10, "accepted"],
+      [20, "pending"],
+      [30, "accepted"],
+    ]);
+    expectBeside(statistics, nul.run);
+    expect(nul.run.sides[0]!.mine.result).toEqual([{ id: "30", follower: L4 }]);
+
+    // An id no follow carries: none, the one without an id included.
+    const unknown = await accepted(statistics, `${BOB_URI}#unknown`);
+    expect(unknown.run.result).toMatchObject({ applied: false, reason: "unknown-follow" });
+    expect(unknown.follows).toEqual([
+      [1, "accepted"],
+      [2, "pending"],
+      [10, "accepted"],
+      [20, "pending"],
+      [30, "pending"],
+    ]);
+    expectBeside(statistics, unknown.run);
+    expect(unknown.run.sides[0]!.mine.result).toEqual([]);
   });
 });

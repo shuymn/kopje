@@ -19,8 +19,10 @@ import { ACTIVITY_ID_LIMIT, withinIdentityBound } from "../platform/identity-bou
 import type { MaintenanceReason } from "../platform/store-errors";
 import {
   isoTimeSql,
+  MAX_ACCOUNT_COUNT,
   MOVED_TO_INDEX,
   nextDocumentRevisionSql,
+  presentedCountSql,
   REMOTE_MEDIA_ACCOUNT_INDEX,
   REMOTE_MEDIA_OWNER_INDEX,
   statusMediaWindowSql,
@@ -827,7 +829,8 @@ type OurFollow = { id: string; follower: string };
 // By the id, the local accounts drive, each one's follow of the actor sought by follows_pair (no index holds a follow's
 // uri; local accounts are operator-sized: docs/threat-model.md, "Deployment assumptions"). The uri is not unique (an
 // import may repeat it): the follow of the follower the object names is probed first by its pair, and only when it does
-// not carry the uri does the oldest under the uri answer.
+// not carry the uri does the oldest under the uri answer: the smallest id among the local accounts' point lookups, each
+// a scalar subquery so that no statistics can plan a walk of follows (RES-7), the chosen row then read by its key.
 function ourFollowById(db: Db, actor: RemoteRow, ref: ActivityRef): OurFollow | undefined {
   if (ref.id === null) {
     return undefined;
@@ -844,10 +847,10 @@ function ourFollowById(db: Db, actor: RemoteRow, ref: ActivityRef): OurFollow | 
           ref.id,
         )) ??
     db.first<OurFollow>(
-      `SELECT CAST(f.id AS TEXT) AS id, f.account_id AS follower FROM local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX}
-				CROSS JOIN follows f INDEXED BY follows_pair ON f.account_id = l.account_id AND f.target_account_id = ?2
-				WHERE f.uri = ?1
-				ORDER BY f.id LIMIT 1`,
+      `SELECT CAST(o.id AS TEXT) AS id, o.account_id AS follower FROM follows o
+				WHERE o.id = (SELECT min((SELECT f.id FROM follows f INDEXED BY follows_pair
+						WHERE f.account_id = l.account_id AND f.target_account_id = ?2 AND f.uri = ?1))
+					FROM local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX})`,
       ref.id,
       actor.id,
     )
@@ -906,8 +909,18 @@ const accept: Handler<"Accept"> = (db, actor, activity, { now }) => {
     new Date(now).toISOString(),
     edge.id,
   );
-  recountLocal(db, [edge.follower]);
-  return changed > 0 ? applied("follow-accepted") : ignored("duplicate");
+  if (changed === 0) {
+    return ignored("duplicate");
+  }
+  // The one edge it accepted, not a recount of the follower's edges (RES-7): the follower is local (both lookups find
+  // only local followers), the target remote, whose counts are its server's. The stored count as presented, so the
+  // result is an integer within storedCount's range whatever an import stored (docs/threat-model.md, "account counts").
+  db.run(
+    `UPDATE accounts SET following_count = min(${presentedCountSql("following_count")} + 1, ${MAX_ACCOUNT_COUNT})
+			WHERE id = ? AND domain IS NULL`,
+    edge.follower,
+  );
+  return applied("follow-accepted");
 };
 
 // Mastodon's Reject removes our Follow, including an accepted one; quote handling: quotes.ts rejectOurQuote.

@@ -2271,10 +2271,11 @@ export function statusEditedSql(s: string): string {
 // ---- Account counts (accounts.followers_count, following_count, statuses_count)
 //
 // INTEGER NOT NULL DEFAULT 0 with no CHECK or trigger (0000_initial): an imported row may hold TEXT, REAL or a BLOB of
-// any size there, and adding a bound would rewrite every account. The bound is kept at both ends instead: every writer
-// stores storedCount's values only (a local recount, or a remote account's learned count, remote-collections.ts
-// completeCollectionRead), and every read that presents, ranks or sums a count takes presentedCountSql, so no stored
-// value past it reaches the Worker or an aggregate.
+// any size there, and adding a bound would rewrite every account. The bound is kept at both ends instead: these writers
+// store storedCount's values only (a local recount, an inbound Accept's increment of its follower's following_count,
+// inbox.ts accept, and a remote account's learned count, remote-collections.ts completeCollectionRead), while the by-one
+// decrements can leave an imported value outside it (docs/threat-model.md, "account counts"); and every read that
+// presents, ranks or sums a count takes presentedCountSql, so no stored value past it reaches the Worker or an aggregate.
 
 // The largest count kept, a JavaScript safe integer: 16 decimal digits, presented as at most 16 JSON bytes.
 export const MAX_ACCOUNT_COUNT = Number.MAX_SAFE_INTEGER;
