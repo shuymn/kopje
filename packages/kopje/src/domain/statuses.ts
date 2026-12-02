@@ -112,7 +112,8 @@ import { countFeaturedTags, featuredOfStatus } from "./featured-tags";
 import { allocateLocalId, requestedId, storedIdOf } from "./ids";
 import { countStatus } from "./instance-activity";
 import { deleteCard, enqueueCard, localCardLink } from "./link-cards";
-import { DETACHED_GRACE_MS, DOOMED_AT, liveMediaSql } from "./media";
+import { DETACHED_GRACE_MS, liveMediaSql } from "./media";
+import { DOOMED_AT, gcAtSet } from "./media-gc";
 import {
   mentionGateOperation,
   type MentionGateInput,
@@ -414,7 +415,7 @@ function attachMedia(db: Db, statusId: string, mediaIds: readonly string[]): voi
   );
   db.run(
     `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX}
-		SET status_id = ?1, scheduled_status_id = NULL, gc_at = NULL, shown = 1,
+		SET status_id = ?1, scheduled_status_id = NULL, ${gcAtSet("NULL")}, shown = 1,
 			position = (SELECT j.key FROM json_each(?2) j WHERE j.value = media_attachments.id)
 		WHERE id IN (SELECT value FROM json_each(?2))`,
     statusId,
@@ -1710,7 +1711,7 @@ export const deleteStatus = userMediaDeleteOperation.atStoreTime("storeNow")<
   // The media's gc_at is a stored media time, so it is the Store's (media.ts liveMediaSql).
   const bound = input.deleteMedia ? DOOMED_AT : iso(input.storeNow + DETACHED_GRACE_MS);
   db.run(
-    `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX} SET status_id = NULL, position = 0, shown = 1, gc_at = ?3
+    `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX} SET status_id = NULL, position = 0, shown = 1, ${gcAtSet("?3")}
 		WHERE id IN (SELECT value FROM json_each(?2)) AND status_id = ?1`,
     current.id,
     JSON.stringify(value.media_attachments.map((media) => media.id)),

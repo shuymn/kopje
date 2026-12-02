@@ -73,8 +73,8 @@ const OTHER_STATEMENTS = [
   "SELECT t.scopes, t.account_id, t.expires_at, c.id AS client_id, c.name, c.website, l.suspended_at, coalesce(t.epoch <> l.credential_epoch, 0) AS stale FROM oauth_tokens t CROSS JOIN oauth_clients c INDEXED BY sqlite_autoindex_oauth_clients_1 ON c.id = t.client_id LEFT JOIN local_accounts l INDEXED BY sqlite_autoindex_local_accounts_1 ON l.account_id = t.account_id WHERE t.token_hash = ? AND t.kind = 'access'",
   "SELECT text, published FROM announcements WHERE id = ?",
   "SELECT total_changes() AS n",
-  "UPDATE media_attachments SET url = ?, preview_url = ?, content_type = ?, meta = ?, blurhash = ?, description = ?, focus_x = ?, focus_y = ?, focus_given = ?, processed = 1, gc_at = ? WHERE id = ?",
-  "UPDATE media_attachments SET url = ?, preview_url = ?, content_type = ?, meta = ?, processed = 1, gc_at = NULL WHERE id = ?",
+  "UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, blurhash = ?5, description = ?6, focus_x = ?7, focus_y = ?8, focus_given = ?9, processed = 1, gc_at = CASE WHEN gc_at IS '1970-01-01T00:00:00.001Z' THEN CASE WHEN (?10) IS '1970-01-01T00:00:00.000Z' THEN '1970-01-01T00:00:00.000Z' ELSE '1970-01-01T00:00:00.001Z' END WHEN gc_at IS '1970-01-01T00:00:00.000Z' THEN '1970-01-01T00:00:00.000Z' ELSE (?10) END WHERE id = ?11",
+  "UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, processed = 1, gc_at = CASE WHEN gc_at IS '1970-01-01T00:00:00.001Z' THEN CASE WHEN (NULL) IS '1970-01-01T00:00:00.000Z' THEN '1970-01-01T00:00:00.000Z' ELSE '1970-01-01T00:00:00.001Z' END WHEN gc_at IS '1970-01-01T00:00:00.000Z' THEN '1970-01-01T00:00:00.000Z' ELSE (NULL) END WHERE id = ?5",
 ];
 
 // main's audited statements (origin/main as of #1468 group 7), by their audit identity, each with its rewrite: the
@@ -92,9 +92,9 @@ const WITNESS = new PlanWitness(
           " JOIN accounts a ON",
         ),
     },
-    // completeEmoji's uploader, an image row not doomed since #1828
-    fb4328891e65d513: {
-      sql: "SELECT a.uri FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.file_token = ? AND m.processed = 0 AND m.type = 'image' AND m.gc_at IS NOT ? AND m.created_at > ? AND m.status_id IS NULL AND m.scheduled_status_id IS NULL",
+    // completeEmoji's uploader, an image row not doomed since #1828, nor claimed by the sweep since #1843
+    c3a1000b50c0d1c6: {
+      sql: "SELECT a.uri FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.file_token = ? AND m.processed = 0 AND m.type = 'image' AND m.gc_at IS NOT ? AND m.gc_at IS NOT ? AND m.created_at > ? AND m.status_id IS NULL AND m.scheduled_status_id IS NULL",
       pins: (text) =>
         text.replace(
           " INDEXED BY sqlite_autoindex_media_attachments_1 CROSS JOIN accounts a INDEXED BY sqlite_autoindex_accounts_1 ON",
@@ -347,7 +347,7 @@ const CASES: Record<string, Case> = {
   },
   "an emoji upload's uploader": {
     // The emoji looked up by its id before the upload is read, and again after it is stored.
-    main: ["80b7909111a47fc3", "fb4328891e65d513", "80b7909111a47fc3"],
+    main: ["80b7909111a47fc3", "c3a1000b50c0d1c6", "80b7909111a47fc3"],
     count: NEIGHBOURS,
     run: (sql, transact) =>
       completeEmoji.run(sql, { ...EMOJI_UPLOAD, authority: ACCESS, id: PENDING, shortcode: "fresh" }, transact),

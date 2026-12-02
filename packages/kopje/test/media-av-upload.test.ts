@@ -2,7 +2,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DOOMED_AT, TRANSFORMS_PER_UPLOAD } from "../src/domain/media";
+import { TRANSFORMS_PER_UPLOAD } from "../src/domain/media";
+import { DOOMED_AT } from "../src/domain/media-gc";
 import {
   AV_UPLOAD_LIMIT,
   deleteOwnerMedia,

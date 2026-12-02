@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { expiredMedia, profileUploadReady, releasedThumbnails, SWEEP_BATCH } from "../src/domain/media";
+import { DOOMED_AT, SWEPT_AT } from "../src/domain/media-gc";
 import { BACKUP_HOLD_RECHECK_MS, THUMBNAIL_KEEP_MS } from "../src/domain/media-thumbnails";
 import { sweepMedia } from "../src/mastodon/media";
 import { restoreMarkerKey } from "../src/platform/media-files";
@@ -922,6 +923,8 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await sql(w.store, "SELECT * FROM media_orphans WHERE media_id = ?", a.id)).toEqual([]);
   });
 
+  // The backup hold of a doomed child (media-gc.ts: the hold is the one write that moves a row off DOOMED_AT, and only a
+  // thumbnail child's): at the front of the queue, it is deferred and the sweep goes on to the rows behind it.
   it("holds a doomed thumbnail the copying backup run holds pending, moving it back, until the run leaves (T12h)", async () => {
     const w = await avWorld();
     const { parent, child } = await thumbnailed(w);
@@ -929,12 +932,7 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     const other = await imageChild(w);
     await updateThumbnail(w, parent, null);
     const now = Date.now();
-    await sql(
-      w.store,
-      "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
-      new Date(now - 2).toISOString(),
-      child.id,
-    );
+    await sql(w.store, "UPDATE media_attachments SET gc_at = ? WHERE id = ?", DOOMED_AT, child.id);
     await sql(
       w.store,
       "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
@@ -957,8 +955,12 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
     expect(await expired()).toEqual([]);
     const [moved] = await sql(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", child.id);
     expect(Date.parse(moved!.gc_at as string)).toBeGreaterThanOrEqual(now + BACKUP_HOLD_RECHECK_MS);
-    // The held row left the front of the queue: the next call reaches the upload behind it.
+    // The held row left the front of the queue: the next call reaches the upload behind it, and claims it.
     expect(await expired()).toEqual([other.id]);
+    expect(await sql(w.store, "SELECT gc_at FROM media_attachments WHERE id = ?", other.id)).toEqual([
+      { gc_at: SWEPT_AT },
+    ]);
+    expect(await w.store.purgeMedia(BUILD, { ids: [other.id] })).toBe(1);
     // Once the run has left its copy stage, the child is taken at its due time.
     await run("done");
     await sql(
@@ -968,6 +970,82 @@ describe("the sweep and a thumbnail (T5, T5r, T13k)", () => {
       child.id,
     );
     expect(await expired()).toEqual([child.id]);
+  });
+
+  // T6 (#1843, amendment B2): a held child the sweep claimed earlier keeps SWEPT_AT and its original while the copying
+  // run holds it, the rows behind it are taken in gc_at order, and the release deletes its served files as for any
+  // retired child (releasedThumbnails); once the run leaves its copy stage the child is taken.
+  it("keeps a held claimed child claimed and its original, and takes the doomed and claimed rows first (T6)", async () => {
+    const w = await avWorld();
+    const { parent, child } = await thumbnailed(w);
+    await updateThumbnail(w, parent, null);
+    await putObjects(child);
+    await sql(w.store, "UPDATE media_attachments SET gc_at = ? WHERE id = ?", SWEPT_AT, child.id);
+    const doomed = await imageChild(w);
+    expect(await w.store.deleteMedia(BUILD, { credential: w.alice, id: doomed.id })).toMatchObject({
+      value: "deleted",
+    });
+    const claimed = await imageChild(w);
+    await sql(w.store, "UPDATE media_attachments SET gc_at = ? WHERE id = ?", SWEPT_AT, claimed.id);
+    const due = await imageChild(w);
+    await sql(
+      w.store,
+      "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
+      new Date(Date.now() - 1).toISOString(),
+      due.id,
+    );
+    const run = (stage: string) =>
+      sql(
+        w.store,
+        "INSERT INTO kopje_state (name, value) VALUES ('backup', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+        JSON.stringify({ run: { id: "run-1", stage } }),
+      );
+    await run("media");
+    await sql(
+      w.store,
+      "INSERT INTO backup_media (source, required_run, state) VALUES (?, 'run-1', 'pending')",
+      `originals/${child.id}`,
+    );
+    expect((await w.store.expiredMedia(BUILD, { limit: 100 })).map((row) => row.id)).toEqual([
+      doomed.id,
+      claimed.id,
+      due.id,
+    ]);
+    expect(await childRow(w.store, child.id)).toMatchObject({ gc_at: SWEPT_AT, thumbnail_of: parent.id });
+    expect(await sweep(w.store)).toBe(3);
+    expect(await childRow(w.store, child.id)).toMatchObject({ gc_at: SWEPT_AT });
+    expect(await objects(child)).toEqual({ original: true, full: false, small: false });
+    await run("done");
+    expect(await sweep(w.store)).toBe(1);
+    expect(await childRow(w.store, child.id)).toBeUndefined();
+    expect(await objects(child)).toEqual({ original: false, full: false, small: false });
+  });
+
+  // RES-7: the claim seeks each returned row by its key, SWEEP_BATCH at most, whatever the backlog of due rows.
+  it("claims a full batch by at most SWEEP_BATCH key seeks, over a backlog past it", async () => {
+    const w = await avWorld();
+    const due = new Date(Date.now() - 1000).toISOString();
+    await runInDurableObject(w.store, (_i, state) => {
+      for (let i = 0; i < 3 * SWEEP_BATCH; i++) {
+        state.storage.sql.exec(
+          `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at)
+					VALUES (?, ?, 'image', '', ?, 1, ?, ?)`,
+          String(960_000_000_000_000_000n + BigInt(i)),
+          w.h.users.alice.id,
+          `c${String(i).padStart(42, "0")}`,
+          due,
+          new Date(T0).toISOString(),
+        );
+      }
+    });
+    const expired = await measuredStatements(w.h, expiredMedia, { now: Date.now(), limit: SWEEP_BATCH }, true);
+    expect(expired.output).toHaveLength(SWEEP_BATCH);
+    const [, , claim] = expired.statements;
+    expect(expired.statements).toHaveLength(3);
+    expect(claim!.rows).toBeLessThanOrEqual(6 * SWEEP_BATCH);
+    expect(await sql(w.store, "SELECT count(*) AS n FROM media_attachments WHERE gc_at = ?", SWEPT_AT)).toEqual([
+      { n: SWEEP_BATCH },
+    ]);
   });
 
   // RES-7 (T11): a call examines at most SWEEP_BATCH due rows, however many the hold leaves behind, and the release

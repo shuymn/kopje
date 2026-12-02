@@ -16,6 +16,7 @@ import { actorSnapshot, recordActorUpdate } from "./actor-update";
 import { userMediaDeleteOperation, userWriteOperation } from "./auth";
 import { allocateLocalId } from "./ids";
 import { setState, state } from "./kopje-state";
+import { BACKUP_HOLD_SQL, claimSql, DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { NORMALIZE_PROFILE, probePassed } from "./media-probes";
 import { BACKUP_HOLD_RECHECK_MS, thumbnailChildSql } from "./media-thumbnails";
 import { mediaDeleteOperation } from "./operation";
@@ -110,11 +111,6 @@ const ACCOUNT_TRANSFORMS = "images_account_transforms:";
 
 // At most this many uploads are swept per run; each is three R2 keys.
 export const SWEEP_BATCH = 100;
-
-// The gc_at of media an explicit deletion dooms (DELETE /api/v1/media/:id, delete_media, a replaced or removed profile
-// image): the epoch, which every request reads as past whatever its own time, so a request that started before the
-// deletion cannot attach the media again after it (liveMediaSql) while the sweep deletes its objects.
-export const DOOMED_AT = iso(0);
 
 // The condition for an unattached upload that may still be used: completed (processed, with its URL: an abandoned
 // reservation has none), not doomed, not the uploader's avatar or header, not a custom emoji's image, and not a video
@@ -497,10 +493,11 @@ export const startTransforms = userWriteOperation.atStoreTime("storeNow")<
 >((db, { id, monthlyTransforms, now, storeNow, restoredAt }, { accountId }) => {
   const open = db.first<{ type: string; created_at: string }>(
     `SELECT type, created_at FROM media_attachments WHERE id = ? AND account_id = ? AND processed = 0 AND gc_at <> ?
-			AND type IN ('image', ?) AND created_at > ?`,
+			AND gc_at <> ? AND type IN ('image', ?) AND created_at > ?`,
     id,
     accountId,
     DOOMED_AT,
+    SWEPT_AT,
     AV_CANDIDATE_TYPE,
     iso(storeNow - WRITE_WINDOW_MS),
   );
@@ -572,7 +569,14 @@ export const completeMedia = userWriteOperation.atStoreTime("now")<CompleteMedia
     input.id,
     accountId,
   );
-  if (row === undefined || row.token === null || row.type !== "image" || row.gc_at === DOOMED_AT) {
+  // A reservation the sweep selected (SWEPT_AT, media-gc.ts) is refused as a doomed one: its files are being deleted.
+  if (
+    row === undefined ||
+    row.token === null ||
+    row.type !== "image" ||
+    row.gc_at === DOOMED_AT ||
+    row.gc_at === SWEPT_AT
+  ) {
     return null;
   }
   if (row.processed === 1) {
@@ -584,9 +588,9 @@ export const completeMedia = userWriteOperation.atStoreTime("now")<CompleteMedia
   }
   const origin = new URL(row.uri).origin;
   db.run(
-    `UPDATE media_attachments SET url = ?, preview_url = ?, content_type = ?, meta = ?, blurhash = ?, description = ?,
-				focus_x = ?, focus_y = ?, focus_given = ?, processed = 1, gc_at = ?
-			WHERE id = ?`,
+    `UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, blurhash = ?5,
+				description = ?6, focus_x = ?7, focus_y = ?8, focus_given = ?9, processed = 1, ${gcAtSet("?10")}
+			WHERE id = ?11`,
     mediaUrl(origin, row.token, "full", input.contentType),
     mediaUrl(origin, row.token, "small", input.contentType),
     input.contentType,
@@ -609,8 +613,8 @@ export type Abandoned = "abandoned" | "kept" | "gone";
 
 // A failed upload, released from its writer: an image-path one is due at once at the Store's time, so the sweep takes
 // it right away; a candidate (no path chosen) or an AV-path one (after S2 or S3 refused its input) is doomed
-// (DOOMED_AT, which nothing revives), and so is one already doomed: a doom is never overwritten. A completed upload is
-// never doomed here.
+// (DOOMED_AT, which nothing revives), and so is one already doomed: a doom is never overwritten. One the sweep claimed
+// keeps its claim (media-gc.ts). A completed upload is never doomed here.
 export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: string; now: number }, Abandoned>((
   db,
   { id, now },
@@ -631,7 +635,7 @@ export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: st
     return "kept";
   }
   db.run(
-    "UPDATE media_attachments SET processed = 1, gc_at = ? WHERE id = ? AND status_id IS NULL",
+    `UPDATE media_attachments SET processed = 1, ${gcAtSet("?1")} WHERE id = ?2 AND status_id IS NULL`,
     row.type === "image" && row.gc_at !== DOOMED_AT ? iso(now) : DOOMED_AT,
     id,
   );
@@ -659,7 +663,7 @@ export function profileUploadReady(db: Db, accountId: string, id: string, now: n
 // The release of the upload behind the account's `kind` image (?1 the account, ?2 the doom time): applyProfileImage.
 export function profileReleaseSql(kind: ProfileImage): string {
   const { own, other } = PROFILE_COLUMNS[kind];
-  return `UPDATE media_attachments INDEXED BY media_attachments_account SET gc_at = ?2
+  return `UPDATE media_attachments INDEXED BY media_attachments_account SET ${gcAtSet("?2")}
 		WHERE account_id = ?1 AND status_id IS NULL AND gc_at IS NULL
 			AND url = (SELECT ${own} FROM accounts WHERE id = ?1)
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ?1 AND a.${other} = media_attachments.url)
@@ -698,7 +702,7 @@ export function applyProfileImage(db: Db, accountId: string, kind: ProfileImage,
     return;
   }
   db.run(profileAssignSql(kind), id, accountId);
-  db.run("UPDATE media_attachments SET gc_at = NULL WHERE id = ?", id);
+  db.run(`UPDATE media_attachments SET ${gcAtSet("NULL")} WHERE id = ?1`, id);
 }
 
 // DELETE /api/v1/profile/avatar and /api/v1/profile/header (Mastodon's Profile::AvatarsController and
@@ -773,7 +777,7 @@ export function deleteOwnMedia(
   if (row.kept === 1) {
     return "in_use";
   }
-  db.run("UPDATE media_attachments SET gc_at = ? WHERE id = ?", DOOMED_AT, id);
+  db.run(`UPDATE media_attachments SET ${gcAtSet("DOOMED")} WHERE id = ?1`, id);
   return "deleted";
 }
 
@@ -801,6 +805,13 @@ const COPYING_RUN_SQL = `(SELECT CASE WHEN json_valid(value) AND json_extract(va
 // rows behind them. A backup's capture indexes only current thumbnails (backup-state.ts captureMedia), and a row this
 // selects has its gc_at set, so the Store orders every capture against every selection before any R2 delete. The hold
 // is a residual outside the first SWEEP_BATCH due rows, so a call examines at most that many.
+//
+// The claim (MEDIA-2, media-gc.ts): every row returned is set to SWEPT_AT in the same transaction, a doomed one kept
+// DOOMED_AT, by at most SWEEP_BATCH key seeks, and only when the list is not empty. From then until the purge no write
+// moves it off a sentinel, and every reference, completion and start refuses it at any Store time, so a post whose
+// transaction reads an earlier time than the selection's cannot attach an upload whose files are being deleted. A
+// selection whose reply, R2 delete or purge failed leaves the claim, and a later sweep selects the row again (both
+// sentinels sort first).
 export const expiredMedia = mediaDeleteOperation.atStoreTime("now")<{ now: number; limit: number }, ExpiredMedia[]>((
   db,
   { now, limit },
@@ -820,13 +831,13 @@ export const expiredMedia = mediaDeleteOperation.atStoreTime("now")<{ now: numbe
   );
   const held = due.filter((row) => row.held === 1).map((row) => row.id);
   if (held.length > 0) {
-    db.run(
-      `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX} SET gc_at = ? WHERE id IN (SELECT value FROM json_each(?))`,
-      iso(now + BACKUP_HOLD_RECHECK_MS),
-      JSON.stringify(held),
-    );
+    db.run(BACKUP_HOLD_SQL, iso(now + BACKUP_HOLD_RECHECK_MS), JSON.stringify(held));
   }
-  return due.filter((row) => row.held !== 1).map(({ id, token }) => ({ id, token }));
+  const swept = due.filter((row) => row.held !== 1).map(({ id, token }) => ({ id, token }));
+  if (swept.length > 0) {
+    db.run(claimSql(), JSON.stringify(swept.map((row) => row.id)));
+  }
+  return swept;
 });
 
 // Deletes swept rows whose R2 objects are gone; a row attached again meanwhile cannot match (it has no gc_at). A row

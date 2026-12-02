@@ -10,12 +10,12 @@ import { type Credential, type Judged, unlessSuspended } from "./auth";
 import { emojiHref, type EmojiTag, emojiTag } from "./custom-emojis";
 import {
   chargeInstanceTransforms,
-  DOOMED_AT,
   insertReservation,
   mediaTokenTaken,
   TRANSFORMS_PER_EMOJI,
   WRITE_WINDOW_MS,
 } from "./media";
+import { DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { logAction } from "./moderation-log";
 import { mediaDeleteOperation, readOperation, writeOperation } from "./operation";
 
@@ -172,7 +172,8 @@ export type EmojiCompleted = { ok: true; emoji: AdminEmoji } | EmojiRefusal;
 // Step 3, idempotent: an emoji that exists with this id answers as it is (the first answer may have been lost).
 // Otherwise, in one transaction: the reservation is still open (this id and token, processed = 0, an image's and not
 // doomed, within its writer deadline at `now`, unattached; an AV candidate or an AV-path reservation, which alone may
-// have a processing row, is not an emoji's), the shortcode and cap are judged again, the row is promoted (URLs, type,
+// have a processing row, is not an emoji's; one the sweep selected, SWEPT_AT, is refused as a doomed one), the
+// shortcode and cap are judged again, the row is promoted (URLs, type,
 // sizes, processed = 1, gc_at NULL), a replaced emoji is disabled, and the emoji row is written and logged. A refusal
 // leaves the reservation as it was, for abandonEmoji.
 export const completeEmoji = writeOperation.atStoreTime("now")<
@@ -201,11 +202,12 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
   }
   const row = db.first<{ uri: string }>(
     `SELECT a.uri FROM media_attachments m INDEXED BY ${MEDIA_ID_INDEX} CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = m.account_id
-		WHERE m.id = ? AND m.file_token = ? AND m.processed = 0 AND m.type = 'image' AND m.gc_at IS NOT ? AND m.created_at > ?
-			AND m.status_id IS NULL AND m.scheduled_status_id IS NULL`,
+		WHERE m.id = ? AND m.file_token = ? AND m.processed = 0 AND m.type = 'image' AND m.gc_at IS NOT ? AND m.gc_at IS NOT ?
+			AND m.created_at > ? AND m.status_id IS NULL AND m.scheduled_status_id IS NULL`,
     input.id,
     input.token,
     DOOMED_AT,
+    SWEPT_AT,
     iso(input.now - WRITE_WINDOW_MS),
   );
   if (row === undefined) {
@@ -217,8 +219,8 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
   }
   const origin = new URL(row.uri).origin;
   db.run(
-    `UPDATE media_attachments SET url = ?, preview_url = ?, content_type = ?, meta = ?, processed = 1, gc_at = NULL
-		WHERE id = ?`,
+    `UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, processed = 1,
+			${gcAtSet("NULL")} WHERE id = ?5`,
     mediaUrl(origin, input.token, "full", input.contentType),
     mediaUrl(origin, input.token, "small", input.contentType),
     input.contentType,
@@ -286,7 +288,11 @@ export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   if (row.type !== "image") {
     return "kept";
   }
-  db.run("UPDATE media_attachments SET processed = 1, gc_at = ? WHERE id = ? AND status_id IS NULL", iso(now), id);
+  db.run(
+    `UPDATE media_attachments SET processed = 1, ${gcAtSet("?1")} WHERE id = ?2 AND status_id IS NULL`,
+    iso(now),
+    id,
+  );
   return "abandoned";
 });
 

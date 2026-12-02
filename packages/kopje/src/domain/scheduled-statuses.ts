@@ -18,6 +18,7 @@ import { type UserContext, userReadOperation, type UserViewer, userWriteOperatio
 import { allocateLocalId } from "./ids";
 import { instanceOrigin } from "./instance-domain";
 import { DETACHED_GRACE_MS } from "./media";
+import { gcAtSet } from "./media-gc";
 import {
   mentionGateOperation,
   type MentionGateInput,
@@ -366,10 +367,11 @@ export function heldFullSql(scheduled: string, media: string): string {
 }
 
 // Detaches the uploads a scheduled status holds, at most MAX_STATUS_MEDIA (heldFullSql), attachable again for a day (as
-// a deleted status's) from the Store's time `storeNow` (media.ts liveMediaSql), and deletes it.
+// a deleted status's) from the Store's time `storeNow` (media.ts liveMediaSql), and deletes it. An upload the sweep
+// claimed or one doomed (an imported held row the sweep could select) keeps its sentinel (media-gc.ts gcAtSet).
 function removeScheduled(db: Db, id: string, storeNow: number): void {
   db.run(
-    `UPDATE media_attachments SET scheduled_status_id = NULL, position = 0, gc_at = ?2
+    `UPDATE media_attachments SET scheduled_status_id = NULL, position = 0, ${gcAtSet("?2")}
 		WHERE scheduled_status_id = ?1 AND status_id IS NULL`,
     id,
     iso(storeNow + DETACHED_GRACE_MS),
@@ -528,7 +530,7 @@ function postOrSchedule(
   }
   db.run(
     `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX}
-		SET scheduled_status_id = ?1, gc_at = NULL,
+		SET scheduled_status_id = ?1, ${gcAtSet("NULL")},
 			position = (SELECT j.key FROM json_each(?2) j WHERE j.value = media_attachments.id)
 		WHERE id IN (SELECT value FROM json_each(?2))`,
     row.id,

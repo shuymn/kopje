@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DETACHED_GRACE_MS, DOOMED_AT } from "../src/domain/media";
+import { DETACHED_GRACE_MS } from "../src/domain/media";
+import { DOOMED_AT } from "../src/domain/media-gc";
 import {
   AV_GRANT_MS,
   DISPATCH_MS,

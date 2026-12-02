@@ -118,6 +118,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- The media sweep claims each upload it selects before deleting its files, and nothing lifts the claim. A selected
+  upload can no longer be attached to a post, an edit, a scheduled post or a profile image, linked as another upload's
+  thumbnail, or completed, even if the Store's clock reads earlier during the deletion or a cancelled scheduled post
+  held the upload. A failed sweep keeps its claim, and a later one finishes it. Writes already under way when the
+  sweep selects are not stopped ([docs/threat-model.md](docs/threat-model.md), MEDIA-2).
 - A new local account, the setup's admin or an invited identity's, counts as active from the UTC day it is made in
   `/api/v2/instance`'s `usage.users.active_month` and NodeInfo's `activeMonth` and `activeHalfyear`, as Mastodon counts
   the sign-up's login. Earlier it counted only from its first authenticated request. An account made before this

@@ -3,6 +3,7 @@ import { afterAll, expect, inject } from "vitest";
 
 import { MIGRATIONS } from "../src/db/migrations";
 import { Db } from "../src/db/sql";
+import { gcAtViolations } from "./gc-at-audit";
 import {
   type AuditedStatement,
   auditDecision,
@@ -23,8 +24,9 @@ import { auditStore, type PlannedOrRefused } from "./plan-audit-store";
 
 // Setup of every Workers suite (vitest.config.ts, vitest.streaming.config.ts, vitest.main-runtime.config.ts): records
 // each distinct statement the suite runs through Db, in the Store or in a test, and after the suite has each prepared
-// on Node at the guard's limit (test-node/sql-depth.ts: its expression depth and the cursors before each CTE) and the
-// plan of each statement the domain code ran audited (test/plan-audit.ts). Db is where
+// on Node at the guard's limit (test-node/sql-depth.ts: its expression depth and the cursors before each CTE), the
+// plan of each statement the domain code ran audited (test/plan-audit.ts), and each of its writes of gc_at held to
+// src/domain/media-gc.ts's forms (test/gc-at-audit.ts). Db is where
 // the domain code, and the policy fragments it composes (src/domain/audience.ts), run their SQL; the Store kernel's
 // migrations and the dump, import and backup statements run on SqlStorage directly, as fixed or catalog-generated text
 // without such nesting.
@@ -271,10 +273,16 @@ const AUDIT_TIMEOUT_MS = 120_000;
 
 afterAll(async () => {
   expect(await measure([...statements].filter(([, seen]) => seen.measured).map(([sql]) => sql))).toEqual([]);
-  const { failures, unseen } = await auditPlans(statements);
+  const { failures: planFailures, unseen } = await auditPlans(statements);
   if (unseen.length > 0) {
     console.log(unseen.join("\n"));
   }
+  const failures = [
+    ...planFailures,
+    ...gcAtViolations(
+      [...statements].filter(([, seen]) => seen.production).map(([sql, seen]) => ({ sql, sites: seen.sites })),
+    ),
+  ];
   if (failures.length > 0) {
     throw new Error(failures.join("\n\n"));
   }

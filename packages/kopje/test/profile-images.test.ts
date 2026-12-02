@@ -2,7 +2,8 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 
-import { DOOMED_AT, PROFILE_IMAGES, profileReleaseSql, TRANSFORMS_PER_UPLOAD } from "../src/domain/media";
+import { PROFILE_IMAGES, profileReleaseSql, TRANSFORMS_PER_UPLOAD } from "../src/domain/media";
+import { DOOMED_AT } from "../src/domain/media-gc";
 import { API_BODY_LIMIT, FILE_PART_SLACK } from "../src/mastodon/params";
 import * as dataUri from "../src/platform/data-uri";
 import { isAnimated } from "../src/platform/image-bytes";
