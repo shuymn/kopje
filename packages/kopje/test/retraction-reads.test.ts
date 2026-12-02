@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { completeItemChecks } from "../src/domain/collection-checks";
-import { runInboundJobs } from "../src/domain/inbox";
+import { receiveActivity, runInboundJobs } from "../src/domain/inbox";
 import { SWEEP_BATCH } from "../src/domain/remote-actors";
 import {
   canRetract,
@@ -14,11 +14,20 @@ import {
   retract,
   retractEdge,
 } from "../src/domain/retractions";
+import { toHex } from "../src/platform/hex";
 import type { StoreStub } from "../src/platform/store-client";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
-import { plannedRun, type SqlRow, staleStatistics, watchedCursor } from "./read-helpers";
+import { LOCAL } from "./inbox-helpers";
+import {
+  type PlannedStatement,
+  plannedRun,
+  plannedSql,
+  type SqlRow,
+  staleStatistics,
+  watchedCursor,
+} from "./read-helpers";
 
 // The reads of inbound_retractions under statistics older than its growth (RES-4's per-actor cap, RES-7; #1787): the
 // cap's count reads only the counted actor's live entries, at most MAX_RETRACTIONS_PER_ACTOR, and every other
@@ -101,6 +110,7 @@ const RANGE = [
   "SEARCH inbound_retractions USING COVERING INDEX inbound_retractions_actor_expires (actor_uri=? AND expires_at>?)",
 ];
 const KEY = ["SEARCH inbound_retractions USING PRIMARY KEY (actor_uri=? AND target_uri=?)"];
+const WALK = "SEARCH inbound_retractions USING COVERING INDEX inbound_retractions_expires (expires_at<?)";
 
 describe("the retraction cap's count (#1787)", () => {
   it("reads only the actor's live range, the statistics taken over 200 rows of that actor alone", async () => {
@@ -243,7 +253,6 @@ describe("the retraction cap's count (#1787)", () => {
     expect(await sql(store, "SELECT count(*) AS n FROM inbound_retractions WHERE expires_at <= ?", NOW)).toEqual([
       { n: 0 },
     ]);
-    const walk = "SEARCH inbound_retractions USING COVERING INDEX inbound_retractions_expires (expires_at<?)";
     expect(before.map(({ plan, rows }) => ({ plan, rows }))).toEqual([
       // isDeleted: the actor's retraction, then any actor's.
       { plan: KEY, rows: 0 },
@@ -255,11 +264,251 @@ describe("the retraction cap's count (#1787)", () => {
       { plan: [], rows: 0 },
       { plan: [], rows: 0 },
       { plan: [], rows: 1 },
-      // The sweep: one batch in expiry order, each deleted by its key.
-      { plan: [...KEY, walk], rows: 4 * SWEEP_BATCH },
+      // The sweep: one row a statement, the oldest by the expiry walk, deleted by its key (#1793).
+      ...Array.from({ length: SWEEP_BATCH }, () => ({ plan: [...KEY, WALK], rows: 2 })),
       // The collection check's join, by the member's uri and the candidate.
       { plan: ["SEARCH r USING PRIMARY KEY (actor_uri=? AND target_uri=?)"], rows: 0 },
     ]);
     expect(after).toEqual(before);
+  }, 60_000);
+});
+
+// The sweep of expired retractions (#1793, RES-4, RES-7), through both of its callers. A job round runs no job in
+// these Stores, so every statement naming the table is the sweep's; a receive's handler reads the table too, so there
+// only its DELETEs are counted. Keys are compared by their stored bytes, against main's statement run first and rolled
+// back.
+
+const CALLERS = ["jobs", "receive"] as const;
+type Caller = (typeof CALLERS)[number];
+const ON_RETRACTIONS: Record<Caller, RegExp> = {
+  jobs: /\binbound_retractions\b/i,
+  receive: /^\s*DELETE\s+FROM\s+inbound_retractions\b/i,
+};
+const KEY_SQL = "typeof(actor_uri) || ':' || hex(actor_uri) || ' ' || typeof(target_uri) || ':' || hex(target_uri)";
+// Main's statement before #1793, returning the keys it removes.
+const MAIN_SWEEP = `DELETE FROM inbound_retractions WHERE (actor_uri, target_uri) IN
+			(SELECT actor_uri, target_uri FROM inbound_retractions WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)
+		RETURNING ${KEY_SQL} AS key`;
+const ROLLBACK = new Error("rolled back");
+
+const hex = (text: string) => toHex(new TextEncoder().encode(text)).toUpperCase();
+const keyOf = (actor: string, target: string) => `text:${hex(actor)} text:${hex(target)}`;
+
+// Runs one sweep through `caller` at NOW, after main's statement in a transaction rolled back.
+async function swept(store: StoreStub, caller: Caller) {
+  return runInDurableObject(store, (_instance, state) => {
+    const real = state.storage.sql;
+    const number = (query: string) => real.exec<{ n: number }>(query).one().n;
+    const expired = () =>
+      new Set(
+        real
+          .exec<{ key: string }>(`SELECT ${KEY_SQL} AS key FROM inbound_retractions WHERE expires_at <= ?`, NOW)
+          .toArray()
+          .map((row) => row.key),
+      );
+    const before = expired();
+    const total = number("SELECT count(*) AS n FROM inbound_retractions");
+    let main: string[] = [];
+    try {
+      state.storage.transactionSync(() => {
+        main = real
+          .exec<{ key: string }>(MAIN_SWEEP, NOW, SWEEP_BATCH)
+          .toArray()
+          .map((row) => row.key);
+        throw ROLLBACK;
+      });
+    } catch (error) {
+      if (error !== ROLLBACK) {
+        throw error;
+      }
+    }
+    // After the rollback, which does not reduce total_changes().
+    const from = number("SELECT total_changes() AS n");
+    const plans: PlannedStatement[] = [];
+    const db = plannedSql(real, ON_RETRACTIONS[caller], plans);
+    const nested = <T>(fn: () => T) => state.storage.transactionSync(fn);
+    state.storage.transactionSync(() =>
+      caller === "jobs"
+        ? runInboundJobs.run(db, { now: NOW }, nested)
+        : receiveActivity.run(
+            db,
+            {
+              now: NOW,
+              storeNow: NOW,
+              origin: LOCAL,
+              actorUri: "https://sender.example/users/s",
+              actor: null,
+              actorRevision: null,
+              activity: { type: "Like", id: "https://sender.example/likes/1", object: "https://sender.example/o/1" },
+            },
+            nested,
+          ),
+    );
+    const written = number("SELECT total_changes() AS n") - from;
+    const after = expired();
+    return {
+      removed: [...before].filter((key) => !after.has(key)).toSorted(),
+      main: main.toSorted(),
+      deleted: total - number("SELECT count(*) AS n FROM inbound_retractions"),
+      written,
+      statements: plans.map(({ plan, rows }) => ({
+        plan: plan.filter((detail) => /^(SEARCH|SCAN) inbound_retractions /.test(detail)),
+        sorted: plan.some((detail) => detail.includes("TEMP B-TREE")),
+        rows,
+      })),
+    };
+  });
+}
+
+const SEED_ACTOR = "https://s0.example/users/s";
+const GROWN = 20_000;
+
+// GROWN expired retractions of SEED_ACTOR, one a millisecond back from NOW - 1, or with `actors`, one each by GROWN
+// actors at NOW - 1.
+async function grow(store: StoreStub, { step = 0, actors = false }: { step?: number; actors?: boolean }) {
+  await sql(
+    store,
+    `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
+		INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at)
+		SELECT a, a || '/grown/' || i, ?2 - ?3 * i
+		FROM (SELECT i, CASE WHEN ?4 THEN 'https://g' || i || '.example/users/g' ELSE ?5 END AS a FROM n)`,
+    GROWN,
+    NOW - 1,
+    step,
+    actors ? 1 : 0,
+    SEED_ACTOR,
+  );
+}
+
+const GROWTH = [
+  { name: "no growth", grow: async () => {}, deleted: 5 },
+  {
+    name: "20,000 live rows of one actor",
+    grow: (store: StoreStub) => seed(store, SEED_ACTOR, "grown", 0, GROWN, LIVE),
+    deleted: 5,
+  },
+  {
+    name: "20,000 expired rows of one actor, each expiry its own",
+    grow: (store: StoreStub) => grow(store, { step: 1 }),
+    deleted: SWEEP_BATCH,
+  },
+  {
+    name: "20,000 expired rows of one actor at one expiry",
+    grow: (store: StoreStub) => seed(store, SEED_ACTOR, "grown", 0, GROWN, NOW - 1),
+    deleted: SWEEP_BATCH,
+  },
+  {
+    name: "20,000 expired rows of 20,000 actors at one expiry",
+    grow: (store: StoreStub) => grow(store, { actors: true }),
+    deleted: SWEEP_BATCH,
+  },
+] as const;
+
+describe("the sweep of expired retractions (#1793)", () => {
+  it.each(GROWTH.flatMap((growth) => CALLERS.map((caller) => ({ ...growth, caller }))))(
+    "reads 2 rows a deleted row with $name, statistics over 5 rows of 5 actors ($caller)",
+    async ({ grow: growth, deleted, caller }) => {
+      const store = await migratedStore();
+      // The statistics' world: 5 expired rows of 5 actors, the oldest of the Store.
+      await sql(
+        store,
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 4)
+				INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at)
+				SELECT 'https://s' || i || '.example/users/s', 'https://s' || i || '.example/users/s/seed', ?1 FROM n`,
+        NOW - 1_000_000,
+      );
+      await sql(store, "ANALYZE");
+      expect(await sql(store, "SELECT stat FROM sqlite_stat1 WHERE idx = 'inbound_retractions'")).toEqual([
+        { stat: "5 1 1" },
+      ]);
+      await growth(store);
+      const run = await swept(store, caller);
+      // A partial batch ends with one statement that finds nothing.
+      expect(run.statements.map(({ rows }) => rows)).toEqual([
+        ...Array.from({ length: deleted }, () => 2),
+        ...(deleted < SWEEP_BATCH ? [1] : []),
+      ]);
+      for (const statement of run.statements) {
+        expect(statement).toMatchObject({ plan: [...KEY, WALK], sorted: false });
+      }
+      expect([run.deleted, run.written, run.main.length]).toEqual([deleted, deleted, deleted]);
+      expect(run.removed).toEqual(run.main);
+    },
+    60_000,
+  );
+
+  it.each(CALLERS.map((caller) => ({ caller })))(
+    "runs one DELETE and deletes nothing when every row is live ($caller)",
+    async ({ caller }) => {
+      const store = await migratedStore();
+      await seed(store, ACTOR, "live", 0, 5, LIVE);
+      await seed(store, OTHER, "live", 0, 5, NOW + 1);
+      await sql(store, "ANALYZE");
+      const run = await swept(store, caller);
+      expect(run.statements).toEqual([{ plan: [...KEY, WALK], sorted: false, rows: 1 }]);
+      expect([run.deleted, run.written, run.main]).toEqual([0, 0, []]);
+      expect(await live(store, ACTOR)).toBe(5);
+    },
+    60_000,
+  );
+
+  it("removes the oldest, the boundary's ties first in key order by their bytes, and keeps live rows", async () => {
+    const store = await migratedStore();
+    const [a, b, c] = ["https://a.example/users/a", "https://b.example/users/b", "https://c.example/users/c"];
+    type Row = readonly [actor: string, target: string, expires: number];
+    // `count` of `actor`'s rows at the boundary, NOW, from `from`.
+    const at = (actor: string, from: number, count: number): Row[] =>
+      Array.from({ length: count }, (_, i) => [actor, `${actor}/now/${String(from + i).padStart(3, "0")}`, NOW]);
+    const rows: Row[] = [
+      // Before the boundary: a target holding NUL, and one of each other actor.
+      [a, `${a}/old\u0000nul`, NOW - 1],
+      [b, `${b}/old`, NOW - 1],
+      [c, `${c}/old`, NOW - 1],
+      // At the boundary: more than the batch has room for.
+      ...at(a, 0, 60),
+      ...at(b, 0, 60),
+      ...at(c, 0, 60),
+      [a, `${a}/live`, NOW + 1],
+      [b, `${b}/live`, NOW + 1],
+    ];
+    for (const [actor, target, expires] of rows) {
+      await sql(
+        store,
+        "INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) VALUES (?, ?, ?)",
+        actor,
+        target,
+        expires,
+      );
+    }
+    // A target of malformed UTF-8 (an import's) at the boundary: after a's other targets by its bytes.
+    await sql(
+      store,
+      "INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) VALUES (?, CAST(X'FFFE' AS TEXT), ?)",
+      a,
+      NOW,
+    );
+    expect(await sql(store, "SELECT count(*) AS n FROM inbound_retractions")).toEqual([{ n: 186 }]);
+    const run = await swept(store, "jobs");
+    // The 3 rows before the boundary, then 97 at it in key order: a's 60, a's malformed one and b's first 36.
+    const removed = [
+      // The NUL target's key spelled out, so a seed without the NUL fails.
+      `text:${hex(a)} text:${hex(`${a}/old`)}006E756C`,
+      ...[...rows.slice(1, 3), ...at(a, 0, 60)].map(([actor, target]) => keyOf(actor, target)),
+      `text:${hex(a)} text:FFFE`,
+      ...at(b, 0, 36).map(([actor, target]) => keyOf(actor, target)),
+    ];
+    expect(removed).toHaveLength(SWEEP_BATCH);
+    expect(run.removed).toEqual(removed.toSorted());
+    expect(run.deleted).toBe(SWEEP_BATCH);
+    const kept = await sql<{ key: string; expires_at: number }>(
+      store,
+      `SELECT ${KEY_SQL} AS key, expires_at FROM inbound_retractions ORDER BY key`,
+    );
+    expect(kept).toEqual(
+      [...at(b, 36, 24), ...at(c, 0, 60), ...rows.slice(-2)]
+        .map(([actor, target, expires]) => ({ key: keyOf(actor, target), expires_at: expires }))
+        .toSorted((x, y) => (x.key < y.key ? -1 : 1)),
+    );
+    expect(run.removed).toEqual(run.main);
   }, 60_000);
 });
