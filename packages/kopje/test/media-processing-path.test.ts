@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AV_WRITE_WINDOW_MS,
   DETACHED_GRACE_MS,
+  EMOJI_RESERVATION_META,
   ORPHAN_GRACE_MS,
   startTransforms,
   WRITE_WINDOW_MS,
@@ -88,7 +89,8 @@ type State =
   | "AV completed"
   | "doomed"
   | "doomed image"
-  | "abandoned";
+  | "abandoned"
+  | "emoji reserved";
 
 type Op =
   | "startTransforms"
@@ -176,7 +178,30 @@ async function build(w: AvWorld, state: State): Promise<Built> {
       });
       return { ...up, ...none };
     }
+    case "emoji reserved":
+      return { ...(await reserveEmojiAs(w, T0)), ...none };
   }
+}
+
+// An emoji's reservation (reserveEmoji, marked EMOJI_RESERVATION_META) at the Store's time `at`, made with alice as
+// the OAuth admin, so it is alice's row as the other states' are; the Access admin is then the usual one again.
+async function reserveEmojiAs(w: AvWorld, at: number): Promise<Up> {
+  clock(at);
+  await setAccess(w.store, { admin_email: "alice@example.com" });
+  const token = fileToken();
+  const reserved = await w.store.reserveEmoji(BUILD, {
+    authority: { ...ACCESS, email: "alice@example.com" },
+    token,
+    shortcode: "reserved",
+    replace: false,
+    limit: 5000,
+    now: at,
+  });
+  if (!reserved.ok) {
+    throw new Error(reserved.code);
+  }
+  await setAccess(w.store);
+  return { id: reserved.id, token };
 }
 
 const DOOMED = new Date(0).toISOString();
@@ -317,6 +342,7 @@ const BEFORE: Record<State, string> = {
   doomed: "unknown 0 doomed | - | - | -",
   "doomed image": "image 0 doomed | - | - | -",
   abandoned: "unknown 1 doomed | - | - | -",
+  "emoji reserved": "image 0 1h | - | - | -",
 };
 
 const TABLE: Record<State, Record<Op, Cell>> = {
@@ -342,8 +368,8 @@ const TABLE: Record<State, Record<Op, Cell>> = {
     startTransforms: ["ok", SAME],
     completeMedia: ["image", "image 1 24h5s | - | - | -"],
     abandonMedia: ["abandoned", "image 1 5s | - | - | -"],
-    completeEmoji: ["ok", "image 1 - | - | - | -"],
-    abandonEmoji: ["abandoned", "image 1 5s | - | - | -"],
+    completeEmoji: ["upload-expired", SAME],
+    abandonEmoji: ["kept", SAME],
     S1: ["gone", SAME],
     S3: ["gone", SAME],
     S4: ["gone", SAME],
@@ -469,7 +495,7 @@ const TABLE: Record<State, Record<Op, Cell>> = {
     completeMedia: [null, SAME],
     abandonMedia: ["abandoned", "unknown 1 doomed | - | - | -"],
     completeEmoji: ["upload-expired", SAME],
-    abandonEmoji: ["abandoned", SAME],
+    abandonEmoji: ["kept", SAME],
     S1: ["gone", SAME],
     S3: ["gone", SAME],
     S4: ["gone", SAME],
@@ -487,7 +513,7 @@ const TABLE: Record<State, Record<Op, Cell>> = {
     completeMedia: [null, SAME],
     abandonMedia: ["abandoned", "image 1 doomed | - | - | -"],
     completeEmoji: ["upload-expired", SAME],
-    abandonEmoji: ["abandoned", SAME],
+    abandonEmoji: ["kept", SAME],
     S1: ["gone", SAME],
     S3: ["gone", SAME],
     S4: ["gone", SAME],
@@ -505,7 +531,7 @@ const TABLE: Record<State, Record<Op, Cell>> = {
     completeMedia: [null, SAME],
     abandonMedia: ["abandoned", SAME],
     completeEmoji: ["upload-expired", SAME],
-    abandonEmoji: ["abandoned", SAME],
+    abandonEmoji: ["kept", SAME],
     S1: ["gone", SAME],
     S3: ["gone", SAME],
     S4: ["gone", SAME],
@@ -518,7 +544,38 @@ const TABLE: Record<State, Record<Op, Cell>> = {
     "expiredMedia/purgeMedia": [SWEPT, "- | - | - | tomb 24h15m"],
     dueOrphans: [IMAGE_TOMBSTONE, "- | - | - | tomb 24h15m"],
   },
+  "emoji reserved": {
+    startTransforms: ["expired", SAME],
+    completeMedia: [null, SAME],
+    abandonMedia: ["kept", SAME],
+    completeEmoji: ["ok", "image 1 - | - | - | -"],
+    abandonEmoji: ["abandoned", "image 1 5s | - | - | -"],
+    S1: ["gone", SAME],
+    S3: ["gone", SAME],
+    S4: ["gone", SAME],
+    S6: ["refused", SAME],
+    S7: ["gone", SAME],
+    S9: ["ended", SAME],
+    S10: [503, SAME],
+    S11: ["not_found", SAME],
+    attach: [422, SAME],
+    "expiredMedia/purgeMedia": [NOT_SWEPT, SAME],
+    dueOrphans: [null, SAME],
+  },
 };
+
+// What a refusing cell must leave as it was beside the row's state: its meta (an emoji reservation's marker), the
+// Images and upload counters, and the moderation log.
+async function untouched(w: AvWorld, id: string): Promise<unknown> {
+  return {
+    meta: await sql(w.store, "SELECT meta FROM media_attachments WHERE id = ?", id),
+    counters: await sql(
+      w.store,
+      "SELECT name, value FROM kopje_state WHERE name LIKE 'images_%' OR name LIKE 'media_%' ORDER BY name",
+    ),
+    log: await sql(w.store, "SELECT count(*) AS n FROM admin_actions"),
+  };
+}
 
 describe("one path per reservation: every (path state × operation)", () => {
   const cases = Object.entries(TABLE).flatMap(([state, row]) =>
@@ -526,7 +583,7 @@ describe("one path per reservation: every (path state × operation)", () => {
   );
 
   it("covers every state and operation of the plan", () => {
-    expect(cases).toHaveLength(11 * 16);
+    expect(cases).toHaveLength(12 * 16);
   });
 
   it.each(cases)("%s × %s", async (state, op, [answer, after]) => {
@@ -534,8 +591,13 @@ describe("one path per reservation: every (path state × operation)", () => {
     const built = await build(w, state);
     clock(AT);
     expect(await stateOf(w, built.id)).toBe(BEFORE[state]);
+    const watched = after === SAME && state === "emoji reserved";
+    const before = watched ? await untouched(w, built.id) : undefined;
     expect(await OPS[op](w, built)).toEqual(answer);
     expect(await stateOf(w, built.id)).toBe(after === SAME ? BEFORE[state] : after);
+    if (watched) {
+      expect(await untouched(w, built.id)).toEqual(before);
+    }
   });
 });
 
@@ -906,7 +968,7 @@ describe("a row without a URL is never live, nor a doomed one completed", () => 
 });
 
 describe("an emoji upload acts on an emoji's reservation only", () => {
-  it.each(["unknown", "AV running"] as const)(
+  it.each(["unknown", "AV running", "image started", "doomed image"] as const)(
     "an emoji upload abandoned with a %s reservation's id and token keeps the row and its files",
     async (state) => {
       const w = await avWorld();
@@ -1253,5 +1315,154 @@ describe("the image start's two passes (store.ts markedRun)", () => {
       await w.store.startTransforms(BUILD, { credential, id: up.id, monthlyTransforms: BUDGETS, now: Date.now() }),
     ).toEqual({ status: "unauthenticated" });
     expect(await stateOf(w, up.id)).toBe("unknown 0 1h | - | - | -");
+  });
+});
+
+// #1843 item 3 (MEDIA-2, MEDIA-5): the emoji operations act only on an emoji's reservation (media.ts
+// reservationShapeSql, marked EMOJI_RESERVATION_META), judged shape first, then the marker, then the doom.
+describe("the emoji reservation marker on imported and legacy rows (T13, T14, T17)", () => {
+  const completeEmojiOf = async (w: AvWorld, up: Up) => {
+    await setAccess(w.store);
+    const done = await w.store.completeEmoji(BUILD, { ...EMOJI, id: up.id, token: up.token });
+    return done.ok ? "ok" : done.code;
+  };
+  const abandonEmojiOf = (w: AvWorld, up: Up) =>
+    w.store.abandonEmoji(BUILD, { authority: ACCESS, id: up.id, token: up.token });
+
+  // A row as an import may hold it, marked, alice's, with its files in R2.
+  async function imported(
+    w: AvWorld,
+    id: string,
+    row: { type: string; url: string; processed: number; gc_at: string | null; thumbnail_of?: string },
+  ): Promise<Up> {
+    const token = fileToken();
+    await sql(
+      w.store,
+      `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at, meta,
+				thumbnail_of, content_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'image/webp')`,
+      id,
+      w.h.users.alice.id,
+      row.type,
+      row.url,
+      token,
+      row.processed,
+      row.gc_at,
+      new Date(T0).toISOString(),
+      EMOJI_RESERVATION_META,
+      row.thumbnail_of ?? null,
+    );
+    for (const key of mediaKeys(id, token)) {
+      await env.MEDIA.put(key, "kept");
+    }
+    return { id, token };
+  }
+
+  it("keeps every marked row outside the reservation shape, refusing its completion, its keys intact", async () => {
+    const w = await avWorld();
+    await setAccess(w.store);
+    const parent = await completed(w);
+    clock(AT);
+    const rows = [
+      await imported(w, "300000000000000001", {
+        type: "image",
+        url: "",
+        processed: 1,
+        gc_at: DOOMED,
+        thumbnail_of: parent.id,
+      }),
+      await imported(w, "300000000000000002", { type: "video", url: "", processed: 0, gc_at: DOOMED }),
+      await imported(w, "300000000000000003", {
+        type: "image",
+        url: "https://kopje.test/media/x/full.webp",
+        processed: 0,
+        gc_at: new Date(T0 + HOUR).toISOString(),
+      }),
+      await imported(w, "300000000000000004", {
+        type: "image",
+        url: "https://kopje.test/media/y/full.webp",
+        processed: 1,
+        gc_at: null,
+      }),
+    ];
+    // The retired child's original is held by a copying backup run, as the sweep's hold would keep it.
+    await sql(
+      w.store,
+      "INSERT INTO kopje_state (name, value) VALUES ('backup', ?)",
+      JSON.stringify({ run: { id: "run-1", stage: "media" } }),
+    );
+    await sql(
+      w.store,
+      "INSERT INTO backup_media (source, required_run, state) VALUES (?, 'run-1', 'pending')",
+      `originals/${rows[0]!.id}`,
+    );
+    for (const up of rows) {
+      const before = await stateOf(w, up.id);
+      expect([up.id, await abandonEmojiOf(w, up), await completeEmojiOf(w, up)]).toEqual([
+        up.id,
+        "kept",
+        "upload-expired",
+      ]);
+      expect(await stateOf(w, up.id)).toBe(before);
+      for (const key of mediaKeys(up.id, up.token)) {
+        expect(await env.MEDIA.head(key)).not.toBeNull();
+      }
+    }
+    expect(await sql(w.store, "SELECT id FROM custom_emojis")).toEqual([]);
+    // The guarded branch: a marked abandoned reservation is the emoji's, answered abandoned, and again.
+    const abandoned = await imported(w, "300000000000000005", { type: "image", url: "", processed: 1, gc_at: DOOMED });
+    expect([await abandonEmojiOf(w, abandoned), await abandonEmojiOf(w, abandoned)]).toEqual([
+      "abandoned",
+      "abandoned",
+    ]);
+  });
+
+  it("starts a marked row outside the reservation shape as an unmarked one: a candidate, and one with a URL", async () => {
+    const w = await avWorld();
+    clock(AT);
+    const open = { processed: 0, gc_at: new Date(T0 + HOUR).toISOString() };
+    const candidate = await imported(w, "300000000000000006", { ...open, type: "unknown", url: "" });
+    const withUrl = await imported(w, "300000000000000007", {
+      ...open,
+      type: "image",
+      url: "https://kopje.test/media/z/full.webp",
+    });
+    for (const up of [candidate, withUrl]) {
+      expect([up.id, await startImage(w, up.id)]).toMatchObject([up.id, { value: { status: "ok" } }]);
+    }
+  });
+
+  it("answers a completed row's repeated completion whatever its meta (T13)", async () => {
+    const w = await avWorld();
+    const up = await build(w, "image completed");
+    await sql(w.store, "UPDATE media_attachments SET meta = ? WHERE id = ?", EMOJI_RESERVATION_META, up.id);
+    clock(AT);
+    expect(await w.store.completeMedia(BUILD, imageCompletion(w, up.id))).toMatchObject({
+      status: "ok",
+      value: { id: up.id, type: "image" },
+    });
+  });
+
+  it("leaves a legacy unmarked emoji reservation to the sweep, with its tombstone (T14)", async () => {
+    const w = await avWorld();
+    clock(T0);
+    const token = fileToken();
+    const reserved = await w.store.reserveMedia(BUILD, {
+      credential: w.alice,
+      token,
+      monthlyTransforms: BUDGETS,
+      now: T0,
+    });
+    if (reserved.status !== "ok" || reserved.value.status !== "ok") {
+      throw new Error("not reserved");
+    }
+    const up = { id: reserved.value.id, token };
+    clock(AT);
+    expect([await completeEmojiOf(w, up), await abandonEmojiOf(w, up)]).toEqual(["upload-expired", "kept"]);
+    clock(T0 + HOUR - 1);
+    expect(await sweepMedia(env, sweepDeps(w))).toBe(0);
+    clock(T0 + HOUR);
+    expect(await sweepMedia(env, sweepDeps(w))).toBe(1);
+    expect(await sql(w.store, "SELECT media_id FROM media_orphans")).toEqual([{ media_id: up.id }]);
   });
 });

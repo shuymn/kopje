@@ -124,6 +124,18 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   reaches the row and finds them disagreeing with the row records the preview's size, and its blurhash where it carries
   one, without re-encoding or charging; where it carries none, the row keeps the blurhash it had. Previews written
   before this version, by an upload, or by an earlier version during the deploy are skipped as before.
+- The media sweep claims each upload it selects before deleting its files, and nothing lifts the claim. A selected
+  upload can no longer be attached to a post, an edit, a scheduled post or a profile image, linked as another upload's
+  thumbnail, or completed, even if the Store's clock reads earlier during the deletion or a cancelled scheduled post
+  held the upload. A failed sweep keeps its claim, and a later one finishes it. Writes already under way when the
+  sweep selects are not stopped ([docs/threat-model.md](docs/threat-model.md), MEDIA-2).
+- An emoji upload's decision to start writing its files counts from the Worker's own clock reading before the
+  reservation, as a media upload's does, so a Store clock off the Worker's no longer moves it. The Store's completion
+  deadline is unchanged.
+- The Store tells an emoji's upload reservation from an ordinary image upload's: emoji completion and cleanup act only
+  on an emoji reservation, and the media upload operations refuse one. During the deploy, adding an emoji may answer
+  409 whether or not it completed; list the emoji with `kopje-admin emoji` before adding it again. A new attempt
+  charges the Images budget again.
 - A new local account, the setup's admin or an invited identity's, counts as active from the UTC day it is made in
   `/api/v2/instance`'s `usage.users.active_month` and NodeInfo's `activeMonth` and `activeHalfyear`, as Mastodon counts
   the sign-up's login. Earlier it counted only from its first authenticated request. An account made before this

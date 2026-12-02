@@ -83,6 +83,7 @@ import {
   resetJobAttempts,
 } from "./job-attempts";
 import { listsHolding } from "./lists";
+import { DOOMED_AT, gcAtSet } from "./media-gc";
 import { END_FOLLOW_NOTIFICATIONS_SQL, notify } from "./notifications";
 import { readOperation, writeOperation } from "./operation";
 import { deleteAccountVotes, deletePollVotes, hasPollVotes } from "./polls";
@@ -2206,15 +2207,14 @@ export const STATUS_CHILDREN: readonly {
     remove: [],
   },
   // Local uploads, also those an edit dropped, are detached for the media sweep, which deletes their R2 objects
-  // (gc_at the epoch: due at once; media.ts's DOOMED_AT written out, since media.ts reaches this module through
-  // accounts.ts and the list is built as the module loads); remote rows only name URLs, and one goes once no cache
-  // slot names it.
+  // (gc_at DOOMED_AT: due at once; media-gc.ts imports nothing that reaches this module, so the list can be built as the
+  // module loads); remote rows only name URLs, and one goes once no cache slot names it.
   {
     table: "media_attachments",
     column: "status_id",
     remove: [
       `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX}
-			SET status_id = NULL, position = 0, shown = 1, gc_at = '1970-01-01T00:00:00.000Z'
+			SET status_id = NULL, position = 0, shown = 1, ${gcAtSet("DOOMED")}
 			WHERE id IN (SELECT id FROM media_attachments INDEXED BY media_attachments_status
 				WHERE status_id = ?1 AND file_token IS NOT NULL LIMIT ?2)`,
       `DELETE FROM media_attachments INDEXED BY ${MEDIA_ID_INDEX}
@@ -3101,8 +3101,7 @@ function deleteLocalStatusBatch(
     budget,
     `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX}
 		SET status_id = NULL, position = 0, shown = 1,
-			gc_at = COALESCE((SELECT ${isoTimeSql("j.bound")} FROM inbound_jobs j WHERE j.kind = 'delete' AND j.key = ?1),
-				'1970-01-01T00:00:00.000Z')
+			${gcAtSet({ sql: `COALESCE((SELECT ${isoTimeSql("j.bound")} FROM inbound_jobs j WHERE j.kind = 'delete' AND j.key = ?1), '${DOOMED_AT}')` })}
 		WHERE id IN (SELECT id FROM media_attachments INDEXED BY media_attachments_status
 			WHERE status_id = ?1 AND file_token IS NOT NULL LIMIT ?2)`,
     id,

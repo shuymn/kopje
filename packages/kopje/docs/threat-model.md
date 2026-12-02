@@ -3259,7 +3259,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   while it is unattached or attached to the status being edited; media an edit drops stays attached to its status,
   not shown, so only a later edit of that status may attach it again; attaching refuses anything else (422, one
   message for every reason). _Enforced (main)_ for attaching: `mediaToAttach` in `src/domain/statuses.ts`;
-  `test/statuses.test.ts` ("attaches own unattached media", "media_ids").
+  `test/statuses.test.ts` ("attaches own unattached media", "media_ids"). An upload the sweep has selected is refused
+  by every route that would reference it, at any Store time (MEDIA-2, the sweep's claim;
+  `test/media-sweep-claim.test.ts`).
   _Enforced (main)_ for reading, updating and deleting: `src/domain/media.ts` (an upload is
   read or updated only by its owner while unattached; it is deleted only through its owner's status with
   `delete_media`, by its owner while unattached and not held by a scheduled status (`deleteMedia`), or by the sweep
@@ -3418,13 +3420,48 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   the attach check of posting and of a profile update (`liveMediaSql`), a status's or scheduled status's detach, and
   the sweep's selection, its purge (the tombstone at `max(t, write deadline) + ORPHAN_GRACE_MS`) and reconciliation,
   and the card-image claim's reading and writing of the tombstones it shares (`claimCardImages`); the Worker counts its
-  own deadline from its own reading. One path per reservation: a candidate (`avCandidate`, type
+  own deadline from its own reading, taken right before the reservation (`reserveMedia`, `reserveEmoji` answer that
+  reading plus `WRITE_WINDOW_MS`), so an emoji upload's route starts its batch of puts only while its own elapsed time
+  since then is below the window, whatever the two clocks differ by or the call took (`test/local-emojis.test.ts` ("an
+  emoji upload's write start, on the route's clock")). One path per reservation: a candidate (`avCandidate`, type
   `unknown`) takes the image path (`startTransforms` sets `image`) or the AV path (`takeAvSlot` sets the provisional
   AV type), whichever comes first; each refuses a reservation the other chose, a doomed one and a finished one;
   `completeMedia` and `completeEmoji` take only an image row not doomed, and `abandonEmoji` leaves another path's
-  reservation and its files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. A doom
+  reservation and its files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. An emoji's
+  reservation carries the marker `{"reservation":"emoji"}` in `meta` from `reserveEmoji` on: `completeEmoji` and
+  `abandonEmoji` act only on a marked reservation (an image row with no URL, not a thumbnail and not an emoji's), and
+  `startTransforms`, `completeMedia` and `abandonMedia` refuse or keep one, so neither upload's completion or cleanup
+  takes the other's row (`test/media-processing-path.test.ts` ("the emoji reservation marker on imported and
+  legacy rows (T13, T14, T17)")). A doom
   (`DOOMED_AT`: the owner's delete, S10, the abandonment of a candidate or an AV-path reservation) is never revived or
-  overwritten, and a row without a URL is never live, so an abandoned reservation is neither shown nor attachable.
+  overwritten, except by the backup hold's deferral of a doomed thumbnail child, which no reader can attach, and a row
+  without a URL is never live, so an abandoned reservation is neither shown nor attachable.
+  The sweep's claim (#1843): `expiredMedia` sets every row it returns, a doomed one aside, to `SWEPT_AT` (the epoch's
+  second millisecond) in its selection's transaction, by at most `SWEEP_BATCH` key seeks and only for a list that is
+  not empty, before any R2 delete. Every write of `gc_at` is built by `src/domain/media-gc.ts`, whose sentinels form a
+  state machine decided by equality: a claimed row moves only to `DOOMED_AT`, a doomed one nowhere, and only the backup
+  hold, on held thumbnail children, moves a doomed row (a claimed one it keeps claimed). So from the selection to the
+  purge the row stays `SWEPT_AT` or `DOOMED_AT` whatever later writes reach it and whatever Store time they read: a
+  scheduled status's detach, a status's delete or an abandonment keeps it, and a later sweep selects it again when the
+  claim's or the purge's reply, or the R2 delete, failed. Each entry refuses a selected upload at any Store time:
+  attaching, editing, scheduling and publishing (`liveMediaSql`; an unfinished AV upload still answers `not_ready`), a
+  profile image (`upload_gone`), a thumbnail link of it as the child, `completeMedia`, `completeEmoji`,
+  `startTransforms`, and S5 and S6 (after K3 and K4, where under a clock that never goes back K4 has already ended the
+  row). The equality forms are checked twice: every statement a Workers suite observes the domain code run through Db
+  that writes `gc_at` must carry one of `media-gc.ts`'s forms, the backup hold's statement only from `expiredMedia`
+  (`test/gc-at-audit.ts`, which does not see statements run on SqlStorage directly, trigger bodies or writers no suite
+  reaches), and the lint rule `gc-at-writes` (`lint/gc-at-writes.js`) reports a literal under `src/` that writes it
+  elsewhere; the migrations' and the thumbnail trigger's writes are pinned by text (`test-node/gc-at-writes.test.ts`).
+  Stated limits:
+  writes already allowed when the sweep selects (an S5 grant issued before the claim, a put already started, an image
+  or emoji upload whose start was admitted before the selection and whose puts begin after it: its completion is
+  refused and the purge's tombstone and reconciliation take the late keys); under a backward clock, the AV steps that
+  publish nothing (S1 to S4, the poster charge, S7, S9) may still act on a claimed row, and a PUT or S3 may link a live
+  child to a claimed parent, which the trigger `media_attachments_thumbnail_delete` dooms at the purge; and a delete
+  list an earlier build selected across the deploy is unprotected until a new build selects its rows again. An
+  imported or restored `SWEPT_AT` is read as a claim. `test/media-sweep-claim.test.ts`,
+  `test/media-thumbnails.test.ts` ("holds a doomed thumbnail the copying backup run holds pending", "keeps a held
+  claimed child claimed", "claims a full batch"), `test/gc-at-audit.test.ts`, `test-node/gc-at-writes.test.ts`.
   The owner's delete of an upload in progress (`deleteAvUpload`) dooms only a reservation on the AV path or still a
   candidate; one the image path took is left to `deleteMedia`'s rules. An AV write deadline is `AV_WRITE_WINDOW_MS`
   (30 minutes) after the reservation (`writeDeadline` in `src/domain/media.ts`), and the tombstone of a purged AV

@@ -17,7 +17,6 @@ import {
   deleteOwnMedia,
   fenced,
   DETACHED_GRACE_MS,
-  DOOMED_AT,
   describeMedia,
   type MediaChanges,
   type MediaDeleted,
@@ -31,6 +30,7 @@ import {
   uploadJobsSpent,
   WRITE_WINDOW_MS,
 } from "./media";
+import { DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { NORMALIZE_PROFILE, probePassed, probeState, type ProbeState, STILL_PROFILE } from "./media-probes";
 import { THUMBNAIL_KEEP_MS } from "./media-thumbnails";
 import { mediaDeleteOperation, readOperation, writeOperation } from "./operation";
@@ -372,7 +372,7 @@ function fail(db: Db, id: string, cause: Failure): void {
 // meets it at its identity check and the sweep deletes it and its keys. Its slot is kept.
 function doom(db: Db, id: string): void {
   deleteRow(db, id);
-  db.run("UPDATE media_attachments SET gc_at = ? WHERE id = ? AND status_id IS NULL", DOOMED_AT, id);
+  db.run(`UPDATE media_attachments SET ${gcAtSet("DOOMED")} WHERE id = ?1 AND status_id IS NULL`, id);
 }
 
 // K3, else K4, on the upload's record: at most one applies, since K3 leaves no row pending or running for K4.
@@ -735,7 +735,7 @@ function linkThumbnail(db: Db, parent: string, child: { id: string; token: strin
     return false;
   }
   retireThumbnail(db, parent, now);
-  db.run("UPDATE media_attachments SET thumbnail_of = ?, gc_at = NULL WHERE id = ?", parent, child.id);
+  db.run(`UPDATE media_attachments SET thumbnail_of = ?1, ${gcAtSet("NULL")} WHERE id = ?2`, parent, child.id);
   return true;
 }
 
@@ -744,8 +744,8 @@ function linkThumbnail(db: Db, parent: string, child: { id: string; token: strin
 // THUMBNAIL_KEEP_MS past the Store's time `now`, so its original outlives the point-in-time window.
 function retireThumbnail(db: Db, parent: string, now: number): void {
   db.run(
-    `UPDATE media_attachments INDEXED BY media_attachments_thumbnail SET gc_at = ?, url = ''
-			WHERE thumbnail_of = ? AND gc_at IS NULL`,
+    `UPDATE media_attachments INDEXED BY media_attachments_thumbnail SET ${gcAtSet("?1")}, url = ''
+			WHERE thumbnail_of = ?2 AND gc_at IS NULL`,
     iso(now + THUMBNAIL_KEEP_MS),
     parent,
   );
@@ -846,9 +846,10 @@ export const confirmAvWrite = writeOperation.atStoreTime("now")<
   if (write !== "original" && write !== "full" && write !== "small") {
     throw new Error("not a write");
   }
-  // K4 has failed or doomed a row at its deadline_at, so a running row here is before it.
-  const { row } = normalize(db, id, now, restoredAt);
-  if (row?.state === "running" && row.start_id === startId) {
+  // K4 has failed or doomed a row at its deadline_at, so a running row here is before it. An upload the sweep selected
+  // (SWEPT_AT, media-gc.ts) is not running, as under a Store clock that never goes back K4 has ended it already.
+  const { att, row } = normalize(db, id, now, restoredAt);
+  if (row?.state === "running" && row.start_id === startId && att?.gc_at !== SWEPT_AT) {
     return { status: "grant", ms: Math.min(AV_GRANT_MS, row.deadline_at - now) };
   }
   return { status: "refused" };
@@ -925,7 +926,7 @@ function avMeta(facts: AvFacts): string | null {
 // facts (type, content type, URL from the full type, preview_url small.webp or NULL, meta, blurhash), processed = 1
 // and the unattached gc_at, and its processing row deleted; the description and focus are left as they are. A repeat
 // of the same reservation completed and not doomed answers `done`; anything else `refused`. It never revives a doomed
-// row (a doomed upload has no processing row).
+// row (a doomed upload has no processing row), and refuses one the sweep selected (SWEPT_AT, as S5 does).
 export const completeAvUpload = writeOperation.atStoreTime("now")<
   { id: string; token: string; startId: string; facts: AvFacts } & Fence,
   { status: "done" } | { status: "refused" }
@@ -934,16 +935,16 @@ export const completeAvUpload = writeOperation.atStoreTime("now")<
   const meta = avMeta(facts);
   const { att, row } = normalize(db, id, now, restoredAt);
   const mine = attachmentState(att, token);
-  if (mine === "res" && row?.state === "running" && row.start_id === startId) {
+  if (mine === "res" && row?.state === "running" && row.start_id === startId && att?.gc_at !== SWEPT_AT) {
     const uri = ownerUri(db, id);
     if (uri === undefined) {
       return { status: "refused" };
     }
     const origin = new URL(uri).origin;
     db.run(
-      `UPDATE media_attachments SET type = ?, content_type = ?, url = ?, preview_url = ?, meta = ?, blurhash = ?,
-				processed = 1, gc_at = ?
-			WHERE id = ? AND processed = 0 AND gc_at IS NOT ?`,
+      `UPDATE media_attachments SET type = ?1, content_type = ?2, url = ?3, preview_url = ?4, meta = ?5, blurhash = ?6,
+				processed = 1, ${gcAtSet("?7")}
+			WHERE id = ?8 AND processed = 0 AND gc_at IS NOT ?9`,
       facts.kind,
       facts.contentType,
       mediaUrl(origin, token, "full", facts.contentType),

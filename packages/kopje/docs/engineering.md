@@ -91,6 +91,9 @@ Mastodon, decided as [mastodon-deviations.md](mastodon-deviations.md) says.
   conversions), and such copies are kept in SQL.
 - **Before reading an existing column into the Worker, check its migration** for a CHECK or a trigger. A column bound
   only by its type affinity is projected in SQL before JavaScript sees it.
+- **`media_attachments.gc_at` is written only through `src/domain/media-gc.ts`** (its sentinels' state machine,
+  MEDIA-2), checked by the suites' statement audit (`test/gc-at-audit.ts`) and the lint rule `gc-at-writes`
+  (`lint/gc-at-writes.js`).
 
 ## Queries
 

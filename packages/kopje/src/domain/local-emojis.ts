@@ -10,12 +10,14 @@ import { type Credential, type Judged, unlessSuspended } from "./auth";
 import { emojiHref, type EmojiTag, emojiTag } from "./custom-emojis";
 import {
   chargeInstanceTransforms,
-  DOOMED_AT,
+  EMOJI_RESERVATION_META,
+  emojiReservationSql,
   insertReservation,
   mediaTokenTaken,
   TRANSFORMS_PER_EMOJI,
   WRITE_WINDOW_MS,
 } from "./media";
+import { DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { logAction } from "./moderation-log";
 import { mediaDeleteOperation, readOperation, writeOperation } from "./operation";
 
@@ -26,7 +28,8 @@ import { mediaDeleteOperation, readOperation, writeOperation } from "./operation
 // An emoji's image is an upload of the OAuth admin (admin-authority.ts), the account that owns instance data; it is
 // refused with `no-oauth-admin` when there is none. The upload goes reserve, re-encode, write, complete
 // (mastodon/emoji-upload.ts): reserveEmoji authorizes, checks the shortcode and the cap, charges the transformations
-// and inserts the reservation (media.ts insertReservation, processed = 0, so it is never live: liveMediaSql); the
+// and inserts the reservation (media.ts insertReservation, processed = 0, so it is never live: liveMediaSql, marked
+// EMOJI_RESERVATION_META, so only the emoji operations act on it and only on it); the
 // Worker re-encodes and writes the files; completeEmoji promotes the row in one transaction, kept for good (gc_at
 // NULL) with its emoji row, so a completed emoji image never carries a gc_at (MEDIA-2, MEDIA-5). A failure abandons
 // the reservation (abandonEmoji), which the sweep then deletes with a tombstone, as any upload's.
@@ -130,11 +133,22 @@ function placeRefusal(db: Db, shortcode: string, replace: boolean): EmojiRefusal
 export type EmojiReserved = { ok: true; id: string; deadline: number } | EmojiRefusal;
 
 // Step 1 of an upload. `limit` is IMAGES_MONTHLY_TRANSFORMS: the two transformations are charged to the instance's
-// budget of the month `now` is in, as the media rebuild charges them (RES-6).
-export const reserveEmoji = writeOperation.atStoreTime("now")<
-  { authority: ImportAuthority; token: string; shortcode: string; replace: boolean; limit: number; now: number },
+// budget of the month the Store's time `storeNow` is in, as the media rebuild charges them (RES-6), and the reservation
+// is stamped at `storeNow`. The answer's deadline is the route's own reading `now`, taken right before the call, plus
+// WRITE_WINDOW_MS, as reserveMedia answers: the route decides on its own clock whether it starts its writes (MEDIA-2),
+// whatever the two clocks differ by or the call took; completeEmoji keeps the Store's limit, created_at plus it.
+export const reserveEmoji = writeOperation.atStoreTime("storeNow")<
+  {
+    authority: ImportAuthority;
+    token: string;
+    shortcode: string;
+    replace: boolean;
+    limit: number;
+    now: number;
+    storeNow: number;
+  },
   EmojiReserved
->((db, { authority, token, shortcode, replace, limit, now }) => {
+>((db, { authority, token, shortcode, replace, limit, now, storeNow }) => {
   const admin = accessAdmin(db, authority, ACCESS_ONLY);
   if (!admin.ok) {
     return admin;
@@ -154,10 +168,10 @@ export const reserveEmoji = writeOperation.atStoreTime("now")<
   if (mediaTokenTaken(db, token)) {
     return refusal("upload-retry", "the upload could not be reserved; add the emoji again");
   }
-  if (!chargeInstanceTransforms(db, TRANSFORMS_PER_EMOJI, limit, now)) {
+  if (!chargeInstanceTransforms(db, TRANSFORMS_PER_EMOJI, limit, storeNow)) {
     return refusal("budget-exhausted", "this server's media processing budget for the month is used up");
   }
-  const reserved = insertReservation(db, owner.accountId, token, now);
+  const reserved = insertReservation(db, owner.accountId, token, storeNow, "emoji");
   if ("retry" in reserved) {
     // Unreachable after the check above, in one transaction; thrown so the charge rolls back with it.
     throw new Error("the reservation token was taken within its transaction");
@@ -170,9 +184,10 @@ type Size = { width: number; height: number };
 export type EmojiCompleted = { ok: true; emoji: AdminEmoji } | EmojiRefusal;
 
 // Step 3, idempotent: an emoji that exists with this id answers as it is (the first answer may have been lost).
-// Otherwise, in one transaction: the reservation is still open (this id and token, processed = 0, an image's and not
-// doomed, within its writer deadline at `now`, unattached; an AV candidate or an AV-path reservation, which alone may
-// have a processing row, is not an emoji's), the shortcode and cap are judged again, the row is promoted (URLs, type,
+// Otherwise, in one transaction: the reservation is still open (this id and token, processed = 0, an emoji's
+// reservation, media.ts emojiReservationSql, so never an ordinary image upload's, a thumbnail, an AV row or one with a
+// URL; not doomed, not selected by the sweep (SWEPT_AT), within its writer deadline at `now`, unattached), the shortcode
+// and cap are judged again, the row is promoted (URLs, type,
 // sizes, processed = 1, gc_at NULL), a replaced emoji is disabled, and the emoji row is written and logged. A refusal
 // leaves the reservation as it was, for abandonEmoji.
 export const completeEmoji = writeOperation.atStoreTime("now")<
@@ -201,12 +216,15 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
   }
   const row = db.first<{ uri: string }>(
     `SELECT a.uri FROM media_attachments m INDEXED BY ${MEDIA_ID_INDEX} CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = m.account_id
-		WHERE m.id = ? AND m.file_token = ? AND m.processed = 0 AND m.type = 'image' AND m.gc_at IS NOT ? AND m.created_at > ?
-			AND m.status_id IS NULL AND m.scheduled_status_id IS NULL`,
+		WHERE m.id = ?1 AND m.file_token = ?2 AND m.processed = 0 AND ${emojiReservationSql("m", "?6")}
+			AND m.gc_at IS NOT ?3 AND m.gc_at IS NOT ?4 AND m.created_at > ?5 AND m.status_id IS NULL
+			AND m.scheduled_status_id IS NULL`,
     input.id,
     input.token,
     DOOMED_AT,
+    SWEPT_AT,
     iso(input.now - WRITE_WINDOW_MS),
+    EMOJI_RESERVATION_META,
   );
   if (row === undefined) {
     return refusal("upload-expired", "the upload expired before it completed; add the emoji again");
@@ -217,8 +235,8 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
   }
   const origin = new URL(row.uri).origin;
   db.run(
-    `UPDATE media_attachments SET url = ?, preview_url = ?, content_type = ?, meta = ?, processed = 1, gc_at = NULL
-		WHERE id = ?`,
+    `UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, processed = 1,
+			${gcAtSet("NULL")} WHERE id = ?5`,
     mediaUrl(origin, input.token, "full", input.contentType),
     mediaUrl(origin, input.token, "small", input.contentType),
     input.contentType,
@@ -255,9 +273,11 @@ export const completeEmoji = writeOperation.atStoreTime("now")<
 // objects.
 export type EmojiAbandoned = "abandoned" | "kept" | "gone" | "denied";
 
-// A failed emoji upload, as abandonMedia dooms a failed upload: only the reservation of this id and token (the Worker's
-// own, so no other upload in flight is touched), refused while the media rebuild holds its lease (a
-// mediaDeleteOperation, platform/store-flags.ts).
+// A failed emoji upload, as abandonMedia dooms a failed upload: only an emoji's reservation (media.ts
+// emojiReservationSql: a reservation's shape, marked EMOJI_RESERVATION_META) of this id and token (the Worker's own, so no other upload in
+// flight is touched), refused while the media rebuild holds its lease (a mediaDeleteOperation, platform/store-flags.ts).
+// The reservation is judged before the doom, so no other row is ever answered `abandoned`, the answer on which the route
+// deletes its keys.
 export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   { authority: ImportAuthority; id: string; token: string; now: number },
   EmojiAbandoned
@@ -265,28 +285,30 @@ export const abandonEmoji = mediaDeleteOperation.atStoreTime("now")<
   if (!accessAdmin(db, authority, ACCESS_ONLY).ok) {
     return "denied";
   }
-  const row = db.first<{ processed: number; url: string; type: string; gc_at: string | null; emoji: number }>(
-    `SELECT processed, url, type, gc_at, EXISTS (SELECT 1 FROM custom_emojis e WHERE e.id = m.id) AS emoji
-		FROM media_attachments m WHERE id = ? AND file_token = ?`,
+  const row = db.first<{ processed: number; gc_at: string | null; emoji: number }>(
+    `SELECT processed, gc_at, ${emojiReservationSql("m", "?3")} AS emoji
+		FROM media_attachments m WHERE id = ?1 AND file_token = ?2`,
     id,
     token,
+    EMOJI_RESERVATION_META,
   );
   if (row === undefined) {
     return "gone";
   }
-  if (row.emoji === 1 || (row.processed === 1 && row.url !== "")) {
+  // Only an emoji's reservation is this operation's (MEDIA-5): an emoji's image, a thumbnail, another type, a row with a
+  // URL (completed, or imported so), and an unmarked one (an ordinary image's) are kept, their files left to their own
+  // path and the sweep.
+  if (row.emoji !== 1) {
     return "kept";
   }
-  // A doomed reservation stays doomed, and its objects may go.
-  if (row.gc_at === DOOMED_AT) {
+  if (row.gc_at === DOOMED_AT || row.processed === 1) {
     return "abandoned";
   }
-  // An AV candidate or an AV-path reservation is not an emoji's: nothing is written, and its objects are left to its
-  // own path and the sweep.
-  if (row.type !== "image") {
-    return "kept";
-  }
-  db.run("UPDATE media_attachments SET processed = 1, gc_at = ? WHERE id = ? AND status_id IS NULL", iso(now), id);
+  db.run(
+    `UPDATE media_attachments SET processed = 1, ${gcAtSet("?1")} WHERE id = ?2 AND status_id IS NULL`,
+    iso(now),
+    id,
+  );
   return "abandoned";
 });
 

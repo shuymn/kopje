@@ -353,6 +353,13 @@ of base83 characters (`0-9`, `A-Z`, `a-z` and `#$%*+,-.:;=?@[]^_{|}~`) whose fir
 1 to 5 each (its index i in that alphabet: x = i mod 9 + 1, y = floor(i / 9) + 1) and whose length is 4 + 2xy; anything
 else fails with `media_attachments: blurhash past its stored bound`. A file built from legacy data writes NULL.
 
+Media lifetimes: `media_attachments.gc_at` carries two sentinels as stored, `1970-01-01T00:00:00.000Z` (a doomed
+upload) and `1970-01-01T00:00:00.001Z` (one the media sweep selected and has not yet purged). Both read as past, so the
+restored Store's sweep takes the row; the second is read as a selection, whatever made it, so nothing in the restored
+Store attaches or completes the upload. An emoji's upload reservation, a row with no `url` yet, carries `meta`
+`{"reservation":"emoji"}`, and only the emoji upload's completion and cleanup take a row so marked. A file built from
+legacy data writes neither.
+
 Media descriptions (migration `0105_media_description_bytes`): `media_attachments.description` is text of at most 40,000
 UTF-8 bytes and 10,000 characters as SQLite counts them (a malformed UTF-8 run counts as one); a longer one, or a BLOB,
 fails with `media_attachments: a value past its stored bound`. Malformed text within the bound is kept byte for byte,

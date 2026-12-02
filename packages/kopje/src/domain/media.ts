@@ -16,6 +16,7 @@ import { actorSnapshot, recordActorUpdate } from "./actor-update";
 import { userMediaDeleteOperation, userWriteOperation } from "./auth";
 import { allocateLocalId } from "./ids";
 import { setState, state } from "./kopje-state";
+import { BACKUP_HOLD_SQL, claimSql, DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { NORMALIZE_PROFILE, probePassed } from "./media-probes";
 import { BACKUP_HOLD_RECHECK_MS, thumbnailChildSql } from "./media-thumbnails";
 import { mediaDeleteOperation } from "./operation";
@@ -110,11 +111,6 @@ const ACCOUNT_TRANSFORMS = "images_account_transforms:";
 
 // At most this many uploads are swept per run; each is three R2 keys.
 export const SWEEP_BATCH = 100;
-
-// The gc_at of media an explicit deletion dooms (DELETE /api/v1/media/:id, delete_media, a replaced or removed profile
-// image): the epoch, which every request reads as past whatever its own time, so a request that started before the
-// deletion cannot attach the media again after it (liveMediaSql) while the sweep deletes its objects.
-export const DOOMED_AT = iso(0);
 
 // The condition for an unattached upload that may still be used: completed (processed, with its URL: an abandoned
 // reservation has none), not doomed, not the uploader's avatar or header, not a custom emoji's image, and not a video
@@ -321,26 +317,45 @@ export function ownerUri(db: Db, id: string): string | undefined {
   )?.uri;
 }
 
-// The row of a new reservation (step 1, and a custom emoji's, local-emojis.ts): processed = 0 with the Worker's token,
-// swept after RESERVATION_MS unless completed. Its id, or retry when the token is taken (inserted only while
-// MEDIA_TOKEN_FREE_SQL holds, so the database enforces the uniqueness, whatever the caller checked).
+// The meta of a custom emoji's reservation (local-emojis.ts reserveEmoji, MEDIA-2, MEDIA-5), compared by its exact
+// text: the one stored value that tells it from an ordinary image reservation of the same account, which otherwise has
+// the same shape. 23 bytes, within MEDIA_META_BYTES and json_valid; completion overwrites it.
+export const EMOJI_RESERVATION_META = '{"reservation":"emoji"}';
+
+// The shape of a reservation row `m` (insertReservation's, an image's): no URL yet, not a thumbnail and not an emoji's
+// image. Only such a row carries a reservation's kind: the emoji operations act only on one marked
+// EMOJI_RESERVATION_META, and the upload operations refuse or keep a marked one. A primary-key probe of custom_emojis.
+function reservationShapeSql(m: string): string {
+  return `(${m}.url = '' AND ${m}.thumbnail_of IS NULL AND ${m}.type = 'image' AND ${notEmojiSql(m)})`;
+}
+
+// Whether `m` is an emoji's reservation (reservationShapeSql, marked), ?`param` binding EMOJI_RESERVATION_META.
+export function emojiReservationSql(m: string, param: string): string {
+  return `(${reservationShapeSql(m)} AND ${m}.meta IS ${param})`;
+}
+
+// The row of a new reservation (step 1, and a custom emoji's, local-emojis.ts, `emoji`: an image's marked
+// EMOJI_RESERVATION_META): processed = 0 with the Worker's token, swept after RESERVATION_MS unless completed. Its id, or
+// retry when the token is taken (inserted only while MEDIA_TOKEN_FREE_SQL holds, so the database enforces the
+// uniqueness, whatever the caller checked).
 export function insertReservation(
   db: Db,
   accountId: string,
   token: string,
   now: number,
-  type: "image" | typeof AV_CANDIDATE_TYPE = "image",
+  kind: "image" | typeof AV_CANDIDATE_TYPE | "emoji" = "image",
 ): { ok: string } | { retry: true } {
   const id = allocateLocalId(db, now);
   const inserted = db.run(
-    `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at)
-		SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5 WHERE ${MEDIA_TOKEN_FREE_SQL}`,
+    `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at, meta)
+		SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5, ?7 WHERE ${MEDIA_TOKEN_FREE_SQL}`,
     token,
     id,
     accountId,
     iso(now + RESERVATION_MS),
     iso(now),
-    type,
+    kind === "emoji" ? "image" : kind,
+    kind === "emoji" ? EMOJI_RESERVATION_META : null,
   );
   return inserted > 0 ? { ok: id } : { retry: true };
 }
@@ -480,9 +495,9 @@ export type Started =
   | { status: "budget_exhausted"; scope: "account" | "instance" };
 
 // Step 2, right before Images is called: the image path's start. The reservation must still be open at the Store's
-// time (not completed, abandoned, doomed or past its deadline) and on the image path or none yet: a candidate becomes
-// an image here, and one S1 took (video or audio) is refused, so a reservation is written by one path only. The
-// transformations are charged to the budgets of the month `now` is in.
+// time (not completed, abandoned, doomed, selected by the sweep or past its deadline, nor an emoji's reservation) and
+// on the image path or none yet: a candidate becomes an image here, and one S1 took (video or audio) is refused, so a
+// reservation is written by one path only. The transformations are charged to the budgets of the month `now` is in.
 // `restoredAt`: the restore marker, as the AV operations' (K3), asked for only for a candidate (platform/restore-marker.ts
 // restoreTime, withMarker): an ordinary image's start never reads it, and a candidate's start runs again with it, so
 // the row is judged afresh where the path is chosen. A candidate whose marker is unknown is refused as transient. A
@@ -496,13 +511,16 @@ export const startTransforms = userWriteOperation.atStoreTime("storeNow")<
   Started
 >((db, { id, monthlyTransforms, now, storeNow, restoredAt }, { accountId }) => {
   const open = db.first<{ type: string; created_at: string }>(
-    `SELECT type, created_at FROM media_attachments WHERE id = ? AND account_id = ? AND processed = 0 AND gc_at <> ?
-			AND type IN ('image', ?) AND created_at > ?`,
+    `SELECT m.type, m.created_at FROM media_attachments m WHERE m.id = ?1 AND m.account_id = ?2 AND m.processed = 0
+			AND m.gc_at <> ?3 AND m.gc_at <> ?4 AND m.type IN ('image', ?5) AND m.created_at > ?6
+			AND NOT ${emojiReservationSql("m", "?7")}`,
     id,
     accountId,
     DOOMED_AT,
+    SWEPT_AT,
     AV_CANDIDATE_TYPE,
     iso(storeNow - WRITE_WINDOW_MS),
+    EMOJI_RESERVATION_META,
   );
   if (open === undefined) {
     return { status: "expired" };
@@ -565,28 +583,40 @@ export const completeMedia = userWriteOperation.atStoreTime("now")<CompleteMedia
     type: string;
     gc_at: string | null;
     created_at: string;
+    emoji: number;
   }>(
-    `SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at
+    `SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at,
+				${emojiReservationSql("m", "?3")} AS emoji
 			FROM media_attachments m INDEXED BY ${MEDIA_ID_INDEX} CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = m.account_id
-			WHERE m.id = ? AND m.account_id = ?`,
+			WHERE m.id = ?1 AND m.account_id = ?2`,
     input.id,
     accountId,
+    EMOJI_RESERVATION_META,
   );
-  if (row === undefined || row.token === null || row.type !== "image" || row.gc_at === DOOMED_AT) {
+  // A reservation the sweep selected (SWEPT_AT, media-gc.ts) is refused as a doomed one: its files are being deleted.
+  if (
+    row === undefined ||
+    row.token === null ||
+    row.type !== "image" ||
+    row.gc_at === DOOMED_AT ||
+    row.gc_at === SWEPT_AT
+  ) {
     return null;
   }
   if (row.processed === 1) {
     const done = ownUpload(db, accountId, input.id, input.now);
     return done === undefined ? null : presentMedia(done);
   }
-  if (!(writeDeadline(row.type, row.created_at) > input.now)) {
+  // An emoji's reservation is completeEmoji's (MEDIA-5): refused here, as an unfinished row only, so a completed row's
+  // repeat keeps its answer whatever its meta.
+  if (row.emoji === 1 || !(writeDeadline(row.type, row.created_at) > input.now)) {
     return null;
   }
   const origin = new URL(row.uri).origin;
   db.run(
-    `UPDATE media_attachments SET url = ?, preview_url = ?, content_type = ?, meta = ?, blurhash = ?, description = ?,
-				focus_x = ?, focus_y = ?, focus_given = ?, processed = 1, gc_at = ?
-			WHERE id = ?`,
+    `UPDATE media_attachments SET url = ?1, preview_url = ?2, content_type = ?3, meta = ?4, blurhash = ?5,
+				description = ?6, focus_x = ?7, focus_y = ?8, focus_given = ?9, processed = 1, ${gcAtSet("?10")}
+			WHERE id = ?11`,
     mediaUrl(origin, row.token, "full", input.contentType),
     mediaUrl(origin, row.token, "small", input.contentType),
     input.contentType,
@@ -609,18 +639,25 @@ export type Abandoned = "abandoned" | "kept" | "gone";
 
 // A failed upload, released from its writer: an image-path one is due at once at the Store's time, so the sweep takes
 // it right away; a candidate (no path chosen) or an AV-path one (after S2 or S3 refused its input) is doomed
-// (DOOMED_AT, which nothing revives), and so is one already doomed: a doom is never overwritten. A completed upload is
-// never doomed here.
+// (DOOMED_AT, which nothing revives), and one already doomed stays so and one the sweep claimed keeps its claim, as
+// gcAtSet keeps both whatever it is passed (media-gc.ts). A completed upload is never doomed here.
 export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: string; now: number }, Abandoned>((
   db,
   { id, now },
   { accountId },
 ) => {
-  const row = db.first<{ processed: number; url: string; type: string; gc_at: string | null; child: number }>(
-    `SELECT processed, url, type, gc_at, thumbnail_of IS NOT NULL AS child FROM media_attachments
-			WHERE id = ? AND account_id = ?`,
+  const row = db.first<{
+    processed: number;
+    url: string;
+    type: string;
+    child: number;
+    emoji: number;
+  }>(
+    `SELECT processed, url, type, thumbnail_of IS NOT NULL AS child, ${emojiReservationSql("m", "?3")} AS emoji
+			FROM media_attachments m WHERE id = ?1 AND account_id = ?2`,
     id,
     accountId,
+    EMOJI_RESERVATION_META,
   );
   if (row === undefined) {
     return "gone";
@@ -630,9 +667,13 @@ export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: st
   if ((row.processed === 1 && row.url !== "") || row.child === 1 || processorHolds(db, id)) {
     return "kept";
   }
+  // An emoji's reservation is abandonEmoji's (MEDIA-5): its files are the emoji upload's.
+  if (row.emoji === 1) {
+    return "kept";
+  }
   db.run(
-    "UPDATE media_attachments SET processed = 1, gc_at = ? WHERE id = ? AND status_id IS NULL",
-    row.type === "image" && row.gc_at !== DOOMED_AT ? iso(now) : DOOMED_AT,
+    `UPDATE media_attachments SET processed = 1, ${gcAtSet("?1")} WHERE id = ?2 AND status_id IS NULL`,
+    row.type === "image" ? iso(now) : DOOMED_AT,
     id,
   );
   return "abandoned";
@@ -659,7 +700,7 @@ export function profileUploadReady(db: Db, accountId: string, id: string, now: n
 // The release of the upload behind the account's `kind` image (?1 the account, ?2 the doom time): applyProfileImage.
 export function profileReleaseSql(kind: ProfileImage): string {
   const { own, other } = PROFILE_COLUMNS[kind];
-  return `UPDATE media_attachments INDEXED BY media_attachments_account SET gc_at = ?2
+  return `UPDATE media_attachments INDEXED BY media_attachments_account SET ${gcAtSet("?2")}
 		WHERE account_id = ?1 AND status_id IS NULL AND gc_at IS NULL
 			AND url = (SELECT ${own} FROM accounts WHERE id = ?1)
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = ?1 AND a.${other} = media_attachments.url)
@@ -698,7 +739,7 @@ export function applyProfileImage(db: Db, accountId: string, kind: ProfileImage,
     return;
   }
   db.run(profileAssignSql(kind), id, accountId);
-  db.run("UPDATE media_attachments SET gc_at = NULL WHERE id = ?", id);
+  db.run(`UPDATE media_attachments SET ${gcAtSet("NULL")} WHERE id = ?1`, id);
 }
 
 // DELETE /api/v1/profile/avatar and /api/v1/profile/header (Mastodon's Profile::AvatarsController and
@@ -773,7 +814,7 @@ export function deleteOwnMedia(
   if (row.kept === 1) {
     return "in_use";
   }
-  db.run("UPDATE media_attachments SET gc_at = ? WHERE id = ?", DOOMED_AT, id);
+  db.run(`UPDATE media_attachments SET ${gcAtSet("DOOMED")} WHERE id = ?1`, id);
   return "deleted";
 }
 
@@ -801,33 +842,41 @@ const COPYING_RUN_SQL = `(SELECT CASE WHEN json_valid(value) AND json_extract(va
 // rows behind them. A backup's capture indexes only current thumbnails (backup-state.ts captureMedia), and a row this
 // selects has its gc_at set, so the Store orders every capture against every selection before any R2 delete. The hold
 // is a residual outside the first SWEEP_BATCH due rows, so a call examines at most that many.
-export const expiredMedia = mediaDeleteOperation.atStoreTime("now")<{ now: number; limit: number }, ExpiredMedia[]>((
-  db,
-  { now, limit },
-) => {
-  if (!setUp(db)) {
-    return [];
-  }
-  const due = db.all<ExpiredMedia & { held: number }>(
-    `SELECT d.id, d.token, CASE WHEN d.child THEN EXISTS (SELECT 1 FROM backup_media b
+//
+// The claim (MEDIA-2, media-gc.ts): every row returned is set to SWEPT_AT in the same transaction, a doomed one kept
+// DOOMED_AT, by at most SWEEP_BATCH key seeks, and only when the list is not empty. From then until the purge no write
+// moves it off a sentinel, and every reference, completion and start refuses it at any Store time, so a post whose
+// transaction reads an earlier time than the selection's cannot attach an upload whose files are being deleted. A
+// selection whose reply, R2 delete or purge failed leaves the claim, and a later sweep selects the row again (both
+// sentinels sort first).
+//
+// The handler is named: the suites' gc_at audit (test/gc-at-audit.ts) admits the backup hold's statement only from it.
+export const expiredMedia = mediaDeleteOperation.atStoreTime("now")<{ now: number; limit: number }, ExpiredMedia[]>(
+  function sweepSelection(db, { now, limit }) {
+    if (!setUp(db)) {
+      return [];
+    }
+    const due = db.all<ExpiredMedia & { held: number }>(
+      `SELECT d.id, d.token, CASE WHEN d.child THEN EXISTS (SELECT 1 FROM backup_media b
 				WHERE b.source = 'originals/' || d.id AND b.state = 'pending' AND b.required_run = ${COPYING_RUN_SQL})
 				ELSE 0 END AS held
 			FROM (SELECT id, file_token AS token, thumbnail_of IS NOT NULL AS child FROM media_attachments
 				WHERE status_id IS NULL AND gc_at IS NOT NULL AND gc_at <= ? AND ${notEmojiSql("media_attachments")}
 				ORDER BY gc_at LIMIT ?) d`,
-    iso(now),
-    Math.min(limit, SWEEP_BATCH),
-  );
-  const held = due.filter((row) => row.held === 1).map((row) => row.id);
-  if (held.length > 0) {
-    db.run(
-      `UPDATE media_attachments INDEXED BY ${MEDIA_ID_INDEX} SET gc_at = ? WHERE id IN (SELECT value FROM json_each(?))`,
-      iso(now + BACKUP_HOLD_RECHECK_MS),
-      JSON.stringify(held),
+      iso(now),
+      Math.min(limit, SWEEP_BATCH),
     );
-  }
-  return due.filter((row) => row.held !== 1).map(({ id, token }) => ({ id, token }));
-});
+    const held = due.filter((row) => row.held === 1).map((row) => row.id);
+    if (held.length > 0) {
+      db.run(BACKUP_HOLD_SQL, iso(now + BACKUP_HOLD_RECHECK_MS), JSON.stringify(held));
+    }
+    const swept = due.filter((row) => row.held !== 1).map(({ id, token }) => ({ id, token }));
+    if (swept.length > 0) {
+      db.run(claimSql(), JSON.stringify(swept.map((row) => row.id)));
+    }
+    return swept;
+  },
+);
 
 // Deletes swept rows whose R2 objects are gone; a row attached again meanwhile cannot match (it has no gc_at). A row
 // that never completed leaves a tombstone: its writer may still put an object after this, and reconciliation deletes
