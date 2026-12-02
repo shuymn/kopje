@@ -3,7 +3,6 @@ import {
   type RebuildCharge,
   type RebuildLeaseResult,
   type RebuildFinish,
-  type RebuildPreview,
   type RebuildRecord,
   type RebuildRow,
 } from "../domain/media-rebuild";
@@ -23,13 +22,13 @@ import type { StillMaker } from "../platform/media-transcoder";
 import type { ImportAuthority } from "../platform/store-admin";
 import type { StoreStub } from "../platform/store-client";
 import { storedBlurhash } from "../platform/stored-bounds";
-import { avComplete, MAX_AV_BUILDS_PER_CALL, rebuildAv } from "./media-rebuild-av";
+import { avComplete, MAX_AV_BUILDS_PER_CALL, metadataOf, rebuildAv } from "./media-rebuild-av";
 
 // Rebuilds the served files of local media from their originals (domain/media-rebuild.ts), one bounded call at a time
 // from /admin/media/rebuild; the CLI (`kopje-admin media-rebuild`) follows the cursor to the end. A row whose two files
 // exist is skipped, so running it again resumes, and a finished run changes nothing; except, for an image row, when
 // its `small` carries the facts a rebuild wrote with it (smallMetadata, #1835) and the row's preview facts disagree
-// with them (RebuildPreview): the row then takes them in the Store (recordRebuildSmall, counted `built`), with no
+// with them (RebuildRow.preview): the row then takes them in the Store (recordRebuildSmall, counted `built`), with no
 // Images call, charge or R2 write, and the next call skips it. A `small` whose metadata is not a valid set
 // (readPreview) is built as a missing file is, charged; so is a row whose meta cannot take the facts in place
 // (recordRebuildSmall's `meta`: not an object, more than one `small` member, or past MEDIA_META_BYTES), whose
@@ -217,7 +216,7 @@ export function smallMetadata(
   preview: { width: number; height: number },
   measured: string | null,
 ): Record<string, string> {
-  return { width: String(preview.width), height: String(preview.height), blurhash: storedBlurhash(measured) ?? "" };
+  return metadataOf({ width: preview.width, height: preview.height, blurhash: storedBlurhash(measured) });
 }
 
 type PreviewFacts = { width: number; height: number; blurhash: string | null };
@@ -245,8 +244,7 @@ function readPreview(object: R2Object): "none" | "invalid" | PreviewFacts {
   return { width: Number(width), height: Number(height), blurhash: blurhash === "" ? null : blurhash };
 }
 
-// Whether the row's preview facts are the served preview's: the same edges and, where one was measured, its blurhash.
-function agrees(row: RebuildPreview, served: PreviewFacts): boolean {
+function agrees(row: RebuildRow["preview"], served: PreviewFacts): boolean {
   return (
     row.small !== null &&
     row.small.width === served.width &&

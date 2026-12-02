@@ -31,7 +31,7 @@ import { MEDIA_META_BYTES } from "../src/platform/stored-bounds";
 import { randomToken } from "../src/security/tokens";
 import { type AccessTeam, adminClaims, adminHarness, adminTeam, serviceClaims, setTeamAccess } from "./access-helpers";
 import { sql } from "./api-helpers";
-import { NOW } from "./app-helpers";
+import { countingStore, NOW } from "./app-helpers";
 import { ANIMATED_WEBP, JPEG_ORIENTATION_6, PNG_PLAIN, WIDE_PNG } from "./fixtures/images";
 import { BUILD, completeSetup, deferred, holdingMarker, migratedStore, rejectionOf } from "./helpers";
 import { pngOf, pngOfBytes } from "./local-emoji-helpers";
@@ -48,6 +48,7 @@ import {
   seedStore,
 } from "./ops-helpers";
 import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
+import { storeWith } from "./setup-helpers";
 import { twoFrameWebp } from "./webp-fixtures";
 
 // kopje-admin media-rebuild (mastodon/media-rebuild.ts): served files made again from the originals of restored or moved
@@ -112,6 +113,8 @@ async function addRow(
     files?: boolean;
     gcAt?: string | null;
     account?: string;
+    // The `small` file's R2 metadata (with `files`).
+    smallTag?: Record<string, string>;
   } = {},
 ): Promise<Row> {
   const id = mediaId();
@@ -137,7 +140,10 @@ async function addRow(
   }
   if (options.files === true) {
     for (const variant of ["full", "small"]) {
-      await env.MEDIA.put(`files/${token}/${variant}`, bytes(PNG_PLAIN), { httpMetadata: { contentType } });
+      await env.MEDIA.put(`files/${token}/${variant}`, bytes(PNG_PLAIN), {
+        httpMetadata: { contentType },
+        ...(variant === "small" && options.smallTag !== undefined ? { customMetadata: options.smallTag } : {}),
+      });
     }
   }
   return { id, token };
@@ -1589,48 +1595,33 @@ function gatedBucket(who: string, writes: string[], holds: Partial<Record<"full"
   } as unknown as R2Bucket;
 }
 
-// The Store, each of the rebuild's Store calls counted by name, and the answers of its lease calls in `answers`.
-function countingStore(store: StoreStub) {
-  const calls: Record<string, number> = {};
-  const answers: string[] = [];
-  const proxy = new Proxy(store, {
-    get: (target, property, receiver) => {
-      if (typeof property !== "string" || !/Rebuild/.test(property)) {
-        return Reflect.get(target, property, receiver) as unknown;
-      }
-      // An RPC stub's method is called on the stub itself (it has no `apply`).
-      const method = property as keyof StoreStub;
-      return async (...args: unknown[]) => {
-        calls[property] = (calls[property] ?? 0) + 1;
-        const answer = (await (target[method] as (...a: unknown[]) => Promise<unknown>)(...args)) as {
-          status?: string;
-        };
-        if (property === "mediaRebuildLease") {
-          answers.push(answer.status ?? "");
-        }
-        return answer;
-      };
-    },
-  });
-  return { store: proxy, calls, answers };
-}
+// One call through /admin/media/rebuild as the Access admin.
+const rebuild = async (h: Awaited<ReturnType<typeof setup>>, body: unknown = {}) =>
+  await (await h.post(adminClaims(), "/admin/media/rebuild", body)).json<Step>();
+
+// How many of the Store calls countingStore recorded are `name`.
+const callsOf = (calls: string[], name: string) => calls.filter((called) => called === name).length;
 
 describe("media rebuild: overlapping calls on an image row (#1835)", () => {
   const admin = () => ({ ...ACCESS, teamDomain: team.teamDomain });
+  // A direct call as `holder`, by default with the setup's codec, the media bucket and the Store.
   const call = (
     h: Awaited<ReturnType<typeof setup>>,
     holder: string,
-    images: TestCodec,
-    bucket: R2Bucket,
-    store: StoreStub = h.store,
-    input: { after?: string | null; dryRun?: boolean } = {},
+    input: {
+      images?: TestCodec;
+      bucket?: R2Bucket;
+      store?: StoreStub;
+      after?: string | null;
+      dryRun?: boolean;
+    } = {},
   ) =>
     rebuildMedia(
       {
         build: BUILD,
-        store,
-        bucket,
-        images,
+        store: input.store ?? h.store,
+        bucket: input.bucket ?? env.MEDIA,
+        images: input.images ?? h.codec,
         now: () => Date.now(),
         authority: admin(),
         monthlyTransforms: 100,
@@ -1646,7 +1637,7 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     const writes: string[] = [];
     const counted = countingStore(h.store);
     const charged = await transforms(h.store);
-    const step = await call(h, holder, codec, gatedBucket(holder, writes), counted.store);
+    const step = await call(h, holder, { images: codec, bucket: gatedBucket(holder, writes), store: counted.stub });
     return { step, writes, calls: counted.calls, images: codec.calls, charged: (await transforms(h.store)) - charged };
   }
 
@@ -1662,7 +1653,11 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
   ) {
     const gate = gateOf();
     const counted = countingStore(h.store);
-    const running = call(h, "A", codecA, gatedBucket("A", writes, { [hold]: gate }), counted.store);
+    const running = call(h, "A", {
+      images: codecA,
+      bucket: gatedBucket("A", writes, { [hold]: gate }),
+      store: counted.stub,
+    });
     // A's put is pending, or A ended without reaching it (which fails the test with its answer).
     const ended = await Promise.race([gate.reached.promise.then(() => null), running]);
     expect(ended).toBeNull();
@@ -1671,8 +1666,19 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       h.store,
       "UPDATE kopje_state SET value = json_set(value, '$.until', 1) WHERE name = 'media_rebuild_lease'",
     );
-    const seen = counted.answers.length;
-    await vi.waitFor(() => expect(counted.answers.slice(seen)).toContain("lost"));
+    // A lease call that had not answered by now, answering `lost`.
+    const settled = new Set(counted.records.filter((record) => record.settled));
+    await vi.waitFor(() =>
+      expect(
+        counted.records.some(
+          (record) =>
+            !settled.has(record) &&
+            record.settled &&
+            record.name === "mediaRebuildLease" &&
+            (record.answer as { status?: string } | undefined)?.status === "lost",
+        ),
+      ).toBe(true),
+    );
     return { running, gate, rowA };
   }
 
@@ -1682,7 +1688,7 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     codecB: TestCodec,
     writes: string[],
     holds: Partial<Record<"full" | "small", Gate>> = {},
-  ) => call(h, "B", codecB, gatedBucket("B", writes, holds));
+  ) => call(h, "B", { images: codecB, bucket: gatedBucket("B", writes, holds) });
 
   // The preconditions every schedule rests on: A's and B's recorded facts differ (the edges unless `sameEdges`) and
   // each has a measured hash, so no assertion passes vacuously.
@@ -1712,13 +1718,14 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     const emojis = await setup();
     const emoji = await emojiRow(emojis.store, { original: await pngOf(32, 32) });
     const cases: [Awaited<ReturnType<typeof setup>>, Row, Record<string, string>][] = [
-      [plain, row, { width: "640", height: "160", blurhash: (await blurhashOf(plain.store, row.id)) ?? "?" }],
+      // The plain row's blurhash is read once it is built.
+      [plain, row, { width: "640", height: "160", blurhash: "" }],
       [failed, seeded, { width: "640", height: "160", blurhash: "" }],
       [quotaed, stopped, { width: "640", height: "160", blurhash: "" }],
       [emojis, emoji, { width: "32", height: "32", blurhash: "" }],
     ];
     for (const [h, built, expected] of cases) {
-      const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+      const step = await rebuild(h);
       expect(step.counts).toMatchObject({ built: 1 });
       if (built === row) {
         expected.blurhash = (await blurhashOf(h.store, built.id))!;
@@ -1731,7 +1738,7 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       });
       h.codec.failRgba = null;
       const calls = h.codec.calls;
-      const next = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+      const next = await rebuild(h);
       expect(next.counts).toMatchObject({ built: 0, "skipped-existing": 1 });
       expect(h.codec.calls - calls).toBe(built === emoji ? 1 : 0);
     }
@@ -1772,16 +1779,15 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       const next = await later(h, "C");
       expect(next.step).toMatchObject({ ok: true, counts: { built: 1, "skipped-existing": 0 } });
       expect(next).toMatchObject({ writes: [], images: 0, charged: 0 });
-      expect(next.calls).toMatchObject({ recordMediaRebuildSmall: 1 });
-      expect(next.calls.chargeMediaRebuild ?? 0).toBe(0);
+      expect(callsOf(next.calls, "recordMediaRebuildSmall")).toBe(1);
+      expect(callsOf(next.calls, "chargeMediaRebuild")).toBe(0);
       expect(await previewFacts(h.store, row.id)).toEqual(a.rowA);
       const shown = await presented(h.store, row.id);
       expect(shown.meta?.small).toMatchObject({ width: 640, height: 160 });
       expect(shown.blurhash).toBe(a.rowA.blurhash);
-      // And the call after it skips the row.
       const after = await later(h, "D");
       expect(after.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
-      expect(after.calls.recordMediaRebuildSmall ?? 0).toBe(0);
+      expect(callsOf(after.calls, "recordMediaRebuildSmall")).toBe(0);
     } finally {
       a.gate.open.resolve();
     }
@@ -1902,8 +1908,8 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       const b = await later(h, "B");
       expect(b.step).toMatchObject({ ok: true, counts: { built: 0, "skipped-existing": 1 } });
       expect(b).toMatchObject({ writes: [], images: 0, charged: 0 });
-      expect(b.calls.recordMediaRebuild ?? 0).toBe(0);
-      expect(b.calls.recordMediaRebuildSmall ?? 0).toBe(0);
+      expect(callsOf(b.calls, "recordMediaRebuild")).toBe(0);
+      expect(callsOf(b.calls, "recordMediaRebuildSmall")).toBe(0);
       expect(await previewFacts(h.store, row.id)).toEqual(a.rowA);
       expect(await tagOf(row)).toEqual({ width: "640", height: "160", blurhash: a.rowA.blurhash });
     } finally {
@@ -1941,19 +1947,9 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     }
   });
 
-  // A row whose files exist, its `small` carrying `tag` (PNG_PLAIN: 1×1).
-  async function taggedRow(
-    store: StoreStub,
-    tag: Record<string, string>,
-    shape: Parameters<typeof shapedRow>[1] = {},
-  ): Promise<Row> {
-    const row = await shapedRow(store, { files: true, ...shape });
-    await env.MEDIA.put(`files/${row.token}/small`, bytes(PNG_PLAIN), {
-      httpMetadata: { contentType: "image/png" },
-      customMetadata: tag,
-    });
-    return row;
-  }
+  // A row whose files exist (PNG_PLAIN), its `small` carrying `tag`.
+  const taggedRow = (store: StoreStub, tag: Record<string, string>, shape: Parameters<typeof shapedRow>[1] = {}) =>
+    shapedRow(store, { files: true, smallTag: tag, ...shape });
   const ONE = { width: "1", height: "1", blurhash: "" };
   // The metadata a rebuild writes for the row as recorded (PNG_PLAIN, 8×6, builds a preview of its size).
   async function recordedTag(store: StoreStub, row: Row) {
@@ -1974,23 +1970,23 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
   ])("builds again a row whose preview metadata is not valid: %s", async (_name, tag) => {
     const h = await setup();
     const row = await taggedRow(h.store, tag);
-    const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+    const step = await rebuild(h);
     expect(step.counts).toMatchObject({ built: 1, "skipped-existing": 0 });
     expect(await transforms(h.store)).toBe(3);
     expect(await tagOf(row)).toEqual(await recordedTag(h.store, row));
     expect(await tagOf(row)).toMatchObject({ width: "8", height: "6" });
-    const next = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+    const next = await rebuild(h);
     expect(next.counts).toMatchObject({ built: 0, "skipped-existing": 1 });
   });
 
   it("reports an invalid preview's missing original, and stops at it when the budget is spent", async () => {
     const h = await setup();
     const missing = await taggedRow(h.store, { width: "1" }, { original: null });
-    const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+    const step = await rebuild(h);
     expect(step.problems).toEqual([{ id: missing.id, outcome: "original-missing" }]);
     const spent = await setup({ env: { IMAGES_MONTHLY_TRANSFORMS: "1" } });
     await taggedRow(spent.store, { width: "1" });
-    expect(await (await spent.post(adminClaims(), "/admin/media/rebuild")).json<Step>()).toMatchObject({
+    expect(await rebuild(spent)).toMatchObject({
       stopped: "budget",
       next: null,
       counts: { built: 0 },
@@ -2001,11 +1997,11 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     const h = await setup();
     const row = await taggedRow(h.store, ONE, { meta: '{"small":{"width":true,"height":1}}' });
     expect((await presented(h.store, row.id)).meta?.small).toBeUndefined();
-    const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+    const step = await rebuild(h);
     expect(step.counts).toMatchObject({ built: 1, "skipped-existing": 0 });
     expect(await transforms(h.store)).toBe(0);
     expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 1, height: 1 });
-    expect((await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>()).counts).toMatchObject({
+    expect((await rebuild(h)).counts).toMatchObject({
       built: 0,
       "skipped-existing": 1,
     });
@@ -2018,7 +2014,7 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       meta: '{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}',
     });
     expect((await presented(h.store, row.id)).meta?.small).toMatchObject({ width: 9, height: 9 });
-    const step = await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>();
+    const step = await rebuild(h);
     expect(step.counts).toMatchObject({ built: 1 });
     // Built as a row missing a file (recordRebuildSmall answers `meta`): REST shows the preview served now.
     expect(await transforms(h.store)).toBe(3);
@@ -2031,7 +2027,7 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
         row.id,
       ),
     ).toEqual([{ n: 1 }]);
-    expect((await (await h.post(adminClaims(), "/admin/media/rebuild")).json<Step>()).counts).toMatchObject({
+    expect((await rebuild(h)).counts).toMatchObject({
       built: 0,
       "skipped-existing": 1,
     });
@@ -2040,13 +2036,12 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
 
   it("builds a row whose meta cannot take the preview once, in the last of a call's builds", async () => {
     const h = await setup();
-    const rows: Row[] = [];
     for (let i = 0; i < MAX_BUILDS_PER_CALL - 1; i++) {
-      rows.push(await addRow(h.store));
+      await addRow(h.store);
     }
     const scalar = await taggedRow(h.store, ONE, { meta: '"x"' });
     const after = await addRow(h.store);
-    const first = await call(h, "R", h.codec, env.MEDIA, h.store, { after: null });
+    const first = await call(h, "R");
     expect(first).toMatchObject({
       ok: true,
       done: false,
@@ -2061,7 +2056,7 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     });
     expect(await tagOf(scalar)).toEqual(await recordedTag(h.store, scalar));
     expect(await files(after)).toEqual([false, false]);
-    const second = await call(h, "R", h.codec, env.MEDIA, h.store, { after: first.ok ? first.next : null });
+    const second = await call(h, "R", { after: first.ok ? first.next : null });
     expect(second).toMatchObject({ ok: true, done: true, counts: { built: 1 } });
   });
 
@@ -2071,10 +2066,10 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
       await addRow(h.store);
     }
     const disagreeing = await taggedRow(h.store, { width: "2", height: "2", blurhash: "" });
-    const first = await call(h, "R", h.codec, env.MEDIA, h.store, { after: null });
+    const first = await call(h, "R");
     expect(first).toMatchObject({ ok: true, done: false, counts: { built: MAX_BUILDS_PER_CALL } });
     expect(await meta(h.store, disagreeing.id)).toMatchObject({ small: { width: 1, height: 1 } });
-    const second = await call(h, "R", h.codec, env.MEDIA, h.store, { after: first.ok ? first.next : null });
+    const second = await call(h, "R", { after: first.ok ? first.next : null });
     expect(second).toMatchObject({ ok: true, done: true, counts: { built: 1 } });
     expect(await meta(h.store, disagreeing.id)).toMatchObject({ small: { width: 2, height: 2 } });
   });
@@ -2083,21 +2078,18 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     const h = await setup();
     const row = await taggedRow(h.store, { width: "2", height: "2", blurhash: "" });
     // The row is doomed just before its record reaches the Store.
-    const store = new Proxy(h.store, {
-      get: (target, property, receiver) =>
-        property === "recordMediaRebuildSmall"
-          ? async (...args: Parameters<StoreStub["recordMediaRebuildSmall"]>) => {
-              await sql(
-                target,
-                "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
-                new Date(Date.now() - 1000).toISOString(),
-                row.id,
-              );
-              return target.recordMediaRebuildSmall(...args);
-            }
-          : (Reflect.get(target, property, receiver) as unknown),
+    const store = storeWith(h.store, {
+      recordMediaRebuildSmall: async (...args: unknown[]) => {
+        await sql(
+          h.store,
+          "UPDATE media_attachments SET gc_at = ? WHERE id = ?",
+          new Date(Date.now() - 1000).toISOString(),
+          row.id,
+        );
+        return h.store.recordMediaRebuildSmall(...(args as Parameters<StoreStub["recordMediaRebuildSmall"]>));
+      },
     });
-    const step = await call(h, "R", h.codec, env.MEDIA, store);
+    const step = await call(h, "R", { store });
     expect(step).toMatchObject({ ok: true, counts: { gone: 1, built: 0 } });
     expect(await files(row)).toEqual([true, true]);
     expect(await transforms(h.store)).toBe(0);
@@ -2118,9 +2110,9 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
         return env.MEDIA.get(key, options);
       },
     } as unknown as R2Bucket;
-    const step = await call(h, "dry", h.codec, bucket, counted.store, { dryRun: true });
+    const step = await call(h, "dry", { bucket, store: counted.stub, dryRun: true });
     expect(step).toMatchObject({ ok: true, done: true, counts: { "would-build": MAX_BUILDS_PER_CALL + 2, built: 0 } });
-    expect(Object.keys(counted.calls)).toEqual(["mediaRebuildCandidates"]);
+    expect(counted.calls).toEqual(["mediaRebuildCandidates"]);
     // Only the invalid row's original is read, its signature only, as for a missing file.
     expect(gets).toEqual([`originals/${invalid.id} {"offset":0,"length":16}`]);
     expect(h.codec.calls).toBe(0);
@@ -2760,9 +2752,6 @@ function flagsWith(lease: { until: number }): OperatorGate {
 // A custom emoji's image (migration 0055_local_custom_emojis) is held to the emoji limits of platform/emoji-image.ts
 // by the rebuild too, each a per-row problem that retains the row and writes nothing (mastodon/media-rebuild.ts).
 describe("media rebuild of custom emoji images", () => {
-  const rebuild = async (h: Awaited<ReturnType<typeof setup>>, body: unknown = {}) =>
-    await (await h.post(adminClaims(), "/admin/media/rebuild", body)).json<Step>();
-
   it("builds the files of emoji restored from their originals, as an originals-only restore leaves them", async () => {
     const h = await setup();
     const emoji = await emojiRow(h.store, { original: await pngOf(32, 32) });

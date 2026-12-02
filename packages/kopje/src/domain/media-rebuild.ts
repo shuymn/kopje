@@ -71,10 +71,6 @@ export type RebuildAv = {
   small: { width: StoredScalar; height: StoredScalar } | null;
   blurhash: string | null;
 };
-// The row's preview facts as an image's `small` is compared with them (#1835, mastodon/media-rebuild.ts): `small` its
-// meta.small edges, only when meta has one `small` member, that member one `width` and one `height`, each a JSON
-// integer (PREVIEW_COMPARABLE_SQL), else null; `blurhash` as stored.
-export type RebuildPreview = { small: Size | null; blurhash: string | null };
 // role: the row's own account, when local, names it as its header (`header`, also when it names it as its avatar too,
 // so nothing is cropped from the header) or as its avatar (`avatar`), which gives its files that image's shape
 // (platform/images.ts processImage); null for a custom emoji's row and any other.
@@ -85,7 +81,10 @@ export type RebuildRow = {
   emoji: boolean;
   role: ImageRole | null;
   av: RebuildAv | null;
-  preview: RebuildPreview;
+  // The row's preview facts as an image's `small` is compared with them (#1835, mastodon/media-rebuild.ts): `small`
+  // its meta.small edges, only when meta has one `small` member, that member one `width` and one `height`, each a JSON
+  // integer (PREVIEW_COMPARABLE_SQL), else null; `blurhash` as stored.
+  preview: { small: Size | null; blurhash: string | null };
 };
 
 // meta.small of one-digit edges: a still's meta.small is longer by its edges' further digits.
@@ -106,7 +105,7 @@ const AV_SQL = `COALESCE((type = 'video' AND content_type = 'video/mp4')
 // The members of meta named `small` (json_each decodes escaped names, as JSON.parse does).
 const SMALL_MEMBERS_SQL = `(SELECT count(*) FROM json_each(meta) WHERE key = 'small')`;
 
-// Whether the listing may compare meta.small's edges (RebuildPreview). SQLite's JSON functions resolve a duplicated
+// Whether the listing may compare meta.small's edges (RebuildRow.preview). SQLite's JSON functions resolve a duplicated
 // name to its first member and JSON.parse (the presenter, domain/status-presenter.ts storedMeta) to its last, so a
 // duplicated `small`, `width` or `height` is never taken as agreeing; json_type keeps a JSON `true`, which
 // json_extract reads as 1, from counting as an edge.
@@ -114,11 +113,6 @@ const PREVIEW_COMPARABLE_SQL = `${SMALL_MEMBERS_SQL} = 1
 	AND (SELECT count(*) = 2 AND count(DISTINCT key) = 2 FROM json_each(meta, '$.small')
 		WHERE key IN ('width', 'height'))
 	AND json_type(meta, '$.small.width') = 'integer' AND json_type(meta, '$.small.height') = 'integer'`;
-
-// meta.small's edges where the listing may compare them, else NULL.
-const PREVIEW_EDGES_SQL = `CASE WHEN ${PREVIEW_COMPARABLE_SQL} THEN json_extract(meta, '$.small.width') END
-		AS previewWidth,
-	CASE WHEN ${PREVIEW_COMPARABLE_SQL} THEN json_extract(meta, '$.small.height') END AS previewHeight`;
 
 // rows: the candidates; next: the id the listing scanned to (the next listing starts after it); done: nothing is after
 // it.
@@ -149,8 +143,7 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
     smallHeight: SqlStorageValue;
     hasSmall: number;
     blurhash: string | null;
-    previewWidth: number | null;
-    previewHeight: number | null;
+    comparable: number | null;
   };
   const rows = db
     .all<Listed>(
@@ -161,7 +154,7 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
 				CASE WHEN meta IS NULL OR json_type(meta) = 'object'
 					THEN length(CAST(json_set(COALESCE(meta, '{}'), '$.small', json(?)) AS BLOB)) END AS metaBytes,
 				json_extract(meta, '$.small.width') AS smallWidth, json_extract(meta, '$.small.height') AS smallHeight,
-				blurhash, ${PREVIEW_EDGES_SQL},
+				blurhash, ${PREVIEW_COMPARABLE_SQL} AS comparable,
 				(SELECT CASE WHEN pa.header_url = media_attachments.url THEN 'header'
 						WHEN pa.avatar_url = media_attachments.url THEN 'avatar' END
 					FROM accounts pa INDEXED BY ${ACCOUNTS_ID_INDEX}
@@ -174,20 +167,7 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
       REBUILD_PAGE,
     )
     .map(
-      ({
-        emoji,
-        kind,
-        preview,
-        metaBytes,
-        smallWidth,
-        smallHeight,
-        hasSmall,
-        blurhash,
-        previewWidth,
-        previewHeight,
-        role,
-        ...row
-      }) => ({
+      ({ emoji, kind, preview, metaBytes, smallWidth, smallHeight, hasSmall, blurhash, comparable, role, ...row }) => ({
         ...row,
         emoji: emoji === 1,
         // An emoji's row has no role, whatever names it (it is built under the emoji limits).
@@ -204,8 +184,8 @@ export const rebuildCandidates = readOperation.atStoreTime("now")<{ after: strin
                 blurhash,
               },
         preview: {
-          small:
-            previewWidth === null || previewHeight === null ? null : { width: previewWidth, height: previewHeight },
+          // JSON integers when comparable (PREVIEW_COMPARABLE_SQL, 1; 0 or NULL otherwise).
+          small: comparable === 1 ? { width: smallWidth as number, height: smallHeight as number } : null,
           blurhash,
         },
       }),
