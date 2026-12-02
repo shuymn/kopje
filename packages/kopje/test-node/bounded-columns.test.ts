@@ -374,6 +374,10 @@ const SAFE_INTERPOLATIONS = new Set([
   // A snapshot's cached emoji: a JSON array of entry indexes and packed server tokens, naming no bounded column
   // (platform/stored-bounds.ts).
   "emojiCacheSql",
+  // Whether a media row is an emoji's upload reservation, the marked one or the shape alone: a predicate
+  // (domain/media.ts).
+  "emojiReservationSql",
+  "reservationShapeSql",
   "DISTRIBUTABLE_SQL",
   "domainBlocksSql",
   "domainCoveredSql",

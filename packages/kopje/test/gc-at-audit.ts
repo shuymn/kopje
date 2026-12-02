@@ -10,7 +10,7 @@ import { BACKUP_HOLD_SQL, claimSql, gcAtSet } from "../src/domain/media-gc";
 // a literal under src/ that writes gc_at outside media-gc.ts.
 
 const RESERVATION_INSERT =
-  "INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at) SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM media_attachments WHERE file_token = ?1) AND NOT EXISTS (SELECT 1 FROM card_images WHERE token = ?1) AND NOT EXISTS (SELECT 1 FROM media_orphans WHERE file_token = ?1)";
+  "INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at, meta) SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5, ?7 WHERE NOT EXISTS (SELECT 1 FROM media_attachments WHERE file_token = ?1) AND NOT EXISTS (SELECT 1 FROM card_images WHERE token = ?1) AND NOT EXISTS (SELECT 1 FROM media_orphans WHERE file_token = ?1)";
 
 export function normalized(sql: string): string {
   return sql.replace(/\s+/g, " ").trim();

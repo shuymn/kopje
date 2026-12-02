@@ -3413,7 +3413,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `unknown`) takes the image path (`startTransforms` sets `image`) or the AV path (`takeAvSlot` sets the provisional
   AV type), whichever comes first; each refuses a reservation the other chose, a doomed one and a finished one;
   `completeMedia` and `completeEmoji` take only an image row not doomed, and `abandonEmoji` leaves another path's
-  reservation and its files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. A doom
+  reservation and its files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. An emoji's
+  reservation carries the marker `{"reservation":"emoji"}` in `meta` from `reserveEmoji` on: `completeEmoji` and
+  `abandonEmoji` act only on a marked reservation (an image row with no URL, not a thumbnail and not an emoji's), and
+  `startTransforms`, `completeMedia` and `abandonMedia` refuse or keep one, so neither upload's completion or cleanup
+  takes the other's row (`test/media-processing-path.test.ts` ("the emoji reservation marker on imported and
+  legacy rows (T13, T14, T17)")). A doom
   (`DOOMED_AT`: the owner's delete, S10, the abandonment of a candidate or an AV-path reservation) is never revived or
   overwritten, except by the backup hold's deferral of a doomed thumbnail child, which no reader can attach, and a row
   without a URL is never live, so an abandoned reservation is neither shown nor attachable.

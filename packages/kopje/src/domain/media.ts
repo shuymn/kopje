@@ -317,26 +317,45 @@ export function ownerUri(db: Db, id: string): string | undefined {
   )?.uri;
 }
 
-// The row of a new reservation (step 1, and a custom emoji's, local-emojis.ts): processed = 0 with the Worker's token,
-// swept after RESERVATION_MS unless completed. Its id, or retry when the token is taken (inserted only while
-// MEDIA_TOKEN_FREE_SQL holds, so the database enforces the uniqueness, whatever the caller checked).
+// The meta of a custom emoji's reservation (local-emojis.ts reserveEmoji, MEDIA-2, MEDIA-5), compared by its exact
+// text: the one stored value that tells it from an ordinary image reservation of the same account, which otherwise has
+// the same shape. 23 bytes, within MEDIA_META_BYTES and json_valid; completion overwrites it.
+export const EMOJI_RESERVATION_META = '{"reservation":"emoji"}';
+
+// The shape of a reservation row `m` (insertReservation's, an image's): no URL yet, not a thumbnail and not an emoji's
+// image. Only such a row carries a reservation's kind: the emoji operations act only on one marked
+// EMOJI_RESERVATION_META, and the upload operations refuse or keep a marked one. A primary-key probe of custom_emojis.
+export function reservationShapeSql(m: string): string {
+  return `(${m}.url = '' AND ${m}.thumbnail_of IS NULL AND ${m}.type = 'image' AND ${notEmojiSql(m)})`;
+}
+
+// Whether `m` is an emoji's reservation (reservationShapeSql, marked), ?`param` binding EMOJI_RESERVATION_META.
+export function emojiReservationSql(m: string, param: string): string {
+  return `(${reservationShapeSql(m)} AND ${m}.meta IS ${param})`;
+}
+
+// The row of a new reservation (step 1, and a custom emoji's, local-emojis.ts, `emoji`: an image's marked
+// EMOJI_RESERVATION_META): processed = 0 with the Worker's token, swept after RESERVATION_MS unless completed. Its id, or
+// retry when the token is taken (inserted only while MEDIA_TOKEN_FREE_SQL holds, so the database enforces the
+// uniqueness, whatever the caller checked).
 export function insertReservation(
   db: Db,
   accountId: string,
   token: string,
   now: number,
-  type: "image" | typeof AV_CANDIDATE_TYPE = "image",
+  kind: "image" | typeof AV_CANDIDATE_TYPE | "emoji" = "image",
 ): { ok: string } | { retry: true } {
   const id = allocateLocalId(db, now);
   const inserted = db.run(
-    `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at)
-		SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5 WHERE ${MEDIA_TOKEN_FREE_SQL}`,
+    `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at, meta)
+		SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5, ?7 WHERE ${MEDIA_TOKEN_FREE_SQL}`,
     token,
     id,
     accountId,
     iso(now + RESERVATION_MS),
     iso(now),
-    type,
+    kind === "emoji" ? "image" : kind,
+    kind === "emoji" ? EMOJI_RESERVATION_META : null,
   );
   return inserted > 0 ? { ok: id } : { retry: true };
 }
@@ -476,9 +495,9 @@ export type Started =
   | { status: "budget_exhausted"; scope: "account" | "instance" };
 
 // Step 2, right before Images is called: the image path's start. The reservation must still be open at the Store's
-// time (not completed, abandoned, doomed or past its deadline) and on the image path or none yet: a candidate becomes
-// an image here, and one S1 took (video or audio) is refused, so a reservation is written by one path only. The
-// transformations are charged to the budgets of the month `now` is in.
+// time (not completed, abandoned, doomed, selected by the sweep or past its deadline, nor an emoji's reservation) and
+// on the image path or none yet: a candidate becomes an image here, and one S1 took (video or audio) is refused, so a
+// reservation is written by one path only. The transformations are charged to the budgets of the month `now` is in.
 // `restoredAt`: the restore marker, as the AV operations' (K3), asked for only for a candidate (platform/restore-marker.ts
 // restoreTime, withMarker): an ordinary image's start never reads it, and a candidate's start runs again with it, so
 // the row is judged afresh where the path is chosen. A candidate whose marker is unknown is refused as transient. A
@@ -493,13 +512,14 @@ export const startTransforms = userWriteOperation.atStoreTime("storeNow")<
 >((db, { id, monthlyTransforms, now, storeNow, restoredAt }, { accountId }) => {
   const open = db.first<{ type: string; created_at: string }>(
     `SELECT type, created_at FROM media_attachments WHERE id = ? AND account_id = ? AND processed = 0 AND gc_at <> ?
-			AND gc_at <> ? AND type IN ('image', ?) AND created_at > ?`,
+			AND gc_at <> ? AND type IN ('image', ?) AND created_at > ? AND meta IS NOT ?`,
     id,
     accountId,
     DOOMED_AT,
     SWEPT_AT,
     AV_CANDIDATE_TYPE,
     iso(storeNow - WRITE_WINDOW_MS),
+    EMOJI_RESERVATION_META,
   );
   if (open === undefined) {
     return { status: "expired" };
@@ -562,12 +582,15 @@ export const completeMedia = userWriteOperation.atStoreTime("now")<CompleteMedia
     type: string;
     gc_at: string | null;
     created_at: string;
+    emoji: number;
   }>(
-    `SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at
+    `SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at,
+				${emojiReservationSql("m", "?3")} AS emoji
 			FROM media_attachments m INDEXED BY ${MEDIA_ID_INDEX} CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = m.account_id
-			WHERE m.id = ? AND m.account_id = ?`,
+			WHERE m.id = ?1 AND m.account_id = ?2`,
     input.id,
     accountId,
+    EMOJI_RESERVATION_META,
   );
   // A reservation the sweep selected (SWEPT_AT, media-gc.ts) is refused as a doomed one: its files are being deleted.
   if (
@@ -583,7 +606,9 @@ export const completeMedia = userWriteOperation.atStoreTime("now")<CompleteMedia
     const done = ownUpload(db, accountId, input.id, input.now);
     return done === undefined ? null : presentMedia(done);
   }
-  if (!(writeDeadline(row.type, row.created_at) > input.now)) {
+  // An emoji's reservation is completeEmoji's (MEDIA-5): refused here, as an unfinished row only, so a completed row's
+  // repeat keeps its answer whatever its meta.
+  if (row.emoji === 1 || !(writeDeadline(row.type, row.created_at) > input.now)) {
     return null;
   }
   const origin = new URL(row.uri).origin;
@@ -620,11 +645,19 @@ export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: st
   { id, now },
   { accountId },
 ) => {
-  const row = db.first<{ processed: number; url: string; type: string; gc_at: string | null; child: number }>(
-    `SELECT processed, url, type, gc_at, thumbnail_of IS NOT NULL AS child FROM media_attachments
-			WHERE id = ? AND account_id = ?`,
+  const row = db.first<{
+    processed: number;
+    url: string;
+    type: string;
+    gc_at: string | null;
+    child: number;
+    emoji: number;
+  }>(
+    `SELECT processed, url, type, gc_at, thumbnail_of IS NOT NULL AS child, ${emojiReservationSql("m", "?3")} AS emoji
+			FROM media_attachments m WHERE id = ?1 AND account_id = ?2`,
     id,
     accountId,
+    EMOJI_RESERVATION_META,
   );
   if (row === undefined) {
     return "gone";
@@ -632,6 +665,10 @@ export const abandonMedia = userMediaDeleteOperation.atStoreTime("now")<{ id: st
   // A completed upload, one the media processor holds (its keys are the processor's), and a linked thumbnail, current
   // or retired (its own gc_at keeps its original, media-thumbnails.ts), are kept.
   if ((row.processed === 1 && row.url !== "") || row.child === 1 || processorHolds(db, id)) {
+    return "kept";
+  }
+  // An emoji's reservation is abandonEmoji's (MEDIA-5): its files are the emoji upload's.
+  if (row.emoji === 1) {
     return "kept";
   }
   db.run(

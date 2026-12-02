@@ -18,8 +18,8 @@ describe("the gc_at audit", () => {
       `UPDATE media_attachments SET ${gcAtSet("DOOMED")} WHERE id = ?1`,
       `UPDATE media_attachments SET ${gcAtSet({ sql: "COALESCE((SELECT j.bound FROM inbound_jobs j WHERE j.key = ?1), 'x')" })} WHERE id = ?1`,
       claimSql(),
-      `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at)
-		SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM media_attachments WHERE file_token = ?1)
+      `INSERT INTO media_attachments (id, account_id, type, url, file_token, processed, gc_at, created_at, meta)
+		SELECT ?2, ?3, ?6, '', ?1, 0, ?4, ?5, ?7 WHERE NOT EXISTS (SELECT 1 FROM media_attachments WHERE file_token = ?1)
 	AND NOT EXISTS (SELECT 1 FROM card_images WHERE token = ?1)
 	AND NOT EXISTS (SELECT 1 FROM media_orphans WHERE file_token = ?1)`,
       "SELECT 1 FROM media_attachments WHERE gc_at IS ? AND gc_at <= ? AND gc_at <> ?",

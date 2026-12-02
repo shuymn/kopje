@@ -6,7 +6,7 @@ import { run } from "../cli/lib/main.js";
 import { Db } from "../src/db/sql";
 import { localEmojiSnapshot, localEmojiTags } from "../src/domain/custom-emojis";
 import { adminEmojis, completeEmoji, customEmojis } from "../src/domain/local-emojis";
-import { expiredMedia, purgeMedia, WRITE_WINDOW_MS } from "../src/domain/media";
+import { EMOJI_RESERVATION_META, expiredMedia, purgeMedia, WRITE_WINDOW_MS } from "../src/domain/media";
 import { REBUILD_SETTLE_MS, rebuildCandidates } from "../src/domain/media-rebuild";
 import { uploadEmoji } from "../src/mastodon/emoji-upload";
 import { reconcileMedia, sweepMedia } from "../src/mastodon/media";
@@ -986,5 +986,29 @@ describe("an emoji upload's write start, on the route's clock", () => {
     expect(run).toMatchObject({ result: "upload-expired", puts: 3, completions: 1 });
     expect(await sql(run.store, "SELECT processed, url FROM media_attachments")).toEqual([{ processed: 1, url: "" }]);
     expect(await r2Keys("files/" + "t".repeat(43))).toEqual([]);
+  });
+});
+
+describe("an emoji's reservation in a dump (#1843 T7)", () => {
+  it("keeps its marker exactly, so the restored Store still tells it from an image upload's", async () => {
+    const { store } = await emojiStore();
+    const reserved = await store.reserveEmoji(BUILD, {
+      authority: ACCESS,
+      token: "m".repeat(43),
+      shortcode: "dumped",
+      replace: false,
+      limit: 5000,
+      now: Date.now(),
+    });
+    if (!reserved.ok) {
+      throw new Error(reserved.code);
+    }
+    const marked = [{ id: reserved.id, meta: EMOJI_RESERVATION_META }];
+    expect(await sql(store, "SELECT id, meta FROM media_attachments")).toEqual(marked);
+    const { text } = await dumpViaRpc(store);
+    const target = await migratedStore();
+    await copyConfig(store, target);
+    expect((await importViaRpc(target, text)).report).toMatchObject({ ok: true, problems: [] });
+    expect(await sql(target, "SELECT id, meta FROM media_attachments")).toEqual(marked);
   });
 });

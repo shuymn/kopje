@@ -5,7 +5,7 @@ import { Db } from "../src/db/sql";
 import { deleteAnnouncement, listAnnouncements, streamedAnnouncementReaction } from "../src/domain/announcements";
 import { localEmojiSnapshot } from "../src/domain/custom-emojis";
 import { adminEmojis, completeEmoji, customEmojis, localEmojiObjectOf } from "../src/domain/local-emojis";
-import { completeMedia } from "../src/domain/media";
+import { completeMedia, EMOJI_RESERVATION_META } from "../src/domain/media";
 import { adminTrendStatuses } from "../src/domain/trends";
 import type { StoreStub } from "../src/platform/store-client";
 import { NOW } from "./app-helpers";
@@ -29,9 +29,13 @@ const OWNER_URI = "https://kopje.test/ap/users/owner";
 const SUBJECT = "550000000000000000";
 const PENDING = "550000000000000001";
 const PENDING_TOKEN = "p".repeat(32);
+// An emoji's reservation of the owner's, marked as reserveEmoji marks one (media.ts EMOJI_RESERVATION_META).
+const PENDING_EMOJI = "550000000000000004";
+const PENDING_EMOJI_TOKEN = "q".repeat(32);
 const ANNOUNCEMENT = "550000000000000002";
 const OTHER_ANNOUNCEMENT = "550000000000000003";
 const AT = new Date(NOW).toISOString();
+const SIZES = '{"original":{"width":16,"height":16}}';
 
 // The statements the rewrites wrote, each of which must be a baseline's rewrite: a variant of one (another LIMIT, a
 // condition more) fails the case rather than running unpaired.
@@ -83,18 +87,19 @@ const OTHER_STATEMENTS = [
 const WITNESS = new PlanWitness(
   {
     // completeMedia, reading the type and gc_at since #1828 (the image path only, never a doomed row) and no longer the
-    // URL (liveMediaSql requires it)
-    "8fc5fefa1e87f6ad": {
-      sql: "SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.account_id = ?",
+    // URL (liveMediaSql requires it), and since #1843 whether the row is an emoji's reservation (a custom_emojis probe)
+    "5fe3ee8787421e2e": {
+      sql: "SELECT m.file_token AS token, a.uri, m.processed, m.type, m.gc_at, m.created_at, ((m.url = '' AND m.thumbnail_of IS NULL AND m.type = 'image' AND NOT EXISTS (SELECT 1 FROM custom_emojis m_e WHERE m_e.id = m.id)) AND m.meta IS ?3) AS emoji FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?1 AND m.account_id = ?2",
       pins: (text) =>
         text.replace(
           " INDEXED BY sqlite_autoindex_media_attachments_1 CROSS JOIN accounts a INDEXED BY sqlite_autoindex_accounts_1 ON",
           " JOIN accounts a ON",
         ),
     },
-    // completeEmoji's uploader, an image row not doomed since #1828, nor claimed by the sweep since #1843
-    c3a1000b50c0d1c6: {
-      sql: "SELECT a.uri FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.file_token = ? AND m.processed = 0 AND m.type = 'image' AND m.gc_at IS NOT ? AND m.gc_at IS NOT ? AND m.created_at > ? AND m.status_id IS NULL AND m.scheduled_status_id IS NULL",
+    // completeEmoji's uploader, an image row not doomed since #1828, and since #1843 not claimed by the sweep and an
+    // emoji's reservation (its shape, a custom_emojis probe, and its marker)
+    fb4f8b781ee13678: {
+      sql: "SELECT a.uri FROM media_attachments m JOIN accounts a ON a.id = m.account_id WHERE m.id = ?1 AND m.file_token = ?2 AND m.processed = 0 AND ((m.url = '' AND m.thumbnail_of IS NULL AND m.type = 'image' AND NOT EXISTS (SELECT 1 FROM custom_emojis m_e WHERE m_e.id = m.id)) AND m.meta IS ?6) AND m.gc_at IS NOT ?3 AND m.gc_at IS NOT ?4 AND m.created_at > ?5 AND m.status_id IS NULL AND m.scheduled_status_id IS NULL",
       pins: (text) =>
         text.replace(
           " INDEXED BY sqlite_autoindex_media_attachments_1 CROSS JOIN accounts a INDEXED BY sqlite_autoindex_accounts_1 ON",
@@ -203,17 +208,18 @@ async function world(n: number): Promise<StoreStub> {
       "INSERT INTO oauth_tokens (token_hash, kind, client_id, account_id, scopes) VALUES ('owner', 'access', 'app', ?, 'read write')",
       OWNER,
     );
-    const image = (id: string, owner: string, token: string, processed: number) =>
+    const image = (id: string, owner: string, token: string, processed: number, meta = SIZES) =>
       sql.exec(
         `INSERT INTO media_attachments (id, account_id, type, url, preview_url, file_token, content_type, meta, processed,
 					gc_at, created_at)
-				VALUES (?1, ?2, 'image', ?3, ?3, ?4, 'image/png', '{"original":{"width":16,"height":16}}', ?5, NULL, ?6)`,
+				VALUES (?1, ?2, 'image', ?3, ?3, ?4, 'image/png', ?7, ?5, NULL, ?6)`,
         id,
         owner,
         processed === 1 ? `https://kopje.test/media/${token}/full.png` : "",
         token,
         processed,
         AT,
+        meta,
       );
     for (const sql_ of [
       `INSERT INTO announcements (id, text, published, published_at, created_at, updated_at) VALUES ('${ANNOUNCEMENT}', 'a', 1, '${AT}', '${AT}', '${AT}')`,
@@ -256,6 +262,7 @@ async function world(n: number): Promise<StoreStub> {
     image(SUBJECT, OWNER, "s".repeat(32), 1);
     sql.exec("INSERT INTO custom_emojis (id, shortcode, created_at) VALUES (?, 'm_subject', ?)", SUBJECT, AT);
     image(PENDING, OWNER, PENDING_TOKEN, 0);
+    image(PENDING_EMOJI, OWNER, PENDING_EMOJI_TOKEN, 0, EMOJI_RESERVATION_META);
     side(700_000_000_000_000_000n, "z");
   });
   await ensureAdmin(store);
@@ -325,7 +332,7 @@ const EMOJI_UPLOAD = {
 
 const CASES: Record<string, Case> = {
   "an upload's completion": {
-    main: ["8fc5fefa1e87f6ad"],
+    main: ["5fe3ee8787421e2e"],
     count: NEIGHBOURS,
     run: (sql, transact) =>
       completeMedia.run(
@@ -347,10 +354,14 @@ const CASES: Record<string, Case> = {
   },
   "an emoji upload's uploader": {
     // The emoji looked up by its id before the upload is read, and again after it is stored.
-    main: ["80b7909111a47fc3", "c3a1000b50c0d1c6", "80b7909111a47fc3"],
+    main: ["80b7909111a47fc3", "fb4f8b781ee13678", "80b7909111a47fc3"],
     count: NEIGHBOURS,
     run: (sql, transact) =>
-      completeEmoji.run(sql, { ...EMOJI_UPLOAD, authority: ACCESS, id: PENDING, shortcode: "fresh" }, transact),
+      completeEmoji.run(
+        sql,
+        { ...EMOJI_UPLOAD, authority: ACCESS, id: PENDING_EMOJI, token: PENDING_EMOJI_TOKEN, shortcode: "fresh" },
+        transact,
+      ),
   },
   "an emoji by id": {
     main: ["80b7909111a47fc3"],

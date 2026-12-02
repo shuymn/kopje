@@ -356,7 +356,9 @@ else fails with `media_attachments: blurhash past its stored bound`. A file buil
 Media lifetimes: `media_attachments.gc_at` carries two sentinels as stored, `1970-01-01T00:00:00.000Z` (a doomed
 upload) and `1970-01-01T00:00:00.001Z` (one the media sweep selected and has not yet purged). Both read as past, so the
 restored Store's sweep takes the row; the second is read as a selection, whatever made it, so nothing in the restored
-Store attaches or completes the upload. A file built from legacy data writes neither.
+Store attaches or completes the upload. An emoji's upload reservation, a row with no `url` yet, carries `meta`
+`{"reservation":"emoji"}`, and only the emoji upload's completion and cleanup take a row so marked. A file built from
+legacy data writes neither.
 
 Media descriptions (migration `0105_media_description_bytes`): `media_attachments.description` is text of at most 40,000
 UTF-8 bytes and 10,000 characters as SQLite counts them (a malformed UTF-8 run counts as one); a longer one, or a BLOB,
