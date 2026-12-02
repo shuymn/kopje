@@ -34,15 +34,53 @@ const PRESENT = { origin: "https://kopje.test" };
 // The tokens of each local account: every scope, statuses only, notifications only.
 const SCOPES = { read: "read", statuses: "read:statuses", notifications: "read:notifications" } as const;
 type Grant = keyof typeof SCOPES;
+type Needs = { statuses: boolean; notifications: boolean };
 const tokenOf = (x: number, grant: Grant) => `stream-oracle-${grant}-${x}`;
+const STATUSES: Needs = { statuses: true, notifications: false };
+const NOTIFICATIONS: Needs = { statuses: false, notifications: true };
+const BOTH: Needs = { statuses: true, notifications: true };
+const GRANTED: Record<Grant, Needs> = { read: BOTH, statuses: STATUSES, notifications: NOTIFICATIONS };
 
-// A world and, for each mention of a local account in an original, whether its notification was filtered.
-type Case = { world: World; filtered: boolean[] };
+// A world; for each mention of a local account in an original, whether its notification was filtered; and the seed
+// of the units' shapes.
+type Case = { world: World; filtered: boolean[]; shapes: number };
 
 const caseArb: fc.Arbitrary<Case> = fc.record({
   world: worldArb,
   filtered: fc.array(fc.boolean(), { maxLength: 64 }),
+  shapes: fc.nat(),
 });
+
+// The tokens a unit is made for: each grant alone twice as often as each pair or all three, since a wider unit
+// satisfies a gate (a notification scope, a list, a feed) that one token alone must not need.
+const TOKEN_SETS: readonly (readonly Grant[])[] = [
+  ["read"],
+  ["read"],
+  ["statuses"],
+  ["statuses"],
+  ["notifications"],
+  ["notifications"],
+  ["read", "statuses"],
+  ["read", "notifications"],
+  ["statuses", "notifications"],
+  ["read", "statuses", "notifications"],
+];
+
+// 32 bits mixed from the values (murmur3's finalizer on each).
+function mix(...values: number[]): number {
+  let h = 0x9e3779b9;
+  for (const value of values) {
+    h = Math.imul(h ^ value, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+  }
+  return h >>> 0;
+}
+
+// The items whose bit is set in mask, or all of them for an empty mask.
+const pick = <T>(items: readonly T[], mask: number): T[] =>
+  mask === 0 ? [...items] : items.filter((_, i) => ((mask >>> i) & 1) === 1);
 
 // The `public*` streams with their timelines, and the hashtag streams of the world's hashtag.
 const PUBLIC_FEEDS = [
@@ -57,6 +95,44 @@ const HASHTAG_FEEDS = [
   ["hashtag:cats", false],
   ["hashtag:local:cats", true],
 ] as const;
+// The feed keys as the hub names them in a unit: sorted (src/stream-hub.ts #units).
+const FEED_KEYS: string[] = [...PUBLIC_FEEDS.map(([key]) => key), ...HASHTAG_FEEDS.map(([key]) => key)].toSorted();
+
+// Each feed key with the broader feed that holds whatever it holds: media within its feed, local or remote within
+// public, the local hashtag within the hashtag.
+const BROADER: Record<string, string> = {
+  "public:media": "public",
+  "public:local:media": "public:local",
+  "public:remote:media": "public:remote",
+  "public:local": "public",
+  "public:remote": "public",
+  "hashtag:local:cats": "hashtag:cats",
+};
+
+// Values compared by their structure: object keys in any order, arrays in theirs.
+const canonical = (value: unknown) =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).toSorted(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+
+// The one-token units the coverage requires: sent with no list or feed named (bare), naming the lists, or naming the
+// feeds; and naming one list or feed key whose reference leaves out a status a near reference holds (home, the broader
+// feed), sent nothing on it.
+const SINGLETONS = [
+  "status by statuses alone: bare",
+  "status by statuses alone: lists",
+  "status by statuses alone: feeds",
+  "edit by statuses alone: bare",
+  "edit by statuses alone: lists",
+  "edit by statuses alone: feeds",
+  "edit by notifications alone: bare",
+  "status by statuses alone: a list without a home status",
+  "status by statuses alone: a feed without its broader feed's status",
+  "edit by statuses alone: a list without a home status",
+  "edit by statuses alone: a feed without its broader feed's status",
+];
 
 function writeCase(sql: SqlStorage, { world, filtered }: Case): void {
   sql.exec("DELETE FROM oauth_tokens");
@@ -158,93 +234,20 @@ function check(sql: SqlStorage, c: Case): string[] {
       }
       page = { limit: 40, maxId: listed.oldest };
     }
-    // Every list of the world, the viewer's or another owner's, by its read positioned at each status.
-    const listPositioned = (l: number, id: string) =>
-      ok<Page<Status> | null>(
-        run(listTimeline, {
-          credential,
-          id: listId(l),
-          page: { limit: 1, maxId: String(BigInt(id) + 1n) },
-          present: PRESENT,
-        }),
-        "list",
-      )?.items[0]?.id === id;
     world.statuses.forEach((_, s) => {
       const id = statusId(s);
-      for (const [l] of world.lists.entries()) {
-        const positionedInList = listPositioned(l, id);
-        for (const kind of ["status", "edit"]) {
-          const made = run<{ streams: { stream: string }[] }>(streamUnit, {
-            kind,
-            subject: id,
-            accountId: accountId(viewer),
-            tokenHashes: [tokenOf(viewer, "statuses")],
-            lists: [listId(l)],
-            now,
-          });
-          const onList = made.streams.some(({ stream }) => stream === `list:${listId(l)}`);
-          if (onList !== positionedInList) {
-            problems.push(
-              `${kind} on list ${l} ${world.accounts[viewer]?.name} ${world.statuses[s]?.name}: sent ${onList}, the list read ${positionedInList}`,
-            );
-          }
-        }
-        if (positionedInList) {
-          shown.add("list");
-        }
-      }
-      const positioned =
-        ok<Page<Status>>(
-          run(homeTimeline, {
-            credential,
-            page: { limit: 1, maxId: String(BigInt(id) + 1n) },
-            present: PRESENT,
-          }),
-          "home",
-        ).items[0]?.id === id;
-      const mention = mentioned.has(id);
-      const unit = (kind: string, grant: Grant) => {
-        const made = run<{ event: string; streams: { stream: string; needs: object }[]; grants: object }>(streamUnit, {
-          kind,
-          subject: id,
-          accountId: accountId(viewer),
-          tokenHashes: [tokenOf(viewer, grant)],
-          now,
-        });
-        // The streams a socket with this token is sent the event on.
-        const granted = Object.values(made.grants)[0] as { statuses: boolean; notifications: boolean } | undefined;
-        return made.streams
-          .filter(
-            ({ needs }) =>
-              granted !== undefined &&
-              (!(needs as { statuses: boolean }).statuses || granted.statuses) &&
-              (!(needs as { notifications: boolean }).notifications || granted.notifications),
-          )
-          .map(({ stream }) => stream);
-      };
-      const expected: [string, Grant, string[]][] = [
-        ["status", "read", positioned ? ["user"] : []],
-        ["status", "statuses", positioned ? ["user"] : []],
-        ["edit", "read", [...(positioned || mention ? ["user"] : []), ...(mention ? ["user:notification"] : [])]],
-        ["edit", "statuses", positioned ? ["user"] : []],
-        ["edit", "notifications", mention ? ["user:notification"] : []],
-      ];
-      for (const [kind, grant, streams] of expected) {
-        const actual = unit(kind, grant);
-        if (JSON.stringify(actual) !== JSON.stringify(streams)) {
-          problems.push(
-            `${kind} ${grant} ${world.accounts[viewer]?.name} ${world.statuses[s]?.name}: sends on [${actual.join(" ")}], the references [${streams.join(" ")}]`,
-          );
-        }
-      }
-      if (positioned) {
-        shown.add("home");
-      }
-      if (mention && !positioned) {
-        shown.add("mention only");
-      }
-      // The feeds: each timeline positioned at the status, less the per-connection filter.
       const at = { limit: 1, maxId: String(BigInt(id) + 1n) };
+      // Every list of the world, the viewer's or another owner's, by its read positioned at the status.
+      const lists = world.lists.map((_list, l) => listId(l));
+      const listed = lists.filter(
+        (list) =>
+          ok<Page<Status> | null>(run(listTimeline, { credential, id: list, page: at, present: PRESENT }), "list")
+            ?.items[0]?.id === id,
+      );
+      const positioned =
+        ok<Page<Status>>(run(homeTimeline, { credential, page: at, present: PRESENT }), "home").items[0]?.id === id;
+      const mention = mentioned.has(id);
+      // The feeds: each timeline positioned at the status, less the per-connection filter.
       const filteredOut =
         sql
           .exec(
@@ -285,22 +288,123 @@ function check(sql: SqlStorage, c: Case): string[] {
           return [key, page.items[0]?.id === id] as const;
         }),
       ];
-      const expectedFeeds = feeds.flatMap(([key, found]) => (found && !filteredOut ? [key] : []));
-      for (const kind of ["status", "edit"]) {
-        const made = run<{ streams: { stream: string }[] }>(streamUnit, {
+      const fedKeys = new Set<string>(feeds.flatMap(([key, found]) => (found && !filteredOut ? [key] : [])));
+      // A unit carries each stream once, with what it needs (the hub sends a socket the first target it finds), and
+      // grants each of its tokens its scopes; each token is then sent the streams its references hold.
+      const checkUnit = (kind: string, grants: readonly Grant[], unitLists: string[], unitFeeds: string[]) => {
+        const made = run<{ streams: { stream: string; needs: Needs }[]; grants: Record<string, Needs> }>(streamUnit, {
           kind,
           subject: id,
           accountId: accountId(viewer),
-          tokenHashes: [tokenOf(viewer, "statuses")],
-          feeds: feeds.map(([key]) => key),
+          tokenHashes: grants.map((grant) => tokenOf(viewer, grant)),
+          lists: unitLists,
+          feeds: unitFeeds,
           now,
         });
-        const sent = made.streams.map(({ stream }) => stream).filter((stream) => /^(public|hashtag)/.test(stream));
-        if (JSON.stringify(sent) !== JSON.stringify(expectedFeeds)) {
+        const where = `${kind} [${grants.join(" ")}] lists [${unitLists.join(" ")}] feeds [${unitFeeds.join(" ")}] ${world.accounts[viewer]?.name} ${world.statuses[s]?.name}`;
+        const expectedGrants = Object.fromEntries(grants.map((grant) => [tokenOf(viewer, grant), GRANTED[grant]]));
+        if (canonical(made.grants) !== canonical(expectedGrants)) {
           problems.push(
-            `${kind} on feeds ${world.accounts[viewer]?.name} ${world.statuses[s]?.name}: sent [${sent.join(" ")}], the references [${expectedFeeds.join(" ")}]`,
+            `${where}: grants ${JSON.stringify(made.grants)}, the tokens ${JSON.stringify(expectedGrants)}`,
           );
         }
+        // The edit's mention reference counts when a token of the unit holds a notification scope.
+        const mentionRead = kind === "edit" && mention && grants.some((grant) => GRANTED[grant].notifications);
+        const scoped = [
+          ...unitLists.filter((list) => listed.includes(list)).map((list) => `list:${list}`),
+          ...unitFeeds.filter((key) => fedKeys.has(key)),
+        ];
+        const targets = [
+          ...(positioned
+            ? [{ stream: "user", needs: STATUSES }]
+            : mentionRead
+              ? [{ stream: "user", needs: BOTH }]
+              : []),
+          ...(mentionRead ? [{ stream: "user:notification", needs: NOTIFICATIONS }] : []),
+          ...scoped.map((stream) => ({ stream, needs: STATUSES })),
+        ];
+        if (canonical(made.streams) !== canonical(targets)) {
+          problems.push(`${where}: targets ${JSON.stringify(made.streams)}, the references ${JSON.stringify(targets)}`);
+        }
+        const reference: Record<Grant, string[]> = {
+          statuses: [...(positioned ? ["user"] : []), ...scoped],
+          read:
+            kind === "edit"
+              ? [...(positioned || mention ? ["user"] : []), ...(mention ? ["user:notification"] : []), ...scoped]
+              : [...(positioned ? ["user"] : []), ...scoped],
+          notifications: kind === "edit" && mention ? ["user:notification"] : [],
+        };
+        for (const grant of grants) {
+          // The hub's per-socket choice (src/stream-hub.ts #unit): each target, if granted.
+          const granted = made.grants[tokenOf(viewer, grant)];
+          const sent = made.streams
+            .filter(
+              ({ needs }) =>
+                granted !== undefined &&
+                (!needs.statuses || granted.statuses) &&
+                (!needs.notifications || granted.notifications),
+            )
+            .map(({ stream }) => stream);
+          if (JSON.stringify(sent) !== JSON.stringify(reference[grant])) {
+            problems.push(
+              `${where}: ${grant} sent [${sent.join(" ")}], the references [${reference[grant].join(" ")}]`,
+            );
+          }
+        }
+      };
+      const allLists = lists.toSorted();
+      for (const [k, kind] of (["status", "edit"] as const).entries()) {
+        // One unit of a shape drawn from the case: a non-empty set of the viewer's tokens, any of the world's lists (the
+        // viewer's or another owner's) and any of the feeds, sorted as the hub names them.
+        const bits = mix(c.shapes, viewer, s, k);
+        const more = mix(bits);
+        checkUnit(
+          kind,
+          TOKEN_SETS[bits % TOKEN_SETS.length]!,
+          (more & 1) === 0 ? [] : pick(allLists, (more >>> 1) & 0xf),
+          ((more >>> 5) & 1) === 0 ? [] : pick(FEED_KEYS, (more >>> 6) & 0xff),
+        );
+        // And, where a reference holds the status, the one-token units that must deliver it alone: no wider unit's
+        // notification scope, list or feed may be what lets it through.
+        if (positioned) {
+          checkUnit(kind, ["statuses"], [], []);
+          shown.add(`${kind} by statuses alone: bare`);
+        }
+        if (listed.length > 0) {
+          checkUnit(kind, ["statuses"], allLists, []);
+          shown.add(`${kind} by statuses alone: lists`);
+        }
+        if (fedKeys.size > 0) {
+          checkUnit(kind, ["statuses"], [], FEED_KEYS);
+          shown.add(`${kind} by statuses alone: feeds`);
+        }
+        if (kind === "edit" && mention) {
+          checkUnit(kind, ["notifications"], [], []);
+          shown.add("edit by notifications alone: bare");
+        }
+        // And one list or feed key alone where its reference leaves out what a near reference holds: a unit naming
+        // only it may not fall back on the near one.
+        if (positioned) {
+          for (const list of allLists.filter((list) => !listed.includes(list))) {
+            checkUnit(kind, ["statuses"], [list], []);
+            shown.add(`${kind} by statuses alone: a list without a home status`);
+          }
+        }
+        for (const [key, found] of feeds) {
+          if (!found && feeds.some(([broader, holds]) => broader === BROADER[key] && holds)) {
+            checkUnit(kind, ["statuses"], [], [key]);
+            shown.add(`${kind} by statuses alone: a feed without its broader feed's status`);
+          }
+        }
+      }
+      if (listed.length > 0) {
+        shown.add("list");
+      }
+      if (positioned) {
+        shown.add("home");
+      }
+      if (mention && !positioned) {
+        shown.add("mention only");
       }
       for (const [key, found] of feeds) {
         if (found) {
@@ -341,6 +445,7 @@ describe("R33: the streamed statuses agree with their references (user, lists, p
         "list",
         "mention only",
         ...PUBLIC_FEEDS.map(([key]) => key),
+        ...SINGLETONS,
       ].toSorted(),
     );
   }, 240_000);
@@ -559,7 +664,7 @@ describe("R33: the streamed conversation agrees with the conversation relation",
     const problems = await runInDurableObject(store, (_instance, state) => {
       const sql = state.storage.sql;
       const world = fc.sample(worldArb, { numRuns: 1, seed: 7 })[0]!;
-      writeCase(sql, { world, filtered: [] });
+      writeCase(sql, { world, filtered: [], shapes: 0 });
       const owner = world.accounts.findIndex((account) => account.local && !account.suspended);
       sql.exec(
         `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
