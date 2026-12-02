@@ -491,7 +491,9 @@ describe("the sweep of expired retractions (#1793)", () => {
     const run = await swept(store, "jobs");
     // The 3 rows before the boundary, then 97 at it in key order: a's 60, a's malformed one and b's first 36.
     const removed = [
-      ...[...rows.slice(0, 3), ...at(a, 0, 60)].map(([actor, target]) => keyOf(actor, target)),
+      // The NUL target's key spelled out, so a seed without the NUL fails.
+      `text:${hex(a)} text:${hex(`${a}/old`)}006E756C`,
+      ...[...rows.slice(1, 3), ...at(a, 0, 60)].map(([actor, target]) => keyOf(actor, target)),
       `text:${hex(a)} text:FFFE`,
       ...at(b, 0, 36).map(([actor, target]) => keyOf(actor, target)),
     ];
