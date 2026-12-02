@@ -26,6 +26,14 @@ const ACCEPT: InboundActivity = {
   object: { id: FOLLOW, type: "Follow", actor: null, object: BOB_URI },
 };
 
+// The Follow names the viewer, and the viewer's follow carries no id (made before outbound delivery, or migrated): the
+// pair answers (ourFollowByPair).
+const PAIR_ACCEPT: InboundActivity = {
+  type: "Accept",
+  id: `${BOB_URI}#accept`,
+  object: { id: FOLLOW, type: "Follow", actor: "https://kopje.test/ap/users/viewer", object: BOB_URI },
+};
+
 // Five local accounts, bob (remote), and the viewer's pending follow of bob under FOLLOW.
 function build(db: SqlStorage): void {
   for (const [id, name] of [
@@ -60,10 +68,16 @@ function build(db: SqlStorage): void {
   );
 }
 
-function accept(db: SqlStorage, state: DurableObjectState, plans: PlannedStatement[] = [], pattern = /./) {
+function accept(
+  db: SqlStorage,
+  state: DurableObjectState,
+  plans: PlannedStatement[] = [],
+  pattern = /./,
+  activity = ACCEPT,
+) {
   return receiveActivity.run(
     plannedSql(db, pattern, plans),
-    { now: NOW, storeNow: NOW, origin: LOCAL, actorUri: BOB_URI, actor: null, actorRevision: null, activity: ACCEPT },
+    { now: NOW, storeNow: NOW, origin: LOCAL, actorUri: BOB_URI, actor: null, actorRevision: null, activity },
     (fn) => state.storage.transactionSync(fn),
   );
 }
@@ -72,13 +86,17 @@ const LOOKUP = /SELECT min\(\(SELECT f\.id FROM follows f INDEXED BY follows_pai
 const INCREMENT = /UPDATE accounts SET following_count = /;
 
 // RES-7: what the Accept reads stays the same under statistics taken before the Store grew, as unrelated pending follows
-// and the follower's own accepted followers grow (10,000 each).
-describe("an Accept by the Follow id alone under stale statistics (RES-7)", () => {
-  async function measured(grow: boolean) {
+// and the follower's own accepted followers grow (10,000 each), whether the follow is found by its id alone or by the
+// pair.
+describe("an Accept under stale statistics (RES-7)", () => {
+  async function measured(grow: boolean, path: "id" | "pair") {
     const store = await migratedStore();
     return runInDurableObject(store, (_instance, state) => {
       const db = state.storage.sql;
       build(db);
+      if (path === "pair") {
+        db.exec("UPDATE follows SET uri = NULL WHERE account_id = ?", VIEWER);
+      }
       const remotes = (n: number, base: string) =>
         db.exec(
           `WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i < ?1 - 1)
@@ -106,36 +124,42 @@ describe("an Accept by the Follow id alone under stale statistics (RES-7)", () =
       }
       const grown = db.exec<{ n: number }>("SELECT count(*) AS n FROM follows").one().n;
       const plans: PlannedStatement[] = [];
-      const result = accept(db, state, plans);
+      const result = accept(db, state, plans, /./, path === "pair" ? PAIR_ACCEPT : ACCEPT);
       const count = db.exec<{ n: number }>("SELECT following_count AS n FROM accounts WHERE id = ?", VIEWER).one().n;
       return { result, count, plans, grown };
     });
   }
 
-  it("reads the same rows, with no Bloom filter and no scan of follows", async () => {
-    const few = await measured(false);
-    const many = await measured(true);
-    expect(many.grown - few.grown).toBe(2 * GROWN);
-    expect([few.result, many.result]).toEqual([
-      expect.objectContaining({ reason: "follow-accepted" }),
-      expect.objectContaining({ reason: "follow-accepted" }),
-    ]);
-    // The viewer had no accepted follow: the stored 0 was exact.
-    expect([few.count, many.count]).toEqual([1, 1]);
-    expect(many.plans.map((p) => [p.query, p.rows])).toEqual(few.plans.map((p) => [p.query, p.rows]));
-    for (const { query, plan } of many.plans) {
-      expect([query, plan.filter((d) => /BLOOM FILTER ON (f|o|follows)\b/.test(d))]).toEqual([query, []]);
-      expect([query, scansOf(plan, ["f", "o", "follows"])]).toEqual([query, []]);
-    }
-    // The lookup reads one entry per local account, the viewer's follow of bob by its pair and then by its key; the
-    // count reads the follower's row.
-    const rowsOf = (plans: PlannedStatement[], pattern: RegExp) =>
-      plans.filter((p) => pattern.test(p.query)).map((p) => p.rows);
-    for (const run of [few, many]) {
-      expect(rowsOf(run.plans, LOOKUP)).toEqual([7]);
-      expect(rowsOf(run.plans, INCREMENT)).toEqual([1]);
-    }
-  }, 60_000);
+  it.each(["id", "pair"] as const)(
+    "by the %s: reads the same rows, with no Bloom filter and no scan of follows",
+    async (path) => {
+      const few = await measured(false, path);
+      const many = await measured(true, path);
+      expect(many.grown - few.grown).toBe(2 * GROWN);
+      expect([few.result, many.result]).toEqual([
+        expect.objectContaining({ reason: "follow-accepted" }),
+        expect.objectContaining({ reason: "follow-accepted" }),
+      ]);
+      // The viewer had no accepted follow: the stored 0 was exact.
+      expect([few.count, many.count]).toEqual([1, 1]);
+      expect(many.plans.map((p) => [p.query, p.rows])).toEqual(few.plans.map((p) => [p.query, p.rows]));
+      for (const { query, plan } of many.plans) {
+        expect([query, plan.filter((d) => /BLOOM FILTER ON (f|o|follows)\b/.test(d))]).toEqual([query, []]);
+        expect([query, scansOf(plan, ["f", "o", "follows"])]).toEqual([query, []]);
+      }
+      // By the id alone, the lookup reads one entry per local account, the viewer's follow of bob by its pair and then by
+      // its key; the count reads the follower's row, on either path.
+      const rowsOf = (plans: PlannedStatement[], pattern: RegExp) =>
+        plans.filter((p) => pattern.test(p.query)).map((p) => p.rows);
+      for (const run of [few, many]) {
+        if (path === "id") {
+          expect(rowsOf(run.plans, LOOKUP)).toEqual([7]);
+        }
+        expect(rowsOf(run.plans, INCREMENT)).toEqual([1]);
+      }
+    },
+    60_000,
+  );
 });
 
 // The count the Accept writes: the follower's following_count plus the one edge, as an integer from 0 to
