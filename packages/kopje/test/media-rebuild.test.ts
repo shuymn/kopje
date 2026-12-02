@@ -13,7 +13,12 @@ import {
 import { type MediaRow, presentMedia } from "../src/domain/status-presenter";
 import { handleScheduled } from "../src/jobs/scheduled";
 import { sweepMedia } from "../src/mastodon/media";
-import { MAX_BUILDS_PER_CALL, REBUILD_CALL_BUDGET_MS, rebuildMedia } from "../src/mastodon/media-rebuild";
+import {
+  MAX_BUILDS_PER_CALL,
+  REBUILD_CALL_BUDGET_MS,
+  rebuildMedia,
+  smallMetadata,
+} from "../src/mastodon/media-rebuild";
 import { imageBlurhash } from "../src/platform/blurhash";
 import { EMOJI_IMAGE_LIMIT, EMOJI_PREVIEW_LIMIT } from "../src/platform/emoji-image";
 import { isAnimated } from "../src/platform/image-bytes";
@@ -1285,7 +1290,8 @@ describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
       ['{"small":{"width":"1","height":1}}', null],
       // Read as the first member by SQLite and as the last by JSON.parse.
       ['{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}', null],
-      [String.raw`{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}`, null],
+      // The same with the first name escaped, which json_each decodes as JSON.parse does.
+      [String.raw`{"sm\u0061ll":{"width":1,"height":1},"small":{"width":9,"height":9}}`, null],
       ['{"small":{"width":1,"width":9,"height":1}}', null],
       ['{"small":{"width":1}}', null],
       ['{"small":[1,1]}', null],
@@ -1731,6 +1737,18 @@ describe("media rebuild: overlapping calls on an image row (#1835)", () => {
     }
     // The row kept its hash after the failed RGBA output; the preview's metadata claims none.
     expect(await blurhashOf(failed.store, seeded.id)).toBe(SEEDED);
+  });
+
+  // processImage's measured hash is always one the Store keeps, so the guard is shown at its seam: a value storedBlurhash
+  // would not keep is never written into a preview's metadata, which readPreview would then judge invalid.
+  it("tags a preview with a measured hash only when the Store would keep it", () => {
+    const edges = { width: 640, height: 160 };
+    expect(smallMetadata(edges, SEEDED)).toEqual({ width: "640", height: "160", blurhash: SEEDED });
+    expect(smallMetadata(edges, null)).toEqual({ width: "640", height: "160", blurhash: "" });
+    // Base83, but not of the length its size flag gives; and not base83 at all.
+    for (const unstorable of [SEEDED.slice(0, -2), "not a blurhash"]) {
+      expect(smallMetadata(edges, unstorable)).toEqual({ width: "640", height: "160", blurhash: "" });
+    }
   });
 
   it("converges when an earlier holder's preview lands after the later call's", async () => {

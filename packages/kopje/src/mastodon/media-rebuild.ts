@@ -213,7 +213,10 @@ function emptyCounts(): RebuildCounts {
 // it (processImage's, of the RGBA output of the same input and transformation) as storedBlurhash keeps it, "" when none
 // was (an emoji's, a failed or 9422 RGBA output): never the row's stored hash, which nothing measured from these bytes.
 // A change of this format makes an older version build every tagged row once (readPreview's "invalid").
-function smallMetadata(preview: { width: number; height: number }, measured: string | null): Record<string, string> {
+export function smallMetadata(
+  preview: { width: number; height: number },
+  measured: string | null,
+): Record<string, string> {
   return { width: String(preview.width), height: String(preview.height), blurhash: storedBlurhash(measured) ?? "" };
 }
 
