@@ -118,6 +118,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- An `Accept` or `Reject` of a local account's `Follow` that names the Follow by its id but not its follower reads at
+  most two rows per local account and one more, however many follows the Store holds. With statistics taken while the
+  Store was small, it could read every follow stored (20,010 rows where 7 suffice, in a Store grown by 20,000 follows).
+- An `Accept` of a local account's `Follow` adds one to the account's `following_count` when it moves the follow from
+  requested to following, reading one row, instead of recounting the account's follows and followers, which read every
+  follower of the account. A redelivered `Accept` no longer rewrites the counts, and an imported account whose stored
+  counts disagree with its follows is no longer corrected by an `Accept`; its follow limit reads the stored
+  `followers_count` ([docs/threat-model.md](docs/threat-model.md), "Accepted risks").
 - `kopje-admin media-rebuild` no longer leaves an image's recorded preview size or blurhash out of step with its served
   preview after two calls overlap (a call whose lease ended while a write was still pending). The preview it writes
   now carries its size and, when one was computed, its blurhash. Once every write has landed, the next run that
