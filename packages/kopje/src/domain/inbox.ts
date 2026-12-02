@@ -505,13 +505,10 @@ export const getRemoteKey = readOperation<{ keyId: string; now: number }, Stored
 // Sweep of expired retractions, jobs and mutes (RES-4)
 // ---------------------------------------------------------------------------------------------------------------
 
-// Expired retractions go one row per statement, at most SWEEP_BATCH statements a call, stopping at the first that
-// deletes nothing (RES-4): each reads the oldest entry of inbound_retractions_expires (ties in key order) and deletes its
-// row by the full key, copied in SQL, so a sweep reads at most 2 * SWEEP_BATCH rows (RES-7). One batch delete by
-// `(actor_uri, target_uri) IN (…)`, under statistics a real ANALYZE took while the table was small, planned the outer
-// lookup by actor_uri alone and read every row, live ones included, of each actor in the batch (#1793); an equality on
-// the whole primary key is a one-row lookup under any such statistics. Hand-written statistics are out of scope: Kopje
-// writes none and a dump carries none.
+// Expired retractions are deleted one row per statement, by the full key copied in SQL (RES-4): under statistics a
+// real ANALYZE took while the table was small, a batch delete by `(actor_uri, target_uri) IN (…)` planned its lookup by
+// actor_uri alone and read every row, live ones included, of each actor in the batch (#1793), while an equality on the
+// whole primary key is a one-row lookup. A sweep reads at most 2 * SWEEP_BATCH rows (RES-7).
 function sweep(db: Db, now: number): void {
   for (let i = 0; i < SWEEP_BATCH; i++) {
     const written = db.run(
