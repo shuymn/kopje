@@ -598,6 +598,7 @@ export const STORE_RPC = {
   chargeMediaRebuild: mediaRebuild.chargeRebuild,
   recordMediaRebuild: mediaRebuild.recordRebuild,
   finishMediaRebuild: mediaRebuild.finishRebuild,
+  recordMediaRebuildSmall: mediaRebuild.recordRebuildSmall,
   recordMediaRebuildStill: mediaRebuild.recordAvStill,
   fallbackMediaRebuild: mediaRebuild.fallbackAvRebuild,
   claimMediaRebuildProbe: mediaRebuild.claimRebuildProbe,

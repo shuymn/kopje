@@ -21,6 +21,7 @@ import { restoreMarkerKey } from "../src/platform/media-files";
 import type { StoreStub } from "../src/platform/store-client";
 import { toStoreUnavailable } from "../src/platform/store-errors";
 import { admitFlags, type OperatorGate } from "../src/platform/store-flags";
+import { MEDIA_META_BYTES } from "../src/platform/stored-bounds";
 import { randomToken } from "../src/security/tokens";
 import { type AccessTeam, adminClaims, adminHarness, adminTeam, serviceClaims, setTeamAccess } from "./access-helpers";
 import { sql } from "./api-helpers";
@@ -1097,6 +1098,196 @@ describe("media rebuild authorization", () => {
         status: "lease-lost",
       },
     );
+  });
+});
+
+// A second blurhash, 4 × 3 components (28 characters).
+const OTHER_HASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+
+// A row as addRow makes it, then given `meta` (raw text), `type`, `storedType` (its content_type, null for none) and
+// `blurhash`.
+async function shapedRow(
+  store: StoreStub,
+  shape: { meta?: string | null; type?: string; storedType?: string | null; blurhash?: string } & Parameters<
+    typeof addRow
+  >[1],
+): Promise<Row> {
+  const row = await addRow(store, shape);
+  const set = (column: string, value: string | null) =>
+    sql(store, `UPDATE media_attachments SET ${column} = ? WHERE id = ?`, value, row.id);
+  if (shape.meta !== undefined) {
+    await set("meta", shape.meta);
+  }
+  if (shape.type !== undefined) {
+    await set("type", shape.type);
+  }
+  if (shape.storedType !== undefined) {
+    await set("content_type", shape.storedType);
+  }
+  if (shape.blurhash !== undefined) {
+    await set("blurhash", shape.blurhash);
+  }
+  return row;
+}
+
+async function storedRow(store: StoreStub, id: string) {
+  const [row] = await sql<{ meta: string | null; blurhash: string | null }>(
+    store,
+    "SELECT meta, blurhash FROM media_attachments WHERE id = ?",
+    id,
+  );
+  return row!;
+}
+
+describe("recordRebuildSmall and the listing's preview facts (#1835)", () => {
+  const admin = () => ({ ...ACCESS, teamDomain: team.teamDomain });
+  const record = (
+    h: Awaited<ReturnType<typeof setup>>,
+    row: Row,
+    input: { holder?: string; small?: { width: number; height: number }; blurhash?: string | null } = {},
+    authority: Parameters<StoreStub["recordMediaRebuildSmall"]>[1]["authority"] = admin(),
+  ) =>
+    h.store.recordMediaRebuildSmall(BUILD, {
+      authority,
+      holder: input.holder ?? "h",
+      id: row.id,
+      token: row.token,
+      small: input.small ?? { width: 640, height: 160 },
+      blurhash: input.blurhash === undefined ? null : input.blurhash,
+    });
+
+  it("changes only meta.small and, when given, the blurhash, under the lease and the Access admin", async () => {
+    const h = await setup();
+    const original = '{"original":{"width":3840,"height":960},"small":{"width":1,"height":1},"animated":true,"x":"y"}';
+    const row = await shapedRow(h.store, { meta: original, blurhash: SEEDED });
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
+      status: "ok",
+    });
+    // A null hash keeps the stored one.
+    expect(await record(h, row)).toEqual({ status: "ok" });
+    expect(await storedRow(h.store, row.id)).toEqual({
+      meta: '{"original":{"width":3840,"height":960},"small":{"width":640,"height":160},"animated":true,"x":"y"}',
+      blurhash: SEEDED,
+    });
+    // A hash the Store would not keep is none (storedBlurhash), so the trigger of 0065 is never reached.
+    expect(await record(h, row, { small: { width: 320, height: 80 }, blurhash: "not a blurhash" })).toEqual({
+      status: "ok",
+    });
+    expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: SEEDED });
+    expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "ok" });
+    expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: OTHER_HASH });
+    expect(await meta(h.store, row.id)).toMatchObject({ small: { width: 640, height: 160 } });
+    // Another holder, and another identity, change nothing.
+    expect(await record(h, row, { holder: "other", blurhash: SEEDED })).toEqual({ status: "lease-lost" });
+    expect(await record(h, row, { blurhash: SEEDED }, { kind: "import-token" })).toMatchObject({ status: "denied" });
+    expect(await storedRow(h.store, row.id)).toMatchObject({ blurhash: OTHER_HASH });
+  });
+
+  it("answers lease-lost to the holder whose lease another call took once it ended", async () => {
+    const h = await setup();
+    const row = await shapedRow(h.store, { blurhash: SEEDED });
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "A" })).toMatchObject({
+      status: "ok",
+    });
+    expect(await record(h, row, { holder: "A", small: { width: 2, height: 2 } })).toEqual({ status: "ok" });
+    await sql(
+      h.store,
+      "UPDATE kopje_state SET value = json_set(value, '$.until', 1) WHERE name = 'media_rebuild_lease'",
+    );
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "B" })).toMatchObject({
+      status: "ok",
+    });
+    expect(await record(h, row, { holder: "A", blurhash: OTHER_HASH })).toEqual({ status: "lease-lost" });
+    expect(await storedRow(h.store, row.id)).toEqual({
+      meta: '{"original":{"width":1,"height":1},"small":{"width":2,"height":2}}',
+      blurhash: SEEDED,
+    });
+  });
+
+  it("answers gone for a row that went or is a video's or audio's, and meta for a meta that cannot take it", async () => {
+    const h = await setup();
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
+      status: "ok",
+    });
+    const video = await shapedRow(h.store, { type: "video", storedType: "video/mp4" });
+    const audio = await shapedRow(h.store, { type: "audio", storedType: "audio/mpeg" });
+    const doomed = await shapedRow(h.store, { gcAt: new Date(Date.now() - 1000).toISOString() });
+    // Past MEDIA_META_BYTES once meta.small's edges have their further digits.
+    const filler = (extra: number) =>
+      `{"small":{"width":1,"height":1},"x":"${"a".repeat(MEDIA_META_BYTES - 43 + extra)}"}`;
+    expect(new TextEncoder().encode(filler(0)).length).toBe(MEDIA_META_BYTES - 4);
+    const fits = await shapedRow(h.store, { meta: filler(0) });
+    const over = await shapedRow(h.store, { meta: filler(1) });
+    const shapes = {
+      scalar: await shapedRow(h.store, { meta: '"x"' }),
+      array: await shapedRow(h.store, { meta: "[1]" }),
+      over,
+      duplicated: await shapedRow(h.store, {
+        meta: '{"small":{"width":640,"height":160},"small":{"width":9,"height":9}}',
+      }),
+    };
+    for (const row of [video, audio, doomed]) {
+      const before = await storedRow(h.store, row.id);
+      expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "gone" });
+      expect(await storedRow(h.store, row.id)).toEqual(before);
+    }
+    expect(await record(h, { ...fits, token: "another" })).toEqual({ status: "gone" });
+    for (const row of Object.values(shapes)) {
+      const before = await storedRow(h.store, row.id);
+      expect(await record(h, row, { blurhash: OTHER_HASH })).toEqual({ status: "meta" });
+      expect(await storedRow(h.store, row.id)).toEqual(before);
+    }
+    // The guarded branch: the same meta one byte shorter takes it.
+    expect(await record(h, fits)).toEqual({ status: "ok" });
+    expect(new TextEncoder().encode((await storedRow(h.store, fits.id)).meta!).length).toBe(MEDIA_META_BYTES);
+    // A NULL meta takes meta.small alone.
+    const none = await shapedRow(h.store, { meta: null });
+    expect(await record(h, none)).toEqual({ status: "ok" });
+    expect(await storedRow(h.store, none.id)).toMatchObject({ meta: '{"small":{"width":640,"height":160}}' });
+  });
+
+  it("takes the image path's rows as the listing gives them, a video row with no or an image type included", async () => {
+    const h = await setup();
+    const untyped = await shapedRow(h.store, { type: "video", storedType: null });
+    const image = await shapedRow(h.store, { type: "video", storedType: "image/png" });
+    const page = await h.store.mediaRebuildCandidates(BUILD, { after: null });
+    expect(page.rows.map((row) => [row.id, row.av])).toEqual([
+      [untyped.id, null],
+      [image.id, null],
+    ]);
+    expect(await h.store.mediaRebuildLease(BUILD, { authority: admin(), holder: "h" })).toMatchObject({
+      status: "ok",
+    });
+    for (const row of [untyped, image]) {
+      expect(await record(h, row)).toEqual({ status: "ok" });
+      expect(await meta(h.store, row.id)).toMatchObject({ small: { width: 640, height: 160 } });
+    }
+  });
+
+  it("lists an image row's preview facts only where its readers agree on them", async () => {
+    const h = await setup();
+    const shapes: [string | null, { width: number; height: number } | null][] = [
+      ['{"original":{"width":9,"height":9},"small":{"width":640,"height":160}}', { width: 640, height: 160 }],
+      // Imported, not JSON integers (REST omits them).
+      ['{"small":{"width":true,"height":1}}', null],
+      ['{"small":{"width":1.0,"height":1}}', null],
+      ['{"small":{"width":"1","height":1}}', null],
+      // Read as the first member by SQLite and as the last by JSON.parse.
+      ['{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}', null],
+      [String.raw`{"small":{"width":1,"height":1},"small":{"width":9,"height":9}}`, null],
+      ['{"small":{"width":1,"width":9,"height":1}}', null],
+      ['{"small":{"width":1}}', null],
+      ['{"small":[1,1]}', null],
+      ['"x"', null],
+      [null, null],
+    ];
+    const rows = [];
+    for (const [stored] of shapes) {
+      rows.push(await shapedRow(h.store, { meta: stored, blurhash: SEEDED }));
+    }
+    const page = await h.store.mediaRebuildCandidates(BUILD, { after: null });
+    expect(page.rows.map((row) => row.preview)).toEqual(shapes.map(([, small]) => ({ small, blurhash: SEEDED })));
+    expect(rows.map((row) => row.id)).toEqual(page.rows.map((row) => row.id));
   });
 });
 
