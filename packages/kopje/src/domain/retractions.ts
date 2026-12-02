@@ -59,20 +59,20 @@ export type StoredEdge = { table: "follows" | "blocks"; id: string };
 type EdgeForm = "none" | "other" | "long" | "text";
 export type SeekedEdge = { id: string; form: EdgeForm; uri: string | null };
 
-// The pair seek's columns of the edge uri `column` (#1779): `form`, and `uri` only for TEXT within `limit` raw bytes
-// (SQLite reads a value's type and size from the record header, so a longer one is not read). Its bytes stay in SQL:
-// the comparison (edgeSameSql), the capacity check and the retraction (StoredEdge) read the row.
-export function edgeUriSql(column: string, limit: string): string {
-  return `CASE WHEN ${column} IS NULL THEN 'none' WHEN typeof(${column}) <> 'text' THEN 'other'
-			WHEN octet_length(${column}) > ${limit} THEN 'long' ELSE 'text' END AS form,
-		CASE WHEN typeof(${column}) = 'text' AND octet_length(${column}) <= ${limit} THEN ${column} END AS uri`;
+// The pair seek's columns of the edge's uri (#1779): `form`, and `uri` only for TEXT within `limit` raw bytes (SQLite
+// reads a value's type and size from the record header, so a longer one is not read). Its bytes stay in SQL: the
+// comparison (edgeSameSql), the capacity check and the retraction (StoredEdge) read the row.
+export function edgeUriSql(limit: string): string {
+  return `CASE WHEN uri IS NULL THEN 'none' WHEN typeof(uri) <> 'text' THEN 'other'
+			WHEN octet_length(uri) > ${limit} THEN 'long' ELSE 'text' END AS form,
+		CASE WHEN typeof(uri) = 'text' AND octet_length(uri) <= ${limit} THEN uri END AS uri`;
 }
 
-// Whether the edge uri `column` is the id `id` byte for byte, TEXT only, as `same` (1 or 0). A uri of another size is
-// not read.
-export function edgeSameSql(column: string, id: string): string {
-  return `CASE WHEN typeof(${column}) <> 'text' THEN 0 WHEN octet_length(${column}) <> octet_length(${id}) THEN 0
-			ELSE CAST(${column} AS BLOB) = CAST(${id} AS BLOB) END AS same`;
+// Whether the edge's uri is the id `id` byte for byte, TEXT only, as `same` (1 or 0). A uri of another size is not
+// read.
+export function edgeSameSql(id: string): string {
+  return `CASE WHEN typeof(uri) <> 'text' THEN 0 WHEN octet_length(uri) <> octet_length(${id}) THEN 0
+			ELSE CAST(uri AS BLOB) = CAST(${id} AS BLOB) END AS same`;
 }
 
 // The stored uri of a seeked edge as a string, only to classify it (its origin, a Follow's pair shape), never to
@@ -182,10 +182,10 @@ export function retractMatched(
   return retractAll(db, actorUri, matchedUri === null ? [objectId] : [objectId, matchedUri], now);
 }
 
-// Records a Follow id as retracted: the one way every path (Undo, Block, a refused or superseded Follow, a local
-// reject) records a Follow generation. A Misskey pair id (`/follows/<follower>/<followee>`) names every generation of a
-// follow, so it is never recorded: true without writing anything. Its limit, on every path: a pair activity delivered
-// again after a new Follow cannot be told from a new one.
+// Records a Follow id given as a string as retracted (a stored edge's is copied from its row, retractEdge). A Misskey
+// pair id (`/follows/<follower>/<followee>`) names every generation of a follow, so it is never recorded: true without
+// writing anything. Its limit, on every path: a pair activity delivered again after a new Follow cannot be told from a
+// new one.
 export function retractFollow(db: Db, actorUri: string, followUri: string, now: number): boolean {
   return isMisskeyPairId(followUri) || retract(db, actorUri, followUri, now);
 }

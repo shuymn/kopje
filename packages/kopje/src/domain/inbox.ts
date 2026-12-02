@@ -646,7 +646,7 @@ const follow: Handler<"Follow"> = (db, actor, activity, { now }) => {
   // Follow#perform (follow.rb:18) refuses only a follower the target blocks. The edge's id stays in SQL (#1779):
   // compared there with the new id, and counted and copied from the row (StoredEdge).
   const existing = db.first<SeekedEdge & { state: string; same: number }>(
-    `SELECT CAST(id AS TEXT) AS id, state, ${edgeSameSql("uri", "?3")}, ${edgeUriSql("uri", "?4")}
+    `SELECT CAST(id AS TEXT) AS id, state, ${edgeSameSql("?3")}, ${edgeUriSql("?4")}
 		FROM follows INDEXED BY follows_pair WHERE account_id = ?1 AND target_account_id = ?2`,
     actor.id,
     target.id,
@@ -1236,8 +1236,7 @@ function undoRelationship(
 // UnfollowService#unfollow! answers a remote follower of a local account (unfollow_service.rb:35-36), the local
 // account's follow and request end, then the block is recorded. The blocker's pending request stays, for the owner to
 // authorize or reject as any other. The ended follow's id is recorded as retracted, so a replayed Follow does not
-// restore it (ID-7), and its Reject withdraws it: an Accept of it still waiting is superseded, never sent (NET-2). A
-// Block whose id is past ACTIVITY_ID_LIMIT is ignored, as a Follow's is.
+// restore it (ID-7), and its Reject withdraws it: an Accept of it still waiting is superseded, never sent (NET-2).
 const block: Handler<"Block"> = (db, actor, activity, { now }) => {
   if (!withinIdentityBound(activity.id, ACTIVITY_ID_LIMIT)) {
     return ignored("id-past-bound");
@@ -1252,7 +1251,7 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
   // The edges' ids stay in SQL (#1779): compared there with the new id, and counted and copied from the row
   // (StoredEdge).
   const existing = db.first<SeekedEdge & { same: number }>(
-    `SELECT CAST(id AS TEXT) AS id, ${edgeSameSql("uri", "?3")}, ${edgeUriSql("uri", "?4")}
+    `SELECT CAST(id AS TEXT) AS id, ${edgeSameSql("?3")}, ${edgeUriSql("?4")}
 		FROM blocks INDEXED BY blocks_pair WHERE account_id = ?1 AND target_account_id = ?2`,
     actor.id,
     target.id,
@@ -1278,7 +1277,7 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
     return applied("block-updated");
   }
   const accepted = db.first<SeekedEdge>(
-    `SELECT CAST(id AS TEXT) AS id, ${edgeUriSql("uri", "?3")} FROM follows INDEXED BY follows_pair
+    `SELECT CAST(id AS TEXT) AS id, ${edgeUriSql("?3")} FROM follows INDEXED BY follows_pair
 		WHERE account_id = ?1 AND target_account_id = ?2 AND state = 'accepted'`,
     actor.id,
     target.id,
@@ -1291,11 +1290,11 @@ const block: Handler<"Block"> = (db, actor, activity, { now }) => {
     // write, as no Follow could have carried it.
     const value = edgeIdOf(db, "follows", accepted);
     if (accepted.form !== "none") {
-      if (value === undefined || (!isMisskeyPairId(value) && !sameOrigin(value, actor.uri))) {
+      if (value === undefined) {
         return ignored("retraction-cap");
       }
       const stored: StoredEdge | undefined = isMisskeyPairId(value) ? undefined : { table: "follows", id: accepted.id };
-      if (stored !== undefined && !canRetract(db, actor.uri, [], now, stored)) {
+      if (stored !== undefined && (!sameOrigin(value, actor.uri) || !canRetract(db, actor.uri, [], now, stored))) {
         return ignored("retraction-cap");
       }
       if (jsonStringBytes(value) > INBOX_BODY_LIMIT) {
