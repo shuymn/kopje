@@ -6,7 +6,7 @@ import { deleteSigning, stampDeleteActivity } from "../src/domain/activities";
 import { forwardSubject } from "../src/domain/deliveries";
 import { PROFILES, type ProofVerifiers, verifyAuthorProof } from "../src/federation/author-proof";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
-import { fedifyActorView } from "../src/federation/remote-actor";
+import { actorProjection } from "../src/federation/remote-actor";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
@@ -474,7 +474,9 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
-  it("refuses an actor document naming a context that is not preloaded, fetching nothing", async () => {
+  // The actor's document is read by its projection (remote-actor.ts actorProjection), which applies no context it
+  // names: one that is not preloaded is never loaded, and the key it embeds proves.
+  it("verifies against an actor document naming a context that is not preloaded, fetching nothing", async () => {
     const { bob, status } = await world();
     const remote = `${RELAY}/actor-context.jsonld`;
     const context = bob.document["@context"];
@@ -483,7 +485,7 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
     const body = await mastodonSigned(mastodonDelete(bob, status), bob);
     expect(
       await verifyAuthorProof(body, { id: body.id as string, actor: bob.uri, object: status }, document, NOW),
-    ).toBe(false);
+    ).toBe(true);
     expect(fetched).not.toHaveBeenCalled();
   });
 });
@@ -878,7 +880,7 @@ describe("a signature altered after signing (ID-1)", () => {
 });
 
 // #1672: Fedify parses an actor document whose icon or followers is not of the type it expects only in the view
-// Kopje hands it (federation/remote-actor.ts fedifyActorView), so the author proof's key is found in that view, as
+// Kopje hands it (federation/remote-actor.ts actorProjection), so the author proof's key is found in that view, as
 // the HTTP signature's is, and is still one the actor's document embeds.
 describe("the author proof reads the actor's document as the HTTP signature does (#1672, ID-1)", () => {
   // erin of fepActor (an RSA key for HTTP and LD signatures, an Ed25519 Multikey for FEP-8b32 proofs), her document's
@@ -979,7 +981,7 @@ describe("the author proof reads the actor's document as the HTTP signature does
     // accepts both.
     const multikey = [other.actor.document.assertionMethod].flat()[0] as Json;
     const embedding = {
-      ...(fedifyActorView(erin.actor.document) as Json),
+      ...(await actorProjection(erin.actor.document)),
       publicKey: [erin.actor.document.publicKey, { id: rsaId, owner: erin.actor.uri, publicKeyPem: other.actor.pem }],
       assertionMethod: [erin.actor.document.assertionMethod, { ...multikey, id: edId, controller: erin.actor.uri }],
     };

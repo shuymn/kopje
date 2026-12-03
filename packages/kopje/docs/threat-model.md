@@ -203,19 +203,15 @@ against their own instance. TLS is assumed between all parties.
   document embeds among its first `MAX_PUBLIC_KEYS` (10) entries of `publicKey` and of `assertionMethod` (FEP-521a
   `Multikey`), RSA or Ed25519, each with an id on its origin (`ownKeys`); a key listed by reference in `assertionMethod`
   is not fetched, and a key the signature's verification resolved joins them only within the same first ten
-  (`withVerifiedReference`). Where a fetched document's context gives either property its security meaning (a context
-  Fedify preloads defines it, and the context holds no `null`, no scoped context, no `@import` and no inline definition
-  of it), an entry whose key Fedify cannot import (an ML-DSA-44 Multikey among them), whose key material is not one
-  string (alone, the one member of an array, or a value object's `@value`), or that wraps other entries (a nested array,
-  a `@list`, a `@set`, or any other object of keywords but `@id` and `@type`, from none of which Mastodon reads a key)
-  is removed before the document is read (`readableKeys`), so the actor stays usable; any other document, and a key
-  spelled otherwise (either property or the key material under a compact or absolute IRI, an entry with its own
-  `@context` or a `@nest`), is read as fetched. Fedify parses an actor document holding only the members Kopje reads
-  from its object, by their literal spelling (`FEDIFY_MEMBERS` and `fedifyActorView` in
-  `src/federation/remote-actor.ts`; every other member, in any spelling, Kopje reads by its spelling as Mastodon does,
-  or not at all), also one it loads itself while verifying an HTTP signature, live, on replay and in the rollback drain
-  (a key at the actor's URL, or a key document and its owner's: `actorViewLoader`), so a member Kopje does not read from
-  Fedify refuses neither the actor nor its keys; keeping members out never adds a key or changes the id.
+  (`withVerifiedReference`). Fedify parses only `actorProjection`'s output (`src/federation/remote-actor.ts`): each
+  member Kopje reads from its object (`FEDIFY_MEMBERS`), by its literal spelling, as Mastodon reads it, under the fixed
+  `ACTOR_VIEW_CONTEXT`, no context the document supplies applied; an embedded key only with its owner or controller
+  literally the actor, the first `MAX_PUBLIC_KEYS` entries of each property, an entry whose key material is not one
+  string or that Fedify cannot import (an ML-DSA-44 Multikey among them) left out, so the actor stays usable. Every other
+  member, in any spelling, Kopje reads by its spelling as Mastodon does, or not at all. The same projection is what
+  Fedify parses of a document it loads itself while verifying an HTTP signature, live, on replay and in the rollback
+  drain (a key at the actor's URL, or a key document and its owner's: `actorViewLoader`), so a member Kopje does not
+  read from Fedify refuses neither the actor nor its keys; leaving members out never adds a key or changes the id.
   A key id the Store does not hold fresh, or whose
   stored key fails, is resolved from the document at that id, as Kopje reads an actor's keys, and its owner judged as
   for any fetched key (`storedKeys`, `verify`). An RFC 9421 signature verifies with an RSA or Ed25519 key, the algorithm
@@ -233,8 +229,8 @@ against their own instance. TLS is assumed between all parties.
   "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a spooled request to the
   same rule"), `test-node/fedify-usage.test.ts` ("reads Signature-Input with the one structured-field-values Fedify
   resolves"), `test/inbox-regressions.test.ts` ("stored keys, rotation and ownership", "refuses a gone actor's
-  Delete signed with another account's stale stored key"); `ownKeys`, `fedifyActorView` and `actorViewLoader` in
-  `src/federation/remote-actor.ts`, `src/federation/key-entries.ts`; `test/remote-actor-images.test.ts` ("verifies a
+  Delete signed with another account's stale stored key"); `ownKeys`, `actorProjection` and `actorViewLoader` in
+  `src/federation/remote-actor.ts`; `test/remote-actor-images.test.ts` ("verifies a
   signature by an actor whose icon is not an Image", "verifies a key Fedify fetches itself, by an actor whose icon is
   not an Image", "verifies a signature by an actor whose … is unreadable, its key at the actor's URL", "verifies a key
   document served at the key's URL"), `test/remote-actor-view.test.ts` ("hands Fedify only the inventory"),
@@ -242,8 +238,8 @@ against their own instance. TLS is assumed between all parties.
   document"), `test/inbox-key-forms.test.ts` ("a draft-cavage signature naming a key that is not
   RSA", "the keys of an actor's document", "the keys read per actor", "a document whose context gives publicKey another
   meaning", "RFC 9421 signatures by an Ed25519 key", "a key replaced under the same id", "a draft-cavage signature
-  naming an Ed25519 key Kopje serves"), `test/key-entries.test.ts` ("which contexts give the key properties their
-  meaning"), `test/inbox.test.ts` ("hands on through the rollback drain's check an Ed25519 RFC 9421 request", "answers
+  naming an Ed25519 key Kopje serves"), `test/remote-actor-view.test.ts` ("reads the members as spelled",
+  "reads a standalone legacy key as Mastodon admits it"), `test/inbox.test.ts` ("hands on through the rollback drain's check an Ed25519 RFC 9421 request", "answers
   the rollback drain's check of a draft-cavage request naming a key that is not RSA as unverified"),
   `test/cutover-rollback.test.ts` ("sets aside a draft-cavage request naming a key that is not RSA", "does not hand on
   an LD-signed activity Kopje's inbox ignores"), `test/inbox-signed-forms.test.ts` ("ignores an LD-signed activity whose
@@ -317,7 +313,7 @@ against their own instance. TLS is assumed between all parties.
   the actor's current document embeds (a legacy key or, for an FEP-8b32 proof, an `assertionMethod` Multikey, within the
   first `MAX_PUBLIC_KEYS` of each), that document fetched anew in the request, never from a cache, so a key the actor
   has since replaced proves nothing (no other key is ever loaded). The proof's key is found in the same view of that
-  document as the HTTP signature's (`fedifyActorView`, made inside `verifyAuthorProof`), so no caller hands Fedify
+  document as the HTTP signature's (`actorProjection`, made inside `verifyAuthorProof`), so no caller hands Fedify
   another form of it.
   A proof is considered only on a body in one of the sender profiles (`PROFILES` in `src/federation/author-proof.ts`):
   Mastodon's status `Delete` (the same body from 4.4 to 4.7) and stamp `Delete` (as 4.5.10 to 4.7 write it), signed by
@@ -409,7 +405,7 @@ against their own instance. TLS is assumed between all parties.
 - **ID-2: a fetched document is trusted only for its own origin.** The identity of a fetched object is its parsed `id`
   after JSON-LD processing, and it must have the origin of the final response URL. The loader's literal `id` check is a
   pre-filter. Cross-origin redirects are refused. An actor's `id` is checked on the view of its document Fedify parses
-  (`fedifyActorView`, ID-1), which keeps the document's own `id` and leaves only other members out.
+  (`actorProjection`, ID-1), which keeps the document's own `id` as written, or holds none.
   _Enforced (main):_ `src/federation/loader.ts`; `test/remote-identity.test.ts`, `test/loader.test.ts`. A search
   resolution's alternate (the document an HTML or
   other non-ActivityPub answer names in its `Link` header or `<link rel="alternate">`, NET-4) may be on another
@@ -4161,9 +4157,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   in `src/federation/federation.ts`); a JSON text whose string token, a key or a value, holds an unpaired surrogate is
   JSON that does not parse, wherever the token sits, a member a later duplicate key replaces included
   (`jsonTextMalformed`, judged on the text: an activity is `invalid-json` before anything reads it; a fetched document,
-  WebFinger answer or context an `UnusableDocumentError` before its key entries are read, trimmed or imported,
-  `readableKeys`; an oEmbed document and a card's JSON-LD script likewise; a cached context, which has no text, by the
-  walk, `jsonRefusal`), and so do bytes that are not UTF-8 in an activity or a context (decoded strictly, the signature
+  WebFinger answer or context an `UnusableDocumentError` before anything reads it; an oEmbed document and a card's
+  JSON-LD script likewise; a cached context, which has no text, by the walk, `jsonRefusal`), and so do bytes that are not UTF-8 in an activity or a context (decoded strictly, the signature
   verified over the bytes as received; a document or a WebFinger answer reads them as U+FFFD), at one pass over the text
   and one native pass over each string and key the walk visits, so its work stays within the body caps:
   `test/inbox-json.test.ts` ("the unpaired surrogate check at the body bounds", through the inbox unsigned, a body at
@@ -5512,19 +5507,15 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   ("charges the retry to the request's budget")). Running out of the
   budget is retryable: the request answers 503, records nothing and its spooled copy is retried; a document refused for
   itself stays a permanent refusal. A key an actor lists by reference is taken from the verification that just resolved
-  it, not fetched again. Of a fetched document's `publicKey` and `assertionMethod`, at most the first `MAX_PUBLIC_KEYS`
-  (10) entries each are kept where the document's context gives them their key meaning, less each entry that wraps
-  others or whose key material is not one string (ID-1), so `readableKeys` imports at most 20 keys a document and
-  Fedify's parse of it at most one per entry kept: loading an actor imports at most 40 keys. That bound holds only for
-  keys spelled as Mastodon and Fedify write them. Under a context Kopje does not recognize, or any other spelling
-  (either property or the key material under a compact or absolute IRI, an entry with its own `@context` or a `@nest`),
-  Fedify imports every key the document holds, bounded only by the document's limits (RES-2): one import per JSON value,
-  at most `MAX_JSON_NODES` (10,000) a parse; a document of RSA-2048 keys at the 1 MiB body limit holds about 2,260. Each
-  store of an actor from a fetched document writes at most 20 keys whatever its context (`MAX_PUBLIC_KEYS` in
-  `src/federation/key-entries.ts`, applied in `ownKeys` and `withVerifiedReference`); rows a Store import restores, and
-  rows stored before this bound, are kept as they are until the actor's next store (`test/key-entries.test.ts` ("imports
-  at most MAX_PUBLIC_KEYS keys of each form", "imports each kept key at most twice, at most MAX_PUBLIC_KEYS of each
-  form, whatever wrappers and arrays hold"), `test/inbox-key-forms.test.ts` ("the keys read per actor")). A request is
+  it, not fetched again. Of an actor's or a key's document, whatever its context, `actorProjection` keeps at most the
+  first `MAX_PUBLIC_KEYS` (10) entries of `publicKey` and of `assertionMethod` each, and imports each entry's key
+  material once, only within `KEY_PEM_CHARS` or `KEY_MULTIBASE_CHARS` (ID-1, RES-2), so it imports at most 20 keys a
+  document and Fedify's parse of it at most one per entry kept: reading an actor imports at most 40 keys. Each store of
+  an actor writes at most 20 keys (`MAX_PUBLIC_KEYS` in `src/federation/remote-actor.ts`, applied in `ownKeys` and
+  `withVerifiedReference`); rows a Store import restores, and rows stored before this bound, are kept as they are until
+  the actor's next store (`test/remote-actor-view.test.ts` ("imports the first MAX_PUBLIC_KEYS entries of each
+  property", "leaves out key material past its length limit before importing it"), `test/inbox-key-forms.test.ts` ("the
+  keys read per actor")). A request is
   verified at most twice: again only when a key the Store served fails, with the key resolved from the current document,
   through the request's loaders and memo (`verify` in `src/federation/inbound.ts`; `test/inbox-key-forms.test.ts`
   ("refuses a signature by a third key, verifying at most twice with one load")). _Enforced (main)_ for remote accounts'
@@ -7340,7 +7331,7 @@ so the Store isolate's 128 MB holds them together.
   503; when a Store call is refused (the instance key's creation, a JSON-LD context's cache write, or `full`
   maintenance) the address being resolved may finish its requests, and no later address starts
   (`test/mention-resolution-races.test.ts`; `test/mention-resolution.test.ts` ("stops at a Store
-  refusal of a JSON-LD context's cache write")). The scheduled backup's runner lease is refused in
+  refusal of the first address's actor read")). The scheduled backup's runner lease is refused in
   its transaction, so cron makes no S3 call and takes no dump freeze (an operator's rescue dump still works). Reads and
   sessions pass, so imported data can be read and the owner can sign in for the checks before publication. `publish` (an
   Access admin, or `IMPORT_TOKEN` while the Store has no

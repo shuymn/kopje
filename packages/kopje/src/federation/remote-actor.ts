@@ -1,4 +1,12 @@
-import { type DocumentLoader, exportSpki, FetchError, type RemoteDocument } from "@fedify/fedify";
+import {
+  type DocumentLoader,
+  exportSpki,
+  FetchError,
+  importMultibaseKey,
+  importPem,
+  preloadedContexts,
+  type RemoteDocument,
+} from "@fedify/fedify";
 import { type Actor, getActorTypeName, isActor, lookupObject, Multikey } from "@fedify/vocab";
 
 import { collectionValue } from "../domain/collection-requests";
@@ -7,14 +15,14 @@ import type { Handle, RemoteActorInput, RemoteFeaturePolicyInput } from "../doma
 import { hostDomain, normalizeDomain } from "../platform/domain-name";
 import { boundedHref, httpUrl } from "../platform/http-url";
 import { DOMAIN_BYTES, isRemoteUsername, isStorableActorId, REMOTE_USERNAME_LIMIT } from "../platform/identity-bounds";
+import { withinJsonBounds } from "../platform/json-bounds";
 import { railsBlank } from "../platform/rails-blank";
 import { railsBoolean } from "../platform/rails-boolean";
 import { storedDisplayName, storedProfileDescription, storedProfileUrl, storedText } from "../platform/stored-bounds";
 import { sanitizeRemoteBio } from "../security/html";
 import { isObject, railsTime } from "./json-shapes";
-import { MAX_PUBLIC_KEYS, readableKeys } from "./key-entries";
 import { remoteDescription } from "./lang-string";
-import { isTransientLoadError, loadFailureOf } from "./loader";
+import { isTransientLoadError, RefusedFetchError } from "./loader";
 import { emojiCandidates } from "./remote-emoji";
 import { policyHalf } from "./remote-status";
 
@@ -43,13 +51,13 @@ export type FetchedActor =
 
 // Loads the actor at uri. The document is loaded once through `loader` and handed to lookupObject, which therefore
 // never falls back to its own WebFinger lookup (that would fetch outside the safe loader). An actor whose id is not
-// exactly uri is unusable.
+// exactly uri is unusable. Its read loads no JSON-LD context (readActor), so `_contextLoader` is not called.
 export async function fetchActor(
   uri: string,
   loader: DocumentLoader,
-  contextLoader: DocumentLoader,
+  _contextLoader: DocumentLoader,
 ): Promise<FetchedActor> {
-  const loaded = await loadActor(uri, loader, contextLoader);
+  const loaded = await loadActor(uri, loader, _contextLoader);
   return loaded.kind === "ok"
     ? { kind: "ok", actor: loaded.actor, input: await remoteActorInput(loaded.actor, loaded.document) }
     : loaded;
@@ -62,7 +70,7 @@ type ReadActor = { kind: "ok"; actor: Actor; document: unknown } | { kind: "tran
 export async function loadActor(
   uri: string,
   loader: DocumentLoader,
-  contextLoader: DocumentLoader,
+  _contextLoader: DocumentLoader,
 ): Promise<ReadActor | Extract<FetchedActor, { kind: "gone" }>> {
   let remote: RemoteDocument;
   try {
@@ -74,23 +82,18 @@ export async function loadActor(
     }
     return { kind: isTransientLoadError(error) ? "transient" : "unusable" };
   }
-  return readActor(uri, remote, contextLoader);
+  return readActor(uri, remote);
 }
 
-// The members of an actor document Fedify is handed, by their literal spelling, each with what reads it from Fedify's
-// object (test-node/actor-members.test.ts holds every Actor property remote-actor.ts and inbound.ts read to an entry).
-// Fedify 2.4.5 expands the document before it reads a member, so it reads a member by its IRI whatever the spelling,
-// and fails the whole actor on one it cannot decode (an `icon` that is not an Image, an unreadable `updated`, an
-// invalid language map), where Mastodon 4.7 reads every member by its literal spelling (`@json[...]`) and stores the
-// account. Every member outside this inventory, in any spelling, is read from the document's JSON by spelling
-// (profileUrl, profileImage, collection-requests.ts collectionUri and namedMove, sharedInboxUri, claimedHandle,
-// emojiCandidates, remoteActorInput's flags) or not at all. So the literal top-level `movedTo` is never handed to
-// Fedify; a kept member a context maps to `as:movedTo` still is, and Kopje reads no move from it (namedMove reads the
-// literal key alone, as Mastodon does).
+// The members of an actor or key document Fedify is handed (actorProjection), by their literal spelling, each with what
+// reads it from Fedify's object (test-node/actor-members.test.ts holds every Actor property remote-actor.ts and
+// inbound.ts read to an entry). Every member outside this inventory, in any spelling, is read from the document's JSON
+// by spelling (profileUrl, profileImage, collection-requests.ts collectionUri and namedMove, sharedInboxUri,
+// claimedHandle, emojiCandidates, remoteActorInput's flags) or not at all.
 const FEDIFY_MEMBERS: Readonly<Record<string, string>> = {
-  "@context": "JSON-LD expansion",
+  "@context": "ACTOR_VIEW_CONTEXT, never the document's own",
   id: "lookupObject's id check (ID-2), readActor",
-  type: "Fedify's dispatch to an Actor class, getActorTypeName",
+  type: "Fedify's dispatch to an Actor or key class, getActorTypeName",
   preferredUsername: "claimedHandle",
   inbox: "remoteActorInput",
   name: "remoteActorInput",
@@ -98,50 +101,316 @@ const FEDIFY_MEMBERS: Readonly<Record<string, string>> = {
   alsoKnownAs: "inbound.ts Move",
   publicKey: "ownKeys; the HTTP signature's and the LD signature's key (ID-1)",
   assertionMethod: "ownKeys; the author proof's key (ID-1)",
-  owner: "a key document at the key's URL (actorViewLoader): its owner",
-  controller: "a Multikey document at the key's URL: its controller",
-  publicKeyPem: "a key document at the key's URL: the key",
-  publicKeyMultibase: "a Multikey document at the key's URL: the key",
+  owner: "a key entry's or a key document's owner",
+  controller: "a Multikey entry's controller",
+  publicKeyPem: "a legacy key's material",
+  publicKeyMultibase: "a Multikey's material",
 };
 
-// The only form of an actor document Fedify is handed (readActor, actorViewLoader, author-proof.ts verifyAuthorProof):
-// a shallow copy holding the members of FEDIFY_MEMBERS the document has, by their literal spelling, and nothing else
-// (no `@id`, `@type` or other keyword spelling: Mastodon reads `id` and `type`). Leaving a member out never grants
-// anything: the id Fedify checks (ID-2) and the keys it finds (ID-1) are the document's own, or none. A kept member
-// Fedify cannot decode still refuses the actor (docs/mastodon-deviations.md). Anything that is not an object is
-// returned as it is.
-export function fedifyActorView(document: unknown): unknown {
-  if (!isObject(document)) {
-    return document;
+const AS_CONTEXT = "https://www.w3.org/ns/activitystreams";
+const SECURITY_CONTEXT = "https://w3id.org/security/v1";
+
+// The one context of every projection: preloaded documents and inline definitions only, no scoped context, and no
+// base, so no relative IRI is resolved (RES-2; test/remote-actor-view.test.ts holds it to that).
+export const ACTOR_VIEW_CONTEXT = [
+  AS_CONTEXT,
+  SECURITY_CONTEXT,
+  {
+    "@base": null,
+    Key: "sec:Key",
+    Multikey: "sec:Multikey",
+    assertionMethod: { "@id": "sec:assertionMethod", "@type": "@id", "@container": "@set" },
+    controller: { "@id": "sec:controller", "@type": "@id" },
+    publicKeyMultibase: { "@id": "sec:publicKeyMultibase", "@type": "sec:multibase" },
+  },
+] as const;
+
+// Mastodon's ProcessAccountService::MAX_PUBLIC_KEYS (v4.7.5): it takes that many entries of each key property,
+// references and nulls counted, before it reads any.
+export const MAX_PUBLIC_KEYS = 10;
+// Mastodon's ALSO_KNOWN_AS_HARD_LIMIT (v4.7.5): the aliases it reads.
+export const MAX_ALIASES = 256;
+// The longest key material imported, in UTF-16 code units (RES-2, docs/mastodon-deviations.md): an RSA-16384 PEM is
+// about 2,900, an RSA-11776 Multikey 2,033 digits.
+export const KEY_PEM_CHARS = 8192;
+export const KEY_MULTIBASE_CHARS = 2048;
+
+// The importer of each key form: Fedify's, which its parser calls again on what is kept.
+export type KeyImporters = {
+  pem: (material: string) => Promise<unknown>;
+  multibase: (material: string) => Promise<unknown>;
+};
+const FEDIFY_IMPORTERS: KeyImporters = { pem: importPem, multibase: importMultibaseKey };
+
+// Each type a form is read in: the compact name, the prefixed name and the full IRI (docs/mastodon-deviations.md),
+// mapped to the compact name ACTOR_VIEW_CONTEXT defines.
+function spellings(names: readonly string[], prefix: string, base: string): ReadonlyMap<string, string> {
+  return new Map(
+    names.flatMap((n): [string, string][] => [
+      [n, n],
+      [`${prefix}:${n}`, n],
+      [`${base}${n}`, n],
+    ]),
+  );
+}
+const ACTOR_TYPES = spellings(["Application", "Group", "Organization", "Person", "Service"], "as", `${AS_CONTEXT}#`);
+const MULTIKEY_TYPES = spellings(["Multikey"], "sec", "https://w3id.org/security#");
+const LEGACY_KEY_TYPES = spellings(["Key", "CryptographicKey"], "sec", "https://w3id.org/security#");
+
+// The compact name of the first string of `value` (a string or an array) that is one of the form's spellings.
+function typeOf(value: unknown, kinds: ReadonlyMap<string, string>): string | undefined {
+  for (const type of Array.isArray(value) ? value : [value]) {
+    if (typeof type === "string" && kinds.has(type)) {
+      return kinds.get(type);
+    }
   }
-  return Object.fromEntries(Object.entries(document).filter(([key]) => Object.hasOwn(FEDIFY_MEMBERS, key)));
+  return undefined;
 }
 
-// `loader` answering each document as fedifyActorView gives it: the loader Fedify is handed where it loads documents
-// itself (inbound.ts verifyHttpSignature: a key it fetches, at the key's URL or as its owner's document). A key
-// document keeps what Fedify reads of it (FEDIFY_MEMBERS: its id, type, owner or controller and key).
+const absent = (value: unknown): boolean => value === undefined || value === null;
+
+// An absolute http(s) IRI, as written; else undefined (a relative one can match no key id or actor).
+function iri(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    (value.startsWith("https://") || value.startsWith("http://")) &&
+    URL.canParse(value)
+    ? value
+    : undefined;
+}
+
+// Mastodon's value_or_id: an object's `id`, else the value.
+const valueOrId = (value: unknown): unknown => (isObject(value) ? value.id : value);
+
+// Whether a root @context is, or as an array includes, `url` (Mastodon's equals_or_includes?).
+function includes(context: unknown, url: string): boolean {
+  return Array.isArray(context) ? context.includes(url) : context === url;
+}
+
+// The personal inbox an actor document names, as Mastodon 4.7.5's valid_collection_uri picks it
+// (process_account_service.rb:235-243): the first entry of an array, an object's `id`, an absolute http(s) IRI, as the
+// URL parser writes it. `href` is that URL within INBOX_URL_LIMIT; `overLong` that it is past it, which by Kopje's
+// policy makes the actor unusable (remoteActorInput), since nothing could be delivered to it. Any other value is no
+// inbox, and the account is stored without one, as Mastodon stores ''.
+function projectedInbox(value: unknown): { href: string | undefined; overLong: boolean } {
+  const url = iri(valueOrId(Array.isArray(value) ? value[0] : value));
+  if (url === undefined) {
+    return { href: undefined, overLong: false };
+  }
+  const href = new URL(url).href;
+  return href.length <= INBOX_URL_LIMIT ? { href, overLong: false } : { href: undefined, overLong: true };
+}
+
+const REFUSED = Symbol("refused");
+
+// A text member (name, summary, preferredUsername) as Mastodon reads `(@json[name] || '')`: a string; null, false or
+// absent is none; an array of strings, its nulls left out, is read as Fedify reads it (its first value,
+// docs/mastodon-deviations.md); any other value is REFUSED (Mastodon's save fails on a Hash).
+function textMember(value: unknown): string | string[] | undefined | typeof REFUSED {
+  if (absent(value) || value === false) {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const strings = value.filter((entry) => entry !== null);
+    if (!strings.every((entry) => typeof entry === "string")) {
+      return REFUSED;
+    }
+    return strings.length === 0 ? undefined : strings;
+  }
+  return REFUSED;
+}
+
+async function imports(importer: (material: string) => Promise<unknown>, material: string): Promise<boolean> {
+  try {
+    await importer(material);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type Projected = Record<string, unknown>;
+
+// An embedded legacy key, as Mastodon's legacy_public_keys reads it (process_account_service.rb:386-396): a reference
+// (an IRI) is kept as one; an object only with its literal `owner` the actor, an IRI `id` and a string `publicKeyPem`
+// within KEY_PEM_CHARS that Fedify imports. Its `type` is not read.
+async function legacyEntry(entry: unknown, actor: string, importers: KeyImporters): Promise<unknown> {
+  if (typeof entry === "string") {
+    return iri(entry);
+  }
+  if (!isObject(entry) || entry.owner !== actor) {
+    return undefined;
+  }
+  const id = iri(entry.id);
+  const pem = entry.publicKeyPem;
+  if (
+    id === undefined ||
+    typeof pem !== "string" ||
+    pem.length > KEY_PEM_CHARS ||
+    !(await imports(importers.pem, pem))
+  ) {
+    return undefined;
+  }
+  return { id, type: "Key", owner: actor, publicKeyPem: pem };
+}
+
+// An embedded Multikey, as Mastodon's fep_521a_public_keys reads it (process_account_service.rb:419-427): a reference
+// is kept as one; an object only typed Multikey, with its literal `controller` the actor, an IRI `id` and a string
+// `publicKeyMultibase` within KEY_MULTIBASE_CHARS that Fedify imports.
+async function multikeyEntry(entry: unknown, actor: string, importers: KeyImporters): Promise<unknown> {
+  if (typeof entry === "string") {
+    return iri(entry);
+  }
+  if (!isObject(entry) || typeOf(entry.type, MULTIKEY_TYPES) === undefined || entry.controller !== actor) {
+    return undefined;
+  }
+  const id = iri(entry.id);
+  const material = entry.publicKeyMultibase;
+  if (
+    id === undefined ||
+    typeof material !== "string" ||
+    material.length > KEY_MULTIBASE_CHARS ||
+    !(await imports(importers.multibase, material))
+  ) {
+    return undefined;
+  }
+  return { id, type: "Multikey", controller: actor, publicKeyMultibase: material };
+}
+
+// The first MAX_PUBLIC_KEYS entries of a key property (a single value is one), nulls counted, each read by `read`.
+async function keyEntries(value: unknown, read: (entry: unknown) => Promise<unknown>): Promise<unknown[] | undefined> {
+  if (absent(value)) {
+    return undefined;
+  }
+  const kept: unknown[] = [];
+  for (const entry of (Array.isArray(value) ? value : [value]).slice(0, MAX_PUBLIC_KEYS)) {
+    const projected = absent(entry) ? undefined : await read(entry);
+    if (projected !== undefined) {
+      kept.push(projected);
+    }
+  }
+  return kept;
+}
+
+// The members given a value, each one FEDIFY_MEMBERS lists.
+function defined(members: Projected): Projected {
+  return Object.fromEntries(
+    Object.entries(members).filter(([key, value]) => value !== undefined && Object.hasOwn(FEDIFY_MEMBERS, key)),
+  );
+}
+
+// The only form of an actor or key document Fedify is handed (readActor, actorViewLoader, author-proof.ts
+// verifyAuthorProof), docs/threat-model.md RES-2 and ID-1: each member of FEDIFY_MEMBERS read by its literal spelling,
+// as Mastodon 4.7.5 reads it, under ACTOR_VIEW_CONTEXT; no context the document supplies, root or nested, is applied.
+// Its root @context only admits it. {} (no id: Fedify reads nothing) for any other document. In order:
+//   - past the JSON bounds (RES-2): {};
+//   - an actor (its type, or an array's first matching string, an actor type in any of its spellings): admitted when
+//     its root @context includes ActivityStreams (Mastodon's supported_context?) and its id is an absolute http(s) IRI;
+//     its text members as textMember reads them (one REFUSED refuses the actor); its inbox as projectedInbox reads it;
+//     the first MAX_ALIASES aliases that are IRIs, an object's `id` included; the first MAX_PUBLIC_KEYS entries of
+//     each key property (legacyEntry, multikeyEntry);
+//   - a document typed Multikey without a legacy key type: {} (Fedify's HTTP key lookup asks for a CryptographicKey);
+//   - any other document, as Mastodon's FetchRemoteKeyService admits a key: a root @context including ActivityStreams,
+//     or security/v1 with an `owner`; an IRI `id`, an IRI owner (value_or_id) and a string publicKeyPem within
+//     KEY_PEM_CHARS that Fedify imports; its type is not read.
+// Key material's length is checked before it is imported, so at most 2 × MAX_PUBLIC_KEYS imports per projection, each
+// within its cap. Strings are copied and every object is new: the document is never changed or shared.
+export async function actorProjection(
+  document: unknown,
+  importers: KeyImporters = FEDIFY_IMPORTERS,
+): Promise<Projected> {
+  if (!isObject(document) || !withinJsonBounds(document)) {
+    return {};
+  }
+  const context = document["@context"];
+  const actorType = typeOf(document.type, ACTOR_TYPES);
+  if (actorType !== undefined) {
+    const id = iri(document.id);
+    if (!includes(context, AS_CONTEXT) || id === undefined) {
+      return {};
+    }
+    const name = textMember(document.name);
+    const summary = textMember(document.summary);
+    const username = textMember(document.preferredUsername);
+    if (name === REFUSED || summary === REFUSED) {
+      return {};
+    }
+    const aliases = document.alsoKnownAs;
+    return defined({
+      "@context": ACTOR_VIEW_CONTEXT,
+      id,
+      type: actorType,
+      // A preferredUsername in another shape is none: the handle is then read from `webfinger` (claimedHandle).
+      preferredUsername: username === REFUSED ? undefined : username,
+      inbox: projectedInbox(document.inbox).href,
+      name,
+      summary,
+      alsoKnownAs: absent(aliases)
+        ? undefined
+        : (Array.isArray(aliases) ? aliases : [aliases])
+            .slice(0, MAX_ALIASES)
+            .map((alias) => iri(valueOrId(alias)))
+            .filter((alias) => alias !== undefined),
+      publicKey: await keyEntries(document.publicKey, (entry) => legacyEntry(entry, id, importers)),
+      assertionMethod: await keyEntries(document.assertionMethod, (entry) => multikeyEntry(entry, id, importers)),
+    });
+  }
+  if (typeOf(document.type, MULTIKEY_TYPES) !== undefined && typeOf(document.type, LEGACY_KEY_TYPES) === undefined) {
+    return {};
+  }
+  if (!(includes(context, AS_CONTEXT) || (includes(context, SECURITY_CONTEXT) && !absent(document.owner)))) {
+    return {};
+  }
+  const id = iri(document.id);
+  const owner = iri(valueOrId(document.owner));
+  const pem = document.publicKeyPem;
+  if (
+    id === undefined ||
+    owner === undefined ||
+    typeof pem !== "string" ||
+    pem.length > KEY_PEM_CHARS ||
+    !(await imports(importers.pem, pem))
+  ) {
+    return {};
+  }
+  return { "@context": ACTOR_VIEW_CONTEXT, id, type: "Key", owner, publicKeyPem: pem };
+}
+
+// Fedify's preloaded contexts, and nothing else: no fetch, no shared cache. The context loader of every read of a
+// projection, which names no other.
+export const preloadedContextLoader: DocumentLoader = (url) => {
+  const document = preloadedContexts[url];
+  return document === undefined
+    ? Promise.reject(new RefusedFetchError(new URL(url), "Not a preloaded JSON-LD context"))
+    : Promise.resolve({ document, documentUrl: url, contextUrl: null });
+};
+
+// `loader` answering each document as actorProjection gives it: the loader Fedify is handed where it loads documents
+// itself (inbound.ts verifyHttpSignature: a key it fetches, at the key's URL or as its owner's document).
 export function actorViewLoader(loader: DocumentLoader): DocumentLoader {
   return async (url, options) => {
     const remote = await loader(url, options);
-    return { ...remote, document: fedifyActorView(remote.document) };
+    return { ...remote, document: await actorProjection(remote.document) };
   };
 }
 
-// An actor document as served at `uri`, parsed by Fedify's lookupObject over a loader that answers its view
-// (fedifyActorView) alone: nothing is fetched but its JSON-LD contexts, through `contextLoader`. lookupObject asks its
-// loader only for the URI it was given (as it parses it: without verifyPortableObject it takes no portable path), and
-// never falls back to its own WebFinger lookup, which would fetch outside the safe loader. An actor whose id is not
-// exactly uri is unusable. The document answered is the one served.
-async function readActor(uri: string, served: RemoteDocument, contextLoader: DocumentLoader): Promise<ReadActor> {
-  const view = { ...served, document: fedifyActorView(served.document) };
+// An actor document as served at `uri`, parsed by Fedify's lookupObject over a loader that answers its projection
+// (actorProjection) alone, its contexts the preloaded ones: nothing is fetched. lookupObject asks its loader only for
+// the URI it was given (as it parses it: without verifyPortableObject it takes no portable path), and never falls back
+// to its own WebFinger lookup, which would fetch outside the safe loader. An actor whose id is not exactly uri is
+// unusable. The document answered is the one served.
+async function readActor(uri: string, served: RemoteDocument): Promise<Exclude<ReadActor, { kind: "transient" }>> {
+  const view = { ...served, document: await actorProjection(served.document) };
   let object: unknown;
   try {
-    object = await lookupObject(uri, { documentLoader: () => Promise.resolve(view), contextLoader });
-  } catch (error) {
-    // A JSON-LD context that failed to load for a reason that may pass is transient too; only a document that
-    // cannot be read as served is unusable.
-    const failure = loadFailureOf(error);
-    return { kind: failure !== undefined && isTransientLoadError(failure) ? "transient" : "unusable" };
+    object = await lookupObject(uri, {
+      documentLoader: () => Promise.resolve(view),
+      contextLoader: preloadedContextLoader,
+    });
+  } catch {
+    return { kind: "unusable" };
   }
   if (!isActor(object) || object.id?.href !== uri) {
     return { kind: "unusable" };
@@ -150,22 +419,21 @@ async function readActor(uri: string, served: RemoteDocument, contextLoader: Doc
 }
 
 // The actor document an activity embeds (an Update(Person)'s object, docs/threat-model.md ID-1), read as a fetched one
-// is: its key entries as the safe loader reads a fetched document's (key-entries.ts readableKeys), then readActor and
-// remoteActorInput. It is served under the actor's URI with the activity's @context before its own (`context`), as
-// JSON-LD nests the object in the activity and Mastodon reads it under the activity's compacted context. Nothing is
-// fetched but its JSON-LD contexts, through the request's context loader and budget (RES-6); its size is the
-// activity's (inbound.ts parseActivity, RES-2). Unusable: no actor of exactly `uri`, or one remoteActorInput refuses.
+// is: readActor, then remoteActorInput. It is served under the actor's URI with the activity's @context before its own
+// (`context`), as JSON-LD nests the object in the activity and Mastodon reads it under the activity's compacted
+// context, so actorProjection's envelope check sees the activity's ActivityStreams URL. Nothing is fetched, and no
+// JSON-LD context is loaded (`_contextLoader` is not called); its size is the activity's (inbound.ts parseActivity,
+// RES-2). Unusable: no actor of exactly `uri`, or one remoteActorInput refuses.
 export async function readEmbeddedActor(
   uri: string,
   object: Record<string, unknown>,
   context: unknown,
-  contextLoader: DocumentLoader,
+  _contextLoader: DocumentLoader,
 ): Promise<{ kind: "ok"; input: RemoteActorInput } | { kind: "transient" } | { kind: "unusable" }> {
   const own = object["@context"];
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value]);
   const document = { ...object, "@context": own === undefined ? context : [...list(context), ...list(own)] };
-  const served = { contextUrl: null, documentUrl: uri, document: await readableKeys(document) };
-  const read = await readActor(uri, served, contextLoader);
+  const read = await readActor(uri, { contextUrl: null, documentUrl: uri, document });
   if (read.kind !== "ok") {
     return read;
   }
@@ -426,12 +694,12 @@ export async function remoteActorInput(actor: Actor, document: unknown): Promise
   if (claim === null) {
     return null;
   }
-  const inboxUrl = httpUrl(actor.inboxId?.href ?? null)?.href ?? null;
-  // By Kopje's policy, an over-long inbox makes the actor unusable (nothing could be delivered to it); an over-long
-  // shared inbox is none (sharedInboxUri), so its personal inbox is used.
-  if (inboxUrl !== null && inboxUrl.length > INBOX_URL_LIMIT) {
+  // By Kopje's policy, an over-long inbox makes the actor unusable (projectedInbox, which actorProjection reads the
+  // same member with); an over-long shared inbox is none (sharedInboxUri), so its personal inbox is used.
+  if (projectedInbox(isObject(document) ? document.inbox : undefined).overLong) {
     return null;
   }
+  const inboxUrl = httpUrl(actor.inboxId?.href ?? null)?.href ?? null;
   const json = isObject(document) ? document : {};
   const avatar = profileImage(json.icon);
   const header = profileImage(json.image);

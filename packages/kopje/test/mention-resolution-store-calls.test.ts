@@ -196,7 +196,9 @@ describe("what one resolution shares", () => {
     expect(generated).toBe(1);
   });
 
-  it("reads an uncached JSON-LD context once, then from the cache (U5)", async () => {
+  // An actor is read by its projection (remote-actor.ts actorProjection), which loads no context it names: the
+  // context is never fetched, and the resolution makes no context-cache call.
+  it("reads an actor naming an uncached JSON-LD context without loading it (U5)", async () => {
     const w = await mentionWorld();
     const context = "https://contexts.example/ns.jsonld";
     w.t.web.serve(
@@ -204,39 +206,13 @@ describe("what one resolution shares", () => {
       { "@context": { kopjeTest: "https://contexts.example/ns#kopjeTest" } },
       "application/ld+json",
     );
-    for (const [name, host] of [
-      ["bob", "mastodon.example"],
-      ["carol", "other.example"],
-    ] as const) {
-      const actor = await plainActor(w.t.web, name, host);
-      actor.document["@context"] = [...(actor.document["@context"] as unknown[]), context];
-      w.t.web.serve(actor.uri, actor.document);
-    }
-    await posted(w.post({ status: "@bob@mastodon.example" }));
-    expect(w.calls()).toEqual([
-      "instanceDomain",
-      "postMentionGate",
-      "actorState",
-      "kvGet",
-      "fetchRefused",
-      "kvSet",
-      // The document is read once more against the context, now from the cache.
-      "kvGet",
-      "fetchRefused",
-      "postStatus",
-    ]);
-    expect(w.t.web.fetched.filter((url) => url === context)).toHaveLength(1);
-    w.reset();
-    await posted(w.post({ status: "@carol@other.example" }));
-    expect(w.calls()).toEqual([
-      "instanceDomain",
-      "postMentionGate",
-      "actorState",
-      "kvGet",
-      "kvGet",
-      "fetchRefused",
-      "postStatus",
-    ]);
+    const actor = await plainActor(w.t.web, "bob", "mastodon.example");
+    actor.document["@context"] = [...(actor.document["@context"] as unknown[]), context];
+    w.t.web.serve(actor.uri, actor.document);
+    const status = await posted(w.post({ status: "@bob@mastodon.example" }));
+    expect(status.mentions.map((m) => m.acct)).toEqual(["bob@mastodon.example"]);
+    expect(w.calls()).toEqual(PLAIN);
+    expect(w.t.web.fetched).toContain(actor.uri);
     expect(w.t.web.fetched).not.toContain(context);
   });
 });

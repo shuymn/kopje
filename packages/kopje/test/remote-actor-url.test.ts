@@ -6,7 +6,7 @@ import { Db } from "../src/db/sql";
 import { KEY_REFRESH_MS } from "../src/domain/inbox";
 import { suspendRemote } from "../src/domain/remote-suspension";
 import { processInbox } from "../src/federation/inbox";
-import { fedifyActorView, profileUrl, remoteActorInput } from "../src/federation/remote-actor";
+import { actorProjection, profileUrl, remoteActorInput } from "../src/federation/remote-actor";
 import { httpUrl } from "../src/platform/http-url";
 import { PROFILE_URL_LIMIT } from "../src/platform/stored-bounds";
 import { announcementHarness } from "./announcement-helpers";
@@ -105,7 +105,7 @@ describe("the candidate Mastodon 4.7.5 chooses (#1734)", () => {
         inbox: `${A}/inbox`,
         url: row.value,
       };
-      const input = await remoteActorInput(await Person.fromJsonLd(fedifyActorView(document)), document);
+      const input = await remoteActorInput(await Person.fromJsonLd(await actorProjection(document)), document);
       expect(input?.url, JSON.stringify(row.value)).toBe(profileUrl(row.value, new URL(A)));
     }
   });

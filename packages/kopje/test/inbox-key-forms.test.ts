@@ -2,6 +2,7 @@ import { exportMultibaseKey, importSpki } from "@fedify/fedify";
 import { Person } from "@fedify/vocab";
 import { describe, expect, it } from "vitest";
 
+import { MAX_ALIASES } from "../src/federation/remote-actor";
 import { handleQueue } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
@@ -360,7 +361,7 @@ describe("the keys read per actor (ID-1, RES-6)", () => {
     t.web.serve(litepub, { "@context": carol.document["@context"] }, "application/ld+json");
     t.web.serve(uri, {
       ...carol.document,
-      "@context": [litepub, { "@language": "und" }],
+      "@context": [AS, litepub, { "@language": "und" }],
       publicKey: elevenKeys(carol.actor),
       assertionMethod: elevenMultikeys(uri, await exportMultibaseKey(carol.ed.publicKey)).slice(0, 10),
     });
@@ -371,17 +372,17 @@ describe("the keys read per actor (ID-1, RES-6)", () => {
     expect(stored).toHaveLength(20);
     const eleventh = await signedInit(carol.actor, "/inbox", follow(carol.actor), { keyId: `${uri}#key-10` });
     expect(await fedifyAlone(t.web, eleventh)).toMatchObject({ verified: true });
-    expect(await t.refusals(eleventh)).toEqual({
-      status: 401,
-      refused: [[{ event: "kopje.inbox.refused", status: 401, reason: "not-key-owner" }]],
-    });
+    // The projection Fedify's own key fetch reads holds the first ten alone, so the eleventh is not found.
+    expect(await t.refusals(eleventh)).toEqual({ status: 401, refused: INVALID });
     expect(await keys(t.store)).toEqual(stored);
     expect(await follows(t.store)).toHaveLength(1);
   });
 });
 
 describe("a document whose context gives publicKey another meaning (ID-1, ID-4)", () => {
-  it("applies a Move whose target lists the mover as its eleventh alias under publicKey, its document kept whole", async () => {
+  // The target's aliases are its literal alsoKnownAs, as Mastodon reads them (remote-actor.ts actorProjection): a
+  // context that maps publicKey to as:alsoKnownAs makes none of its values an alias.
+  it("refuses a Move whose target lists the mover only under publicKey, its document kept whole", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const carol = await mastodonActor(t.web, "carol", { origin: "https://new.example", key: 2 });
@@ -401,15 +402,39 @@ describe("a document whose context gives publicKey another meaning (ID-1, ID-4)"
     expect(await t.post(bob, follow(bob))).toBe(202);
     const move = { "@context": AS, id: `${bob.uri}#moves/1`, type: "Move", actor: bob.uri, object: bob.uri };
     const logged = await loggedRefusals(() => t.post(bob, { ...move, target: carol.uri }));
-    expect(logged).toEqual({ status: 202, refused: [] });
+    expect(logged.status).toBe(202);
+    expect(logged.refused).toEqual([]);
+    expect(t.web.fetched).toContain(carol.uri);
     const [moved] = await sql<{ moved: string | null }>(
       t.store,
       "SELECT m.uri AS moved FROM accounts a LEFT JOIN accounts m ON m.id = a.moved_to_account_id WHERE a.uri = ?",
       bob.uri,
     );
-    expect(moved).toEqual({ moved: carol.uri });
-    const [raw] = await sql<{ raw: string }>(t.store, "SELECT raw FROM accounts WHERE uri = ?", carol.uri);
-    expect((JSON.parse(raw!.raw) as { publicKey: unknown }).publicKey).toEqual(aliases);
+    expect(moved).toEqual({ moved: null });
+  });
+
+  // Mastodon reads the first ALSO_KNOWN_AS_HARD_LIMIT (MAX_ALIASES) aliases.
+  it.each([
+    ["applies a Move whose target lists the mover as its last alias read", MAX_ALIASES - 1, true],
+    ["refuses a Move whose target lists the mover past the aliases read", MAX_ALIASES, false],
+  ])("%s", async (_, position, applied) => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    const carol = await mastodonActor(t.web, "carol", { origin: "https://new.example", key: 2 });
+    const aliases = [...Array.from({ length: position }, (_, i) => `https://other.example/users/${i}`), bob.uri];
+    t.web.serve(carol.uri, { ...carol.document, alsoKnownAs: aliases });
+    expect(await t.post(bob, follow(bob))).toBe(202);
+    const move = { "@context": AS, id: `${bob.uri}#moves/1`, type: "Move", actor: bob.uri, object: bob.uri };
+    const logged = await loggedRefusals(() => t.post(bob, { ...move, target: carol.uri }));
+    expect(logged.status).toBe(202);
+    expect(logged.refused).toEqual([]);
+    expect(t.web.fetched).toContain(carol.uri);
+    const [moved] = await sql<{ moved: string | null }>(
+      t.store,
+      "SELECT m.uri AS moved FROM accounts a LEFT JOIN accounts m ON m.id = a.moved_to_account_id WHERE a.uri = ?",
+      bob.uri,
+    );
+    expect(moved).toEqual({ moved: applied ? carol.uri : null });
   });
 });
 

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResolvedAddress } from "../src/domain/mention-addresses";
 import { postStatus } from "../src/domain/scheduled-statuses";
 import { publishScheduled } from "../src/jobs/scheduled";
+import { storeMaintenanceError } from "../src/platform/store-errors";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -240,27 +241,22 @@ describe("an address that does not resolve (P4)", () => {
     expect(await sql(w.t.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 0 }]);
   });
 
-  it("stops at a Store refusal of a JSON-LD context's cache write, which Fedify swallows (T7, OPS-8)", async () => {
-    const w = await mentionWorld();
-    const context = "https://contexts.example/ns.jsonld";
-    w.t.web.serve(
-      context,
-      { "@context": { kopjeTest: "https://contexts.example/ns#kopjeTest" } },
-      "application/ld+json",
+  // OPS-8: a Store call refused for maintenance while an address resolves (here the first address's actorState, made
+  // after its WebFinger answer) stops the resolution: no later address starts. The same fixture without the refusal
+  // reaches the second address.
+  it.each([
+    ["stops at a Store refusal of the first address's actor read (T7, OPS-8)", true],
+    ["reaches the second address without the refusal (T7, OPS-8)", false],
+  ])("%s", async (_name, refused) => {
+    const w = await mentionWorld(
+      refused ? { wrap: failingOnce("actorState", () => storeMaintenanceError("maintenance")) } : {},
     );
-    const eve = await plainActor(w.t.web, "eve", "first.example");
-    eve.document["@context"] = [...(eve.document["@context"] as unknown[]), context];
-    w.t.web.serve(eve.uri, eve.document);
+    await plainActor(w.t.web, "eve", "first.example");
     await plainActor(w.t.web, "bob");
-    const held = hold(w, webfinger("eve", "first.example"));
-    const response = w.post({ status: "@eve@first.example @bob@mastodon.example" });
-    await held.reached;
-    await w.t.store.setMaintenance(BUILD, true);
-    held.release();
-    expect((await response).status).toBe(503);
-    // The guarded branch ran: the context was fetched, and its cache write refused.
-    expect(w.t.web.fetched).toContain(context);
-    expect(w.t.web.fetched).not.toContain(webfinger("bob", "mastodon.example"));
+    const status = await posted(w.post({ status: "@eve@first.example @bob@mastodon.example" }));
+    expect(w.t.web.fetched[0]).toBe(webfinger("eve", "first.example"));
+    expect(w.t.web.fetched.includes(webfinger("bob", "mastodon.example"))).toBe(!refused);
+    expect(accts(status)).toEqual(refused ? [] : ["bob@mastodon.example", "eve@first.example"]);
   });
 });
 

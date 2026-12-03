@@ -569,51 +569,61 @@ describe("the retraction cap does not stop a deletion (ID-7, RES-4)", () => {
   });
 });
 
-describe("remote fetches: transient contexts and the request budget (RES-6)", () => {
-  it("answers 503 while a JSON-LD context of the actor fails transiently, then applies the Update", async () => {
+// `document` served at `url` behind `hops` same-origin redirects (`url`, `url-1`, …): the URLs fetched, hops + 1. An
+// actor's or a key's document is read by its projection, which loads no context (remote-actor.ts actorProjection), so
+// the budget is spent here by documents and their redirects alone, each load within MAX_REDIRECTS.
+function behind(web: RemoteWeb, url: string, hops: number, document: unknown): string[] {
+  const urls = Array.from({ length: hops + 1 }, (_, i) => (i === 0 ? url : `${url}-${i}`));
+  for (let i = 0; i < hops; i++) {
+    web.redirect(urls[i]!, urls[i + 1]!);
+  }
+  web.serve(urls[hops]!, document);
+  return urls;
+}
+
+describe("remote fetches: transient documents and the request budget (RES-6)", () => {
+  it("answers 503 while the actor's document fails transiently, then applies the Update", async () => {
     const t = await setup();
-    const context = "https://ctx.example/ns";
     const bob = await mastodonActor(t.web, "bob");
     await t.post(bob, follow(bob));
-    // The key is verified from the Store; only the actor's fresh document needs the context.
-    const updated = {
-      ...bob.document,
-      name: "Bob 2",
-      "@context": [...(bob.document["@context"] as unknown[]), context],
-    };
-    t.web.serve(bob.uri, updated);
-    t.web.fail(context, 503);
-    const update = { "@context": AS, id: nextId(bob), type: "Update", actor: bob.uri, object: updated };
+    // The key is verified from the Store; an Update naming the actor by reference fetches its document.
+    t.web.fail(bob.uri, 503);
+    const update = { "@context": AS, id: nextId(bob), type: "Update", actor: bob.uri, object: bob.uri };
+    t.web.fetched.length = 0;
     expect(await t.post(bob, update)).toBe(503);
-    t.web.serve(context, { "@context": { extra: "https://ctx.example/ns#extra" } }, "application/ld+json");
+    expect(t.web.fetched).toEqual([bob.uri]);
+    t.web.serve(bob.uri, { ...bob.document, name: "Bob 2" });
     expect(await t.post(bob, update)).toBe(202);
     expect(await sql(t.store, "SELECT display_name FROM accounts WHERE uri = ?", bob.uri)).toEqual([
       { display_name: "Bob 2" },
     ]);
   });
 
-  it("answers 503 when the shared fetch budget runs out, contexts included, and changes nothing", async () => {
-    const t = await setup();
-    const bob = await mastodonActor(t.web, "bob");
-    const contexts = Array.from({ length: 20 }, (_, i) => `https://ctx.example/c${i}`);
-    for (const url of contexts) {
-      t.web.serve(url, { "@context": { [`x${url.at(-1)}`]: `${url}#x` } }, "application/ld+json");
-    }
-    t.web.serve(bob.uri, { ...bob.document, "@context": [...(bob.document["@context"] as unknown[]), ...contexts] });
-    expect(await t.post(bob, follow(bob))).toBe(503);
-    expect(t.web.fetched.length).toBeLessThanOrEqual(8);
-    expect(await edges(t.store)).toEqual([]);
+  // erin's original boosted by bob (followed by alice), with erin stored by a first boost and aged a day.
+  // The note behind 4 redirects (5 fetches) and its author behind 3 (4 fetches): the ninth fetch is refused.
+  function countWorld(t: StatusSetup, author: TestActor) {
+    const note = mastodonNote(author);
+    const notes = behind(t.web, note.id, 4, { "@context": AS, ...note });
+    const authors = behind(t.web, author.uri, 3, { ...author.document, name: "Renamed" });
+    expect(notes.length + authors.length).toBe(REQUEST_MAX_FETCHES + 1);
+    return { note, fetches: [...notes, ...authors] };
+  }
+
+  it("answers 503 when the shared fetch budget runs out across documents, and changes nothing", async () => {
+    const { t, bob } = await staleAuthorWorld();
+    const frank = await mastodonActor(t.web, "frank", { origin: OTHER, key: 4 });
+    const { note, fetches } = countWorld(t, frank);
+    const before = await statuses(t.store);
+    const logged = await loggedRefusals(() => t.post(bob, announce(bob, note.id)));
+    expect(logged.status).toBe(503);
+    // Every fetch but the ninth was made; the ninth was refused by the budget before it was sent.
+    expect(t.web.fetched).toEqual(fetches.slice(0, REQUEST_MAX_FETCHES));
+    expect(await statuses(t.store)).toEqual(before);
+    expect(await sql(t.store, "SELECT 1 AS x FROM accounts WHERE uri = ?", frank.uri)).toEqual([]);
   });
 
-  // erin's original boosted by bob (followed by alice), with erin stored by a first boost and aged a day: her refetch
-  // is optional, so whatever exhausts its share of the budget falls back to the stored row.
+  // The stale author's refetch is optional, so whatever exhausts its share of the budget falls back to the stored row.
   describe("the optional refetch of a stale author (VIS-6, NET-4)", () => {
-    // The refetched document renames the actor, so a refresh that was stored shows.
-    const withContexts = (actor: TestActor, contexts: string[]) => ({
-      ...actor.document,
-      name: "Renamed",
-      "@context": [...(actor.document["@context"] as unknown[]), ...contexts],
-    });
     const stamp = async (t: StatusSetup, uri: string) =>
       (
         await sql<{ fetched_at: string; display_name: string }>(
@@ -623,56 +633,51 @@ describe("remote fetches: transient contexts and the request budget (RES-6)", ()
         )
       )[0];
 
-    type Exhaustion = [string, (t: StatusSetup, erin: TestActor) => string[]];
+    // Each exhaustion serves the note and the author, and answers the URLs fetched in order.
+    type Exhaustion = [
+      string,
+      (t: StatusSetup, bob: TestActor, erin: TestActor) => Promise<{ note: string; fetches: string[] }>,
+    ];
     const exhaustions: Exhaustion[] = [
       [
-        "the fetch count, on 20 uncached contexts",
-        (t, erin) => {
-          const contexts = Array.from({ length: 20 }, (_, i) => `https://ctx.example/s${i}`);
-          for (const url of contexts) {
-            t.web.serve(url, { "@context": { [`s${url.at(-1)}`]: `${url}#s` } }, "application/ld+json");
-          }
-          t.web.serve(erin.uri, withContexts(erin, contexts));
-          return contexts;
+        "the fetch count, on documents behind redirects",
+        (t, _bob, erin) => {
+          const { note, fetches } = countWorld(t, erin);
+          return Promise.resolve({ note: note.id, fetches: fetches.slice(0, REQUEST_MAX_FETCHES) });
         },
       ],
       [
-        "a context that answers 503",
-        (t, erin) => {
-          const context = "https://ctx.example/flaky";
-          t.web.fail(context, 503);
-          t.web.serve(erin.uri, withContexts(erin, [context]));
-          return [context];
+        "an author document that answers 503",
+        (t, _bob, erin) => {
+          const note = mastodonNote(erin);
+          t.web.serve(note.id, { "@context": AS, ...note });
+          t.web.fail(erin.uri, 503);
+          return Promise.resolve({ note: note.id, fetches: [note.id, erin.uri] });
         },
       ],
       [
-        "the bytes, on contexts each under the document cap and together over the request’s",
-        (t, erin) => {
+        "the bytes, on documents each under the document cap and together over the request’s",
+        async (t, bob, erin) => {
+          // bob's key is not stored, so his document is fetched and charged with the note and erin's.
+          await sql(t.store, "DELETE FROM remote_keys WHERE key_id = ?", bob.keyId);
           const each = Math.floor(DOCUMENT_BODY_LIMIT * 0.8);
-          const contexts = Array.from({ length: 3 }, (_, i) => `https://ctx.example/b${i}`);
-          for (const url of contexts) {
-            t.web.serve(
-              url,
-              { "@context": { [`b${url.at(-1)}`]: `${url}#b` }, pad: "x".repeat(each) },
-              "application/ld+json",
-            );
-          }
-          expect(contexts.length * each).toBeGreaterThan(REQUEST_MAX_BYTES);
-          t.web.serve(erin.uri, withContexts(erin, contexts));
-          return contexts;
+          const note = mastodonNote(erin);
+          t.web.serve(bob.uri, { ...bob.document, pad: "x".repeat(each) });
+          t.web.serve(note.id, { "@context": AS, ...note, pad: "x".repeat(each) });
+          t.web.serve(erin.uri, { ...erin.document, name: "Renamed", pad: "x".repeat(each) });
+          expect(3 * each).toBeGreaterThan(REQUEST_MAX_BYTES);
+          expect(2 * each).toBeLessThan(REQUEST_MAX_BYTES);
+          return { note: note.id, fetches: [bob.uri, note.id, erin.uri] };
         },
       ],
     ];
 
     it.each(exhaustions)("falls back to the stored author when the refetch runs out of %s", async (_name, exhaust) => {
       const { t, bob, erin } = await staleAuthorWorld();
-      const contexts = exhaust(t, erin);
-      const note = mastodonNote(erin);
-      t.web.serve(note.id, { "@context": AS, ...note });
-      expect(await t.post(bob, announce(bob, note.id))).toBe(202);
-      expect(t.web.fetched.length).toBeLessThanOrEqual(REQUEST_MAX_FETCHES);
-      expect(t.web.fetched.slice(0, 3)).toEqual([note.id, erin.uri, contexts[0]]);
-      expect((await statuses(t.store)).map((s) => s.uri)).toContain(note.id);
+      const { note, fetches } = await exhaust(t, bob, erin);
+      expect(await t.post(bob, announce(bob, note))).toBe(202);
+      expect(t.web.fetched).toEqual(fetches);
+      expect((await statuses(t.store)).map((s) => s.uri)).toContain(note);
       const row = await stamp(t, erin.uri);
       expect(row?.fetched_at).toBe(new Date(NOW).toISOString());
       expect(row?.display_name).not.toBe("Renamed");
@@ -680,22 +685,18 @@ describe("remote fetches: transient contexts and the request budget (RES-6)", ()
 
     it("the bytes case runs out of bytes, not fetches", async () => {
       const { t, bob, erin } = await staleAuthorWorld();
-      const contexts = exhaustions[2]![1](t, erin);
-      const note = mastodonNote(erin);
-      t.web.serve(note.id, { "@context": AS, ...note });
-      expect(await t.post(bob, announce(bob, note.id))).toBe(202);
-      // Every context was requested, the last one past the request's bytes, within the fetch count.
-      expect(t.web.fetched).toEqual([note.id, erin.uri, ...contexts]);
+      const { note, fetches } = await exhaustions[2]![1](t, bob, erin);
+      expect(await t.post(bob, announce(bob, note))).toBe(202);
+      // Every document was requested, the last one past the request's bytes, within the fetch count.
+      expect(t.web.fetched).toEqual(fetches);
       expect(t.web.fetched.length).toBeLessThan(REQUEST_MAX_FETCHES);
     });
 
     it("an unknown author that runs out of the budget still answers 503 and stores nothing", async () => {
       const { t, bob } = await staleAuthorWorld();
       const frank = await mastodonActor(t.web, "frank", { origin: OTHER, key: 4 });
-      exhaustions[0]![1](t, frank);
+      const { note } = countWorld(t, frank);
       const before = await statuses(t.store);
-      const note = mastodonNote(frank);
-      t.web.serve(note.id, { "@context": AS, ...note });
       expect(await t.post(bob, announce(bob, note.id))).toBe(503);
       expect(t.web.fetched.length).toBeLessThanOrEqual(REQUEST_MAX_FETCHES);
       expect(await statuses(t.store)).toEqual(before);
@@ -703,20 +704,17 @@ describe("remote fetches: transient contexts and the request budget (RES-6)", ()
     });
   });
 
+  // The mover's key is stale, so the inbox reads the mover's document (behind 4 redirects, 5 fetches) before the
+  // target's (behind 3, 4 fetches): the target's last fetch is refused by the budget.
   it("answers 503 to a Move whose target exceeds the budget: no job, and the spooled copy is retried", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bob2 = await mastodonActor(t.web, "bob2", { origin: "https://new.example", key: 2 });
-    const contexts = Array.from({ length: 10 }, (_, i) => `https://ctx.example/m${i}`);
-    for (const url of contexts) {
-      t.web.serve(url, { "@context": { [`m${url.at(-1)}`]: `${url}#m` } }, "application/ld+json");
-    }
-    t.web.serve(bob2.uri, {
-      ...bob2.document,
-      alsoKnownAs: [bob.uri],
-      "@context": [...(bob2.document["@context"] as unknown[]), ...contexts],
-    });
     await t.post(bob, follow(bob));
+    await sql(t.store, "UPDATE remote_keys SET fetched_at = ?", NOW - DAY - 1);
+    const movers = behind(t.web, bob.uri, 4, bob.document);
+    const targets = behind(t.web, bob2.uri, 3, { ...bob2.document, alsoKnownAs: [bob.uri] });
+    expect(movers.length + targets.length).toBe(REQUEST_MAX_FETCHES + 1);
     const move = {
       "@context": AS,
       id: `${bob.uri}#moves/b`,
@@ -725,11 +723,13 @@ describe("remote fetches: transient contexts and the request budget (RES-6)", ()
       object: bob.uri,
       target: bob2.uri,
     };
+    t.web.fetched.length = 0;
     expect(await t.post(bob, move)).toBe(503);
+    expect(t.web.fetched).toEqual([...movers, ...targets].slice(0, REQUEST_MAX_FETCHES));
     expect(await count(t.store, "SELECT 1 FROM inbound_jobs")).toBe(0);
 
-    // Contexts cached by the first attempt cost nothing; the replay starts as cold as the first try.
-    await sql(t.store, "DELETE FROM fedify_kv");
+    // The replay reads the same documents with a budget of its own, and runs out the same way.
+    await sql(t.store, "UPDATE remote_keys SET fetched_at = ?", NOW - DAY - 1);
     const spool = harness(t.store, { MAINTENANCE: "readonly" }, BUILD, { keygen: fixtureKeyGen, loader: t.web.loader });
     expect((await spool.request("/inbox", await signedInit(bob, "/inbox", move))).status).toBe(202);
     await spool.queue.deliver((batch) => handleQueue(batch, { ...t.env, MAINTENANCE: "off" } as Env, t.deps));

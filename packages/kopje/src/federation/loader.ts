@@ -20,7 +20,6 @@ import { type HtmlBody, readHtmlBody } from "../platform/html-body";
 import { publicShapeRefusal } from "../platform/http-url";
 import { jsonTextMalformed } from "../platform/json-bounds";
 import { isActivityPubMediaType, type MediaType, parseMediaType } from "../platform/media-type";
-import { readableKeys } from "./key-entries";
 
 // The document loader every remote fetch goes through, unsigned or signed. Fedify's default allows http, 16 MiB
 // bodies and 10 s per call, so it is replaced. The rules, each from a legacy security fix:
@@ -34,8 +33,6 @@ import { readableKeys } from "./key-entries";
 //     (isActivityPubMediaType, GHSA-jhrq-qvrm-qr36); the context loader alone takes plain JSON-LD or JSON, since JSON-LD
 //     contexts are served that way and a context is never trusted as an object
 //   - a host the instance's domain policy covers (refusesHost, R38) is not requested at all
-//   - a document's publicKey and assertionMethod entries are read as Mastodon 4.7 reads them: the first ten each, those
-//     that wrap others or whose key cannot be imported left out (key-entries.ts readableKeys, ID-1)
 //   - a signed request answered 400 or 401 (RETRY_STATUSES) is sent once more at once, signed with RFC 9421 by the same
 //     key (Signing.retry), hop by hop: the hop so answered is sent again, and the next hop starts with draft-cavage.
 //     Mastodon 4.7's Request#perform resends the whole request from its first URL instead (docs/mastodon-deviations.md,
@@ -55,8 +52,6 @@ type Kind = {
   refusal: string;
   // Whether the document must be a JSON object (see requireObjectRoot).
   objectRoot: boolean;
-  // Whether its key entries are read as Mastodon 4.7 reads them (readableKeys): ActivityPub documents only.
-  keyEntries: boolean;
   // Whether bytes that are not UTF-8 make a body that does not parse (RES-2): a JSON-LD context's, as Mastodon's
   // JSON-LD loader refuses them; a document or a WebFinger answer reads each as U+FFFD, where Mastodon keeps the bytes
   // (docs/mastodon-deviations.md, "Reading inbound activities").
@@ -68,7 +63,6 @@ const DOCUMENT: Kind = {
   accepts: isActivityPubMediaType,
   refusal: "Not an ActivityPub document",
   objectRoot: true,
-  keyEntries: true,
   strictUtf8: false,
 };
 
@@ -84,7 +78,6 @@ const CONTEXT: Kind = {
   accepts: (media) => CONTEXT_TYPES.has(media.essence),
   refusal: "Not a JSON-LD context",
   objectRoot: false,
-  keyEntries: false,
   strictUtf8: true,
 };
 
@@ -96,7 +89,6 @@ const WEBFINGER: Kind = {
   accepts: (media) => WEBFINGER_TYPES.has(media.essence),
   refusal: "Not a WebFinger document",
   objectRoot: true,
-  keyEntries: false,
   strictUtf8: false,
 };
 
@@ -596,7 +588,7 @@ async function readDocument(
   // RES-2: a string token holding an unpaired surrogate (a key or a value, one a later duplicate key replaced included)
   // makes the body JSON that does not parse (json-bounds.ts; docs/mastodon-deviations.md), and so do bytes that are not
   // UTF-8 where the kind says so (strictUtf8). Judged on the bytes and the text, before anything reads the document,
-  // trims or imports its keys (readableKeys) or hands it on.
+  // or hands it on.
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: kind.strictUtf8, ignoreBOM: false }).decode(body);
@@ -614,11 +606,7 @@ async function readDocument(
   if (id !== undefined && originOf(id) !== final.origin) {
     throw new UnusableDocumentError(final, `Document id ${id} is not on ${final.origin}`);
   }
-  // ID-1: a document's key entries as Mastodon 4.7 reads them (key-entries.ts readableKeys). A context given in a Link
-  // header applies before the document's own, so the document's alone does not establish what its terms mean.
-  const document =
-    kind.keyEntries && remote.contextUrl === null ? await readableKeys(remote.document) : remote.document;
-  const loaded = { ...remote, document, documentUrl: final.href };
+  const loaded = { ...remote, documentUrl: final.href };
   return kind.objectRoot ? assertObjectRoot(loaded) : loaded;
 }
 

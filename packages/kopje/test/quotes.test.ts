@@ -25,7 +25,7 @@ import {
 import { ACCOUNT_STALE_MS } from "../src/domain/remote-actors";
 import { RETRACTION_TTL_MS } from "../src/domain/retractions";
 import { syncCollections } from "../src/federation/collections";
-import { REQUEST_DEADLINE_MS } from "../src/federation/loader";
+import { REQUEST_DEADLINE_MS, REQUEST_MAX_FETCHES } from "../src/federation/loader";
 import { verifyQuotes } from "../src/federation/quotes";
 import { parseRemoteStatus } from "../src/federation/remote-status";
 import { handleQueue } from "../src/jobs/queue";
@@ -1848,22 +1848,27 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
 
   it("gives up a stage that never fits a whole budget, asking for no round until the backoff ends", async () => {
     const { t, bob } = await world();
-    // erin's document behind five redirects, naming a JSON-LD context behind two: nine fetches, one more than a budget.
-    const context = `${OTHER}/contexts/erin.jsonld`;
-    redirected(t.web, context, { "@context": { pad: `${OTHER}/terms/pad` } }, 2);
-    const erin = await mastodonActor(t.web, "erin", {
-      origin: OTHER,
-      key: 7,
-      extra: { "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1", context] },
-    });
-    redirected(t.web, erin.uri, erin.document, 5);
+    // erin's document behind four redirects, each hop answering a draft-cavage signature 401 and the RFC 9421 retry
+    // with the next hop: ten fetches in one stage, each load within MAX_REDIRECTS, two more than a budget.
+    const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 7 });
+    redirected(t.web, erin.uri, erin.document, 4);
+    const hops = [erin.uri, ...Array.from({ length: 4 }, (_, i) => `${erin.uri}/r${i + 1}`)];
+    for (const hop of hops) {
+      t.web.rfc9421Only.add(hop);
+    }
+    expect(2 * hops.length).toBeGreaterThan(REQUEST_MAX_FETCHES);
     const pair = quotedPair(t, bob, erin);
     expect(await t.postOnly(bob, create(bob, pair.quote))).toBe(202);
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ attempts: 0, verify_after: NOW });
     let at = NOW;
     const round = () => verifyQuotes(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => at });
     // A round that only fails asks for no other: the backoff says when the work is due again.
+    t.web.fetched.length = 0;
     expect(await round()).toBe(false);
+    // The stage's fetches: each hop twice, until the budget refuses the ninth.
+    expect(t.web.fetched.filter((url) => hops.includes(url))).toEqual(
+      hops.flatMap((hop) => [hop, hop]).slice(0, REQUEST_MAX_FETCHES),
+    );
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ attempts: 1, verify_after: NOW + QUOTE_BACKOFF_MS[0]! });
     for (const delay of QUOTE_BACKOFF_MS) {
       at += delay;

@@ -1,23 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { exportMultibaseKey, preloadedContexts } from "@fedify/fedify";
+import { describe, expect, it, vi } from "vitest";
 
 import { railsTime } from "../src/federation/json-shapes";
 import { createContextLoader, createSafeLoader } from "../src/federation/loader";
-import { fedifyActorView, fetchActor } from "../src/federation/remote-actor";
+import {
+  ACTOR_VIEW_CONTEXT,
+  actorProjection,
+  fetchActor,
+  KEY_MULTIBASE_CHARS,
+  KEY_PEM_CHARS,
+  type KeyImporters,
+  MAX_PUBLIC_KEYS,
+} from "../src/federation/remote-actor";
+import { MAX_JSON_DEPTH, MAX_JSON_NODES } from "../src/platform/json-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { GOTOSOCIAL_ACTOR, MASTODON_ACTOR, MISSKEY_ACTOR } from "./fixtures/actor-documents";
 import railsTimes from "./fixtures/rails-time.json";
-import { MASTODON, mastodonActor, type TestActor } from "./inbox-helpers";
+import { MASTODON, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
 import { type Acct, AS, type Setup, setup } from "./inbox-status-helpers";
+import { ed25519Pair, ML_DSA_44_MULTIBASE, UNPARSEABLE_PEM } from "./key-forms-helpers";
 
-// #1709: Fedify parses an actor document holding only the members Kopje reads from Fedify's object, by their literal
-// spelling (federation/remote-actor.ts FEDIFY_MEMBERS, fedifyActorView); every other member, in any spelling, is read
-// from the JSON by spelling or not at all, as Mastodon 4.7 reads every member, so none refuses the actor (ID-1, ID-2).
+// #1709: Fedify parses only an actor document's projection: the members Kopje reads from Fedify's object, by their
+// literal spelling, under one fixed context (federation/remote-actor.ts FEDIFY_MEMBERS, actorProjection); every other
+// member, in any spelling, is read from the JSON by spelling or not at all, as Mastodon 4.7 reads every member, so none
+// refuses the actor (ID-1, ID-2).
 // #1710: `published` among them, read as Rails casts it (federation/json-shapes.ts railsTime).
 
 type Json = Record<string, unknown>;
 
-// The inventory as written: a member dropped from FEDIFY_MEMBERS or added to it fails "hands Fedify only the
+// The inventory as written (FEDIFY_MEMBERS): a member the projection drops or adds fails "hands Fedify only the
 // inventory".
 const INVENTORY = [
   "@context",
@@ -154,51 +166,362 @@ describe("members Kopje does not read from Fedify refuse no actor (#1709, ID-1)"
 });
 
 describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
-  it("hands Fedify only the inventory", () => {
+  // Importers that count their calls and accept everything: the members a projection keeps, whatever the key.
+  function counting() {
+    const calls: string[] = [];
+    const importers: KeyImporters = {
+      pem: (material) => {
+        calls.push(material);
+        return Promise.resolve(null);
+      },
+      multibase: (material) => {
+        calls.push(material);
+        return Promise.resolve(null);
+      },
+    };
+    return { importers, calls };
+  }
+
+  it("hands Fedify only the inventory", async () => {
+    const { importers } = counting();
+    const members = new Set<string>();
+    const collect = (view: Json) => {
+      for (const [key, value] of Object.entries(view)) {
+        members.add(key);
+        for (const entry of key === "publicKey" || key === "assertionMethod" ? (value as unknown[]) : []) {
+          for (const member of typeof entry === "object" ? Object.keys(entry as Json) : []) {
+            members.add(member);
+          }
+        }
+      }
+    };
     for (const [server, document] of [
       ["Mastodon", MASTODON_ACTOR],
       ["Misskey", MISSKEY_ACTOR],
       ["GoToSocial", GOTOSOCIAL_ACTOR],
     ] as [string, Json][]) {
-      const view = fedifyActorView(document) as Json;
-      const kept = Object.keys(document).filter((key) => INVENTORY.includes(key));
-      expect(Object.keys(view), server).toEqual(kept);
-      expect(Object.keys(document).length, server).toBeGreaterThan(kept.length);
-      for (const key of kept) {
-        expect(view[key], `${server} ${key}`).toBe(document[key]);
-      }
+      const view = await actorProjection(document, importers);
+      expect(view["@context"], server).toBe(ACTOR_VIEW_CONTEXT);
+      expect(view.id, server).toBe(document.id);
+      expect(Object.keys(document).length, server).toBeGreaterThan(Object.keys(view).length);
+      collect(view);
     }
-    // Every member of the inventory a document has is kept, and nothing else: a keyword spelling neither.
-    const every = Object.fromEntries(INVENTORY.map((key) => [key, key]));
-    expect(fedifyActorView({ ...every, "@id": "x", "@type": "Person", "as:icon": DOCUMENT })).toEqual(every);
-    // The key documents Fedify loads itself keep what it reads of them.
-    const key = { "@context": "https://w3id.org/security/v1", id: "k", type: "CryptographicKey", owner: "o" };
-    expect(fedifyActorView({ ...key, publicKeyPem: "pem" })).toEqual({ ...key, publicKeyPem: "pem" });
-    const multikey = { "@context": "https://w3id.org/security/multikey/v1", id: "k", type: "Multikey" };
-    expect(fedifyActorView({ ...multikey, controller: "o", publicKeyMultibase: "z" })).toEqual({
-      ...multikey,
-      controller: "o",
-      publicKeyMultibase: "z",
+    // A Fedify actor's Multikey, and a standalone key document.
+    const owner = "https://fedify.example/users/a";
+    collect(
+      await actorProjection(
+        {
+          "@context": [AS, "https://w3id.org/security/v1"],
+          id: owner,
+          type: "Person",
+          assertionMethod: { id: `${owner}#m`, type: "Multikey", controller: owner, publicKeyMultibase: "z" },
+        },
+        importers,
+      ),
+    );
+    const key = { "@context": "https://w3id.org/security/v1", id: `${owner}#k`, owner, publicKeyPem: "pem" };
+    collect(await actorProjection(key, importers));
+    expect([...members].toSorted()).toEqual(INVENTORY.toSorted());
+  });
+
+  // C1a: every member in each shape it is read in, as spelled.
+  it("projects every accepted member as spelled", async () => {
+    const { importers } = counting();
+    const id = "https://a.example/users/a";
+    const document = {
+      "@context": [AS, "https://a.example/litepub.jsonld", { "@language": "und", publicKey: "as:alsoKnownAs" }],
+      "@id": "https://a.example/other",
+      id,
+      type: ["Hashtag", `${AS}#Person`],
+      preferredUsername: "a",
+      name: ["Alice", null, "Second"],
+      summary: null,
+      inbox: [{ id: `${id}/inbox`, type: "OrderedCollection" }, "https://a.example/other-inbox"],
+      outbox: `${id}/outbox`,
+      alsoKnownAs: ["https://b.example/b", { id: "https://c.example/c", type: "Person" }, "/relative", null, 5],
+      publicKey: [
+        `${id}#reference`,
+        null,
+        { "@context": "https://w3id.org/security/v1", id: `${id}#main`, owner: id, publicKeyPem: "pem", extra: 1 },
+        {
+          "@context": { pem: "sec:publicKeyPem", owner: "as:attributedTo" },
+          id: `${id}#nested`,
+          type: "Document",
+          owner: id,
+          publicKeyPem: "pem2",
+        },
+      ],
+      assertionMethod: {
+        "@context": "https://w3id.org/security/multikey/v1",
+        id: `${id}#multikey`,
+        type: ["sec:Multikey"],
+        controller: id,
+        publicKeyMultibase: "z",
+        revoked: "never",
+      },
+      "as:icon": "x",
+    };
+    const copy = structuredClone(document);
+    const view = await actorProjection(document, importers);
+    expect(view).toEqual({
+      "@context": ACTOR_VIEW_CONTEXT,
+      id,
+      type: "Person",
+      preferredUsername: "a",
+      inbox: `${id}/inbox`,
+      name: ["Alice", "Second"],
+      alsoKnownAs: ["https://b.example/b", "https://c.example/c"],
+      publicKey: [
+        `${id}#reference`,
+        { id: `${id}#main`, type: "Key", owner: id, publicKeyPem: "pem" },
+        { id: `${id}#nested`, type: "Key", owner: id, publicKeyPem: "pem2" },
+      ],
+      assertionMethod: [{ id: `${id}#multikey`, type: "Multikey", controller: id, publicKeyMultibase: "z" }],
     });
-    for (const value of [null, "x", [MASTODON_ACTOR], 1]) {
-      expect(fedifyActorView(value)).toBe(value);
+    // The document is not changed, and nothing of it is shared.
+    expect(document).toEqual(copy);
+    expect(view.alsoKnownAs).not.toBe(document.alsoKnownAs);
+    // Each actor type in its three spellings.
+    for (const type of ["Service", "as:Service", `${AS}#Service`]) {
+      expect((await actorProjection({ ...document, type }, importers)).type, type).toBe("Service");
     }
   });
 
-  // Listed in docs/mastodon-deviations.md: a kept member Fedify cannot decode refuses the actor, where Mastodon stores
-  // it. (A key entry whose key material is not one string is left out before (key-entries.ts readableKeys), so it
-  // refuses nothing.)
-  it("still refuses an actor whose kept member Fedify cannot parse", async () => {
-    const t = await setup();
-    const cases: [string, (document: Json) => Json][] = [
-      ["publicKey typed Document", (d) => ({ publicKey: { ...(d.publicKey as Json), type: "Document" } })],
-      ["name mapped to icon's IRI", (d) => ({ "@context": withTerms(d, { name: "as:icon" }), name: DOCUMENT })],
+  // C1b: what Mastodon's reading refuses (§3.4 rows 5, 7, 12), and what is past the bounds or names no IRI.
+  const deep = (depth: number): unknown => (depth === 0 ? "x" : [deep(depth - 1)]);
+  const ACTOR = { "@context": [AS], id: "https://a.example/u", type: "Person", inbox: "https://a.example/u/inbox" };
+  it.each<[string, Json]>([
+    ["a name holding a Document", { ...ACTOR, name: { type: "Document", url: "https://a.example/a.png" } }],
+    ["a summary holding a Document", { ...ACTOR, summary: { type: "Document" } }],
+    ["a name as a value object", { ...ACTOR, name: { "@value": "Alice", "@language": "en" } }],
+    ["a name as a language map", { ...ACTOR, name: { en: "Alice" } }],
+    ["a name as a number", { ...ACTOR, name: 5 }],
+    ["a summary array holding an object", { ...ACTOR, summary: ["a", { "@value": "b" }] }],
+    ["a root context without ActivityStreams", { ...ACTOR, "@context": ["https://a.example/litepub.jsonld"] }],
+    ["no root context", { id: ACTOR.id, type: "Person" }],
+    ["an id that is no IRI", { ...ACTOR, id: "/u" }],
+    ["an id as an object", { ...ACTOR, id: { id: ACTOR.id } }],
+    ["a document past the depth bound", { ...ACTOR, filler: deep(MAX_JSON_DEPTH) }],
+    ["a document past the value bound", { ...ACTOR, filler: Array.from({ length: MAX_JSON_NODES }, () => 0) }],
+    ["no type", { ...ACTOR, type: undefined }],
+    ["a type of no actor or key", { ...ACTOR, type: "Note" }],
+  ])("refuses each shape Mastodon's reading refuses: %s", async (_, document) => {
+    // The control: the same document without the change is read.
+    expect((await actorProjection(ACTOR)).id).toBe(ACTOR.id);
+    expect(await actorProjection(document)).toEqual({});
+  });
+
+  // C2: ACTOR_VIEW_CONTEXT applies only what Kopje defines, with no relative IRI resolved.
+  it("names only preloaded contexts, defines no scoped context, and sets no base", () => {
+    const [as, security, inline] = ACTOR_VIEW_CONTEXT;
+    for (const url of [as, security]) {
+      expect(Object.hasOwn(preloadedContexts, url), url).toBe(true);
+    }
+    expect(ACTOR_VIEW_CONTEXT).toHaveLength(3);
+    expect(inline["@base"]).toBeNull();
+    const walk = (value: unknown): string[] =>
+      typeof value === "object" && value !== null
+        ? Object.entries(value).flatMap(([key, inner]) => [key, ...walk(inner)])
+        : [];
+    const keys = walk(inline);
+    for (const keyword of ["@context", "@propagate", "@import", "@protected", "@vocab"]) {
+      expect(keys, keyword).not.toContain(keyword);
+    }
+  });
+
+  // §3.4: each changed outcome, as the projection reads it.
+  it("reads the members as spelled, as Mastodon reads them", async () => {
+    const { importers } = counting();
+    const id = "https://a.example/u";
+    const base = { "@context": [AS, "https://w3id.org/security/v1"], id, type: "Person" };
+    const project = async (extra: Json) => actorProjection({ ...base, ...extra }, importers);
+    // Row 3: a relative or non-http(s) inbox is left out, the actor kept.
+    for (const inbox of ["/inbox", "inbox", "ftp://a.example/inbox", [null], { type: "Collection" }]) {
+      const view = await project({ inbox });
+      expect(view.id, JSON.stringify(inbox)).toBe(id);
+      expect(view.inbox, JSON.stringify(inbox)).toBeUndefined();
+    }
+    // Row 8: null text is none; false text is none; a text array keeps its strings.
+    expect(await project({ name: null, summary: false, preferredUsername: null })).toEqual({
+      "@context": ACTOR_VIEW_CONTEXT,
+      id,
+      type: "Person",
+    });
+    expect((await project({ name: ["A", "B"] })).name).toEqual(["A", "B"]);
+    expect((await project({ name: [null] })).name).toBeUndefined();
+    // A preferredUsername in another shape is none, and the actor kept (claimedHandle reads webfinger then).
+    const tagged = await project({ preferredUsername: { "@value": "a", "@language": "en" } });
+    expect([tagged.id, tagged.preferredUsername]).toEqual([id, undefined]);
+    // Row 9: an embedded legacy key with no literal owner, an {"id"} owner, or another actor's.
+    const key = { id: `${id}#k`, publicKeyPem: "pem" };
+    for (const owner of [undefined, { id }, "https://b.example/u", `${id}/`]) {
+      expect((await project({ publicKey: { ...key, owner } })).publicKey, JSON.stringify(owner)).toEqual([]);
+    }
+    // Row 9 for a Multikey: its controller literally the actor, and typed Multikey.
+    const multikey = { id: `${id}#m`, type: "Multikey", controller: id, publicKeyMultibase: "z" };
+    expect((await project({ assertionMethod: [{ ...multikey, controller: { id } }] })).assertionMethod).toEqual([]);
+    expect((await project({ assertionMethod: [{ ...multikey, type: "Key" }] })).assertionMethod).toEqual([]);
+    // Row 14: a legacy key's type is not read.
+    expect((await project({ publicKey: { ...key, owner: id, type: "Document" } })).publicKey).toEqual([
+      { id: `${id}#k`, type: "Key", owner: id, publicKeyPem: "pem" },
+    ]);
+    // Row 15: key material that is not one string is left out.
+    for (const material of [["pem"], { "@value": "pem" }, 5]) {
+      expect((await project({ publicKey: { ...key, owner: id, publicKeyPem: material } })).publicKey).toEqual([]);
+      expect(
+        (await project({ assertionMethod: { ...multikey, publicKeyMultibase: material } })).assertionMethod,
+      ).toEqual([]);
+    }
+    // Row 16: assertionMethod is read whatever the root context defines.
+    expect((await project({ assertionMethod: multikey })).assertionMethod).toEqual([multikey]);
+    // An entry with no IRI id, and an object of id alone, are left out (Mastodon skips a Hash without its owner).
+    expect((await project({ publicKey: [{ ...key, owner: id, id: "#k" }, { id: `${id}#k` }] })).publicKey).toEqual([]);
+    // D-7: a relative reference is left out.
+    expect((await project({ publicKey: ["#k", `${id}#k`] })).publicKey).toEqual([`${id}#k`]);
+  });
+
+  // Rows 19-21 and the amendments: a standalone key document, as Mastodon's FetchRemoteKeyService admits one.
+  it("reads a standalone legacy key as Mastodon admits it", async () => {
+    const { importers } = counting();
+    const owner = "https://a.example/u";
+    const key = { id: `${owner}#k`, owner, publicKeyPem: "pem" };
+    const read = { "@context": ACTOR_VIEW_CONTEXT, id: `${owner}#k`, type: "Key", owner, publicKeyPem: "pem" };
+    const cases: [string, Json, boolean][] = [
+      ["ActivityStreams, typed Key", { "@context": AS, ...key, type: "Key" }, true],
+      ["security/v1, untyped", { "@context": "https://w3id.org/security/v1", ...key }, true],
+      ["security/v1, typed Document", { "@context": "https://w3id.org/security/v1", ...key, type: "Document" }, true],
+      ["an owner as an object", { "@context": AS, ...key, owner: { id: owner } }, true],
+      ["Multikey and CryptographicKey", { "@context": AS, ...key, type: ["Multikey", "CryptographicKey"] }, true],
+      ["CryptographicKey and Multikey", { "@context": AS, ...key, type: ["CryptographicKey", "sec:Multikey"] }, true],
+      ["another context", { "@context": "https://w3id.org/identity/v1", ...key }, false],
+      ["security/v1 without an owner", { "@context": "https://w3id.org/security/v1", ...key, owner: undefined }, false],
+      ["a relative owner", { "@context": AS, ...key, owner: "/u" }, false],
+      ["a Multikey alone", { "@context": AS, ...key, type: "Multikey" }, false],
+      [
+        "a Multikey of its own",
+        {
+          "@context": "https://w3id.org/security/multikey/v1",
+          id: `${owner}#m`,
+          type: "Multikey",
+          controller: owner,
+          publicKeyMultibase: "z",
+        },
+        false,
+      ],
+      ["no PEM", { "@context": AS, ...key, publicKeyPem: undefined }, false],
     ];
-    for (const [label, change] of cases) {
-      const actor = await mastodonActor(t.web, label.split(" ")[0]!.toLowerCase());
-      expect(await resolved(t, actor, (d) => ({ ...d, ...change(d) })), label).toEqual([]);
+    for (const [label, document, admitted] of cases) {
+      expect(await actorProjection(document, importers), label).toEqual(admitted ? read : {});
+    }
+  });
+
+  // C8, C11, row 17, row 18 (ID-1, RES-6): the first MAX_PUBLIC_KEYS entries of each property, nulls and references
+  // counted, each imported once only within its length limit.
+  it("imports the first MAX_PUBLIC_KEYS entries of each property, in document order, within their length limits", async () => {
+    const pem = (await mastodonActor(new RemoteWeb(), "dave")).pem;
+    const multibase = await exportMultibaseKey((await ed25519Pair()).publicKey);
+    const id = "https://a.example/u";
+    // Twelve of each: the third unimportable, the eleventh and twelfth valid.
+    const legacy = (i: number) => ({ id: `${id}#k${i}`, owner: id, publicKeyPem: i === 2 ? UNPARSEABLE_PEM : pem });
+    const multi = (i: number) => ({
+      id: `${id}#m${i}`,
+      type: "Multikey",
+      controller: id,
+      publicKeyMultibase: i === 2 ? ML_DSA_44_MULTIBASE : multibase,
+    });
+    const twelve = <T>(entry: (i: number) => T) => Array.from({ length: MAX_PUBLIC_KEYS + 2 }, (_, i) => entry(i));
+    const document = {
+      "@context": ["https://a.example/litepub.jsonld", AS],
+      id,
+      type: "Person",
+      publicKey: twelve(legacy),
+      assertionMethod: twelve(multi),
+    };
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    try {
+      const view = await actorProjection(document);
+      const ids = (entries: unknown) => (entries as Json[]).map((entry) => entry.id);
+      const kept = (prefix: string) =>
+        Array.from({ length: MAX_PUBLIC_KEYS }, (_, i) => `${id}#${prefix}${i}`).filter((_, i) => i !== 2);
+      expect(ids(view.publicKey)).toEqual(kept("k"));
+      expect(ids(view.assertionMethod)).toEqual(kept("m"));
+      // Each of the first ten entries was tried once, and no later one: at most 2 × MAX_PUBLIC_KEYS imports.
+      expect(importKey.mock.calls.length).toBeLessThanOrEqual(2 * MAX_PUBLIC_KEYS);
+    } finally {
+      importKey.mockRestore();
+    }
+    const { importers, calls } = counting();
+    await actorProjection(document, importers);
+    expect(calls).toEqual([
+      ...twelve(legacy)
+        .slice(0, MAX_PUBLIC_KEYS)
+        .map((entry) => entry.publicKeyPem),
+      ...twelve(multi)
+        .slice(0, MAX_PUBLIC_KEYS)
+        .map((entry) => entry.publicKeyMultibase),
+    ]);
+    // Nulls and references are counted among the first ten.
+    const counted = counting();
+    const filled = [
+      null,
+      ...Array.from({ length: MAX_PUBLIC_KEYS - 2 }, (_, i) => `${id}#r${i}`),
+      legacy(0),
+      legacy(1),
+    ];
+    const view = await actorProjection(
+      { ...document, publicKey: filled, assertionMethod: undefined },
+      counted.importers,
+    );
+    expect((view.publicKey as unknown[]).at(-1)).toEqual({ ...legacy(0), type: "Key" });
+    expect(counted.calls).toEqual([pem]);
+  });
+
+  it("leaves out key material past its length limit before importing it, embedded and standalone", async () => {
+    const id = "https://a.example/u";
+    const pem = (length: number) =>
+      `-----BEGIN PUBLIC KEY-----\n${"A".repeat(length - 53)}\n-----END PUBLIC KEY-----\n`;
+    expect(pem(KEY_PEM_CHARS)).toHaveLength(KEY_PEM_CHARS);
+    const multibase = (length: number) => `z${"2".repeat(length - 1)}`;
+    for (const [length, imported] of [
+      [KEY_PEM_CHARS, 1],
+      [KEY_PEM_CHARS + 1, 0],
+    ] as const) {
+      const { importers, calls } = counting();
+      const key = { id: `${id}#k`, owner: id, publicKeyPem: pem(length) };
+      await actorProjection({ "@context": AS, id, type: "Person", publicKey: key }, importers);
+      await actorProjection({ "@context": AS, ...key }, importers);
+      expect(calls, String(length)).toHaveLength(2 * imported);
+    }
+    for (const [length, imported] of [
+      [KEY_MULTIBASE_CHARS, 1],
+      [KEY_MULTIBASE_CHARS + 1, 0],
+    ] as const) {
+      const { importers, calls } = counting();
+      const multikey = { id: `${id}#m`, type: "Multikey", controller: id, publicKeyMultibase: multibase(length) };
+      await actorProjection({ "@context": AS, id, type: "Person", assertionMethod: multikey }, importers);
+      expect(calls, String(length)).toHaveLength(imported);
+    }
+  });
+
+  // Rows 5, 6 and 14 through a resolution: a member Kopje reads in a shape Mastodon's save refuses refuses the actor,
+  // and a member read by its spelling only, whatever the context maps it to, is read so.
+  it("refuses an actor whose text member is an object, and reads a key whatever its type", async () => {
+    const t = await setup();
+    const refused: [string, (document: Json) => Json][] = [
+      ["name holding a Document", (d) => ({ ...d, name: DOCUMENT })],
+      ["name mapped to icon's IRI", (d) => ({ ...d, "@context": withTerms(d, { name: "as:icon" }), name: DOCUMENT })],
+    ];
+    for (const [i, [label, change]] of refused.entries()) {
+      const actor = await mastodonActor(t.web, `refused${i}`);
+      expect(await resolved(t, actor, change), label).toEqual([]);
       expect(await row(t, actor.uri), label).toBeUndefined();
     }
+    const typed = await mastodonActor(t.web, "typed");
+    const typedDocument = (d: Json) => ({ ...d, publicKey: { ...(d.publicKey as Json), type: "Document" } });
+    expect(await resolved(t, typed, typedDocument)).toEqual(["typed@mastodon.example"]);
+    expect(await sql(t.store, "SELECT key_id FROM remote_keys WHERE key_id = ?", typed.keyId)).toEqual([
+      { key_id: typed.keyId },
+    ]);
   });
 });
 

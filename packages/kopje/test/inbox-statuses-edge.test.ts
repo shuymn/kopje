@@ -680,7 +680,10 @@ describe("RES-2: JSON-LD contexts past the JSON bounds", () => {
     "@context": Object.fromEntries(Array.from({ length: 12_000 }, (_, i) => [`t${i}`, `https://ex.example/${i}`])),
   };
 
-  it("refuses a cached context past the bounds, and never caches one", async () => {
+  // An actor's document is read by its projection, which loads no context it names (remote-actor.ts actorProjection):
+  // neither a cached one past the bounds nor a fresh one is read, and nothing is cached. The context loader's own
+  // refusal of both is test/loader-json.test.ts's.
+  it("reads an actor naming contexts past the bounds without loading them", async () => {
     const t = await setup();
     const cachedUrl = "https://ctx.example/cached";
     await sql(
@@ -689,18 +692,15 @@ describe("RES-2: JSON-LD contexts past the JSON bounds", () => {
       JSON.stringify(["_fedify", "remoteDocument", cachedUrl]),
       JSON.stringify({ contextUrl: null, document: big, documentUrl: cachedUrl }),
     );
-    const bob = await mastodonActor(t.web, "bob");
-    bob.document["@context"] = [AS, "https://w3id.org/security/v1", cachedUrl];
-    t.web.serve(bob.uri, bob.document);
-    expect(await t.post(bob, like(bob, `${LOCAL}/ap/o/x`))).toBe(401);
-
     const fresh = "https://ctx.example/fresh";
     t.web.serve(fresh, big, "application/ld+json");
-    const carol = await mastodonActor(t.web, "carol", { key: 2 });
-    carol.document["@context"] = [AS, "https://w3id.org/security/v1", fresh];
-    t.web.serve(carol.uri, carol.document);
-    expect(await t.post(carol, like(carol, `${LOCAL}/ap/o/x`))).toBe(401);
-    expect(t.web.fetched).toContain(fresh);
+    const bob = await mastodonActor(t.web, "bob");
+    bob.document["@context"] = [AS, "https://w3id.org/security/v1", cachedUrl, fresh];
+    t.web.serve(bob.uri, bob.document);
+    expect(await t.post(bob, like(bob, `${LOCAL}/ap/o/x`))).toBe(202);
+    expect(t.web.fetched).toContain(bob.uri);
+    expect(t.web.fetched).not.toContain(fresh);
+    expect(await sql(t.store, "SELECT uri FROM accounts WHERE uri = ?", bob.uri)).toEqual([{ uri: bob.uri }]);
     expect(
       await sql(
         t.store,

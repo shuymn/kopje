@@ -8,7 +8,6 @@ import { webfingerUrl } from "../src/domain/remote-statuses";
 import { suspendRemote } from "../src/domain/remote-suspension";
 import { fetchesFirst, parseActivity } from "../src/federation/inbound";
 import { processInbox } from "../src/federation/inbox";
-import { REQUEST_MAX_FETCHES } from "../src/federation/loader";
 import { INBOX_URL_LIMIT } from "../src/federation/remote-actor";
 import { INBOX_BODY_LIMIT } from "../src/federation/spool";
 import { runScheduledJobs } from "../src/jobs/queue";
@@ -540,28 +539,23 @@ describe("how the embedded actor is read (D3)", () => {
     return `${CONTEXTS}/${path}`;
   }
 
-  // The contexts take 6 and 2 requests: with both, the request's REQUEST_MAX_FETCHES are spent before the claim's
-  // WebFinger, which is then unanswered (the handle kept, the profile stored); with the first alone it is confirmed.
+  // The embedded actor is read by its projection (remote-actor.ts actorProjection), which applies no context it names:
+  // the activity's non-preloaded contexts are never fetched, so the request's budget is left to the claim's
+  // WebFinger, which confirms the new handle.
   it.each([
-    ["one context", ["a"], "robert"],
-    ["contexts spending the request's budget", ["a", "b"], "bob"],
-  ])(
-    "loads the activity's non-preloaded contexts once each within the request's budget (%s)",
-    async (_name, names, username) => {
-      const { t, bob } = await bobWorld();
-      serveWebFinger(t.web, "acct:robert@mastodon.example", "acct:robert@mastodon.example", bob.uri);
-      const hops: Record<string, number> = { a: 5, b: 1 };
-      const contexts = names.map((name) => servedContext(t, name, hops[name]!));
-      expect(names.reduce((sum, name) => sum + hops[name]! + 1, 0)).toBeLessThanOrEqual(REQUEST_MAX_FETCHES);
-      const update = updateOf(bob, embedded(bob, { preferredUsername: "robert", name: "contexts" }), [AS, ...contexts]);
-      expect(await t.post(bob, update)).toBe(202);
-      for (const context of contexts) {
-        expect(t.web.fetched.filter((url) => url === context)).toHaveLength(1);
-      }
-      expect(t.web.fetched.includes(webfingerUrl("robert", "mastodon.example"))).toBe(username === "robert");
-      expect(await row(t, bob.uri)).toMatchObject({ username, display_name: "contexts" });
-    },
-  );
+    ["one context", ["a"]],
+    ["contexts that would spend the request's budget", ["a", "b"]],
+  ])("reads the embedded actor without loading the activity's non-preloaded contexts (%s)", async (_name, names) => {
+    const { t, bob } = await bobWorld();
+    serveWebFinger(t.web, "acct:robert@mastodon.example", "acct:robert@mastodon.example", bob.uri);
+    const hops: Record<string, number> = { a: 5, b: 1 };
+    const contexts = names.map((name) => servedContext(t, name, hops[name]!));
+    const update = updateOf(bob, embedded(bob, { preferredUsername: "robert", name: "contexts" }), [AS, ...contexts]);
+    expect(await t.post(bob, update)).toBe(202);
+    expect(t.web.fetched.filter((url) => url.startsWith(CONTEXTS))).toEqual([]);
+    expect(t.web.fetched).toContain(webfingerUrl("robert", "mastodon.example"));
+    expect(await row(t, bob.uri)).toMatchObject({ username: "robert", display_name: "contexts" });
+  });
 
   it("leaves out a key entry Fedify cannot import, as for a fetched document, so the actor stays readable", async () => {
     const { t, bob } = await bobWorld();

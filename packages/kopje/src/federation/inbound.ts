@@ -45,7 +45,6 @@ import {
 } from "./federation";
 import { signatureKeyId } from "./inbox-request";
 import { typeIs } from "./json-shapes";
-import { MAX_PUBLIC_KEYS } from "./key-entries";
 import { ldSignedReading, type Rules, type TypeReader } from "./ld-signed-body";
 import {
   createContextLoader,
@@ -58,7 +57,16 @@ import {
   requestBudget,
   requireObjectRoot,
 } from "./loader";
-import { actorViewLoader, type FetchedActor, fetchActor, loadActor, ownKeys, readEmbeddedActor } from "./remote-actor";
+import {
+  actorViewLoader,
+  type FetchedActor,
+  fetchActor,
+  loadActor,
+  MAX_PUBLIC_KEYS,
+  ownKeys,
+  preloadedContextLoader,
+  readEmbeddedActor,
+} from "./remote-actor";
 import {
   ACTOR_TYPES,
   CONVERTED_TYPES,
@@ -635,8 +643,9 @@ const COVERED_WITH_BODY = [...COVERED, "content-digest"];
 // or refetched, and WebCrypto's verify throws InvalidAccessError for a key of another algorithm; on that path it is
 // the only WebCrypto call on a remote key, so the exception means exactly that the key cannot verify the signature,
 // which is answered as a signature that does not verify. Any other error propagates.
-// ID-1: a document Fedify loads itself (a key it fetches when the keyCache answers none, at the key's URL or as its
-// owner's document) is read through the actor view (remote-actor.ts actorViewLoader), as every actor Kopje reads.
+// ID-1, RES-2: a document Fedify loads itself (a key it fetches when the keyCache answers none, at the key's URL or as
+// its owner's document) is read through the projection (remote-actor.ts actorViewLoader), as every actor Kopje reads,
+// with the preloaded contexts alone.
 async function verifyHttpSignature(
   signed: Request,
   options: VerifyRequestOptions & { documentLoader: DocumentLoader },
@@ -646,6 +655,7 @@ async function verifyHttpSignature(
     verified = await verifyRequestDetailed(signed, {
       ...options,
       documentLoader: actorViewLoader(options.documentLoader),
+      contextLoader: preloadedContextLoader,
     });
   } catch (error) {
     if (
