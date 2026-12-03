@@ -418,9 +418,13 @@ describe("the proof round (need proof)", () => {
       return { ...document, assertionMethod: [...others, ...[document.assertionMethod].flat()] };
     });
     const { note, json } = await fepDelete(w, erin, ed);
-    // Fedify alone, given the document as served, accepts the proof.
+    // The proof is checked against the document's projection (remote-actor.ts actorProjection), which holds the first
+    // MAX_PUBLIC_KEYS Multikeys; with the eleventh among them, the same proof verifies.
     const expected = { id: `${note.id}#delete`, actor: erin.uri, object: note.id };
-    expect(await verifyAuthorProof(json, expected, w.t.web.served.get(erin.uri)!.body, NOW)).toBe(true);
+    const served = w.t.web.served.get(erin.uri)!.body as Record<string, unknown>;
+    expect(await verifyAuthorProof(json, expected, served, NOW)).toBe(false);
+    const methods = served.assertionMethod as unknown[];
+    expect(await verifyAuthorProof(json, expected, { ...served, assertionMethod: methods.slice(1) }, NOW)).toBe(true);
     expect(await w.post(erin, json)).toBe(202);
     expect(proofRounds(w)).toBe(1);
     expect(await forwards(w.t.store, note.id)).toEqual([]);
