@@ -21,11 +21,20 @@ GHSA-479w-qhwj-77v5. Upgrading is recommended.
 
 ### Changed
 
-- A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, without
-  loading the JSON-LD contexts it names: an actor whose context could not be loaded is now read; a document whose
-  context does not include ActivityStreams is not read as an actor; an embedded key is read only with its owner or
-  controller written as the actor; an inbox that is not an absolute URL is left out, the account kept; key material
-  past 8,192 characters (PEM) or 2,048 (multibase) is not read ([docs/threat-model.md](docs/threat-model.md), RES-2).
+- A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, with fixed
+  JSON-LD definitions: the contexts it names are never loaded or applied
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), [docs/threat-model.md](docs/threat-model.md), RES-2).
+  - An actor must name ActivityStreams in its root `@context`, and is now read when another context it names cannot
+    be loaded.
+  - An embedded key is read only when its `owner` (a legacy key) or `controller` (a Multikey) is written as the
+    actor's id; at most the first ten entries of each key property are read, as in Mastodon. A standalone legacy key
+    is read with ActivityStreams or `security/v1` and an `owner`, whatever its `type`. Key material past 8,192
+    characters (PEM) or 2,048 (multibase) is not read.
+  - A non-blank inbox that is not an absolute http(s) URL with a valid host is left out and the account is stored
+    without one; a blank inbox, or one past the inbox length limit, still makes the document unusable.
+  - A move checks only the absolute http(s) aliases among the first 256 entries of the target's `alsoKnownAs`, as in
+    Mastodon.
+- The bundled `temporal-polyfill` is 1.0.9.
 
 ## [0.10.0] - 2026-12-03
 
