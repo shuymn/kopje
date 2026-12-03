@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "71baf6a13d89ffb61b09f3408a979bb8dcaa70f3",
+  "confirmed": "3662a79d07e1375cea0518c98fa39519afda52e9",
   "files": [
     {
       "path": "src/store.ts",
@@ -18,7 +18,7 @@
       "path": "src/federation/inbound.ts",
       "functions": ["receiveInbound", "fetchesFirst"],
       "spec": "CollectionConsent.tla KRecv and NeedsFetch: an inbound activity's routing; the Store's need to fetch the instrument of a FeatureRequest for a collection Kopje does not store (the step's response \"fetch\"), then the resumed activity's own transaction and final status (202, 503)",
-      "blob": "b68e47f7b2e509f847c46ef04854b3c758baf318"
+      "blob": "9df19a16da6bcc6cd37cdf1c519338d465f82f71"
     },
     {
       "path": "src/domain/inbound-feature-requests.ts",
