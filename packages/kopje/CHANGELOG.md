@@ -8,6 +8,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+A minor release, published under the npm dist-tag `latest`. The Store now applies an upgrade in steps, one migration
+file or one table's foreign-key check per invocation, and answers requests during an upgrade at once; a step that does
+not finish in three attempts holds the Store until `kopje-admin upgrade retry` (see Changed). The profile directory
+leaves out accounts that have moved, status search with `account_id` follows Mastodon's rules, and several request
+shapes and inbound activities are read as Mastodon reads them. It adds one Store migration. Upgrading is recommended.
+
 ### Instance changes
 
 - Store schema: adds one migration (0126), applied on the first request after the deploy. Until it is applied the
@@ -19,7 +27,7 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   checks every reference of the Store. It rewrites no row and changes no trigger. On the representative store defined
   in `test/bench/migration-cost.ts` it took 14,430–14,857 ms (median 14,454 ms) in three runs of the migration bench
   workflow on a GitHub-hosted runner, in workerd's local Durable Object SQLite, including the Store-wide foreign-key
-  check.
+  check. The release screen on Cloudflare was not run for this version.
 - `wrangler.jsonc`: no change.
 
 ### Added
