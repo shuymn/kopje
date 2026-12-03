@@ -727,6 +727,8 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     ["a backslash", "https://\\a.example/inbox", undefined],
     ["a tab", "https://a.\texample/inbox", undefined],
     ["a space", "https://a. example/inbox", undefined],
+    ["a zero-width no-break space", "https://a.\ufeffexample/inbox", "https://a.example/inbox"],
+    ["a next-line character", "https://a.\u0085example/inbox", undefined],
     ["a quote", 'https://a"b.example/inbox', undefined],
     ["an angle bracket", "https://a<b.example/inbox", undefined],
   ])("reads an inbox whose written authority holds %s as Addressable does", async (_name, inbox, href) => {

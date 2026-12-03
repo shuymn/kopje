@@ -485,6 +485,14 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
   it("verifies a signature by Misskey's key document, no key stored, live and in the rollback drain", async () => {
     const t = await setup();
     const { neko, keyId } = await misskeyKeyWorld(t);
+    // Written apart from the projection: Misskey's key as Fedify is handed it, its type kept as `Key`.
+    const projected = {
+      "@context": ACTOR_VIEW_CONTEXT,
+      id: keyId,
+      type: "Key",
+      owner: neko.uri,
+      publicKeyPem: neko.pem,
+    };
     expect(await keys(t.store)).toEqual([]);
     const init = await signedInit(neko, "/inbox", follow(neko), { keyId });
     const handed = observeHandOff();
@@ -496,7 +504,7 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
     }
     expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
     // What Fedify's own key fetch was handed: the key document's projection.
-    await handedProjections(t.web, handed.seen, keyId);
+    await handedProjections(t.web, handed.seen, keyId, projected);
     expect(t.web.fetched).toContain(keyId);
     expect(await follows(t.store)).toHaveLength(1);
     expect((await keys(t.store)).map((key) => key.key_id)).toEqual([keyId]);
@@ -516,7 +524,7 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
       drain.stop();
     }
     expect(performance.now() - drained).toBeLessThan(GENEROUS_MS);
-    await handedProjections(t.web, drain.seen, keyId);
+    await handedProjections(t.web, drain.seen, keyId, projected);
     expect(checked).toMatchObject({ ok: true, actor: neko.uri });
   });
 

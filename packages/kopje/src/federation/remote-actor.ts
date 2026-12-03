@@ -205,7 +205,7 @@ function addressableHost(url: string): boolean {
   const literal = /^\[(.*)\]$/.exec(host);
   return (
     host !== "" &&
-    !/[<>{}/\\?#@"\s]/.test(host) &&
+    !/[<>{}/\\?#@"\p{White_Space}]/u.test(host) &&
     (literal === null || /^[A-Za-z0-9\-._~!$&'()*+,;=:]*$/.test(literal[1]!))
   );
 }
