@@ -21,11 +21,22 @@ GHSA-479w-qhwj-77v5. Upgrading is recommended.
 
 ### Changed
 
-- A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, without
-  loading the JSON-LD contexts it names: an actor whose context could not be loaded is now read; a document whose
-  context does not include ActivityStreams is not read as an actor; an embedded key is read only with its owner or
-  controller written as the actor; an inbox that is not an absolute URL is left out, the account kept; key material
-  past 8,192 characters (PEM) or 2,048 (multibase) is not read ([docs/threat-model.md](docs/threat-model.md), RES-2).
+- A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, with fixed
+  JSON-LD definitions: the contexts it names are never loaded or applied
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), [docs/threat-model.md](docs/threat-model.md), RES-2).
+  - A fetched actor must name ActivityStreams in its root `@context`; an embedded actor may take it from the
+    activity that carries it. An actor is now read when another context it names cannot be loaded.
+  - An embedded key is read only when its `owner` (a legacy key) or `controller` (a Multikey) is written as the
+    actor's id; at most the first ten entries of each key property are read, as in Mastodon. A standalone legacy PEM
+    key is read without a `type` when it names ActivityStreams or `security/v1` and has a usable `id` and `owner`. Key
+    material past 8,192 characters (PEM) or 2,048 (multibase) is not read. A key already stored may still verify
+    while it is fresh.
+  - A fetched actor whose non-blank inbox gives no absolute http(s) URL with a valid host can still be stored,
+    without a personal inbox; a blank inbox, or an inbox URL past the length limit, still makes the document
+    unusable.
+  - A move to a remote account checks only the absolute http(s) aliases among the first 256 entries of its
+    `alsoKnownAs`; Mastodon reads the same 256.
+- The bundled `temporal-polyfill` is 1.0.9.
 
 ## [0.10.0] - 2026-12-03
 
