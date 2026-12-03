@@ -16,7 +16,7 @@ catalog:
   jose: 6.2.18
   linkify-it: 6.1.0
   sanitize-html: 2.18.2
-  temporal-polyfill: 1.0.8
+  temporal-polyfill: 1.0.9
   valibot: 1.5.0
 
   # Fedify, one version for all of its packages, and the structured-field parser it reads Signature-Input with, at the
