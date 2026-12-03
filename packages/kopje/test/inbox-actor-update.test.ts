@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { KEY_REFRESH_MS } from "../src/domain/inbox";
@@ -8,13 +8,15 @@ import { webfingerUrl } from "../src/domain/remote-statuses";
 import { suspendRemote } from "../src/domain/remote-suspension";
 import { fetchesFirst, parseActivity } from "../src/federation/inbound";
 import { processInbox } from "../src/federation/inbox";
-import { REQUEST_MAX_FETCHES } from "../src/federation/loader";
-import { INBOX_URL_LIMIT } from "../src/federation/remote-actor";
+import { actorProjection, INBOX_URL_LIMIT, KEY_PEM_CHARS } from "../src/federation/remote-actor";
 import { INBOX_BODY_LIMIT } from "../src/federation/spool";
 import { runScheduledJobs } from "../src/jobs/queue";
-import { MAX_JSON_DEPTH, MAX_JSON_NODES } from "../src/platform/json-bounds";
+import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
+import { bytesToBase64 } from "../src/security/key-wrap";
+import { deepest, observeHandOff, padded, SCOPED } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
+import { RSA_4096_PEM } from "./fixtures/witness-keys";
 import { LOCAL, MASTODON, mastodonActor, serveWebFinger, signedInit, type TestActor } from "./inbox-helpers";
 import {
   accountId,
@@ -53,6 +55,8 @@ function track<T>(request: Promise<T>): Promise<T> {
   outstanding.push(request);
   return request;
 }
+
+type Json = Record<string, unknown>;
 
 const iso = (at: number) => new Date(at).toISOString();
 const avatar = (name: string) => `${MASTODON}/system/avatars/${name}.png`;
@@ -540,28 +544,23 @@ describe("how the embedded actor is read (D3)", () => {
     return `${CONTEXTS}/${path}`;
   }
 
-  // The contexts take 6 and 2 requests: with both, the request's REQUEST_MAX_FETCHES are spent before the claim's
-  // WebFinger, which is then unanswered (the handle kept, the profile stored); with the first alone it is confirmed.
+  // The embedded actor is read by its projection (remote-actor.ts actorProjection), which applies no context it names:
+  // the activity's non-preloaded contexts are never fetched, so the request's budget is left to the claim's
+  // WebFinger, which confirms the new handle.
   it.each([
-    ["one context", ["a"], "robert"],
-    ["contexts spending the request's budget", ["a", "b"], "bob"],
-  ])(
-    "loads the activity's non-preloaded contexts once each within the request's budget (%s)",
-    async (_name, names, username) => {
-      const { t, bob } = await bobWorld();
-      serveWebFinger(t.web, "acct:robert@mastodon.example", "acct:robert@mastodon.example", bob.uri);
-      const hops: Record<string, number> = { a: 5, b: 1 };
-      const contexts = names.map((name) => servedContext(t, name, hops[name]!));
-      expect(names.reduce((sum, name) => sum + hops[name]! + 1, 0)).toBeLessThanOrEqual(REQUEST_MAX_FETCHES);
-      const update = updateOf(bob, embedded(bob, { preferredUsername: "robert", name: "contexts" }), [AS, ...contexts]);
-      expect(await t.post(bob, update)).toBe(202);
-      for (const context of contexts) {
-        expect(t.web.fetched.filter((url) => url === context)).toHaveLength(1);
-      }
-      expect(t.web.fetched.includes(webfingerUrl("robert", "mastodon.example"))).toBe(username === "robert");
-      expect(await row(t, bob.uri)).toMatchObject({ username, display_name: "contexts" });
-    },
-  );
+    ["one context", ["a"]],
+    ["contexts that would spend the request's budget", ["a", "b"]],
+  ])("reads the embedded actor without loading the activity's non-preloaded contexts (%s)", async (_name, names) => {
+    const { t, bob } = await bobWorld();
+    serveWebFinger(t.web, "acct:robert@mastodon.example", "acct:robert@mastodon.example", bob.uri);
+    const hops: Record<string, number> = { a: 5, b: 1 };
+    const contexts = names.map((name) => servedContext(t, name, hops[name]!));
+    const update = updateOf(bob, embedded(bob, { preferredUsername: "robert", name: "contexts" }), [AS, ...contexts]);
+    expect(await t.post(bob, update)).toBe(202);
+    expect(t.web.fetched.filter((url) => url.startsWith(CONTEXTS))).toEqual([]);
+    expect(t.web.fetched).toContain(webfingerUrl("robert", "mastodon.example"));
+    expect(await row(t, bob.uri)).toMatchObject({ username: "robert", display_name: "contexts" });
+  });
 
   it("leaves out a key entry Fedify cannot import, as for a fetched document, so the actor stays readable", async () => {
     const { t, bob } = await bobWorld();
@@ -594,6 +593,62 @@ describe("how the embedded actor is read (D3)", () => {
         (await accountId(t.store, bob.uri))!,
       ),
     ).toEqual([{ n: 1 }]);
+  });
+});
+
+// RES-2: the embedded actor is read by its projection (remote-actor.ts actorProjection), as a fetched one: no context
+// it names is applied, and key material past its length limit is never imported.
+describe("an embedded actor read at the bounds within a generous time (RES-2)", () => {
+  const GENEROUS_MS = 1_000;
+
+  it("applies an Update(Person) whose embedded alsoKnownAs holds a tree of property-scoped contexts", async () => {
+    const { t, bob } = await bobWorld();
+    const context = [...(bob.document["@context"] as unknown[]), SCOPED];
+    const update = deepest((alsoKnownAs) =>
+      updateOf(bob, embedded(bob, { "@context": context, name: "Treed", alsoKnownAs })),
+    );
+    expect(withinJsonBounds(update)).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(update)).byteLength).toBeLessThanOrEqual(INBOX_BODY_LIMIT);
+    const handed = observeHandOff();
+    const started = performance.now();
+    try {
+      expect(await t.post(bob, update)).toBe(202);
+    } finally {
+      handed.stop();
+    }
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    expect((await row(t, bob.uri)).display_name).toBe("Treed");
+    expect(t.web.fetched).toEqual([]);
+    // What readEmbeddedActor handed Fedify: the projection of the object under the activity's context then its own,
+    // which holds no alias (the tree is no reference).
+    const projection = await actorProjection({ ...(update.object as Json), "@context": [AS, ...context] });
+    expect([projection.id, projection.name, projection.alsoKnownAs]).toEqual([bob.uri, "Treed", []]);
+    expect(handed.seen).toEqual([{ path: "readActor", url: bob.uri, document: projection, contextUrl: null }]);
+  });
+
+  // C8 through the inbox: the embedded actor's key entries are imported only by the projection, after their length
+  // check, with nothing before it.
+  it.each([
+    ["imports no key material past KEY_PEM_CHARS", KEY_PEM_CHARS + 1, 0],
+    ["imports key material at KEY_PEM_CHARS", KEY_PEM_CHARS, 1],
+  ])("%s in an embedded actor", async (_name, length, imported) => {
+    const { t, bob } = await bobWorld();
+    const der = RSA_4096_PEM.replace(/-----[^-]+-----|\s/g, "");
+    const long = { id: `${bob.uri}#long`, owner: bob.uri, publicKeyPem: padded(RSA_4096_PEM, length) };
+    expect(long.publicKeyPem).toHaveLength(length);
+    const update = updateOf(bob, embedded(bob, { name: "Long key", publicKey: [bob.document.publicKey, long] }));
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    try {
+      expect(await receive(t, bob, update)).toMatchObject({ status: 202, reason: "actor-updated" });
+      const ofLong = importKey.mock.calls.filter(
+        ([format, data]) => format === "spki" && bytesToBase64(new Uint8Array(data as ArrayBuffer)) === der,
+      );
+      // The projection's import, then Fedify's own of the entry kept.
+      expect(ofLong).toHaveLength(2 * imported);
+    } finally {
+      importKey.mockRestore();
+    }
+    expect((await row(t, bob.uri)).display_name).toBe("Long key");
   });
 });
 

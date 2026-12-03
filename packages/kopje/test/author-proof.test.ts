@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteSigning, stampDeleteActivity } from "../src/domain/activities";
 import { forwardSubject } from "../src/domain/deliveries";
 import { PROFILES, type ProofVerifiers, verifyAuthorProof } from "../src/federation/author-proof";
+import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
-import { fedifyActorView } from "../src/federation/remote-actor";
+import { actorProjection } from "../src/federation/remote-actor";
+import { deepest, observeHandOff, SCOPED } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
@@ -22,6 +24,7 @@ import {
   mastodonStampDelete,
   signTime,
 } from "./author-proof-helpers";
+import { RSA_2048_PEM } from "./fixtures/witness-keys";
 import { loggedRefusals, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
 import { ALICE, AS, create, followed, mastodonNote, nextId, PUBLIC, setup } from "./inbox-status-helpers";
 import { contexts } from "./quote-helpers";
@@ -474,7 +477,9 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
-  it("refuses an actor document naming a context that is not preloaded, fetching nothing", async () => {
+  // The actor's document is read by its projection (remote-actor.ts actorProjection), which applies no context it
+  // names: one that is not preloaded is never loaded, and the key it embeds proves.
+  it("verifies against an actor document naming a context that is not preloaded, fetching nothing", async () => {
     const { bob, status } = await world();
     const remote = `${RELAY}/actor-context.jsonld`;
     const context = bob.document["@context"];
@@ -483,8 +488,65 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
     const body = await mastodonSigned(mastodonDelete(bob, status), bob);
     expect(
       await verifyAuthorProof(body, { id: body.id as string, actor: bob.uri, object: status }, document, NOW),
-    ).toBe(false);
+    ).toBe(true);
     expect(fetched).not.toHaveBeenCalled();
+  });
+});
+
+// RES-2: the proof's actor document is read by its projection (remote-actor.ts actorProjection): no context it names
+// is applied, and its keys are its first MAX_PUBLIC_KEYS legacy keys.
+describe("the author proof reads its actor's document within a generous time (RES-2, ID-1)", () => {
+  const GENEROUS_MS = 1_000;
+
+  it("verifies a proof by the first of eleven keys, its document's alsoKnownAs a tree of scoped contexts, and not by the eleventh", async () => {
+    const { web, bob, status } = await world();
+    const other = await mastodonActor(web, "other", { key: 5 });
+    const eleventh = `${bob.uri}#k10`;
+    const context = [...(bob.document["@context"] as unknown[]), SCOPED];
+    const document = deepest((alsoKnownAs): Json => ({
+      ...bob.document,
+      "@context": context,
+      alsoKnownAs,
+      publicKey: [
+        bob.document.publicKey,
+        ...Array.from({ length: 9 }, (_, i) => ({
+          id: `${bob.uri}#k${i + 1}`,
+          owner: bob.uri,
+          publicKeyPem: RSA_2048_PEM,
+        })),
+        { id: eleventh, owner: bob.uri, publicKeyPem: other.pem },
+      ],
+    }));
+    expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
+    for (const [label, signer, proven] of [
+      ["the first key", bob, true],
+      ["the eleventh key", { ...other, keyId: eleventh }, false],
+    ] as const) {
+      const body = await mastodonSigned(mastodonDelete(bob, status), signer);
+      const { verifiers, calls } = countingVerifiers();
+      const handed = observeHandOff();
+      const started = performance.now();
+      let answer: boolean;
+      try {
+        answer = await verifyAuthorProof(
+          body,
+          { id: body.id as string, actor: bob.uri, object: status },
+          document,
+          NOW,
+          verifiers,
+        );
+      } finally {
+        handed.stop();
+      }
+      expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
+      // What the verifier's key loader was handed: the document's projection, its first ten keys.
+      expect(handed.seen, label).toEqual([
+        { path: "authorProof", url: signer.keyId, document: await actorProjection(document), contextUrl: null },
+      ]);
+      expect(answer, label).toBe(proven);
+      // The verifier ran in both cases.
+      expect(calls.verifyJsonLd, label).toBe(1);
+    }
   });
 });
 
@@ -878,7 +940,7 @@ describe("a signature altered after signing (ID-1)", () => {
 });
 
 // #1672: Fedify parses an actor document whose icon or followers is not of the type it expects only in the view
-// Kopje hands it (federation/remote-actor.ts fedifyActorView), so the author proof's key is found in that view, as
+// Kopje hands it (federation/remote-actor.ts actorProjection), so the author proof's key is found in that view, as
 // the HTTP signature's is, and is still one the actor's document embeds.
 describe("the author proof reads the actor's document as the HTTP signature does (#1672, ID-1)", () => {
   // erin of fepActor (an RSA key for HTTP and LD signatures, an Ed25519 Multikey for FEP-8b32 proofs), her document's
@@ -979,7 +1041,7 @@ describe("the author proof reads the actor's document as the HTTP signature does
     // accepts both.
     const multikey = [other.actor.document.assertionMethod].flat()[0] as Json;
     const embedding = {
-      ...(fedifyActorView(erin.actor.document) as Json),
+      ...(await actorProjection(erin.actor.document)),
       publicKey: [erin.actor.document.publicKey, { id: rsaId, owner: erin.actor.uri, publicKeyPem: other.actor.pem }],
       assertionMethod: [erin.actor.document.assertionMethod, { ...multikey, id: edId, controller: erin.actor.uri }],
     };

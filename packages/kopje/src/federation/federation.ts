@@ -108,8 +108,8 @@ const ACTOR_CLASSES = { Person, Service, Group, Organization, Application } as c
 // Fedify's kvCache serves a hit without calling the loader, so entries admitted under a looser acceptance policy would
 // outlive a fix for their TTL. Bump the version whenever the document loader's acceptance policy is tightened.
 // v2: ActivityPub media types only and object roots only (ID-8).
-// v3: an actor's key entries read as Mastodon 4.7 reads them, the first ten of each form (key-entries.ts readableKeys,
-// ID-1, RES-6).
+// v3: an actor's key entries cut to the first ten of each form (ID-1, RES-6). The loader no longer cuts them (they are
+// cut where an actor is read, remote-actor.ts actorProjection), which admits no more, so the version stays.
 const SIGNED_DOCUMENT_PREFIX = ["_fedify", "signedRemoteDocument", "v3"] as const;
 
 // The instance actor's key, created on first use (a write, so it needs a Store that accepts writes once). Racing first

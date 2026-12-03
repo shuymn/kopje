@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { createRemoteLoaders, type FederationState, instanceActorKey } from "../src/federation/federation";
-import { MAX_PUBLIC_KEYS } from "../src/federation/key-entries";
 import {
   isTransientLoadError,
   RefusedFetchError,
   requestBudget,
   UnusableDocumentError,
 } from "../src/federation/loader";
+import { actorProjection, fetchActor, MAX_PUBLIC_KEYS } from "../src/federation/remote-actor";
 import { MAX_JSON_NODES } from "../src/platform/json-bounds";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -65,6 +65,44 @@ const MALFORMED: [string, Record<string, unknown>][] = [
   ["an array element holding a lone low surrogate", { tag: [{ name: "a\udc00" }] }],
 ];
 
+// RES-2: a JSON-LD context past the JSON bounds is refused before it is cached and again on every cache hit
+// (federation.ts boundedContexts), as the request's context loader reads it.
+describe("a JSON-LD context past the JSON bounds (RES-2)", () => {
+  const big = {
+    "@context": Object.fromEntries(Array.from({ length: 12_000 }, (_, i) => [`t${i}`, `https://ex.example/${i}`])),
+  };
+
+  it("refuses a cached context past the bounds, and never caches one", async () => {
+    const { store, web, l } = await loaders();
+    const cachedUrl = "https://ctx.example/cached";
+    await sql(
+      store,
+      "INSERT INTO fedify_kv (key, value, expires_at) VALUES (?, ?, NULL)",
+      JSON.stringify(["_fedify", "remoteDocument", cachedUrl]),
+      JSON.stringify({ contextUrl: null, document: big, documentUrl: cachedUrl }),
+    );
+    const cached = await failure(l.context(cachedUrl));
+    expect(cached).toBeInstanceOf(RefusedFetchError);
+    expect((cached as Error).message).toContain("exceeds the JSON bounds");
+    expect(web.fetched).not.toContain(cachedUrl);
+
+    const fresh = "https://ctx.example/fresh";
+    web.serve(fresh, big, "application/ld+json");
+    expect(await failure(l.context(fresh))).toBeInstanceOf(RefusedFetchError);
+    expect(web.fetched).toContain(fresh);
+    expect(
+      await sql(store, "SELECT key FROM fedify_kv WHERE key = ?", JSON.stringify(["_fedify", "remoteDocument", fresh])),
+    ).toEqual([]);
+    // A context within the bounds is cached.
+    const small = "https://ctx.example/small";
+    web.serve(small, { "@context": { name: "https://ex.example/name" } }, "application/ld+json");
+    await l.context(small);
+    expect(
+      await sql(store, "SELECT key FROM fedify_kv WHERE key = ?", JSON.stringify(["_fedify", "remoteDocument", small])),
+    ).toHaveLength(1);
+  });
+});
+
 describe("a fetched document with an unpaired surrogate (#1718)", () => {
   it.each(MALFORMED)("refuses one holding %s as a body that is not JSON", async (_, extra) => {
     const { web, l } = await loaders();
@@ -100,9 +138,9 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     expect((await l.document(pair)).document).toMatchObject({ id: pair, junk: "ok" });
   });
 
-  // The refusal runs before the document's key entries are read (key-entries.ts readableKeys), which drop an entry
-  // whose key does not import and every entry past MAX_PUBLIC_KEYS: the document is refused with them, not stored
-  // without.
+  // The refusal runs before the document's key entries are read (remote-actor.ts actorProjection), which leaves out an
+  // entry whose key does not import and every entry past MAX_PUBLIC_KEYS: the document is refused with them, not
+  // stored without.
   it.each([
     ["beside a good key", 1],
     ["past MAX_PUBLIC_KEYS", MAX_PUBLIC_KEYS],
@@ -119,9 +157,14 @@ describe("a fetched document with an unpaired surrogate (#1718)", () => {
     const error = await failure(l.document(await actor("bob", "\ud800")));
     expect(error).toBeInstanceOf(UnusableDocumentError);
     expect(isTransientLoadError(error)).toBe(false);
-    // The same entry with a valid pair is dropped by readableKeys, and the actor loads with its good keys.
-    const loaded = await l.document(await actor("carol", "😀"));
-    expect((loaded.document as { publicKey: unknown[] }).publicKey).toHaveLength(good);
+    // The same entry with a valid pair loads as served, every entry kept (accounts.raw holds it so), and the projection
+    // Fedify is handed leaves it out with its good keys kept.
+    const carol = await actor("carol", "😀");
+    const loaded = await l.document(carol);
+    expect((loaded.document as { publicKey: unknown[] }).publicKey).toHaveLength(good + 1);
+    expect((await actorProjection(loaded.document)).publicKey).toHaveLength(good);
+    const fetched = await fetchActor(carol, l.document, l.context);
+    expect(fetched.kind === "ok" ? fetched.input?.raw : fetched.kind).toBe(JSON.stringify(loaded.document));
   });
 
   // Bytes that are not UTF-8 (a surrogate's): a JSON-LD context holding them does not parse, as Mastodon's JSON-LD

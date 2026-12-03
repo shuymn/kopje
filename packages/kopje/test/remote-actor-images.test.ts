@@ -13,7 +13,7 @@ import { MAX_URL_LENGTH } from "../src/domain/status-text";
 import { syncCollections } from "../src/federation/collections";
 import { verifySpooledRequest } from "../src/federation/inbound";
 import { processInbox } from "../src/federation/inbox";
-import { fedifyActorView, INBOX_URL_LIMIT, profileImage, remoteActorInput } from "../src/federation/remote-actor";
+import { actorProjection, INBOX_URL_LIMIT, profileImage, remoteActorInput } from "../src/federation/remote-actor";
 import { httpUrl } from "../src/platform/http-url";
 import { PROFILE_URL_LIMIT } from "../src/platform/stored-bounds";
 import { sql } from "./api-helpers";
@@ -36,7 +36,7 @@ import {
 
 // #1672: an actor document's icon, image, followers and following are read by spelling, as Mastodon 4.7 reads them
 // (ProcessAccountService#image_url_and_description and #valid_collection_uri), and Fedify parses a view of the document
-// without them (federation/remote-actor.ts fedifyActorView), so none of them can refuse the actor.
+// without them (federation/remote-actor.ts actorProjection), so none of them can refuse the actor.
 
 type Json = Record<string, unknown>;
 
@@ -339,7 +339,7 @@ describe("avatars and headers are read as Mastodon reads them (#1672, HTML-3, RE
       icon: [{ ...DOCUMENT, href: PNG }, image(HEADER)],
       image: image({ type: "Link", href: HEADER }, { summary: "header" }),
     };
-    const input = await remoteActorInput(await Person.fromJsonLd(fedifyActorView(document)), document);
+    const input = await remoteActorInput(await Person.fromJsonLd(await actorProjection(document)), document);
     expect(input).toMatchObject({
       avatarUrl: PNG,
       avatarDescription: "",
@@ -753,7 +753,7 @@ describe("reads the shared inbox as Mastodon (#1686, NET-2, HTML-3)", () => {
       inbox: `${uri}/inbox`,
       ...extra,
     };
-    return (await remoteActorInput(await Person.fromJsonLd(fedifyActorView(document)), document))?.sharedInboxUrl;
+    return (await remoteActorInput(await Person.fromJsonLd(await actorProjection(document)), document))?.sharedInboxUrl;
   }
 
   // §1.2's forms: each actor is stored, with the shared inbox Mastodon 4.7.5 reads (process_account_service.rb:225).

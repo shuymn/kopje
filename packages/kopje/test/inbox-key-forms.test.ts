@@ -2,10 +2,15 @@ import { exportMultibaseKey, importSpki } from "@fedify/fedify";
 import { Person } from "@fedify/vocab";
 import { describe, expect, it } from "vitest";
 
+import { verifySpooledRequest } from "../src/federation/inbound";
+import { processInbox } from "../src/federation/inbox";
+import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
+import { ACTOR_VIEW_CONTEXT, MAX_ALIASES } from "../src/federation/remote-actor";
 import { handleQueue } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
+import { deepest, type HandedAnswer, observeHandOff, SCOPED, servedProjections } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -16,6 +21,8 @@ import {
   loggedRefusals,
   MASTODON,
   mastodonActor,
+  MISSKEY_CONTEXT,
+  misskeyActor,
   RemoteWeb,
   type SignOptions,
   signedInit,
@@ -43,6 +50,7 @@ import {
 type Json = Record<string, unknown>;
 
 const AS = "https://www.w3.org/ns/activitystreams";
+const SECURITY = "https://w3id.org/security/v1";
 const ALICE_URI = `${LOCAL}/ap/users/alice`;
 
 async function setup(options: { store?: (store: StoreStub) => StoreStub } = {}) {
@@ -332,13 +340,17 @@ describe("the keys read per actor (ID-1, RES-6)", () => {
     const t = await setup();
     const carol = await multikeyActor(t.web, "carol");
     const { uri } = carol.actor;
-    t.web.serve(uri, {
+    const document = {
       ...carol.document,
       publicKey: elevenKeys(carol.actor),
       assertionMethod: elevenMultikeys(uri, await exportMultibaseKey(carol.ed.publicKey)),
-    });
+    };
+    t.web.serve(uri, document);
     expect(await t.post(carol.actor, follow(carol.actor))).toBe(202);
     expect(await keys(t.store)).toHaveLength(20);
+    // C12: the account stores the document as served, every entry kept, in order.
+    const [stored] = await sql<{ raw: string }>(t.store, "SELECT raw FROM accounts WHERE uri = ?", uri);
+    expect(JSON.parse(stored!.raw)).toEqual(document);
     const legacy = await signedInit(carol.actor, "/inbox", follow(carol.actor), { keyId: `${uri}#key-10` });
     const multikey = await rfc9421Init(`${uri}#multikey-10`, carol.ed.privateKey, "/inbox", follow(carol.actor));
     // Fedify alone finds the eleventh legacy key in the document as served, and verifies; and the eleventh Multikey,
@@ -360,7 +372,7 @@ describe("the keys read per actor (ID-1, RES-6)", () => {
     t.web.serve(litepub, { "@context": carol.document["@context"] }, "application/ld+json");
     t.web.serve(uri, {
       ...carol.document,
-      "@context": [litepub, { "@language": "und" }],
+      "@context": [AS, litepub, { "@language": "und" }],
       publicKey: elevenKeys(carol.actor),
       assertionMethod: elevenMultikeys(uri, await exportMultibaseKey(carol.ed.publicKey)).slice(0, 10),
     });
@@ -371,17 +383,17 @@ describe("the keys read per actor (ID-1, RES-6)", () => {
     expect(stored).toHaveLength(20);
     const eleventh = await signedInit(carol.actor, "/inbox", follow(carol.actor), { keyId: `${uri}#key-10` });
     expect(await fedifyAlone(t.web, eleventh)).toMatchObject({ verified: true });
-    expect(await t.refusals(eleventh)).toEqual({
-      status: 401,
-      refused: [[{ event: "kopje.inbox.refused", status: 401, reason: "not-key-owner" }]],
-    });
+    // The projection Fedify's own key fetch reads holds the first ten alone, so the eleventh is not found.
+    expect(await t.refusals(eleventh)).toEqual({ status: 401, refused: INVALID });
     expect(await keys(t.store)).toEqual(stored);
     expect(await follows(t.store)).toHaveLength(1);
   });
 });
 
 describe("a document whose context gives publicKey another meaning (ID-1, ID-4)", () => {
-  it("applies a Move whose target lists the mover as its eleventh alias under publicKey, its document kept whole", async () => {
+  // The target's aliases are its literal alsoKnownAs, as Mastodon reads them (remote-actor.ts actorProjection): a
+  // context that maps publicKey to as:alsoKnownAs makes none of its values an alias.
+  it("refuses a Move whose target lists the mover only under publicKey", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const carol = await mastodonActor(t.web, "carol", { origin: "https://new.example", key: 2 });
@@ -400,20 +412,224 @@ describe("a document whose context gives publicKey another meaning (ID-1, ID-4)"
     expect(parsed.aliasIds.map((id) => id.href)).toEqual(aliases);
     expect(await t.post(bob, follow(bob))).toBe(202);
     const move = { "@context": AS, id: `${bob.uri}#moves/1`, type: "Move", actor: bob.uri, object: bob.uri };
-    const logged = await loggedRefusals(() => t.post(bob, { ...move, target: carol.uri }));
-    expect(logged).toEqual({ status: 202, refused: [] });
+    expect(await receive(t, bob, { ...move, target: carol.uri })).toMatchObject({ status: 202, reason: "not-alias" });
+    expect(t.web.fetched).toContain(carol.uri);
     const [moved] = await sql<{ moved: string | null }>(
       t.store,
       "SELECT m.uri AS moved FROM accounts a LEFT JOIN accounts m ON m.id = a.moved_to_account_id WHERE a.uri = ?",
       bob.uri,
     );
-    expect(moved).toEqual({ moved: carol.uri });
-    const [raw] = await sql<{ raw: string }>(t.store, "SELECT raw FROM accounts WHERE uri = ?", carol.uri);
-    expect((JSON.parse(raw!.raw) as { publicKey: unknown }).publicKey).toEqual(aliases);
+    expect(moved).toEqual({ moved: null });
+    // The Move is refused before any Store write, so the target is not stored.
+    expect(await sql(t.store, "SELECT 1 AS x FROM accounts WHERE uri = ?", carol.uri)).toEqual([]);
+  });
+
+  // Mastodon reads the first ALSO_KNOWN_AS_HARD_LIMIT (MAX_ALIASES) aliases.
+  it.each([
+    ["applies a Move whose target lists the mover as its last alias read", MAX_ALIASES - 1, true],
+    ["refuses a Move whose target lists the mover past the aliases read", MAX_ALIASES, false],
+  ])("%s", async (_, position, applied) => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    const carol = await mastodonActor(t.web, "carol", { origin: "https://new.example", key: 2 });
+    const aliases = [...Array.from({ length: position }, (_, i) => `https://other.example/users/${i}`), bob.uri];
+    t.web.serve(carol.uri, { ...carol.document, alsoKnownAs: aliases });
+    expect(await t.post(bob, follow(bob))).toBe(202);
+    const move = { "@context": AS, id: `${bob.uri}#moves/1`, type: "Move", actor: bob.uri, object: bob.uri };
+    const logged = await loggedRefusals(() => t.post(bob, { ...move, target: carol.uri }));
+    expect(logged.status).toBe(202);
+    expect(logged.refused).toEqual([]);
+    expect(t.web.fetched).toContain(carol.uri);
+    const [moved] = await sql<{ moved: string | null }>(
+      t.store,
+      "SELECT m.uri AS moved FROM accounts a LEFT JOIN accounts m ON m.id = a.moved_to_account_id WHERE a.uri = ?",
+      bob.uri,
+    );
+    expect(moved).toEqual({ moved: applied ? carol.uri : null });
+  });
+});
+
+// RES-2: a key document Fedify fetches itself, and its owner's document, are read by their projection
+// (remote-actor.ts actorProjection, actorViewLoader): no context either names is applied.
+describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)", () => {
+  const GENEROUS_MS = 1_000;
+
+  // A Misskey actor whose key is its own document at `/publickey`, under Misskey's envelope, as Misskey serves it; the
+  // key document and the owner's each carry a tree of property-scoped contexts in a member.
+  async function misskeyKeyWorld(t: Awaited<ReturnType<typeof setup>>) {
+    const neko = await misskeyActor(t.web, "9x0a1b2c3d", "neko");
+    const keyId = `${neko.uri}/publickey`;
+    const context = [...MISSKEY_CONTEXT, SCOPED];
+    const key = deepest((attachment) => ({
+      "@context": context,
+      id: keyId,
+      type: "Key",
+      owner: neko.uri,
+      publicKeyPem: neko.pem,
+      attachment,
+    }));
+    const owner = deepest((alsoKnownAs) => ({
+      ...neko.document,
+      "@context": context,
+      alsoKnownAs,
+      publicKey: { id: keyId, type: "Key", owner: neko.uri, publicKeyPem: neko.pem },
+    }));
+    for (const document of [key, owner]) {
+      expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
+    }
+    t.web.serve(keyId, key);
+    t.web.serve(neko.uri, owner);
+    return { neko: { ...neko, keyId }, keyId };
+  }
+
+  it("verifies a signature by Misskey's key document, no key stored, live and in the rollback drain", async () => {
+    const t = await setup();
+    const { neko, keyId } = await misskeyKeyWorld(t);
+    // Written apart from the projection: Misskey's key as Fedify is handed it, its type kept as `Key`.
+    const projected = {
+      "@context": ACTOR_VIEW_CONTEXT,
+      id: keyId,
+      type: "Key",
+      owner: neko.uri,
+      publicKeyPem: neko.pem,
+    };
+    expect(await keys(t.store)).toEqual([]);
+    const init = await signedInit(neko, "/inbox", follow(neko), { keyId });
+    const handed = observeHandOff();
+    const started = performance.now();
+    try {
+      expect(await t.send(init)).toBe(202);
+    } finally {
+      handed.stop();
+    }
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    // What Fedify's own key fetch was handed: the key document's projection.
+    await handedProjections(t.web, handed.seen, keyId, projected);
+    expect(t.web.fetched).toContain(keyId);
+    expect(await follows(t.store)).toHaveLength(1);
+    expect((await keys(t.store)).map((key) => key.key_id)).toEqual([keyId]);
+    // The rollback drain's check, with no Store.
+    const drain = observeHandOff();
+    const drained = performance.now();
+    let checked: Awaited<ReturnType<typeof verifySpooledRequest>>;
+    try {
+      checked = await verifySpooledRequest({ ...t.web.loader, userAgent: "Kopje/test" }, "kopje.test", {
+        url: `${LOCAL}/inbox`,
+        method: "POST",
+        headers: [...new Headers(init.headers)],
+        body: new TextEncoder().encode(init.body as string),
+        receivedAt: NOW,
+      });
+    } finally {
+      drain.stop();
+    }
+    expect(performance.now() - drained).toBeLessThan(GENEROUS_MS);
+    await handedProjections(t.web, drain.seen, keyId, projected);
+    expect(checked).toMatchObject({ ok: true, actor: neko.uri });
+  });
+
+  // The upgrade window: a key the previous release stored is served while fresh without reading any document; once
+  // stale, the current document is read by its projection.
+  it("verifies by a stored key while fresh without a fetch, and once stale through the projection", async () => {
+    const t = await setup();
+    const { neko, keyId } = await misskeyKeyWorld(t);
+    expect(await t.send(await signedInit(neko, "/inbox", follow(neko), { keyId }))).toBe(202);
+    t.web.fetched.length = 0;
+    expect(await t.send(await signedInit(neko, "/inbox", follow(neko), { keyId }))).toBe(202);
+    expect(t.web.fetched).toEqual([]);
+    await sql(t.store, "UPDATE remote_keys SET fetched_at = ?", NOW - DAY - 1);
+    const started = performance.now();
+    expect(await t.send(await signedInit(neko, "/inbox", follow(neko), { keyId }))).toBe(202);
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    expect(t.web.fetched).toContain(neko.uri);
+    expect(await keys(t.store)).toEqual([{ key_id: keyId, pem: neko.pem }]);
   });
 });
 
 const DAY = 24 * 60 * 60 * 1000;
+
+// Each answer actorViewLoader gave Fedify is the projection of the document `web` serves at the URL asked for, `keyUrl`
+// among them; `key`, where given, is that answer's document written independently.
+async function handedProjections(web: RemoteWeb, seen: HandedAnswer[], keyUrl: string, key?: Json) {
+  expect(await servedProjections(web, seen, "actorViewLoader")).toContain(keyUrl);
+  if (key !== undefined) {
+    expect(seen.find((answer) => answer.url === keyUrl)?.document).toEqual(key);
+  }
+}
+
+// The outcome of processInbox (status and reason) for `activity` signed by `actor`.
+async function receive(t: Awaited<ReturnType<typeof setup>>, actor: TestActor, activity: unknown) {
+  const init = await signedInit(actor, "/inbox", activity);
+  return processInbox(
+    t.h.env,
+    inboxDeps(() => t.store, t.web.loader),
+    {
+      url: `${LOCAL}/inbox`,
+      method: "POST",
+      headers: [...new Headers(init.headers)],
+      body: new TextEncoder().encode(init.body as string),
+      receivedAt: NOW,
+    },
+    "live",
+  );
+}
+
+describe("keys across the projection (ID-1, RES-2)", () => {
+  // A key an earlier release stored that the projection leaves out (its owner given as an object): served while fresh
+  // without a fetch, and refused once stale, since the current document is read by its projection.
+  it("serves a stored key the projection leaves out while fresh, and refuses it once stale", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    const other = await mastodonActor(new RemoteWeb(), "other", { key: 7 });
+    const second = `${bob.uri}#second-key`;
+    t.web.serve(bob.uri, {
+      ...bob.document,
+      publicKey: [bob.document.publicKey, { id: second, owner: { id: bob.uri }, publicKeyPem: other.pem }],
+    });
+    expect(await t.post(bob, follow(bob))).toBe(202);
+    expect((await keys(t.store)).map((key) => key.key_id)).toEqual([bob.keyId]);
+    await sql(
+      t.store,
+      "INSERT INTO remote_keys (key_id, account_id, pem, fetched_at) SELECT ?, id, ?, ? FROM accounts WHERE uri = ?",
+      second,
+      other.pem,
+      NOW,
+      bob.uri,
+    );
+    const signed = () => signedInit(bob, "/inbox", follow(bob), { keyId: second, privateKey: other.privateKey });
+    t.web.fetched.length = 0;
+    expect(await t.send(await signed())).toBe(202);
+    expect(t.web.fetched).toEqual([]);
+    await sql(t.store, "UPDATE remote_keys SET fetched_at = ? WHERE key_id = ?", NOW - DAY - 1, second);
+    expect(await t.send(await signed())).toBe(401);
+    expect(t.web.fetched).toContain(bob.uri);
+  });
+
+  // Row 19 and amendment 2: a key document of its own Fedify fetches cold, read as Mastodon's FetchRemoteKeyService
+  // admits a key whatever its type, then confirmed against its owner's listing.
+  it.each<[string, Json]>([
+    ["typed Multikey and CryptographicKey", { "@context": SECURITY, type: ["Multikey", "CryptographicKey"] }],
+    ["typed CryptographicKey and Multikey", { "@context": SECURITY, type: ["CryptographicKey", "Multikey"] }],
+    ["untyped", { "@context": SECURITY }],
+    ["typed Document", { "@context": AS, type: "Document" }],
+  ])("verifies a signature by a key document %s, its owner listing it", async (_name, form) => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    const keyUrl = `${MASTODON}/keys/bob`;
+    const key = { id: keyUrl, owner: bob.uri, publicKeyPem: bob.pem };
+    t.web.serve(bob.uri, { ...bob.document, publicKey: key });
+    t.web.serve(keyUrl, { ...form, ...key });
+    const handed = observeHandOff();
+    try {
+      expect(await t.send(await signedInit(bob, "/inbox", follow(bob), { keyId: keyUrl }))).toBe(202);
+    } finally {
+      handed.stop();
+    }
+    await handedProjections(t.web, handed.seen, keyUrl, { "@context": ACTOR_VIEW_CONTEXT, ...key, type: "Key" });
+    expect(await keys(t.store)).toEqual([{ key_id: keyUrl, pem: bob.pem }]);
+    expect(await follows(t.store)).toHaveLength(1);
+  });
+});
 
 // A Fedify actor whose keys the Store holds, stored by its first Follow (signed with its legacy RSA key).
 async function knownActor(t: Awaited<ReturnType<typeof setup>>, username = "carol") {

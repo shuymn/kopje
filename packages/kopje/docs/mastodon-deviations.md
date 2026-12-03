@@ -875,14 +875,18 @@ A pull request that fixes a gap removes the exceptions that cite it.
   timeline's heap past half the isolate's memory. An image given by reference rather than embedded is not fetched, so
   the account has neither the image nor its description; Mastodon fetches it. A value Mastodon cannot read (a numeric
   `@value`) is none, where Mastodon fails the document. Accepted, 2026-11-15.
-- A remote actor document is read as Mastodon 4.7 reads it, each member by its literal spelling, except that Fedify
-  parses the members Kopje reads from its object (`FEDIFY_MEMBERS` in `src/federation/remote-actor.ts`: the id, type,
-  username, inbox, name, bio, `movedTo`, `alsoKnownAs` and the keys) after JSON-LD expansion. Every other member, in any
-  spelling, is read by spelling or not at all, so none refuses the actor. Mastodon stores the account in two cases where
-  Kopje refuses the actor, because Fedify cannot decode a member it parses: a `publicKey` typed otherwise than a key,
-  and a member the inventory keeps whose name the document's own context maps to another member's IRI (`name` mapped to
-  `icon` and holding a `Document`). A name or bio given only as `nameMap` or `summaryMap` is not read, as Mastodon reads
-  only `name` and `summary`.
+- A remote actor or key document is read as Mastodon 4.7.5 reads it, each member by its literal spelling, without
+  loading or applying any JSON-LD context it names: its root `@context` only admits it (an actor's must include
+  ActivityStreams; a key document's ActivityStreams, or security/v1 with an `owner`), and Fedify parses the projection
+  Kopje makes of it (`actorProjection` in `src/federation/remote-actor.ts`). A name or bio given only as `nameMap` or
+  `summaryMap` is not read, as Mastodon reads only `name` and `summary`; one given as an object refuses the actor, as
+  Mastodon's save fails for it. Kopje departs from that reading in five ways. Key material past `KEY_PEM_CHARS`
+  (8,192) or `KEY_MULTIBASE_CHARS` (2,048) code units is left out, where Mastodon stores or decodes it; an RSA-16384
+  PEM is about 2,900 characters. A legacy PEM Fedify cannot import is left out, where Mastodon stores it. A name, bio
+  or username given as an array of strings is read as its first, where Mastodon stores the array's Ruby rendering. An
+  actor or key type is matched in its prefixed and full IRI spellings too (`as:Person`), where Mastodon matches the
+  compact name only. A relative key id, owner, controller or alias is left out, where Mastodon keeps the string, which
+  can match no absolute key id or actor. Accepted, 2026-12-03.
 - A remote actor's `manuallyApprovesFollowers`, `discoverable` and `indexable` are read by spelling as Mastodon 4.7.5
   assigns them, `@json[name] || false` through ActiveModel's boolean cast (`process_account_service.rb:252-256`;
   `test/fixtures/actor-booleans.json` holds its cast of each value), with two differences. An empty string, which the
@@ -2730,22 +2734,15 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   components, each without parameters (`signed_request.rb:182-184`). Accepted, 2026-11-15.
 - A `Multikey` an actor lists by reference in `assertionMethod` is not fetched, so a signature by it does not verify;
   Mastodon 4.7 fetches it (`process_account_service.rb:434-444`). No sender in the sources lists one so, and fetching
-  it would cost a fetch per key (RES-6). Accepted, 2026-11-15.
+  it would cost a fetch per key (RES-6). Reading an actor fetches no key it lists by reference; a legacy key a
+  signature names is still resolved from its own document and confirmed against its owner's listing, and a key
+  document typed `Multikey` alone is not read for an HTTP signature, as Fedify's key lookup asks for a legacy key.
+  Accepted, 2026-11-15.
 - An ML-DSA-44 key is not read, where Mastodon 4.7 stores one for proofs (`multibase.rb:62-66`): Fedify 2.4.5 cannot
   import it. The actor stays usable (ID-1). Accepted, 2026-11-15.
 - An Ed25519 key in a legacy `publicKey`, or in a key document of its own its actor lists, verifies an RFC 9421
   signature, where Mastodon reads every legacy key as RSA (`process_account_service.rb:396`, `:414`). Its owner is
   judged by the rule of every key, so no actor gains anything over its own keys. Accepted, 2026-11-15.
-- An unreadable key in a document whose context Kopje does not recognize as giving `publicKey` or `assertionMethod`
-  their key meaning (a context its instance serves, as Pleroma's `litepub-0.1.jsonld`, or one that redefines either
-  term), or spelled otherwise than Mastodon and Fedify write it (either property or its key material under a compact
-  or absolute IRI, an entry with its own `@context` or a `@nest`), still makes that actor unusable, where Mastodon
-  skips the key (`process_account_service.rb:448-452`) or reads only the plain spelling: recognizing more contexts and
-  spellings would mean fetching or expanding them, and no sender in the sources writes an unreadable key under any
-  context or such a spelling. Accepted, 2026-11-15.
-- A key whose `publicKeyPem` or `publicKeyMultibase` is a one-element array of a string, or a value object holding
-  one (`{"@value": …}`), is read, as Fedify 2.4.5 reads it; Mastodon 4.7 takes the member as given
-  (`process_account_service.rb:392`, `:425`), so only a string is a key it uses. Accepted, 2026-11-15.
 - An entry of `publicKey` or `assertionMethod` that is itself an array is skipped and the actor stays usable, where
   Mastodon 4.7 takes it for a key id and fails to process the document (`json_ld_helper.rb:96` raises on an array).
   Neither reads a key from it. Accepted, 2026-11-15.

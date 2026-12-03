@@ -1,9 +1,9 @@
-import { type DocumentLoader, preloadedContexts, verifyJsonLd, verifyObject } from "@fedify/fedify";
+import { type DocumentLoader, verifyJsonLd, verifyObject } from "@fedify/fedify";
 import { Delete } from "@fedify/vocab";
 
 import { RefusedFetchError } from "./loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "./mastodon-context";
-import { fedifyActorView } from "./remote-actor";
+import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor";
 
 // The author's own proof on a Delete (ID-1's exception, domain/inbox.ts relayedDelete, and the forward of an author's
 // own Delete, recordForwards): a Linked Data Signature (RsaSignature2017, as Mastodon signs a status's or a stamp's
@@ -21,7 +21,7 @@ import { fedifyActorView } from "./remote-actor";
 //     Fedify covers it with the signature but compares it with no clock.
 //   - The key must be one the actor's own document embeds: the verifiers load keys through a loader that serves only
 //     that document (fetched and checked as any actor's, inbound.ts), in the view Fedify parses for its HTTP
-//     signature's key (remote-actor.ts fedifyActorView), so a key elsewhere, a did:key or a key of another actor is
+//     signature's key (remote-actor.ts actorProjection), so a key elsewhere, a did:key or a key of another actor is
 //     never found. Fedify then requires the key's owner (or controller) to be the activity's actor.
 //   - Contexts come from Fedify's preloaded set alone, for the verification and every parse: never fetched, never from
 //     the request's loaders or their cache.
@@ -316,14 +316,6 @@ function isProof(json: Json): boolean {
   );
 }
 
-// Fedify's preloaded contexts, and nothing else: no fetch, no shared cache.
-const preloaded: DocumentLoader = (url) => {
-  const document = preloadedContexts[url];
-  return document === undefined
-    ? Promise.reject(new RefusedFetchError(new URL(url), "Not a preloaded JSON-LD context"))
-    : Promise.resolve({ document, documentUrl: url, contextUrl: null });
-};
-
 function withoutFragment(url: string): string {
   const hash = url.indexOf("#");
   return hash === -1 ? url : url.slice(0, hash);
@@ -375,14 +367,14 @@ export async function verifyAuthorProof(
   ) {
     return false;
   }
-  // The actor's document as Fedify reads it for the HTTP signature's key (remote-actor.ts fedifyActorView), made here
+  // The actor's document as Fedify reads it for the HTTP signature's key (remote-actor.ts actorProjection), made here
   // so that no caller hands Fedify another form.
-  const view = fedifyActorView(actorDocument);
+  const view = await actorProjection(actorDocument);
   const documentLoader: DocumentLoader = (url) =>
     withoutFragment(url) === expected.actor
-      ? Promise.resolve({ document: view, documentUrl: expected.actor, contextUrl: null })
+      ? Promise.resolve(handOff("authorProof", url, { document: view, documentUrl: expected.actor, contextUrl: null }))
       : Promise.reject(new RefusedFetchError(new URL(url), "Not the actor document"));
-  const options = { documentLoader, contextLoader: preloaded };
+  const options = { documentLoader, contextLoader: preloadedContextLoader };
   try {
     let proven: unknown;
     if (matched.profile.form !== "proof") {

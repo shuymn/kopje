@@ -57,6 +57,9 @@ export class RemoteWeb {
   readonly keyIds: string[] = [];
   // URLs answered only to a fetch signed with the given keyId (403 otherwise), as a followers-only object is.
   readonly signedOnly = new Map<string, string>();
+  // URLs that answer 401 to a fetch signed with a draft-cavage Signature alone, and as served to one signed with RFC
+  // 9421, as a server requiring RFC 9421 answers.
+  readonly rfc9421Only = new Set<string>();
   // URLs whose next fetch waits at a gate (hold): a deterministic interleaving point, never a timer.
   readonly #held = new Map<string, { reached: () => void; gate: Promise<void>; snapshot: boolean }[]>();
 
@@ -95,6 +98,9 @@ export class RemoteWeb {
     const only = this.signedOnly.get(url.href);
     if (only !== undefined && only !== signer) {
       return Promise.resolve(new Response("Forbidden", { status: 403 }));
+    }
+    if (this.rfc9421Only.has(url.href) && input === undefined) {
+      return Promise.resolve(new Response("Unauthorized", { status: 401 }));
     }
     const served = snapshot === undefined ? this.served.get(url.href) : snapshot.served;
     if (served === undefined) {
