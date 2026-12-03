@@ -372,7 +372,7 @@ export async function verifyAuthorProof(
   const view = await actorProjection(actorDocument);
   const documentLoader: DocumentLoader = (url) =>
     withoutFragment(url) === expected.actor
-      ? Promise.resolve(handOff("authorProof", { document: view, documentUrl: expected.actor, contextUrl: null }))
+      ? Promise.resolve(handOff("authorProof", url, { document: view, documentUrl: expected.actor, contextUrl: null }))
       : Promise.reject(new RefusedFetchError(new URL(url), "Not the actor document"));
   const options = { documentLoader, contextLoader: preloadedContextLoader };
   try {

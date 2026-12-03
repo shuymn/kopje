@@ -186,24 +186,40 @@ function includes(context: unknown, url: string): boolean {
   return Array.isArray(context) ? context.includes(url) : context === url;
 }
 
-// Whether an http(s) IRI as written names a host: its authority, less any userinfo and port, is not empty, as
-// Addressable 2.9.2 reads the authority Mastodon's valid_collection_uri checks (`https:///a.example/inbox` names none,
-// where the URL parser would take `a.example` for its host).
-function namesHost(url: string): boolean {
+// Whether Addressable 2.9.2, which Mastodon's valid_collection_uri parses with, reads a non-empty valid host in an
+// http(s) IRI as written (Addressable::URI.parse and #validate, uri.rb). Its authority is what follows `//` up to the
+// first `/`, `?` or `#` (a backslash or whitespace is no delimiter, as the URL parser takes them); its userinfo runs to
+// the last `@` outside brackets and its port is a trailing `:` and digits (port= refuses any other); validate refuses a
+// host holding `<`, `>`, `{`, `}`, `/`, `\`, `?`, `#`, `@`, `"` or whitespace, and a bracketed literal holding any but
+// unreserved characters, sub-delims and `:`. Kopje reads whitespace as JavaScript does (Ruby's [[:space:]] is Unicode's
+// too). So `https:///a.example/inbox`, `https://\a.example/inbox` and `https://a.\texample/inbox` name no host, where
+// the URL parser would read `a.example`.
+function addressableHost(url: string): boolean {
   const rest = url.slice(url.indexOf("//") + 2);
   const authority = rest.slice(0, rest.search(/[/?#]|$/));
-  const host = authority.slice(authority.lastIndexOf("@") + 1);
-  return (host.startsWith("[") ? host : host.replace(/:[0-9]*$/, "")) !== "";
+  const hostPort = authority.replace(/^[^[\]]*@/, "");
+  const port = /:([^:@[\]]*)$/.exec(hostPort);
+  if (port !== null && port[1] !== "" && !/^[0-9]+$/.test(port[1]!)) {
+    return false;
+  }
+  const host = port === null ? hostPort : hostPort.slice(0, port.index);
+  const literal = /^\[(.*)\]$/.exec(host);
+  return (
+    host !== "" &&
+    !/[<>{}/\\?#@"\s]/.test(host) &&
+    (literal === null || /^[A-Za-z0-9\-._~!$&'()*+,;=:]*$/.test(literal[1]!))
+  );
 }
 
 // The personal inbox an actor document names, as Mastodon 4.7.5's valid_collection_uri picks it
-// (process_account_service.rb:235-243): the first entry of an array, an object's `id`, an absolute http(s) IRI that
-// names a host as written (namesHost), as the URL parser writes it. `href` is that URL within INBOX_URL_LIMIT; `overLong` that it is past it, which by Kopje's
-// policy makes the actor unusable (remoteActorInput), since nothing could be delivered to it. Any other value is no
-// inbox, and the account is stored without one, as Mastodon stores ''.
+// (process_account_service.rb:235-243): the first entry of an array, an object's `id`, an absolute http(s) IRI whose
+// written host Addressable reads (addressableHost), as the URL parser writes it. `href` is that URL within
+// INBOX_URL_LIMIT; `overLong` that it is past it, which by Kopje's policy makes the actor unusable
+// (remoteActorInput), since nothing could be delivered to it. Any other value is no inbox, and the account is stored
+// without one, as Mastodon stores ''.
 function projectedInbox(value: unknown): { href: string | undefined; overLong: boolean } {
   const url = iri(valueOrId(Array.isArray(value) ? value[0] : value));
-  if (url === undefined || !namesHost(url)) {
+  if (url === undefined || !addressableHost(url)) {
     return { href: undefined, overLong: false };
   }
   const href = new URL(url).href;
@@ -397,13 +413,15 @@ export const preloadedContextLoader: DocumentLoader = (url) => {
     : Promise.resolve({ document, documentUrl: url, contextUrl: null });
 };
 
-// The answer each path's document loader gives Fedify (readActor, actorViewLoader, author-proof.ts verifyAuthorProof),
-// as it gives it; its document is observed by the tests that hold it to actorProjection's output
-// (test/actor-witness.ts observeHandOff); `observe` is null outside them.
+// The answer each path's document loader gives Fedify for `url` (readActor, actorViewLoader, author-proof.ts
+// verifyAuthorProof), as it gives it, observed with the URL by the tests that hold it to the projection of the document
+// served there (test/actor-witness.ts observeHandOff); `observe` is null outside them.
 export type HandOffPath = "readActor" | "actorViewLoader" | "authorProof";
-export const fedifyHandOff: { observe: ((path: HandOffPath, document: unknown) => void) | null } = { observe: null };
-export function handOff<T extends { document: unknown }>(path: HandOffPath, answer: T): T {
-  fedifyHandOff.observe?.(path, answer.document);
+export const fedifyHandOff: {
+  observe: ((path: HandOffPath, url: string, answer: RemoteDocument) => void) | null;
+} = { observe: null };
+export function handOff(path: HandOffPath, url: string, answer: RemoteDocument): RemoteDocument {
+  fedifyHandOff.observe?.(path, url, answer);
   return answer;
 }
 
@@ -412,7 +430,7 @@ export function handOff<T extends { document: unknown }>(path: HandOffPath, answ
 export function actorViewLoader(loader: DocumentLoader): DocumentLoader {
   return async (url, options) => {
     const remote = await loader(url, options);
-    return handOff("actorViewLoader", {
+    return handOff("actorViewLoader", url, {
       ...remote,
       contextUrl: null,
       document: await actorProjection(remote.document),
@@ -430,7 +448,7 @@ async function readActor(uri: string, served: RemoteDocument): Promise<Exclude<R
   let object: unknown;
   try {
     object = await lookupObject(uri, {
-      documentLoader: () => Promise.resolve(handOff("readActor", view)),
+      documentLoader: (url) => Promise.resolve(handOff("readActor", url, view)),
       contextLoader: preloadedContextLoader,
     });
   } catch {
