@@ -11,14 +11,20 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 ## [0.10.0] - 2026-12-03
 
 A minor release, published under the npm dist-tag `latest`. The Store now applies an upgrade in steps, one migration
-file or one table's foreign-key check per invocation, and answers requests during an upgrade at once; a step that does
-not finish in three attempts holds the Store until `kopje-admin upgrade retry` (see Changed). The profile directory
-leaves out accounts that have moved, status search with `account_id` follows Mastodon's rules, and several request
-shapes and inbound activities are read as Mastodon reads them. It adds one Store migration. Upgrading is recommended.
+file or one table's foreign-key check per invocation, so an upgrade that needs more CPU in total than `limits.cpu_ms` no
+longer stops part way. Between steps a request is answered at once: 503 while migrations are pending, reads and sign-ins
+while foreign keys are checked. A step that does not finish in three attempts holds the Store until the next deployment
+or `kopje-admin upgrade retry` (raise `limits.cpu_ms` first if the step ran out of CPU). For scripts and backups:
+`kopje-admin upgrade retry` now schedules the upgrade and returns `202` with `done: false` while it continues (check
+`kopje-admin health`), its output no longer lists `bookmark` and `applied`, and it is to be run after a point-in-time
+restore; a dump is refused and the daily backup pauses while upgrade steps run, and a held or diverged Store fails the
+daily backup with `store-not-ready`. The profile directory leaves out accounts that have moved, and a text search of
+another account's statuses (`account_id`) is limited to the statuses Mastodon's search may find. It adds one Store
+migration. Upgrading is recommended.
 
 ### Instance changes
 
-- Store schema: adds one migration (0126), applied on the first request after the deploy. Until it is applied the
+- Store schema: adds one migration (0126), scheduled by the first request after the deploy. Until it is applied the
   Store refuses every request, and it stays readonly until it is verified
   ([docs/upgrade.md](docs/upgrade.md), "What the Store serves in each state"). A rollback to an earlier version needs
   the point-in-time restore described in [docs/upgrade.md](docs/upgrade.md). Migration `0126_directory_unmoved`
