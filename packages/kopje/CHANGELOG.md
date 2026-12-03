@@ -24,16 +24,17 @@ GHSA-479w-qhwj-77v5. Upgrading is recommended.
 - A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, with fixed
   JSON-LD definitions: the contexts it names are never loaded or applied
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), [docs/threat-model.md](docs/threat-model.md), RES-2).
-  - An actor must name ActivityStreams in its root `@context`, and is now read when another context it names cannot
-    be loaded.
+  - A fetched actor must name ActivityStreams in its root `@context`; an embedded actor may take it from the
+    activity that carries it. An actor is now read when another context it names cannot be loaded.
   - An embedded key is read only when its `owner` (a legacy key) or `controller` (a Multikey) is written as the
-    actor's id; at most the first ten entries of each key property are read, as in Mastodon. A standalone legacy key
-    is read with ActivityStreams or `security/v1` and an `owner`, whatever its `type`. Key material past 8,192
-    characters (PEM) or 2,048 (multibase) is not read.
-  - A non-blank inbox that is not an absolute http(s) URL with a valid host is left out and the account is stored
-    without one; a blank inbox, or one past the inbox length limit, still makes the document unusable.
-  - A move checks only the absolute http(s) aliases among the first 256 entries of the target's `alsoKnownAs`, as in
-    Mastodon.
+    actor's id; at most the first ten entries of each key property are read, as in Mastodon. A standalone legacy PEM
+    key is read without a `type` when it names ActivityStreams or `security/v1` and has a usable `id` and `owner`. Key
+    material past 8,192 characters (PEM) or 2,048 (multibase) is not read. A key already stored may still verify
+    while it is fresh.
+  - When a fetched actor's non-blank inbox gives no absolute http(s) URL with a valid host, the account is stored
+    without a personal inbox; a blank inbox, or one past the inbox length limit, still makes the document unusable.
+  - A move to a remote account checks only the absolute http(s) aliases among the first 256 entries of its
+    `alsoKnownAs`; Mastodon reads the same 256.
 - The bundled `temporal-polyfill` is 1.0.9.
 
 ## [0.10.0] - 2026-12-03
