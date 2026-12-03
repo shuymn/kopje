@@ -8,6 +8,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Changed
+
+- A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, without
+  loading the JSON-LD contexts it names: an actor whose context could not be loaded is now read; a document whose
+  context does not include ActivityStreams is not read as an actor; an embedded key is read only with its owner or
+  controller written as the actor; an inbox that is not an absolute URL is left out, the account kept; key material
+  past 8,192 characters (PEM) or 2,048 (multibase) is not read ([docs/threat-model.md](docs/threat-model.md), RES-2).
+
 ## [0.10.0] - 2026-12-03
 
 A minor release, published under the npm dist-tag `latest`. The Store now applies an upgrade in steps, one migration
@@ -48,12 +56,6 @@ migration. Upgrading is recommended.
   Worker's.
 
 ### Changed
-
-- A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, without
-  loading the JSON-LD contexts it names: an actor whose context could not be loaded is now read; a document whose
-  context does not include ActivityStreams is not read as an actor; an embedded key is read only with its owner or
-  controller written as the actor; an inbox that is not an absolute URL is left out, the account kept; key material
-  past 8,192 characters (PEM) or 2,048 (multibase) is not read ([docs/threat-model.md](docs/threat-model.md), RES-2).
 
 - The Store applies an upgrade in steps, one migration file or one table's foreign-key check per invocation, so an
   upgrade that needs more CPU in total than `limits.cpu_ms` no longer stops part way. Requests during an upgrade are
