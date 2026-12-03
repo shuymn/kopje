@@ -1,22 +1,27 @@
-import { exportMultibaseKey, preloadedContexts } from "@fedify/fedify";
+import { exportMultibaseKey, importMultibaseKey, importPem, preloadedContexts } from "@fedify/fedify";
 import { describe, expect, it, vi } from "vitest";
 
+import { createRemoteLoaders, type FederationState, instanceActorKey } from "../src/federation/federation";
 import { railsTime } from "../src/federation/json-shapes";
-import { createContextLoader, createSafeLoader } from "../src/federation/loader";
+import { createContextLoader, createSafeLoader, DOCUMENT_BODY_LIMIT, requestBudget } from "../src/federation/loader";
 import {
   ACTOR_VIEW_CONTEXT,
   actorProjection,
   fetchActor,
+  INBOX_URL_LIMIT,
   KEY_MULTIBASE_CHARS,
   KEY_PEM_CHARS,
   type KeyImporters,
   MAX_PUBLIC_KEYS,
 } from "../src/federation/remote-actor";
-import { MAX_JSON_DEPTH, MAX_JSON_NODES } from "../src/platform/json-bounds";
+import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
+import { bytes, PROJECTION_OVERHEAD, URI as WITNESS_URI, WITNESS } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
+import { fixtureKeyGen, LEGACY, setDomain } from "./federation-helpers";
 import { GOTOSOCIAL_ACTOR, MASTODON_ACTOR, MISSKEY_ACTOR } from "./fixtures/actor-documents";
 import railsTimes from "./fixtures/rails-time.json";
+import { BUILD, migratedStore } from "./helpers";
 import { MASTODON, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
 import { type Acct, AS, type Setup, setup } from "./inbox-status-helpers";
 import { ed25519Pair, ML_DSA_44_MULTIBASE, UNPARSEABLE_PEM } from "./key-forms-helpers";
@@ -380,6 +385,26 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     expect((await project({ publicKey: ["#k", `${id}#k`] })).publicKey).toEqual([`${id}#k`]);
   });
 
+  // A preferredUsername in a shape the projection does not keep is none, and the handle is read from webfinger, as
+  // Mastodon reads it.
+  it("reads the handle from webfinger when preferredUsername is a value object", async () => {
+    const web = new RemoteWeb();
+    const uri = `${MASTODON}/users/tagged`;
+    const loader = { ...web.loader, userAgent: "Kopje/test" };
+    const read = async (extra: Json) => {
+      web.serve(uri, { "@context": [AS], id: uri, type: "Person", inbox: `${uri}/inbox`, ...extra });
+      const fetched = await fetchActor(uri, createSafeLoader(loader), createContextLoader(loader));
+      return fetched.kind === "ok" ? fetched.input?.claim : fetched.kind;
+    };
+    const tagged = { preferredUsername: { "@value": "tagged", "@language": "en" } };
+    expect(await read({ ...tagged, webfinger: "acct:tagged@mastodon.example" })).toEqual({
+      username: "tagged",
+      domain: "mastodon.example",
+    });
+    // Without webfinger, no handle: the actor is none to store.
+    expect(await read(tagged)).toBeUndefined();
+  });
+
   // Rows 19-21 and the amendments: a standalone key document, as Mastodon's FetchRemoteKeyService admits one.
   it("reads a standalone legacy key as Mastodon admits it", async () => {
     const { importers } = counting();
@@ -522,6 +547,130 @@ describe("what Fedify is handed (#1709, ID-1, ID-2)", () => {
     expect(await sql(t.store, "SELECT key_id FROM remote_keys WHERE key_id = ?", typed.keyId)).toEqual([
       { key_id: typed.keyId },
     ]);
+  });
+});
+
+// RES-2: reading an actor document Kopje fetches is bounded by the document's own bounds (actorProjection): no context
+// it names is applied or loaded, relative IRIs are left out, key material is checked against its length limit before
+// it is imported, and the projection's bytes and imports are bounded by the document's. Each case reads a complete
+// body within DOCUMENT_BODY_LIMIT and the JSON bounds through the production loaders, twice (a fresh budget each time,
+// one Store whose context cache persists), and times the read alone; GENEROUS_MS is a regression threshold, not a
+// statement about production CPU.
+describe("RES-2: reads an actor document at the JSON and body bounds within a generous time", () => {
+  const GENEROUS_MS = 1_000;
+
+  async function loaders(web: RemoteWeb) {
+    const store = await migratedStore();
+    await setDomain(store, "social.example");
+    await instanceActorKey((call) => call(store), BUILD, LEGACY.kek, fixtureKeyGen);
+    const state: FederationState = { resolvedUsername: null, source: null, storeError: null, ticket: null };
+    const deps = {
+      domain: "social.example",
+      build: BUILD,
+      store: () => store,
+      kek: LEGACY.kek,
+      now: () => NOW,
+      keygen: fixtureKeyGen,
+      loader: web.loader,
+    };
+    return () => createRemoteLoaders(deps, state, null, requestBudget(Date.now()));
+  }
+
+  // Fedify's importers, counted.
+  function countedImporters() {
+    let calls = 0;
+    const importers: KeyImporters = {
+      pem: (material) => {
+        calls++;
+        return importPem(material);
+      },
+      multibase: (material) => {
+        calls++;
+        return importMultibaseKey(material);
+      },
+    };
+    return { importers, calls: () => calls };
+  }
+
+  it.each(Object.keys(WITNESS))("reads %s", { timeout: 60_000 }, async (name) => {
+    const witness = WITNESS[name]!();
+    expect(bytes(witness.raw)).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
+    const web = new RemoteWeb();
+    web.serveRaw(WITNESS_URI, witness.raw);
+    for (const [url, context] of Object.entries(witness.contexts ?? {})) {
+      expect(withinJsonBounds(context)).toBe(true);
+      web.serve(url, context, "application/ld+json");
+    }
+    const make = await loaders(web);
+    for (const run of ["first", "warm"]) {
+      const l = make();
+      const loaded = await l.document(WITNESS_URI);
+      expect(withinJsonBounds(loaded.document), run).toBe(true);
+      const started = performance.now();
+      const fetched = await fetchActor(WITNESS_URI, l.document, l.context);
+      const elapsed = performance.now() - started;
+      expect(elapsed, run).toBeLessThan(GENEROUS_MS);
+      expect(fetched.kind, run).toBe("ok");
+      if (fetched.kind !== "ok") {
+        return;
+      }
+      expect(fetched.input?.keys.length, run).toBe(witness.keys);
+      expect(fetched.actor.aliasIds.length, run).toBe(witness.aliases ?? 0);
+      if (witness.inbox !== undefined) {
+        expect(fetched.input?.inboxUrl, run).toBe(witness.inbox);
+      }
+    }
+    // Only the document was fetched, once per read: no context it names.
+    expect(web.fetched).toEqual([WITNESS_URI, WITNESS_URI]);
+    // C11: the projection's bytes and the importer calls it makes.
+    const counted = countedImporters();
+    const document = (await make().document(WITNESS_URI)).document;
+    const projection = await actorProjection(document, counted.importers);
+    expect(projection.id).toBe(WITNESS_URI);
+    expect(bytes(JSON.stringify(projection))).toBeLessThanOrEqual(3 * bytes(witness.raw) + PROJECTION_OVERHEAD);
+    expect(counted.calls()).toBeLessThanOrEqual(2 * MAX_PUBLIC_KEYS);
+    if (witness.imports !== undefined) {
+      expect(counted.calls()).toBe(witness.imports);
+    }
+  });
+
+  // The byte bound where it is nearest: bytes that are not UTF-8 read as U+FFFD, three bytes each.
+  it("holds the projection of text that is not UTF-8 near three times the body", async () => {
+    const witness = WITNESS["text of bytes that are not UTF-8 at the body limit"]!();
+    const document = JSON.parse(new TextDecoder().decode(witness.raw as Uint8Array)) as Json;
+    const projected = bytes(JSON.stringify(await actorProjection(document)));
+    expect(projected).toBeGreaterThan(2.99 * DOCUMENT_BODY_LIMIT);
+    expect(projected).toBeLessThanOrEqual(3 * DOCUMENT_BODY_LIMIT + PROJECTION_OVERHEAD);
+  });
+
+  // The inbox is charged apart (PROJECTION_OVERHEAD): the URL parser may write it longer than the document does.
+  it("holds the projection of an inbox the URL parser writes percent-encoded", async () => {
+    const written = `${WITNESS_URI}/inbox/${"é ".repeat(200)}`;
+    const document = { "@context": AS, id: WITNESS_URI, type: "Person", inbox: written };
+    const projection = await actorProjection(document);
+    expect(projection.inbox).toBe(new URL(written).href);
+    expect((projection.inbox as string).length).toBeGreaterThan(bytes(written));
+    expect((projection.inbox as string).length).toBeLessThanOrEqual(INBOX_URL_LIMIT);
+    expect(bytes(JSON.stringify(projection))).toBeLessThanOrEqual(
+      3 * bytes(JSON.stringify(document)) + PROJECTION_OVERHEAD,
+    );
+  });
+
+  // C13: the inbox limit applies to the parsed href (projectedInbox, read by actorProjection and remoteActorInput).
+  it("applies the inbox limit to the parsed href", async () => {
+    const web = new RemoteWeb();
+    const read = async (inbox: string) => {
+      web.serve(WITNESS_URI, { "@context": AS, id: WITNESS_URI, type: "Person", preferredUsername: "bob", inbox });
+      const l = (await loaders(web))();
+      return fetchActor(WITNESS_URI, l.document, l.context);
+    };
+    const over = `${WITNESS_URI}/${"i".repeat(INBOX_URL_LIMIT)}`;
+    expect(await read(over)).toMatchObject({ kind: "ok", input: null });
+    // Written past the limit, parsed within it: dot segments the URL parser removes.
+    const dotted = `${WITNESS_URI}/${"./".repeat(INBOX_URL_LIMIT / 2)}inbox`;
+    expect(dotted.length).toBeGreaterThan(INBOX_URL_LIMIT);
+    const parsed = await read(dotted);
+    expect(parsed.kind === "ok" ? parsed.input?.inboxUrl : parsed.kind).toBe(`${WITNESS_URI}/inbox`);
   });
 });
 

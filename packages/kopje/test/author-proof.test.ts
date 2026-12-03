@@ -5,8 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteSigning, stampDeleteActivity } from "../src/domain/activities";
 import { forwardSubject } from "../src/domain/deliveries";
 import { PROFILES, type ProofVerifiers, verifyAuthorProof } from "../src/federation/author-proof";
+import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
 import { actorProjection } from "../src/federation/remote-actor";
+import { withinJsonBounds } from "../src/platform/json-bounds";
+import { SCOPED, tree } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
@@ -22,6 +25,7 @@ import {
   mastodonStampDelete,
   signTime,
 } from "./author-proof-helpers";
+import { RSA_2048_PEM } from "./fixtures/witness-keys";
 import { loggedRefusals, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
 import { ALICE, AS, create, followed, mastodonNote, nextId, PUBLIC, setup } from "./inbox-status-helpers";
 import { contexts } from "./quote-helpers";
@@ -487,6 +491,59 @@ describe("contexts come from the preloaded set alone (ID-1)", () => {
       await verifyAuthorProof(body, { id: body.id as string, actor: bob.uri, object: status }, document, NOW),
     ).toBe(true);
     expect(fetched).not.toHaveBeenCalled();
+  });
+});
+
+// RES-2: the proof's actor document is read by its projection (remote-actor.ts actorProjection): no context it names
+// is applied, and its keys are its first MAX_PUBLIC_KEYS legacy keys.
+describe("the author proof reads its actor's document within a generous time (RES-2, ID-1)", () => {
+  const GENEROUS_MS = 1_000;
+
+  it("verifies a proof by the first of eleven keys, its document's alsoKnownAs a tree of scoped contexts, and not by the eleventh", async () => {
+    const { web, bob, status } = await world();
+    const other = await mastodonActor(web, "other", { key: 5 });
+    const eleventh = `${bob.uri}#k10`;
+    const context = [...(bob.document["@context"] as unknown[]), SCOPED];
+    const build = (depth: number): Json => ({
+      ...bob.document,
+      "@context": context,
+      alsoKnownAs: tree(depth),
+      publicKey: [
+        bob.document.publicKey,
+        ...Array.from({ length: 9 }, (_, i) => ({
+          id: `${bob.uri}#k${i + 1}`,
+          owner: bob.uri,
+          publicKeyPem: RSA_2048_PEM,
+        })),
+        { id: eleventh, owner: bob.uri, publicKeyPem: other.pem },
+      ],
+    });
+    let depth = 1;
+    while (withinJsonBounds(build(depth + 1))) {
+      depth++;
+    }
+    const document = build(depth);
+    expect(depth).toBeGreaterThan(8);
+    expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
+    for (const [label, signer, proven] of [
+      ["the first key", bob, true],
+      ["the eleventh key", { ...other, keyId: eleventh }, false],
+    ] as const) {
+      const body = await mastodonSigned(mastodonDelete(bob, status), signer);
+      const { verifiers, calls } = countingVerifiers();
+      const started = performance.now();
+      const answer = await verifyAuthorProof(
+        body,
+        { id: body.id as string, actor: bob.uri, object: status },
+        document,
+        NOW,
+        verifiers,
+      );
+      expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
+      expect(answer, label).toBe(proven);
+      // The verifier ran in both cases.
+      expect(calls.verifyJsonLd, label).toBe(1);
+    }
   });
 });
 

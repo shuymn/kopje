@@ -2,11 +2,15 @@ import { exportMultibaseKey, importSpki } from "@fedify/fedify";
 import { Person } from "@fedify/vocab";
 import { describe, expect, it } from "vitest";
 
+import { verifySpooledRequest } from "../src/federation/inbound";
+import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MAX_ALIASES } from "../src/federation/remote-actor";
 import { handleQueue } from "../src/jobs/queue";
+import { withinJsonBounds } from "../src/platform/json-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
+import { SCOPED, tree } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -17,6 +21,8 @@ import {
   loggedRefusals,
   MASTODON,
   mastodonActor,
+  MISSKEY_CONTEXT,
+  misskeyActor,
   RemoteWeb,
   type SignOptions,
   signedInit,
@@ -435,6 +441,89 @@ describe("a document whose context gives publicKey another meaning (ID-1, ID-4)"
       bob.uri,
     );
     expect(moved).toEqual({ moved: applied ? carol.uri : null });
+  });
+});
+
+// RES-2: a key document Fedify fetches itself, and its owner's document, are read by their projection
+// (remote-actor.ts actorProjection, actorViewLoader): no context either names is applied.
+describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)", () => {
+  const GENEROUS_MS = 1_000;
+
+  // A Misskey actor whose key is its own document at `/publickey`, under Misskey's envelope, as Misskey serves it; the
+  // key document and the owner's each carry a tree of property-scoped contexts in a member.
+  async function misskeyKeyWorld(t: Awaited<ReturnType<typeof setup>>) {
+    const neko = await misskeyActor(t.web, "9x0a1b2c3d", "neko");
+    const keyId = `${neko.uri}/publickey`;
+    const context = [...MISSKEY_CONTEXT, SCOPED];
+    const deepest = (build: (depth: number) => Json) => {
+      let depth = 1;
+      while (withinJsonBounds(build(depth + 1))) {
+        depth++;
+      }
+      expect(depth).toBeGreaterThan(8);
+      return build(depth);
+    };
+    const key = deepest((depth) => ({
+      "@context": context,
+      id: keyId,
+      type: "Key",
+      owner: neko.uri,
+      publicKeyPem: neko.pem,
+      attachment: tree(depth),
+    }));
+    const owner = deepest((depth) => ({
+      ...neko.document,
+      "@context": context,
+      alsoKnownAs: tree(depth),
+      publicKey: { id: keyId, type: "Key", owner: neko.uri, publicKeyPem: neko.pem },
+    }));
+    for (const document of [key, owner]) {
+      expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
+    }
+    t.web.serve(keyId, key);
+    t.web.serve(neko.uri, owner);
+    return { neko: { ...neko, keyId }, keyId };
+  }
+
+  it("verifies a signature by Misskey's key document, no key stored, live and in the rollback drain", async () => {
+    const t = await setup();
+    const { neko, keyId } = await misskeyKeyWorld(t);
+    expect(await keys(t.store)).toEqual([]);
+    const init = await signedInit(neko, "/inbox", follow(neko), { keyId });
+    const started = performance.now();
+    expect(await t.send(init)).toBe(202);
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    expect(t.web.fetched).toContain(keyId);
+    expect(await follows(t.store)).toHaveLength(1);
+    expect((await keys(t.store)).map((key) => key.key_id)).toEqual([keyId]);
+    // The rollback drain's check, with no Store.
+    const drained = performance.now();
+    const checked = await verifySpooledRequest({ ...t.web.loader, userAgent: "Kopje/test" }, "kopje.test", {
+      url: `${LOCAL}/inbox`,
+      method: "POST",
+      headers: [...new Headers(init.headers)],
+      body: new TextEncoder().encode(init.body as string),
+      receivedAt: NOW,
+    });
+    expect(performance.now() - drained).toBeLessThan(GENEROUS_MS);
+    expect(checked).toMatchObject({ ok: true, actor: neko.uri });
+  });
+
+  // The upgrade window: a key the previous release stored is served while fresh without reading any document; once
+  // stale, the current document is read by its projection.
+  it("verifies by a stored key while fresh without a fetch, and once stale through the projection", async () => {
+    const t = await setup();
+    const { neko, keyId } = await misskeyKeyWorld(t);
+    expect(await t.send(await signedInit(neko, "/inbox", follow(neko), { keyId }))).toBe(202);
+    t.web.fetched.length = 0;
+    expect(await t.send(await signedInit(neko, "/inbox", follow(neko), { keyId }))).toBe(202);
+    expect(t.web.fetched).toEqual([]);
+    await sql(t.store, "UPDATE remote_keys SET fetched_at = ?", NOW - DAY - 1);
+    const started = performance.now();
+    expect(await t.send(await signedInit(neko, "/inbox", follow(neko), { keyId }))).toBe(202);
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    expect(t.web.fetched).toContain(neko.uri);
+    expect(await keys(t.store)).toEqual([{ key_id: keyId, pem: neko.pem }]);
   });
 });
 

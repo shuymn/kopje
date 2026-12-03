@@ -1,5 +1,5 @@
 import { runInDurableObject } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Db } from "../src/db/sql";
 import { KEY_REFRESH_MS } from "../src/domain/inbox";
@@ -8,12 +8,15 @@ import { webfingerUrl } from "../src/domain/remote-statuses";
 import { suspendRemote } from "../src/domain/remote-suspension";
 import { fetchesFirst, parseActivity } from "../src/federation/inbound";
 import { processInbox } from "../src/federation/inbox";
-import { INBOX_URL_LIMIT } from "../src/federation/remote-actor";
+import { actorProjection, INBOX_URL_LIMIT, KEY_PEM_CHARS } from "../src/federation/remote-actor";
 import { INBOX_BODY_LIMIT } from "../src/federation/spool";
 import { runScheduledJobs } from "../src/jobs/queue";
-import { MAX_JSON_DEPTH, MAX_JSON_NODES } from "../src/platform/json-bounds";
+import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
+import { bytesToBase64 } from "../src/security/key-wrap";
+import { padded, SCOPED, tree } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
+import { RSA_4096_PEM } from "./fixtures/witness-keys";
 import { LOCAL, MASTODON, mastodonActor, serveWebFinger, signedInit, type TestActor } from "./inbox-helpers";
 import {
   accountId,
@@ -52,6 +55,8 @@ function track<T>(request: Promise<T>): Promise<T> {
   outstanding.push(request);
   return request;
 }
+
+type Json = Record<string, unknown>;
 
 const iso = (at: number) => new Date(at).toISOString();
 const avatar = (name: string) => `${MASTODON}/system/avatars/${name}.png`;
@@ -588,6 +593,60 @@ describe("how the embedded actor is read (D3)", () => {
         (await accountId(t.store, bob.uri))!,
       ),
     ).toEqual([{ n: 1 }]);
+  });
+});
+
+// RES-2: the embedded actor is read by its projection (remote-actor.ts actorProjection), as a fetched one: no context
+// it names is applied, and key material past its length limit is never imported.
+describe("an embedded actor read at the bounds within a generous time (RES-2)", () => {
+  const GENEROUS_MS = 1_000;
+
+  it("applies an Update(Person) whose embedded alsoKnownAs holds a tree of property-scoped contexts", async () => {
+    const { t, bob } = await bobWorld();
+    const context = [...(bob.document["@context"] as unknown[]), SCOPED];
+    const build = (depth: number) =>
+      updateOf(bob, embedded(bob, { "@context": context, name: "Treed", alsoKnownAs: tree(depth) }));
+    let depth = 1;
+    while (withinJsonBounds(build(depth + 1))) {
+      depth++;
+    }
+    const update = build(depth);
+    expect(depth).toBeGreaterThan(8);
+    expect(withinJsonBounds(update)).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(update)).byteLength).toBeLessThanOrEqual(INBOX_BODY_LIMIT);
+    const started = performance.now();
+    expect(await t.post(bob, update)).toBe(202);
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    expect((await row(t, bob.uri)).display_name).toBe("Treed");
+    expect(t.web.fetched).toEqual([]);
+    // What Fedify is handed holds no alias: the tree is no reference.
+    const projection = await actorProjection({ ...(update.object as Json), "@context": [AS, ...context] });
+    expect([projection.id, projection.name, projection.alsoKnownAs]).toEqual([bob.uri, "Treed", []]);
+  });
+
+  // C8 through the inbox: the embedded actor's key entries are imported only by the projection, after their length
+  // check, with nothing before it.
+  it.each([
+    ["imports no key material past KEY_PEM_CHARS", KEY_PEM_CHARS + 1, 0],
+    ["imports key material at KEY_PEM_CHARS", KEY_PEM_CHARS, 1],
+  ])("%s in an embedded actor", async (_name, length, imported) => {
+    const { t, bob } = await bobWorld();
+    const der = RSA_4096_PEM.replace(/-----[^-]+-----|\s/g, "");
+    const long = { id: `${bob.uri}#long`, owner: bob.uri, publicKeyPem: padded(RSA_4096_PEM, length) };
+    expect(long.publicKeyPem).toHaveLength(length);
+    const update = updateOf(bob, embedded(bob, { name: "Long key", publicKey: [bob.document.publicKey, long] }));
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    try {
+      expect(await receive(t, bob, update)).toMatchObject({ status: 202, reason: "actor-updated" });
+      const ofLong = importKey.mock.calls.filter(
+        ([format, data]) => format === "spki" && bytesToBase64(new Uint8Array(data as ArrayBuffer)) === der,
+      );
+      // The projection's import, then Fedify's own of the entry kept.
+      expect(ofLong).toHaveLength(2 * imported);
+    } finally {
+      importKey.mockRestore();
+    }
+    expect((await row(t, bob.uri)).display_name).toBe("Long key");
   });
 });
 
