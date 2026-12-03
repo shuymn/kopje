@@ -12,6 +12,7 @@ import {
   MAX_ALIASES,
   MAX_PUBLIC_KEYS,
 } from "../src/federation/remote-actor";
+import * as remoteActor from "../src/federation/remote-actor";
 import { MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
 import { NOW } from "./app-helpers";
 import { fixtureKeyGen, LEGACY, setDomain } from "./federation-helpers";
@@ -128,24 +129,14 @@ export const SCOPED = {
   b: { "@id": `${ORIGIN}/ns/b`, "@context": [AS, "https://w3id.org/identity/v1"] },
 };
 export const tree = (depth: number): Json => (depth === 0 ? { c: "leaf" } : { a: tree(depth - 1), b: tree(depth - 1) });
-function deepestTree(build: (tree: Json) => Json): string {
+// The whole document `build` makes around the deepest tree that keeps it within the JSON bounds.
+export function deepest<T>(build: (tree: Json) => T): T {
   let depth = 1;
   while (withinJsonBounds(build(tree(depth + 1)))) {
     depth++;
   }
-  return json(build(tree(depth)));
-}
-
-// A flat context of as many terms as the bounds allow.
-function flatContext(prefix: string): Json {
-  const text = largest(
-    (n) =>
-      json({
-        "@context": Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, `${ORIGIN}/ns#${i}`])),
-      }),
-    MAX_JSON_NODES,
-  );
-  return JSON.parse(text) as Json;
+  expect(depth).toBeGreaterThan(8);
+  return build(tree(depth));
 }
 
 function corruptMultibase(multibase: string): string {
@@ -184,9 +175,8 @@ const spliced = (document: Json, filler: (n: number) => string) => {
 };
 
 export type WitnessCase = {
-  // The body served at URI, and the JSON-LD contexts served beside it.
+  // The body served at URI.
   raw: string | Uint8Array;
-  contexts?: Record<string, Json>;
   // What fetchActor answers: the keys stored, the aliases Fedify reads, the inbox.
   keys: number;
   aliases?: number;
@@ -236,15 +226,22 @@ export async function servedProjections(web: RemoteWeb, seen: HandedAnswer[], pa
 
 // Every document handed to Fedify while observing (remote-actor.ts fedifyHandOff), until `stop`.
 export type HandedAnswer = { path: HandOffPath; url: string; document: unknown; contextUrl: string | null };
+// Sources without the hook (the peer test's run over the release before actorProjection) observe nothing.
 export function observeHandOff() {
   const seen: HandedAnswer[] = [];
-  fedifyHandOff.observe = (path, url, answer) => {
-    seen.push({ path, url, document: answer.document, contextUrl: answer.contextUrl });
-  };
+  const hook = (remoteActor as Record<string, unknown>).fedifyHandOff as typeof fedifyHandOff | undefined;
+  if (hook !== undefined) {
+    hook.observe = (path, url, answer) => {
+      seen.push({ path, url, document: answer.document, contextUrl: answer.contextUrl });
+    };
+  }
   return {
     seen,
+    observed: hook !== undefined,
     stop: () => {
-      fedifyHandOff.observe = null;
+      if (hook !== undefined) {
+        hook.observe = null;
+      }
     },
   };
 }
@@ -336,22 +333,19 @@ export const WITNESS: Record<string, () => WitnessCase> = {
     aliases: 0,
   }),
   "scoped definitions in the root context": () => ({
-    raw: deepestTree((t) => actor([AS, SCOPED], { alsoKnownAs: t })),
+    raw: json(deepest((t) => actor([AS, SCOPED], { alsoKnownAs: t }))),
     keys: 0,
     aliases: 0,
   }),
   "scoped definitions in a nested context": () => ({
-    raw: deepestTree((t) => actor([AS], { alsoKnownAs: { "@context": SCOPED, ...t } })),
+    raw: json(deepest((t) => actor([AS], { alsoKnownAs: { "@context": SCOPED, ...t } }))),
     keys: 0,
     aliases: 0,
   }),
+  // Two context URLs named alternately 1,000 times; none is served, and only the actor is fetched.
   "remote contexts in the root context": () => {
     const urls = [`${ORIGIN}/contexts/0`, `${ORIGIN}/contexts/1`];
-    return {
-      raw: json(actor([AS, ...Array.from({ length: 1000 }, (_, i) => urls[i % 2])], { name: "Bob" })),
-      contexts: { [urls[0]!]: flatContext("a"), [urls[1]!]: flatContext("b") },
-      keys: 0,
-    };
+    return { raw: json(actor([AS, ...Array.from({ length: 1000 }, (_, i) => urls[i % 2])], { name: "Bob" })), keys: 0 };
   },
   "an inbox at the body limit": () => ({
     raw: largest((n) => json(actor([AS, SECURITY], { inbox: "/".repeat(n) })), DOCUMENT_BODY_LIMIT),

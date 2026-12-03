@@ -8,8 +8,7 @@ import { PROFILES, type ProofVerifiers, verifyAuthorProof } from "../src/federat
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
 import { actorProjection } from "../src/federation/remote-actor";
-import { withinJsonBounds } from "../src/platform/json-bounds";
-import { observeHandOff, SCOPED, tree } from "./actor-witness";
+import { deepest, observeHandOff, SCOPED } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
@@ -504,10 +503,10 @@ describe("the author proof reads its actor's document within a generous time (RE
     const other = await mastodonActor(web, "other", { key: 5 });
     const eleventh = `${bob.uri}#k10`;
     const context = [...(bob.document["@context"] as unknown[]), SCOPED];
-    const build = (depth: number): Json => ({
+    const document = deepest((alsoKnownAs): Json => ({
       ...bob.document,
       "@context": context,
-      alsoKnownAs: tree(depth),
+      alsoKnownAs,
       publicKey: [
         bob.document.publicKey,
         ...Array.from({ length: 9 }, (_, i) => ({
@@ -517,13 +516,7 @@ describe("the author proof reads its actor's document within a generous time (RE
         })),
         { id: eleventh, owner: bob.uri, publicKeyPem: other.pem },
       ],
-    });
-    let depth = 1;
-    while (withinJsonBounds(build(depth + 1))) {
-      depth++;
-    }
-    const document = build(depth);
-    expect(depth).toBeGreaterThan(8);
+    }));
     expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
     for (const [label, signer, proven] of [
       ["the first key", bob, true],

@@ -13,7 +13,7 @@ import { INBOX_BODY_LIMIT } from "../src/federation/spool";
 import { runScheduledJobs } from "../src/jobs/queue";
 import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
 import { bytesToBase64 } from "../src/security/key-wrap";
-import { observeHandOff, padded, SCOPED, tree } from "./actor-witness";
+import { deepest, observeHandOff, padded, SCOPED } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
 import { RSA_4096_PEM } from "./fixtures/witness-keys";
@@ -604,14 +604,9 @@ describe("an embedded actor read at the bounds within a generous time (RES-2)", 
   it("applies an Update(Person) whose embedded alsoKnownAs holds a tree of property-scoped contexts", async () => {
     const { t, bob } = await bobWorld();
     const context = [...(bob.document["@context"] as unknown[]), SCOPED];
-    const build = (depth: number) =>
-      updateOf(bob, embedded(bob, { "@context": context, name: "Treed", alsoKnownAs: tree(depth) }));
-    let depth = 1;
-    while (withinJsonBounds(build(depth + 1))) {
-      depth++;
-    }
-    const update = build(depth);
-    expect(depth).toBeGreaterThan(8);
+    const update = deepest((alsoKnownAs) =>
+      updateOf(bob, embedded(bob, { "@context": context, name: "Treed", alsoKnownAs })),
+    );
     expect(withinJsonBounds(update)).toBe(true);
     expect(new TextEncoder().encode(JSON.stringify(update)).byteLength).toBeLessThanOrEqual(INBOX_BODY_LIMIT);
     const handed = observeHandOff();

@@ -3,9 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { actorProjection } from "../src/federation/remote-actor";
-import { withinJsonBounds } from "../src/platform/json-bounds";
 import type { StoreStub } from "../src/platform/store-client";
-import { observeHandOff, SCOPED, tree } from "./actor-witness";
+import { deepest, observeHandOff, SCOPED } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { countingStore, harness, NOW, offline } from "./app-helpers";
 import {
@@ -176,22 +175,16 @@ describe("a relayed Delete whose author's document is read at the bounds (RES-2,
     const other = await mastodonActor(new RemoteWeb(), "other", { key: 7 });
     const keyIds = Array.from({ length: 11 }, (_, i) => (i === 0 ? bob.keyId : `${bob.uri}#k${i}`));
     const context = [...(bob.document["@context"] as unknown[]), SCOPED];
-    const build = (depth: number): Json => ({
+    const document = deepest((alsoKnownAs): Json => ({
       ...bob.document,
       "@context": context,
-      alsoKnownAs: tree(depth),
+      alsoKnownAs,
       publicKey: keyIds.map((id, i) => ({
         id,
         owner: bob.uri,
         publicKeyPem: i === 0 ? bob.pem : i === 10 ? other.pem : RSA_2048_PEM,
       })),
-    });
-    let depth = 1;
-    while (withinJsonBounds(build(depth + 1))) {
-      depth++;
-    }
-    expect(depth).toBeGreaterThan(8);
-    const document = build(depth);
+    }));
     expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
     t.web.serve(bob.uri, document);
     const signer = index === 0 ? bob : { ...other, keyId: keyIds[index]! };

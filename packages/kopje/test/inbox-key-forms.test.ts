@@ -5,13 +5,12 @@ import { describe, expect, it } from "vitest";
 import { verifySpooledRequest } from "../src/federation/inbound";
 import { processInbox } from "../src/federation/inbox";
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
-import { ACTOR_VIEW_CONTEXT, actorProjection, MAX_ALIASES } from "../src/federation/remote-actor";
+import { ACTOR_VIEW_CONTEXT, MAX_ALIASES } from "../src/federation/remote-actor";
 import { handleQueue } from "../src/jobs/queue";
-import { withinJsonBounds } from "../src/platform/json-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
-import { type HandedAnswer, observeHandOff, SCOPED, servedProjections, tree } from "./actor-witness";
+import { deepest, type HandedAnswer, observeHandOff, SCOPED, servedProjections } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -461,26 +460,18 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
     const neko = await misskeyActor(t.web, "9x0a1b2c3d", "neko");
     const keyId = `${neko.uri}/publickey`;
     const context = [...MISSKEY_CONTEXT, SCOPED];
-    const deepest = (build: (depth: number) => Json) => {
-      let depth = 1;
-      while (withinJsonBounds(build(depth + 1))) {
-        depth++;
-      }
-      expect(depth).toBeGreaterThan(8);
-      return build(depth);
-    };
-    const key = deepest((depth) => ({
+    const key = deepest((attachment) => ({
       "@context": context,
       id: keyId,
       type: "Key",
       owner: neko.uri,
       publicKeyPem: neko.pem,
-      attachment: tree(depth),
+      attachment,
     }));
-    const owner = deepest((depth) => ({
+    const owner = deepest((alsoKnownAs) => ({
       ...neko.document,
       "@context": context,
-      alsoKnownAs: tree(depth),
+      alsoKnownAs,
       publicKey: { id: keyId, type: "Key", owner: neko.uri, publicKeyPem: neko.pem },
     }));
     for (const document of [key, owner]) {
@@ -505,9 +496,7 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
     }
     expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
     // What Fedify's own key fetch was handed: the key document's projection.
-    const projected = await actorProjection(t.web.served.get(keyId)!.body);
-    expect(projected).toMatchObject({ id: keyId, type: "Key", owner: neko.uri });
-    await handedProjections(t.web, handed.seen, keyId, projected);
+    await handedProjections(t.web, handed.seen, keyId);
     expect(t.web.fetched).toContain(keyId);
     expect(await follows(t.store)).toHaveLength(1);
     expect((await keys(t.store)).map((key) => key.key_id)).toEqual([keyId]);
@@ -527,7 +516,7 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
       drain.stop();
     }
     expect(performance.now() - drained).toBeLessThan(GENEROUS_MS);
-    await handedProjections(t.web, drain.seen, keyId, projected);
+    await handedProjections(t.web, drain.seen, keyId);
     expect(checked).toMatchObject({ ok: true, actor: neko.uri });
   });
 
@@ -551,11 +540,13 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// Each answer actorViewLoader gave Fedify is the projection of the document `web` serves at the URL asked for, and
-// `key`, the key's projection, is the answer for `keyUrl`.
-async function handedProjections(web: RemoteWeb, seen: HandedAnswer[], keyUrl: string, key: Json) {
+// Each answer actorViewLoader gave Fedify is the projection of the document `web` serves at the URL asked for, `keyUrl`
+// among them; `key`, where given, is that answer's document written independently.
+async function handedProjections(web: RemoteWeb, seen: HandedAnswer[], keyUrl: string, key?: Json) {
   expect(await servedProjections(web, seen, "actorViewLoader")).toContain(keyUrl);
-  expect(seen.find((answer) => answer.url === keyUrl)?.document).toEqual(key);
+  if (key !== undefined) {
+    expect(seen.find((answer) => answer.url === keyUrl)?.document).toEqual(key);
+  }
 }
 
 // The outcome of processInbox (status and reason) for `activity` signed by `actor`.

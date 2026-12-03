@@ -1,9 +1,9 @@
 import { exportMultibaseKey, exportSpki, importSpki } from "@fedify/fedify";
 import { describe, expect, it } from "vitest";
 
-import * as remoteActor from "../src/federation/remote-actor";
 import { storedDisplayName, storedText } from "../src/platform/stored-bounds";
 import { sanitizeRemoteBio } from "../src/security/html";
+import { observeHandOff, servedProjections } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { harness } from "./app-helpers";
 import { fixtureKeyGen, LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-helpers";
@@ -262,14 +262,6 @@ async function algorithmOf(pem: string): Promise<string> {
   return (await importSpki(pem)).algorithm.name;
 }
 
-// What actorViewLoader handed Fedify, where the sources have it (remote-actor.ts fedifyHandOff).
-const handOff = (remoteActor as Record<string, unknown>).fedifyHandOff as
-  | { observe: ((path: string, url: string, answer: { document: unknown; contextUrl: string | null }) => void) | null }
-  | undefined;
-const project = (remoteActor as Record<string, unknown>).actorProjection as
-  | ((document: unknown) => Promise<unknown>)
-  | undefined;
-
 // Each signer's Follow, cold: its verdict, the first URL asked for, the account's columns and every key stored.
 async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
   const { signers } = await build(new RemoteWeb());
@@ -279,35 +271,18 @@ async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
     const peer = await build(t.web);
     const signer = peer.signers[index]!;
     expect(await sql(t.store, "SELECT key_id FROM remote_keys")).toEqual([]);
-    const handed: { url: string; document: unknown; contextUrl: string | null }[] = [];
-    if (handOff !== undefined) {
-      handOff.observe = (path, url, answer) => {
-        if (path === "actorViewLoader") {
-          handed.push({ url, document: answer.document, contextUrl: answer.contextUrl });
-        }
-      };
-    }
+    const handed = observeHandOff();
     let status: number;
     try {
       status = await t.send(await signer.sign(follow(String(peer.document.id))));
     } finally {
-      if (handOff !== undefined) {
-        handOff.observe = null;
-      }
+      handed.stop();
     }
-    // A key Kopje does not find in its owner's document is fetched by Fedify itself, through actorViewLoader.
-    if (handOff !== undefined && signer.keyId.split("#")[0] !== peer.document.id) {
-      expect(handed.length, signer.keyId).toBeGreaterThan(0);
-    }
-    // Each answer actorViewLoader gave Fedify is the projection of the document served at the URL asked for.
-    for (const answer of handed) {
-      const served = t.web.served.get(answer.url.split("#")[0]!);
-      expect(served, answer.url).toBeDefined();
-      expect(answer, answer.url).toEqual({
-        url: answer.url,
-        document: await project!(served!.body),
-        contextUrl: null,
-      });
+    // Each answer actorViewLoader gave Fedify is the projection of the document served at the URL asked for, and a key
+    // Kopje does not find in its owner's document is fetched by Fedify itself, through it.
+    const asked = await servedProjections(t.web, handed.seen, "actorViewLoader");
+    if (handed.observed && signer.keyId.split("#")[0] !== peer.document.id) {
+      expect(asked.length, signer.keyId).toBeGreaterThan(0);
     }
     const [account] = await sql<{ display_name: string; note: string; inbox_url: string | null }>(
       t.store,

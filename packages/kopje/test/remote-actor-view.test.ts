@@ -605,10 +605,6 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     expect(bytes(witness.raw)).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
     const web = new RemoteWeb();
     web.serveRaw(WITNESS_URI, witness.raw);
-    for (const [url, context] of Object.entries(witness.contexts ?? {})) {
-      expect(withinJsonBounds(context)).toBe(true);
-      web.serve(url, context, "application/ld+json");
-    }
     const make = await loaders(web);
     for (const run of ["first", "warm"]) {
       const l = make();
