@@ -525,7 +525,7 @@ function activityOf(
 
 type ServedKey = { key: CryptographicKey; owner: string };
 
-type KeyLoaders = { document: DocumentLoader; context: DocumentLoader };
+type KeyLoaders = { document: DocumentLoader };
 
 // A KeyCache over the Store: a key a verified actor document listed, with its owner (remote_keys), imported by its
 // type (an RSA or Ed25519 PEM-SPKI; any other is not served). A key is served only while fresh (listed within 24
@@ -571,7 +571,7 @@ function resolvingKeys(loaders: KeyLoaders): KeyCache {
 async function resolvedKey(keyId: URL, loaders: KeyLoaders): Promise<CryptographicKey | undefined> {
   const hash = keyId.href.indexOf("#");
   const uri = hash === -1 ? keyId.href : keyId.href.slice(0, hash);
-  const loaded = await loadActor(uri, loaders.document, loaders.context);
+  const loaded = await loadActor(uri, loaders.document);
   if (loaded.kind !== "ok") {
     return undefined;
   }
@@ -717,7 +717,6 @@ async function verify(
   const signed = () => new Request(request.url, { method: request.method, headers, body: request.body });
   const options = {
     documentLoader: loaders.document,
-    contextLoader: loaders.context,
     currentTime: Temporal.Instant.fromEpochMilliseconds(request.receivedAt),
     timeWindow: TIME_WINDOW,
   };
@@ -831,7 +830,7 @@ export async function receiveInbound(
     if (current.kind !== "gone") {
       return verified;
     }
-    verified = await verify(deps, request, headers, { document: NO_FETCH, context: NO_FETCH }, served, true, storedKey);
+    verified = await verify(deps, request, headers, { document: NO_FETCH }, served, true, storedKey);
     rethrowStoreError(state);
     if ("status" in verified) {
       // No stored key (nothing is fetched here): the Delete cannot be verified.
@@ -927,11 +926,8 @@ export async function receiveInbound(
   // ProcessAccountService drops the Update; a document fetched for the key is still stored, as for any activity.
   let profile: RemoteProfileInput | null | undefined;
   if (embedded !== null) {
-    const read = await readEmbeddedActor(actorUri, embedded, parsed.body["@context"], loaders.context);
+    const read = await readEmbeddedActor(actorUri, embedded, parsed.body["@context"]);
     rethrowStoreError(state);
-    if (read.kind === "transient") {
-      return { status: 503, reason: "actor-unavailable" };
-    }
     if (read.kind === "unusable" && actor === null) {
       return { status: 202, reason: "invalid-actor" };
     }
@@ -1576,15 +1572,14 @@ export async function verifySpooledRequest(
     async (url, options) =>
       withinBounds(await base(url, options));
   const documentLoader = requireObjectRoot(bounded(createSafeLoader(deps)));
-  const contextLoader = bounded(createContextLoader(deps));
   const signed = new Request(request.url, { method: request.method, headers, body: request.body });
-  const loaders = { document: documentLoader, context: contextLoader };
+  // The owner's document is read as any actor is (ownerDocument); the context loader reaches no read (F1).
+  const loaders = { document: documentLoader, context: bounded(createContextLoader(deps)) };
   let verified: VerifyRequestDetailedResult;
   try {
     // Keys are resolved as on the inbox (storedKeys), with no Store: no key is served from it, so no second pass.
     verified = await verifyHttpSignature(signed, {
       documentLoader,
-      contextLoader,
       keyCache: resolvingKeys(loaders),
       currentTime: Temporal.Instant.fromEpochMilliseconds(request.receivedAt),
       timeWindow: TIME_WINDOW,

@@ -57,7 +57,7 @@ export async function fetchActor(
   loader: DocumentLoader,
   _contextLoader: DocumentLoader,
 ): Promise<FetchedActor> {
-  const loaded = await loadActor(uri, loader, _contextLoader);
+  const loaded = await loadActor(uri, loader);
   return loaded.kind === "ok"
     ? { kind: "ok", actor: loaded.actor, input: await remoteActorInput(loaded.actor, loaded.document) }
     : loaded;
@@ -70,7 +70,6 @@ type ReadActor = { kind: "ok"; actor: Actor; document: unknown } | { kind: "tran
 export async function loadActor(
   uri: string,
   loader: DocumentLoader,
-  _contextLoader: DocumentLoader,
 ): Promise<ReadActor | Extract<FetchedActor, { kind: "gone" }>> {
   let remote: RemoteDocument;
   try {
@@ -248,12 +247,21 @@ function textMember(value: unknown): string | string[] | undefined | typeof REFU
   return REFUSED;
 }
 
-async function imports(importer: (material: string) => Promise<unknown>, material: string): Promise<boolean> {
+// Key material as the projection keeps it: a string within `limit` UTF-16 code units, checked before `importer` runs,
+// that the importer imports; else undefined.
+async function material(
+  value: unknown,
+  limit: number,
+  importer: (material: string) => Promise<unknown>,
+): Promise<string | undefined> {
+  if (typeof value !== "string" || value.length > limit) {
+    return undefined;
+  }
   try {
-    await importer(material);
-    return true;
+    await importer(value);
+    return value;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -270,16 +278,8 @@ async function legacyEntry(entry: unknown, actor: string, importers: KeyImporter
     return undefined;
   }
   const id = iri(entry.id);
-  const pem = entry.publicKeyPem;
-  if (
-    id === undefined ||
-    typeof pem !== "string" ||
-    pem.length > KEY_PEM_CHARS ||
-    !(await imports(importers.pem, pem))
-  ) {
-    return undefined;
-  }
-  return { id, type: "Key", owner: actor, publicKeyPem: pem };
+  const pem = id === undefined ? undefined : await material(entry.publicKeyPem, KEY_PEM_CHARS, importers.pem);
+  return pem === undefined ? undefined : { id, type: "Key", owner: actor, publicKeyPem: pem };
 }
 
 // An embedded Multikey, as Mastodon's fep_521a_public_keys reads it (process_account_service.rb:419-427): a reference
@@ -293,16 +293,11 @@ async function multikeyEntry(entry: unknown, actor: string, importers: KeyImport
     return undefined;
   }
   const id = iri(entry.id);
-  const material = entry.publicKeyMultibase;
-  if (
-    id === undefined ||
-    typeof material !== "string" ||
-    material.length > KEY_MULTIBASE_CHARS ||
-    !(await imports(importers.multibase, material))
-  ) {
-    return undefined;
-  }
-  return { id, type: "Multikey", controller: actor, publicKeyMultibase: material };
+  const multibase =
+    id === undefined ? undefined : await material(entry.publicKeyMultibase, KEY_MULTIBASE_CHARS, importers.multibase);
+  return multibase === undefined
+    ? undefined
+    : { id, type: "Multikey", controller: actor, publicKeyMultibase: multibase };
 }
 
 // The first MAX_PUBLIC_KEYS entries of a key property (a single value is one), nulls counted, each read by `read`.
@@ -391,17 +386,11 @@ export async function actorProjection(
   }
   const id = iri(document.id);
   const owner = iri(valueOrId(document.owner));
-  const pem = document.publicKeyPem;
-  if (
-    id === undefined ||
-    owner === undefined ||
-    typeof pem !== "string" ||
-    pem.length > KEY_PEM_CHARS ||
-    !(await imports(importers.pem, pem))
-  ) {
-    return {};
-  }
-  return { "@context": ACTOR_VIEW_CONTEXT, id, type: "Key", owner, publicKeyPem: pem };
+  const pem =
+    id === undefined || owner === undefined
+      ? undefined
+      : await material(document.publicKeyPem, KEY_PEM_CHARS, importers.pem);
+  return pem === undefined ? {} : { "@context": ACTOR_VIEW_CONTEXT, id, type: "Key", owner, publicKeyPem: pem };
 }
 
 // Fedify's preloaded contexts, and nothing else: no fetch, no shared cache. The context loader of every read of a
@@ -464,14 +453,13 @@ async function readActor(uri: string, served: RemoteDocument): Promise<Exclude<R
 // is: readActor, then remoteActorInput. It is served under the actor's URI with the activity's @context before its own
 // (`context`), as JSON-LD nests the object in the activity and Mastodon reads it under the activity's compacted
 // context, so actorProjection's envelope check sees the activity's ActivityStreams URL. Nothing is fetched, and no
-// JSON-LD context is loaded (`_contextLoader` is not called); its size is the activity's (inbound.ts parseActivity,
-// RES-2). Unusable: no actor of exactly `uri`, or one remoteActorInput refuses.
+// JSON-LD context is loaded; its size is the activity's (inbound.ts parseActivity, RES-2). Unusable: no actor of
+// exactly `uri`, or one remoteActorInput refuses.
 export async function readEmbeddedActor(
   uri: string,
   object: Record<string, unknown>,
   context: unknown,
-  _contextLoader: DocumentLoader,
-): Promise<{ kind: "ok"; input: RemoteActorInput } | { kind: "transient" } | { kind: "unusable" }> {
+): Promise<{ kind: "ok"; input: RemoteActorInput } | { kind: "unusable" }> {
   const own = object["@context"];
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value]);
   const document = { ...object, "@context": own === undefined ? context : [...list(context), ...list(own)] };
