@@ -25,13 +25,14 @@ import {
 import { ACCOUNT_STALE_MS } from "../src/domain/remote-actors";
 import { RETRACTION_TTL_MS } from "../src/domain/retractions";
 import { syncCollections } from "../src/federation/collections";
-import { REQUEST_DEADLINE_MS, REQUEST_MAX_FETCHES } from "../src/federation/loader";
+import { BudgetExceededError, REQUEST_DEADLINE_MS, REQUEST_MAX_FETCHES } from "../src/federation/loader";
 import { verifyQuotes } from "../src/federation/quotes";
 import { parseRemoteStatus } from "../src/federation/remote-status";
 import { handleQueue } from "../src/jobs/queue";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
+import { remoteLoaders } from "./actor-witness";
 import { settle, sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import {
@@ -1869,6 +1870,11 @@ describe("verifying quotes in stages: rounds, budgets, leases, generations and r
     expect(t.web.fetched.filter((url) => hops.includes(url))).toEqual(
       hops.flatMap((hop) => [hop, hop]).slice(0, REQUEST_MAX_FETCHES),
     );
+    // The same load within one budget, signed as a stage's: refused by the budget itself.
+    const fetchedBefore = t.web.fetched.length;
+    const l = (await remoteLoaders(t.web))();
+    await expect(l.document(erin.uri)).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(t.web.fetched.slice(fetchedBefore)).toEqual(hops.flatMap((hop) => [hop, hop]).slice(0, REQUEST_MAX_FETCHES));
     expect(await quoteOf(t, pair.quote.id)).toMatchObject({ attempts: 1, verify_after: NOW + QUOTE_BACKOFF_MS[0]! });
     for (const delay of QUOTE_BACKOFF_MS) {
       at += delay;

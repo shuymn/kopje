@@ -16,6 +16,7 @@ import {
 import { handleQueue, runScheduledJobs } from "../src/jobs/queue";
 import { sha256Hex } from "../src/platform/sha256";
 import type { StoreStub } from "../src/platform/store-client";
+import { remoteLoaders } from "./actor-witness";
 import { bearer, json, sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import { fixtureKeyGen, LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-helpers";
@@ -620,6 +621,12 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
     expect(t.web.fetched).toEqual(fetches.slice(0, REQUEST_MAX_FETCHES));
     expect(await statuses(t.store)).toEqual(before);
     expect(await sql(t.store, "SELECT 1 AS x FROM accounts WHERE uri = ?", frank.uri)).toEqual([]);
+    // The same loads within one request's budget: the author's last hop is refused by the budget itself.
+    t.web.fetched.length = 0;
+    const l = (await remoteLoaders(t.web))();
+    await l.document(note.id);
+    await expect(l.document(frank.uri)).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(t.web.fetched).toEqual(fetches.slice(0, REQUEST_MAX_FETCHES));
   });
 
   // The stale author's refetch is optional, so whatever exhausts its share of the budget falls back to the stored row.

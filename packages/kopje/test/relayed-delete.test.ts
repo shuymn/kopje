@@ -1,7 +1,11 @@
 import { signJsonLd } from "@fedify/fedify";
 import { describe, expect, it } from "vitest";
 
+import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
+import { actorProjection } from "../src/federation/remote-actor";
+import { withinJsonBounds } from "../src/platform/json-bounds";
 import type { StoreStub } from "../src/platform/store-client";
+import { observeHandOff, SCOPED, tree } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { countingStore, harness, NOW, offline } from "./app-helpers";
 import {
@@ -18,8 +22,9 @@ import {
 } from "./author-proof-helpers";
 import { fixtureKeyGen, LEGACY_EMPTY_KEK, seedLocalAccount, setDomain } from "./federation-helpers";
 import { BOB_BLOCK, type Form, FORMS, type Retraction, retraction } from "./fixtures/ld-signed/retractions.mjs";
+import { RSA_2048_PEM } from "./fixtures/witness-keys";
 import { BUILD, claimAndSettle, migratedStore } from "./helpers";
-import { loggedRefusals, mastodonActor, serveOwnHandle, signedInit, type TestActor } from "./inbox-helpers";
+import { loggedRefusals, mastodonActor, RemoteWeb, serveOwnHandle, signedInit, type TestActor } from "./inbox-helpers";
 import {
   ALICE,
   ALICE_URI,
@@ -156,6 +161,62 @@ async function boostAndListen(t: Setup, id: string): Promise<void> {
   expect(boosted.status).toBe(200);
   await sql(t.store, "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user', 1)", ALICE);
 }
+
+// RES-2, §7.2 (c): the proof's actor document, fetched in the request, is read by its projection
+// (remote-actor.ts actorProjection): its first MAX_PUBLIC_KEYS legacy keys, no context it names applied.
+describe("a relayed Delete whose author's document is read at the bounds (RES-2, ID-1)", () => {
+  const GENEROUS_MS = 1_000;
+
+  it.each([
+    ["applies a Delete proven by the first of eleven keys", 0, true],
+    ["drops a Delete proven by the eleventh of eleven keys", 10, false],
+  ])("%s, the author's alsoKnownAs a tree of scoped contexts", async (_name, index, applied) => {
+    const { t, bob, dan } = await world();
+    const status = await note(t, bob);
+    const other = await mastodonActor(new RemoteWeb(), "other", { key: 7 });
+    const keyIds = Array.from({ length: 11 }, (_, i) => (i === 0 ? bob.keyId : `${bob.uri}#k${i}`));
+    const context = [...(bob.document["@context"] as unknown[]), SCOPED];
+    const build = (depth: number): Json => ({
+      ...bob.document,
+      "@context": context,
+      alsoKnownAs: tree(depth),
+      publicKey: keyIds.map((id, i) => ({
+        id,
+        owner: bob.uri,
+        publicKeyPem: i === 0 ? bob.pem : i === 10 ? other.pem : RSA_2048_PEM,
+      })),
+    });
+    let depth = 1;
+    while (withinJsonBounds(build(depth + 1))) {
+      depth++;
+    }
+    expect(depth).toBeGreaterThan(8);
+    const document = build(depth);
+    expect(new TextEncoder().encode(JSON.stringify(document)).byteLength).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
+    t.web.serve(bob.uri, document);
+    const signer = index === 0 ? bob : { ...other, keyId: keyIds[index]! };
+    const body = await ldSigned(deletion(bob, status.uri), signer);
+    const handed = observeHandOff();
+    const started = performance.now();
+    let answered: { status: number; refused: unknown[][] };
+    try {
+      answered = await loggedRefusals(() => t.post(dan, body));
+    } finally {
+      handed.stop();
+    }
+    expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
+    expect(answered).toEqual({
+      status: 202,
+      refused: applied ? [] : [[{ event: "kopje.inbox.refused", status: 202, reason: "proof-invalid" }]],
+    });
+    // The proof's key was looked up in the projection of the document fetched in the request.
+    expect(handed.seen.filter((h) => h.path === "authorProof")).toEqual([
+      { path: "authorProof", document: await actorProjection(document) },
+    ]);
+    await settle(t.store);
+    expect(await stored(t.store, status.uri)).toEqual(applied ? null : { visibility: "public", withdrawn: 0 });
+  });
+});
 
 describe("a relayed status Delete with the author's proof (ID-1)", () => {
   // fiona (mastodon.example), a Fedify-based author whose document lists an ML-DSA-44 Multikey beside her Ed25519 one,

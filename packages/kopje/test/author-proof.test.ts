@@ -9,7 +9,7 @@ import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
 import { actorProjection } from "../src/federation/remote-actor";
 import { withinJsonBounds } from "../src/platform/json-bounds";
-import { SCOPED, tree } from "./actor-witness";
+import { observeHandOff, SCOPED, tree } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
@@ -531,15 +531,23 @@ describe("the author proof reads its actor's document within a generous time (RE
     ] as const) {
       const body = await mastodonSigned(mastodonDelete(bob, status), signer);
       const { verifiers, calls } = countingVerifiers();
+      const handed = observeHandOff();
       const started = performance.now();
-      const answer = await verifyAuthorProof(
-        body,
-        { id: body.id as string, actor: bob.uri, object: status },
-        document,
-        NOW,
-        verifiers,
-      );
+      let answer: boolean;
+      try {
+        answer = await verifyAuthorProof(
+          body,
+          { id: body.id as string, actor: bob.uri, object: status },
+          document,
+          NOW,
+          verifiers,
+        );
+      } finally {
+        handed.stop();
+      }
       expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
+      // What the verifier's key loader was handed: the document's projection, its first ten keys.
+      expect(handed.seen, label).toEqual([{ path: "authorProof", document: await actorProjection(document) }]);
       expect(answer, label).toBe(proven);
       // The verifier ran in both cases.
       expect(calls.verifyJsonLd, label).toBe(1);

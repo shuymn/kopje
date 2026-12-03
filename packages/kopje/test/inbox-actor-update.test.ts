@@ -13,7 +13,7 @@ import { INBOX_BODY_LIMIT } from "../src/federation/spool";
 import { runScheduledJobs } from "../src/jobs/queue";
 import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
 import { bytesToBase64 } from "../src/security/key-wrap";
-import { padded, SCOPED, tree } from "./actor-witness";
+import { observeHandOff, padded, SCOPED, tree } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
 import { RSA_4096_PEM } from "./fixtures/witness-keys";
@@ -614,14 +614,21 @@ describe("an embedded actor read at the bounds within a generous time (RES-2)", 
     expect(depth).toBeGreaterThan(8);
     expect(withinJsonBounds(update)).toBe(true);
     expect(new TextEncoder().encode(JSON.stringify(update)).byteLength).toBeLessThanOrEqual(INBOX_BODY_LIMIT);
+    const handed = observeHandOff();
     const started = performance.now();
-    expect(await t.post(bob, update)).toBe(202);
+    try {
+      expect(await t.post(bob, update)).toBe(202);
+    } finally {
+      handed.stop();
+    }
     expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
     expect((await row(t, bob.uri)).display_name).toBe("Treed");
     expect(t.web.fetched).toEqual([]);
-    // What Fedify is handed holds no alias: the tree is no reference.
+    // What readEmbeddedActor handed Fedify: the projection of the object under the activity's context then its own,
+    // which holds no alias (the tree is no reference).
     const projection = await actorProjection({ ...(update.object as Json), "@context": [AS, ...context] });
     expect([projection.id, projection.name, projection.alsoKnownAs]).toEqual([bob.uri, "Treed", []]);
+    expect(handed.seen).toEqual([{ path: "readActor", document: projection }]);
   });
 
   // C8 through the inbox: the embedded actor's key entries are imported only by the projection, after their length

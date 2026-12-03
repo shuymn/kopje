@@ -1,8 +1,18 @@
 import { decodeMultibase, encodeMultibase } from "@fedify/fedify";
 
-import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
-import { ACTOR_VIEW_CONTEXT, INBOX_URL_LIMIT, MAX_ALIASES, MAX_PUBLIC_KEYS } from "../src/federation/remote-actor";
+import { createRemoteLoaders, type FederationState, instanceActorKey } from "../src/federation/federation";
+import { DOCUMENT_BODY_LIMIT, requestBudget } from "../src/federation/loader";
+import {
+  ACTOR_VIEW_CONTEXT,
+  fedifyHandOff,
+  type HandOffPath,
+  INBOX_URL_LIMIT,
+  MAX_ALIASES,
+  MAX_PUBLIC_KEYS,
+} from "../src/federation/remote-actor";
 import { MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
+import { NOW } from "./app-helpers";
+import { fixtureKeyGen, LEGACY, setDomain } from "./federation-helpers";
 import {
   EC_SPKI_BASE64,
   ED25519_MULTIBASE,
@@ -11,6 +21,8 @@ import {
   RSA_11776_MULTIBASE,
   RSA_11776_PEM,
 } from "./fixtures/witness-keys";
+import { BUILD, migratedStore } from "./helpers";
+import type { RemoteWeb } from "./inbox-helpers";
 
 // The documents of the actor-reading witness (test/remote-actor-view.test.ts, "RES-2: reads an actor document at the
 // JSON and body bounds within a generous time"): each a complete body within DOCUMENT_BODY_LIMIT and the JSON bounds,
@@ -176,21 +188,59 @@ export type WitnessCase = {
   keys: number;
   aliases?: number;
   inbox?: string | null;
-  // The importer calls the projection makes.
+  // The importer calls the projection makes, and every key import a warm read makes (the projection's and Fedify's).
   imports?: number;
+  subtle?: number;
+  // The display name and bio stored.
+  text?: [string, string];
 };
 
+// The request's loaders over `web` (createRemoteLoaders, signed with the instance key, a fresh budget each call), on a
+// Store of their own.
+export async function remoteLoaders(web: RemoteWeb) {
+  const store = await migratedStore();
+  await setDomain(store, "social.example");
+  await instanceActorKey((call) => call(store), BUILD, LEGACY.kek, fixtureKeyGen);
+  const state: FederationState = { resolvedUsername: null, source: null, storeError: null, ticket: null };
+  const deps = {
+    domain: "social.example",
+    build: BUILD,
+    store: () => store,
+    kek: LEGACY.kek,
+    now: () => NOW,
+    keygen: fixtureKeyGen,
+    loader: web.loader,
+  };
+  return () => createRemoteLoaders(deps, state, null, requestBudget(Date.now()));
+}
+
+// Every document handed to Fedify while observing (remote-actor.ts fedifyHandOff), until `stop`.
+export function observeHandOff() {
+  const seen: { path: HandOffPath; document: unknown }[] = [];
+  fedifyHandOff.observe = (path, document) => {
+    seen.push({ path, document });
+  };
+  return {
+    seen,
+    stop: () => {
+      fedifyHandOff.observe = null;
+    },
+  };
+}
+
 export const WITNESS: Record<string, () => WitnessCase> = {
-  "a key-bearing actor": () => ({ raw: json(keyed()), keys: 2, imports: 2 }),
+  "a key-bearing actor": () => ({ raw: json(keyed()), keys: 2, imports: 2, subtle: 4 }),
   "a null summary": () => ({
     raw: json(
       actor([AS, SECURITY], { name: "Bob", summary: null, publicKey: { ...legacy(0, RSA_2048_PEM), type: "Key" } }),
     ),
     keys: 1,
+    text: ["Bob", ""],
   }),
   "a null name": () => ({
     raw: json(actor([AS, SECURITY], { name: null, summary: "<p>bio</p>", publicKey: legacy(0, RSA_2048_PEM) })),
     keys: 1,
+    text: ["", "<p>bio</p>"],
   }),
   "accepted key material near its length limits, text filling the body": () => ({
     raw: filling(
@@ -201,6 +251,7 @@ export const WITNESS: Record<string, () => WitnessCase> = {
     ),
     keys: 2 * MAX_PUBLIC_KEYS,
     imports: 2 * MAX_PUBLIC_KEYS,
+    subtle: 4 * MAX_PUBLIC_KEYS,
   }),
   "key material failing late, text filling the body": () => ({
     raw: filling(
