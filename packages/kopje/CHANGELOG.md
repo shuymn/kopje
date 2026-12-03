@@ -10,17 +10,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [0.10.0] - 2026-12-03
 
-A minor release, published under the npm dist-tag `latest`. The Store now applies an upgrade in steps, one migration
-file or one table's foreign-key check per invocation, so an upgrade that needs more CPU in total than `limits.cpu_ms` no
-longer stops part way. Between steps a request is answered at once: 503 while migrations are pending, reads and sign-ins
-while foreign keys are checked. A step that does not finish in three attempts holds the Store until the next deployment
-or `kopje-admin upgrade retry` (raise `limits.cpu_ms` first if the step ran out of CPU). For scripts and backups:
-`kopje-admin upgrade retry` now schedules the upgrade and returns `202` with `done: false` while it continues (check
-`kopje-admin health`), its output no longer lists `bookmark` and `applied`, and it is to be run after a point-in-time
-restore; a dump is refused and the daily backup pauses while upgrade steps run, and a held or diverged Store fails the
-daily backup with `store-not-ready`. The profile directory leaves out accounts that have moved, and a text search of
-another account's statuses (`account_id`) is limited to the statuses Mastodon's search may find. It adds one Store
-migration. Upgrading is recommended.
+A minor release, published under the npm dist-tag `latest`. The Store now runs each migration file and each table's
+foreign-key check of an upgrade in its own invocation, which changes what requests get during an upgrade, how a held
+upgrade is resumed, and when dumps and the daily backup run: read the first entry under Changed before upgrading. The
+profile directory leaves out accounts whose move is stored. Text searches of another account's statuses (`account_id`)
+use Mastodon's eligibility rules. On arrival, a remote post's collection tag or a report's object reference written with
+`https:` and no `//` no longer identifies a local collection. It adds one Store migration. Upgrading is recommended.
 
 ### Instance changes
 
@@ -49,17 +44,20 @@ migration. Upgrading is recommended.
 
 ### Changed
 
-- The Store applies an upgrade in steps, one migration file or one table's foreign-key check per invocation, so an
-  upgrade that needs more CPU in total than `limits.cpu_ms` no longer stops part way. Requests during an upgrade are
-  answered at once instead of waiting: 503 while migrations apply, reads and sign-ins while foreign keys are checked.
-  A step that does not finish in three attempts holds the Store and the log names it; raise `limits.cpu_ms` and deploy,
-  or run `kopje-admin upgrade retry`. That command now schedules the upgrade and returns at once (`202` with
-  `done: false` while it continues; check `kopje-admin health`), and its output no longer lists `bookmark` and
-  `applied`. After a point-in-time restore, run `kopje-admin upgrade retry`. A dump is refused while upgrade steps run,
-  and the daily backup pauses until they end; the daily backup no longer dumps a Store whose upgrade is held or whose
-  schema diverged (its run fails with `store-not-ready`, and earlier backups are kept), while `kopje-admin dump` still
-  can. New log events `kopje.store.upgrade.step` and `kopje.store.upgrade.rearm`
-  ([docs/upgrade.md](docs/upgrade.md), [docs/observability.md](docs/observability.md)).
+- The Store applies an upgrade in steps. Each migration file and each required table-level foreign-key check runs in its
+  own Store invocation. `limits.cpu_ms` applies to each invocation. A request can wait for the step already running;
+  between steps it is answered at once. The Mastodon API and the web answer 503 for reads, sign-ins and writes while
+  migrations are pending; reads and sign-ins resume while foreign keys are checked, and writes stay refused. A failed
+  step can hold the Store at once, and three interrupted attempts at the same migration or check also hold it; the log
+  names the step. To resume, deploy again or run `kopje-admin upgrade retry`; if a step hit the CPU limit, raise
+  `limits.cpu_ms` and deploy. `kopje-admin upgrade retry` schedules the unfinished work in the background: the admin
+  endpoint answers HTTP `202` with `done: false` while work remains, and the CLI prints that body, without `bookmark` or
+  `applied`, so check `kopje-admin health` for completion. After a point-in-time restore, run `kopje-admin upgrade
+  retry`. While upgrade steps run, a dump is refused and the daily backup pauses until they end. A diverged schema fails
+  the daily backup with `store-not-ready`, and so does a held Store while migrations are pending or an upgrade marker
+  remains; earlier backups are kept, and `kopje-admin dump` can still export such a Store. New log events
+  `kopje.store.upgrade.step` and `kopje.store.upgrade.rearm` ([docs/upgrade.md](docs/upgrade.md),
+  [docs/observability.md](docs/observability.md)).
 - A restored account whose stored domain or actor id is not valid UTF-8, which only a hand-crafted dump holds, is
   judged by an instance domain block by its bytes: by the nearest block equal to one of its key's suffixes cut at dot
   bytes, its actor id's host cut at its delimiters' bytes. Earlier, stray continuation bytes shifted the walk and the
