@@ -31,8 +31,9 @@ GHSA-479w-qhwj-77v5. Upgrading is recommended.
     key is read without a `type` when it names ActivityStreams or `security/v1` and has a usable `id` and `owner`. Key
     material past 8,192 characters (PEM) or 2,048 (multibase) is not read. A key already stored may still verify
     while it is fresh.
-  - When a fetched actor's non-blank inbox gives no absolute http(s) URL with a valid host, the account is stored
-    without a personal inbox; a blank inbox, or one past the inbox length limit, still makes the document unusable.
+  - A fetched actor whose non-blank inbox gives no absolute http(s) URL with a valid host can still be stored,
+    without a personal inbox; a blank inbox, or an inbox URL past the length limit, still makes the document
+    unusable.
   - A move to a remote account checks only the absolute http(s) aliases among the first 256 entries of its
     `alsoKnownAs`; Mastodon reads the same 256.
 - The bundled `temporal-polyfill` is 1.0.9.
