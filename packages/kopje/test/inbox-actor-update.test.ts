@@ -628,7 +628,7 @@ describe("an embedded actor read at the bounds within a generous time (RES-2)", 
     // which holds no alias (the tree is no reference).
     const projection = await actorProjection({ ...(update.object as Json), "@context": [AS, ...context] });
     expect([projection.id, projection.name, projection.alsoKnownAs]).toEqual([bob.uri, "Treed", []]);
-    expect(handed.seen).toEqual([{ path: "readActor", document: projection }]);
+    expect(handed.seen).toEqual([{ path: "readActor", url: bob.uri, document: projection, contextUrl: null }]);
   });
 
   // C8 through the inbox: the embedded actor's key entries are imported only by the projection, after their length

@@ -697,6 +697,13 @@ describe("remote fetches: transient documents and the request budget (RES-6)", (
       // Every document was requested, the last one past the request's bytes, within the fetch count.
       expect(t.web.fetched).toEqual(fetches);
       expect(t.web.fetched.length).toBeLessThan(REQUEST_MAX_FETCHES);
+      // The same loads within one request's budget: the third is refused by the byte budget itself.
+      const l = (await remoteLoaders(t.web))();
+      await l.document(fetches[0]!);
+      await l.document(fetches[1]!);
+      const refused = await l.document(fetches[2]!).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(BudgetExceededError);
+      expect((refused as Error).message).toContain("byte budget");
     });
 
     it("an unknown author that runs out of the budget still answers 503 and stores nothing", async () => {

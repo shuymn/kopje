@@ -547,7 +547,9 @@ describe("the author proof reads its actor's document within a generous time (RE
       }
       expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
       // What the verifier's key loader was handed: the document's projection, its first ten keys.
-      expect(handed.seen, label).toEqual([{ path: "authorProof", document: await actorProjection(document) }]);
+      expect(handed.seen, label).toEqual([
+        { path: "authorProof", url: signer.keyId, document: await actorProjection(document), contextUrl: null },
+      ]);
       expect(answer, label).toBe(proven);
       // The verifier ran in both cases.
       expect(calls.verifyJsonLd, label).toBe(1);

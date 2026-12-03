@@ -11,7 +11,7 @@ import { withinJsonBounds } from "../src/platform/json-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { StoreUnavailableError } from "../src/platform/store-errors";
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
-import { observeHandOff, SCOPED, tree } from "./actor-witness";
+import { type HandedAnswer, observeHandOff, SCOPED, servedProjections, tree } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { harness, inboxDeps, NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
@@ -341,17 +341,17 @@ describe("the keys read per actor (ID-1, RES-6)", () => {
     const t = await setup();
     const carol = await multikeyActor(t.web, "carol");
     const { uri } = carol.actor;
-    t.web.serve(uri, {
+    const document = {
       ...carol.document,
       publicKey: elevenKeys(carol.actor),
       assertionMethod: elevenMultikeys(uri, await exportMultibaseKey(carol.ed.publicKey)),
-    });
+    };
+    t.web.serve(uri, document);
     expect(await t.post(carol.actor, follow(carol.actor))).toBe(202);
     expect(await keys(t.store)).toHaveLength(20);
-    // C12: the account stores the document as served, every entry kept.
+    // C12: the account stores the document as served, every entry kept, in order.
     const [stored] = await sql<{ raw: string }>(t.store, "SELECT raw FROM accounts WHERE uri = ?", uri);
-    const raw = JSON.parse(stored!.raw) as { publicKey: unknown[]; assertionMethod: unknown[] };
-    expect([raw.publicKey.length, raw.assertionMethod.length]).toEqual([11, 11]);
+    expect(JSON.parse(stored!.raw)).toEqual(document);
     const legacy = await signedInit(carol.actor, "/inbox", follow(carol.actor), { keyId: `${uri}#key-10` });
     const multikey = await rfc9421Init(`${uri}#multikey-10`, carol.ed.privateKey, "/inbox", follow(carol.actor));
     // Fedify alone finds the eleventh legacy key in the document as served, and verifies; and the eleventh Multikey,
@@ -507,7 +507,7 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
     // What Fedify's own key fetch was handed: the key document's projection.
     const projected = await actorProjection(t.web.served.get(keyId)!.body);
     expect(projected).toMatchObject({ id: keyId, type: "Key", owner: neko.uri });
-    await handedProjections(t.web, handed.seen, projected);
+    await handedProjections(t.web, handed.seen, keyId, projected);
     expect(t.web.fetched).toContain(keyId);
     expect(await follows(t.store)).toHaveLength(1);
     expect((await keys(t.store)).map((key) => key.key_id)).toEqual([keyId]);
@@ -527,7 +527,7 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
       drain.stop();
     }
     expect(performance.now() - drained).toBeLessThan(GENEROUS_MS);
-    await handedProjections(t.web, drain.seen, projected);
+    await handedProjections(t.web, drain.seen, keyId, projected);
     expect(checked).toMatchObject({ ok: true, actor: neko.uri });
   });
 
@@ -551,14 +551,11 @@ describe("a key Fedify fetches itself, read within a generous time (RES-2, ID-1)
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// Every document actorViewLoader handed Fedify is the projection of a document `web` serves, and `key` is among them.
-async function handedProjections(web: RemoteWeb, seen: { path: string; document: unknown }[], key: Json) {
-  const handed = seen.filter((h) => h.path === "actorViewLoader").map((h) => h.document);
-  const projections = await Promise.all([...web.served.values()].map((served) => actorProjection(served.body)));
-  for (const document of handed) {
-    expect(projections).toContainEqual(document);
-  }
-  expect(handed).toContainEqual(key);
+// Each answer actorViewLoader gave Fedify is the projection of the document `web` serves at the URL asked for, and
+// `key`, the key's projection, is the answer for `keyUrl`.
+async function handedProjections(web: RemoteWeb, seen: HandedAnswer[], keyUrl: string, key: Json) {
+  expect(await servedProjections(web, seen, "actorViewLoader")).toContain(keyUrl);
+  expect(seen.find((answer) => answer.url === keyUrl)?.document).toEqual(key);
 }
 
 // The outcome of processInbox (status and reason) for `activity` signed by `actor`.
@@ -629,7 +626,7 @@ describe("keys across the projection (ID-1, RES-2)", () => {
     } finally {
       handed.stop();
     }
-    await handedProjections(t.web, handed.seen, { "@context": ACTOR_VIEW_CONTEXT, ...key, type: "Key" });
+    await handedProjections(t.web, handed.seen, keyUrl, { "@context": ACTOR_VIEW_CONTEXT, ...key, type: "Key" });
     expect(await keys(t.store)).toEqual([{ key_id: keyUrl, pem: bob.pem }]);
     expect(await follows(t.store)).toHaveLength(1);
   });

@@ -1,9 +1,11 @@
 import { decodeMultibase, encodeMultibase } from "@fedify/fedify";
+import { expect } from "vitest";
 
 import { createRemoteLoaders, type FederationState, instanceActorKey } from "../src/federation/federation";
 import { DOCUMENT_BODY_LIMIT, requestBudget } from "../src/federation/loader";
 import {
   ACTOR_VIEW_CONTEXT,
+  actorProjection,
   fedifyHandOff,
   type HandOffPath,
   INBOX_URL_LIMIT,
@@ -43,30 +45,31 @@ export const bytes = (value: string | Uint8Array): number =>
   typeof value === "string" ? encoder.encode(value).byteLength : value.byteLength;
 const json = (document: unknown): string => JSON.stringify(document);
 
-// The most bytes a projection holds beyond three times the document's (docs/threat-model.md RES-2): its fixed context
-// and the member names, quotes and separators of the most members it can hold, every copied string empty (a copied
-// code unit came from at least one byte of the body, and a byte that is not UTF-8 is read as U+FFFD, three bytes);
-// and the inbox, which the URL parser may write longer than the document does, at its limit.
-export const PROJECTION_OVERHEAD =
-  bytes(
-    json({
-      "@context": ACTOR_VIEW_CONTEXT,
+// An upper bound of the bytes a projection holds beyond three times the document's (docs/threat-model.md RES-2), in two
+// terms. MEMBERS_OVERHEAD: its fixed context and the member names, quotes and separators of the most members it can
+// hold, every copied string empty (a copied code unit came from at least one byte of the body, and a byte that is not
+// UTF-8 is read as U+FFFD, three bytes). INBOX_URL_LIMIT: the normalised inbox, which the URL parser may write longer
+// than three times its bytes in the body (U+FFFD as %EF%BF%BD, nine), charged whole at its limit.
+export const MEMBERS_OVERHEAD = bytes(
+  json({
+    "@context": ACTOR_VIEW_CONTEXT,
+    id: "",
+    type: "Organization",
+    preferredUsername: "",
+    inbox: "",
+    name: "",
+    summary: "",
+    alsoKnownAs: Array.from({ length: MAX_ALIASES }, () => ""),
+    publicKey: Array.from({ length: MAX_PUBLIC_KEYS }, () => ({ id: "", type: "Key", owner: "", publicKeyPem: "" })),
+    assertionMethod: Array.from({ length: MAX_PUBLIC_KEYS }, () => ({
       id: "",
-      type: "Organization",
-      preferredUsername: "",
-      inbox: "",
-      name: "",
-      summary: "",
-      alsoKnownAs: Array.from({ length: MAX_ALIASES }, () => ""),
-      publicKey: Array.from({ length: MAX_PUBLIC_KEYS }, () => ({ id: "", type: "Key", owner: "", publicKeyPem: "" })),
-      assertionMethod: Array.from({ length: MAX_PUBLIC_KEYS }, () => ({
-        id: "",
-        type: "Multikey",
-        controller: "",
-        publicKeyMultibase: "",
-      })),
-    }),
-  ) + INBOX_URL_LIMIT;
+      type: "Multikey",
+      controller: "",
+      publicKeyMultibase: "",
+    })),
+  }),
+);
+export const PROJECTION_OVERHEAD = MEMBERS_OVERHEAD + INBOX_URL_LIMIT;
 
 export const actor = (context: unknown, extra: Json = {}): Json => ({
   "@context": context,
@@ -214,11 +217,29 @@ export async function remoteLoaders(web: RemoteWeb) {
   return () => createRemoteLoaders(deps, state, null, requestBudget(Date.now()));
 }
 
+// Each answer of `path` in `seen` is, one to one, the projection of the document `web` serves at its URL (its fragment
+// aside), with no context URL; the URLs asked for, in order.
+export async function servedProjections(web: RemoteWeb, seen: HandedAnswer[], path: HandOffPath): Promise<string[]> {
+  const handed = seen.filter((answer) => answer.path === path);
+  for (const answer of handed) {
+    const served = web.served.get(answer.url.split("#")[0]!);
+    expect(served, answer.url).toBeDefined();
+    expect(answer, answer.url).toEqual({
+      path,
+      url: answer.url,
+      document: await actorProjection(served!.body),
+      contextUrl: null,
+    });
+  }
+  return handed.map((answer) => answer.url);
+}
+
 // Every document handed to Fedify while observing (remote-actor.ts fedifyHandOff), until `stop`.
+export type HandedAnswer = { path: HandOffPath; url: string; document: unknown; contextUrl: string | null };
 export function observeHandOff() {
-  const seen: { path: HandOffPath; document: unknown }[] = [];
-  fedifyHandOff.observe = (path, document) => {
-    seen.push({ path, document });
+  const seen: HandedAnswer[] = [];
+  fedifyHandOff.observe = (path, url, answer) => {
+    seen.push({ path, url, document: answer.document, contextUrl: answer.contextUrl });
   };
   return {
     seen,

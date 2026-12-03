@@ -16,6 +16,7 @@ import {
 import { MAX_JSON_DEPTH, MAX_JSON_NODES, withinJsonBounds } from "../src/platform/json-bounds";
 import {
   bytes,
+  MEMBERS_OVERHEAD,
   observeHandOff,
   PROJECTION_OVERHEAD,
   remoteLoaders,
@@ -628,7 +629,9 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
       }
       const elapsed = performance.now() - started;
       expect(elapsed, run).toBeLessThan(GENEROUS_MS);
-      expect(handed.seen, run).toEqual([{ path: "readActor", document: await actorProjection(loaded.document) }]);
+      expect(handed.seen, run).toEqual([
+        { path: "readActor", url: WITNESS_URI, document: await actorProjection(loaded.document), contextUrl: null },
+      ]);
       if (run === "warm" && witness.subtle !== undefined) {
         expect(imported, run).toBe(witness.subtle);
       }
@@ -701,9 +704,40 @@ describe("RES-2: reads an actor document at the JSON and body bounds within a ge
     expect(inbox).toBe(`${WITNESS_URI}/${"%EF%BF%BD".repeat(count)}`);
     expect(inbox.length).toBeGreaterThan(3 * written);
     expect(inbox.length).toBeLessThanOrEqual(INBOX_URL_LIMIT);
+    // Charged apart: the rest within three times the body's other bytes and the members' overhead, the inbox whole.
+    const inboxBytes = written + 2;
+    expect(bytes(JSON.stringify({ ...projection, inbox: "" }))).toBeLessThanOrEqual(
+      3 * (raw.byteLength - inboxBytes) + MEMBERS_OVERHEAD,
+    );
     expect(bytes(JSON.stringify(projection))).toBeLessThanOrEqual(3 * raw.byteLength + PROJECTION_OVERHEAD);
     const fetched = await fetchActor(WITNESS_URI, l.document, l.context);
     expect(fetched.kind === "ok" ? fetched.input?.inboxUrl : fetched.kind).toBe(inbox);
+  });
+
+  // Row 3: the inbox's written host as Addressable 2.9.2 reads it (remote-actor.ts addressableHost), each refused form
+  // beside a valid one of the same shape.
+  it.each<[string, string, string | undefined]>([
+    ["a host", "https://a.example/inbox", "https://a.example/inbox"],
+    ["no host", "https:///a.example/inbox", undefined],
+    ["a port", "https://a.example:8443/inbox", "https://a.example:8443/inbox"],
+    ["a port that is not digits", "https://a.example:x/inbox", undefined],
+    ["an empty port", "https://a.example:/inbox", "https://a.example/inbox"],
+    ["userinfo", "https://user:pass@a.example/inbox", "https://user:pass@a.example/inbox"],
+    ["userinfo and no host", "https://user@/a.example/inbox", undefined],
+    ["an IPv6 literal", "https://[2001:db8::1]:8443/inbox", "https://[2001:db8::1]:8443/inbox"],
+    ["an IPv6 literal holding a space", "https://[2001:db8:: 1]/inbox", undefined],
+    ["an IDN", "https://例え.example/inbox", "https://xn--r8jz45g.example/inbox"],
+    ["an IDN holding an ideographic space", "https://例\u3000え.example/inbox", undefined],
+    ["a backslash", "https://\\a.example/inbox", undefined],
+    ["a tab", "https://a.\texample/inbox", undefined],
+    ["a space", "https://a. example/inbox", undefined],
+    ["a quote", 'https://a"b.example/inbox', undefined],
+    ["an angle bracket", "https://a<b.example/inbox", undefined],
+  ])("reads an inbox whose written authority holds %s as Addressable does", async (_name, inbox, href) => {
+    const document = { "@context": AS, id: WITNESS_URI, type: "Person", preferredUsername: "bob", inbox };
+    const projection = await actorProjection(document);
+    expect(projection.id).toBe(WITNESS_URI);
+    expect(projection.inbox).toBe(href);
   });
 
   // D-3: a name given as an array of strings is stored as its first, as Fedify reads it.

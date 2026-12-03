@@ -90,9 +90,17 @@ const PEERS: Record<string, (web: RemoteWeb) => Promise<Peer>> = {
     const bob = await mastodonActor(web, "bob");
     return { document: bob.document, signers: [legacySigner(bob)], keys: [{ id: bob.keyId, pem: bob.pem }] };
   },
-  // Misskey (misskey-dev/misskey, packages/backend/src/core/activitypub/ApRendererService.ts renderPerson and
-  // renderKey): summary null without a bio, its key at /publickey, a document of its own under the actor's context.
+  // Misskey (misskey-dev/misskey develop, packages/backend/src/core/activitypub/ApRendererService.ts renderPerson and
+  // renderKey; ApRequestService.ts signs with the same key id): summary null without a bio, its key embedded at
+  // #main-key.
   Misskey: async (web) => {
+    const neko = await misskeyActor(web, "9x0a1b2c3d", "neko");
+    const document = { ...neko.document, summary: null };
+    web.serve(neko.uri, document);
+    return { document, signers: [legacySigner(neko)], keys: [{ id: neko.keyId, pem: neko.pem }] };
+  },
+  // The same actor, its key a document of its own at /publickey under the actor's context (the standalone control).
+  "Misskey, its key a document of its own": async (web) => {
     const neko = await misskeyActor(web, "9x0a1b2c3d", "neko");
     const keyId = `${neko.uri}/publickey`;
     const key = { id: keyId, type: "Key", owner: neko.uri, publicKeyPem: neko.pem };
@@ -256,7 +264,7 @@ async function algorithmOf(pem: string): Promise<string> {
 
 // What actorViewLoader handed Fedify, where the sources have it (remote-actor.ts fedifyHandOff).
 const handOff = (remoteActor as Record<string, unknown>).fedifyHandOff as
-  | { observe: ((path: string, document: unknown) => void) | null }
+  | { observe: ((path: string, url: string, answer: { document: unknown; contextUrl: string | null }) => void) | null }
   | undefined;
 const project = (remoteActor as Record<string, unknown>).actorProjection as
   | ((document: unknown) => Promise<unknown>)
@@ -271,11 +279,11 @@ async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
     const peer = await build(t.web);
     const signer = peer.signers[index]!;
     expect(await sql(t.store, "SELECT key_id FROM remote_keys")).toEqual([]);
-    const handed: unknown[] = [];
+    const handed: { url: string; document: unknown; contextUrl: string | null }[] = [];
     if (handOff !== undefined) {
-      handOff.observe = (path, document) => {
+      handOff.observe = (path, url, answer) => {
         if (path === "actorViewLoader") {
-          handed.push(document);
+          handed.push({ url, document: answer.document, contextUrl: answer.contextUrl });
         }
       };
     }
@@ -291,14 +299,15 @@ async function verdicts(build: (web: RemoteWeb) => Promise<Peer>) {
     if (handOff !== undefined && signer.keyId.split("#")[0] !== peer.document.id) {
       expect(handed.length, signer.keyId).toBeGreaterThan(0);
     }
-    // Every document actorViewLoader handed Fedify is the projection of one served.
-    const projections = await Promise.all(
-      [...t.web.served.values()].map((served) =>
-        project === undefined ? Promise.resolve(null) : project(served.body),
-      ),
-    );
-    for (const document of handed) {
-      expect(projections, JSON.stringify(document).slice(0, 80)).toContainEqual(document);
+    // Each answer actorViewLoader gave Fedify is the projection of the document served at the URL asked for.
+    for (const answer of handed) {
+      const served = t.web.served.get(answer.url.split("#")[0]!);
+      expect(served, answer.url).toBeDefined();
+      expect(answer, answer.url).toEqual({
+        url: answer.url,
+        document: await project!(served!.body),
+        contextUrl: null,
+      });
     }
     const [account] = await sql<{ display_name: string; note: string; inbox_url: string | null }>(
       t.store,

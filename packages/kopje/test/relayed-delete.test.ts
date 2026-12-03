@@ -211,7 +211,7 @@ describe("a relayed Delete whose author's document is read at the bounds (RES-2,
     });
     // The proof's key was looked up in the projection of the document fetched in the request.
     expect(handed.seen.filter((h) => h.path === "authorProof")).toEqual([
-      { path: "authorProof", document: await actorProjection(document) },
+      { path: "authorProof", url: signer.keyId, document: await actorProjection(document), contextUrl: null },
     ]);
     await settle(t.store);
     expect(await stored(t.store, status.uri)).toEqual(applied ? null : { visibility: "public", withdrawn: 0 });
