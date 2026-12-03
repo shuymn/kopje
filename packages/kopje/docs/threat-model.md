@@ -207,11 +207,12 @@ against their own instance. TLS is assumed between all parties.
   member Kopje reads from its object (`FEDIFY_MEMBERS`), by its literal spelling, as Mastodon reads it, under the fixed
   `ACTOR_VIEW_CONTEXT`, no context the document supplies applied; an embedded key only with its owner or controller
   literally the actor, the first `MAX_PUBLIC_KEYS` entries of each property, an entry whose key material is not one
-  string or that Fedify cannot import (an ML-DSA-44 Multikey among them) left out, so the actor stays usable. Every other
-  member, in any spelling, Kopje reads by its spelling as Mastodon does, or not at all. The same projection is what
-  Fedify parses of a document it loads itself while verifying an HTTP signature, live, on replay and in the rollback
-  drain (a key at the actor's URL, or a key document and its owner's: `actorViewLoader`), so a member Kopje does not
-  read from Fedify refuses neither the actor nor its keys; leaving members out never adds a key or changes the id.
+  string or that Fedify cannot import (an ML-DSA-44 Multikey among them) left out, so the actor stays usable. Every
+  other member, in any spelling, Kopje reads by its spelling as Mastodon does, or not at all. The same projection is
+  what Fedify parses of a document it loads itself while verifying an HTTP signature, live, on replay and in the
+  rollback drain (a key at the actor's URL, or a key document and its owner's: `actorViewLoader`), so a member Kopje
+  does not read from Fedify refuses neither the actor nor its keys; leaving members out never adds a key or changes the
+  id.
   A key id the Store does not hold fresh, or whose
   stored key fails, is resolved from the document at that id, as Kopje reads an actor's keys, and its owner judged as
   for any fetched key (`storedKeys`, `verify`). An RFC 9421 signature verifies with an RSA or Ed25519 key, the algorithm
@@ -238,12 +239,13 @@ against their own instance. TLS is assumed between all parties.
   document"), `test/inbox-key-forms.test.ts` ("a draft-cavage signature naming a key that is not
   RSA", "the keys of an actor's document", "the keys read per actor", "a document whose context gives publicKey another
   meaning", "RFC 9421 signatures by an Ed25519 key", "a key replaced under the same id", "a draft-cavage signature
-  naming an Ed25519 key Kopje serves"), `test/remote-actor-view.test.ts` ("reads the members as spelled",
-  "reads a standalone legacy key as Mastodon admits it"), `test/inbox.test.ts` ("hands on through the rollback drain's check an Ed25519 RFC 9421 request", "answers
-  the rollback drain's check of a draft-cavage request naming a key that is not RSA as unverified"),
-  `test/cutover-rollback.test.ts` ("sets aside a draft-cavage request naming a key that is not RSA", "does not hand on
-  an LD-signed activity Kopje's inbox ignores"), `test/inbox-signed-forms.test.ts` ("ignores an LD-signed activity whose
-  context rebases its IRIs", "ignores an LD-signed activity that aliases a keyword or a member beside the literal one",
+  naming an Ed25519 key Kopje serves"), `test/remote-actor-view.test.ts` ("reads the members as spelled", "reads a
+  standalone legacy key as Mastodon admits it"), `test/inbox.test.ts` ("hands on through the rollback drain's check an
+  Ed25519 RFC 9421 request", "answers the rollback drain's check of a draft-cavage request naming a key that is not RSA
+  as unverified"), `test/cutover-rollback.test.ts` ("sets aside a draft-cavage request naming a key that is not RSA",
+  "does not hand on an LD-signed activity Kopje's inbox ignores"), `test/inbox-signed-forms.test.ts` ("ignores an
+  LD-signed activity whose context rebases its IRIs", "ignores an LD-signed activity that aliases a keyword or a member
+  beside the literal one",
   "a spooled LD-signed activity outside the vocabulary is ignored on replay", "reads an LD-signed activity in a real
   sender's vocabulary", "rule (5): an LD-signed activity outside what real senders write is ignored", "#1717:
   LD-signed retractions in the forms Mastodon compacts", "bounds the values of Mastodon's compaction of each captured
@@ -4158,17 +4160,25 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   JSON that does not parse, wherever the token sits, a member a later duplicate key replaces included
   (`jsonTextMalformed`, judged on the text: an activity is `invalid-json` before anything reads it; a fetched document,
   WebFinger answer or context an `UnusableDocumentError` before anything reads it; an oEmbed document and a card's
-  JSON-LD script likewise; a cached context, which has no text, by the walk, `jsonRefusal`), and so do bytes that are not UTF-8 in an activity or a context (decoded strictly, the signature
-  verified over the bytes as received; a document or a WebFinger answer reads them as U+FFFD), at one pass over the text
-  and one native pass over each string and key the walk visits, so its work stays within the body caps:
-  `test/inbox-json.test.ts` ("the unpaired surrogate check at the body bounds", through the inbox unsigned, a body at
-  `INBOX_BODY_LIMIT` bytes and `MAX_JSON_NODES` values, each a string of surrogate pair escapes); and one request
-  fetches at most 8 documents (the fetch budget), so one activity's JSON-LD work is at most 8 bounded documents and
-  their bounded contexts, besides the activity itself (an
-  `Update(Person)`'s embedded actor is read through JSON-LD within the activity's bounds, its contexts loaded within the
-  same budget: `readEmbeddedActor`, `test/inbox-actor-update.test.ts`); the Store asks the Worker for documents at
-  most 3 times per activity, and the revision fence (ID-1) adds no fetch beyond that budget (a stale-author refresh may
-  fetch its actor again); every inbound activity, a status included, is read as received JSON, without JSON-LD (Mastodon
+  JSON-LD script likewise; a cached context, which has no text, by the walk, `jsonRefusal`), and so do bytes that are
+  not UTF-8 in an activity or a context (decoded strictly, the signature verified over the bytes as received; a document
+  or a WebFinger answer reads them as U+FFFD), at one pass over the text and one native pass over each string and key
+  the walk visits, so its work stays within the body caps: `test/inbox-json.test.ts` ("the unpaired surrogate check at
+  the body bounds", through the inbox unsigned, a body at `INBOX_BODY_LIMIT` bytes and `MAX_JSON_NODES` values, each a
+  string of surrogate pair escapes); and one request fetches at most 8 documents (the fetch budget), so one activity's
+  JSON-LD work is at most 8 bounded documents and their bounded contexts, besides the activity itself; an actor or key
+  document, fetched or embedded in an `Update(Person)`, is handed to Fedify only as a closed projection that reads each
+  member by its literal spelling, as Mastodon does, and applies no supplied context, under one fixed context of
+  preloaded definitions, its key material checked against `KEY_PEM_CHARS` or `KEY_MULTIBASE_CHARS` before it is imported
+  (`actorProjection` and `ACTOR_VIEW_CONTEXT` in `src/federation/remote-actor.ts`): reading it loads no context, its
+  projection holds at most three times the document's bytes and a fixed overhead, and it makes at most 2 ×
+  `MAX_PUBLIC_KEYS` imports; `test/remote-actor-view.test.ts` ("RES-2: reads an actor document at the JSON and body
+  bounds within a generous time"), with one case per path in `test/inbox-actor-update.test.ts` ("an embedded actor read
+  at the bounds within a generous time"), `test/inbox-key-forms.test.ts` ("a key Fedify fetches itself, read within a
+  generous time") and `test/author-proof.test.ts` ("the author proof reads its actor's document within a generous
+  time"); the Store asks the Worker for documents at most 3 times per activity, and the revision fence (ID-1) adds no
+  fetch beyond that budget (a stale-author refresh may fetch its actor again); every inbound activity, a status
+  included, is read as received JSON, without JSON-LD (Mastodon
   compacts an LD-signed one and patches part of it back: `docs/mastodon-deviations.md`, Reading inbound activities);
   the vocabulary check of an LD-signed one visits each value once, `test/inbox-signed-forms.test.ts` ("checks an
   LD-signed body at the JSON bounds within a generous time");
@@ -7328,9 +7338,9 @@ so the Store isolate's 128 MB holds them together.
   else, read nothing more, and the post or edit is answered 503 by its write); the write's own transaction checks again.
   A refusal that begins while a post's addresses resolve does not by itself stop them: `actorState` and `fetchRefused`
   are reads, admitted in readonly, so the remaining addresses go on within the request's budget and the write answers
-  503; when a Store call is refused (the instance key's creation, a JSON-LD context's cache write, or `full`
-  maintenance) the address being resolved may finish its requests, and no later address starts
-  (`test/mention-resolution-races.test.ts`; `test/mention-resolution.test.ts` ("stops at a Store
+  503; when a Store call is refused (the instance key's creation, or `full` maintenance; reading an actor loads no
+  JSON-LD context, so it makes no context-cache write) the address being resolved may finish its requests, and no later
+  address starts (`test/mention-resolution-races.test.ts`; `test/mention-resolution.test.ts` ("stops at a Store
   refusal of the first address's actor read")). The scheduled backup's runner lease is refused in
   its transaction, so cron makes no S3 call and takes no dump freeze (an operator's rescue dump still works). Reads and
   sessions pass, so imported data can be read and the owner can sign in for the checks before publication. `publish` (an
