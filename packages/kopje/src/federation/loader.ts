@@ -571,7 +571,8 @@ async function readDocument(
   if (budget !== undefined) {
     budget.bytes -= body.byteLength;
   }
-  // Fedify parses the bounded bytes, so a JSON-LD context given in a Link header is applied as Fedify applies it.
+  // Fedify parses the bounded bytes, and records a JSON-LD context given in a Link header as the answer's contextUrl (an
+  // actor or key document is read without it, remote-actor.ts actorProjection).
   // Fedify's alternate-document links are not followed: only JSON types reach this point (search resolution follows
   // Mastodon's alternates itself, federation/resolve.ts). Fedify compares the Content-Type case-sensitively, so it is
   // given the parsed essence.

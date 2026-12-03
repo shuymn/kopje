@@ -186,14 +186,24 @@ function includes(context: unknown, url: string): boolean {
   return Array.isArray(context) ? context.includes(url) : context === url;
 }
 
+// Whether an http(s) IRI as written names a host: its authority, less any userinfo and port, is not empty, as
+// Addressable 2.9.2 reads the authority Mastodon's valid_collection_uri checks (`https:///a.example/inbox` names none,
+// where the URL parser would take `a.example` for its host).
+function namesHost(url: string): boolean {
+  const rest = url.slice(url.indexOf("//") + 2);
+  const authority = rest.slice(0, rest.search(/[/?#]|$/));
+  const host = authority.slice(authority.lastIndexOf("@") + 1);
+  return (host.startsWith("[") ? host : host.replace(/:[0-9]*$/, "")) !== "";
+}
+
 // The personal inbox an actor document names, as Mastodon 4.7.5's valid_collection_uri picks it
-// (process_account_service.rb:235-243): the first entry of an array, an object's `id`, an absolute http(s) IRI, as the
-// URL parser writes it. `href` is that URL within INBOX_URL_LIMIT; `overLong` that it is past it, which by Kopje's
+// (process_account_service.rb:235-243): the first entry of an array, an object's `id`, an absolute http(s) IRI that
+// names a host as written (namesHost), as the URL parser writes it. `href` is that URL within INBOX_URL_LIMIT; `overLong` that it is past it, which by Kopje's
 // policy makes the actor unusable (remoteActorInput), since nothing could be delivered to it. Any other value is no
 // inbox, and the account is stored without one, as Mastodon stores ''.
 function projectedInbox(value: unknown): { href: string | undefined; overLong: boolean } {
   const url = iri(valueOrId(Array.isArray(value) ? value[0] : value));
-  if (url === undefined) {
+  if (url === undefined || !namesHost(url)) {
     return { href: undefined, overLong: false };
   }
   const href = new URL(url).href;
@@ -387,12 +397,26 @@ export const preloadedContextLoader: DocumentLoader = (url) => {
     : Promise.resolve({ document, documentUrl: url, contextUrl: null });
 };
 
+// The answer each path's document loader gives Fedify (readActor, actorViewLoader, author-proof.ts verifyAuthorProof),
+// as it gives it; its document is observed by the tests that hold it to actorProjection's output
+// (test/actor-witness.ts observeHandOff); `observe` is null outside them.
+export type HandOffPath = "readActor" | "actorViewLoader" | "authorProof";
+export const fedifyHandOff: { observe: ((path: HandOffPath, document: unknown) => void) | null } = { observe: null };
+export function handOff<T extends { document: unknown }>(path: HandOffPath, answer: T): T {
+  fedifyHandOff.observe?.(path, answer.document);
+  return answer;
+}
+
 // `loader` answering each document as actorProjection gives it: the loader Fedify is handed where it loads documents
 // itself (inbound.ts verifyHttpSignature: a key it fetches, at the key's URL or as its owner's document).
 export function actorViewLoader(loader: DocumentLoader): DocumentLoader {
   return async (url, options) => {
     const remote = await loader(url, options);
-    return { ...remote, document: await actorProjection(remote.document) };
+    return handOff("actorViewLoader", {
+      ...remote,
+      contextUrl: null,
+      document: await actorProjection(remote.document),
+    });
   };
 }
 
@@ -402,11 +426,11 @@ export function actorViewLoader(loader: DocumentLoader): DocumentLoader {
 // to its own WebFinger lookup, which would fetch outside the safe loader. An actor whose id is not exactly uri is
 // unusable. The document answered is the one served.
 async function readActor(uri: string, served: RemoteDocument): Promise<Exclude<ReadActor, { kind: "transient" }>> {
-  const view = { ...served, document: await actorProjection(served.document) };
+  const view = { ...served, contextUrl: null, document: await actorProjection(served.document) };
   let object: unknown;
   try {
     object = await lookupObject(uri, {
-      documentLoader: () => Promise.resolve(view),
+      documentLoader: () => Promise.resolve(handOff("readActor", view)),
       contextLoader: preloadedContextLoader,
     });
   } catch {

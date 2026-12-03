@@ -3,7 +3,7 @@ import { Delete } from "@fedify/vocab";
 
 import { RefusedFetchError } from "./loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "./mastodon-context";
-import { actorProjection, preloadedContextLoader } from "./remote-actor";
+import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor";
 
 // The author's own proof on a Delete (ID-1's exception, domain/inbox.ts relayedDelete, and the forward of an author's
 // own Delete, recordForwards): a Linked Data Signature (RsaSignature2017, as Mastodon signs a status's or a stamp's
@@ -372,7 +372,7 @@ export async function verifyAuthorProof(
   const view = await actorProjection(actorDocument);
   const documentLoader: DocumentLoader = (url) =>
     withoutFragment(url) === expected.actor
-      ? Promise.resolve({ document: view, documentUrl: expected.actor, contextUrl: null })
+      ? Promise.resolve(handOff("authorProof", { document: view, documentUrl: expected.actor, contextUrl: null }))
       : Promise.reject(new RefusedFetchError(new URL(url), "Not the actor document"));
   const options = { documentLoader, contextLoader: preloadedContextLoader };
   try {
