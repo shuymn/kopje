@@ -8,6 +8,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-04
+
+A patch release, published under the npm dist-tag `latest`. A remote actor or key document is read by the literal
+spelling of its members, as Mastodon reads it, without loading or applying the JSON-LD contexts it names; this fixes
+GHSA-479w-qhwj-77v5. Upgrading is recommended.
+
+### Instance changes
+
+- Store schema: no migration. A rollback to 0.10.0 is a code-only rollback ([docs/upgrade.md](docs/upgrade.md)). No
+  `wrangler.jsonc` change.
+
 ### Changed
 
 - A remote actor or key document is read by the literal spelling of its members, as Mastodon reads it, without
