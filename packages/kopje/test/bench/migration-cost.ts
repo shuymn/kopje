@@ -32,12 +32,13 @@ import { checkRecorder, timed, upgradeSteps } from "./steps";
 // (scripts/kopje-bench-range.sh) warns when the median of its runs at scale 1 is past UPGRADE_BUDGET_MS (two thirds of
 // the 60 seconds of CPU a Store invocation may use under the shipped wrangler.jsonc's limits.cpu_ms) or a step's median
 // is above half of that limit, and prints the per-step times, each step's growth from scale 0.1 to 1 and the head/base
-// ratio. The gate is the release screen, which runs each step on Cloudflare and judges its CPU time
-// (bench/migration-cpu, RELEASING.md). Local elapsed time stands in for CPU time. The checks run unless each file is
-// declared foreignKeys: 'unchanged' (src/db/migrations.ts); the output's foreignKeyCheck says which ('store' or
-// 'skipped'). A run under a marker without a plan (as a retry that cleared a hold leaves it) checks every table from
-// the first; a valid plan keeps the checks done. retryEstimateMs estimates it: for a skipped check, the upgrade plus a
-// timed run under such a marker after it (which checks only, the files being applied);
+// ratio. Those figures, with the range's shape and changes since the last screen, decide whether a release runs the
+// release screen, which runs each step on Cloudflare and judges its CPU time (bench/migration-cpu, RELEASING.md). Local
+// elapsed time stands in for CPU time. The checks run unless each file is declared foreignKeys: 'unchanged'
+// (src/db/migrations.ts); the output's foreignKeyCheck says which ('store' or 'skipped'). A run under a marker without
+// a plan (as a retry that cleared a hold leaves it) checks every table from the first; a valid plan keeps the checks
+// done. retryEstimateMs estimates it: for a skipped check, the upgrade plus a timed run under such a marker after it
+// (which checks only, the files being applied);
 // otherwise the upgrade itself. It is reported, not judged: a real retry applies only the files left, so the estimate
 // overstates it. An estimate past the budget is not fixed by dropping a declaration, which adds the same checks to the
 // upgrade. That run must check each table REFERENCING_TABLES_SQL lists, in its order, and nothing else, the last

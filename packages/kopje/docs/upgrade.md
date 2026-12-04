@@ -23,10 +23,13 @@ off on an instance that has none yet.
 The template sets `"limits": { "cpu_ms": 60000 }` as well: a request, a Queue batch and a Store invocation may each use
 up to 60 seconds of CPU, where the platform's default is 30. The Store upgrades its schema in steps, each an invocation
 of its own (below), so the limit bounds each step, not the whole upgrade: the costliest single migration, or the
-foreign-key check of the largest table. Before a release is tagged, each step of its upgrade runs on Cloudflare on a
-benchmark Store at a tenth of the benchmark's size, and must stay under a threshold that assumes its cost grows at most
-forty times to the full size ([RELEASING.md](../RELEASING.md)); a step that grows faster, a Store larger or shaped
-differently, or rows in tables the benchmark leaves empty are not covered. A step that needs more than the limit is
+foreign-key check of the largest table. Before a release that adds migrations is tagged, each step of its upgrade is
+timed on the Migration bench, on a benchmark Store at its full size and at a tenth of it. When a trigger in
+[RELEASING.md](../RELEASING.md) holds (a step's time or growth past a margin, a costly kind of migration, or a change
+to the upgrade code or the runtime since the last screen), each step also runs on Cloudflare at a tenth of the size,
+and must stay under a threshold that assumes its cost grows at most forty times to the full size. A step that grows
+faster than measured, a Store larger or shaped differently, or rows in tables the benchmark leaves empty are not
+covered. A step that needs more than the limit is
 stopped and runs again, and until the upgrade finishes the Store refuses every request, reads and sign-ins included,
 while migrations remain unapplied (`schema-pending`), and stays readonly once they are applied but not yet verified. A
 step stopped three times holds the Store (`upgrade-failed` for a migration, `verify-failed` for a table's check), and

@@ -7,13 +7,14 @@
 # history (origin/main) that is also in the head's, so a tag pushed to a branch never shortens it. The head runs its
 # range RUNS times (default 3) at each scale of SCALES (default "1 0.1" when unset; each a positive decimal, read as the
 # number it is, so 1.0 is 1, and 1 must be among them); at scale 1 each head run is followed by a base run, so a slow
-# machine shows in both. Wall time is advisory: the release screen on Cloudflare (packages/kopje/RELEASING.md) is the
-# gate. The script fails only when a run fails (an error or one of the bench's assertions) or reports too little; it
-# warns when the head's median at scale 1 is past the budget the runs report (UPGRADE_BUDGET_MS) or a step's median at
-# scale 1 is above STEP_WARN_MS. KOPJE_BENCH_REPORT_ONLY turns off the budget check of a base that still has one. Each
-# run also reports its foreign-key check ('store' or 'skipped'), a retry estimate (retryEstimateMs, reported, and warned
-# about past the budget: see the bench's header), each step's time (steps) and the seed's rows written and database
-# size (seed). A base that predates those fields counts as 'store' with no estimate ('-'); the head must report them.
+# machine shows in both. Wall time is advisory: its figures are some of the triggers of the screen on Cloudflare
+# (packages/kopje/RELEASING.md), with the range's shape and changes since the last screen. The script fails only when a
+# run fails (an error or one of the bench's assertions) or reports too little; it warns when the head's median at scale
+# 1 is past the budget the runs report (UPGRADE_BUDGET_MS) or a step's median at scale 1 is above STEP_WARN_MS.
+# KOPJE_BENCH_REPORT_ONLY turns off the budget check of a base that still has one. Each run also reports its foreign-key
+# check ('store' or 'skipped'), a retry estimate (retryEstimateMs, reported, and warned about past the budget: see the
+# bench's header), each step's time (steps) and the seed's rows written and database size (seed). A base that predates
+# those fields counts as 'store' with no estimate ('-'); the head must report them.
 #
 # Printed, and written as Markdown to GITHUB_STEP_SUMMARY when it is set: the input digest of the head
 # (packages/kopje/bench/migration-cpu/inputs.mjs); each checkout's runs and medians, with the head's seed figures; the

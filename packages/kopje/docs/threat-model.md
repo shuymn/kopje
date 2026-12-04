@@ -41,13 +41,15 @@ Planned topics: the KV sweep (expired signed-fetch cache rows: NET-4, RES-4) and
   Durable Object, the Store, holds all state; each operation runs in `transactionSync` with no external I/O.
 - A request, a Queue batch and a Store invocation (a call or an alarm) may each use up to 60 s of CPU: the shipped
   configs set `limits.cpu_ms` to 60,000, twice the platform's default, so that each step of the Store's upgrade fits
-  in one invocation (`test-node/wrangler-configs.test.ts`). Before a release is tagged, each step of its upgrade runs
-  on Cloudflare on a benchmark Store at a tenth of the benchmark's size, and must stay under a threshold that assumes
-  its cost grows at most forty times to the full size (`RELEASING.md`); a step that grows faster, a Store larger or
-  shaped differently, or rows in tables the benchmark leaves empty are not covered, so a step past the limit on an
-  operator's Store is not excluded. Cloudflare lists the cron's CPU limit apart, at 30 s, and the backup is sized to
-  that (OPS-5). The bounds below are stated in rows, bytes, calls and turns and do not grow with the limit; what it
-  sets is how long one Store call within them may hold the Store before the platform stops it (A11).
+  in one invocation (`test-node/wrangler-configs.test.ts`). Before a release that adds migrations is tagged, each
+  step of its upgrade is timed on the Migration bench, on a benchmark Store at its full size and at a tenth of it;
+  when a trigger in `RELEASING.md` holds, each step also runs on Cloudflare at a tenth of the size, and must stay
+  under a threshold that assumes its cost grows at most forty times to the full size. A step that grows faster than
+  measured, a Store larger or shaped differently, or rows in tables the benchmark leaves empty are not covered, so a
+  step past the limit on an operator's Store is not excluded. Cloudflare lists the cron's CPU limit apart, at 30 s,
+  and the backup is sized to that (OPS-5). The bounds below are stated in rows, bytes, calls and turns and do not
+  grow with the limit; what it sets is how long one Store call within them may hold the Store before the platform
+  stops it (A11).
 - Access protects only `/oauth/authorize` and `/admin/*`, each with its own application; the Worker verifies the JWT.
 - Media originals live in R2 and are re-encoded by Images; cached remote files live in R2 under `remote/`, verified
   but not re-encoded (MEDIA-6, MEDIA-7). Backups are age-encrypted to an offline key.
