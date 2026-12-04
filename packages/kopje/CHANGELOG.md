@@ -8,12 +8,25 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-04
+
+A patch release, published under the npm dist-tag `latest`. The length of a Delete's author proof, its LD signature's
+`signatureValue` or its FEP-8b32 proof's `proofValue`, is checked before the proof is verified; this fixes
+GHSA-h4g7-qj62-h5mw.
+Upgrading is recommended.
+
+### Instance changes
+
+- Store schema: no migration. A rollback to 0.10.1 is a code-only rollback ([docs/upgrade.md](docs/upgrade.md)). No
+  `wrangler.jsonc` change.
+
 ### Changed
 
 - A Delete's author proof is refused, as one that does not verify, when its `signatureValue` is longer than the padded
   Base64 of an RSA-16384 signature (2,732 characters) or its `proofValue` longer than the multibase Base58btc of an
   Ed25519 signature (89 characters): in the encodings Mastodon and the eddsa-jcs-2022 cryptosuite write, no key Kopje
   can verify with makes a longer one ([docs/threat-model.md](docs/threat-model.md), RES-2).
+- The bundled `jose` is 6.2.19.
 
 ## [0.10.1] - 2026-12-04
 
