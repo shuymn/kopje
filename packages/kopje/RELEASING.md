@@ -98,8 +98,9 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
      are judged on a dispatch of the Migration bench on that head: the dispatch must have succeeded, and the input
      digest it printed must equal the head's, which `node packages/kopje/bench/migration-cpu/inputs.mjs <head>` prints
      from the repository's root. When no trigger holds, record in the notes "Upgrade not screened on Cloudflare: no
-     trigger held", the dispatch's run id, its input digest and the largest step's median at each scale; the version
-     then runs no measure and no promote, and its tag must carry that digest (step 2).
+     trigger held", the dispatch's run id, the commit it ran on, its input digest and the largest step's median at
+     each scale; the version then runs no measure and no promote, and its tag must carry that digest and that
+     commit's bench (step 2).
 
      When a trigger holds, first bring the kept benchmark Store to the previous migration-bearing tag. A measure
      refuses a Store whose ledger is not that tag's catalog, naming the oldest tag to promote first, and a promote
@@ -178,13 +179,12 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
 2. Tag the merge commit on `main` and push the tag, in one block that stops at the first failure. For a version that
    was screened, `verify` comes before the tag: it passes only when a passing measure has the inputs of `$sha`
    (`<digest>` is the one the notes record) and was taken on the kept Store as it is now, and otherwise names why. For
-   a version that adds migrations but was not screened, the line after it takes its place: it passes only when `$sha`
-   has the inputs of the bench dispatch the notes record (`<digest>`). When it fails, a change merged after the
-   dispatch: dispatch the bench again on `main` and judge the triggers again on that run. A version without
-   migrations drops both lines. The block runs from the repository's root, in a subshell, so a failure ends the block
-   with a non-zero status and leaves your shell open; nothing after the failing command runs, the push included. A
-   local tag left by an earlier attempt makes `git tag` fail: delete it (`git tag -d kopje-v<version>`) once you know
-   why that attempt stopped.
+   a version that adds migrations but was not screened, the two lines after it take its place: they pass only when
+   `$sha` has the inputs of the bench dispatch the notes record (`<digest>`) and the same bench as the commit that
+   dispatch ran on (`<dispatch commit>`). A version without migrations drops all three lines. The block runs from the
+   repository's root, in a subshell, so a failure ends the block with a non-zero status and leaves your shell open;
+   nothing after the failing command runs, the push included. A local tag left by an earlier attempt makes `git tag`
+   fail: delete it (`git tag -d kopje-v<version>`) once you know why that attempt stopped.
 
    ```sh
    (
@@ -193,10 +193,18 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
      sha=$(git rev-parse origin/main)
      pnpm --filter kopje bench:migration-cpu verify --ref "$sha" --digest <digest>
      test "$(node packages/kopje/bench/migration-cpu/inputs.mjs "$sha")" = <digest>
+     git diff --quiet <dispatch commit> "$sha" -- scripts/kopje-bench-range.sh .github/workflows/bench.yml \
+       packages/kopje/test/bench packages/kopje/vitest.bench.config.ts
      git tag -s kopje-v<version> "$sha" -m "kopje <version>"
      git push origin kopje-v<version>
    )
    ```
+
+   When either check of an unscreened version fails, a change merged after the dispatch: stop tagging, dispatch the
+   bench on `$sha`, and judge the triggers again on that run, screening the range (step 1) if one now holds. Then
+   merge a pull request that updates the version's notes with the new run (its id, commit, digest and medians, or the
+   screen's result), and start this step again. A change to the notes alone moves neither check: `CHANGELOG.md` is
+   not among the inputs, and the workflow publishes the notes of the tagged commit.
 
 3. Watch the workflow. If it fails in the check job, nothing was published: fix the cause on `main`, delete the tag
    and tag again. Once the check job has passed, for a version that was screened, replay its range on the kept Store,
@@ -291,34 +299,39 @@ What the screen leaves open:
 The Migration bench runs every range at the full size on every pull request that changes a migration, so the screen
 runs only for a range the bench's figures or the range's shape mark as a risk, or after a change that may keep the
 bench's figures from carrying over to Cloudflare. It runs for a version that adds migrations when one of these holds.
-Triggers 1 to 4 are read from the dispatch on the release branch's head, over every step it prints: the upgrade's
-(path `normal`) and, when the upgrade skips the foreign-key checks, those of the run under a marker (path `marker`),
-which checks every table; when the upgrade checks them itself, the bench runs no marker path.
+The bench's figures are read from the dispatch on the release branch's head, over every step it prints: the
+upgrade's (path `normal`) and, when the upgrade skips the foreign-key checks, those of the run under a marker (path
+`marker`), which checks every table; when the upgrade checks them itself, the bench runs no marker path. The bench
+runs the marker path in one process, with no alarm: a retry driven by the Store's own alarm on Cloudflare is
+something only the screen shows. The earlier screens are the passing result records on the screen's machine
+(`results/<input digest>.json` in the harness's state, written by `measure` in `bench/migration-cpu/run.mjs`, with
+`verdict` `pass`); a measure that failed or was incomplete writes a record too, and its steps do not count.
 
 1. In "Largest steps at scale 1", a step's `Median (ms)` is above 10,000.
 2. In "Largest steps at scale 0.1", a step's `Median (ms)` is above 250 (S / 3).
 3. In the head's row at scale 1 of the first table, `Median (ms)` or `Retry estimate median (ms)` is above 40,000.
-4. In "Growth from scale 0.1 to 1", a step's `Class` is inconclusive, clear exceedance or unpaired, or a `within`
-   step's median of `Runs at 1 (ms)` over its median of `Runs at 0.1 (ms)` is above 20, computed from those runs:
-   the printed `Median ratio` is rounded (20.01 prints as 20.0). A step of insufficient timing resolution does not
-   trigger. A clear exceedance is still dispatched again, and stops the release for the owner once confirmed
-   (step 1).
-5. The range's SQL rebuilds a table, backfills or rewrites a large table, builds an index on a large table, or adds a
-   foreign-key check of a table no earlier screen measured. Read it from the range's migration files. A table is
-   large when the seed (`test/bench/seed.ts`) fills it with a `SHAPE` count times the scale, so its rows grow with the
-   instance; the unscaled values (the instance bounds' rows, the held uploads, the local accounts) are not. A table's
-   check was measured when a `verify` step named after it is in `paths.normal.steps` or `paths.marker.steps` of an
-   earlier result record (`results/<input digest>.json` in the harness's state, written by `measure` in
-   `bench/migration-cpu/run.mjs`).
-6. Since the tag the kept Store holds (the last release the screen measured; `status` prints it), the Store's upgrade
-   code changed (`StoreKernel.upgrade` in `src/platform/store-kernel.ts` and the Store's `alarm` in `src/store.ts`;
+4. In "Growth from scale 0.1 to 1", a step's `Class` is inconclusive, clear exceedance or unpaired, or, whatever its
+   class, its median of `Runs at 1 (ms)` over its median of `Runs at 0.1 (ms)` is above 20, computed from those runs:
+   the printed `Median ratio` is rounded (20.01 prints as 20.0). A clear exceedance is still dispatched again, and
+   stops the release for the owner once confirmed (step 1).
+5. The range's SQL rebuilds a table, backfills or rewrites a large table, or builds an index on a large table, or the
+   range checks the foreign keys of a table no earlier screen measured. Read the first from the range's migration
+   files. A table is large when the rows the seed (`test/bench/seed.ts`) gives it grow with the scale, directly from a
+   `SHAPE` count times the scale or through another scaled table (`follows` is `SHAPE.follows` rows for each
+   account); the unscaled values (the instance bounds' rows, the held uploads, the local accounts) are not. Read the
+   second from the dispatch: a step in "Growth from scale 0.1 to 1" with `Phase` `verify`, on either path, whose
+   table no `verify` step of an earlier passing record names (`paths.normal.steps` and `paths.marker.steps`). The
+   marker path checks every referencing table, so a range that adds no foreign key can still trigger.
+6. Since the commit of the newest passing release record (its `commit`, by `measuredAt`), the Store's upgrade code
+   changed (`StoreKernel.upgrade` in `src/platform/store-kernel.ts` and the Store's `alarm` in `src/store.ts`;
    [docs/upgrade.md](docs/upgrade.md)), or `bench/migration-cpu/` or `test/bench/seed.ts` did, or the workerd or
    wrangler versions in `pnpm-lock.yaml`, or the compatibility date, its flags or `limits.cpu_ms` in either
-   `wrangler.jsonc`. List the changed files from the repository's root, then read the lockfile's and the configs'
-   changes for those entries:
+   `wrangler.jsonc`. That commit, not the tag `status` prints, is the base: a reseed can leave the kept Store at a
+   tag the screen never measured. List the changed files from the repository's root, then read the lockfile's and
+   the configs' changes for those entries:
 
    ```sh
-   git diff --stat <tag the kept Store holds> <release branch head> -- \
+   git diff --stat <commit of the newest passing record> <release branch head> -- \
      packages/kopje/src/platform/store-kernel.ts packages/kopje/src/store.ts packages/kopje/bench/migration-cpu \
      packages/kopje/test/bench/seed.ts pnpm-lock.yaml packages/kopje/wrangler.jsonc deploy/wrangler.jsonc
    ```
