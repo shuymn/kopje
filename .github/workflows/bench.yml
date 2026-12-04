@@ -2,7 +2,8 @@ name: Migration bench
 # Times Kopje's release-range upgrade on a GitHub-hosted runner, so the measure never shares a machine with other
 # work (scripts/kopje-bench-range.sh): the per-step times at the benchmark's size and a tenth of it, each step's growth
 # ratio between them, and the head/base ratio. Wall time is advisory: it warns and fails only on errors and
-# assertions; the gate is the release screen on Cloudflare (packages/kopje/RELEASING.md). It runs for a pull request
+# assertions. Its figures decide whether a release runs the screen on Cloudflare (packages/kopje/RELEASING.md), the
+# gate for a range they mark as a risk. It runs for a pull request
 # that changes the migrations, their registry or the bench itself. Changes to the upgrade code (store-kernel.ts) or
 # the toolchain are measured by the dispatch every release needs before it merges.
 on:

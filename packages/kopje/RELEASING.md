@@ -70,7 +70,8 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    them together in one upgrade, from the first file the previous release did not carry, and record the range in the
    notes. Each step of the upgrade (the bookmark, each file, each referencing table's foreign-key check) is an alarm
    invocation of its own in production, held to the CPU limit the shipped `wrangler.jsonc` gives a Store invocation
-   (`limits.cpu_ms`, 60 seconds). Two measures run before the branch merges, in this order:
+   (`limits.cpu_ms`, 60 seconds). Before the branch merges, the bench measures the range, and the screen measures it
+   too when the bench's figures trigger it:
 
    - The "Migration bench" workflow (`.github/workflows/bench.yml`, the store in `test/bench/migration-cost.ts`) runs
      for every pull request that changes a migration and by hand (`gh workflow run bench.yml --ref <branch>`). A
@@ -92,12 +93,29 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
 
      Replace `0049_instance_bounds` with the first migration absent from the previous release.
 
-   - The release screen on Cloudflare ([below](#the-release-screen-on-cloudflare)), required for a version that adds
-     migrations, on the release branch's head. Run it only once a dispatch of the Migration bench on that head has
-     succeeded and the input digest it printed equals the head's, which
-     `node packages/kopje/bench/migration-cpu/inputs.mjs <head>` prints from the repository's root;
-     `--dispatch-run` records the run's id and checks neither. The checkout must be clean, its inputs those of the
-     ref, since the measure deploys the checkout:
+   - The release screen on Cloudflare ([below](#the-release-screen-on-cloudflare)), on the release branch's head,
+     only when one of its triggers ([when the screen runs](#when-the-screen-runs)) holds for the range. A dispatch of
+     the Migration bench on that head decides it: the dispatch must have succeeded, and the input digest it printed
+     must equal the head's, which `node packages/kopje/bench/migration-cpu/inputs.mjs <head>` prints from the
+     repository's root. When no trigger holds, record in the notes "Upgrade not screened on Cloudflare: no trigger
+     held", the dispatch's run id, its input digest and the largest step's median at each scale; the version then
+     runs no `verify` and no `promote`.
+
+     When a trigger holds, first bring the kept benchmark Store to the previous migration-bearing tag. A measure
+     refuses a Store whose ledger is not that tag's catalog, naming the oldest tag to promote first, and a promote
+     needs a passing measure of its own tag taken on the kept Store as it is. So after releases that were not
+     screened, for each migration-bearing tag after the one the kept Store holds (`status` prints it), oldest first,
+     check out the tag and measure and promote it, each held to the month's write limit and its `--approved-writes`
+     rule ([below](#the-release-screen-on-cloudflare)):
+
+     ```sh
+     pnpm --filter kopje bench:migration-cpu measure --ref kopje-v<skipped version>
+     pnpm --filter kopje bench:migration-cpu promote --tag kopje-v<skipped version>
+     ```
+
+     If a skipped tag's measure does not pass, its promote is refused and the release stops for the owner. Then
+     measure the release; `--dispatch-run` records the run's id and checks neither the run nor its digest. The
+     checkout must be clean, its inputs those of the ref, since a measure or a promote deploys the checkout:
 
      ```sh
      pnpm --filter kopje bench:migration-cpu measure --ref <release branch head> --dispatch-run <run id>
@@ -150,12 +168,12 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    Merge it.
 
 2. Tag the merge commit on `main` and push the tag, in one block that stops at the first failure. For a version that
-   adds migrations, `verify` comes before the tag: it passes only when a passing measure has the inputs of `$sha`
+   was screened, `verify` comes before the tag: it passes only when a passing measure has the inputs of `$sha`
    (`<digest>` is the one the notes record) and was taken on the kept Store as it is now, and otherwise names why. A
-   version without migrations drops that line. The block runs in a subshell, so a failure ends the block with a
-   non-zero status and leaves your shell open; nothing after the failing command runs, the push included. A local
-   tag left by an earlier attempt makes `git tag` fail: delete it (`git tag -d kopje-v<version>`) once you know why
-   that attempt stopped.
+   version without migrations, or one the screen did not run for, drops that line. The block runs in a subshell, so a
+   failure ends the block with a non-zero status and leaves your shell open; nothing after the failing command runs,
+   the push included. A local tag left by an earlier attempt makes `git tag` fail: delete it
+   (`git tag -d kopje-v<version>`) once you know why that attempt stopped.
 
    ```sh
    (
@@ -169,8 +187,8 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    ```
 
 3. Watch the workflow. If it fails in the check job, nothing was published: fix the cause on `main`, delete the tag
-   and tag again. Once the check job has passed, for a version that adds migrations, replay its range on the kept
-   Store, so that the next release is measured from it. Not before: a promote moves the kept Store's ledger to the
+   and tag again. Once the check job has passed, for a version that was screened, replay its range on the kept Store,
+   so that the next screened release is measured from it. Not before: a promote moves the kept Store's ledger to the
    tag, and a tag deleted after that cannot be measured again on it. The checkout must be clean, its inputs those of
    the tag:
 
@@ -178,7 +196,8 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    pnpm --filter kopje bench:migration-cpu promote --tag kopje-v<version>
    ```
 
-   A version without migrations needs no measure and no promote.
+   A version without migrations, or one the screen did not run for, needs no promote; the next screened release
+   promotes it first (step 1).
 
 4. Update the template: bump `kopje` in `deploy/package.json` and `deploy/package-lock.json` to the new version, and,
    if the release notes say so, change `deploy/wrangler.jsonc` the same way. Renovate opens this pull request as soon
@@ -254,6 +273,32 @@ What the screen leaves open:
   tenth, so those steps are measured relatively larger.
 - Values from the clock. A promote replays the tag's files later than the measure did, so a value computed from the
   clock differs between the measured run and the kept Store.
+
+### When the screen runs
+
+The Migration bench runs every range at the full size on every pull request that changes a migration, so the screen
+runs only for a range whose bench figures point to a risk, or whose figures may no longer carry over to Cloudflare. It
+runs for a version that adds migrations when one of these holds for its range, read from the dispatch on the release
+branch's head (the steps of both paths, the marker path's foreign-key checks included):
+
+1. a step's median at the full size is above 10 seconds;
+2. a step's median at a tenth is above 250 ms (S / 3);
+3. the upgrade's median, or the median of the marker-bearing retry's estimate, is above 40 seconds;
+4. a step's growth is in a class other than within or insufficient timing resolution (inconclusive, clear exceedance
+   or unpaired), or its ratio is above 20 times. A clear exceedance is still dispatched again, and stops the release
+   for the owner once confirmed (step 1);
+5. the range rebuilds a table, backfills or rewrites a large table, builds an index on a large table, or checks the
+   foreign keys of a table no earlier screen measured;
+6. since the last release the screen measured, a change to the Store's upgrade code (`StoreKernel.upgrade` in
+   `src/platform/store-kernel.ts` and the Store's `alarm` in `src/store.ts`; [docs/upgrade.md](docs/upgrade.md)), to
+   `bench/migration-cpu/` or `test/bench/seed.ts`, to the workerd or wrangler versions, to the compatibility date or
+   flags, or to `limits.cpu_ms`.
+
+The bench's times stand in for Cloudflare's with a margin. On the range of `0126_directory_unmoved`, the foreign-key
+check of `favourites` took 502 ms of CPU at a tenth on Cloudflare, about 2.1 times its time on the runner: at that
+ratio a step at 10 seconds on the runner takes about 21 seconds, a third of the 60-second limit, and a step at 250 ms
+at a tenth stays under S. What the bench cannot show, the Store's own alarm chain, the retry under a marker and
+Cloudflare's CPU time, the screen measures when a trigger says the risk is likely.
 
 ## Versions
 
