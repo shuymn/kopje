@@ -7,8 +7,8 @@
 # history (origin/main) that is also in the head's, so a tag pushed to a branch never shortens it. The head runs its
 # range RUNS times (default 3) at each scale of SCALES (default "1 0.1" when unset; each a positive decimal, read as the
 # number it is, so 1.0 is 1, and 1 must be among them); at scale 1 each head run is followed by a base run, so a slow
-# machine shows in both. Wall time is advisory: its figures decide whether a release runs the screen on Cloudflare
-# (packages/kopje/RELEASING.md), the gate for a range they mark as a risk. The script fails only when a run fails (an
+# machine shows in both. Wall time is advisory: its figures are some of the triggers of the screen on Cloudflare
+# (packages/kopje/RELEASING.md), with the range's shape and changes since the last screen. The script fails only when a run fails (an
 # error or one of the bench's assertions) or reports too little; it warns when the head's median at scale 1 is past the
 # budget the runs report (UPGRADE_BUDGET_MS) or a step's median at scale 1 is above STEP_WARN_MS.
 # KOPJE_BENCH_REPORT_ONLY turns off the budget check of a base that still has one. Each run also reports its foreign-key
