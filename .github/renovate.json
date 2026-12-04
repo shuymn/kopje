@@ -47,7 +47,8 @@
       "matchPackageNames": ["oxlint", "oxlint-tsgolint", "oxfmt", "@oxlint/**"]
     },
     {
-      "description": "kopje is this repository's own package: bump the deploy/ template as soon as a version is on npm",
+      "description": "kopje is this repository's own package: bump the deploy/ template in its own pull request as soon as a version is on npm, apart from the pre-1.0 group whose other updates can hold it back",
+      "groupName": "kopje",
       "matchPackageNames": ["kopje"],
       "matchFileNames": ["deploy/package.json"],
       "minimumReleaseAge": null
