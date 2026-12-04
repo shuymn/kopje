@@ -1,6 +1,7 @@
 import { type DocumentLoader, verifyJsonLd, verifyObject } from "@fedify/fedify";
 import { Delete } from "@fedify/vocab";
 
+import { SIGNATURE_VALUE_MAX } from "../domain/activities";
 import { RefusedFetchError } from "./loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "./mastodon-context";
 import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor";
@@ -26,6 +27,9 @@ import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor
 //   - Contexts come from Fedify's preloaded set alone, for the verification and every parse: never fetched, never from
 //     the request's loaders or their cache.
 //   - The proven Delete has exactly the literal id, one actor (the author) and one object, the literal object's id.
+//   - A signature's signatureValue is at most SIGNATURE_VALUE_MAX UTF-16 code units and a proof's proofValue at most
+//     PROOF_VALUE_MAX (RES-2), the longest a valid one can be: checked with the profile, before the actor's document is
+//     read and before Fedify decodes either value.
 
 type Json = Record<string, unknown>;
 
@@ -179,6 +183,12 @@ const SIGN_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 // own clock, not at the time the request reached the inbox (OPS-1).
 const PROOF_KEYS = ["type", "cryptosuite", "verificationMethod", "proofPurpose", "proofValue", "created"];
 
+// The longest proofValue, in UTF-16 code units, of an eddsa-jcs-2022 proof: the multibase prefix `z` the suite writes,
+// then the base58btc of an Ed25519 signature's 64 bytes, at most 88 digits (58^87 < 2^512 <= 58^88; a leading zero
+// byte is one digit `1`, and the 63 bytes after it take at most 87). Fedify decodes a value under any multibase
+// prefix; a longer encoding of the same 64 bytes, which no sender writes, is refused.
+export const PROOF_VALUE_MAX = 1 + 88;
+
 function isJson(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -267,7 +277,10 @@ function objectId(value: unknown, form: Profile["object"]): string | null {
 }
 
 // Fedify's createSignature names one of FEDIFY_SIGNATURE_CONTEXTS as the signature's own @context and writes no
-// `expires`; Mastodon writes no @context, and `expires` from 4.7.0 (in sign!'s form, a valid instant).
+// `expires`; Mastodon writes no @context, and `expires` from 4.7.0 (in sign!'s form, a valid instant). Either's
+// signatureValue is within SIGNATURE_VALUE_MAX, the padded Base64 of an RSA-16384 signature: an RSA signature is as
+// long as its key's modulus, and the runtime imports no RSA key over 16,384 bits, so no key Fedify verifies with makes
+// a longer valid one.
 function isSignature(value: unknown, form: "mastodon" | "fedify"): boolean {
   if (!isJson(value)) {
     return false;
@@ -277,6 +290,7 @@ function isSignature(value: unknown, form: "mastodon" | "fedify"): boolean {
     hasKeys(value, required, form === "mastodon" ? ["expires"] : []) &&
     everyString(value) &&
     value.type === "RsaSignature2017" &&
+    (value.signatureValue as string).length <= SIGNATURE_VALUE_MAX &&
     (form === "mastodon"
       ? value.expires === undefined || (typeof value.expires === "string" && isSignTime(value.expires))
       : FEDIFY_SIGNATURE_CONTEXTS.includes(value["@context"]))
@@ -292,11 +306,12 @@ function isSignTime(value: string): boolean {
 }
 
 // One proof (alone, or alone in an array, as Fedify's signObject writes one), a DataIntegrityProof (eddsa-jcs-2022)
-// whose own @context, when it has one, is the body's. A second proof is refused, whatever it is: no sender of a profile
-// writes one, so how Fedify judges several (2.4.5 refuses the body when any of them fails) is not relied on. An
-// mldsa44-jcs-2024 proof, which Mastodon 4.7 verifies (object_integrity_proof.rb:7), is in no profile: no sender of
-// one writes the suite, and Fedify 2.4.5's verifier does not include it, though the runtime could verify ML-DSA-44
-// (workerd's node:crypto); it is refused here, before any verifier runs.
+// whose proofValue is within PROOF_VALUE_MAX and whose own @context, when it has one, is the body's. A second proof is
+// refused, whatever it is: no sender of a profile writes one, so how Fedify judges several (2.4.5 refuses the body when
+// any of them fails) is not relied on. An mldsa44-jcs-2024 proof, which Mastodon 4.7 verifies
+// (object_integrity_proof.rb:7), is in no profile: no sender of one writes the suite, and Fedify 2.4.5's verifier does
+// not include it, though the runtime could verify ML-DSA-44 (workerd's node:crypto); it is refused here, before any
+// verifier runs.
 function isProof(json: Json): boolean {
   const proofs = Array.isArray(json.proof) ? json.proof : [json.proof];
   return (
@@ -310,6 +325,7 @@ function isProof(json: Json): boolean {
         everyString(rest) &&
         rest.type === "DataIntegrityProof" &&
         rest.cryptosuite === "eddsa-jcs-2022" &&
+        (rest.proofValue as string).length <= PROOF_VALUE_MAX &&
         (context === undefined || deepEqual(context, json["@context"]))
       );
     })

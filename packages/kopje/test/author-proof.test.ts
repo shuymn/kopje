@@ -1,13 +1,23 @@
-import { type DocumentLoader, preloadedContexts, signJsonLd, verifyJsonLd, verifyObject } from "@fedify/fedify";
+import {
+  type DocumentLoader,
+  encodeMultibase,
+  importPem,
+  preloadedContexts,
+  signJsonLd,
+  verifyJsonLd,
+  verifyObject,
+} from "@fedify/fedify";
 import { Delete } from "@fedify/vocab";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { deleteSigning, stampDeleteActivity } from "../src/domain/activities";
+import { deleteSigning, SIGNATURE_VALUE_MAX, stampDeleteActivity } from "../src/domain/activities";
 import { forwardSubject } from "../src/domain/deliveries";
-import { PROFILES, type ProofVerifiers, verifyAuthorProof } from "../src/federation/author-proof";
+import { PROFILES, PROOF_VALUE_MAX, type ProofVerifiers, verifyAuthorProof } from "../src/federation/author-proof";
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
 import { actorProjection } from "../src/federation/remote-actor";
+import { INBOX_BODY_LIMIT } from "../src/platform/body";
+import { withinJsonBounds } from "../src/platform/json-bounds";
 import { deepest, observeHandOff, SCOPED } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -24,8 +34,9 @@ import {
   mastodonStampDelete,
   signTime,
 } from "./author-proof-helpers";
+import { RSA_16384_DELETE, RSA_16384_PEM } from "./fixtures/rsa-16384-delete";
 import { RSA_2048_PEM } from "./fixtures/witness-keys";
-import { loggedRefusals, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
+import { loggedRefusals, MASTODON, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
 import { ALICE, AS, create, followed, mastodonNote, nextId, PUBLIC, setup } from "./inbox-status-helpers";
 import { contexts } from "./quote-helpers";
 
@@ -1070,5 +1081,197 @@ describe("the author proof reads the actor's document as the HTTP signature does
       expect(await verifyAuthorProof(body, expected, erin.actor.document, NOW, verifiers)).toBe(true);
     }
     expect(calls).toEqual({ verifyObject: 1, verifyJsonLd: 1 });
+  });
+});
+
+// RES-2: a signatureValue past SIGNATURE_VALUE_MAX or a proofValue past PROOF_VALUE_MAX is refused with the profile,
+// before the actor's document is read and before any verifier runs; the longest valid one of each verifies.
+describe("a signatureValue or proofValue longer than any valid one is refused (RES-2)", () => {
+  // The DER SPKI of an RSA public key whose modulus has `bits` bits (the top one set, odd) and exponent 65537, as PEM.
+  function rsaPublicPem(bits: number): string {
+    const der = (tag: number, body: number[]): number[] => {
+      const n = body.length;
+      const length = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
+      return [tag, ...length, ...body];
+    };
+    const modulus = Array.from(crypto.getRandomValues(new Uint8Array(bits / 8)));
+    modulus[0]! |= 0x80;
+    modulus[modulus.length - 1]! |= 1;
+    const key = der(0x30, [...der(0x02, [0, ...modulus]), ...der(0x02, [1, 0, 1])]);
+    const rsaEncryption = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+    const spki = der(0x30, [...der(0x30, rsaEncryption), ...der(0x03, [0, ...key])]);
+    const base64 = btoa(String.fromCharCode(...spki));
+    return `-----BEGIN PUBLIC KEY-----\n${base64.match(/.{1,64}/g)!.join("\n")}\n-----END PUBLIC KEY-----\n`;
+  }
+
+  it("derives SIGNATURE_VALUE_MAX from the largest RSA key the runtime imports", async () => {
+    await expect(importPem(rsaPublicPem(16_384))).resolves.toBeDefined();
+    await expect(importPem(rsaPublicPem(16_392))).rejects.toThrow("Invalid SPKI input.");
+    // An RSA-16384 signature is 2,048 bytes, its padded base64 that many characters.
+    expect(Math.ceil(2048 / 3) * 4).toBe(SIGNATURE_VALUE_MAX);
+    expect((RSA_16384_DELETE.signature as Json).signatureValue).toHaveLength(SIGNATURE_VALUE_MAX);
+  });
+
+  it("derives PROOF_VALUE_MAX from the longest base58btc of an Ed25519 signature's 64 bytes", () => {
+    const multibase = (bytes: Uint8Array) => new TextDecoder().decode(encodeMultibase("base58btc", bytes));
+    expect(multibase(new Uint8Array(64).fill(0xff))).toHaveLength(PROOF_VALUE_MAX);
+    // Each leading zero byte is one digit, the bytes after it at their largest.
+    for (let zeros = 0; zeros <= 64; zeros++) {
+      const bytes = new Uint8Array(64).fill(0xff).fill(0, 0, zeros);
+      expect(multibase(bytes).length, `${zeros} leading zeros`).toBeLessThanOrEqual(PROOF_VALUE_MAX);
+    }
+  });
+
+  // The actor's document, counting every read of its members: none when the body is refused before it is projected.
+  function watched(document: Json): { document: Json; reads: () => number } {
+    let reads = 0;
+    const count = <T>(value: T): T => {
+      reads++;
+      return value;
+    };
+    const proxy = new Proxy(document, {
+      get: (target, key) => count<unknown>(Reflect.get(target, key)),
+      has: (target, key) => count(Reflect.has(target, key)),
+      ownKeys: (target) => count(Reflect.ownKeys(target)),
+    });
+    return { document: proxy, reads: () => reads };
+  }
+
+  async function largestKeyActor(): Promise<{ max: TestActor; status: string }> {
+    const web = new RemoteWeb();
+    const uri = `${MASTODON}/users/max`;
+    const max = await mastodonActor(web, "max", {
+      extra: { publicKey: { id: `${uri}#main-key`, owner: uri, publicKeyPem: RSA_16384_PEM } },
+    });
+    return { max, status: `${uri}/statuses/1` };
+  }
+
+  it("verifies an LD signature by an RSA-16384 key, and refuses one character more before any verifier", async () => {
+    const { max, status } = await largestKeyActor();
+    const expected = { id: RSA_16384_DELETE.id as string, actor: max.uri, object: status };
+    const signature = RSA_16384_DELETE.signature as Json;
+    const value = signature.signatureValue as string;
+    const { verifiers, calls } = countingVerifiers();
+    // At SIGNATURE_VALUE_MAX, and without its padding, as Fedify also decodes it.
+    for (const signatureValue of [value, value.replace(/=+$/, "")]) {
+      const body = { ...RSA_16384_DELETE, signature: { ...signature, signatureValue } };
+      expect(await verifyAuthorProof(body, expected, max.document, NOW, verifiers), `${signatureValue.length}`).toBe(
+        true,
+      );
+    }
+    expect(calls).toEqual({ verifyObject: 0, verifyJsonLd: 2 });
+    const past = { ...RSA_16384_DELETE, signature: { ...signature, signatureValue: `${value}A` } };
+    const document = watched(max.document);
+    expect(await verifyAuthorProof(past, expected, document.document, NOW, verifiers)).toBe(false);
+    expect(calls).toEqual({ verifyObject: 0, verifyJsonLd: 2 });
+    expect(document.reads()).toBe(0);
+  });
+
+  it("verifies a proof whose proofValue is PROOF_VALUE_MAX long; past it, refused before any verifier", async () => {
+    const { fep } = await world();
+    const status = `${fep.actor.uri}/statuses/1`;
+    // An Ed25519 signature's base58btc is 88 digits for most signatures: the first such of at most 32 Deletes.
+    let signed: Json | undefined;
+    for (let i = 0; signed === undefined && i < 32; i++) {
+      const body = await fep.fedify(`${status}#delete-${i}`, status);
+      signed = ((body.proof as Json).proofValue as string).length === PROOF_VALUE_MAX ? body : undefined;
+    }
+    if (signed === undefined) {
+      throw new Error("no proofValue of PROOF_VALUE_MAX characters");
+    }
+    const proof = signed.proof as Json;
+    const expected = { id: signed.id as string, actor: fep.actor.uri, object: status };
+    const { verifiers, calls } = countingVerifiers();
+    expect(await verifyAuthorProof(signed, expected, fep.actor.document, NOW, verifiers)).toBe(true);
+    expect(calls).toEqual({ verifyObject: 1, verifyJsonLd: 0 });
+    // At the limit, not a signature: the verifier runs and refuses it.
+    const other = `z${"z".repeat(PROOF_VALUE_MAX - 1)}`;
+    const forms = (proofValue: string) => ({ ...signed, proof: { ...proof, proofValue } });
+    expect(await verifyAuthorProof(forms(other), expected, fep.actor.document, NOW, verifiers)).toBe(false);
+    expect(calls).toEqual({ verifyObject: 2, verifyJsonLd: 0 });
+    // One past the limit, the valid value with a digit more, alone or as the single proof of an array.
+    const past = `${proof.proofValue as string}1`;
+    const document = watched(fep.actor.document);
+    for (const body of [forms(past), { ...signed, proof: [{ ...proof, proofValue: past }] }]) {
+      expect(await verifyAuthorProof(body, expected, document.document, NOW, verifiers)).toBe(false);
+    }
+    expect(calls).toEqual({ verifyObject: 2, verifyJsonLd: 0 });
+    expect(document.reads()).toBe(0);
+  });
+});
+
+// RES-2: a Delete in its profile whose signatureValue or proofValue fills the rest of an inbound body
+// (INBOX_BODY_LIMIT), within the JSON bounds, is answered within a generous time: refused by the length check, before
+// any verifier or the actor's document.
+describe("a signatureValue or proofValue as long as an inbound body is refused within a generous time (RES-2)", () => {
+  const GENEROUS_MS = 1_000;
+  const SIZES = [100_000, INBOX_BODY_LIMIT];
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+  // `body` with `set` giving it the longest value of `digit` that keeps it within `size` bytes.
+  function filled(body: Json, set: (value: string) => Json, digit: string, prefix: string, size: number): Json {
+    const room = size - bytes(set(prefix));
+    const value = `${prefix}${digit.repeat(room - (room % 4))}`;
+    const out = set(value);
+    expect(bytes(out)).toBeLessThanOrEqual(size);
+    expect(bytes(out)).toBeGreaterThan(size - 4);
+    expect(withinJsonBounds(out)).toBe(true);
+    return out;
+  }
+
+  it.each(SIZES)("an LD signature's signatureValue and an FEP-8b32 proofValue, in a body of %i bytes", async (size) => {
+    const { bob, fep, status } = await world();
+    const fepStatus = `${fep.actor.uri}/statuses/1`;
+    const ld = await mastodonSigned(mastodonDelete(bob, status), bob);
+    const proven = await fep.fedify(`${fepStatus}#delete`, fepStatus);
+    const cases = [
+      {
+        label: "signatureValue",
+        actor: bob,
+        object: status,
+        body: filled(
+          ld,
+          (v) => ({ ...ld, signature: { ...(ld.signature as Json), signatureValue: v } }),
+          "A",
+          "",
+          size,
+        ),
+      },
+      {
+        label: "proofValue",
+        actor: fep.actor,
+        object: fepStatus,
+        body: filled(
+          proven,
+          (v) => ({ ...proven, proof: { ...(proven.proof as Json), proofValue: v } }),
+          "2",
+          "z",
+          size,
+        ),
+      },
+    ];
+    for (const { label, actor, object, body } of cases) {
+      const { verifiers, calls } = countingVerifiers();
+      let reads = 0;
+      const document = new Proxy(actor.document, {
+        get: (target, key) => {
+          reads++;
+          return Reflect.get(target, key) as unknown;
+        },
+      });
+      const started = performance.now();
+      const answer = await verifyAuthorProof(
+        body,
+        { id: body.id as string, actor: actor.uri, object },
+        document,
+        NOW,
+        verifiers,
+      );
+      expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
+      expect(answer, label).toBe(false);
+      // Refused by the length check: no verifier ran and the actor's document was not read.
+      expect(calls, label).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
+      expect(reads, label).toBe(0);
+    }
   });
 });
