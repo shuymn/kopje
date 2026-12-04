@@ -187,8 +187,9 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    record) and was taken on the kept Store as it is now, and otherwise names why. A version not screened drops the
    `verify` line, and one without migrations drops every line between `echo` and `git tag`. The block runs from the
    repository's root, in a subshell, so a failure ends the block with a non-zero status and leaves your shell open;
-   nothing after the failing command runs, the push included. A local tag left by an earlier attempt makes `git tag`
-   fail: delete it (`git tag -d kopje-v<version>`) once you know why that attempt stopped.
+   nothing after the failing command runs, the push included. A local tag left by an earlier attempt makes the block
+   fail (at `git tag`, or at the previous-tag check once later commits are tagged): delete it
+   (`git tag -d kopje-v<version>`) once you know why that attempt stopped. A published tag is never moved.
 
    ```sh
    (
