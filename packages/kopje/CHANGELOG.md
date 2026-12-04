@@ -10,8 +10,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [0.10.2] - 2026-12-04
 
-A patch release, published under the npm dist-tag `latest`. A Delete's author proof is refused before it is verified
-when its signature value is longer than any key Kopje can verify with produces; this fixes GHSA-h4g7-qj62-h5mw.
+A patch release, published under the npm dist-tag `latest`. The length of a Delete's author proof, its LD signature's
+`signatureValue` or its FEP-8b32 proof's `proofValue`, is checked before the proof is verified; this fixes
+GHSA-h4g7-qj62-h5mw.
 Upgrading is recommended.
 
 ### Instance changes
@@ -25,6 +26,7 @@ Upgrading is recommended.
   Base64 of an RSA-16384 signature (2,732 characters) or its `proofValue` longer than the multibase Base58btc of an
   Ed25519 signature (89 characters): in the encodings Mastodon and the eddsa-jcs-2022 cryptosuite write, no key Kopje
   can verify with makes a longer one ([docs/threat-model.md](docs/threat-model.md), RES-2).
+- The bundled `jose` is 6.2.19.
 
 ## [0.10.1] - 2026-12-04
 
