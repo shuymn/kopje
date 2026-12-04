@@ -97,10 +97,10 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
      only when one of its triggers ([when the screen runs](#when-the-screen-runs)) holds for the range. The triggers
      are judged on a dispatch of the Migration bench on that head: the dispatch must have succeeded, and the input
      digest it printed must equal the head's, which `node packages/kopje/bench/migration-cpu/inputs.mjs <head>` prints
-     from the repository's root. When no trigger holds, record in the notes "Upgrade not screened on Cloudflare: no
-     trigger held", the dispatch's run id, the commit it ran on, its input digest and the largest step's median at
-     each scale; the version then runs no measure and no promote, and its tag must carry that digest and that
-     commit's bench (step 2).
+     from the repository's root. Record in the notes the dispatch's run id and the commit it ran on (the run's
+     `headSha`): the tag must be of that commit's tree (step 2). When no trigger holds, record also "Upgrade not
+     screened on Cloudflare: no trigger held", the dispatch's input digest and the largest step's median at each
+     scale; the version then runs no measure and no promote.
 
      When a trigger holds, first bring the kept benchmark Store to the previous migration-bearing tag. A measure
      refuses a Store whose ledger is not that tag's catalog, naming the oldest tag to promote first, and a promote
@@ -177,34 +177,38 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
    Merge it.
 
 2. Tag the merge commit on `main` and push the tag, in one block that stops at the first failure. For a version that
-   was screened, `verify` comes before the tag: it passes only when a passing measure has the inputs of `$sha`
-   (`<digest>` is the one the notes record) and was taken on the kept Store as it is now, and otherwise names why. For
-   a version that adds migrations but was not screened, the two lines after it take its place: they pass only when
-   `$sha` has the inputs of the bench dispatch the notes record (`<digest>`) and the same bench as the commit that
-   dispatch ran on (`<dispatch commit>`). A version without migrations drops all three lines. The block runs from the
-   repository's root, in a subshell, so a failure ends the block with a non-zero status and leaves your shell open;
-   nothing after the failing command runs, the push included. A local tag left by an earlier attempt makes `git tag`
-   fail: delete it (`git tag -d kopje-v<version>`) once you know why that attempt stopped.
+   adds migrations, two checks come before the tag: `$sha` differs from the commit the notes' dispatch ran on
+   (`<dispatch commit>`) in `packages/kopje/CHANGELOG.md` alone, so the bench measured what is tagged, and the newest
+   `kopje-v*` tag `$sha` reaches is the one the dispatch's range started after (`<previous tag>`, which the bench
+   prints as "the first migration after" it). For a version that was screened, `verify` comes before them: it passes
+   only when a passing measure has the inputs of `$sha` (`<digest>` is the one the notes record) and was taken on the
+   kept Store as it is now, and otherwise names why. A version not screened drops the `verify` line, and one without
+   migrations drops all three. The block runs from the repository's root, in a subshell, so a failure ends the block
+   with a non-zero status and leaves your shell open; nothing after the failing command runs, the push included. A
+   local tag left by an earlier attempt makes `git tag` fail: delete it (`git tag -d kopje-v<version>`) once you know
+   why that attempt stopped.
 
    ```sh
    (
      set -e
      git fetch origin main
      sha=$(git rev-parse origin/main)
+     echo "candidate $sha"
      pnpm --filter kopje bench:migration-cpu verify --ref "$sha" --digest <digest>
-     test "$(node packages/kopje/bench/migration-cpu/inputs.mjs "$sha")" = <digest>
-     git diff --quiet <dispatch commit> "$sha" -- scripts/kopje-bench-range.sh .github/workflows/bench.yml \
-       packages/kopje/test/bench packages/kopje/vitest.bench.config.ts
+     git diff --quiet <dispatch commit> "$sha" -- . ':(exclude)packages/kopje/CHANGELOG.md'
+     test "$(git tag --list 'kopje-v*' --merged "$sha" --sort=-v:refname | head -n 1)" = <previous tag>
      git tag -s kopje-v<version> "$sha" -m "kopje <version>"
      git push origin kopje-v<version>
    )
    ```
 
-   When either check of an unscreened version fails, a change merged after the dispatch: stop tagging, dispatch the
-   bench on `$sha`, and judge the triggers again on that run, screening the range (step 1) if one now holds. Then
-   merge a pull request that updates the version's notes with the new run (its id, commit, digest and medians, or the
-   screen's result), and start this step again. A change to the notes alone moves neither check: `CHANGELOG.md` is
-   not among the inputs, and the workflow publishes the notes of the tagged commit.
+   When a check fails, a change merged after the dispatch: stop tagging and measure the candidate the block printed.
+   A dispatch takes a branch or a tag, not a commit, so push a branch at the candidate (or dispatch on `main` while it
+   still points there), dispatch the bench on it, and confirm that the run's `headSha` is the candidate. Judge the
+   triggers again on that run; if one now holds, screen the range (step 1) from a checkout of the candidate. Then
+   merge a pull request that updates the version's notes with the new run (its id and commit, and its digest and
+   medians or the screen's result), and start this step again: `$sha` is then that pull request's merge, which
+   differs from the candidate in the notes alone. The workflow publishes the notes of the tagged commit.
 
 3. Watch the workflow. If it fails in the check job, nothing was published: fix the cause on `main`, delete the tag
    and tag again. Once the check job has passed, for a version that was screened, replay its range on the kept Store,
@@ -312,7 +316,8 @@ something only the screen shows. The earlier screens are the passing result reco
 3. In the head's row at scale 1 of the first table, `Median (ms)` or `Retry estimate median (ms)` is above 40,000.
 4. In "Growth from scale 0.1 to 1", a step's `Class` is inconclusive, clear exceedance or unpaired, or, whatever its
    class, its median of `Runs at 1 (ms)` over its median of `Runs at 0.1 (ms)` is above 20, computed from those runs:
-   the printed `Median ratio` is rounded (20.01 prints as 20.0). A clear exceedance is still dispatched again, and
+   the printed `Median ratio` is rounded (20.01 prints as 20.0). A median of 0 at 0.1, which prints the ratio as `-`,
+   triggers when the median at 1 is 20 ms or more. A clear exceedance is still dispatched again, and
    stops the release for the owner once confirmed (step 1).
 5. The range's SQL rebuilds a table, backfills or rewrites a large table, or builds an index on a large table, or the
    range checks the foreign keys of a table no earlier screen measured. Read the first from the range's migration
@@ -322,16 +327,17 @@ something only the screen shows. The earlier screens are the passing result reco
    second from the dispatch: a step in "Growth from scale 0.1 to 1" with `Phase` `verify`, on either path, whose
    table no `verify` step of an earlier passing record names (`paths.normal.steps` and `paths.marker.steps`). The
    marker path checks every referencing table, so a range that adds no foreign key can still trigger.
-6. Since the commit of the newest passing release record (its `commit`, by `measuredAt`), the Store's upgrade code
-   changed (`StoreKernel.upgrade` in `src/platform/store-kernel.ts` and the Store's `alarm` in `src/store.ts`;
-   [docs/upgrade.md](docs/upgrade.md)), or `bench/migration-cpu/` or `test/bench/seed.ts` did, or the workerd or
-   wrangler versions in `pnpm-lock.yaml`, or the compatibility date, its flags or `limits.cpu_ms` in either
-   `wrangler.jsonc`. That commit, not the tag `status` prints, is the base: a reseed can leave the kept Store at a
-   tag the screen never measured. List the changed files from the repository's root, then read the lockfile's and
-   the configs' changes for those entries:
+6. Since the base, the Store's upgrade code changed (`StoreKernel.upgrade` in `src/platform/store-kernel.ts` and the
+   Store's `alarm` in `src/store.ts`; [docs/upgrade.md](docs/upgrade.md)), or `bench/migration-cpu/` or
+   `test/bench/seed.ts` did, or the workerd or wrangler versions in `pnpm-lock.yaml`, or the compatibility date, its
+   flags or `limits.cpu_ms` in either `wrangler.jsonc`; or there is no base. The base is the `commit` of the passing
+   record of the newest published release that was screened: the record filed under the digest its notes record.
+   Not the tag `status` prints, which a reseed can set to a tag the screen never measured. Until a published
+   release's notes record a screen, there is no base and this trigger holds. List the changed files from the
+   repository's root, then read the lockfile's and the configs' changes for those entries:
 
    ```sh
-   git diff --stat <commit of the newest passing record> <release branch head> -- \
+   git diff --stat <base> <release branch head> -- \
      packages/kopje/src/platform/store-kernel.ts packages/kopje/src/store.ts packages/kopje/bench/migration-cpu \
      packages/kopje/test/bench/seed.ts pnpm-lock.yaml packages/kopje/wrangler.jsonc deploy/wrangler.jsonc
    ```
