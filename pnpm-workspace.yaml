@@ -13,7 +13,7 @@ catalog:
   es-toolkit: 1.53.2
   hono: 4.13.23
   htmlparser2: 12.0.0
-  jose: 6.2.18
+  jose: 6.2.19
   linkify-it: 6.1.0
   sanitize-html: 2.18.2
   temporal-polyfill: 1.0.9
