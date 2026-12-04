@@ -8,6 +8,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-04
+
+A patch release, published under the npm dist-tag `latest`. A Delete's author proof is refused before it is verified
+when its signature value is longer than any key Kopje can verify with produces; this fixes GHSA-h4g7-qj62-h5mw.
+Upgrading is recommended.
+
+### Instance changes
+
+- Store schema: no migration. A rollback to 0.10.1 is a code-only rollback ([docs/upgrade.md](docs/upgrade.md)). No
+  `wrangler.jsonc` change.
+
 ### Changed
 
 - A Delete's author proof is refused, as one that does not verify, when its `signatureValue` is longer than the padded
