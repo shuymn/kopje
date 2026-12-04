@@ -4179,8 +4179,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   time"); an author proof's `signatureValue` is at most `SIGNATURE_VALUE_MAX` UTF-16 code units
   (`src/domain/activities.ts`, the padded Base64 of an RSA-16384 signature, the largest RSA key the runtime imports)
   and its `proofValue` at most `PROOF_VALUE_MAX` (`src/federation/author-proof.ts`, the multibase Base58btc of an
-  Ed25519 signature), the longest a valid one can be, checked with its profile before the actor's document is read or
-  Fedify decodes either value;
+  Ed25519 signature), the longest a valid one can be in the encodings senders write, checked with its profile before
+  `verifyAuthorProof` projects the actor's document or Fedify decodes either value;
   `test/author-proof.test.ts` ("a signatureValue or proofValue as long as an inbound body is refused within a generous
   time"); the Store asks the Worker for documents at most 3 times per activity, and the revision fence (ID-1) adds no
   fetch beyond that budget (a stale-author refresh may fetch its actor again); every inbound activity, a status
