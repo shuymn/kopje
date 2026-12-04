@@ -97,8 +97,9 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
      only when one of its triggers ([when the screen runs](#when-the-screen-runs)) holds for the range. The triggers
      are judged on a dispatch of the Migration bench on that head: the dispatch must have succeeded, and the input
      digest it printed must equal the head's, which `node packages/kopje/bench/migration-cpu/inputs.mjs <head>` prints
-     from the repository's root. Record in the notes the dispatch's run id and the commit it ran on (the run's
-     `headSha`): the tag must be of that commit's tree (step 2). When no trigger holds, record also "Upgrade not
+     from the repository's root. Record in the notes the dispatch's run id, the commit it ran on (the run's
+     `headSha`) and the commit of the tag its range starts after: the tag must be of that commit's tree, after that
+     same tag (step 2). When no trigger holds, record also "Upgrade not
      screened on Cloudflare: no trigger held", the dispatch's input digest and the largest step's median at each
      scale; the version then runs no measure and no promote.
 
@@ -179,35 +180,40 @@ A pull request adds its notes under `## [Unreleased]` in `CHANGELOG.md`; a relea
 2. Tag the merge commit on `main` and push the tag, in one block that stops at the first failure. For a version that
    adds migrations, two checks come before the tag: `$sha` differs from the commit the notes' dispatch ran on
    (`<dispatch commit>`) in `packages/kopje/CHANGELOG.md` alone, so the bench measured what is tagged, and the newest
-   `kopje-v*` tag `$sha` reaches is the one the dispatch's range started after (`<previous tag>`, which the bench
-   prints as "the first migration after" it). For a version that was screened, `verify` comes before them: it passes
-   only when a passing measure has the inputs of `$sha` (`<digest>` is the one the notes record) and was taken on the
-   kept Store as it is now, and otherwise names why. A version not screened drops the `verify` line, and one without
-   migrations drops all three. The block runs from the repository's root, in a subshell, so a failure ends the block
-   with a non-zero status and leaves your shell open; nothing after the failing command runs, the push included. A
-   local tag left by an earlier attempt makes `git tag` fail: delete it (`git tag -d kopje-v<version>`) once you know
-   why that attempt stopped.
+   `kopje-v*` tag `$sha` reaches, other than one already at `$sha`, is the one the dispatch's range started after
+   (`<previous tag>`, which the bench prints as "the first migration after" it), still at the commit it named then
+   (`<previous tag commit>`, which the notes record with the dispatch). For a version that was screened, `verify`
+   comes before them: it passes only when a passing measure has the inputs of `$sha` (`<digest>` is the one the notes
+   record) and was taken on the kept Store as it is now, and otherwise names why. A version not screened drops the
+   `verify` line, and one without migrations drops every line between `echo` and `git tag`. The block runs from the
+   repository's root, in a subshell, so a failure ends the block with a non-zero status and leaves your shell open;
+   nothing after the failing command runs, the push included. A local tag left by an earlier attempt makes `git tag`
+   fail: delete it (`git tag -d kopje-v<version>`) once you know why that attempt stopped.
 
    ```sh
    (
      set -e
-     git fetch origin main
+     git fetch --tags origin main
      sha=$(git rev-parse origin/main)
      echo "candidate $sha"
      pnpm --filter kopje bench:migration-cpu verify --ref "$sha" --digest <digest>
      git diff --quiet <dispatch commit> "$sha" -- . ':(exclude)packages/kopje/CHANGELOG.md'
-     test "$(git tag --list 'kopje-v*' --merged "$sha" --sort=-v:refname | head -n 1)" = <previous tag>
+     prev=$(git tag --list 'kopje-v*' --merged "$sha" --no-contains "$sha" --sort=-v:refname | head -n 1)
+     test "$prev" = <previous tag>
+     test "$(git rev-parse "$prev^{commit}")" = <previous tag commit>
      git tag -s kopje-v<version> "$sha" -m "kopje <version>"
      git push origin kopje-v<version>
    )
    ```
 
-   When a check fails, a change merged after the dispatch: stop tagging and measure the candidate the block printed.
-   A dispatch takes a branch or a tag, not a commit, so push a branch at the candidate (or dispatch on `main` while it
-   still points there), dispatch the bench on it, and confirm that the run's `headSha` is the candidate. Judge the
-   triggers again on that run; if one now holds, screen the range (step 1) from a checkout of the candidate. Then
-   merge a pull request that updates the version's notes with the new run (its id and commit, and its digest and
-   medians or the screen's result), and start this step again: `$sha` is then that pull request's merge, which
+   When `verify` fails, follow the reason it names (a pending operation to resolve, or a measure to take again on the
+   kept Store as it is now, step 1). When one of the other checks fails, something changed after the dispatch: stop
+   tagging and measure the candidate the block printed. A dispatch takes a branch or a tag, not a commit, so push a
+   branch at the candidate (or dispatch on `main` while it still points there), dispatch the bench on it, and confirm
+   that the run's `headSha` is the candidate. Judge the triggers again on that run; if one now holds, screen the range
+   (step 1) from a checkout of the candidate. Then merge a pull request that updates the version's notes with the new
+   run (its id, its commit and the previous tag's commit, and its digest and medians or the screen's result), and
+   start this step again: `$sha` is then that pull request's merge, which
    differs from the candidate in the notes alone. The workflow publishes the notes of the tagged commit.
 
 3. Watch the workflow. If it fails in the check job, nothing was published: fix the cause on `main`, delete the tag
