@@ -16,6 +16,8 @@ import { PROFILES, PROOF_VALUE_MAX, type ProofVerifiers, verifyAuthorProof } fro
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
 import { actorProjection } from "../src/federation/remote-actor";
+import { INBOX_BODY_LIMIT } from "../src/platform/body";
+import { withinJsonBounds } from "../src/platform/json-bounds";
 import { deepest, observeHandOff, SCOPED } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
@@ -1195,5 +1197,81 @@ describe("a signatureValue or proofValue longer than any valid one is refused (R
     }
     expect(calls).toEqual({ verifyObject: 2, verifyJsonLd: 0 });
     expect(document.reads()).toBe(0);
+  });
+});
+
+// RES-2: a Delete in its profile whose signatureValue or proofValue fills the rest of an inbound body
+// (INBOX_BODY_LIMIT), within the JSON bounds, is answered within a generous time: refused by the length check, before
+// any verifier or the actor's document.
+describe("a signatureValue or proofValue as long as an inbound body is refused within a generous time (RES-2)", () => {
+  const GENEROUS_MS = 1_000;
+  const SIZES = [100_000, INBOX_BODY_LIMIT];
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+  // `body` with `set` giving it the longest value of `digit` that keeps it within `size` bytes.
+  function filled(body: Json, set: (value: string) => Json, digit: string, prefix: string, size: number): Json {
+    const room = size - bytes(set(prefix));
+    const value = `${prefix}${digit.repeat(room - (room % 4))}`;
+    const out = set(value);
+    expect(bytes(out)).toBeLessThanOrEqual(size);
+    expect(bytes(out)).toBeGreaterThan(size - 4);
+    expect(withinJsonBounds(out)).toBe(true);
+    return out;
+  }
+
+  it.each(SIZES)("an LD signature's signatureValue and an FEP-8b32 proofValue, in a body of %i bytes", async (size) => {
+    const { bob, fep, status } = await world();
+    const fepStatus = `${fep.actor.uri}/statuses/1`;
+    const ld = await mastodonSigned(mastodonDelete(bob, status), bob);
+    const proven = await fep.fedify(`${fepStatus}#delete`, fepStatus);
+    const cases = [
+      {
+        label: "signatureValue",
+        actor: bob,
+        object: status,
+        body: filled(
+          ld,
+          (v) => ({ ...ld, signature: { ...(ld.signature as Json), signatureValue: v } }),
+          "A",
+          "",
+          size,
+        ),
+      },
+      {
+        label: "proofValue",
+        actor: fep.actor,
+        object: fepStatus,
+        body: filled(
+          proven,
+          (v) => ({ ...proven, proof: { ...(proven.proof as Json), proofValue: v } }),
+          "2",
+          "z",
+          size,
+        ),
+      },
+    ];
+    for (const { label, actor, object, body } of cases) {
+      const { verifiers, calls } = countingVerifiers();
+      let reads = 0;
+      const document = new Proxy(actor.document, {
+        get: (target, key) => {
+          reads++;
+          return Reflect.get(target, key) as unknown;
+        },
+      });
+      const started = performance.now();
+      const answer = await verifyAuthorProof(
+        body,
+        { id: body.id as string, actor: actor.uri, object },
+        document,
+        NOW,
+        verifiers,
+      );
+      expect(performance.now() - started, label).toBeLessThan(GENEROUS_MS);
+      expect(answer, label).toBe(false);
+      // Refused by the length check: no verifier ran and the actor's document was not read.
+      expect(calls, label).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
+      expect(reads, label).toBe(0);
+    }
   });
 });
