@@ -14770,5 +14770,2965 @@
     },
     "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Create(Note), RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/1/create",
+      "type": "Create",
+      "actor": "https://fedify.example/users/alice",
+      "cc": ["https://fedify.example/users/alice/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://fedify.example/notes/1",
+        "type": "Note",
+        "attachment": [
+          {
+            "type": "Document",
+            "height": 480,
+            "mediaType": "image/png",
+            "name": "An image",
+            "url": "https://fedify.example/media/1.png",
+            "width": 640
+          }
+        ],
+        "attributedTo": "https://fedify.example/users/alice",
+        "cc": ["https://fedify.example/users/alice/followers", "https://kopje.test/ap/users/alice"],
+        "content": "<p>Hello <a href=\"https://kopje.test/@alice\" class=\"mention\">@alice</a> #kopje</p>",
+        "published": "2026-11-16T12:00:00Z",
+        "sensitive": false,
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://fedify.example/tags/kopje",
+            "name": "#kopje"
+          }
+        ],
+        "to": "https://www.w3.org/ns/activitystreams#Public"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.223Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/1/create",
+      "type": "Create",
+      "actor": "https://fedify.example/users/alice",
+      "cc": ["https://fedify.example/users/alice/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://fedify.example/notes/1",
+        "type": "Note",
+        "attachment": [
+          {
+            "type": "Document",
+            "height": 480,
+            "mediaType": "image/png",
+            "name": "An image",
+            "url": "https://fedify.example/media/1.png",
+            "width": 640
+          }
+        ],
+        "attributedTo": "https://fedify.example/users/alice",
+        "cc": ["https://fedify.example/users/alice/followers", "https://kopje.test/ap/users/alice"],
+        "content": "<p>Hello <a href=\"https://kopje.test/@alice\" class=\"mention\">@alice</a> #kopje</p>",
+        "published": "2026-11-16T12:00:00Z",
+        "sensitive": false,
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://fedify.example/tags/kopje",
+            "name": "#kopje"
+          }
+        ],
+        "to": "https://www.w3.org/ns/activitystreams#Public"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.223Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Create(Note), RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/1/create",
+      "type": "Create",
+      "actor": "https://fedify.example/users/alice",
+      "cc": ["https://fedify.example/users/alice/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://fedify.example/notes/1",
+        "type": "Note",
+        "attachment": [
+          {
+            "type": "Document",
+            "height": 480,
+            "mediaType": "image/png",
+            "name": "An image",
+            "url": "https://fedify.example/media/1.png",
+            "width": 640
+          }
+        ],
+        "attributedTo": "https://fedify.example/users/alice",
+        "cc": ["https://fedify.example/users/alice/followers", "https://kopje.test/ap/users/alice"],
+        "content": "<p>Hello <a href=\"https://kopje.test/@alice\" class=\"mention\">@alice</a> #kopje</p>",
+        "published": "2026-11-16T12:00:00Z",
+        "sensitive": false,
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://fedify.example/tags/kopje",
+            "name": "#kopje"
+          }
+        ],
+        "to": "https://www.w3.org/ns/activitystreams#Public"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "proof": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns",
+          {
+            "toot": "http://joinmastodon.org/ns#",
+            "misskey": "https://misskey-hub.net/ns#",
+            "fedibird": "http://fedibird.com/ns#",
+            "sensitive": "as:sensitive",
+            "votersCount": {
+              "@id": "toot:votersCount",
+              "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+            },
+            "Emoji": "toot:Emoji",
+            "Hashtag": "as:Hashtag",
+            "ChatMessage": "http://litepub.social/ns#ChatMessage",
+            "quote": {
+              "@id": "https://w3id.org/fep/044f#quote",
+              "@type": "@id"
+            },
+            "quoteUrl": "as:quoteUrl",
+            "_misskey_quote": "misskey:_misskey_quote",
+            "quoteUri": "fedibird:quoteUri",
+            "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+            "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+            "quoteAuthorization": {
+              "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+              "@type": "@id"
+            },
+            "emojiReactions": {
+              "@id": "fedibird:emojiReactions",
+              "@type": "@id"
+            }
+          }
+        ],
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "proofPurpose": "assertionMethod",
+        "created": "2026-12-05T19:07:49.24Z",
+        "proofValue": "placeholder-signature-value"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.241Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Update(Person), RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://www.w3.org/ns/did/v1",
+        "https://w3id.org/security/multikey/v1",
+        "https://gotosocial.org/ns",
+        {
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "toot": "http://joinmastodon.org/ns#",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "discoverable": "toot:discoverable",
+          "suspended": "toot:suspended",
+          "memorial": "toot:memorial",
+          "indexable": "toot:indexable",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "fedibird": "http://fedibird.com/ns#",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "misskey": "https://misskey-hub.net/ns#",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "_misskey_followedMessage": "misskey:_misskey_followedMessage",
+          "isCat": "misskey:isCat",
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/users/alice#update",
+      "type": "Update",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/users/alice",
+        "type": "Person",
+        "discoverable": true,
+        "inbox": "https://fedify.example/users/alice/inbox",
+        "assertionMethod": [
+          {
+            "id": "https://fedify.example/users/alice#ed25519-key",
+            "type": "Multikey",
+            "controller": "https://fedify.example/users/alice",
+            "publicKeyMultibase": "z6Mks7T3SVxBa75b9ZFzeLC62PouevBLF9FwYY6NYM96svYY"
+          }
+        ],
+        "publicKey": {
+          "id": "https://fedify.example/users/alice#main-key",
+          "type": "CryptographicKey",
+          "owner": "https://fedify.example/users/alice",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAtD23LCUiaGHvsHVMtrhn\n6snujckCQZj3prM0n6SaAS8HAcuKmV5Bz71gkiAzwQPU658A/Rcni3VBAfqG5tJI\nnQ7vOcVWmo9LBa+QVe/AcjHiZ+iZyKvVTNeALaTCtDTcJDHz0x2ygzvplvusPFom\nDICuLKttrXr0GcVPK6JheEUNypzNBIdWcdQ+pYHikBO3tIwcEbByMQdXvy/LBD4N\n3TdnZB0OcMoSCdgobqpBWWwOaX0kES95P2TP45ht+wwBV7tvOnMr1n0Vaq9WRqbt\nncxXIb9uUne+yZYzu++Efl1c2s7Wcp6hEmIbXK8WmTohzToz2ox+SegVvPnpGTlN\nl46OifAdd1PbYtfzLdSUxJWW0daXvJrxEkBBfWh8ZGflFNtM1t37JYh2zTTLrLUA\nM01GB0Vjt2Wx1kxVhe+WNabQP/LgSxviLnwCI0QiUZZRYTcylAtOsRr54E3ndLqu\nWIdQPkjy1felA9nO93S1QNd1xVHS7HUOy2NFnfhTrR5JWRSqcp9go1WdMQ7A8NtT\nY8THny+ViJUDFXvtHKx0Dgu1BpUG6g0x4lDVDY9gT4TJuQtYEINhHSFUSHrdV79F\n3xV6YrlvI46nU+8xAT46DkgyLqHh94dygE7Ydl2G+SsAe3SGCuRVh5+6PZ1C1Som\n17uutlE/McPCP3nGQa37dzUCAwEAAQ==\n-----END PUBLIC KEY-----\n"
+        },
+        "followers": "https://fedify.example/users/alice/followers",
+        "following": "https://fedify.example/users/alice/following",
+        "manuallyApprovesFollowers": false,
+        "name": "Alice",
+        "outbox": "https://fedify.example/users/alice/outbox",
+        "preferredUsername": "alice",
+        "summary": "<p>Bio</p>"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.254Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/users/alice#update",
+      "type": "Update",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/users/alice",
+        "type": "Person",
+        "discoverable": true,
+        "inbox": "https://fedify.example/users/alice/inbox",
+        "assertionMethod": [
+          {
+            "id": "https://fedify.example/users/alice#ed25519-key",
+            "type": "Multikey",
+            "controller": "https://fedify.example/users/alice",
+            "publicKeyMultibase": "z6Mks7T3SVxBa75b9ZFzeLC62PouevBLF9FwYY6NYM96svYY"
+          }
+        ],
+        "publicKey": {
+          "id": "https://fedify.example/users/alice#main-key",
+          "type": "CryptographicKey",
+          "owner": "https://fedify.example/users/alice",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAtD23LCUiaGHvsHVMtrhn\n6snujckCQZj3prM0n6SaAS8HAcuKmV5Bz71gkiAzwQPU658A/Rcni3VBAfqG5tJI\nnQ7vOcVWmo9LBa+QVe/AcjHiZ+iZyKvVTNeALaTCtDTcJDHz0x2ygzvplvusPFom\nDICuLKttrXr0GcVPK6JheEUNypzNBIdWcdQ+pYHikBO3tIwcEbByMQdXvy/LBD4N\n3TdnZB0OcMoSCdgobqpBWWwOaX0kES95P2TP45ht+wwBV7tvOnMr1n0Vaq9WRqbt\nncxXIb9uUne+yZYzu++Efl1c2s7Wcp6hEmIbXK8WmTohzToz2ox+SegVvPnpGTlN\nl46OifAdd1PbYtfzLdSUxJWW0daXvJrxEkBBfWh8ZGflFNtM1t37JYh2zTTLrLUA\nM01GB0Vjt2Wx1kxVhe+WNabQP/LgSxviLnwCI0QiUZZRYTcylAtOsRr54E3ndLqu\nWIdQPkjy1felA9nO93S1QNd1xVHS7HUOy2NFnfhTrR5JWRSqcp9go1WdMQ7A8NtT\nY8THny+ViJUDFXvtHKx0Dgu1BpUG6g0x4lDVDY9gT4TJuQtYEINhHSFUSHrdV79F\n3xV6YrlvI46nU+8xAT46DkgyLqHh94dygE7Ydl2G+SsAe3SGCuRVh5+6PZ1C1Som\n17uutlE/McPCP3nGQa37dzUCAwEAAQ==\n-----END PUBLIC KEY-----\n"
+        },
+        "followers": "https://fedify.example/users/alice/followers",
+        "following": "https://fedify.example/users/alice/following",
+        "manuallyApprovesFollowers": false,
+        "name": "Alice",
+        "outbox": "https://fedify.example/users/alice/outbox",
+        "preferredUsername": "alice",
+        "summary": "<p>Bio</p>"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.254Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Update(Person), RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://www.w3.org/ns/did/v1",
+        "https://w3id.org/security/multikey/v1",
+        "https://gotosocial.org/ns",
+        {
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "toot": "http://joinmastodon.org/ns#",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "discoverable": "toot:discoverable",
+          "suspended": "toot:suspended",
+          "memorial": "toot:memorial",
+          "indexable": "toot:indexable",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "fedibird": "http://fedibird.com/ns#",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "misskey": "https://misskey-hub.net/ns#",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "_misskey_followedMessage": "misskey:_misskey_followedMessage",
+          "isCat": "misskey:isCat",
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/users/alice#update",
+      "type": "Update",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/users/alice",
+        "type": "Person",
+        "discoverable": true,
+        "inbox": "https://fedify.example/users/alice/inbox",
+        "assertionMethod": [
+          {
+            "id": "https://fedify.example/users/alice#ed25519-key",
+            "type": "Multikey",
+            "controller": "https://fedify.example/users/alice",
+            "publicKeyMultibase": "z6Mks7T3SVxBa75b9ZFzeLC62PouevBLF9FwYY6NYM96svYY"
+          }
+        ],
+        "publicKey": {
+          "id": "https://fedify.example/users/alice#main-key",
+          "type": "CryptographicKey",
+          "owner": "https://fedify.example/users/alice",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAtD23LCUiaGHvsHVMtrhn\n6snujckCQZj3prM0n6SaAS8HAcuKmV5Bz71gkiAzwQPU658A/Rcni3VBAfqG5tJI\nnQ7vOcVWmo9LBa+QVe/AcjHiZ+iZyKvVTNeALaTCtDTcJDHz0x2ygzvplvusPFom\nDICuLKttrXr0GcVPK6JheEUNypzNBIdWcdQ+pYHikBO3tIwcEbByMQdXvy/LBD4N\n3TdnZB0OcMoSCdgobqpBWWwOaX0kES95P2TP45ht+wwBV7tvOnMr1n0Vaq9WRqbt\nncxXIb9uUne+yZYzu++Efl1c2s7Wcp6hEmIbXK8WmTohzToz2ox+SegVvPnpGTlN\nl46OifAdd1PbYtfzLdSUxJWW0daXvJrxEkBBfWh8ZGflFNtM1t37JYh2zTTLrLUA\nM01GB0Vjt2Wx1kxVhe+WNabQP/LgSxviLnwCI0QiUZZRYTcylAtOsRr54E3ndLqu\nWIdQPkjy1felA9nO93S1QNd1xVHS7HUOy2NFnfhTrR5JWRSqcp9go1WdMQ7A8NtT\nY8THny+ViJUDFXvtHKx0Dgu1BpUG6g0x4lDVDY9gT4TJuQtYEINhHSFUSHrdV79F\n3xV6YrlvI46nU+8xAT46DkgyLqHh94dygE7Ydl2G+SsAe3SGCuRVh5+6PZ1C1Som\n17uutlE/McPCP3nGQa37dzUCAwEAAQ==\n-----END PUBLIC KEY-----\n"
+        },
+        "followers": "https://fedify.example/users/alice/followers",
+        "following": "https://fedify.example/users/alice/following",
+        "manuallyApprovesFollowers": false,
+        "name": "Alice",
+        "outbox": "https://fedify.example/users/alice/outbox",
+        "preferredUsername": "alice",
+        "summary": "<p>Bio</p>"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "proof": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1",
+          "https://gotosocial.org/ns",
+          {
+            "alsoKnownAs": {
+              "@id": "as:alsoKnownAs",
+              "@type": "@id"
+            },
+            "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+            "sensitive": "as:sensitive",
+            "movedTo": {
+              "@id": "as:movedTo",
+              "@type": "@id"
+            },
+            "quoteUrl": "as:quoteUrl",
+            "toot": "http://joinmastodon.org/ns#",
+            "featured": {
+              "@id": "toot:featured",
+              "@type": "@id"
+            },
+            "featuredTags": {
+              "@id": "toot:featuredTags",
+              "@type": "@id"
+            },
+            "discoverable": "toot:discoverable",
+            "suspended": "toot:suspended",
+            "memorial": "toot:memorial",
+            "indexable": "toot:indexable",
+            "votersCount": {
+              "@id": "toot:votersCount",
+              "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+            },
+            "Emoji": "toot:Emoji",
+            "Hashtag": "as:Hashtag",
+            "schema": "http://schema.org#",
+            "PropertyValue": "schema:PropertyValue",
+            "value": "schema:value",
+            "ChatMessage": "http://litepub.social/ns#ChatMessage",
+            "quote": {
+              "@id": "https://w3id.org/fep/044f#quote",
+              "@type": "@id"
+            },
+            "fedibird": "http://fedibird.com/ns#",
+            "quoteUri": "fedibird:quoteUri",
+            "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+            "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+            "quoteAuthorization": {
+              "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+              "@type": "@id"
+            },
+            "misskey": "https://misskey-hub.net/ns#",
+            "_misskey_quote": "misskey:_misskey_quote",
+            "_misskey_followedMessage": "misskey:_misskey_followedMessage",
+            "isCat": "misskey:isCat",
+            "emojiReactions": {
+              "@id": "fedibird:emojiReactions",
+              "@type": "@id"
+            }
+          }
+        ],
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "proofPurpose": "assertionMethod",
+        "created": "2026-12-05T19:07:49.262Z",
+        "proofValue": "placeholder-signature-value"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.263Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Follow, RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://www.w3.org/ns/did/v1",
+        "https://w3id.org/security/multikey/v1",
+        "https://gotosocial.org/ns"
+      ],
+      "id": "https://fedify.example/follows/1",
+      "type": "Follow",
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.270Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/follows/1",
+      "type": "Follow",
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.270Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Follow, RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://www.w3.org/ns/did/v1",
+        "https://w3id.org/security/multikey/v1",
+        "https://gotosocial.org/ns"
+      ],
+      "id": "https://fedify.example/follows/1",
+      "type": "Follow",
+      "proof": {
+        "type": "DataIntegrityProof",
+        "created": "2026-12-05T19:07:49.276Z",
+        "cryptosuite": "eddsa-jcs-2022",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "placeholder-signature-value",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1",
+          "https://gotosocial.org/ns"
+        ]
+      },
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.280Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Like, RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/likes/1",
+      "type": "Like",
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.289Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/likes/1",
+      "type": "Like",
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.289Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Like, RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/likes/1",
+      "type": "Like",
+      "proof": {
+        "type": "DataIntegrityProof",
+        "created": "2026-12-05T19:07:49.295Z",
+        "cryptosuite": "eddsa-jcs-2022",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "placeholder-signature-value",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns",
+          {
+            "toot": "http://joinmastodon.org/ns#",
+            "Emoji": "toot:Emoji"
+          }
+        ]
+      },
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.298Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Announce, RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/announces/1",
+      "type": "Announce",
+      "actor": "https://fedify.example/users/alice",
+      "cc": "https://fedify.example/users/alice/followers",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.305Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/announces/1",
+      "type": "Announce",
+      "actor": "https://fedify.example/users/alice",
+      "cc": "https://fedify.example/users/alice/followers",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.305Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Announce, RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/announces/1",
+      "type": "Announce",
+      "actor": "https://fedify.example/users/alice",
+      "cc": "https://fedify.example/users/alice/followers",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "proof": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns",
+          {
+            "toot": "http://joinmastodon.org/ns#",
+            "misskey": "https://misskey-hub.net/ns#",
+            "fedibird": "http://fedibird.com/ns#",
+            "sensitive": "as:sensitive",
+            "votersCount": {
+              "@id": "toot:votersCount",
+              "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+            },
+            "Emoji": "toot:Emoji",
+            "Hashtag": "as:Hashtag",
+            "quote": {
+              "@id": "https://w3id.org/fep/044f#quote",
+              "@type": "@id"
+            },
+            "quoteUrl": "as:quoteUrl",
+            "_misskey_quote": "misskey:_misskey_quote",
+            "quoteUri": "fedibird:quoteUri",
+            "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+            "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+            "quoteAuthorization": {
+              "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+              "@type": "@id"
+            },
+            "emojiReactions": {
+              "@id": "fedibird:emojiReactions",
+              "@type": "@id"
+            }
+          }
+        ],
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "proofPurpose": "assertionMethod",
+        "created": "2026-12-05T19:07:49.313Z",
+        "proofValue": "placeholder-signature-value"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.314Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Undo(Follow), RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://www.w3.org/ns/did/v1",
+        "https://w3id.org/security/multikey/v1",
+        "https://gotosocial.org/ns",
+        {
+          "litepub": "http://litepub.social/ns#",
+          "toot": "http://joinmastodon.org/ns#",
+          "EmojiReact": "litepub:EmojiReact",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/follows/1/undo",
+      "type": "Undo",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/follows/1",
+        "type": "Follow",
+        "actor": "https://fedify.example/users/alice",
+        "object": "https://kopje.test/ap/users/alice"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.321Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/follows/1/undo",
+      "type": "Undo",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/follows/1",
+        "type": "Follow",
+        "actor": "https://fedify.example/users/alice",
+        "object": "https://kopje.test/ap/users/alice"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.321Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Undo(Follow), RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://www.w3.org/ns/did/v1",
+        "https://w3id.org/security/multikey/v1",
+        "https://gotosocial.org/ns",
+        {
+          "litepub": "http://litepub.social/ns#",
+          "toot": "http://joinmastodon.org/ns#",
+          "EmojiReact": "litepub:EmojiReact",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/follows/1/undo",
+      "type": "Undo",
+      "proof": {
+        "type": "DataIntegrityProof",
+        "created": "2026-12-05T19:07:49.326Z",
+        "cryptosuite": "eddsa-jcs-2022",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "placeholder-signature-value",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://www.w3.org/ns/did/v1",
+          "https://w3id.org/security/multikey/v1",
+          "https://gotosocial.org/ns",
+          {
+            "litepub": "http://litepub.social/ns#",
+            "toot": "http://joinmastodon.org/ns#",
+            "EmojiReact": "litepub:EmojiReact",
+            "Emoji": "toot:Emoji"
+          }
+        ]
+      },
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/follows/1",
+        "type": "Follow",
+        "actor": "https://fedify.example/users/alice",
+        "object": "https://kopje.test/ap/users/alice"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.329Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Delete(Note), RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/2/delete",
+      "type": "Delete",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/notes/2",
+        "type": "Tombstone"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.337Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/2/delete",
+      "type": "Delete",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/notes/2",
+        "type": "Tombstone"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.337Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Delete(Note), RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/2/delete",
+      "type": "Delete",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/notes/2",
+        "type": "Tombstone"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "proof": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns",
+          {
+            "toot": "http://joinmastodon.org/ns#",
+            "misskey": "https://misskey-hub.net/ns#",
+            "fedibird": "http://fedibird.com/ns#",
+            "sensitive": "as:sensitive",
+            "votersCount": {
+              "@id": "toot:votersCount",
+              "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+            },
+            "Emoji": "toot:Emoji",
+            "Hashtag": "as:Hashtag",
+            "ChatMessage": "http://litepub.social/ns#ChatMessage",
+            "quote": {
+              "@id": "https://w3id.org/fep/044f#quote",
+              "@type": "@id"
+            },
+            "quoteUrl": "as:quoteUrl",
+            "_misskey_quote": "misskey:_misskey_quote",
+            "quoteUri": "fedibird:quoteUri",
+            "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+            "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+            "quoteAuthorization": {
+              "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+              "@type": "@id"
+            }
+          }
+        ],
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "proofPurpose": "assertionMethod",
+        "created": "2026-12-05T19:07:49.342Z",
+        "proofValue": "placeholder-signature-value"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.343Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Accept(Follow), RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns"
+      ],
+      "id": "https://fedify.example/accepts/1",
+      "type": "Accept",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://kopje.test/ap/follows/1",
+        "type": "Follow",
+        "actor": "https://kopje.test/ap/users/alice",
+        "object": "https://fedify.example/users/alice"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.350Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/accepts/1",
+      "type": "Accept",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://kopje.test/ap/follows/1",
+        "type": "Follow",
+        "actor": "https://kopje.test/ap/users/alice",
+        "object": "https://fedify.example/users/alice"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.350Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Accept(Follow), RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns"
+      ],
+      "id": "https://fedify.example/accepts/1",
+      "type": "Accept",
+      "proof": {
+        "type": "DataIntegrityProof",
+        "created": "2026-12-05T19:07:49.355Z",
+        "cryptosuite": "eddsa-jcs-2022",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "placeholder-signature-value",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns"
+        ]
+      },
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://kopje.test/ap/follows/1",
+        "type": "Follow",
+        "actor": "https://kopje.test/ap/users/alice",
+        "object": "https://fedify.example/users/alice"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.359Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Block, RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns"
+      ],
+      "id": "https://fedify.example/blocks/1",
+      "type": "Block",
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.365Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/blocks/1",
+      "type": "Block",
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.365Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Block, RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns"
+      ],
+      "id": "https://fedify.example/blocks/1",
+      "type": "Block",
+      "proof": {
+        "type": "DataIntegrityProof",
+        "created": "2026-12-05T19:07:49.372Z",
+        "cryptosuite": "eddsa-jcs-2022",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "placeholder-signature-value",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns"
+        ]
+      },
+      "actor": "https://fedify.example/users/alice",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.374Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "Create(Question), RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/3/create",
+      "type": "Create",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/notes/3",
+        "type": "Question",
+        "votersCount": 0,
+        "attributedTo": "https://fedify.example/users/alice",
+        "content": "<p>A poll</p>",
+        "endTime": "2026-11-17T12:00:00Z",
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes"
+          },
+          {
+            "type": "Note",
+            "name": "No"
+          }
+        ],
+        "to": "https://www.w3.org/ns/activitystreams#Public"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.380Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/3/create",
+      "type": "Create",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/notes/3",
+        "type": "Question",
+        "votersCount": {
+          "type": "xsd:nonNegativeInteger",
+          "@value": 0
+        },
+        "attributedTo": "https://fedify.example/users/alice",
+        "content": "<p>A poll</p>",
+        "endTime": "2026-11-17T12:00:00Z",
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes"
+          },
+          {
+            "type": "Note",
+            "name": "No"
+          }
+        ],
+        "to": "https://www.w3.org/ns/activitystreams#Public"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.380Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Create(Question), RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "toot": "http://joinmastodon.org/ns#",
+          "misskey": "https://misskey-hub.net/ns#",
+          "fedibird": "http://fedibird.com/ns#",
+          "sensitive": "as:sensitive",
+          "votersCount": {
+            "@id": "toot:votersCount",
+            "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+          },
+          "Emoji": "toot:Emoji",
+          "Hashtag": "as:Hashtag",
+          "ChatMessage": "http://litepub.social/ns#ChatMessage",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUrl": "as:quoteUrl",
+          "_misskey_quote": "misskey:_misskey_quote",
+          "quoteUri": "fedibird:quoteUri",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "emojiReactions": {
+            "@id": "fedibird:emojiReactions",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/notes/3/create",
+      "type": "Create",
+      "actor": "https://fedify.example/users/alice",
+      "object": {
+        "id": "https://fedify.example/notes/3",
+        "type": "Question",
+        "votersCount": 0,
+        "attributedTo": "https://fedify.example/users/alice",
+        "content": "<p>A poll</p>",
+        "endTime": "2026-11-17T12:00:00Z",
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes"
+          },
+          {
+            "type": "Note",
+            "name": "No"
+          }
+        ],
+        "to": "https://www.w3.org/ns/activitystreams#Public"
+      },
+      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "proof": {
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns",
+          {
+            "toot": "http://joinmastodon.org/ns#",
+            "misskey": "https://misskey-hub.net/ns#",
+            "fedibird": "http://fedibird.com/ns#",
+            "sensitive": "as:sensitive",
+            "votersCount": {
+              "@id": "toot:votersCount",
+              "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+            },
+            "Emoji": "toot:Emoji",
+            "Hashtag": "as:Hashtag",
+            "ChatMessage": "http://litepub.social/ns#ChatMessage",
+            "quote": {
+              "@id": "https://w3id.org/fep/044f#quote",
+              "@type": "@id"
+            },
+            "quoteUrl": "as:quoteUrl",
+            "_misskey_quote": "misskey:_misskey_quote",
+            "quoteUri": "fedibird:quoteUri",
+            "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+            "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+            "quoteAuthorization": {
+              "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+              "@type": "@id"
+            },
+            "emojiReactions": {
+              "@id": "fedibird:emojiReactions",
+              "@type": "@id"
+            }
+          }
+        ],
+        "type": "DataIntegrityProof",
+        "cryptosuite": "eddsa-jcs-2022",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "proofPurpose": "assertionMethod",
+        "created": "2026-12-05T19:07:49.386Z",
+        "proofValue": "placeholder-signature-value"
+      },
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.386Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
+  },
+  {
+    "name": "EmojiReact, RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "litepub": "http://litepub.social/ns#",
+          "toot": "http://joinmastodon.org/ns#",
+          "EmojiReact": "litepub:EmojiReact",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "EmojiReact",
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.392Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "http://litepub.social/ns#EmojiReact",
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.392Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "EmojiReact, RSA and Ed25519",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "litepub": "http://litepub.social/ns#",
+          "toot": "http://joinmastodon.org/ns#",
+          "EmojiReact": "litepub:EmojiReact",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "EmojiReact",
+      "proof": {
+        "type": "DataIntegrityProof",
+        "created": "2026-12-05T19:07:49.397Z",
+        "cryptosuite": "eddsa-jcs-2022",
+        "proofPurpose": "assertionMethod",
+        "proofValue": "placeholder-signature-value",
+        "verificationMethod": "https://fedify.example/users/alice#ed25519-key",
+        "@context": [
+          "https://www.w3.org/ns/activitystreams",
+          "https://w3id.org/security/v1",
+          "https://w3id.org/security/data-integrity/v1",
+          "https://gotosocial.org/ns",
+          {
+            "litepub": "http://litepub.social/ns#",
+            "toot": "http://joinmastodon.org/ns#",
+            "EmojiReact": "litepub:EmojiReact",
+            "Emoji": "toot:Emoji"
+          }
+        ]
+      },
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "@context": "https://w3id.org/security/v1",
+        "creator": "https://fedify.example/users/alice#main-key",
+        "created": "2026-12-05T19:07:49.400Z",
+        "type": "RsaSignature2017",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   }
 ]

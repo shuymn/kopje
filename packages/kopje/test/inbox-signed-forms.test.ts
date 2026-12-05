@@ -72,7 +72,7 @@ import { quoteAccept, quoteRequest, quoting } from "./quote-helpers";
 // under its full_context, patched back toward the body as received (docs/mastodon-deviations.md, "Reading inbound
 // activities"; ID-1, VIS-1, RES-2). The fixtures (fixtures/ld-signed/, with the scripts that wrote them) hold each body
 // as its sender wrote it and Mastodon's own reading of it: the corpus is what Mastodon 4.6.11, 4.7.5 and 4.7.7 and
-// Fedify 2.4.5 send; the forms are the bodies whose readings could differ, with what Mastodon's readers applied from each
+// Fedify 2.4.5 and 2.4.6 send; the forms are the bodies whose readings could differ, with what Mastodon's readers applied from each
 // (effects.json). Mastodon's reading is also parsed by Kopje's reader: what Kopje would apply had it read that form.
 
 const AS = "https://www.w3.org/ns/activitystreams";
@@ -82,6 +82,7 @@ type Entry = { name: string; sender?: string; received: Json; reference: string;
 type Effect = { name: string; error?: string; effect: Json & { statuses?: Json[] } };
 
 const corpus = corpusFixture as unknown as Entry[];
+const FEDIFY_SENDERS = ["fedify-2.4.5", "fedify-2.4.6"];
 const forms = new Map((formsFixture as unknown as Entry[]).map((entry) => [entry.name, entry]));
 const effects = new Map((effectsFixture as unknown as Effect[]).map((effect) => [effect.name, effect]));
 
@@ -280,6 +281,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     expect(names("mastodon-4.7.5")).toEqual(mastodonTypes);
     expect(names("mastodon-4.6.11")).toEqual(mastodonTypes);
     expect(names("fedify-2.4.5")).toHaveLength(22);
+    expect(names("fedify-2.4.6")).toEqual(names("fedify-2.4.5"));
     for (const entry of corpus) {
       expect(entry.reference).toBe("mastodon-4.7.7");
       expect(entry.received.signature).toMatchObject({ type: "RsaSignature2017" });
@@ -310,6 +312,8 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
   const DEFINED_OTHERWISE = new Set([
     "fedify-2.4.5 Create(Question), RSA",
     "fedify-2.4.5 EmojiReact, RSA",
+    "fedify-2.4.6 Create(Question), RSA",
+    "fedify-2.4.6 EmojiReact, RSA",
     "mastodon-4.7.5 Update(Person)",
     "mastodon-4.6.11 Update(Person)",
   ]);
@@ -328,15 +332,17 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
   // compaction keeps a value object (which the patch leaves, and neither reads as a count); and it defines EmojiReact
   // as litepub's, which full_context leaves undefined, so the compaction writes it as its IRI (a type neither reads).
   it("Fedify's votersCount and EmojiReact, defined otherwise than full_context: read as Mastodon reads them", async () => {
-    const question = corpus.find((e) => e.name === "Create(Question), RSA")!;
-    expect((mastodonReading(question).object as Json).votersCount).toEqual({
-      type: "xsd:nonNegativeInteger",
-      "@value": 0,
-    });
-    expect(statusOf(await kopje(question)).poll).toMatchObject({ votersCount: null });
-    const react = corpus.find((e) => e.name === "EmojiReact, RSA")!;
-    expect(mastodonReading(react).type).toBe("http://litepub.social/ns#EmojiReact");
-    expect(await kopje(react)).toEqual({ ok: false, reason: "unsupported" });
+    for (const sender of FEDIFY_SENDERS) {
+      const question = corpus.find((e) => e.sender === sender && e.name === "Create(Question), RSA")!;
+      expect((mastodonReading(question).object as Json).votersCount, sender).toEqual({
+        type: "xsd:nonNegativeInteger",
+        "@value": 0,
+      });
+      expect(statusOf(await kopje(question)).poll, sender).toMatchObject({ votersCount: null });
+      const react = corpus.find((e) => e.sender === sender && e.name === "EmojiReact, RSA")!;
+      expect(mastodonReading(react).type, sender).toBe("http://litepub.social/ns#EmojiReact");
+      expect(await kopje(react), sender).toEqual({ ok: false, reason: "unsupported" });
+    }
   });
 
   // Mastodon 4.6.12, 4.7.6 and 5.0 define featuredCollections in an actor's context (mastodon#41728), and full_context
@@ -361,11 +367,16 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
   // the compaction's @graph), and so does Kopje: the count, and the reaction as a favourite (LIKE_TYPES), where
   // Mastodon has no reader for an EmojiReact.
   it("Fedify's votersCount and EmojiReact with a proof: read as received, as Mastodon reads them", async () => {
-    const question = corpus.find((e) => e.name === "Create(Question), RSA and Ed25519")!;
-    expect(question.fallback).toMatch(/^Mastodon::InvalidJsonLdError: contains unsupported/);
-    expect(statusOf(await kopje(question)).poll).toMatchObject({ votersCount: 0 });
-    const react = corpus.find((e) => e.name === "EmojiReact, RSA and Ed25519")!;
-    expect(accepted(await kopje(react))).toMatchObject({ type: "Like", object: "https://kopje.test/ap/o/remote-1" });
+    for (const sender of FEDIFY_SENDERS) {
+      const question = corpus.find((e) => e.sender === sender && e.name === "Create(Question), RSA and Ed25519")!;
+      expect(question.fallback, sender).toMatch(/^Mastodon::InvalidJsonLdError: contains unsupported/);
+      expect(statusOf(await kopje(question)).poll, sender).toMatchObject({ votersCount: 0 });
+      const react = corpus.find((e) => e.sender === sender && e.name === "EmojiReact, RSA and Ed25519")!;
+      expect(accepted(await kopje(react)), sender).toMatchObject({
+        type: "Like",
+        object: "https://kopje.test/ap/o/remote-1",
+      });
+    }
   });
 
   // AR-T2 (ID-6, #1693): Mastodon's Add and Remove carry no id, and are read without one (the Store applies them as
@@ -398,7 +409,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
 
   it("a Fedify activity with a proof is one Mastodon reads as received", async () => {
     const proven = corpus.filter((entry) => entry.received.proof !== undefined);
-    expect(proven).toHaveLength(11);
+    expect(proven).toHaveLength(22);
     for (const entry of proven) {
       expect(entry.fallback, entry.name).toBe("Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features");
       expect(await kopje(entry)).toEqual(await mastodon(entry));
@@ -1898,7 +1909,7 @@ describe("D1 through the inbox: what the received form stores", () => {
 describe("rule (5): an LD-signed activity outside what real senders write is ignored", () => {
   const LD_CONTEXT = { ok: false, reason: "ld-context" };
 
-  it("reads every LD-signed body of the corpus: Mastodon 4.6.11's, 4.7.5's and 4.7.7's, and Fedify 2.4.5's", () => {
+  it("reads every LD-signed body of the corpus: Mastodon 4.6.11's, 4.7.5's and 4.7.7's, and Fedify 2.4.5's and 2.4.6's", () => {
     for (const entry of corpus) {
       expect(ldSignedBodyReadable(entry.received), `${entry.sender} ${entry.name}`).toBe(true);
     }
@@ -2243,13 +2254,20 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       expect(await layered(form(name))).toEqual(await mastodon(form(name)));
     });
 
-    it("Fedify's contexts, identity/v1 before ActivityStreams, with and without a proof", () => {
-      const fedify = corpus.filter((entry) => entry.sender === "fedify-2.4.5");
-      expect(
-        fedify.every((entry) => (entry.received["@context"] as unknown[])[0] === "https://w3id.org/identity/v1"),
-      ).toBe(true);
-      for (const entry of fedify) {
-        expect(ldSignedBodyReadable(entry.received), entry.name).toBe(true);
+    it("Fedify's contexts, identity/v1 before ActivityStreams (2.4.5) or after it (2.4.6), with and without a proof", () => {
+      for (const [sender, first] of [
+        ["fedify-2.4.5", "https://w3id.org/identity/v1"],
+        ["fedify-2.4.6", AS],
+      ]) {
+        const fedify = corpus.filter((entry) => entry.sender === sender);
+        expect(fedify, sender).toHaveLength(22);
+        expect(
+          fedify.every((entry) => (entry.received["@context"] as unknown[])[0] === first),
+          sender,
+        ).toBe(true);
+        for (const entry of fedify) {
+          expect(ldSignedBodyReadable(entry.received), `${sender} ${entry.name}`).toBe(true);
+        }
       }
     });
   });
