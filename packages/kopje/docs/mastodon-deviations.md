@@ -3173,7 +3173,8 @@ and RES-2 in [threat-model.md](threat-model.md))
   (`projectedInbox`, `src/federation/remote-actor.ts:213-226`), as Mastodon 4.7.7 stores `''` for one its Addressable
   parser refuses (`valid_collection_uri`, `process_account_service.rb:223,235-245` at v4.7.7). The parsers differ at
   the edges: Addressable 2.9.2 (4.7.7) keeps a port above 65,535, which Kopje's parser and Addressable 2.10.0 (5.0)
-  refuse. Mastodon 5.0 refuses to create such an account, or to change a
+  refuse, and Addressable 2.10.0 keeps some Kopje refuses (`https://999.999.999.999/inbox`). When its own
+  parser gives `''`, Mastodon 5.0 refuses to create the account, or to change a
   stored one's inbox to `''` (`validates :inbox_url, presence: true`, `app/models/account.rb:135`). Kopje delivers to
   such an actor through its `sharedInbox` when that is usable (`src/domain/deliveries.ts:469-477`), and nothing
   addressed to its personal inbox alone. A blank or absent `inbox` is refused by both (`blankInbox`,
