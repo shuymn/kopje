@@ -3,19 +3,23 @@
 # What Mastodon applies from each entry, with its readers: ActivityPub::ProcessActivityService#call (compaction, 4.7's
 # patch_for_forwarding! where the release has it, ActivityPub::Activity.factory and #perform) run in the reference
 # release's web container on the body as received, from a remote `bob` (the entries' actor) to a local account named on
-# the command line. Its input is compact-in.mjs's output over forms.json's entries, and carried-contexts.rb runs before
+# the command line. Its input is compact-in.mjs's output over forms.mjs's entries, and carried-contexts.rb runs before
 # it, so that each context Mastodon would fetch is served from the copy the input carries and none is fetched or cached
 # (the JSON starts at the first line that is `[`: Sidekiq may log its connection to stdout before it). From
 # packages/kopje, with M2's web container (the local Mastodon v5.0.0 stack):
 #
-#   node test/fixtures/ld-signed/compact-in.mjs test/fixtures/ld-signed/forms.json > effects-in.json
+#   node test/fixtures/ld-signed/forms.mjs > forms-in.json
+#   node test/fixtures/ld-signed/compact-in.mjs forms-in.json > effects-in.json
 #   docker exec -i kmv-m2-web-1 bin/rails runner \
 #     "$(cat test/fixtures/ld-signed/carried-contexts.rb test/fixtures/ld-signed/effects.rb)" <username> \
-#     < effects-in.json | sed -n '/^\[$/,$p' > test/fixtures/ld-signed/effects.json
+#     < effects-in.json | sed -n '/^\[$/,$p' > effects-read.json
 #
-# Nothing is kept: each entry runs in its own transaction, rolled back, with Sidekiq's jobs held in memory and dropped
+# No record is kept: each entry runs in its own transaction, rolled back, with Sidekiq's jobs held in memory and dropped
 # (what they would do later, notifications and fetches, is not observed), and the trends' registration of a status, a
-# tag or a link (Redis counters outside the transaction) made a no-op. The entries' local references (kopje.test)
+# tag or a link (Redis counters outside the transaction) made a no-op. What the run still leaves outside the database's
+# transaction, all of it accepted: Postgres sequences moved on, and in Redis the locks the handlers take and release,
+# delete_upon_arrival keys (each expiring), unlinks of cache keys of statuses that no longer exist, a stoplight entry,
+# and sidekiq-unique-jobs digests of the jobs held in memory, which never run. The entries' local references (kopje.test)
 # are rewritten to records made inside that transaction: the local account, its statuses local-1 and local-2, and its
 # follow request to bob (follows/1; for an entry named for an accepted follow, its follow of bob); bob's own statuses
 # (deleted, pinned, and quoting, whose quote of local-1 is pending), bob2 and, for an Undo, his follow of the local
@@ -27,7 +31,8 @@
 # his display name, fields, the emojis read from his tags or his status's, whether he is locked or discoverable, follows
 # and follow requests, favourites, blocks, reblogs, pins, featured tags, reports, quotes and the seeded quotes whose
 # state changed, removed statuses, follows and follow requests (his, and the local account's of him), and any error the
-# job would raise (Sidekiq then retries it).
+# job would raise (Sidekiq then retries it), and `reference`, the release that applied it. effects.json holds v5.0.0's
+# rows, run as M2's local account quoter, and the rows v4.7.7 wrote, run as alice, for the 154 forms it was run over.
 
 require 'sidekiq/testing'
 Sidekiq::Testing.fake!
@@ -116,7 +121,7 @@ input = JSON.parse($stdin.read)
 CarriedContexts.install(input['contexts'], input['absent'])
 entries = input['entries']
 results = entries.map do |entry|
-  result = { name: entry['name'], sender: entry['sender'] }.compact
+  result = { name: entry['name'], sender: entry['sender'], reference: "mastodon-#{Mastodon::Version}" }.compact
   ActiveRecord::Base.transaction do
     local = Account.find_local!(username)
     bob = remote_account('bob')

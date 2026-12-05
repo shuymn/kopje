@@ -35,9 +35,10 @@ export function jsonValues(value: unknown): number {
   return values;
 }
 
-// patch_for_forwarding!: each member of the body as received but @context and signature, an object into an object and
-// an array element by element, stopping at the first array whose length the compaction changed.
-function patch(received: Json, compacted: Json): void {
+// patch_for_forwarding! (Mastodon 4.7; 5.0 removed it): each member of the body as received but @context and signature,
+// an object into an object and an array element by element, stopping at the first array whose length the compaction
+// changed.
+export function patch(received: Json, compacted: Json): void {
   for (const [key, value] of Object.entries(received)) {
     if (key === "@context" || key === "signature" || value === null || !Object.hasOwn(compacted, key)) {
       continue;
