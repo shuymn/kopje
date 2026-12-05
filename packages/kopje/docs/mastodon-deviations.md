@@ -2997,7 +2997,11 @@ and RES-2 in [threat-model.md](threat-model.md))
   `src/domain/remote-actors.ts`; `test/inbox-actor-collections-url.test.ts`). A body whose compaction passes
   Mastodon's JSON-LD limits, `full_context` holding more values than the sender's context, Mastodon reads as received,
   its `featuredCollections` included, and so does Kopje (`compactedPastLimits` in `src/federation/ld-signed-body.ts`
-  counts that compaction for this body). The owner's `Add` and `Remove` of a
+  counts that compaction for this body). Kopje compacts only an actor's `Update` of itself that names a collection so,
+  before any signature is verified, and only within the 32 contexts a proof's expansion is held to
+  (`PROOF_CONTEXT_LIMIT`, RES-6); a body past them, or one whose compaction raises, it reads as named and keeps the
+  collections URL it has, where Mastodon may read the body as received: Kopje then reads less, and never the received
+  URL. The owner's `Add` and `Remove` of a
   collection still apply, so a collection it removes does not stay on a local member's account, where a later read of
   the owner's collections keeps a collection that holds a local member's row. Accepted, 2026-12-05.
 - A remote status's `url` is the first `Link` of its `url` whose `mediaType` is `text/html`, else its first value (a

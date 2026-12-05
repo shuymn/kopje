@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import jsonld from "jsonld/dist/jsonld.esm.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { KEY_REFRESH_MS } from "../src/domain/inbox";
 import { processInbox } from "../src/federation/inbox";
@@ -92,14 +93,15 @@ const expire = (t: Setup, owner: TestActor) =>
   );
 
 describe("the reading's report of a featuredCollections left undefined (Q4)", () => {
-  const owner = { uri: "https://mastodon.example/users/reader", document: { type: "Person" } } as unknown as TestActor;
+  const uri = "https://mastodon.example/users/reader";
+  const owner = { uri, document: { id: uri, type: "Person" } } as unknown as TestActor;
   const E = `${owner.uri}/featured_collections`;
   const object = (update: Json) => update.object as Json;
 
   it("reports the received value only where the rename comes from the context leaving the name undefined", async () => {
     const old = await ldSignedReading(updateOf(owner, OLD_CONTEXT, { featuredCollections: E }));
     expect(old?.undefinedCollections).toEqual({ received: E });
-    expect(object(old!.body)).toEqual({ type: "Person", "_:featuredCollections": E });
+    expect(object(old!.body)).toEqual({ id: uri, type: "Person", "_:featuredCollections": E });
     // Defined: kept under its name, nothing reported.
     const defined = await ldSignedReading(updateOf(owner, NEW_CONTEXT, { featuredCollections: E }));
     expect(object(defined!.body).featuredCollections).toBe(E);
@@ -112,7 +114,7 @@ describe("the reading's report of a featuredCollections left undefined (Q4)", ()
     const renamed = await ldSignedReading(updateOf(owner, otherwise, { featuredCollections: E }), {
       senderShapes: false,
     });
-    expect(object(renamed!.body)).toEqual({ type: "Person", "_:featuredCollections": E });
+    expect(object(renamed!.body)).toEqual({ id: uri, type: "Person", "_:featuredCollections": E });
     expect(renamed).not.toHaveProperty("undefinedCollections");
   });
 });
@@ -327,5 +329,104 @@ describe("an Update(Person) of that form at Mastodon's limit once compacted (Q4)
     expect(raw.featuredCollections).toBe(asReceived ? received : R);
     expect(raw).not.toHaveProperty("_:featuredCollections");
     expect(await displayName(t, owner)).toBe("Alice :kopje:");
+  });
+});
+
+// The compaction compactedPastLimits runs (jsonld.compact) before any signature is verified: only for an actor's
+// Update of itself that names a collection under a context leaving featuredCollections undefined, and only within
+// PROOF_CONTEXT_LIMIT's 32 contexts (each URL or object of a @context, each type, each value under a key whose
+// definition carries a context), as a proof's expansion.
+describe("the compaction of an Update(Person) of that form before its signature is verified (Q4)", () => {
+  const uri = "https://mastodon.example/users/bounded";
+  const owner = { uri, document: { id: uri, type: "Person" } } as unknown as TestActor;
+  const E = `${uri}/featured_collections`;
+  const compactions = () => vi.spyOn(jsonld, "compact");
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // Fields as Mastodon sends them, each a typed node: one context each.
+  const fields = (count: number) =>
+    Array.from({ length: count }, (_, n) => ({ type: "PropertyValue", name: `field ${n}`, value: `value ${n}` }));
+
+  // OLD_CONTEXT's four entries, the Update and the Person (6), and 26 fields make 32 contexts; 27 make 33.
+  it.each([
+    [26, 1],
+    [27, 0],
+  ])("with %i fields, compacts the body %i times", async (count, compacted) => {
+    expect(OLD_CONTEXT).toHaveLength(4);
+    const spy = compactions();
+    const read = await ldSignedReading(
+      updateOf(owner, OLD_CONTEXT, { featuredCollections: E, attachment: fields(count) }),
+    );
+    expect(spy).toHaveBeenCalledTimes(compacted);
+    // Within the limits or not compacted, the body is read as named and the received URL reported, never adopted.
+    expect(read?.undefinedCollections).toEqual({ received: E });
+  });
+
+  // Ten chains of fourteen nodes under `service`, each typed with the three types the data-integrity, Multikey and
+  // CID contexts give a context of their own, under those contexts: within 1,000 values, past the 32 contexts.
+  it("does not compact a body of nested scoped types and contexts, and keeps the stored URL", async () => {
+    const types = ["DataIntegrityProof", "Multikey", "JsonWebKey"];
+    const chain = (depth: number): Json => (depth === 1 ? { type: types } : { service: chain(depth - 1), type: types });
+    const context = [
+      OLD_CONTEXT[0],
+      "https://www.w3.org/ns/did/v1",
+      "https://www.w3.org/ns/cid/v1",
+      "https://w3id.org/security/data-integrity/v2",
+      "https://w3id.org/security/multikey/v1",
+      ...(OLD_CONTEXT as unknown[]).slice(1),
+    ];
+    const update = updateOf(owner, context, {
+      featuredCollections: E,
+      service: Array.from({ length: 10 }, () => chain(14)),
+    });
+    expect(jsonValues(update)).toBeLessThanOrEqual(1_000);
+    const spy = compactions();
+    const read = await ldSignedReading(update);
+    expect(spy).not.toHaveBeenCalled();
+    expect(read?.undefinedCollections).toEqual({ received: E });
+    expect(object(read!.body)).not.toHaveProperty("featuredCollections");
+  });
+
+  const object = (body: Json) => body.object as Json;
+  const recipients = Array.from({ length: 850 }, (_, n) => `https://mastodon.example/users/r${n}`);
+
+  // Activities whose embedded object names featuredCollections under that context, with 850 recipients (past 1,000
+  // values once compacted), that are no actor's Update of itself naming a collection: read as named, as they were
+  // before the collections URL was kept, with nothing reported and no compaction.
+  it.each([
+    ["a Create(Note)", { type: "Create", object: { id: `${uri}/statuses/1`, type: "Note", featuredCollections: E } }],
+    [
+      "a Create(Note) naming null",
+      { type: "Create", object: { id: `${uri}/statuses/1`, type: "Note", featuredCollections: null } },
+    ],
+    ["a Create of the actor's Person", { type: "Create", object: { id: uri, type: "Person", featuredCollections: E } }],
+    [
+      "an Update of the actor's id typed Note",
+      { type: "Update", object: { id: uri, type: "Note", featuredCollections: E } },
+    ],
+    ["an Update(Note)", { type: "Update", object: { id: `${uri}/statuses/1`, type: "Note", featuredCollections: E } }],
+    [
+      "an Update of another actor",
+      { type: "Update", object: { id: `${uri}-other`, type: "Person", featuredCollections: E } },
+    ],
+    [
+      "an Update(Person) naming null",
+      { type: "Update", object: { id: uri, type: "Person", featuredCollections: null } },
+    ],
+    [
+      "an Update(Person) naming a number",
+      { type: "Update", object: { id: uri, type: "Person", featuredCollections: 1 } },
+    ],
+  ])("reads %s as named", async (_, change) => {
+    const activity = { ...updateOf(owner, OLD_CONTEXT, {}), ...change, cc: recipients };
+    expect(jsonValues(activity)).toBeLessThanOrEqual(1_000);
+    const spy = compactions();
+    const read = await ldSignedReading(activity);
+    expect(spy).not.toHaveBeenCalled();
+    expect(read).not.toHaveProperty("undefinedCollections");
+    expect(object(read!.body)).toHaveProperty("_:featuredCollections");
+    expect(object(read!.body)).not.toHaveProperty("featuredCollections");
   });
 });
