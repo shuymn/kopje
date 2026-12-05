@@ -63,13 +63,17 @@ import { MAX_SEARCH_OFFSET, resolveQuery, searchParams } from "./search";
 
 // /api/v1/accounts: credentials, lookup, search, relationships, follow, follower lists, notes and endorsements.
 
-export const verifyCredentials: ApiHandler = async (c, deps) => {
+export const verifyCredentials: ApiHandler = withParams(async (c, deps, p) => {
+  // allow_nonfunctional (Mastodon 5.0) lets an app read a user who cannot use the API yet; every user AUTH-2 lets
+  // through is functional (domain/accounts.ts CredentialState), so a well-formed value changes nothing. An app token without a user is
+  // refused 422 either way, as Mastodon refuses it.
+  void p.get("allow_nonfunctional");
   const credential = userCredential(c, deps);
   const account = authorized(
     await storeCall(c, deps, (s, b) => s.verifyCredentials(b, { credential, present: present(c) })),
   );
   return account === null ? recordNotFound() : c.json(account);
-};
+});
 
 const VISIBILITIES: readonly string[] = ["public", "unlisted", "private", "direct"];
 const LANGUAGE = /^[a-z]{2,3}$/;
@@ -613,6 +617,9 @@ export const follow: ApiHandler = withParams(async (c, deps, p) => {
     languages,
     now: deps.now(),
   };
+  // ref (Mastodon 5.0) names the client surface the follow came from; Mastodon only counts it in Redis, which no API
+  // shows, so it is read and dropped.
+  void p.get("ref");
   const result = authorized(await storeCall(c, deps, (s, b) => s.follow(b, input)));
   if (result.status === "pending") {
     requestJobsSoon(c, deps);

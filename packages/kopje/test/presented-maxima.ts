@@ -198,7 +198,7 @@ export const HEAP_PEAKS: Record<"timelines" | "groups" | "reports", Peaks> = {
 // An announcement's conservative JSON, in bytes: derivedAnnouncementMaxima's entity (test/announcement-helpers.ts),
 // derived from the caps, which test/announcement-bounds.test.ts asserts. The list holds MAX_LIVE_ANNOUNCEMENTS of them
 // and a stream payload one, double-encoded.
-export const ANNOUNCEMENT_JSON = 248_997;
+export const ANNOUNCEMENT_JSON = 249_022;
 
 // The largest frame a stream socket is sent (stream-hub.ts envelope): STREAM_LIMITS.payloadBytes, the envelope's keys,
 // the longest event and the longest stream. And a stream unit's isolate peak for each streamed kind, in bytes
@@ -211,5 +211,5 @@ export const STREAM_UNIT_PEAKS: Record<"status" | "conversation" | "notification
   status: { rows: 20_339_442.5, objects: 18_179_634, transient: 1_064_884, peak: 39_583_960.5 },
   conversation: { rows: 24_024_775, objects: 22_190_469, transient: 1_064_884, peak: 47_280_128 },
   notification: { rows: 26_887_302.5, objects: 20_607_585, transient: 1_064_884, peak: 48_559_771.5 },
-  announcement: { rows: 7_283_520, objects: 746_991, transient: 1_918_042, peak: 9_948_553 },
+  announcement: { rows: 7_283_520, objects: 747_066, transient: 1_918_042, peak: 9_948_628 },
 };

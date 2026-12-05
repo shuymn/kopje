@@ -203,7 +203,19 @@ export type CredentialAccount = Account & {
     attribution_domains: string[];
     quote_policy: QuotePolicyName;
   };
+  state: CredentialState;
   role: Role;
+};
+
+// REST::CredentialAccountSerializer#state (Mastodon 5.0): whether the user can use the API and, when not, why
+// (User#nonfunctional_reason). Every user AUTH-2 lets through is functional: Kopje has no sign-up to confirm or approve,
+// no disabled or memorial user, and no local account moves.
+type CredentialState = {
+  functional: boolean;
+  confirmed: boolean;
+  approved: boolean;
+  error_code: string | null;
+  error: string | null;
 };
 
 export type Relationship = {
@@ -1124,6 +1136,7 @@ export function credentialAccount(db: Db, accountId: string, present: Present): 
       attribution_domains: presentedAttributionDomains(local.attribution_domains),
       quote_policy: local.default_quote_policy,
     },
+    state: { functional: true, confirmed: true, approved: true, error_code: null, error: null },
     // The OAuth admin has the Owner role with the permissions Kopje serves; every other user the default role.
     role: localRole(db, accountId),
   };
@@ -1235,6 +1248,9 @@ export const userinfo = userReadOperation<{ present: PresentInput }, Userinfo | 
 
 // GET /api/v1/preferences (Mastodon's REST::PreferencesSerializer): the posting defaults the account stores, and
 // Mastodon's defaults for the reading preferences Kopje has no setting for. The language is null when none is set.
+// The displaying preferences say what home shows: the viewer's own posts and own boosts (homeWindow's own stream, and
+// homeRows' own branch for the `user` stream), which a Mastodon 5.0 user gets by turning `display_own_boosts`
+// on, apart from its aggregation of a boost whose original is in home (docs/mastodon-deviations.md, "Home and lists").
 export type Preferences = {
   "posting:default:visibility": Visibility;
   "posting:default:sensitive": boolean;
@@ -1243,6 +1259,8 @@ export type Preferences = {
   "reading:expand:media": "default";
   "reading:expand:spoilers": false;
   "reading:autoplay:gifs": false;
+  "displaying:own:boosts": true;
+  "displaying:own:posts": true;
 };
 
 export const preferences = userReadOperation<object, Preferences | null>((db, _input, { accountId }) => {
@@ -1260,6 +1278,8 @@ export const preferences = userReadOperation<object, Preferences | null>((db, _i
         "reading:expand:media": "default",
         "reading:expand:spoilers": false,
         "reading:autoplay:gifs": false,
+        "displaying:own:boosts": true,
+        "displaying:own:posts": true,
       };
 });
 

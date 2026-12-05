@@ -62,8 +62,10 @@ describe("announcement events on user", () => {
     expect(more).toEqual([]);
     expect(first).toMatchObject({ stream: ["user"], event: "announcement" });
     const listed = await getJson<Record<string, unknown>[]>(h, "/api/v1/announcements", h.users.alice.token);
-    expect(JSON.parse(first!.payload!)).toEqual(unviewed(listed.body[0]!));
-    expect(Object.keys(JSON.parse(first!.payload!) as object)).not.toContain("read");
+    const payload = JSON.parse(first!.payload!) as Record<string, unknown>;
+    expect(payload).toEqual(unviewed(listed.body[0]!));
+    expect(Object.keys(payload)).not.toContain("read");
+    expect(payload).toMatchObject({ reactions_allowed: true });
     await inbox.next((m) => m.event === "announcement");
 
     // A reaction, then its removal: the count goes to 0 with no image.

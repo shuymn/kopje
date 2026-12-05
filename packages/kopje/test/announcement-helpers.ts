@@ -189,6 +189,7 @@ export function derivedAnnouncementMaxima() {
       all_day: false,
       published_at: time,
       updated_at: time,
+      reactions_allowed: true,
       read: false,
       mentions: [],
       statuses: [],

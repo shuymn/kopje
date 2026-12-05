@@ -10,6 +10,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Added
 
+- `/api/v1/preferences` reports `displaying:own:boosts` and `displaying:own:posts`, both true: home shows the user's
+  own posts and boosts ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Home and lists").
+- Mastodon 5.0's new fields: `configuration.collections` in `/api/v2/instance` (the limits a local collection is held
+  to), `state` on the `CredentialAccount` of `verify_credentials` and `update_credentials` (always functional, for
+  an account that passes the credential checks), and `reactions_allowed: true` on announcements, in REST and on the
+  `user` stream. `verify_credentials` reads `allow_nonfunctional` and a follow reads `ref`; a well-formed value of
+  either changes nothing.
 - `GET /api/v1/timelines/home` reads `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and `exclude_replies`, as
   Mastodon 5.0 does. They narrow the window an unfiltered page reads, so a filtered page may be short or empty and its
   `Link` moves on past the window when the window was cut; `exclude_replies` leaves out every reply, and the values
@@ -29,6 +36,10 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - Kopje follows the client API as Mastodon v4.7.7 serves it, the reference release
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md)); it followed v4.7.5.
 - A forwarded LD-signed `Delete` whose `@context` leaves one of its keys undefined is not proven, as in Mastodon 4.7.7.
+- `/api/v2/instance` gives `registrations.oauth` false and the OAuth authorization server metadata
+  `prompt_values_supported` empty, the fields Mastodon 5.0 adds: Kopje has no sign-up and cannot ask for a new sign-in.
+  `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
 
 ### Fixed
 
