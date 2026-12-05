@@ -2192,12 +2192,13 @@ R38 in [visibility.md](visibility.md))
   value and a bare name do not exclude. Mastodon 5.0 excludes on any value but a bare name, `exclude_reblogs=false`
   and `exclude_reblogs=` included.
 - Home's `exclude_quotes` leaves out a status with a quote in any state, and keeps a boost of a quote, as Mastodon 5.0
-  does. Kopje takes the first http(s) URI among the quote properties (`quote`, `_misskey_quote`, `quoteUrl`, `quoteUri`,
-  in that order) and Mastodon the first value (`StatusParser#quote_uri`), so an unusable `quote` beside a usable
-  `_misskey_quote` still stores a quote and the status is left out. Kopje shows a status whose quote properties name no
-  http(s) URI though one is a nonblank, non-Tombstone reference, or whose chosen URI is the status's own, for which it
-  stores no quote and Mastodon does (until that ingestion gap is closed). A Tombstone `quote`, with or without an id, is
-  stored as a deleted quote and left out.
+  does. Both read only the first element of each quote property (`quote`, `_misskey_quote`, `quoteUrl`, `quoteUri`, in
+  that order), never a later element of the same array; Kopje takes the first http(s) URI found and Mastodon the first
+  value or object id found (`StatusParser#quote_uri`), so an unusable `quote` beside a usable `_misskey_quote` still
+  stores a quote and the status is left out. Kopje shows a status whose quote properties name no http(s) URI though one
+  is a nonblank, non-Tombstone reference, or whose chosen URI is the status's own, for which it stores no quote and
+  Mastodon does (until that ingestion gap is closed). A Tombstone `quote`, with or without an id, is stored as a deleted
+  quote and left out.
 
 ### Notification policy
 
