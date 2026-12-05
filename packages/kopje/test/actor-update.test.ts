@@ -261,6 +261,27 @@ describe("Update(Person)", () => {
     expect(suspension?.activity).toMatchObject({ object: { suspended: true, showFeatured: false } });
   });
 
+  // ActivityPub::ActorSerializer's actor_featured_collections term (Mastodon 4.6.12, 4.7.6 and later): a JSON-LD
+  // processor reads the collections URL under FEP-7aa9's IRI, a suspended actor's too.
+  it("defines featuredCollections in its context, in a suspension's Update too", async () => {
+    const h = await setup();
+    expect((await patch(h, { display_name: "Alice A" })).status).toBe(200);
+    const suspension = await runInDurableObject(h.store, (_instance, state) => {
+      const db = new Db(state.storage.sql);
+      db.run("UPDATE local_accounts SET suspended_at = '2026-01-01T00:00:00.000Z'");
+      return moderationUpdate(db, h.users.alice.id, NOW);
+    });
+    for (const activity of [(await updates(h)).at(-1)?.activity, suspension?.activity as Record<string, unknown>]) {
+      const url = (activity as { object: Record<string, unknown> }).object.featuredCollections;
+      expect(typeof url).toBe("string");
+      const [expanded] = await jsonld.expand(activity, { documentLoader: contexts });
+      const object = (
+        expanded?.["https://www.w3.org/ns/activitystreams#object"] as Record<string, unknown>[] | undefined
+      )?.[0];
+      expect(object?.["https://w3id.org/fep/7aa9#featuredCollections"]).toEqual([{ "@id": url }]);
+    }
+  });
+
   it("declares the handle in webfinger with its named context, in a suspension's Update too (FEP-2c59)", async () => {
     const h = await setup();
     expect((await patch(h, { display_name: "Alice A" })).status).toBe(200);
