@@ -446,6 +446,17 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     expect(await statuses(server.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses(stranger)).toEqual([200, 200, 200, 200, 200]);
     await sql(h.store, "DELETE FROM domain_blocks");
+    // A block of the host its actor lives on covers an account stored under another domain (inDomainSql), where
+    // Mastodon 4.7.7 reads the stored domain alone (docs/mastodon-deviations.md, Collections): the owner's refuses it
+    // every document, the member's its authorization.
+    const moved = await fetcher(h, "frank", "canonical.example");
+    await sql(h.store, "UPDATE accounts SET uri = 'https://actor.example/users/frank' WHERE id = ?", moved.id);
+    expect(await statuses(moved.signature)).toEqual([200, 200, 200, 200, 200]);
+    await sql(h.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, 'actor.example')", alice.id);
+    expect(await statuses(moved.signature)).toEqual([404, 404, 404, 404, 404]);
+    await sql(h.store, "UPDATE domain_blocks SET account_id = ?", bob.id);
+    expect(await statuses(moved.signature)).toEqual([200, 200, 200, 200, 404]);
+    await sql(h.store, "DELETE FROM domain_blocks");
     // The member blocks her: only its authorization refuses her.
     await block(h.store, bob.id, eve.id);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 404]);

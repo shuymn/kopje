@@ -1163,6 +1163,13 @@ A pull request that fixes a gap removes the exceptions that cite it.
   rejected when it verifies the authorization and that answers 404, so a peer that re-verified while the owner was
   suspended here would end the membership the local member granted; the document states only the member's own consent.
   Accepted, 2026-12-05.
+- A user's domain block that refuses a fetcher of a local collection's documents (`featured_collections` and its pages,
+  a `FeaturedCollection`, a `FeaturedItem`, and a member's `FeatureAuthorization`, also when the member blocks it)
+  covers the fetcher by its stored domain or by its actor id's host (`inDomainSql`,
+  [visibility.md](visibility.md)), so an account cannot escape a block of the server its actor lives on. Mastodon 4.7.7
+  reads the stored domain alone (`Account::Interactions#blocking_or_domain_blocking?` and `#domain_blocking?`,
+  `app/models/concerns/account/interactions.rb:158-168`), so a fetcher whose actor host alone is blocked is answered
+  404 by Kopje and 200 by Mastodon. Accepted, 2026-12-06.
 - `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
   collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
   `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
