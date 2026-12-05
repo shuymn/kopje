@@ -1382,19 +1382,31 @@ describe("response_mode and lang", () => {
     }
   });
 
-  // Mastodon asks a signed-in user to sign in again for `login` and `create` (oauth/authorizations_controller.rb
-  // require_reauth!); Kopje's user is signed in by Access, so the page is the one without `prompt`, its form the same.
-  it("shows the same consent page whatever prompt says", async () => {
+  // Mastodon first shows a signed-in user a page to sign out and continue for `login` and `create`
+  // (oauth/authorizations_controller.rb require_reauth!); Kopje's user is signed in by Access, so the page is the one
+  // without `prompt`, its headers and form the same.
+  it("shows the same consent page for prompt login, create, an unknown value and a repeat", async () => {
     const h = await withAlice();
     const app = await registerApp(h);
     const assertion = await h.team.assertion();
     const headers = { "cf-access-jwt-assertion": assertion };
-    const plain = await (await h.request(authorizeUrl(app, []), { headers })).text();
-    for (const prompt of ["login", "create"]) {
-      const response = await h.request(authorizeUrl(app, [["prompt", prompt]]), { headers });
-      expect(response.status, prompt).toBe(200);
-      expect(response.headers.get("location"), prompt).toBeNull();
-      expect(await response.text(), prompt).toBe(plain);
+    const plainResponse = await h.request(authorizeUrl(app, []), { headers });
+    const plainHeaders = [...plainResponse.headers];
+    const plain = await plainResponse.text();
+    for (const prompt of [
+      [["prompt", "login"]],
+      [["prompt", "create"]],
+      [["prompt", "bogus"]],
+      [
+        ["prompt", "login"],
+        ["prompt", "create"],
+      ],
+    ] as [string, string][][]) {
+      const label = JSON.stringify(prompt);
+      const response = await h.request(authorizeUrl(app, prompt), { headers });
+      expect(response.status, label).toBe(200);
+      expect([...response.headers], label).toEqual(plainHeaders);
+      expect(await response.text(), label).toBe(plain);
     }
   });
 });

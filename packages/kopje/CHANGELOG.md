@@ -23,7 +23,7 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - A forwarded LD-signed `Delete` whose `@context` leaves one of its keys undefined is not proven, as in Mastodon 4.7.7.
 - `/api/v2/instance` gives `registrations.oauth` false and the OAuth authorization server metadata
   `prompt_values_supported` empty, the fields Mastodon 5.0 adds: Kopje has no sign-up and cannot ask for a new sign-in.
-  `/oauth/authorize` with `prompt=login` or `prompt=create` shows the consent page as without it
+  `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
 
 ### Fixed

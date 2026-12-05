@@ -1567,8 +1567,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `prompt` is not read, the metadata's `prompt_values_supported` is empty and `/api/v2/instance`'s
   `registrations.oauth` is false: nobody signs up through an app (MD-1), and Cloudflare Access, not Kopje, signs the
   user in, so Kopje cannot ask for a new sign-in. With a user signed in to Access, `prompt=login` and `prompt=create`
-  show the consent page as without them. Mastodon 5.0 asks a signed-in user to sign in again for either, sends a
-  signed-out user to sign-up for `create` (`oauth/authorizations_controller.rb:38-61`), lists both in
+  show the consent page as without them. Mastodon 5.0 first shows a signed-in user a page to sign out and continue for
+  either, and sends a signed-out user to its registration page for `create`, where its registration policy applies
+  (`oauth/authorizations_controller.rb:38-61`), lists both in
   `prompt_values_supported` (`app/presenters/oauth_metadata_presenter.rb:72-74`) and gives `registrations.oauth` true
   (`app/serializers/rest/instance_serializer.rb:145`). A user not signed in to Access meets its sign-in first, as for
   every authorization. Accepted, 2026-11-29.
