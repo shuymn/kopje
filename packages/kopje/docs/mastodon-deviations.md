@@ -2937,10 +2937,10 @@ and RES-2 in [threat-model.md](threat-model.md))
   its job applies nothing. Kopje ignores as well an array of such values alone (`[null, null]`), or one under `@nest`,
   a language map or a `@value`, and a `@set` with a value, which Mastodon's library refuses, and one in a body past
   Mastodon's JSON-LD limits, each of which Mastodon reads as received, and so reads less there. Accepted, 2026-11-16.
-- An LD-signed activity is ignored as well (answered 202) where it holds anything Mastodon (3.5 to 4.7.5) and Fedify
+- An LD-signed activity is ignored as well (answered 202) where it holds anything Mastodon (3.5 to 5.0) and Fedify
   2.4.5 do not write (Kopje's own LD-signed deletions are Fedify's): a key with a control character or a line break; a
   key that starts with `@` but is no JSON-LD 1.1 keyword; a context URL named twice in one `@context`; an inline
-  definition in its `@context` other than one Mastodon (4.4 to 4.7.5: `full_context` and its serializers' contexts;
+  definition in its `@context` other than one Mastodon (4.4 to 5.0: `full_context` and its serializers' contexts;
   3.5.0 to 4.2.29 also the olm extension every actor's context carries) or Fedify 2.4.5 (`@fedify/vocab`) writes for
   that name, compared exactly; a type other than a plain term (ASCII letters, digits, `_` and `-`, not starting with a
   digit or `-`) or an absolute IRI with no space or control character; or a proof other than an object, or an array of
@@ -3350,19 +3350,21 @@ in [threat-model.md](threat-model.md))
   Mastodon's status `Delete` (`DeleteSerializer`, `DeleteNoteSerializer` from 4.6) and stamp `Delete`
   (`DeleteQuoteAuthorizationSerializer`, as 4.5.10 to 4.7 write it), each with the `@context` Mastodon writes and the
   keys its serializer and `LinkedDataSignature#sign!` write (`expires` from 4.7.0, judged at the time the request
-  reached the inbox); Kopje's own; Mastodon's and Kopje's status and stamp `Delete` as a Mastodon 4.4 to 4.7 forwards it
+  reached the inbox); Kopje's own; Mastodon's and Kopje's status and stamp `Delete` as a Mastodon 4.4 to 5.0 forwards it
   (a stamp's by `Activity::Delete#revoke_quote`, through the local sharers of the quoting status, with no `forwardable?`
   check; a Mastodon before 4.5.10 drops Mastodon's stamp signature, its `full_context` lacking the stamp's terms),
-  compacted under its `full_context` (`app/helpers/context_helper.rb`); and a `Delete` Fedify 2.4.5 signs with an
-  FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's context and
-  keys, refusing only JSON-LD features it does not support (`json_ld_helper.rb` `unsupported_jsonld_features?`). So a
-  relayed `Delete` from Misskey, or forwarded by a Mastodon whose `full_context` holds a named context, term or
-  definition outside 4.4 to 4.7, is dropped with 202, as Mastodon drops one whose signature does not verify, and an
-  author's own `Delete` in such a form applies but is not forwarded. Adding a profile is a change of its own.
-  Accepted, 2026-11-13. Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with `expires`, judged at
-  receipt (`object_integrity_proof.rb:7`, `:19`). Kopje answers either as a proof that does not verify: no sender of a
-  profile writes them, its verifier (Fedify 2.4.5) does not include the ML-DSA-44 suite although the runtime could
-  verify it, and it judges `expires` at its own clock. Accepted, 2026-11-15.
+  compacted under its `full_context` (`app/helpers/context_helper.rb`; 5.0 forwards one its author sent it as received,
+  and one it received from another server with a verified LD signature compacted without `patch_for_forwarding!`; one
+  carrying an FEP-8b32 proof it forwards as received, which applies only in a form below); and a `Delete` Fedify 2.4.5
+  signs with an FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's
+  context and keys, refusing only JSON-LD features it does not support (`json_ld_helper.rb`
+  `unsupported_jsonld_features?`). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose `full_context`
+  holds a named context, term or definition outside 4.4 to 5.0, is dropped with 202, as Mastodon drops one whose
+  signature does not verify, and an author's own `Delete` in such a form applies but is not forwarded. Adding a profile
+  is a change of its own. Accepted, 2026-11-13. Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with
+  `expires`, judged at receipt (`object_integrity_proof.rb:7`, `:19`). Kopje answers either as a proof that does not
+  verify: no sender of a profile writes them, its verifier (Fedify 2.4.5) does not include the ML-DSA-44 suite although
+  the runtime could verify it, and it judges `expires` at its own clock. Accepted, 2026-11-15.
 - The local boosts still get their `Undo(Announce)`, after the forwarded `Delete` in each lane; Mastodon's
   `RemoveStatusService` sends none for them.
 

@@ -462,7 +462,7 @@ describe("ldSignedBodyReadable's tables", () => {
   });
 
   // context-maps.json is each Mastodon release's CONTEXT_EXTENSION_MAP from 3.5.0 to 4.3.x (context-maps.rb), whose
-  // parts every serializer writes inline: MASTODON_CONTEXT_TERMS (4.4 to 4.7.5) holds each definition but the olm
+  // parts every serializer writes inline: MASTODON_CONTEXT_TERMS (4.4 to 5.0) holds each definition but the olm
   // extension, which MASTODON_OLM_TERMS holds, and rule (5) reads a body under each release's whole map.
   it("every inline definition Mastodon 3.5 to 4.3 writes is one rule (5) admits", () => {
     const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));

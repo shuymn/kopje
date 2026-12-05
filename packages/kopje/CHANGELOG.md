@@ -8,6 +8,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Fixed
+
+- A status's or a quote's stamp `Delete` that a Mastodon 4.6.12, 4.7.6 or later forwards is applied. Those releases add
+  `featuredCollections` to the context they compact a forwarded activity under (mastodon#41728), and Kopje refused the
+  term, so such a `Delete` was dropped; Mastodon 5.0's forward of an LD-signed `Delete` it received from another
+  server, which it no longer patches back (`to` as `as:Public`), is applied too (#1966).
+
 ## [0.10.2] - 2026-12-04
 
 A patch release, published under the npm dist-tag `latest`. The length of a Delete's author proof, its LD signature's

@@ -149,7 +149,7 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
   },
   // Kopje's stamp Delete (domain/activities.ts stampDeleteActivity; federation/ld-sign.ts).
   kopjeStamp: { form: "fedify", context: [AS, SECURITY], extra: ["to"], object: "iri" },
-  // Mastodon's and Kopje's status and stamp Delete, as a Mastodon (4.4 to 4.7) forwards them: a status's when it holds
+  // Mastodon's and Kopje's status and stamp Delete, as a Mastodon (4.4 to 5.0) forwards them: a status's when it holds
   // a boost or quote of the status, a stamp's when it holds a quote naming the stamp (Activity::Delete#revoke_quote,
   // with no forwardable? check, through the local sharers of the quoting status). ActivityPub::ProcessCollectionService
   // (ProcessActivityService from 4.7) replaces the body with its compaction under full_context (JsonLdHelper#compact,
@@ -158,7 +158,9 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
   // three MASTODON_NAMED_CONTEXTS sequences, then the extension object. The keys of these senders' bodies are all
   // full_context terms (Mastodon's stamp's from 4.5.10, which added its terms), so only the @context changes. A
   // forwarder before 4.5.10 drops the signature of Mastodon's stamp Delete (safe_for_forwarding?): a relay without a
-  // proof.
+  // proof. 5.0 forwards a Delete its author sent it as received (in its author's own profile), and one it received
+  // from another server as the compaction alone, with no patch_for_forwarding! (mastodon#41856): `to` the single value
+  // as:Public, which `extra` admits as a string.
   mastodonForwardedStatus: { form: "mastodon", context: "forwarded", extra: ["to"], object: TOMBSTONE },
   kopjeForwardedStatus: { form: "fedify", context: "forwarded", extra: ["to"], object: TOMBSTONE },
   mastodonForwardedStamp: { form: "mastodon", context: "forwarded", extra: ["to"], object: QUOTE_AUTHORIZATION },

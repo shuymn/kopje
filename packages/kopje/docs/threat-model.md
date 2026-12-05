@@ -144,7 +144,7 @@ against their own instance. TLS is assumed between all parties.
   all, it holds only what real senders write (`senderShaped`, the primary guard, checked before any context is read):
   no key with a control character or a line break, no key that starts with `@` but a JSON-LD 1.1 keyword, no context
   URL twice in one `@context`, an inline definition only as
-  Mastodon or Fedify 2.4.5 writes it for that name (`MASTODON_CONTEXT_TERMS`, 4.4 to 4.7.5; `MASTODON_OLM_TERMS`, the
+  Mastodon or Fedify 2.4.5 writes it for that name (`MASTODON_CONTEXT_TERMS`, 4.4 to 5.0; `MASTODON_OLM_TERMS`, the
   olm extension 3.5.0 to 4.2.29 write in every actor's context; `FEDIFY_CONTEXT_TERMS`; compared exactly), a type only
   as a plain term (ASCII letters, digits, `_` and `-`) or an absolute IRI, and a proof only as Fedify writes one (an
   object, or an array of at most four, `MAX_PROOFS`, of a `@context` and names given strings). Mastodon 3.5 to 4.7.5 and
@@ -327,12 +327,17 @@ against their own instance. TLS is assumed between all parties.
   the object an IRI, the body keys `@context`, `id`, `type`, `actor`, `object`, `to` and `cc`, and a single
   `eddsa-jcs-2022` proof with exactly the keys Fedify's `createProof` writes, no `expires`). An `mldsa44-jcs-2024` proof
   is in no profile: no sender of one writes it, and Fedify 2.4.5's verifier does not include the suite; none is handed
-  to a verifier. Mastodon forwards a body compacted under its `full_context`, so a forwarded profile's `@context` is one
-  release line's named contexts in order (`MASTODON_NAMED_CONTEXTS`: activitystreams and security/v1, then webfinger
-  from 4.6, cid/v1 and webfinger from 4.7) and one object whose every term is in `MASTODON_CONTEXT_TERMS` with a
-  definition some release gave it: the union of `full_context` in `app/helpers/context_helper.rb` at every release tag
-  from v4.4.0 to v4.7.5, none of whose terms, nor any webfinger or cid/v1 defines, is or aliases one the decision reads
-  (cid/v1's scoped contexts apply only under keys and types a profile body cannot have). A Mastodon before 4.5.10, whose
+  to a verifier. Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a forwarded profile's
+  `@context` is one release line's named contexts in order (`MASTODON_NAMED_CONTEXTS`: activitystreams and
+  security/v1, then webfinger from 4.6, cid/v1 and webfinger from 4.7) and one object whose every term is in
+  `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
+  `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
+  webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
+  types a profile body cannot have). Mastodon 5.0 forwards a `Delete` its author sent it as received, in the author's
+  profile, and one it received from another server with a verified LD signature as that compaction without
+  `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an FEP-8b32 proof it forwards as
+  received, which a profile admits only in a proved sender's form (a proof with `expires`, or beside an LD signature,
+  is in none). A Mastodon before 4.5.10, whose
   `full_context` lacks the stamp's terms, forwards Mastodon's stamp `Delete` without its signature
   (`safe_for_forwarding?`): a relay without a proof. In a profile the `@context` is deep-equal to the sender's (or,
   forwarded, in that form), every URL in it preloaded, and every key at every level is one the sender writes (`type` the
@@ -373,8 +378,9 @@ against their own instance. TLS is assumed between all parties.
   verified; the drop of a relayed `Delete` of an actor and of a forwarded reply or edit whose signer owns its key,
   stored or fetched, nothing written, and the 401 for one whose signer does not own its key, is local, or whose actor is
   local), `test/author-proof.test.ts` (each profile built by its sender's code, the forwarded ones from a fixture
-  derived from the sender's source with only the `@context` replaced (the `full_context` of v4.5.21, v4.6.11 and
-  v4.7.5), Mastodon's Ruby compaction not run; Mastodon 4.7's `expires` hashed as `sign!` hashes it; a refusal for each
+  derived from the sender's source with only the `@context` replaced (the `full_context` of v4.5.21, v4.6.11, v4.6.13,
+  v4.7.5 and v4.7.7), and Mastodon 5.0's forward of a forwarded one compacted by jsonld.js, Mastodon's Ruby compaction
+  not run; Mastodon 4.7's `expires` hashed as `sign!` hashes it; a refusal for each
   profile check above that Fedify alone would pass (the named contexts out of order, missing or repeated, an `expires`
   not in `sign!`'s form or on Fedify's signature), and for the JSON-LD type, signature, proof and context confusion
   cases; an `expires` earlier than the request refused before Fedify runs, one equal to it passing; an FEP-8b32 proof
