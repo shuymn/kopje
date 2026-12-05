@@ -14,7 +14,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -122,6 +122,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -153,7 +157,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -261,6 +265,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -292,7 +300,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -400,6 +408,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -431,7 +443,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -539,6 +551,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -570,7 +586,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -678,6 +694,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -709,7 +729,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -817,6 +837,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -848,7 +872,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -956,6 +980,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -988,7 +1016,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1096,6 +1124,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1130,7 +1162,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1238,6 +1270,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1277,7 +1313,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1385,6 +1421,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1423,7 +1463,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1531,6 +1571,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1564,7 +1608,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1672,6 +1716,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1711,7 +1759,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1819,6 +1867,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1858,7 +1910,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1966,6 +2018,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2009,7 +2065,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2117,6 +2173,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2158,7 +2218,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2266,6 +2326,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2305,7 +2369,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2413,6 +2477,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2448,7 +2516,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2556,6 +2624,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2589,7 +2661,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2697,6 +2769,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2730,7 +2806,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2838,6 +2914,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2877,7 +2957,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2985,6 +3065,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3078,7 +3162,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3186,6 +3270,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3293,7 +3381,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3401,6 +3489,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3508,7 +3600,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3616,6 +3708,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3725,7 +3821,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3833,6 +3929,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3941,7 +4041,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4049,6 +4149,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -4163,7 +4267,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4271,6 +4375,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -4390,7 +4498,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4498,6 +4606,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -4622,7 +4734,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4730,6 +4842,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -4788,7 +4904,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4896,6 +5012,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6290,7 +6410,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -6389,7 +6509,7 @@
         "created": "2026-11-16T12:00:00Z"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -6430,7 +6550,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6538,6 +6658,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6612,7 +6736,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6720,6 +6844,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6795,7 +6923,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6903,6 +7031,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7002,7 +7134,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7110,6 +7242,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7179,7 +7315,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7287,6 +7423,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7355,7 +7495,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7463,6 +7603,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7515,7 +7659,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7623,6 +7767,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7663,7 +7811,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7771,6 +7919,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7829,7 +7981,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7937,6 +8089,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7987,7 +8143,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8095,6 +8251,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8129,7 +8289,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8237,6 +8397,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8268,7 +8432,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8376,6 +8540,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8408,7 +8576,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8517,6 +8685,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -8548,7 +8720,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::CollidingKeywords: colliding keywords: @id already exists in result"
   },
   {
@@ -8630,7 +8802,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8738,6 +8910,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8856,7 +9032,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8964,6 +9140,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9077,7 +9257,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9185,6 +9365,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9301,7 +9485,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9409,6 +9593,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9463,7 +9651,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9571,6 +9759,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9604,7 +9796,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9712,6 +9904,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9755,7 +9951,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9864,6 +10060,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -9899,7 +10099,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9918,7 +10118,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9937,7 +10137,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9978,7 +10178,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10086,6 +10286,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10161,7 +10365,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10269,6 +10473,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10337,7 +10545,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10445,6 +10653,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10498,7 +10710,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10606,6 +10818,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10643,7 +10859,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10751,6 +10967,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10787,7 +11007,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10895,6 +11115,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10956,7 +11180,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -11064,6 +11288,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -11138,7 +11366,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -11246,6 +11474,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -11315,7 +11547,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -11423,6 +11655,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -11491,7 +11727,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -11599,6 +11835,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -11672,7 +11912,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -11780,6 +12020,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -11826,7 +12070,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -11934,6 +12178,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -11965,7 +12213,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -12073,6 +12321,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -12104,7 +12356,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -12213,6 +12465,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -12239,7 +12495,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::LoadingRemoteContextFailed: loading remote context failed: https://unknown.example/context.jsonld: failed to connect: No address for unknown.example on https://unknown.example/context.jsonld"
   },
   {
@@ -12257,7 +12513,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidLocalContext: invalid local context: must be a URL, JSON object or array of same: [\"https://w3id.org/security/v1\"]"
   },
   {
@@ -12339,7 +12595,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -12447,6 +12703,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -12563,7 +12823,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -12671,6 +12931,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -12788,7 +13052,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -12896,6 +13160,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -12996,7 +13264,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -13104,6 +13372,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -13211,7 +13483,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -13319,6 +13591,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -13427,7 +13703,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -13535,6 +13811,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -13644,7 +13924,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -13752,6 +14032,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -13863,7 +14147,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -13971,6 +14255,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14082,7 +14370,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -14190,6 +14478,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14243,7 +14535,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -14351,6 +14643,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14390,7 +14686,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -14498,6 +14794,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14535,7 +14835,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -14643,6 +14943,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14684,7 +14988,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -14792,6 +15096,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14833,7 +15141,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -14941,6 +15249,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -14980,7 +15292,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15088,6 +15400,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -15127,7 +15443,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15235,6 +15551,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -15276,7 +15596,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15384,6 +15704,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -15420,7 +15744,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15528,6 +15852,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -15563,7 +15891,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15671,6 +15999,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -15709,7 +16041,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15817,6 +16149,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -15860,7 +16196,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -15968,6 +16304,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -16011,7 +16351,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -16119,6 +16459,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -16158,7 +16502,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -16266,6 +16610,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -17292,7 +17640,7 @@
         "x"
       ]
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -18289,7 +18637,7 @@
         "x"
       ]
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -18324,7 +18672,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -18353,7 +18701,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidTypeValue: invalid type value: @type value must be a string or array of strings: 5"
   },
   {
@@ -18379,7 +18727,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidLanguageMapValue: invalid language map value: Expected 5 to be a string"
   },
   {
@@ -18403,7 +18751,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'toot:followers' confused with prefix 'toot'"
   },
   {
@@ -18427,7 +18775,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -18535,6 +18883,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -18584,7 +18936,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -18693,6 +19045,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -18735,7 +19091,7 @@
         "@graph": []
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -18761,7 +19117,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidIdValue: invalid @id value: value of @id must be a string or hash if framing: nil"
   },
   {
@@ -18789,7 +19145,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidTypeValue: invalid type value: @type value must be a string or array of strings: nil"
   },
   {
@@ -18817,7 +19173,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidTypeValue: invalid type value: @type value must be a string or array of strings: nil"
   },
   {
@@ -18845,7 +19201,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'toot:Foo' confused with prefix 'toot'"
   },
   {
@@ -18873,7 +19229,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'schema:Foo' confused with prefix 'schema'"
   },
   {
@@ -18899,7 +19255,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidTypeValue: invalid type value: @type value must be a string or array of strings: 5"
   },
   {
@@ -18926,7 +19282,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidLanguageTaggedValue: invalid language-tagged value: when @language is used, @value must be a string: {\"@value\" => 5, \"@language\" => \"en\"}"
   },
   {
@@ -18952,7 +19308,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidIdValue: invalid @id value: value of @id must be a string or hash if framing: nil"
   },
   {
@@ -19976,7 +20332,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -20676,7 +21032,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -21661,7 +22017,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -21689,7 +22045,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -21797,6 +22153,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -21844,7 +22204,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -21952,6 +22312,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -21999,7 +22363,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidTypeValue: invalid type value: @type value must be a string or array of strings: nil"
   },
   {
@@ -22027,7 +22391,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidIdValue: invalid @id value: value of @id must be a string or hash if framing: nil"
   },
   {
@@ -22055,7 +22419,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -22163,6 +22527,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -22214,7 +22582,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -22322,6 +22690,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -22372,7 +22744,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -22480,6 +22852,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -22521,7 +22897,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -22629,6 +23005,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -22667,7 +23047,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -22775,6 +23155,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -22864,7 +23248,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -22972,6 +23356,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -23090,7 +23478,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -23198,6 +23586,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -23269,7 +23661,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -23377,6 +23769,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -23418,7 +23814,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -23526,6 +23922,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -23594,7 +23994,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -23702,6 +24102,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -23830,7 +24234,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -23938,6 +24342,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -24040,7 +24448,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -24148,6 +24556,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -24301,7 +24713,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -24409,6 +24821,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -24591,7 +25007,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -24699,6 +25115,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -24834,7 +25254,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -24942,6 +25362,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -25047,7 +25471,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -25155,6 +25579,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -25287,7 +25715,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -25395,6 +25823,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -25466,7 +25898,7 @@
         "@value": null
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -25574,6 +26006,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -25614,7 +26050,7 @@
         "@language": "en"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -25722,6 +26158,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -25762,7 +26202,7 @@
         "@set": []
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -25870,6 +26310,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -25913,7 +26357,7 @@
         }
       ]
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -26022,6 +26466,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -26064,7 +26512,7 @@
         "proofValue": "z3placeholder"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -26145,7 +26593,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -26253,6 +26701,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -26367,7 +26819,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -26475,6 +26927,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -26609,7 +27065,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -26717,6 +27173,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -26855,7 +27315,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -26963,6 +27423,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -27087,7 +27551,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -27195,6 +27659,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -27317,7 +27785,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -27425,6 +27893,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -27529,7 +28001,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -27637,6 +28109,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -27723,7 +28199,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -27831,6 +28307,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -27889,7 +28369,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -27997,6 +28477,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -28088,7 +28572,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'schema:quoted' confused with prefix 'schema'"
   },
   {
@@ -28121,7 +28605,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidTypeMapping: invalid type mapping: unknown mapping for '@type': \"http://www.w3.org/2001/XMLSchema#boolean\" on term \"sensitive\""
   },
   {
@@ -28145,7 +28629,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -28253,6 +28737,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -28299,7 +28787,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -28407,6 +28895,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -28452,7 +28944,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -28560,6 +29052,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -28609,7 +29105,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -28717,6 +29213,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -28775,7 +29275,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -28883,6 +29383,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -28940,7 +29444,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'toot:key' confused with prefix 'toot'"
   },
   {
@@ -28967,7 +29471,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'toot:proof' confused with prefix 'toot'"
   },
   {
@@ -28991,7 +29495,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -29099,6 +29603,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -29142,7 +29650,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -29250,6 +29758,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -29293,7 +29805,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -29401,6 +29913,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -29447,7 +29963,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidIdValue: invalid @id value: value of @id must be a string or hash if framing: 5"
   },
   {
@@ -29470,7 +29986,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -29578,6 +30094,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -29619,7 +30139,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -29727,6 +30247,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -29771,7 +30295,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -29879,6 +30403,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -29924,7 +30452,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -30032,6 +30560,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -30083,7 +30615,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -30191,6 +30723,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -30241,7 +30777,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -30349,6 +30885,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -30390,7 +30930,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -30498,6 +31038,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -30542,7 +31086,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'as://client' confused with prefix 'as'"
   },
   {
@@ -30566,7 +31110,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::IRIConfusedWithPrefix: IRI confused with prefix: Absolute IRI 'wf:followers' confused with prefix 'wf'"
   },
   {
@@ -30592,7 +31136,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -30700,6 +31244,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -30745,7 +31293,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -30854,6 +31402,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -30866,7 +31418,7 @@
         "actor": "https://mastodon.example/users/bob",
         "object": "https://kopje.test/ap/users/alice"
       },
-      "instrument": "_:g7040",
+      "instrument": "_:g6336",
       "signature": {
         "type": "RsaSignature2017",
         "creator": "https://mastodon.example/users/bob#main-key",
@@ -30898,7 +31450,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31006,6 +31558,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31051,7 +31607,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31159,6 +31715,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31204,7 +31764,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31312,6 +31872,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31357,7 +31921,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31465,6 +32029,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31510,7 +32078,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31618,6 +32186,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31663,7 +32235,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31771,6 +32343,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31818,7 +32394,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -31926,6 +32502,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -31977,7 +32557,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -32085,6 +32665,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -32132,7 +32716,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -32240,6 +32824,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -32283,7 +32871,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -32391,6 +32979,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -32437,7 +33029,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -32545,6 +33137,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -32591,7 +33187,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -32699,6 +33295,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -32748,7 +33348,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -32856,6 +33456,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -32907,7 +33511,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "JSON::LD::JsonLdError::InvalidLanguageMapValue: invalid language map value: Expected 5 to be a string"
   },
   {
@@ -32933,7 +33537,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -33041,6 +33645,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -33088,7 +33696,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -33196,6 +33804,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -33924,7 +34536,7 @@
         "x"
       ]
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -34032,6 +34644,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -35731,7 +36347,7 @@
         "x"
       ]
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: has too many nodes"
   },
   {
@@ -35762,7 +36378,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -35870,6 +36486,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -35925,7 +36545,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36033,6 +36653,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -36080,7 +36704,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36188,6 +36812,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -36229,7 +36857,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36337,6 +36965,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -36378,7 +37010,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36486,6 +37118,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -36530,7 +37166,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36638,6 +37274,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -36693,7 +37333,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36801,6 +37441,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -36858,7 +37502,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -36966,6 +37610,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37011,7 +37659,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -37119,6 +37767,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37164,7 +37816,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -37272,6 +37924,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37314,7 +37970,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -37422,6 +38078,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37463,7 +38123,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -37571,6 +38231,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37612,7 +38276,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -37720,6 +38384,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37762,7 +38430,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -37870,6 +38538,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -37912,7 +38584,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38020,6 +38692,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38062,7 +38738,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38170,6 +38846,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38212,7 +38892,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38320,6 +39000,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38362,7 +39046,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38470,6 +39154,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38513,7 +39201,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38621,6 +39309,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38668,7 +39360,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38776,6 +39468,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38819,7 +39515,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -38927,6 +39623,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -38970,7 +39670,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39078,6 +39778,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -39124,7 +39828,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39232,6 +39936,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -39277,7 +39985,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39385,6 +40093,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -39430,7 +40142,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39538,6 +40250,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -39580,7 +40296,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39688,6 +40404,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -39731,7 +40451,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39839,6 +40559,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -39881,7 +40605,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -39989,6 +40713,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40031,7 +40759,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -40139,6 +40867,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40181,7 +40913,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -40289,6 +41021,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40331,7 +41067,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -40439,6 +41175,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40482,7 +41222,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -40590,6 +41330,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40633,7 +41377,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -40741,6 +41485,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40784,7 +41532,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -40892,6 +41640,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -40935,7 +41687,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41043,6 +41795,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41086,7 +41842,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41194,6 +41950,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41238,7 +41998,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41346,6 +42106,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41390,7 +42154,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41498,6 +42262,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41542,7 +42310,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41650,6 +42418,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41692,7 +42464,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41800,6 +42572,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41841,7 +42617,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -41949,6 +42725,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -41995,7 +42775,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42103,6 +42883,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -42150,7 +42934,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42258,6 +43042,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -42305,7 +43093,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42413,6 +43201,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -42456,7 +43248,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42564,6 +43356,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -42617,7 +43413,7 @@
         "tag": []
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42663,7 +43459,7 @@
       "kind": "Create",
       "object": "https://kopje.test/ap/o/local-1"
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42714,7 +43510,7 @@
         "aud": ["https://mastodon.example/users/bob/followers"]
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42764,7 +43560,7 @@
         "object": "https://mastodon.example/users/bob"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
       "id": "https://mastodon.example/users/bob/activities/124",
@@ -42790,7 +43586,7 @@
         "type": "as:Follow"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
       "id": "https://mastodon.example/users/bob/activities/19",
@@ -42820,7 +43616,7 @@
         "type": "QuoteRequest"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -42856,7 +43652,7 @@
         "type": "QuoteRequest"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",

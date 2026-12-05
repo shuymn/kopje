@@ -368,7 +368,11 @@ export function upsertRemoteActor(
 // (ACCOUNT_STALE_MS's clock, as Mastodon's last_webfingered_at is set at every processing), so the stale-author refresh
 // does not read a peer's cached document back over it; remote_keys.fetched_at only with `fetched`, so a key's trust
 // still runs from the last fetched document (KEY_REFRESH_MS). A profile alone never creates an account: with no row
-// stored, it is 'superseded'.
+// stored, it is 'superseded'. keepsCollections: the profile is an LD-signed one whose sender's context left
+// featuredCollections undefined while it named a collection (Q4, ReceiveInput.keepsCollections), so it carries none:
+// its document takes the collections URL of `fetched` when the request fetched the actor's document (its absence
+// included), else the stored row's, where Mastodon 4.7.7 clears it (docs/mastodon-deviations.md). Every other member
+// is the profile's.
 export function upsertEmbeddedActor(
   db: Db,
   profile: RemoteProfileInput,
@@ -376,20 +380,24 @@ export function upsertEmbeddedActor(
   origin: string,
   now: number,
   expected: DocumentRevision,
+  keepsCollections = false,
 ): StoredActor | "superseded" | undefined {
-  return storeActor(db, profile, fetched, origin, now, expected);
+  return storeActor(db, profile, fetched, origin, now, expected, keepsCollections ? (fetched?.raw ?? null) : undefined);
 }
 
 // upsertRemoteActor's store, of a document's profile with `protocol`, its keys and inboxes, or with none (the stored
-// row's kept).
+// row's kept). keptCollectionsSource: the document whose collections URL the profile's document takes
+// (upsertEmbeddedActor), null for the stored row's; undefined keeps the profile's own.
 function storeActor(
   db: Db,
-  actor: RemoteProfileInput,
+  profile: RemoteProfileInput,
   protocol: Protocol | null,
   origin: string,
   now: number,
   expected?: DocumentRevision,
+  keptCollectionsSource?: string | null,
 ): StoredActor | "superseded" | undefined {
+  let actor = profile;
   if (
     originOf(actor.uri) === origin ||
     db.first("SELECT 1 AS x FROM accounts WHERE uri = ? AND domain IS NULL", actor.uri) !== undefined ||
@@ -406,6 +414,9 @@ function storeActor(
       refreshRouting(db, frozen.id, protocol);
     }
     return { ...frozen, syncWaiting: false, frozen: true };
+  }
+  if (keptCollectionsSource !== undefined) {
+    actor = { ...actor, raw: withCollections(actor.raw, keptCollectionsSource ?? storedRaw(db, actor.uri)) };
   }
   const published = actor.published === null ? NaN : Date.parse(actor.published);
   const createdAt = new Date(Number.isNaN(published) || published > now ? now : published).toISOString();
@@ -554,6 +565,20 @@ function storeActor(
   const listed = Object.values(collections).some((url) => url !== null);
   const ownWaiting = (listed || pending) && requestCollectionSync(db, row.id, now);
   return { ...row, syncWaiting: ownWaiting || holderWaiting, frozen: false };
+}
+
+// A remote actor's stored document, or null.
+function storedRaw(db: Db, uri: string): string | null {
+  return (
+    db.first<{ raw: string | null }>("SELECT raw FROM accounts WHERE uri = ? AND domain IS NOT NULL", uri)?.raw ?? null
+  );
+}
+
+// The document `raw` with the collections URL `source` names (actorCollections), none when it names none.
+function withCollections(raw: string, source: string | null): string {
+  const { featuredCollections: _, ...document } = JSON.parse(raw) as Record<string, unknown>;
+  const kept = actorCollections(source).featuredCollections;
+  return JSON.stringify(kept === null ? document : { ...document, featuredCollections: kept });
 }
 
 // The id of the account a move named `id` (namedMove's href, or null) resolves to, for the account `self`: the stored

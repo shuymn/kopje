@@ -48,6 +48,9 @@ const CONTEXT = [
     showMedia: "toot:showMedia",
     showRepliesInMedia: "toot:showRepliesInMedia",
     ...INTERACTION_POLICIES_TERMS,
+    // As ActivityPub::ActorSerializer's actor_featured_collections names it from Mastodon 4.6.12 and 4.7.6
+    // (mastodon#41728), and the actor endpoint's context does.
+    featuredCollections: { "@id": "https://w3id.org/fep/7aa9#featuredCollections", "@type": "@id" },
   },
 ];
 

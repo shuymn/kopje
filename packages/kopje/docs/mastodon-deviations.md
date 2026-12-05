@@ -2784,14 +2784,15 @@ and RES-2 in [threat-model.md](threat-model.md))
   (1,000 values; no `@graph`, `@included` or `@reverse`) or the compaction refuse it, patched toward the body as
   received (`JsonLdHelper#patch_for_forwarding!`): under each key the two share, a one-element array the compaction made
   a single value is an array again, and `as:Public` is the public collection's IRI again. Checked against Mastodon
-  4.7.5's own pipeline and readers: what Mastodon 4.6.11 and 4.7.5 LD-sign (Create and Update of a Note and a Question,
-  Delete of a Note, Announce and its Undo, `Update(Person)`, Delete of an account, Add and Remove of a featured hashtag,
-  Move, QuoteRequest, FeatureRequest, and the Delete of a quote's and of a collection item's stamp) and Fedify 2.4.5's
-  Create of a Note and of a Question, `Update(Person)`, Follow, Like, Announce, Undo, Delete, Accept, Block and
-  EmojiReact, with and without an FEP-8b32 proof, Kopje reads as Mastodon reads them. Mastodon's reading of each is the
-  body as received but for Fedify's `votersCount` and `EmojiReact` without a proof, names Fedify's context defines
-  otherwise than `full_context`, which neither reads (below); a Fedify activity with a proof Mastodon reads as received,
-  and so does Kopje, which reads an `EmojiReact` as a favourite, as it does unsigned, where Mastodon has no reader for
+  4.7.7's own pipeline and readers: what Mastodon 4.6.11, 4.7.5 and 4.7.7 LD-sign (Create and Update of a Note and a
+  Question, Delete of a Note, Announce and its Undo, `Update(Person)`, Delete of an account, Add and Remove of a
+  featured hashtag, Move, QuoteRequest, FeatureRequest, and the Delete of a quote's and of a collection item's stamp)
+  and Fedify 2.4.5's Create of a Note and of a Question, `Update(Person)`, Follow, Like, Announce, Undo, Delete, Accept,
+  Block and EmojiReact, with and without an FEP-8b32 proof, Kopje reads as Mastodon reads them. Mastodon's reading of
+  each is the body as received but for Fedify's `votersCount` and `EmojiReact` without a proof, names Fedify's context
+  defines otherwise than `full_context`, which neither reads (below), and the `featuredCollections` of Mastodon 4.6.11's
+  and 4.7.5's `Update(Person)` (below); a Fedify activity with a proof Mastodon reads as received, and so does Kopje,
+  which reads an `EmojiReact` as a favourite, as it does unsigned, where Mastodon has no reader for
   one. The fixtures and their capture scripts are in `test/fixtures/ld-signed/` (`test/inbox-signed-forms.test.ts`). The
   activity's `type` and its embedded object's (an `Undo`'s, a `Reject`'s or an `Accept`'s) given as an absolute IRI
   (a compact one such as `as:Follow` is ignored, below) are read as the name the compaction gives them, as Mastodon
@@ -2982,8 +2983,27 @@ and RES-2 in [threat-model.md](threat-model.md))
   ignored; an inline name of the sender's own given a key; a prefix named `https`); a status whose context defines
   `sensitive` otherwise (typed `@id` or as a boolean), which is not stored; one whose data-integrity proof names a
   context without ActivityStreams; and one naming a context URL twice or carrying more than four proofs. Every body
-  Mastodon 4.6.11 and 4.7.5 and Fedify 2.4.5 send in the captures passes, and so does each release's actor context from
-  3.5.0 to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
+  Mastodon 4.6.11, 4.7.5 and 4.7.7 and Fedify 2.4.5 send in the captures passes, and so does each release's actor
+  context from 3.5.0 to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
+- An `Update(Person)` that carries a Linked Data signature and whose context leaves `featuredCollections` undefined
+  (Mastodon before 4.6.12 and 4.7.6 names the member in an actor's document with no definition) is read as Mastodon
+  4.7.7 reads it: the compaction writes the member as a blank node's name, which neither reads (mastodon#41728).
+  Mastodon then clears the account's collections URL until it next stores a document that names one, and meanwhile
+  ignores the owner's `Add` and `Remove` of a collection that target its featured collections; such a sender sends this
+  body at every profile edit. Kopje keeps the collections URL: the one the actor's document names when the same request
+  fetched it for its key (none, when it names none), else the stored one. The received URL is never stored, and a
+  received value that names no collection (null, a number, a relative reference) clears the URL, as the member's
+  absence does (`keepingCollections` in `src/federation/inbound.ts`, `upsertEmbeddedActor` in
+  `src/domain/remote-actors.ts`; `test/inbox-actor-collections-url.test.ts`). A body whose compaction passes
+  Mastodon's JSON-LD limits, `full_context` holding more values than the sender's context, Mastodon reads as received,
+  its `featuredCollections` included, and so does Kopje (`compactedPastLimits` in `src/federation/ld-signed-body.ts`
+  counts that compaction for this body). Kopje compacts only an actor's `Update` of itself that names a collection so,
+  before any signature is verified, and only within the 32 contexts a proof's expansion is held to
+  (`PROOF_CONTEXT_LIMIT`, RES-6); a body past them, or one whose compaction raises, it reads as named and keeps the
+  collections URL it has, where Mastodon may read the body as received: Kopje then reads less, and never the received
+  URL. The owner's `Add` and `Remove` of a
+  collection still apply, so a collection it removes does not stay on a local member's account, where a later read of
+  the owner's collections keeps a collection that holds a local member's row. Accepted, 2026-12-05.
 - A remote status's `url` is the first `Link` of its `url` whose `mediaType` is `text/html`, else its first value (a
   string, or a Link's `href`; `urlOf` in `src/federation/remote-status.ts`). Mastodon's `url_to_href`
   (`json_ld_helper.rb:46-61`) takes the first value of a list that begins with a string, and otherwise the first Link

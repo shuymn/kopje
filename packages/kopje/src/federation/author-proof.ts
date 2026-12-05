@@ -356,6 +356,20 @@ function expired(json: Json, receivedAt: number): boolean {
   return typeof expires === "string" && Date.parse(expires) < receivedAt;
 }
 
+// Whether `json`, in an LD-signed profile with an embedded object, gives that object the Delete's own id: the same node
+// described twice, which Mastodon 4.7.7 does not prove when it proves a relay (LinkedDataSignature#verify_actor!,
+// linked_data_signature.rb:14, ambiguous_jsonld_structure?, json_ld_helper.rb:161-177). An FEP-8b32 proof and an
+// object given as an IRI are not checked, as there (ObjectIntegrityProof#verify_actor! calls no such check).
+export function describesItsIdTwice(json: Json): boolean {
+  const matched = profileOf(json);
+  return (
+    matched !== null &&
+    matched.profile.form !== "proof" &&
+    matched.profile.object !== "iri" &&
+    matched.object === json.id
+  );
+}
+
 // Whether the body carries an author proof at all (an LD signature or an FEP-8b32 proof), valid or not.
 export function hasAuthorProof(json: Json): boolean {
   return (json.signature !== undefined && json.signature !== null) || (json.proof !== undefined && json.proof !== null);

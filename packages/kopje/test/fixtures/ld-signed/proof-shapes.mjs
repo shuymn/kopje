@@ -6,7 +6,7 @@
 //
 //   node test/fixtures/ld-signed/proof-shapes-in.mjs > proof-shapes-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
-//     ghcr.io/mastodon/mastodon:v4.7.5 exec ruby /f/readings.rb /w/proof-shapes-in.json \
+//     ghcr.io/mastodon/mastodon:v4.7.7 exec ruby /f/readings.rb /w/proof-shapes-in.json \
 //     > test/fixtures/ld-signed/proof-shapes.json
 //
 // proof-shapes-in.json carries Fedify's preloaded copy of each context the bodies name, which the script serves in

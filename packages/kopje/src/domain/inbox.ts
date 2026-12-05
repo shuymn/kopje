@@ -397,6 +397,10 @@ export type ReceiveInput = {
   // inboxes (upsertEmbeddedActor). null: an embedded actor the Worker could not read, which applies nothing. Absent:
   // the Update embeds no actor, and `actor`, fetched for it, is stored as for any activity.
   profile?: RemoteProfileInput | null;
+  // An LD-signed profile whose sender's context left featuredCollections undefined while it named a collection (Q4,
+  // federation/inbound.ts keepingCollections): the profile carries none, and the stored collections URL is kept
+  // (upsertEmbeddedActor).
+  keepsCollections?: true;
   // The actor's revision as the Worker read it before it fetched `actor` (inboxGate), the same in every round: the
   // document is stored only while it holds (upsertRemoteActor), so a later round never stores it again.
   actorRevision: DocumentRevision;
@@ -4127,7 +4131,15 @@ function receive(doorbell: Doorbell, db: Db, input: StoreReceiveInput): ReceiveR
     held !== undefined || activity.type === "DeleteActor"
       ? undefined
       : profile !== null
-        ? upsertEmbeddedActor(db, profile, input.actor, origin, now, input.actorRevision)
+        ? upsertEmbeddedActor(
+            db,
+            profile,
+            input.actor,
+            origin,
+            now,
+            input.actorRevision,
+            input.keepsCollections === true,
+          )
         : input.actor !== null
           ? upsertRemoteActor(db, input.actor, origin, now, input.actorRevision)
           : undefined;

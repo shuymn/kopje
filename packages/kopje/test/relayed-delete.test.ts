@@ -1,12 +1,13 @@
 import { signJsonLd } from "@fedify/fedify";
 import { describe, expect, it } from "vitest";
 
+import { processInbox } from "../src/federation/inbox";
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { actorProjection } from "../src/federation/remote-actor";
 import type { StoreStub } from "../src/platform/store-client";
 import { deepest, observeHandOff, SCOPED } from "./actor-witness";
 import { bearer, settle, sql } from "./api-helpers";
-import { countingStore, harness, NOW, offline } from "./app-helpers";
+import { countingStore, harness, inboxDeps, NOW, offline } from "./app-helpers";
 import {
   fepActor,
   MASTODON_46_FORWARDED_CONTEXT,
@@ -455,6 +456,51 @@ describe("a relayed status Delete that does not meet every condition changes not
       await sql(t.store, "SELECT count(*) AS n FROM inbound_retractions WHERE target_uri = ?", status.uri),
     ).toEqual([{ n: 0 }]);
     expect(await sql(t.store, author, bob.uri)).toEqual(before);
+  });
+
+  // A relayed LD-signed Delete whose embedded object has the Delete's own id is not proven, as in Mastodon 4.7.7
+  // (author-proof.ts describesItsIdTwice), before the author's document is fetched; the same Delete with distinct ids
+  // proves.
+  it("drops a relayed Delete whose embedded object has the Delete's own id, and applies it with distinct ids", async () => {
+    const { t, bob, dan } = await world();
+    const status = await note(t, bob);
+    const fetched = t.web.fetched.length;
+    await dropped(
+      t,
+      bob,
+      dan,
+      await ldSigned(mastodonDelete(bob, status.uri, status.uri), bob),
+      status.uri,
+      "proof-invalid",
+    );
+    expect(t.web.fetched.slice(fetched).filter((url) => url === bob.uri)).toEqual([]);
+    expect(await t.post(dan, await ldSigned(mastodonDelete(bob, status.uri, `${status.uri}#delete`), bob))).toBe(202);
+    await settle(t.store);
+    expect(await stored(t.store, status.uri)).toBeNull();
+  });
+
+  it("drops such a Delete at a spooled request's replay too", async () => {
+    const { t, bob, dan } = await world();
+    const status = await note(t, bob);
+    const init = await signedInit(dan, "/inbox", await ldSigned(mastodonDelete(bob, status.uri, status.uri), bob), {
+      at: NOW,
+    });
+    const request = {
+      url: "https://kopje.test/inbox",
+      method: "POST",
+      headers: [...new Headers(init.headers)],
+      body: new TextEncoder().encode(init.body as string),
+      receivedAt: NOW,
+    };
+    expect(
+      await processInbox(
+        t.env,
+        inboxDeps(() => t.store, t.web.loader),
+        request,
+        "replay",
+      ),
+    ).toMatchObject({ status: 202, reason: "proof-invalid" });
+    expect(await stored(t.store, status.uri)).toEqual({ visibility: "public", withdrawn: 0 });
   });
 
   it("drops a relay whose signed graph does not assert Delete", async () => {

@@ -68,11 +68,11 @@ import {
 import { jsonValues, mastodonCompaction } from "./ld-compaction";
 import { quoteAccept, quoteRequest, quoting } from "./quote-helpers";
 
-// Activities that carry a Linked Data signature, read as received where Mastodon 4.7.5 reads them as their compaction
+// Activities that carry a Linked Data signature, read as received where Mastodon 4.7.7 reads them as their compaction
 // under its full_context, patched back toward the body as received (docs/mastodon-deviations.md, "Reading inbound
 // activities"; ID-1, VIS-1, RES-2). The fixtures (fixtures/ld-signed/, with the scripts that wrote them) hold each body
-// as its sender wrote it and Mastodon's own reading of it: the corpus is what Mastodon 4.6.11 and 4.7.5 and Fedify
-// 2.4.5 send; the forms are the bodies whose readings could differ, with what Mastodon's readers applied from each
+// as its sender wrote it and Mastodon's own reading of it: the corpus is what Mastodon 4.6.11, 4.7.5 and 4.7.7 and
+// Fedify 2.4.5 send; the forms are the bodies whose readings could differ, with what Mastodon's readers applied from each
 // (effects.json). Mastodon's reading is also parsed by Kopje's reader: what Kopje would apply had it read that form.
 
 const AS = "https://www.w3.org/ns/activitystreams";
@@ -154,7 +154,7 @@ const FORM_4_PARTED = [
   "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment before a query",
 ];
 
-// What Mastodon 4.7.5 applied from a form with its own readers (effects.rb): what bob's activity left, and the error
+// What Mastodon 4.7.7 applied from a form with its own readers (effects.rb): what bob's activity left, and the error
 // its job raised, if any.
 function applied(name: string): Effect {
   const effect = effects.get(name);
@@ -255,7 +255,7 @@ function statusOf(reading: Reading): Json {
 }
 
 describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
-  it("captures every type Mastodon 4.6.11 and 4.7.5 LD-sign and Fedify's activities with and without a proof", () => {
+  it("captures every type Mastodon 4.6.11, 4.7.5 and 4.7.7 LD-sign and Fedify's activities with and without a proof", () => {
     const names = (sender: string) => corpus.filter((entry) => entry.sender === sender).map((entry) => entry.name);
     const mastodonTypes = [
       "Update(Person)",
@@ -276,25 +276,49 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
       "FeatureRequest",
       "Delete(FeatureAuthorization)",
     ];
+    expect(names("mastodon-4.7.7")).toEqual(mastodonTypes);
     expect(names("mastodon-4.7.5")).toEqual(mastodonTypes);
     expect(names("mastodon-4.6.11")).toEqual(mastodonTypes);
     expect(names("fedify-2.4.5")).toHaveLength(22);
     for (const entry of corpus) {
-      expect(entry.reference).toBe("mastodon-4.7.5");
+      expect(entry.reference).toBe("mastodon-4.7.7");
       expect(entry.received.signature).toMatchObject({ type: "RsaSignature2017" });
     }
   });
 
+  // The Update(Person) whose featuredCollections the reading renames, the sender's context leaving it undefined: Kopje
+  // reads it as Mastodon does but for the accepted departure (docs/mastodon-deviations.md): the renamed member dropped,
+  // and the Store told to keep the collections URL it has (keepsCollections).
+  const KEEPS_COLLECTIONS = new Set(["mastodon-4.7.5 Update(Person)", "mastodon-4.6.11 Update(Person)"]);
+  async function mastodonKept(entry: Entry): Promise<Reading> {
+    const reading = await mastodon(entry);
+    if (!KEEPS_COLLECTIONS.has(`${entry.sender} ${entry.name}`)) {
+      return reading;
+    }
+    const activity = accepted(reading);
+    const { "_:featuredCollections": renamed, ...embedded } = activity.embedded as Json;
+    expect(typeof renamed).toBe("string");
+    return { ...reading, activity: { ...activity, embedded, keepsCollections: true } } as Reading;
+  }
+
   it.each(corpus.map((entry) => [`${entry.sender} ${entry.name}`, entry] as const))("%s", async (_, entry) => {
-    expect(await kopje(entry)).toEqual(await mastodon(entry));
+    expect(await kopje(entry)).toEqual(await mastodonKept(entry));
   });
 
-  // Fedify's two RSA-only bodies name what their contexts define otherwise than full_context, each pinned below.
-  const DEFINED_OTHERWISE = new Set(["Create(Question), RSA", "EmojiReact, RSA"]);
+  // Fedify's two RSA-only bodies name what their contexts define otherwise than full_context, and Mastodon 4.7.5's and
+  // 4.6.11's Update(Person) one full_context defines that their context leaves undefined, each pinned below.
+  const DEFINED_OTHERWISE = new Set([
+    "fedify-2.4.5 Create(Question), RSA",
+    "fedify-2.4.5 EmojiReact, RSA",
+    "mastodon-4.7.5 Update(Person)",
+    "mastodon-4.6.11 Update(Person)",
+  ]);
 
   it("Mastodon's reading of every other payload is the body as received", () => {
     // The patch puts back the public collection's IRI and every one-element array the compaction made a single value.
-    for (const entry of corpus.filter((e) => e.fallback === undefined && !DEFINED_OTHERWISE.has(e.name))) {
+    for (const entry of corpus.filter(
+      (e) => e.fallback === undefined && !DEFINED_OTHERWISE.has(`${e.sender} ${e.name}`),
+    )) {
       expect(asReceived(entry), `${entry.sender} ${entry.name}`).toBe(true);
     }
   });
@@ -313,6 +337,24 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     const react = corpus.find((e) => e.name === "EmojiReact, RSA")!;
     expect(mastodonReading(react).type).toBe("http://litepub.social/ns#EmojiReact");
     expect(await kopje(react)).toEqual({ ok: false, reason: "unsupported" });
+  });
+
+  // Mastodon 4.6.12, 4.7.6 and 5.0 define featuredCollections in an actor's context (mastodon#41728), and full_context
+  // defines it since; an earlier release's Update(Person) leaves it undefined, so the compaction writes it as a blank
+  // node's name, which neither reads (namedAsCompacted). The Store keeps the stored collections URL then (Q4).
+  it("Mastodon 4.7.5's and 4.6.11's featuredCollections, left undefined: read as a blank node's, as Mastodon reads it", async () => {
+    for (const sender of ["mastodon-4.7.5", "mastodon-4.6.11"]) {
+      const update = corpus.find((e) => e.sender === sender && e.name === "Update(Person)")!;
+      const url = (update.received.object as Json).featuredCollections;
+      expect(typeof url, sender).toBe("string");
+      expect(mastodonReading(update).object as Json, sender).toMatchObject({ "_:featuredCollections": url });
+      expect(mastodonReading(update).object as Json, sender).not.toHaveProperty("featuredCollections");
+      expect(await kopje(update), sender).toEqual(await mastodonKept(update));
+      expect(accepted(await kopje(update)), sender).toMatchObject({ keepsCollections: true });
+    }
+    const current = corpus.find((e) => e.sender === "mastodon-4.7.7" && e.name === "Update(Person)")!;
+    expect(mastodonReading(current).object as Json).toHaveProperty("featuredCollections");
+    expect(asReceived(current)).toBe(true);
   });
 
   // With a proof in the data-integrity context, Mastodon reads the same bodies as received (its JSON-LD limits refuse
@@ -367,7 +409,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
   });
 });
 
-// Each form beside what Mastodon 4.7.5 applied from it with its own readers (effects.json). Mastodon reads a form as
+// Each form beside what Mastodon 4.7.7 applied from it with its own readers (effects.json). Mastodon reads a form as
 // received when the patch puts back what the compaction changed (asReceived): the difference is then each reader's,
 // as it is for the same body unsigned.
 describe("D1: forms whose readings differ, each named by its class", () => {
@@ -594,7 +636,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
     // patch then stops at the array of one, and the compaction's false stands).
     it("sensitive defined otherwise, given each shape: marked wherever Mastodon marks it", async () => {
       const shapes = sensitiveShapes();
-      expect(sensitiveShapesFixture.reference).toBe("mastodon-4.7.5");
+      expect(sensitiveShapesFixture.reference).toBe("mastodon-4.7.7");
       expect(sensitiveShapesFixture.sensitive).toHaveLength(shapes.length);
       const more: string[] = [];
       for (const [index, shape] of shapes.entries()) {
@@ -801,8 +843,8 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       const { received, mastodon } = form(
         "Undo of a block, both typed as absolute IRIs, with 400 numbers where an IRI is expected",
       );
-      expect(jsonValues(mastodon)).toBe(505);
-      expect(retractionWrittenBound(received)).toBe(505);
+      expect(jsonValues(mastodon)).toBe(508);
+      expect(retractionWrittenBound(received)).toBe(508);
     });
 
     it.each([
@@ -1856,7 +1898,7 @@ describe("D1 through the inbox: what the received form stores", () => {
 describe("rule (5): an LD-signed activity outside what real senders write is ignored", () => {
   const LD_CONTEXT = { ok: false, reason: "ld-context" };
 
-  it("reads every LD-signed body of the corpus: Mastodon 4.6.11's and 4.7.5's, and Fedify 2.4.5's", () => {
+  it("reads every LD-signed body of the corpus: Mastodon 4.6.11's, 4.7.5's and 4.7.7's, and Fedify 2.4.5's", () => {
     for (const entry of corpus) {
       expect(ldSignedBodyReadable(entry.received), `${entry.sender} ${entry.name}`).toBe(true);
     }
@@ -2814,7 +2856,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
   // or after it) is refused where Mastodon's inbox raises on it, and applied where it is typed as an IRI, as both do.
   it("reads each retraction as Mastodon reads it, but where it reads less", async () => {
     const entries = retractionEntries();
-    expect(retractionsFixture.reference).toBe("mastodon-4.7.5");
+    expect(retractionsFixture.reference).toBe("mastodon-4.7.7");
     expect([...captured.keys()]).toEqual(entries.map((entry) => entry.name));
     for (const entry of entries) {
       if (

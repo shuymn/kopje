@@ -462,6 +462,19 @@ describe("the proof round (need proof)", () => {
     }
   });
 
+  // Only a relay of it is refused (relayed-delete.test.ts): Mastodon 4.7.7 runs that check only when it proves a relay.
+  it("the author's own Delete whose embedded object has its id deletes and forwards", async () => {
+    const w = await world();
+    const { o } = await boosted(w);
+    const body = await ldSigned(mastodonDelete(w.bob, o.uri, o.uri), w.bob);
+    expect(await w.post(w.bob, body)).toBe(202);
+    expect(proofRounds(w)).toBe(1);
+    expect(await forwards(w.t.store, o.uri)).toHaveLength(1);
+    await jobs(w.t.store);
+    const sent = (await deliver(w)).filter((s) => s.json.type === "Delete");
+    expect(sent.map((s) => s.inbox).toSorted()).toEqual([`${FANS}/inbox`, `${MASTODON}/inbox`, RECEIPTS]);
+  });
+
   it("an expired proof deletes and forwards nothing", async () => {
     const w = await world();
     const { o } = await boosted(w);

@@ -8,7 +8,7 @@
 //
 //   node test/fixtures/ld-signed/edge-shapes-in.mjs > edge-shapes-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
-//     ghcr.io/mastodon/mastodon:v4.7.5 exec ruby /f/readings.rb /w/edge-shapes-in.json \
+//     ghcr.io/mastodon/mastodon:v4.7.7 exec ruby /f/readings.rb /w/edge-shapes-in.json \
 //     > test/fixtures/ld-signed/edge-shapes.json
 
 import { PROOF_SHAPE_CONTEXTS, proofShapeBody } from "./proof-shapes.mjs";

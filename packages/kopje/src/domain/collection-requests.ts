@@ -148,7 +148,8 @@ export function collectionSql(raw: string, member: "followers" | "following"): s
 }
 
 // The collections a stored actor document names (collectionUri), normalized as fetch targets. featuredCollections is
-// FEP-7aa9's (Mastodon 4.7.5's collections_url, process_account_service.rb:249), a bare key of Mastodon's actor.
+// FEP-7aa9's (Mastodon 4.7.7's collections_url, process_account_service.rb:249), read by its spelling as Mastodon reads
+// it.
 export type ActorCollections = {
   featured: string | null;
   featuredCollections: string | null;
@@ -158,7 +159,8 @@ export type ActorCollections = {
   outbox: string | null;
 };
 
-function idOf(value: unknown): string | null {
+// The collection a member of an actor document names (collectionUri) as a fetch target, or null.
+export function collectionHref(value: unknown): string | null {
   return httpUrl(collectionUri(value))?.href ?? null;
 }
 
@@ -178,12 +180,12 @@ function storedDocument(raw: string | null): Record<string, unknown> | null {
 export function actorCollections(raw: string | null): ActorCollections {
   const document = storedDocument(raw) ?? {};
   return {
-    featured: idOf(document.featured),
-    featuredCollections: idOf(document.featuredCollections),
-    featuredTags: idOf(document.featuredTags),
-    followers: idOf(document.followers),
-    following: idOf(document.following),
-    outbox: idOf(document.outbox),
+    featured: collectionHref(document.featured),
+    featuredCollections: collectionHref(document.featuredCollections),
+    featuredTags: collectionHref(document.featuredTags),
+    followers: collectionHref(document.followers),
+    following: collectionHref(document.following),
+    outbox: collectionHref(document.outbox),
   };
 }
 

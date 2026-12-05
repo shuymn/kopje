@@ -26,9 +26,9 @@ export const MASTODON_NAMED_CONTEXTS: readonly (readonly string[])[] = [
 // tags above (4.6.0 to 4.6.11 and 4.7.0 to 4.7.5 share one object, which adds showFeatured to featureAuthorization to
 // 4.5's terms; 4.6.12, 4.7.6 and 5.0.0 append featuredCollections, mastodon#41728). A term whose definition changed
 // between releases lists each one. test/author-proof.test.ts shows no term is, or aliases, one the decision reads.
-// MASTODON_475_CONTEXT_TERMS is the union up to 4.7.5, the release whose reading of an LD-signed body
-// federation/ld-signed-body.ts models (its corpus, test/fixtures/ld-signed/, is Mastodon 4.7.5's).
-export const MASTODON_475_CONTEXT_TERMS: Readonly<Record<string, readonly unknown[]>> = {
+// Each term's last definition is the one 4.7.7's extension object gives it, the release whose reading of an LD-signed
+// body federation/ld-signed-body.ts models (its corpus, test/fixtures/ld-signed/, is Mastodon 4.7.7's).
+export const MASTODON_CONTEXT_TERMS: Readonly<Record<string, readonly unknown[]>> = {
   manuallyApprovesFollowers: ["as:manuallyApprovesFollowers"],
   sensitive: ["as:sensitive"],
   Hashtag: ["as:Hashtag"],
@@ -80,16 +80,12 @@ export const MASTODON_475_CONTEXT_TERMS: Readonly<Record<string, readonly unknow
   topic: [{ "@id": "https://w3id.org/fep/7aa9#topic", "@type": "@id" }],
   featuredObject: [{ "@id": "https://w3id.org/fep/7aa9#featuredObject", "@type": "@id" }],
   featureAuthorization: [{ "@id": "https://w3id.org/fep/7aa9#featureAuthorization", "@type": "@id" }],
-};
-
-export const MASTODON_CONTEXT_TERMS: Readonly<Record<string, readonly unknown[]>> = {
-  ...MASTODON_475_CONTEXT_TERMS,
   featuredCollections: [{ "@id": "https://w3id.org/fep/7aa9#featuredCollections", "@type": "@id" }],
 };
 
 // The olm extension of Mastodon 3.5.0 to 4.2.29 (context_helper.rb's CONTEXT_EXTENSION_MAP, removed in 4.3.0), which
 // the actor serializer always names, so every LD-signed Update(Person) of those releases defines it inline. Every other
-// definition of the map in 3.5.0 to 4.3.23 is one of MASTODON_475_CONTEXT_TERMS. Not part of full_context as 4.4 and
+// definition of the map in 3.5.0 to 4.3.23 is one of MASTODON_CONTEXT_TERMS. Not part of full_context as 4.4 and
 // later write it, so only the reading of what senders write (federation/ld-signed-body.ts, rule 5) admits it;
 // test/ld-signed-vocabulary.test.ts holds both to each release's map (fixtures/ld-signed/context-maps.json).
 export const MASTODON_OLM_TERMS: Readonly<Record<string, readonly unknown[]>> = {

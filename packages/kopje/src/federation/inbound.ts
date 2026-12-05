@@ -32,7 +32,7 @@ import { isActivityPubMediaType, parseMediaType } from "../platform/media-type";
 import { railsBlank } from "../platform/rails-blank";
 import { callStore } from "../platform/store-client";
 import { type GoneSettled, goneSettler, type SettleGone } from "./actor-gone";
-import { hasAuthorProof, verifyAuthorProof } from "./author-proof";
+import { describesItsIdTwice, hasAuthorProof, verifyAuthorProof } from "./author-proof";
 import { COLLECTIONS_CAPS } from "./collections";
 import { featuredCollectionOf, featuredItemOf } from "./featured-collections";
 import {
@@ -44,7 +44,7 @@ import {
   withinBounds,
 } from "./federation";
 import { signatureKeyId } from "./inbox-request";
-import { typeIs } from "./json-shapes";
+import { isObject, typeIs } from "./json-shapes";
 import { ldSignedReading, type Rules, type TypeReader } from "./ld-signed-body";
 import {
   createContextLoader,
@@ -71,6 +71,7 @@ import {
   ACTOR_TYPES,
   CONVERTED_TYPES,
   fetchRemoteStatus,
+  idOf,
   parseRemoteStatus,
   STATUS_TYPES,
   statusIdentity,
@@ -146,8 +147,11 @@ type Dereference = { type: "Dereference"; kind: "Create" | "UpdateStatus"; id: s
 // The actor's Update of itself (ID-6). embedded: its object when that is a document of an actor type, whose id is the
 // actor's (ID-1), read in the Worker (readEmbeddedActor) and stored without its keys and inboxes; null when the object
 // is the actor's URI (Mastodon's dereference_object!) or of another type, and the actor's document is fetched instead.
-// Only the Worker reads it: the Store is handed the activity without it (receiveInbound).
-type ActorUpdate = { type: "UpdateActor"; id: string; embedded: Json | null };
+// Only the Worker reads it: the Store is handed the activity without it (receiveInbound). keepsCollections: an
+// LD-signed embedded actor whose featuredCollections the reading renamed because the sender's context leaves the name
+// undefined (ldSignedReading's undefinedCollections), given as a collection: the renamed member is dropped from
+// `embedded`, and the Store keeps the collections URL it has (upsertEmbeddedActor).
+type ActorUpdate = { type: "UpdateActor"; id: string; embedded: Json | null; keepsCollections?: true };
 
 type ParsedActivity = Exclude<InboundActivity, { type: "UpdateActor" }> | Dereference | ActorUpdate;
 
@@ -194,17 +198,6 @@ export function fetchesFirst(parsed: Parsed): string | null {
 // Store calls one activity may take: the activity, its boosted original, and that original's author (or the refetch
 // of a stale stored one).
 const MAX_STORE_ROUNDS = 3;
-
-function isObject(value: unknown): value is Json {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function idOf(value: unknown): string | null {
-  if (typeof value === "string") {
-    return value;
-  }
-  return isObject(value) && typeof value.id === "string" ? value.id : null;
-}
 
 // The types read as a Like: Misskey's reactions (a Like with _misskey_reaction or content), EmojiReact and
 // EmojiReaction (Misskey's isLike, core/activitypub/type.ts). A favourite; the emoji is not kept (as Mastodon).
@@ -264,7 +257,16 @@ async function activityEnvelope(
   rules: Rules = {},
   signer: string | null = null,
 ): Promise<
-  | { ok: true; actor: string; id: string | null; type: string; readType: TypeReader; read: Json; signer?: true }
+  | {
+      ok: true;
+      actor: string;
+      id: string | null;
+      type: string;
+      readType: TypeReader;
+      read: Json;
+      signer?: true;
+      keepsCollections?: true;
+    }
   | { ok: false; reason: "no-context" | "ld-context" | "incomplete" }
 > {
   if (!hasActivityStreamsContext(json["@context"])) {
@@ -287,9 +289,9 @@ async function activityEnvelope(
   if (actor === null || originOf(actor) === null || type === null || (id === null && !ID_LESS.has(type))) {
     return { ok: false, reason: "incomplete" };
   }
-  return unnamed
-    ? { ok: true, actor, id, type, readType, read, signer: true }
-    : { ok: true, actor, id, type, readType, read };
+  const envelope = { ok: true as const, actor, id, type, readType, read };
+  const kept = "undefinedCollections" in reading ? { ...envelope, keepsCollections: true as const } : envelope;
+  return unnamed ? { ...kept, signer: true } : kept;
 }
 
 // The actor a signature's key id names: the key id without its fragment (Mastodon's `<actor>#main-key`), or null.
@@ -339,7 +341,7 @@ export async function parseActivity(body: Uint8Array, rules: Rules = {}, keyId: 
     return { ok: false, reason: envelope.reason, deleteOfSelf };
   }
   const { actor, id, type, readType, read } = envelope;
-  const activity = activityOf(type, id, actor, read, readType);
+  const activity = keepingCollections(activityOf(type, id, actor, read, readType), envelope.keepsCollections);
   if (activity === null) {
     return { ok: false, reason: "unsupported", deleteOfSelf, actor };
   }
@@ -347,6 +349,23 @@ export async function parseActivity(body: Uint8Array, rules: Rules = {}, keyId: 
   return envelope.signer === true
     ? { ok: true, actor, activity, target, body: json, signer: true }
     : { ok: true, actor, activity, target, body: json };
+}
+
+// An actor's Update of itself whose embedded actor's featuredCollections the LD-signed reading renamed, the sender's
+// context leaving the name undefined (ldSignedReading), and which names a collection (the reading reports only such a
+// rename, as the envelope's keepsCollections): Mastodon 4.7.7 reads no collections URL from it and clears the one it
+// has, where Kopje keeps it (docs/mastodon-deviations.md). The renamed member is dropped, so the received URL is never
+// stored. A rename of a value that names no collection (null, an empty string, a number) is read as it is: it clears
+// the URL, as the key's absence does.
+function keepingCollections(
+  activity: ParsedActivity | null,
+  keepsCollections: true | undefined,
+): ParsedActivity | null {
+  if (activity?.type !== "UpdateActor" || activity.embedded === null || keepsCollections !== true) {
+    return activity;
+  }
+  const { "_:featuredCollections": _renamed, ...embedded } = activity.embedded;
+  return { ...activity, embedded, keepsCollections: true };
 }
 
 function strings(value: unknown): string[] {
@@ -958,6 +977,12 @@ export async function receiveInbound(
     actorUri,
     actor,
     ...(profile === undefined ? {} : { profile }),
+    ...(profile !== undefined &&
+    profile !== null &&
+    activity.type === "UpdateActor" &&
+    activity.keepsCollections === true
+      ? { keepsCollections: true as const }
+      : {}),
     origin,
     loaders,
     state,
@@ -1142,6 +1167,10 @@ async function relayed(deps: InboundDeps, relay: Relay): Promise<InboxOutcome> {
   let actor: RemoteActorInput | null = null;
   let proven = false;
   if (hasAuthorProof(json)) {
+    // Not proven, as Mastodon 4.7.7 proves no relay of that shape, before anything is fetched for it.
+    if (describesItsIdTwice(json)) {
+      return { status: 202, reason: "proof-invalid", dropped: true };
+    }
     const fetched = await fetchActor(actorUri, loaders.document, loaders.context);
     rethrowStoreError(state);
     if (fetched.kind === "transient") {
@@ -1214,6 +1243,8 @@ type Application = {
   actor: RemoteActorInput | null;
   // An UpdateActor's embedded actor (ReceiveInput.profile), absent when it embeds none.
   profile?: RemoteProfileInput | null;
+  // The Store keeps the collections URL it has over the profile's (ActorUpdate, ReceiveInput.keepsCollections).
+  keepsCollections?: true;
   origin: string;
   loaders: RemoteLoaders;
   state: FederationState;
@@ -1273,6 +1304,7 @@ async function apply(deps: InboundDeps, application: Application): Promise<Inbox
         actorUri,
         actor,
         ...(application.profile === undefined ? {} : { profile: application.profile }),
+        ...(application.keepsCollections === true ? { keepsCollections: true as const } : {}),
         actorRevision: states.actor.revision,
         activity: prepared,
         recipient: deps.recipient,

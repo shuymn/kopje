@@ -1,15 +1,12 @@
 import { preloadedContexts } from "@fedify/fedify";
 import jsonld from "jsonld/dist/jsonld.esm.js";
 
+import { collectionHref } from "../domain/collection-requests";
 import { railsBoolean } from "../platform/rails-boolean";
 import { FEDIFY_CONTEXT_TERMS } from "./fedify-context";
-import { isObject } from "./json-shapes";
-import {
-  MASTODON_475_CONTEXT_TERMS,
-  MASTODON_CONTEXT_TERMS,
-  MASTODON_NAMED_CONTEXTS,
-  MASTODON_OLM_TERMS,
-} from "./mastodon-context";
+import { isObject, typeIs } from "./json-shapes";
+import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS, MASTODON_OLM_TERMS } from "./mastodon-context";
+import { ACTOR_TYPES, idOf } from "./remote-status";
 
 // ID-1, VIS-1: an activity that carries a Linked Data signature is read as received, as every activity is, where
 // Mastodon 4.7 reads it as its compaction under full_context, patched toward the body as received
@@ -50,13 +47,14 @@ import {
 // the body's contexts leave undefined it writes as a blank node's), and under it only the values its type takes, and
 // Kopje reads the body so named (namedAsCompacted); it also drops nulls, flattens arrays, and drops or renames what the
 // vocabulary does not define, and the readers on each side read some shapes differently. Those differences are listed
-// by form in the deviations page. The tables are built once from the preloaded contexts and Mastodon 4.7.5's extension
-// object (MASTODON_475_CONTEXT_TERMS; featuredCollections, which 4.7.6 adds, is outside the vocabulary), with no
-// JSON-LD processing; test/ld-signed-vocabulary.test.ts holds them to jsonld.js's processing of Mastodon 4.7.5's
-// full_context and of each preloaded context. Only a data-integrity proof is expanded, by jsonld.js, to tell whether
-// Mastodon reads the body as received (proofExpandsToSomething). Kopje reads, from an activity, no name outside the
-// vocabulary that Mastodon also reads (EmojiReact and EmojiReaction, which Kopje reads as a favourite, Mastodon reads
-// in no form; test/inbox-signed-forms.test.ts).
+// by form in the deviations page. The tables are built once from the preloaded contexts and Mastodon 4.7.7's extension
+// object (the last definition of each of MASTODON_CONTEXT_TERMS), with no JSON-LD processing;
+// test/ld-signed-vocabulary.test.ts holds them to jsonld.js's processing of Mastodon 4.7.7's full_context and of each
+// preloaded context. jsonld.js expands only a data-integrity proof, to tell whether Mastodon reads the body as received
+// (proofExpandsToSomething), and compacts only an actor's Update of itself whose collections URL the reading renamed,
+// within PROOF_CONTEXT_LIMIT's contexts, to tell whether Mastodon's limits refuse its compaction (compactedPastLimits).
+// Kopje reads, from an activity, no name outside the vocabulary that Mastodon also reads (EmojiReact and EmojiReaction,
+// which Kopje reads as a favourite, Mastodon reads in no form; test/inbox-signed-forms.test.ts).
 
 type Json = Record<string, unknown>;
 
@@ -136,9 +134,9 @@ function vocabulary(): ReadonlyMap<string, string> {
   }
   const prefixes = new Map(AS_PREFIXES);
   for (const name of MASTODON_PREFIXES) {
-    prefixes.set(name, MASTODON_475_CONTEXT_TERMS[name]![0] as string);
+    prefixes.set(name, MASTODON_CONTEXT_TERMS[name]![0] as string);
   }
-  for (const [name, definitions] of Object.entries(MASTODON_475_CONTEXT_TERMS)) {
+  for (const [name, definitions] of Object.entries(MASTODON_CONTEXT_TERMS)) {
     if (!MASTODON_PREFIXES.has(name)) {
       const iri = iriOf(definitions[0], prefixes);
       if (names.has(name) && names.get(name) !== iri) {
@@ -161,7 +159,7 @@ const VOCABULARY_IRIS: ReadonlySet<string> = new Set(ACTIVITY_VOCABULARY.values(
 function typeNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const [name, iri] of ACTIVITY_VOCABULARY) {
-    const definition = MASTODON_475_CONTEXT_TERMS[name]?.at(-1) ?? AS_DEFINITIONS[name];
+    const definition = MASTODON_CONTEXT_TERMS[name]?.at(-1) ?? AS_DEFINITIONS[name];
     const { "@container": container, "@type": type, "@language": language } = isObject(definition) ? definition : {};
     const written = type === undefined ? language === undefined : type === "@id";
     if (!iri.startsWith("@") && (container === undefined || container === "@set") && written) {
@@ -452,12 +450,10 @@ function jsonLdValues(value: unknown): number {
   return count;
 }
 
-// Mastodon 4.7.5's full_context: its named contexts and its extension object, in order.
+// Mastodon 4.7.7's full_context: its named contexts and its extension object, in order.
 const FULL_CONTEXT = [
   ...MASTODON_NAMED_CONTEXTS.at(-1)!,
-  Object.fromEntries(
-    Object.entries(MASTODON_475_CONTEXT_TERMS).map(([name, definitions]) => [name, definitions.at(-1)]),
-  ),
+  Object.fromEntries(Object.entries(MASTODON_CONTEXT_TERMS).map(([name, definitions]) => [name, definitions.at(-1)])),
 ];
 
 export const FULL_CONTEXT_VALUES = jsonLdValues(FULL_CONTEXT);
@@ -837,6 +833,37 @@ const PROOF_CONTEXT_LIMIT = 32;
 
 const contextEntries = (value: unknown) => (Array.isArray(value) ? value.length : value === undefined ? 0 : 1);
 
+// The contexts of PROOF_CONTEXT_LIMIT a node gives: each URL or object of its @context, and each of its types.
+const nodeContexts = (node: Json) =>
+  contextEntries(node["@context"]) + contextEntries(node.type) + contextEntries(node["@type"]);
+
+// The contexts of PROOF_CONTEXT_LIMIT a member gives: each value under a key of SCOPED_NAMES (one for none).
+const memberContexts = (key: string, member: unknown) =>
+  SCOPED_NAMES.has(key) ? Math.max(1, leaves(member).length) : 0;
+
+// Whether a body gives more than PROOF_CONTEXT_LIMIT contexts, counted as comparableProof counts a proof's in every
+// node of it but inside a @context, a @value and a language map, until the count passes the limit, whatever the body's
+// size.
+function pastContextLimit(json: Json): boolean {
+  let given = 0;
+  const pending: unknown[] = [json];
+  while (pending.length > 0 && given <= PROOF_CONTEXT_LIMIT) {
+    const value = pending.pop();
+    if (Array.isArray(value)) {
+      pending.push(...(value as unknown[]));
+    } else if (isObject(value)) {
+      given += nodeContexts(value);
+      for (const [key, member] of Object.entries(value)) {
+        given += memberContexts(key, member);
+        if (key !== "@context" && key !== "@value" && !(LANGUAGE_MAPS.has(key) && isObject(member))) {
+          pending.push(member);
+        }
+      }
+    }
+  }
+  return given > PROOF_CONTEXT_LIMIT;
+}
+
 // The names a context in PROOF_CONTEXTS defines with a context of their own, at any depth (DataIntegrityProof,
 // proofPurpose, service, Multikey, JsonWebKey): JSON-LD processes that context wherever the name is a key (a
 // property-scoped context), as it does wherever the name is a type. An inline definition has none (2).
@@ -903,7 +930,7 @@ function comparableProof(value: unknown, contexts: { left: number }, nested = fa
     return { value };
   }
   const { "@context": context } = value;
-  contexts.left -= contextEntries(context) + contextEntries(value.type) + contextEntries(value["@type"]);
+  contexts.left -= nodeContexts(value);
   if (contexts.left < 0) {
     return undefined;
   }
@@ -926,7 +953,7 @@ function comparableProof(value: unknown, contexts: { left: number }, nested = fa
     if (!NODE_KEYWORDS.has(key) && (key.startsWith("@") || RUBY_KEYWORD_LIKE.test(key))) {
       return undefined;
     }
-    if (SCOPED_NAMES.has(key) && (contexts.left -= Math.max(1, leaves(member).length)) < 0) {
+    if ((contexts.left -= memberContexts(key, member)) < 0) {
       return undefined;
     }
     const comparable =
@@ -1441,7 +1468,7 @@ function readBody(
 export async function ldSignedReading(
   json: Json,
   rules: Rules = {},
-): Promise<{ readType: TypeReader; body: Json } | null> {
+): Promise<{ readType: TypeReader; body: Json; undefinedCollections?: { received: unknown } } | null> {
   const read = readBody(json, rules);
   if (read === null) {
     return null;
@@ -1460,12 +1487,76 @@ export async function ldSignedReading(
   }
   const named = namedAsCompacted(body, context.meanings);
   if (!(retracts && shown()) || inboxRaises(json)) {
-    return { readType, body: named };
+    const received = undefinedCollections(body, named, context.meanings, readType);
+    if (received === undefined) {
+      return { readType, body: named };
+    }
+    return (await compactedPastLimits(json))
+      ? { readType, body: json }
+      : { readType, body: named, undefinedCollections: received };
   }
   const patched = patchedAsMastodon(body, named, context.meanings);
   const actor = patched === null ? null : actorAsCompacted(patched);
   const undo = actor === null ? null : undoAsMastodon(actor, readType);
   return undo === null ? null : { readType, body: undo };
+}
+
+// The `featuredCollections` of an actor's Update of itself as received, when the reading renamed it
+// `_:featuredCollections` because the body's contexts leave the name undefined where full_context defines it
+// (namedAsCompacted): the Update(Person) of Mastodon before 4.6.12 and 4.7.6 (mastodon#41728). Only for an Update, as
+// the reading types it, whose object is of an actor type, has the actor's id, and names a collection
+// (collectionHref); not for a rename the body's own definition of the name made, nor for one the name kept. Where the
+// reading reports one, the Store keeps the stored collections URL (inbound.ts keepingCollections, remote-actors.ts
+// upsertEmbeddedActor).
+function undefinedCollections(
+  body: Json,
+  named: Json,
+  meanings: ReadonlyMap<string, Meaning>,
+  readType: TypeReader,
+): { received: unknown } | undefined {
+  const object = body.object;
+  const read = named.object;
+  if (
+    typeof named.type !== "string" ||
+    readType(named.type) !== "Update" ||
+    !isObject(object) ||
+    !isObject(read) ||
+    idOf(read) === null ||
+    idOf(read) !== idOf(named.actor) ||
+    !typeIs(read.type, ACTOR_TYPES) ||
+    !Object.hasOwn(object, "featuredCollections") ||
+    !Object.hasOwn(read, "_:featuredCollections") ||
+    collectionHref(object.featuredCollections) === null
+  ) {
+    return undefined;
+  }
+  const [own] = scopedMeanings(object.type, meanings);
+  const meaning = own.get("featuredCollections") ?? meanings.get("featuredCollections");
+  return meaning === undefined ? { received: object.featuredCollections } : undefined;
+}
+
+// Whether Mastodon's JSON-LD limits refuse its compaction of `json` under full_context (check_jsonld_limits! after
+// JsonLdHelper#compact: more than 1,000 values, or a @graph, @included or @reverse key), so that it reads the body as
+// received. Counted on jsonld.js's compaction, only for the body undefinedCollections reports a value of (its
+// compaction may pass the limit where the body as received does not, full_context holding more values than its
+// context), where it decides whether Mastodon reads the collections URL as received. It runs before any signature is
+// verified, on a body within Mastodon's 1,000 values (mastodonReadsAsReceived) and within PROOF_CONTEXT_LIMIT's
+// contexts as a proof's expansion is (pastContextLimit; RES-6). A body past those contexts is not compacted, and neither
+// is one jsonld.js refuses: both are taken as within the limits (false), where Mastodon may read the body as received.
+// Kopje then reads less than Mastodon (the body as named, its other renamed members unread), and keeps the stored
+// collections URL rather than take the received one (keepingCollections), so no value Mastodon would not read is
+// adopted.
+async function compactedPastLimits(json: Json): Promise<boolean> {
+  const { signature, ...unsigned } = json;
+  if (pastContextLimit(unsigned)) {
+    return false;
+  }
+  try {
+    const compacted = (await jsonld.compact(unsigned, FULL_CONTEXT, { documentLoader: preloaded })) as Json;
+    return jsonLdValues({ ...compacted, signature }) > JSONLD_BUDGET;
+  } catch {
+    return false;
+  }
 }
 
 // Whether Mastodon's inbox answers the request 500 before it queues the job (inboxes_controller.rb:7 and :29-38,
