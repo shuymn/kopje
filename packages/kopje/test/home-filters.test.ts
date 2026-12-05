@@ -767,6 +767,10 @@ function expectSameTranscript(exclude: object, filtered: Statement[], unfiltered
   });
 }
 
+// What these tests cannot see: selection work keyed to how many candidates passed (a step that reads more when a page
+// comes out short), as the replay in the second test passes the same candidates as the filtered request. Home answers a
+// short or empty filtered page and continues from the window instead of reading again (docs/visibility.md
+// "Read bounds"), so such a step would change that rule and be reviewed as such.
 describe("the filters add no read to home's candidate selection (H9, RES-7)", () => {
   it("runs every statement an unfiltered page runs and no other, the select with the filter's terms", async () => {
     // Public originals without a reply or a quote, of a followed account and a followed hashtag, and a limited status
