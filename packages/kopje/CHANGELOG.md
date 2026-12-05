@@ -8,6 +8,17 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Changed
+
+- An LD-signed activity is read as Mastodon 4.7.7 reads it, its `full_context` defining `featuredCollections`. An
+  `Update(Person)` from Mastodon before 4.6.12 and 4.7.6, whose context leaves that term undefined, no longer gives the
+  account's collections URL; Kopje keeps the one it has (the actor document the same request fetched, else the stored
+  one), where Mastodon 4.7.7 clears it, so the owner's `Add` and `Remove` of a collection keep applying
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Reading inbound activities").
+- A relayed LD-signed `Delete` whose embedded object has the `Delete`'s own id is not proven, as in Mastodon 4.7.7, and
+  is not applied. The author's own `Delete` of that shape still applies and is forwarded.
+- A profile's `Update(Person)` defines `featuredCollections` in its context, as Mastodon's from 4.6.12 and 4.7.6 does.
+
 ## [0.10.3] - 2026-12-05
 
 A patch release, published under the npm dist-tag `latest`. A status's or a quote's stamp `Delete` that a Mastodon
