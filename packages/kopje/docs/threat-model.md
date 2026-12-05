@@ -338,8 +338,10 @@ against their own instance. TLS is assumed between all parties.
   `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
   webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
   types a profile body cannot have). After the profile matches, a proof check refuses a forwarded LD-signed Delete
-  whose @context leaves one of its keys undefined, as Mastodon 4.7.7 does, before the author's document is fetched
-  (`leavesKeyUndefined`; its rationale in `definesEveryKey`). Mastodon 5.0 forwards a `Delete` its author sent
+  whose @context leaves one of its keys undefined, as Mastodon 4.7.7 does (`leavesKeyUndefined`; its rationale in
+  `definesEveryKey`); Kopje refuses it before fetching the author's document, where Mastodon 4.7.7 may fetch the key
+  before its safe canonicalization refuses the body (`linked_data_signature.rb:24-32` at v4.7.7). Mastodon 5.0
+  forwards a `Delete` its author sent
   it as received, in the author's profile, and one it received from another server with a verified LD signature as
   that compaction without `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an
   FEP-8b32 proof it forwards as
@@ -2046,11 +2048,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `denied` with none and across a block either way or for an unavailable account; the viewer is the account the Store
   judged the token to be (the Worker sends the origin alone), so no request reads another account's answer. A local
   collection's ActivityPub documents (FEP-7aa9: `featured_collections` and its pages, the `FeaturedCollection`, a
-  `FeaturedItem`, a member's `FeatureAuthorization`) apply the same rule with the fetcher as the viewer, the remote
-  account whose stored key the request's signature names (unverified: every document is also served unsigned, so a named
-  key only narrows the answer): not found to a fetcher the owner blocks or domain-blocks, nor, but for an authorization,
-  while the owner is unavailable; an authorization only while its item is accepted and its member local, available and
-  not blocking the fetcher or its domain, and never cached.
+  `FeaturedItem`, and a local member's `FeatureAuthorization`, also of a remote collection's item) apply the same rule
+  with the fetcher as the viewer, the remote account whose stored key the request's signature names (unverified: every
+  document is also served unsigned, so a named key only narrows the answer): not found to a fetcher the owner blocks or
+  domain-blocks, nor, but for an authorization, while the owner is unavailable; an authorization only while its item is
+  accepted and its member local, available and not blocking the fetcher or its domain, and never cached.
   Every member list and count in them, embedded copies included, holds only accepted items
   whose member is available, so a suspended member is in none and its `FeaturedItem` is not found. Each change of a
   local collection (its `Add`, `Update` and `Remove`, an item's `Add` and `Remove`, the owner's `Remove` of an item its

@@ -1168,19 +1168,19 @@ A pull request that fixes a gap removes the exceptions that cite it.
   and a local member's `FeatureAuthorization` of one of its items). Kopje matches the block by the account's stored
   domain or by its actor id's host (`inDomainSql`, [visibility.md](visibility.md)), where Mastodon 4.7.7 matches the
   stored domain alone (`Account::Interactions#blocking_or_domain_blocking?`,
-  `app/models/concerns/account/interactions.rb:158-169`). So a request naming the key of an account whose actor host
-  alone the owner blocked gets 404 where Mastodon answers 200, and a Mastodon verifier that receives that 404 for the
-  authorization marks its copy of the item rejected (`ActivityPub::VerifyFeaturedItemService#call`,
-  `verify_featured_item_service.rb:6-12`). The documents stay public to an unsigned request. The owner's block is
-  honoured when the request identifies the fetcher, and an account confirmed on another domain does not escape a block
-  of the server its actor lives on. Accepted, 2026-12-06.
+  `app/models/concerns/account/interactions.rb:158-169`). So for a request naming the key of an account whose actor
+  host alone the owner blocked, Kopje answers 404 where Mastodon would otherwise serve the document, and a Mastodon
+  verifier that receives that 404 for the authorization marks its copy of the item rejected
+  (`ActivityPub::VerifyFeaturedItemService#call`, `verify_featured_item_service.rb:6-12`). The block leaves otherwise
+  servable unsigned requests unchanged. The owner's block is honoured when the request identifies the fetcher, and an
+  account confirmed on another domain does not escape a block of the server its actor lives on. Accepted, 2026-12-06.
 - A local member's `FeatureAuthorization`, of a local or a remote collection's item, is also answered 404 to a
   request whose signature names the stored key of an account the member blocks or domain-blocks (by stored domain or
   actor host, as above), where Mastodon 4.7.7 checks only the collection's owner
   (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-28`,
   `CollectionPolicy#show?`). A Mastodon verifier that receives that 404 marks its copy of the item rejected
-  (`verify_featured_item_service.rb:6-12`). The authorization stays public to an unsigned request; the member's block
-  is honoured when the request identifies the fetcher. Accepted, 2026-12-06.
+  (`verify_featured_item_service.rb:6-12`). The block leaves otherwise servable unsigned requests unchanged; the
+  member's block is honoured when the request identifies the fetcher. Accepted, 2026-12-06.
 - `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
   collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
   `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
@@ -3438,9 +3438,9 @@ in [threat-model.md](threat-model.md))
   `interactingObject` undefined revokes the local quote and sends its `Update` without the stamp, but forwards no
   `Delete`, since it is not proven (`leavesKeyUndefined`, `revokeLocalStamp` in `src/domain/quotes.ts`). Mastodon
   4.7.7 forwards it with its signature removed, which its compaction leaves unsafe to forward
-  (`process_activity_service.rb:64-76`, `activity/delete.rb:57-65` at v4.7.7). No real sender writes this body:
-  Mastodon from 4.5.10 defines the stamp's terms in what it sends. Kopje forwards only a proven `Delete`. Accepted,
-  2026-12-06.
+  (`process_activity_service.rb:64-76`, `activity/delete.rb:57-65` at v4.7.7). The reviewed Mastodon serializers
+  define `interactingObject` from 4.5.10 (`context_helper.rb` `quote_authorizations`), as do the bodies of the three
+  sender versions captured in `test/fixtures/ld-signed/`. Kopje forwards only a proven `Delete`. Accepted, 2026-12-06.
 - The local boosts still get their `Undo(Announce)`, after the forwarded `Delete` in each lane; Mastodon's
   `RemoveStatusService` sends none for them.
 
