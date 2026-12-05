@@ -5,9 +5,8 @@ import { accepted, type Exception, open } from "./mastodon-conformance.js";
 // decided deviation of docs/mastodon-deviations.md (accepted).
 
 export const UNROUTED: Record<string, Exception> = {
-  // TODO(#1969 gap): the gap issue's number replaces 0.
   ...open(
-    0,
+    1985,
     "Mastodon 5.0's server checks (Sidekiq, Elasticsearch, schema, media privacy, rules, software version) are none " +
       "Kopje runs, and an empty list would claim they passed",
     "GET /api/v2/admin/server_checks",

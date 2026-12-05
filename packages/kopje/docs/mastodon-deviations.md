@@ -15,8 +15,9 @@ Other documents point here rather than repeat the release.
   and `test-node/mastodon-reference.test.ts` checks that they name the release this page does. A route Mastodon serves
   and Kopje leaves unrouted as a gap is listed in `UNROUTED` (`test/mastodon-routes-exceptions.ts`) with its issue:
   `GET /api/v2/admin/server_checks` (v5.0.0) answers 404, since none of the checks Mastodon reports there (its job
-  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, and an empty list
-  would report them passed (TODO(#1969 gap): the issue number).
+  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, and an empty list would
+  report them passed (#1985). Links, URL lengths and mention hosts in a post's text follow Kopje's model of the
+  twitter-text extraction Mastodon 4.7 used, not v5.0.0's UTS #58 URL extraction and wider `MENTION_RE` hosts (#1986).
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
@@ -2218,8 +2219,8 @@ R38 in [visibility.md](visibility.md))
   value or object id found (`StatusParser#quote_uri`), so an unusable `quote` beside a usable `_misskey_quote` still
   stores a quote and the status is left out. Kopje shows a status whose quote properties name no http(s) URI though one
   is a nonblank, non-Tombstone reference, or whose chosen URI is the status's own, for which it stores no quote and
-  Mastodon does (until that ingestion gap is closed). A Tombstone `quote`, with or without an id, is stored as a deleted
-  quote and left out.
+  Mastodon does (until that ingestion gap is closed, #1987). A Tombstone `quote`, with or without an id, is stored as a
+  deleted quote and left out.
 
 ### Notification policy
 
@@ -3164,6 +3165,16 @@ and RES-2 in [threat-model.md](threat-model.md))
     Mastodon's HTML5 parser, `link_details_extractor.rb:300`; Kopje's HTML rewriter).
 
   Accepted, 2026-11-17.
+
+- An actor whose personal `inbox` is not blank but names no usable URL (its string, the first element of an array or an
+  object's `id` is no http(s) URL with a host Addressable reads) is stored without a personal inbox (`projectedInbox`,
+  `src/federation/remote-actor.ts:213-226`), as Mastodon 4.7.7 stores `''` (`valid_collection_uri`,
+  `process_account_service.rb:223,235-245` at v4.7.7). Mastodon 5.0 refuses to create such an account, or to change a
+  stored one's inbox to `''` (`validates :inbox_url, presence: true`, `app/models/account.rb:135`). Kopje delivers to
+  such an actor through its `sharedInbox` when that is usable (`src/domain/deliveries.ts:469-477`), and nothing
+  addressed to its personal inbox alone. A blank or absent `inbox` is refused by both (`blankInbox`,
+  `src/federation/remote-actor.ts:603-608`; `process_account_service.rb:24`). Kopje keeps 4.7.7's reading of remote
+  actors, a supported series, so an actor 4.7 servers know stays known. Accepted, 2026-12-06.
 
 ### Delivery recipients
 
