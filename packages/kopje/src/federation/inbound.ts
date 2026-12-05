@@ -1210,7 +1210,6 @@ async function relayed(deps: InboundDeps, relay: Relay): Promise<InboxOutcome> {
       object: activity.object,
       atomUri: activity.atomUri ?? null,
       proven,
-      // The proven body, as it is forwarded (relayedOnward: without an LD signature the proof does not cover).
       ...(proven ? { body: relayedOnward(json) } : {}),
     },
     target: null,

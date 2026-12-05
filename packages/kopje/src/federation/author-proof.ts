@@ -1,4 +1,4 @@
-import { type DocumentLoader, preloadedContexts, verifyJsonLd, verifyObject } from "@fedify/fedify";
+import { detachSignature, type DocumentLoader, preloadedContexts, verifyJsonLd, verifyObject } from "@fedify/fedify";
 import { Delete } from "@fedify/vocab";
 
 import { SIGNATURE_VALUE_MAX } from "../domain/activities";
@@ -408,12 +408,6 @@ function keyIdsOf(json: Json, profile: Profile): string[] {
   );
 }
 
-// `json` without its `signature` member: what an FEP-8b32 proof covers.
-function withoutSignature(json: Json): Json {
-  const { signature: _signature, ...rest } = json;
-  return rest;
-}
-
 // Whether a Mastodon signature's `expires` (its form checked by isSignature) is earlier than `receivedAt`; equal is
 // not, as Mastodon's `past?`.
 function expired(json: Json, receivedAt: number): boolean {
@@ -444,7 +438,9 @@ export function leavesKeyUndefined(json: Json): boolean {
 // (process_activity_service.rb:54-59,66-72); any other, as received.
 export function relayedOnward(json: Json): Json {
   const matched = profileOf(json);
-  return matched?.profile.form === "proof" && matched.profile.signature !== undefined ? withoutSignature(json) : json;
+  return matched?.profile.form === "proof" && matched.profile.signature !== undefined
+    ? (detachSignature(json) as Json)
+    : json;
 }
 
 // Whether the body carries an author proof at all (an LD signature or an FEP-8b32 proof), valid or not.
@@ -490,7 +486,7 @@ export async function verifyAuthorProof(
     if (matched.profile.form !== "proof") {
       proven = (await verifiers.verifyJsonLd(json, options)) ? await Delete.fromJsonLd(json, options) : null;
     } else {
-      proven = await verifiers.verifyObject(Delete, withoutSignature(json), options);
+      proven = await verifiers.verifyObject(Delete, detachSignature(json), options);
     }
     return (
       proven instanceof Delete &&
