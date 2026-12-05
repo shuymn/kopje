@@ -81,7 +81,7 @@ import {
   statusRow,
   update,
 } from "./inbox-status-helpers";
-import { contexts, QUOTE_CONTEXT, quoting, serveFeatured, serveStamp } from "./quote-helpers";
+import { contexts, QUOTE_CONTEXT, quotedPair, quoting, serveFeatured, serveStamp } from "./quote-helpers";
 import { measuredRead, rowsRead, watchedCursor } from "./read-helpers";
 
 // Quotes received from remote servers (Mastodon 4.5's Quote, StatusParser's quote properties, VerifyQuoteService and the
@@ -160,16 +160,6 @@ async function world(clock = { now: NOW }) {
   await followed(t, bob);
   const carol = await mastodonActor(t.web, "carol", { origin: OTHER, key: 2 });
   return { t, bob, carol, clock };
-}
-
-// carol's public Note, served (not stored), and bob's quote of it with a valid stamp.
-function quotedPair(t: Setup, bob: TestActor, carol: TestActor) {
-  const target = mastodonNote(carol);
-  t.web.serve(target.id, { "@context": AS, ...target });
-  const stamp = stampUri(carol);
-  const quote = quoting(bob, target.id, stamp);
-  serveStamp(t.web, stamp, carol, quote.id, target.id);
-  return { target, stamp, quote };
 }
 
 describe("parsing quotes (StatusParser#quote_uri, #legacy_quote?, #deleted_quote?, #quote_approval_uri)", () => {

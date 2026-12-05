@@ -17,6 +17,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   an account that passes the credential checks), and `reactions_allowed: true` on announcements, in REST and on the
   `user` stream. `verify_credentials` reads `allow_nonfunctional` and a follow reads `ref`; a well-formed value of
   either changes nothing.
+- `GET /api/v1/timelines/home` reads `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and `exclude_replies`, as
+  Mastodon 5.0 does. They narrow the window an unfiltered page reads, so a filtered page may be short or empty and its
+  `Link` moves on past the window when the window was cut; `exclude_replies` leaves out every reply, and the values
+  are Rails booleans ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Paged status lists with request
+  conditions").
 
 ### Changed
 
