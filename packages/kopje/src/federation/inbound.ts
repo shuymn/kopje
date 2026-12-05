@@ -33,7 +33,7 @@ import { isActivityPubMediaType, parseMediaType } from "../platform/media-type";
 import { railsBlank } from "../platform/rails-blank";
 import { callStore } from "../platform/store-client";
 import { type GoneSettled, goneSettler, type SettleGone } from "./actor-gone";
-import { hasAuthorProof, verifyAuthorProof } from "./author-proof";
+import { describesItsIdTwice, hasAuthorProof, verifyAuthorProof } from "./author-proof";
 import { COLLECTIONS_CAPS } from "./collections";
 import { featuredCollectionOf, featuredItemOf } from "./featured-collections";
 import {
@@ -1183,6 +1183,10 @@ async function relayed(deps: InboundDeps, relay: Relay): Promise<InboxOutcome> {
   let actor: RemoteActorInput | null = null;
   let proven = false;
   if (hasAuthorProof(json)) {
+    // Not proven, as Mastodon 4.7.7 proves no relay of that shape, before anything is fetched for it.
+    if (describesItsIdTwice(json)) {
+      return { status: 202, reason: "proof-invalid", dropped: true };
+    }
     const fetched = await fetchActor(actorUri, loaders.document, loaders.context);
     rethrowStoreError(state);
     if (fetched.kind === "transient") {

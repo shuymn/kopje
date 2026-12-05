@@ -12,7 +12,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { deleteSigning, SIGNATURE_VALUE_MAX, stampDeleteActivity } from "../src/domain/activities";
 import { forwardSubject } from "../src/domain/deliveries";
-import { PROFILES, PROOF_VALUE_MAX, type ProofVerifiers, verifyAuthorProof } from "../src/federation/author-proof";
+import {
+  describesItsIdTwice,
+  PROFILES,
+  PROOF_VALUE_MAX,
+  type ProofVerifiers,
+  verifyAuthorProof,
+} from "../src/federation/author-proof";
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "../src/federation/mastodon-context";
 import { actorProjection } from "../src/federation/remote-actor";
@@ -201,6 +207,38 @@ describe("each sender profile passes as its sender builds it", () => {
     const { proof: _proof, ...unsigned } = signed;
     const before246 = await fep.sign({ ...unsigned, "@context": [IDENTITY, AS, ...context.slice(2)] });
     expect(await proves(before246, fep.actor, status)).toBe(true);
+  });
+});
+
+// A relayed LD-signed Delete whose embedded object has the Delete's own id is not proven, as in Mastodon 4.7.7; the
+// check is the relay's (inbound.ts), so the proof itself still holds (an author's own Delete of that shape forwards).
+describe("a Delete whose embedded object has its own id", () => {
+  it("is one in each LD-signed profile with an embedded object, and not with distinct ids, an IRI or a proof", async () => {
+    const { bob, fep, status } = await world();
+    const stamp = {
+      uri: `${bob.uri}/quote_authorizations/1`,
+      quoting: "https://quoter.example/notes/1",
+      quoted: status,
+    };
+    const same = [
+      await mastodonSigned(mastodonDelete(bob, status, status), bob),
+      await mastodon47Signed(mastodonDelete(bob, status, status), bob),
+      await mastodonSigned({ ...mastodonStampDelete(bob, stamp), id: stamp.uri }, bob),
+      await fedifySigned(mastodonForwarded(mastodonDelete(bob, status, status)), bob),
+    ];
+    for (const body of same) {
+      expect(describesItsIdTwice(body)).toBe(true);
+      expect(await proves(body, bob, (body.object as Json).id as string)).toBe(true);
+    }
+    const distinct = [
+      await mastodonSigned(mastodonDelete(bob, status), bob),
+      await mastodonSigned(mastodonStampDelete(bob, stamp), bob),
+      await fep.fedify(status, status),
+    ];
+    for (const body of distinct) {
+      expect(describesItsIdTwice(body)).toBe(false);
+    }
+    expect(await proves(distinct[2]!, fep.actor, status)).toBe(true);
   });
 });
 
