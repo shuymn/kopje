@@ -1,15 +1,18 @@
 # frozen_string_literal: true
 
 # Mastodon's reading of each body proof-shapes.mjs, edge-shapes.mjs or sensitive-shapes.mjs writes, as compact.rb reads
-# a body (ActivityPub::ProcessActivityService#call in v4.7.7: check_jsonld_limits!, compact under full_context,
-# check_jsonld_limits! again, patch_for_forwarding!), with Mastodon's own JsonLdHelper, context_helper.rb and JSON-LD
-# preloads, outside Rails: each context Mastodon would fetch is served from the copy the input carries (Fedify's
-# preloaded one), so it runs with no network. Writes { reference, readings }, one letter per body in order: `c`
-# compacted, `k` compacted and then refused by the limits (a @graph the compaction wrote: a proof kept something), `r`
-# refused by JSON::LD (Mastodon reads both of those as received, without the signature), `e` any other error (its job
-# raises, and applies nothing). With `sensitive`, also { sensitive }, one letter per body: `t` where the status Mastodon
-# creates from the object it reads is sensitive (Create#process_status, create.rb:115: the object's `sensitive` or
-# false, as its boolean column casts it), `f` where not. Run as each generator says.
+# a body (ActivityPub::ProcessActivityService#call: check_jsonld_limits!, compact under full_context,
+# check_jsonld_limits! again, and, in a release whose JsonLdHelper has it, 4.7's patch_for_forwarding!), with Mastodon's
+# own JsonLdHelper, context_helper.rb and JSON-LD preloads, outside Rails: each context Mastodon would fetch is served
+# from the copy the input carries (Fedify's preloaded one, carried-contexts.rb), so it runs with no network. Writes
+# { reference, readings }, one letter per body in order: `c` compacted, `k` compacted and then refused by the limits (a
+# @graph the compaction wrote: a proof kept something), `r` refused by JSON::LD (Mastodon reads both of those as
+# received, without the signature), `e` an error json-ld's expansion or compaction raises outside its own error classes
+# (a type array it cannot sort: its job raises, and applies nothing). Any other error, or a context asked for that the
+# input does not carry, is no shape's reading: the run then writes nothing and exits 1. With `sensitive`, also
+# { sensitive }, one letter per body: `t` where the status Mastodon creates from the object it reads is sensitive
+# (Create#process_status, create.rb:115: the object's `sensitive` or false, as its boolean column casts it), `f` where
+# not. Run as each generator says.
 
 require 'bundler/setup'
 require 'json'
@@ -30,42 +33,40 @@ end
 load '/opt/mastodon/lib/mastodon/version.rb'
 load '/opt/mastodon/app/helpers/context_helper.rb'
 load '/opt/mastodon/app/helpers/json_ld_helper.rb'
-# Strong caches: json-ld's weak RDF::Util::Cache lets GC drop a context that its default loader would then try to fetch
-# over the network, which fails offline and turns a `k` or `c` reading into `r` at random indices.
-JSON::LD::Context.instance_variable_set(:@cache, {})
-JSON::LD::Context.instance_variable_set(:@inverse_cache, {})
+load File.join(__dir__, 'carried-contexts.rb')
 
 input = JSON.parse(File.read(ARGV[0]))
-CONTEXTS = input['contexts']
+CarriedContexts.install(input['contexts'], input.fetch('absent', []))
+PATCHES = JsonLdHelper.method_defined?(:patch_for_forwarding!)
+FAILURES = []
 
 class Reader
   include JsonLdHelper
-
-  def load_jsonld_context(url, _options = {})
-    raise JSON::LD::JsonLdError::LoadingDocumentFailed, "not carried: #{url}" unless CONTEXTS.key?(url)
-
-    document = JSON::LD::API::RemoteDocument.new(JSON.generate(CONTEXTS[url]), documentUrl: url)
-    block_given? ? yield(document) : document
-  end
 
   # The reading's letter and the body Mastodon reads.
   def reading(received)
     check_jsonld_limits!(received)
     json = compact(received)
     check_jsonld_limits!(json)
-    patch_for_forwarding!(received, json) if json['signature'].present?
+    patch_for_forwarding!(received, json) if PATCHES && json['signature'].present?
     ['c', json]
   rescue Mastodon::InvalidJsonLdError
     ['k', received.without('signature')]
   rescue JSON::LD::JsonLdError
     ['r', received.without('signature')]
-  rescue StandardError
+  rescue StandardError => e
+    FAILURES << "#{e.class}: #{e.message} (#{e.backtrace&.first})" unless e.backtrace&.first&.include?('/lib/json/ld/')
     ['e', nil]
   end
 end
 
 reader = Reader.new
 readings = input['bodies'].map { |body| reader.reading(body) }
+CarriedContexts.check!
+unless FAILURES.empty?
+  warn "errors no shape's reading expects:\n#{FAILURES.uniq.join("\n")}"
+  exit 1
+end
 output = { reference: "mastodon-#{Mastodon::Version.to_a.join('.')}", readings: readings.map(&:first).join }
 if ARGV[1] == 'sensitive'
   boolean = ActiveModel::Type::Boolean.new

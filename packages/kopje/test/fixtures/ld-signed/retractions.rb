@@ -2,9 +2,10 @@
 
 # What Mastodon does with each retraction retractions.mjs writes, sent by its signer: its own
 # ActivityPub::ProcessActivityService#call (process_activity_service.rb: check_jsonld_limits!, the compaction under
-# full_context, the fallback to the body as received, different_actor?, patch_for_forwarding!) run as it is, outside
-# Rails, with JsonLdHelper, context_helper.rb, ActivityPub::Activity and Mastodon's JSON-LD preloads, and each context
-# it would fetch served from the copy the input carries (Fedify's preloaded one), so it runs with no network. Stubbed
+# full_context, the fallback to the body as received, different_actor?, and 4.7's patch_for_forwarding! or 5.0's
+# forwardable_json, as the release has them) run as it is, outside Rails, with JsonLdHelper, context_helper.rb,
+# ActivityPub::Activity and Mastodon's JSON-LD preloads, and each context it would fetch served from the copy the input
+# carries (Fedify's preloaded one, carried-contexts.rb), so it runs with no network. Stubbed
 # around it: the signer's account (a remote one, not suspended), the Linked Data signature's verification (a
 # placeholder never verifies; it records that the relay reached it), the logger (production's, which evaluates no debug
 # block) and Activity.factory, which records the activity it is handed instead of performing it. Writes
@@ -73,18 +74,10 @@ load '/opt/mastodon/app/helpers/context_helper.rb'
 load '/opt/mastodon/app/helpers/json_ld_helper.rb'
 load '/opt/mastodon/app/lib/activitypub/activity.rb'
 load '/opt/mastodon/app/services/activitypub/process_activity_service.rb'
+load File.join(__dir__, 'carried-contexts.rb')
 
 input = JSON.parse(File.read(ARGV[0]))
-CONTEXTS = input['contexts']
-
-class ActivityPub::ProcessActivityService
-  def load_jsonld_context(url, _options = {})
-    raise JSON::LD::JsonLdError::LoadingDocumentFailed, "not carried: #{url}" unless CONTEXTS.key?(url)
-
-    document = JSON::LD::API::RemoteDocument.new(JSON.generate(CONTEXTS[url]), documentUrl: url)
-    block_given? ? yield(document) : document
-  end
-end
+CarriedContexts.install(input['contexts'], input.fetch('absent', []))
 
 class ActivityPub::Activity
   def self.factory(json, account, **)
@@ -133,4 +126,5 @@ readings = input['entries'].map do |entry|
   end
   result
 end
+CarriedContexts.check!
 puts JSON.pretty_generate({ reference: "mastodon-#{Mastodon::Version.to_a.join('.')}", readings: readings })
