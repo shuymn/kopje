@@ -2438,6 +2438,12 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   GIF a video, converts HEIC, HEIF and AVIF to JPEG, and fits a status image within 8,294,400 pixels
   (`media_attachment.rb:64-65,75-97,323-329`). Images' output is PNG or WebP only, the formats whose metadata it
   discards (MEDIA-3). Accepted, 2026-11-29.
+- `configuration.media_attachments.supported_mime_types` lists `image/avif` and a status image may be uploaded as
+  AVIF (above), where Mastodon 5.0 neither lists nor accepts it: a security fix (GHSA-62j4-hvj7-px3f, with
+  mastodon#40542) left HEIC, HEIF and AVIF out of `IMAGE_MIME_TYPES` (`media_attachment.rb:53,64-65`). Kopje hands an
+  upload to Cloudflare Images, which serves it as PNG or WebP, and an AVIF uploaded to a deployed instance was served as
+  an image at both its `url` and its `preview_url`. That check does not show which decoder Images runs, so it does not
+  show that the flaw behind Mastodon's fix cannot reach it. Accepted, 2026-12-06.
 - A local upload is an image, or, while the media processor accepts uploads ([media-processor.md](media-processor.md)),
   a video or audio file, which is always re-encoded (Mastodon passes an H.264 and AAC MP4 through): video to an H.264
   and AAC MP4 of at most 1080p at 60 fps, 720p at 30 fps past 120 s and 480p at 30 fps past 300 s, audio to MP3; a
