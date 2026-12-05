@@ -3416,6 +3416,13 @@ in [threat-model.md](threat-model.md))
   `expires`, judged at receipt (`object_integrity_proof.rb:7`, `:19`). Kopje answers either as a proof that does not
   verify: no sender of a profile writes them, its verifier (Fedify 2.4.5) does not include the ML-DSA-44 suite although
   the runtime could verify it, and it judges `expires` at its own clock. Accepted, 2026-11-15.
+- An author's own stamp `Delete` (its `QuoteAuthorization` embedded) in a forwarded `@context` that leaves
+  `interactingObject` undefined revokes the local quote and sends its `Update` without the stamp, but forwards no
+  `Delete`, since it is not proven (`leavesKeyUndefined`, `revokeLocalStamp` in `src/domain/quotes.ts`). Mastodon
+  4.7.7 forwards it with its signature removed, which its compaction leaves unsafe to forward
+  (`process_activity_service.rb:64-76`, `activity/delete.rb:57-65` at v4.7.7). No real sender writes this body:
+  Mastodon from 4.5.10 defines the stamp's terms in what it sends. Kopje forwards only a proven `Delete`. Accepted,
+  2026-12-06.
 - The local boosts still get their `Undo(Announce)`, after the forwarded `Delete` in each lane; Mastodon's
   `RemoveStatusService` sends none for them.
 
