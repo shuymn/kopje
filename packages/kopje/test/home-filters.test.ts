@@ -8,7 +8,7 @@ import { verifyQuotes } from "../src/federation/quotes";
 import type { StoreStub } from "../src/platform/store-client";
 import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
-import { inboxDeps, NOW } from "./app-helpers";
+import { countingStore, inboxDeps, NOW } from "./app-helpers";
 import { type Answer, answer, bigStatus, expectByteCutWalk, walk } from "./budget-helpers";
 import { mastodonActor, type TestActor } from "./inbox-helpers";
 import {
@@ -419,8 +419,8 @@ describe("exclude_quotes", () => {
 
 // One followed author's statuses, s[0] the newest, each an original or a boost (of a public status of carol's, whom
 // the viewer does not follow): `kinds` gives each, o or b.
-async function authorWorld(kinds: string) {
-  const h = await community(["alice"]);
+async function authorWorld(kinds: string, deps: Parameters<typeof community>[2] = {}) {
+  const h = await community(["alice"], undefined, deps);
   const { alice } = h.users;
   const author = await remoteAccount(h.store, "author");
   const carol = await remoteAccount(h.store, "carol");
@@ -585,11 +585,14 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
   });
 });
 
-// H9 (RES-7): the filters add nothing to the candidate selection. Where they reject nothing, a filtered request runs
-// every statement an unfiltered one runs, with the same parameters, in the same order, and no other, the candidate
-// select's text differing only by the filter's terms. On the selection world the merged window is the same statement,
-// plan and rows as unfiltered, and the select reads at most one quotes key per candidate more. The selection world is
-// the worst the window meets: one author with most of the history, behind a long range of boosts the
+// H9 (RES-7): the filters add nothing to the candidate selection. A filtered request makes the Store calls an unfiltered
+// one makes, and its Store operation runs every statement the unfiltered one runs, with the same parameters, in the
+// same order, and no other, the candidate select's text differing only by the filter's terms: where the filters reject
+// nothing, against the unfiltered request itself; where they reject candidates (the selection world), against an
+// unfiltered request whose select passes what the filtered one does, so the page and its presentation are the same.
+// The select's plan adds only the quotes key. On the selection world the merged window is the same statement, plan and
+// rows as unfiltered, and the select reads at most one quotes key per candidate more. The selection world is the worst
+// the window meets: one author with most of the history, behind a long range of boosts the
 // audience hides; 1,100 eligible followed authors (over 2,000 streams); 300 followed accounts muted and 300 in an
 // exclusive list (rejected as authors); a followed hashtag whose newest 500 rows are stale (public boosts of private
 // originals); and statuses of each kind the filters test.
@@ -654,14 +657,16 @@ async function selectionWorld() {
       at,
     );
     // The dominant author: 5,000 statuses, the newest 1,000 boosts of private originals (a range the audience hides),
-    // below them a mix of the kinds the filters test.
+    // below them a mix of the kinds the filters test (a reply to the author's own status, which home shows).
     each(
       5_000,
-      `INSERT INTO statuses (id, uri, account_id, visibility, published_at, reblog_of_id, in_reply_to_uri, content)
+      `INSERT INTO statuses (id, uri, account_id, visibility, published_at, reblog_of_id, in_reply_to_uri,
+				in_reply_to_account_id, content)
 			SELECT CAST(900000000000000000 - i AS TEXT), 'https://d.example/s' || i, ?2,
 				CASE WHEN NOT boost AND i % 7 = 0 THEN 'direct' ELSE 'public' END, ?3,
 				CASE WHEN boost THEN CAST(500000000000000000 + i AS TEXT) END,
 				CASE WHEN NOT boost AND i % 3 = 0 THEN 'https://d.example/parent' END,
+				CASE WHEN NOT boost AND i % 3 = 0 THEN ?2 END,
 				CASE WHEN boost THEN '' ELSE '<p>d</p>' END
 			FROM (SELECT i, i < 1000 OR (i < 3000 AND i % 5 = 0) AS boost FROM n)`,
       dominant,
@@ -717,11 +722,60 @@ const EXCLUSIONS = [
   { direct: true, reblogs: true, quotes: true, replies: true },
 ] as const;
 
+type Statement = { query: string; params: SqlStorageValue[] };
+
+const isSelect = (query: string) => query.includes(CANDIDATE_SELECT);
+
+// The Store operation of a home page (homeTimeline.run, the credential's lookup included): its result and every
+// statement it runs, with its parameters, in order. With `select`, the candidate select runs that text in place of its
+// own (the transcript keeps its own), so the selection passes what that text passes.
+function transcript(
+  h: Pick<Awaited<ReturnType<typeof community>>, "store">,
+  credential: { tokenHash: string; scope: string; now: number },
+  limit: number,
+  exclude: Record<string, boolean>,
+  select?: string,
+) {
+  return runInDurableObject(h.store, (_instance, state) => {
+    const statements: Statement[] = [];
+    const recorded = storeSqlView(state.storage.sql, (query, ...params) => {
+      statements.push({ query, params });
+      return state.storage.sql.exec(select !== undefined && isSelect(query) ? select : query, ...params);
+    });
+    const input = { credential, now: NOW, page: { limit }, present: PRESENT, exclude } as never;
+    const result = homeTimeline.run(recorded, input, (fn) => state.storage.transactionSync(fn));
+    return { result: result as { status: string; value: { items: { id: string }[] } }, statements };
+  });
+}
+
+// `filtered` is `unfiltered` statement by statement, but for the candidate select's text: the unfiltered one with each
+// term of `exclude` added to its last conjunct (StatusSelect's `AND (<and>)`, the select's closing parenthesis).
+function expectSameTranscript(exclude: object, filtered: Statement[], unfiltered: Statement[]): void {
+  const name = JSON.stringify(exclude);
+  const added = Object.keys(exclude)
+    .map((key) => ` AND ${TERMS[key as keyof typeof TERMS]}`)
+    .join("");
+  expect(unfiltered.filter(({ query }) => isSelect(query))).toHaveLength(1);
+  expect([name, filtered.length]).toEqual([name, unfiltered.length]);
+  filtered.forEach((statement, i) => {
+    const before = unfiltered[i]!;
+    const close = before.query.lastIndexOf(")");
+    const query = isSelect(before.query)
+      ? before.query.slice(0, close) + added + before.query.slice(close)
+      : before.query;
+    expect([name, i, statement]).toEqual([name, i, { ...before, query }]);
+  });
+}
+
 describe("the filters add no read to home's candidate selection (H9, RES-7)", () => {
   it("runs every statement an unfiltered page runs and no other, the select with the filter's terms", async () => {
     // Public originals without a reply or a quote, of a followed account and a followed hashtag, and a limited status
-    // mentioning the viewer: no filter rejects any of them.
-    const { h, alice, s } = await authorWorld("o".repeat(60));
+    // mentioning the viewer: no filter rejects any of them. Each request makes the same Store calls, and its Store
+    // operation runs the same statements.
+    let counting: ReturnType<typeof countingStore> | undefined;
+    const { h, alice, s } = await authorWorld("o".repeat(60), {
+      wrapStore: (store) => (counting ??= countingStore(store)).stub,
+    });
     const tagger = await remoteAccount(h.store, "tagger");
     const bob = await remoteAccount(h.store, "bob");
     await follows(h.store, alice.id, bob);
@@ -732,48 +786,79 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
       { id: extra[1]!, account: bob, visibility: "limited", mentions: [alice.id] },
     ]);
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read", now: NOW } as const;
-    const run = (exclude: Record<string, boolean>) =>
-      runInDurableObject(h.store, (_instance, state) => {
-        const statements: { query: string; params: SqlStorageValue[] }[] = [];
-        const recorded = storeSqlView(state.storage.sql, (query, ...params) => {
-          statements.push({ query, params });
-          return state.storage.sql.exec(query, ...params);
-        });
-        const input = { credential, now: NOW, page: { limit: 20 }, present: PRESENT, exclude } as never;
-        const result = homeTimeline.run(recorded, input, (fn) => state.storage.transactionSync(fn));
-        return { result: result as { status: string; value: { items: { id: string }[] } }, statements };
-      });
-    const unfiltered = await run({});
+    const calls = async (params: string) => {
+      const from = counting?.calls.length ?? 0;
+      expect((await answer(h, `/api/v1/timelines/home?limit=20${params}`, alice.token)).status).toBe(200);
+      return counting!.calls.slice(from);
+    };
+    // The first request of the day also records the activity (noteActivity).
+    await calls("");
+    const unfilteredCalls = await calls("");
+    expect(unfilteredCalls.filter((name) => name === "homeTimeline")).toHaveLength(1);
+    const unfiltered = await transcript(h, credential, 20, {});
     expect(unfiltered.result.status).toBe("ok");
     expect(unfiltered.result.value.items.map((status) => status.id)).toEqual([
       ...extra.toReversed(),
       ...s.slice(0, 18),
     ]);
-    const isSelect = (query: string) => query.includes(CANDIDATE_SELECT);
-    expect(unfiltered.statements.filter(({ query }) => isSelect(query))).toHaveLength(1);
     for (const exclude of EXCLUSIONS) {
       const name = JSON.stringify(exclude);
-      const filtered = await run(exclude);
+      const query = Object.keys(exclude)
+        .map((key) => `&exclude_${key}=true`)
+        .join("");
+      expect([name, await calls(query)]).toEqual([name, unfilteredCalls]);
+      const filtered = await transcript(h, credential, 20, exclude);
       // The same page, statuses and link ends.
       expect([name, filtered.result]).toEqual([name, unfiltered.result]);
-      // Statement by statement the same, but for the select's text: the unfiltered one with " AND " and each term
-      // inserted at one place.
-      const added = Object.keys(exclude)
-        .map((key) => ` AND ${TERMS[key as keyof typeof TERMS]}`)
-        .join("");
-      expect([name, filtered.statements.length]).toEqual([name, unfiltered.statements.length]);
-      filtered.statements.forEach((statement, i) => {
-        const before = unfiltered.statements[i]!;
-        const query = isSelect(before.query)
-          ? (Array.from(
-              { length: before.query.length + 1 },
-              (_, at) => before.query.slice(0, at) + added + before.query.slice(at),
-            ).find((text) => text === statement.query) ?? before.query)
-          : before.query;
-        expect([name, i, statement]).toEqual([name, i, { ...before, query }]);
-      });
+      expectSameTranscript(exclude, filtered.statements, unfiltered.statements);
     }
   });
+
+  it("runs, where the filters reject candidates, the statements unfiltered does, the select planned alike", async () => {
+    // Each filtered page against the unfiltered request whose select passes what the filtered one passes: the same
+    // page, so the same presentation, and the same statements but for the select's terms.
+    const { h, alice } = await selectionWorld();
+    const credential = { tokenHash: await sha256Hex(alice.token), scope: "read", now: NOW } as const;
+    const limit = 40;
+    const select = (statements: Statement[]) => statements.find(({ query }) => isSelect(query))!;
+    // A select's rows and plan, run on their own.
+    const measured = (statement: Statement) =>
+      runInDurableObject(h.store, (_instance, state) => ({
+        rows: state.storage.sql.exec(statement.query, ...statement.params).toArray().length,
+        plan: state.storage.sql
+          .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement.query}`, ...statement.params)
+          .toArray()
+          .map((row) => row.detail),
+      }));
+    const before = await measured(select((await transcript(h, credential, limit, {})).statements));
+    for (const exclude of EXCLUSIONS) {
+      const name = JSON.stringify(exclude);
+      const filtered = await transcript(h, credential, limit, exclude);
+      const after = await measured(select(filtered.statements));
+      // The filter rejects candidates the rule passes.
+      expect([name, after.rows < before.rows]).toEqual([name, true]);
+      const unfiltered = await transcript(h, credential, limit, {}, select(filtered.statements).query);
+      expect([name, filtered.result]).toEqual([name, unfiltered.result]);
+      expectSameTranscript(exclude, filtered.statements, unfiltered.statements);
+      // The plan's steps beyond the unfiltered plan's: with exclude_quotes, the quotes key alone (the subquery that
+      // holds it, and its search by key).
+      const extraSteps = [...after.plan];
+      for (const step of before.plan) {
+        const at = extraSteps.indexOf(step);
+        expect([name, step, at >= 0]).toEqual([name, step, true]);
+        extraSteps.splice(at, 1);
+      }
+      expect([name, extraSteps]).toEqual([
+        name,
+        "quotes" in exclude
+          ? [
+              expect.stringMatching(/^CORRELATED SCALAR SUBQUERY \d+$/),
+              expect.stringMatching(/^SEARCH hq USING (COVERING )?INDEX sqlite_autoindex_quotes_1 \(status_id=\?\)$/),
+            ]
+          : [],
+      ]);
+    }
+  }, 300_000);
 
   it("runs the same window statement, and the select over it with at most a quotes key per candidate more", async () => {
     const { h, alice } = await selectionWorld();
