@@ -213,6 +213,8 @@ export const instanceV2: ApiHandler = async (c, deps) => {
       message: null,
       min_age: null,
       url: null,
+      // No sign-up through an app's authorization (MD-1); Mastodon's is a constant true.
+      oauth: false,
     },
     api_versions: API_VERSIONS,
     // REST::InstanceSerializer#wrapstodon: the current campaign's year, null outside it or with the switch off.

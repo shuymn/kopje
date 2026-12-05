@@ -153,6 +153,7 @@ describe("instance contract", () => {
         message: null,
         min_age: null,
         url: null,
+        oauth: false,
       },
       api_versions: { mastodon: 11 },
       wrapstodon: null,
