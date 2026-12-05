@@ -10,8 +10,9 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [0.10.3] - 2026-12-05
 
-A patch release, published under the npm dist-tag `latest`. A `Delete` that a Mastodon 4.6.12, 4.7.6 or later
-forwards is applied; 0.10.2 and earlier dropped it. Upgrading is recommended.
+A patch release, published under the npm dist-tag `latest`. A status's or a quote's stamp `Delete` that a Mastodon
+4.6.12, 4.7.6 or later forwards with its author's LD signature is applied; 0.10.2 refused the context it is compacted
+under and dropped it. Upgrading is recommended.
 
 ### Instance changes
 
