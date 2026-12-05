@@ -247,7 +247,7 @@ function isForwardedContext(context: unknown): boolean {
 
 // The terms each of MASTODON_NAMED_CONTEXTS defines, from its preloaded document (keywords aside).
 const NAMED_TERMS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
-  MASTODON_NAMED_CONTEXTS.flat().map((url) => {
+  [...new Set(MASTODON_NAMED_CONTEXTS.flat())].map((url) => {
     const context: unknown = (preloadedContexts[url] as Json | undefined)?.["@context"];
     const objects = (Array.isArray(context) ? context : [context]).filter(isJson);
     return [url, new Set(objects.flatMap((object) => Object.keys(object).filter((term) => !term.startsWith("@"))))];
