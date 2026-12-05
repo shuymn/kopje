@@ -18,8 +18,14 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - A relayed LD-signed `Delete` whose embedded object has the `Delete`'s own id is not proven, as in Mastodon 4.7.7, and
   is not applied. The author's own `Delete` of that shape still applies and is forwarded.
 - A profile's `Update(Person)` defines `featuredCollections` in its context, as Mastodon's from 4.6.12 and 4.7.6 does.
+- Kopje follows the client API as Mastodon v4.7.7 serves it, the reference release
+  ([docs/mastodon-deviations.md](docs/mastodon-deviations.md)); it followed v4.7.5.
+- A forwarded LD-signed `Delete` whose `@context` leaves one of its keys undefined is not proven, as in Mastodon 4.7.7.
 
 ### Fixed
+
+- A remote account's profile field whose actor gives `attachment` as a single `PropertyValue` object, not an array, is
+  checked for a verified link, as Mastodon 4.7.7 does (mastodon#41659).
 
 - `GET /api/v1/accounts/:id/collections` (also under `/api/v1_alpha`) answers 404 `Record not found` for an account
   that is suspended or covered by a suspend domain block, as Mastodon 4.7.7 does for a suspended account
