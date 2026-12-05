@@ -5,7 +5,7 @@ import type { deliveryRound } from "../src/jobs/deliver";
 import type { StoreStub } from "../src/platform/store-client";
 import { BUILD, deferred } from "./helpers";
 import type { RemoteWeb, TestActor } from "./inbox-helpers";
-import { AS, mastodonNote, nextId, type Note } from "./inbox-status-helpers";
+import { AS, mastodonNote, nextId, type Note, type Setup } from "./inbox-status-helpers";
 
 // Fixtures shared by the quote tests (test/quotes.test.ts, test/quote-requests.test.ts, test/quote-authoring.test.ts,
 // test/quote-interop.test.ts).
@@ -33,6 +33,17 @@ export function quoting(
     ...(stamp === null ? {} : { quoteAuthorization: stamp }),
     ...extra,
   });
+}
+
+// `quoted`'s public Note, served (not stored), and `author`'s quote of it with `quoted`'s stamp, served naming
+// `stampTarget` (by default the Note; another status's leaves the quote pending).
+export function quotedPair(t: Setup, author: TestActor, quoted: TestActor, stampTarget?: string) {
+  const target = mastodonNote(quoted);
+  t.web.serve(target.id, { "@context": AS, ...target });
+  const stamp = `${quoted.uri}/quote_authorizations/${nextId()}`;
+  const quote = quoting(author, target.id, stamp);
+  serveStamp(t.web, stamp, quoted, quote.id, stampTarget ?? target.id);
+  return { target, stamp, quote };
 }
 
 // The context of a stamp as Mastodon's QuoteAuthorizationSerializer writes it.

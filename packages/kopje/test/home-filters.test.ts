@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { storeSqlView } from "../src/db/sql";
+import type { UserCredential } from "../src/domain/auth";
 import { homeTimeline } from "../src/domain/timelines";
 import { readWindow } from "../src/domain/windows";
 import { verifyQuotes } from "../src/federation/quotes";
@@ -10,20 +11,11 @@ import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
 import { countingStore, inboxDeps, NOW } from "./app-helpers";
 import { type Answer, answer, bigStatus, expectByteCutWalk, walk } from "./budget-helpers";
+import { seedFollow } from "./federation-helpers";
 import { mastodonActor, type TestActor } from "./inbox-helpers";
-import {
-  announce,
-  AS,
-  create,
-  followed,
-  mastodonNote,
-  nextId,
-  remove,
-  type Setup,
-  setup,
-} from "./inbox-status-helpers";
-import { quoting, serveStamp } from "./quote-helpers";
-import { type PlannedStatement, plannedRun } from "./read-helpers";
+import { announce, create, followed, mastodonNote, OTHER, remove, type Setup, setup } from "./inbox-status-helpers";
+import { quotedPair } from "./quote-helpers";
+import { type PlannedStatement, plannedRun, plannedSql } from "./read-helpers";
 import { community, mute, remoteAccount, seedStatus, type User } from "./status-helpers";
 
 // GET /api/v1/timelines/home's exclude_direct, exclude_reblogs, exclude_quotes and exclude_replies (Mastodon 5.0's
@@ -92,19 +84,8 @@ async function seed(store: StoreStub, rows: readonly Seed[]): Promise<void> {
   });
 }
 
-async function follows(store: StoreStub, viewer: string, target: string, showReblogs = true): Promise<void> {
-  await sql(
-    store,
-    "INSERT INTO follows (account_id, target_account_id, state, show_reblogs) VALUES (?, ?, 'accepted', ?)",
-    viewer,
-    target,
-    showReblogs ? 1 : 0,
-  );
-}
-
 const ids = (page: Answer<{ id: string }[]>) => page.body.map((status) => status.id);
 
-// A Link path's query: its cursors, and every other parameter.
 function query(path: string | null): Record<string, string> | null {
   return path === null ? null : Object.fromEntries(new URLSearchParams(path.split("?")[1] ?? ""));
 }
@@ -125,9 +106,14 @@ async function kindsWorld() {
   const [bob, carol, dan, eve, tagger, mallory] = await Promise.all(
     ["bob", "carol", "dan", "eve", "tagger", "mallory"].map((name) => remoteAccount(h.store, name)),
   );
-  await follows(h.store, alice.id, bob!);
-  await follows(h.store, alice.id, dan!);
-  await follows(h.store, alice.id, eve!, false);
+  await seedFollow(h.store, alice.id, bob!);
+  await seedFollow(h.store, alice.id, dan!);
+  await sql(
+    h.store,
+    "INSERT INTO follows (account_id, target_account_id, state, show_reblogs) VALUES (?, ?, 'accepted', 0)",
+    alice.id,
+    eve!,
+  );
   await sql(h.store, "INSERT INTO tag_follows (account_id, name) VALUES (?, 'cats')", alice.id);
   await mute(h.store, alice.id, mallory!);
   let n = 0n;
@@ -216,7 +202,6 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
     expect(ids(await home(h, alice, "limit=40&exclude_replies=true"))).toEqual(
       shown.filter((status) => !replies.includes(status)),
     );
-    // All four at once.
     expect(
       ids(await home(h, alice, "limit=40&exclude_replies=1&exclude_reblogs=1&exclude_direct=1&exclude_quotes=1")),
     ).toEqual(shown.filter((status) => ![...replies, k.boost, k.direct, k.ownDirect].includes(status)));
@@ -250,11 +235,9 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
     expect(ids(await home(h, alice, "limit=40"))).toEqual(shown);
     const filtered = ids(await home(h, alice, "limit=40&exclude_quotes=true"));
     expect(filtered).toEqual(shown);
-    expect(filtered).not.toContain(k.boostShowReblogsOff);
-    expect(filtered).not.toContain(k.mentionsMuted);
   });
 
-  it("answers today's pages and links with no filter or only inactive ones (H11)", async () => {
+  it("answers with only inactive filters the pages and links of a request with none (H11)", async () => {
     const { h, alice, shown, body } = await kindsWorld();
     // Every page of limit 3 by next: each body and its links' cursors.
     const pages = async (params: string) => {
@@ -271,9 +254,8 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
       return { walked, kept };
     };
     const omitted = await pages("");
-    // Today's pages: every status once, three a page, next at each page's last and prev at its first; the last page,
+    // With no filter: every status once, three a page, next at each page's last and prev at its first; the last page,
     // short and its window not cut, prev alone. Each status has its id, content and reblog, null on an original.
-    expect(omitted.kept.flatMap(ids)).toEqual(shown);
     type Shown = { id: string; content: string; reblog?: { id: string } | null };
     const fields = (page: Answer<{ id: string }[]>) =>
       (page.body as Shown[]).map((status) => ({
@@ -313,12 +295,17 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
 });
 
 // Ingestion, for exclude_quotes (H3): alice follows bob, who quotes carol on another server.
-const OTHER = "https://other.example";
 
 // Job rounds until no quote's work is due (only rounds verify a quote an inbox request left due).
 async function rounds(t: Setup): Promise<void> {
-  const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW };
-  for (let n = 0; await verifyQuotes(t.env, deps); n++) {
+  for (
+    let n = 0;
+    await verifyQuotes(
+      t.env,
+      inboxDeps(() => t.store, t.web.loader),
+    );
+    n++
+  ) {
     expect(n).toBeLessThan(20);
   }
 }
@@ -326,17 +313,6 @@ async function rounds(t: Setup): Promise<void> {
 async function received(t: Setup, actor: TestActor, activity: unknown): Promise<void> {
   expect(await t.post(actor, activity)).toBe(202);
   await rounds(t);
-}
-
-// carol's public Note, served, and bob's quote of it with carol's stamp, served naming `forge.target` when given (a
-// stamp naming another status, which leaves the quote pending).
-function quotedPair(t: Setup, bob: TestActor, carol: TestActor, forge: Record<string, unknown> = {}) {
-  const target = mastodonNote(carol);
-  t.web.serve(target.id, { "@context": AS, ...target });
-  const stamp = `${carol.uri}/quote_authorizations/${nextId()}`;
-  const quote = quoting(bob, target.id, stamp);
-  serveStamp(t.web, stamp, carol, quote.id, typeof forge.target === "string" ? forge.target : target.id);
-  return { target, stamp, quote };
 }
 
 describe("exclude_quotes", () => {
@@ -348,7 +324,7 @@ describe("exclude_quotes", () => {
 
     const accepted = quotedPair(t, bob, carol);
     await received(t, bob, create(bob, accepted.quote));
-    const pending = quotedPair(t, bob, carol, { target: `${OTHER}/users/carol/statuses/elsewhere` });
+    const pending = quotedPair(t, bob, carol, `${OTHER}/users/carol/statuses/elsewhere`);
     await received(t, bob, create(bob, pending.quote));
     const rejected = quotedPair(t, bob, carol);
     t.web.fail(rejected.stamp, 410);
@@ -424,7 +400,7 @@ async function authorWorld(kinds: string, deps: Parameters<typeof community>[2] 
   const { alice } = h.users;
   const author = await remoteAccount(h.store, "author");
   const carol = await remoteAccount(h.store, "carol");
-  await follows(h.store, alice.id, author);
+  await seedFollow(h.store, alice.id, author);
   const s = Array.from({ length: kinds.length }, (_, i) => String(BASE + BigInt(kinds.length - i)));
   await seed(h.store, [
     ...s.map((id, i) => ({ id: String(ORIGINALS + BigInt(i)), account: carol })),
@@ -519,7 +495,7 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "big");
     const carol = await remoteAccount(h.store, "carol");
-    await follows(h.store, alice.id, author);
+    await seedFollow(h.store, alice.id, author);
     const big: string[] = [];
     for (let i = 0; i < 20; i++) {
       const published = NOW - (40 - 2 * i) * 60_000;
@@ -553,7 +529,7 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "author");
     const carol = await remoteAccount(h.store, "carol");
-    await follows(h.store, alice.id, author);
+    await seedFollow(h.store, alice.id, author);
     const count = 60;
     const s = Array.from({ length: count }, (_, i) => String(BASE + BigInt(count - i)));
     const hidden = [s[0]!, s[39]!];
@@ -605,7 +581,7 @@ async function selectionWorld() {
   const { alice } = h.users;
   const dominant = await remoteAccount(h.store, "dominant");
   const carol = await remoteAccount(h.store, "carol");
-  await follows(h.store, alice.id, dominant);
+  await seedFollow(h.store, alice.id, dominant);
   await sql(h.store, "INSERT INTO tag_follows (account_id, name) VALUES (?, 'cats')", alice.id);
   await runInDurableObject(h.store, (_instance, state) => {
     const db = state.storage.sql;
@@ -731,7 +707,7 @@ const isSelect = (query: string) => query.includes(CANDIDATE_SELECT);
 // own (the transcript keeps its own), so the selection passes what that text passes.
 function transcript(
   h: Pick<Awaited<ReturnType<typeof community>>, "store">,
-  credential: { tokenHash: string; scope: string; now: number },
+  credential: UserCredential,
   limit: number,
   exclude: Record<string, boolean>,
   select?: string,
@@ -742,8 +718,9 @@ function transcript(
       statements.push({ query, params });
       return state.storage.sql.exec(select !== undefined && isSelect(query) ? select : query, ...params);
     });
-    const input = { credential, now: NOW, page: { limit }, present: PRESENT, exclude } as never;
-    const result = homeTimeline.run(recorded, input, (fn) => state.storage.transactionSync(fn));
+    const result = homeTimeline.run(recorded, { credential, page: { limit }, present: PRESENT, exclude }, (fn) =>
+      state.storage.transactionSync(fn),
+    );
     return { result: result as { status: string; value: { items: { id: string }[] } }, statements };
   });
 }
@@ -783,7 +760,7 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
     });
     const tagger = await remoteAccount(h.store, "tagger");
     const bob = await remoteAccount(h.store, "bob");
-    await follows(h.store, alice.id, bob);
+    await seedFollow(h.store, alice.id, bob);
     await sql(h.store, "INSERT INTO tag_follows (account_id, name) VALUES (?, 'cats')", alice.id);
     const extra = [String(BASE + 1000n), String(BASE + 1001n)];
     await seed(h.store, [
@@ -828,13 +805,13 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
     const select = (statements: Statement[]) => statements.find(({ query }) => isSelect(query))!;
     // A select's rows and plan, run on their own.
     const measured = (statement: Statement) =>
-      runInDurableObject(h.store, (_instance, state) => ({
-        rows: state.storage.sql.exec(statement.query, ...statement.params).toArray().length,
-        plan: state.storage.sql
-          .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement.query}`, ...statement.params)
-          .toArray()
-          .map((row) => row.detail),
-      }));
+      runInDurableObject(h.store, (_instance, state) => {
+        const plans: PlannedStatement[] = [];
+        const rows = plannedSql(state.storage.sql, /^/, plans)
+          .exec(statement.query, ...statement.params)
+          .toArray().length;
+        return { rows, plan: plans[0]!.plan };
+      });
     const before = await measured(select((await transcript(h, credential, limit, {})).statements));
     for (const exclude of EXCLUSIONS) {
       const name = JSON.stringify(exclude);
@@ -872,11 +849,10 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
     const run = async (exclude: Record<string, boolean>) => {
       const { result, plans } = await plannedRun(h, SELECTION, homeTimeline, {
         credential,
-        now: NOW,
         page: { limit },
         present: PRESENT,
         exclude,
-      } as never);
+      });
       const authorized = result as { status: string; value: { items: unknown[] } };
       expect(authorized.status).toBe("ok");
       const window = plans.filter((plan) => plan.query.includes(MERGED_WINDOW));
