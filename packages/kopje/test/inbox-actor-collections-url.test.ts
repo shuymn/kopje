@@ -46,14 +46,16 @@ const SIGNATURE = {
   signatureValue: "placeholder-signature-value",
 };
 
+// The members of `json` not given undefined.
+const withoutUndefined = (json: Json): Json =>
+  Object.fromEntries(Object.entries(json).filter(([, value]) => value !== undefined));
+
 // The owner's Update(Person) of its served document changed by `change` (a member given undefined left out), under
 // `context`, LD-signed unless `signed` is false. The embedded document carries no context of its own, as Mastodon
 // sends it.
-function updateOf(owner: TestActor, context: unknown, change: Json, signed = true): Json {
-  const { "@context": _, ...document } = owner.document as Json;
-  const object = Object.fromEntries(
-    Object.entries({ ...document, ...change }).filter(([, value]) => value !== undefined),
-  );
+function updateOf(owner: Pick<TestActor, "uri" | "document">, context: unknown, change: Json, signed = true): Json {
+  const { "@context": _, ...document } = owner.document;
+  const object = withoutUndefined({ ...document, ...change });
   return {
     "@context": context,
     id: `${owner.uri}#updates/${nextId()}`,
@@ -64,6 +66,9 @@ function updateOf(owner: TestActor, context: unknown, change: Json, signed = tru
     ...(signed ? { signature: { ...SIGNATURE, creator: `${owner.uri}#main-key` } } : {}),
   };
 }
+
+// An actor only the reader sees: its uri and a bare Person document.
+const readerOwner = (uri: string) => ({ uri, document: { id: uri, type: "Person" } });
 
 const stored = async (t: Setup, owner: TestActor) =>
   JSON.parse(
@@ -94,7 +99,7 @@ const expire = (t: Setup, owner: TestActor) =>
 
 describe("the reading's report of a featuredCollections left undefined (Q4)", () => {
   const uri = "https://mastodon.example/users/reader";
-  const owner = { uri, document: { id: uri, type: "Person" } } as unknown as TestActor;
+  const owner = readerOwner(uri);
   const E = `${owner.uri}/featured_collections`;
   const object = (update: Json) => update.object as Json;
 
@@ -242,12 +247,7 @@ describe("an LD-signed Update(Person) of that form signed with a key that needs 
     const E = `${owner.uri}/featured_collections_embedded`;
     expect(new Set([R, E, F].filter((url) => url !== undefined)).size).toBe(F === undefined || F === R ? 2 : 3);
     await expire(t, owner);
-    const served = Object.fromEntries(
-      Object.entries({ ...(owner.document as Json), name: "served", featuredCollections: F }).filter(
-        ([, value]) => value !== undefined,
-      ),
-    );
-    t.web.serve(owner.uri, served);
+    t.web.serve(owner.uri, withoutUndefined({ ...owner.document, name: "served", featuredCollections: F }));
     expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { name: "embedded", featuredCollections: E }))).toBe(202);
     expect(t.web.fetched.filter((url) => url === owner.uri)).toHaveLength(1);
     const raw = await stored(t, owner);
@@ -338,7 +338,7 @@ describe("an Update(Person) of that form at Mastodon's limit once compacted (Q4)
 // definition carries a context), as a proof's expansion.
 describe("the compaction of an Update(Person) of that form before its signature is verified (Q4)", () => {
   const uri = "https://mastodon.example/users/bounded";
-  const owner = { uri, document: { id: uri, type: "Person" } } as unknown as TestActor;
+  const owner = readerOwner(uri);
   const E = `${uri}/featured_collections`;
   const compactions = () => vi.spyOn(jsonld, "compact");
   afterEach(() => {
