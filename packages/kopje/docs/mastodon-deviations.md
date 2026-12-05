@@ -1138,9 +1138,32 @@ A pull request that fixes a gap removes the exceptions that cite it.
 (`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`, also under `/api/v1_alpha`; R45 in
 [visibility.md](visibility.md))
 
-- A collection whose owner is suspended, hidden or otherwise unavailable is not found, and an unavailable member is
-  left out of `items` and `accounts`, where Mastodon shows both: Kopje hides an unavailable account everywhere (R1).
-  Accepted, 2026-11-16.
+- An unavailable member is left out of `items` and `accounts`, where Mastodon shows it: Kopje hides an unavailable
+  account everywhere (R1). Accepted, 2026-11-16.
+- Where both servers hold a collection's owner unavailable, `GET /api/v1/collections/:id` of a collection Mastodon
+  still holds answers 404 `Record not found` in Kopje and 403 `This action is not allowed` in Mastodon 4.7.7
+  (`CollectionPolicy#show?`, `app/policies/collection_policy.rb:9`; `concerns/api/error_handling.rb:31-33`). Kopje
+  lists an unavailable owner's collections nowhere (R1), so it does not find one by its id either; a client shows the
+  collection on neither answer. Accepted, 2026-12-05.
+- Which owners are unavailable differs with a suspend domain block. Kopje's block covers an account by its stored domain
+  or its actor's host, by the longest matching block, from the block's commit (R38). Mastodon 4.7.7 marks the accounts
+  of the blocked domain and its subdomains suspended in a job, selecting them by their stored domain. So an account
+  whose actor host alone is blocked, or one covered before the job runs, is still available in Mastodon, and an account
+  under a subdomain that has its own `noop` block, and whose actor host no suspend block covers, is suspended by
+  Mastodon's parent-domain job but available in Kopje. The answers above and below follow each server's own
+  availability. Accepted, 2026-12-05.
+- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) that is otherwise served
+  is not hidden because the collection's owner is unavailable, where Mastodon 4.7.7 answers 404
+  (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-29`,
+  authorizes the collection's `show?`). Mastodon's verifier (`ActivityPub::VerifyFeaturedItemService`) marks an item
+  rejected when it verifies the authorization and that answers 404, so a peer that re-verified while the owner was
+  suspended here would end the membership the local member granted; the document states only the member's own consent.
+  Accepted, 2026-12-05.
+- `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
+  collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
+  `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
+  When Mastodon's fetch fails it has no fallback to a stored collection, and both servers fall back as they do for any
+  other URL. Accepted, 2026-12-05.
 - The `Link` headers of `GET /api/v1/accounts/:id/collections` continue while a page is full, step by the page's
   limit and never carry a negative offset, where Mastodon's `next` stops after the first page (`offset * limit`), its
   links step by at most 80, and its `prev` can be negative. Accepted, 2026-11-16.

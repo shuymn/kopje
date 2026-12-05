@@ -498,6 +498,9 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     ]) {
       expect((await get(h, path)).status, path).toBe(404);
     }
+    // But for its member's authorization, which states the member's consent alone (Mastodon 4.7.7 answers 404,
+    // docs/mastodon-deviations.md, Collections).
+    expect((await get(h, `/ap/users/erin/feature_authorizations/${items.erin}`)).status).toBe(200);
   });
 });
 
