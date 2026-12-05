@@ -4,7 +4,7 @@ import type { RouteAccess } from "../src/mastodon/access";
 import { ANONYMOUS, ANONYMOUS_LONG, type Caching, EVERYONE, PRIVATE } from "../src/mastodon/caching";
 import { DEPRECATED_ROUTES, ROUTES } from "../src/mastodon/routes";
 import { grants, type RequiredScope, SCOPES } from "../src/security/scopes";
-import mastodon from "./fixtures/mastodon-4.7.5-api-access.json";
+import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
 import { sameRoute, unroutedFailures } from "./mastodon-conformance";
 import { UNROUTED } from "./mastodon-routes-exceptions";
 

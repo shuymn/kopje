@@ -5,7 +5,7 @@ import { VIDEO_POSTER } from "../src/platform/brand-assets";
 import { DOCUMENT_DURATION_MAX } from "../src/platform/document-dimension";
 import { bearer, json } from "./api-helpers";
 import { postAs } from "./av-posting-helpers";
-import avMeta from "./fixtures/mastodon-4.7.5-av-meta.json";
+import avMeta from "./fixtures/mastodon-4.7.7-av-meta.json";
 import { avWorld, clock, completed, SECOND, T0, VIDEO_NO_STILL } from "./media-processing-helpers";
 
 // A playable attachment's meta as REST::MediaAttachmentSerializer shows it (#1828 P16, status-presenter.ts

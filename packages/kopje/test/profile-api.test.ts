@@ -33,7 +33,7 @@ import { sha256Hex } from "../src/security/tokens";
 import { bearer, json, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
-import mastodon from "./fixtures/mastodon-4.7.5-api-access.json";
+import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
 import { BUILD, runStoreJobs } from "./helpers";
 import { LOCAL_FIELDS_JSON_MAX, localLinkValue } from "./local-field-maxima";
 import { bytes, multipartForm, TestCodec } from "./media-helpers";

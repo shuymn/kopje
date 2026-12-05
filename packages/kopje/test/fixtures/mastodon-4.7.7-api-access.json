@@ -1,6 +1,6 @@
 {
-  "mastodon": "4.7.5",
-  "generatedBy": "(in packages/kopje) node scripts/mastodon-scopes.mjs <checkout of Mastodon v4.7.5>",
+  "mastodon": "4.7.7",
+  "generatedBy": "(in packages/kopje) node scripts/mastodon-scopes.mjs <checkout of Mastodon v4.7.7>",
   "note": [
     "Generated from config/routes.rb, app/controllers/api/** and the API controllers outside /api (/oauth/userinfo) by reading the Ruby source; do not edit by hand.",
     "token: required (doorkeeper_authorize!, require_user!, valid_doorkeeper_token?), optional (authorize_if_got_token!, or the controller reads the current user), none.",

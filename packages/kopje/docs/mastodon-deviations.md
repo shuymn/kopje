@@ -5,7 +5,7 @@ Other documents point here rather than repeat the release.
 
 ## What Kopje follows
 
-- **Client API.** Kopje follows the client API as **Mastodon v4.7.5** serves it, the reference release, apart from the
+- **Client API.** Kopje follows the client API as **Mastodon v4.7.7** serves it, the reference release, apart from the
   departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
   series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
   behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
@@ -16,7 +16,7 @@ Other documents point here rather than repeat the release.
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
-  They rise only when every feature a client switches on at the higher value is served. Mastodon v4.7.5 advertises
+  They rise only when every feature a client switches on at the higher value is served. Mastodon v4.7.7 advertises
   `api_versions.mastodon` 11 too; `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no
   client switches on by it a 4.6 or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
   - 8, `exclude_direct` (`mastodon#37763`), with the departures under "Paged status lists with request conditions";
@@ -66,7 +66,7 @@ Other documents point here rather than repeat the release.
   `test-node/stream-output.test.ts`. Accepted, 2026-11-17.
 - **Federation.** Kopje federates with every Mastodon series upstream still supports (its `SECURITY.md`), so it names
   no single release here. A behaviour takes as its reference the release its code and the threat model name:
-  remote-status ingestion and handle confirmation follow Mastodon v4.7.5, with Kopje's failure handling under NET-4, and
+  remote-status ingestion and handle confirmation follow Mastodon v4.7.7, with Kopje's failure handling under NET-4, and
   local collections are published as its FEP-7aa9 documents. A supported series whose activities Kopje refuses or
   misreads is a gap.
 
@@ -89,8 +89,8 @@ deletion removes, say) shows in the API without touching a route.
 - **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
   adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
   inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
-  above. Before the reference series leaves upstream support (4.7: no date in v4.7.5's `SECURITY.md`), decide whether to
-  follow a supported one.
+  above. Before the reference series leaves upstream support (4.7: no date in v4.7.7's `SECURITY.md`, which ends 4.6 on
+  2027-02-20), decide whether to follow a supported one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures

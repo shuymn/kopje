@@ -147,7 +147,7 @@ against their own instance. TLS is assumed between all parties.
   Mastodon or Fedify 2.4.5 writes it for that name (`MASTODON_CONTEXT_TERMS`, 4.4 to 5.0; `MASTODON_OLM_TERMS`, the
   olm extension 3.5.0 to 4.2.29 write in every actor's context; `FEDIFY_CONTEXT_TERMS`; compared exactly), a type only
   as a plain term (ASCII letters, digits, `_` and `-`) or an absolute IRI, and a proof only as Fedify writes one (an
-  object, or an array of at most four, `MAX_PROOFS`, of a `@context` and names given strings). Mastodon 3.5 to 4.7.5 and
+  object, or an array of at most four, `MAX_PROOFS`, of a `@context` and names given strings). Mastodon 3.5 to 4.7.7 and
   Fedify write nothing else, Kopje's own LD-signed deletions included, and the forms where Ruby's json-ld and jsonld.js
   part lie outside it. Any other is ignored before the gate, on the inbox, its replay
   and the rollback drain alike (`ldSignedReading` in `src/federation/ld-signed-body.ts`, called by the envelope check of
@@ -3062,7 +3062,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   refresh fetches the post's document by its signer's key (DATA-7) through the request's own memo, never from the
   signed-document cache (`createPollFetcher` in `src/federation/poll-refresh.ts`;
   `test/poll-refresh-store-calls.test.ts` ("Store calls of a poll read")). A URL that answers 200
-  with another type is followed as Mastodon 4.7.5's `FetchResourceService` follows it (`process_link_headers ||
+  with another type is followed as Mastodon 4.7.7's `FetchResourceService` follows it (`process_link_headers ||
   process_html`): to the document its `Link` header names (`rel` exactly `alternate`, `type` exactly
   `application/activity+json`, else the ActivityStreams-profiled `application/ld+json`) and, when that alternate gives
   one of Mastodon's nil answers (another status, a redirect, another type, context or id, a body that is no document),
@@ -3078,7 +3078,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   host check's (WEB-6), `resolutionGate` in `src/domain/inbox.ts`: a failing token is answered first, and a refusal
   hands over no signer or key; a write refused while resolving (the final store, or the instance key's creation) also
   leaves the answer to the plain search (`resolveQuery` in `src/mastodon/search.ts`). An account's handle is decided as
-  Mastodon 4.7.5's `ActivityPub::ProcessAccountService#check_webfinger!` decides it. The actor document claims one: its
+  Mastodon 4.7.7's `ActivityPub::ProcessAccountService#check_webfinger!` decides it. The actor document claims one: its
   FEP-2c59 `webfinger`, else its `preferredUsername` at the actor id's host (`claimedHandle` in
   `src/federation/remote-actor.ts`). WebFinger confirms the claim before the Store takes it (`confirmHandle` in
   `src/federation/resolve.ts`): the answer for `acct:<claim>`, fetched unsigned within the request's fetch budget and
