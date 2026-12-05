@@ -337,10 +337,9 @@ against their own instance. TLS is assumed between all parties.
   `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
   `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
   webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
-  types a profile body cannot have); together they define every key of the body and of its embedded object, since
-  activitystreams' `@vocab` makes a key left undefined a blank-node predicate, which Fedify's verifier drops and
-  Mastodon 4.7.7's canonicalization refuses (a forwarded LD-signed Delete whose @context leaves one of its keys
-  undefined is not proven, as in Mastodon 4.7.7, `definesEveryKey`). Mastodon 5.0 forwards a `Delete` its author sent
+  types a profile body cannot have). After the profile matches, a proof check refuses a forwarded LD-signed Delete
+  whose @context leaves one of its keys undefined, as Mastodon 4.7.7 does, before the author's document is fetched
+  (`leavesKeyUndefined`; its rationale in `definesEveryKey`). Mastodon 5.0 forwards a `Delete` its author sent
   it as received, in the author's profile, and one it received from another server with a verified LD signature as
   that compaction without `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an
   FEP-8b32 proof it forwards as

@@ -1167,7 +1167,7 @@ async function relayed(deps: InboundDeps, relay: Relay): Promise<InboxOutcome> {
   let actor: RemoteActorInput | null = null;
   let proven = false;
   if (hasAuthorProof(json)) {
-    // Not proven, as Mastodon 4.7.7 proves no relay of either shape, before anything is fetched for it.
+    // Not proven, as Mastodon 4.7.7 proves no relay of either shape, before fetching the author's document.
     if (describesItsIdTwice(json) || leavesKeyUndefined(json)) {
       return { status: 202, reason: "proof-invalid", dropped: true };
     }
