@@ -312,6 +312,8 @@ describe("delete on user", () => {
 // StatusCacheHydrator#hydrate_reblog_payload: a streamed boost carries its original's favourited, reblogged and
 // filtered, muted and bookmarked false, and pinned false when it is the viewer's own; its reblog, the original's own.
 describe("a boost on user", () => {
+  // alice's own boost is streamed, as /api/v1/preferences' displaying:own:boosts says (docs/mastodon-deviations.md,
+  // "Home and lists").
   it("sends a boost with its original's favourited and reblogged, bookmarked and muted false", async () => {
     const h = await community(["alice", "bob", "dave"]);
     const { alice, bob, dave } = h.users;

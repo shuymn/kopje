@@ -259,6 +259,16 @@ describe("home", () => {
     expect(await ids(h, "/api/v1/timelines/home", bob.token)).toEqual([own.id, orphan, thread.id, toRem.id]);
   });
 
+  // /api/v1/preferences reports displaying:own:boosts true (docs/mastodon-deviations.md, "Home and lists").
+  it("shows the viewer's own boost of a status by an account they do not follow", async () => {
+    const h = await community(["alice", "carol"]);
+    const { alice, carol } = h.users;
+    const carols = await post(h, carol, { status: "carol" });
+    const own = await post(h, alice, { status: "mine" });
+    const boost = await (await act(h, alice, `/api/v1/statuses/${carols.id}/reblog`)).json<{ id: string }>();
+    expect(await ids(h, "/api/v1/timelines/home", alice.token)).toEqual([boost.id, own.id]);
+  });
+
   it("keeps showing a reply whose parent is deleted, by the partner it keeps", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
