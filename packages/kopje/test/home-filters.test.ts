@@ -571,9 +571,10 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
   });
 });
 
-// H9 (RES-7): the filters add nothing to the candidate selection: from the merged window to presentation's first read
-// (activeFilters) the Store runs that window, the same statement, plan and rows as unfiltered, then the rule's select
-// over its candidates, which reads at most one quotes key per candidate more, and nothing else. The
+// H9 (RES-7): the filters add nothing to the candidate selection: between the credential's lookup (authorize) and
+// presentation (presentedPage), each told by its call site, the Store runs the merged window, the same statement, plan
+// and rows as unfiltered, then the rule's select over its candidates, which reads at most one quotes key per candidate
+// more, and nothing else. The
 // world is the worst the window meets: one author with most of the history, behind a long range of boosts the
 // audience hides; 1,100 eligible followed authors (over 2,000 streams); 300 followed accounts muted and 300 in an
 // exclusive list (rejected as authors); a followed hashtag whose newest 500 rows are stale (public boosts of private
@@ -581,7 +582,13 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
 const SELECTION = /json_group_array\(id\) AS members|json_each\(\?3\) c CROSS JOIN/;
 const MERGED_WINDOW = "json_group_array(id) AS members";
 const CANDIDATE_SELECT = "json_each(?3) c CROSS JOIN";
-const PRESENTATION = "FROM filters f WHERE f.account_id = ?1";
+
+// The phase a statement runs in, by the functions on its stack: the credential's lookup, presentation, or else the
+// selection between them.
+function phaseOf(stack: string): "authorize" | "presentation" | "selection" {
+  const frames = new Set([...stack.matchAll(/^\s*at (?:async )?(\S+) /gm)].map((match) => match[1]));
+  return frames.has("authorize") ? "authorize" : frames.has("presentedPage") ? "presentation" : "selection";
+}
 
 async function selectionWorld() {
   const h = await community(["alice"]);
@@ -695,13 +702,18 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
     const limit = 40;
     const run = async (exclude: Record<string, boolean>) => {
       const input = { credential, now: NOW, page: { limit }, present: PRESENT, exclude } as never;
-      // Every statement's SQL, in order, beside the plans of the two selection statements.
+      // Every statement's SQL and phase, in order, beside the plans of the two selection statements.
       const { result, plans, all } = await runInDurableObject(h.store, (_instance, state) => {
         const plans: PlannedStatement[] = [];
-        const all: string[] = [];
+        const all: { query: string; phase: ReturnType<typeof phaseOf> }[] = [];
         const planned = plannedSql(state.storage.sql, SELECTION, plans);
         const recorded = storeSqlView(state.storage.sql, (query, ...params) => {
-          all.push(query);
+          const V8 = Error as ErrorConstructor & { stackTraceLimit: number };
+          const limit = V8.stackTraceLimit;
+          V8.stackTraceLimit = Infinity;
+          const stack = new Error().stack ?? "";
+          V8.stackTraceLimit = limit;
+          all.push({ query, phase: phaseOf(stack) });
           return planned.exec(query, ...params);
         });
         const result = homeTimeline.run(recorded, input, (fn) => state.storage.transactionSync(fn));
@@ -710,16 +722,18 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
       const authorized = result as { status: string; value: { items: unknown[] } };
       expect(authorized.status).toBe("ok");
       const items = authorized.value.items;
-      // From the window to presentation: the window, then the select, and no other statement.
-      const start = all.findIndex((query) => query.includes(MERGED_WINDOW));
-      const end = all.findIndex((query, i) => i > start && query.includes(PRESENTATION));
-      expect([start >= 0, end > start]).toEqual([true, true]);
-      const kinds = all
-        .slice(start, end)
-        .map((query) =>
-          query.includes(MERGED_WINDOW) ? "window" : query.includes(CANDIDATE_SELECT) ? "select" : query,
-        );
-      expect(kinds).toEqual(["window", "select"]);
+      // The lookup, then the window and the select and no other statement, then presentation.
+      const named = all.map(({ query, phase }) =>
+        phase !== "selection"
+          ? phase
+          : query.includes(MERGED_WINDOW)
+            ? "window"
+            : query.includes(CANDIDATE_SELECT)
+              ? "select"
+              : query,
+      );
+      const runs = named.filter((name, i) => name !== named[i - 1]);
+      expect(runs).toEqual(["authorize", "window", "select", "presentation"]);
       const window = plans.filter((plan) => plan.query.includes(MERGED_WINDOW));
       const select = plans.filter((plan) => plan.query.includes(CANDIDATE_SELECT));
       expect([window.length, select.length]).toEqual([1, 1]);
