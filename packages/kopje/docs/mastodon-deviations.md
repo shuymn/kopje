@@ -3405,8 +3405,11 @@ in [threat-model.md](threat-model.md))
   and one it received from another server with a verified LD signature compacted without `patch_for_forwarding!`; one
   carrying an FEP-8b32 proof it forwards as received, which applies only in a form below); and a `Delete` Fedify 2.4.5
   signs with an FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's
-  context and keys, refusing only JSON-LD features it does not support (`json_ld_helper.rb`
-  `unsupported_jsonld_features?`). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose `full_context`
+  context and keys, refusing only JSON-LD features it does not support and, from 4.7.7, an ambiguous structure or a
+  body its safe RDF canonicalization refuses, such as one with a key left undefined
+  (`app/lib/activitypub/linked_data_signature.rb:12-34` at v4.7.7; `app/helpers/json_ld_helper.rb`
+  `unsupported_jsonld_features?`, `ambiguous_jsonld_structure?`, `canonicalize`). So a relayed `Delete` from Misskey,
+  or forwarded by a Mastodon whose `full_context`
   holds a named context, term or definition outside 4.4 to 5.0, is dropped with 202, as Mastodon drops one whose
   signature does not verify, and an author's own `Delete` in such a form applies but is not forwarded. Adding a profile
   is a change of its own. Accepted, 2026-11-13. Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with
