@@ -180,7 +180,13 @@ async function kindsWorld() {
     .filter((status) => !hidden.includes(status))
     .toSorted()
     .toReversed();
-  return { h, alice, k, shown };
+  // What home shows of each, by the seed: its id, content and boosted original.
+  const body = shown.map((status) => ({
+    id: status,
+    content: status === k.boost ? "" : `<p>status ${status}</p>`,
+    reblog: status === k.boost ? C1 : null,
+  }));
+  return { h, alice, k, shown, body };
 }
 
 async function home(h: Awaited<ReturnType<typeof kindsWorld>>["h"], user: User, params: string) {
@@ -249,7 +255,7 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
   });
 
   it("answers today's pages and links with no filter or only inactive ones (H11)", async () => {
-    const { h, alice, shown } = await kindsWorld();
+    const { h, alice, shown, body } = await kindsWorld();
     // Every page of limit 3 by next: each body and its links' cursors.
     const pages = async (params: string) => {
       const walked: { body: unknown; next: Record<string, string> | null; prev: Record<string, string> | null }[] = [];
@@ -267,6 +273,10 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
     const omitted = await pages("");
     // Today's pages: every status once, three a page, next at each page's last and prev at its first.
     expect(omitted.kept.flatMap(ids)).toEqual(shown);
+    type Shown = { id: string; content: string; reblog: { id: string } | null };
+    const fields = (page: Answer<{ id: string }[]>) =>
+      (page.body as Shown[]).map(({ id, content, reblog }) => ({ id, content, reblog: reblog?.id ?? null }));
+    expect(omitted.kept.flatMap(fields)).toEqual(body);
     expect(omitted.walked[0]).toMatchObject({ next: { max_id: shown[2] }, prev: { min_id: shown[0] } });
     for (const inactive of [
       "exclude_reblogs=false",
