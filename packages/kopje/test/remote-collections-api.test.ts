@@ -194,6 +194,23 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     expect(await items(t, fetched.id)).toMatchObject([{ uri: entry.id }]);
   });
 
+  // Mastodon 4.7.7 answers 403 to the whole search (CollectionPolicy#show?, owner.unavailable?); Kopje answers an empty
+  // result (docs/mastodon-deviations.md, Search).
+  it("answers an empty result for a stored collection whose owner is suspended, the collection kept", async () => {
+    const { t, listed, ownerId } = await world();
+    t.web.serve(listed.id, { "@context": AS, ...listed });
+    expect((await search(t, listed.id)).collections.map((c) => c.uri)).toEqual([listed.id]);
+    await sql(
+      t.store,
+      "UPDATE accounts SET suspended_at = ?, suspension_source = 'account' WHERE id = ?",
+      new Date(NOW).toISOString(),
+      ownerId,
+    );
+    const answer = await t.api<Found>(`/api/v2/search?resolve=true&q=${encodeURIComponent(listed.id)}`);
+    expect(answer).toEqual({ status: 200, body: { accounts: [], statuses: [], hashtags: [], collections: [] } });
+    expect((await collectionRows(t)).map((row) => row.uri)).toContain(listed.id);
+  });
+
   it("stores nothing for a collection whose owner Kopje does not store, or that its owner does not attribute", async () => {
     const { t, owner } = await world();
     const stranger = await mastodonActor(t.web, "stranger", { origin: OTHER });

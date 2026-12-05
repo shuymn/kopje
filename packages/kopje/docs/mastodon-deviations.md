@@ -5,12 +5,12 @@ Other documents point here rather than repeat the release.
 
 ## What Kopje follows
 
-- **Client API.** Kopje follows the client API as **Mastodon v4.7.5** serves it, the reference release, apart from
-  the departures below and the gaps open issues track. The claim is for that tag. A fix that a later Mastodon release
-  makes may be followed before the reference release moves; the entry or code comment that describes the fixed
-  behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes
-  and their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same
-  test), the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
+- **Client API.** Kopje follows the client API as **Mastodon v4.7.5** serves it, the reference release, apart from the
+  departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
+  series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
+  behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
+  their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same test),
+  the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
   (`test-node/mastodon-entities.test.ts`). Their fixtures carry the release in their names and their `mastodon` field,
   and `test-node/mastodon-reference.test.ts` checks that they name the release this page does.
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
@@ -72,10 +72,13 @@ Other documents point here rather than repeat the release.
 
 ## Following a Mastodon release
 
-Every release of every supported series is read for the parts below. A change found is fixed, accepted here as a
-departure, or opened as a gap, and the reference release moves only when every change up to it has had one of these.
-The paths below are where to start: an entry of the changelog is traced to the services, models and libraries that
-implement it, since a change there (what an account's deletion removes, say) shows in the API without touching a route.
+Kopje follows one reference release for its client API and federates with servers of every series upstream supports. So
+every release of the reference series is read for the client API, every release of every supported series for
+federation, and a series other than the reference one for federation only, until a switch of the reference series is
+considered (below). A change found is fixed, accepted here as a departure, or opened as a gap, and the reference release
+moves only when every change up to it has had one of these. The paths below are where to start: an entry of the
+changelog is traced to the services, models and libraries that implement it, since a change there (what an account's
+deletion removes, say) shows in the API without touching a route.
 
 - **A patch of the reference series.** Read its changelog and the diff of `config/routes*`, `app/controllers/api`,
   `app/controllers/oauth`, `app/controllers/concerns`, `app/serializers/rest` and `streaming/`. A patch can change
@@ -83,10 +86,11 @@ implement it, since a change there (what an account's deletion removes, say) sho
   release, regenerate the access fixture from the new tag with `scripts/mastodon-scopes.mjs` (and add any new entity to
   its `ENTITIES`), rename the hand-written fixtures and their imports after re-checking them against it, review each
   new exception and each route the route check reports, and change the release on this page.
-- **A new minor series.** Whether to follow it is decided on what it adds to the surface Kopje already serves, judged
-  at its latest patch. Following it is the same move with a larger inventory (routes, parameters, entities, behaviour);
-  raising `version` and `api_versions` is a separate step, as above. Before the reference series leaves upstream
-  support (4.7: no date in v4.7.5's `SECURITY.md`), decide whether to follow a supported one.
+- **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
+  adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
+  inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
+  above. Before the reference series leaves upstream support (4.7: no date in v4.7.5's `SECURITY.md`), decide whether to
+  follow a supported one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures
@@ -1138,9 +1142,32 @@ A pull request that fixes a gap removes the exceptions that cite it.
 (`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`, also under `/api/v1_alpha`; R45 in
 [visibility.md](visibility.md))
 
-- A collection whose owner is suspended, hidden or otherwise unavailable is not found, and an unavailable member is
-  left out of `items` and `accounts`, where Mastodon shows both: Kopje hides an unavailable account everywhere (R1).
-  Accepted, 2026-11-16.
+- An unavailable member is left out of `items` and `accounts`, where Mastodon shows it: Kopje hides an unavailable
+  account everywhere (R1). Accepted, 2026-11-16.
+- Where both servers hold a collection's owner unavailable, `GET /api/v1/collections/:id` of a collection Mastodon
+  still holds answers 404 `Record not found` in Kopje and 403 `This action is not allowed` in Mastodon 4.7.7
+  (`CollectionPolicy#show?`, `app/policies/collection_policy.rb:9`; `concerns/api/error_handling.rb:31-33`). Kopje
+  lists an unavailable owner's collections nowhere (R1), so it does not find one by its id either; a client shows the
+  collection on neither answer. Accepted, 2026-12-05.
+- Which owners are unavailable differs with a suspend domain block. Kopje's block covers an account by its stored domain
+  or its actor's host, by the longest matching block, from the block's commit (R38). Mastodon 4.7.7 marks the accounts
+  of the blocked domain and its subdomains suspended in a job, selecting them by their stored domain. So an account
+  whose actor host alone is blocked, or one covered before the job runs, is still available in Mastodon, and an account
+  under a subdomain that has its own `noop` block, and whose actor host no suspend block covers, is suspended by
+  Mastodon's parent-domain job but available in Kopje. The answers above and below follow each server's own
+  availability. Accepted, 2026-12-05.
+- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) that is otherwise served
+  is not hidden because the collection's owner is unavailable, where Mastodon 4.7.7 answers 404
+  (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-29`,
+  authorizes the collection's `show?`). Mastodon's verifier (`ActivityPub::VerifyFeaturedItemService`) marks an item
+  rejected when it verifies the authorization and that answers 404, so a peer that re-verified while the owner was
+  suspended here would end the membership the local member granted; the document states only the member's own consent.
+  Accepted, 2026-12-05.
+- `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
+  collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
+  `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
+  When Mastodon's fetch fails it has no fallback to a stored collection, and both servers fall back as they do for any
+  other URL. Accepted, 2026-12-05.
 - The `Link` headers of `GET /api/v1/accounts/:id/collections` continue while a page is full, step by the page's
   limit and never carry a negative offset, where Mastodon's `next` stops after the first page (`offset * limit`), its
   links step by at most 80, and its `prev` can be negative. Accepted, 2026-11-16.
@@ -2910,7 +2937,8 @@ and RES-2 in [threat-model.md](threat-model.md))
   send directly; every other type keeps the reading as received.
   Compacting would add JSON-LD processing to every signed activity before its HTTP signature is verified, and its
   readers would read a form other than the one the author proof verifies. This is weighed again when a sender is seen
-  writing one of these forms, or when the fixtures re-captured at a new reference release no longer read the same.
+  writing one of these forms, or when the fixtures re-captured at a release of any supported series no longer read the
+  same.
   Accepted, 2026-11-16.
 - An activity that carries a Linked Data signature is read only where nothing Kopje reads from it has another meaning in
   Mastodon's reading, and is otherwise ignored (answered 202): its contexts must give each ActivityStreams term and each
