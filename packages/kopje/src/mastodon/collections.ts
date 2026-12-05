@@ -13,8 +13,8 @@ import { fullMessage, mastodonError, recordNotFound, validationDetails, validati
 import { linkHeader, pageQuery } from "./pagination";
 import { limitParam, linkCarriesLimit, offsetParam, type Params, parseBoolean } from "./params";
 
-// Collections (Mastodon 4.7.5's Api::V1::CollectionsController, CollectionItemsController and InCollectionsController,
-// served under /api/v1 and /api/v1_alpha alike); the Store does the work (domain/collections.ts).
+// Collections (Mastodon 5.0.0's Api::V1::CollectionsController, CollectionItemsController and InCollectionsController,
+// served under /api/v1); the Store does the work (domain/collections.ts).
 
 // CollectionsController's limits, and InCollectionsController's (limit_param(40) with 80 as every list's maximum).
 const COLLECTIONS_LIMIT = 40;

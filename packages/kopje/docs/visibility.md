@@ -723,10 +723,10 @@ nobody. The top hashtag is a name of the owner's own counted statuses, presented
 
 ### Collections (R45)
 
-Collections (`src/domain/collections.ts`, `/api/v1/collections` and `/api/v1_alpha/collections`, Mastodon's `Collection`
-and `CollectionItem`) are a local account's lists of accounts it features. A collection is found while its owner is
-available; otherwise it is not found by its id, where Mastodon 4.7.7 answers 403, and is listed nowhere, the owner's
-list answering 404 as Mastodon's does for a suspended account (where a domain block's coverage differs, see
+Collections (`src/domain/collections.ts`, `/api/v1/collections`, Mastodon's `Collection` and `CollectionItem`) are a
+local account's lists of accounts it features. A collection is found while its owner is available; otherwise it is not
+found by its id, where Mastodon 4.7.7 answers 403, and is listed nowhere, the owner's list answering 404 as Mastodon's
+does for a suspended account (where a domain block's coverage differs, see
 [mastodon-deviations.md](mastodon-deviations.md)). It is shown to an anonymous viewer and to any account its owner
 neither blocks nor domain-blocks: one the owner blocks gets 403 by its id and `{"collections": []}` for the owner's
 list. The owner's list shows only discoverable collections, but to the owner; a non-discoverable collection is still

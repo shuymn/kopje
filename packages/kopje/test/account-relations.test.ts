@@ -444,11 +444,15 @@ describe("identity proofs and registration", () => {
 
   it("refuses registration as Mastodon does with registrations closed", async () => {
     const h = await community(["alice"]);
+    // Mastodon 5.0 deprecates the route (deprecate_api '2026-10-01'), but its before_action comes after every refusal
+    // here, check_enabled_registrations included, so none of these answers carries Deprecation.
+    const deprecations: (string | null)[] = [];
     const register = async (token?: string) => {
       const response = await h.request(
         "/api/v1/accounts",
         json({ username: "new", email: "new@example.com", agreement: true }, token === undefined ? {} : bearer(token)),
       );
+      deprecations.push(response.headers.get("Deprecation"));
       return { status: response.status, body: await response.json() };
     };
     expect((await register()).status).toBe(401);
@@ -467,6 +471,7 @@ describe("identity proofs and registration", () => {
       body: { error: "This action is outside the authorized scopes" },
     });
     expect(await register(await writeAppToken(h))).toEqual({ status: 403, body: { error: "Forbidden" } });
+    expect(deprecations).toEqual([null, null, null, null, null]);
     expect(await sql(h.store, "SELECT id FROM accounts WHERE username = 'new'")).toEqual([]);
   });
 });

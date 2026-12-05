@@ -5,14 +5,18 @@ Other documents point here rather than repeat the release.
 
 ## What Kopje follows
 
-- **Client API.** Kopje follows the client API as **Mastodon v4.7.7** serves it, the reference release, apart from the
+- **Client API.** Kopje follows the client API as **Mastodon v5.0.0** serves it, the reference release, apart from the
   departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
   series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
   behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
   their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same test),
   the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
   (`test-node/mastodon-entities.test.ts`). Their fixtures carry the release in their names and their `mastodon` field,
-  and `test-node/mastodon-reference.test.ts` checks that they name the release this page does.
+  and `test-node/mastodon-reference.test.ts` checks that they name the release this page does. A route Mastodon serves
+  and Kopje leaves unrouted as a gap is listed in `UNROUTED` (`test/mastodon-routes-exceptions.ts`) with its issue:
+  `GET /api/v2/admin/server_checks` (v5.0.0) answers 404, since none of the checks Mastodon reports there (its job
+  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, and an empty list
+  would report them passed (TODO(#1969 gap): the issue number).
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
@@ -129,10 +133,11 @@ A pull request that fixes a gap removes the exceptions that cite it.
 ## Departures
 
 - **MD-1: Registration through the API is closed.** `POST /api/v1/accounts` answers 403, as Mastodon does with
-  registrations closed, and `POST /api/v1/emails/confirmations` refuses, since no user signs up through an app. Besides
-  the admin's, made by `/setup`, an account is made only by invitation: the first sign-in through Cloudflare Access of
-  an email the Access admin invited ([setup.md](setup.md), "Adding accounts"; threat model AUTH-9). Accepted,
-  2026-10-15; the invitation rule, 2026-10-27.
+  registrations closed (without the `Deprecation` header Mastodon 5.0 sets only past that check), and
+  `POST /api/v1/emails/confirmations` refuses, since no user signs up through an app. Besides the admin's, made by
+  `/setup`, an account is made only by invitation: the first sign-in through Cloudflare Access of an email the Access
+  admin invited ([setup.md](setup.md), "Adding accounts"; threat model AUTH-9). Accepted, 2026-10-15; the invitation
+  rule, 2026-10-27.
 - **MD-2: Admin operations withheld from Mastodon's API.** Every admin route answers 403 `Forbidden` to a request
   without a token, with a token the Store does not hold, or with a token of any account but the OAuth admin (an app
   token included), after the 403 `Your login is currently disabled` of a suspended owner's token, before any lookup
@@ -1139,8 +1144,7 @@ A pull request that fixes a gap removes the exceptions that cite it.
 
 ### Collections
 
-(`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`, also under `/api/v1_alpha`; R45 in
-[visibility.md](visibility.md))
+(`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`; R45 in [visibility.md](visibility.md))
 
 - An unavailable member is left out of `items` and `accounts`, where Mastodon shows it: Kopje hides an unavailable
   account everywhere (R1). Accepted, 2026-11-16.

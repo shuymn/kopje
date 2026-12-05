@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Node } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
-import mastodon from "../test/fixtures/mastodon-4.7.7-api-access.json" with { type: "json" };
+import mastodon from "../test/fixtures/mastodon-5.0.0-api-access.json" with { type: "json" };
 import avMeta from "../test/fixtures/mastodon-5.0.0-av-meta.json" with { type: "json" };
 import {
   accepted,
@@ -41,6 +41,11 @@ const MAPPING: Record<string, Mapping> = {
     file: "src/domain/accounts.ts",
     typeName: "CredentialAccount",
     property: "source",
+  },
+  "REST::CredentialAccountSerializer#state": {
+    file: "src/domain/accounts.ts",
+    typeName: "CredentialAccount",
+    property: "state",
   },
   "REST::StatusSerializer": { file: "src/domain/status-presenter.ts", typeName: "Status" },
   "REST::MediaAttachmentSerializer": { file: "src/domain/status-presenter.ts", typeName: "MediaAttachment" },

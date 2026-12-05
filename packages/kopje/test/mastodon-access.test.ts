@@ -4,7 +4,7 @@ import type { RouteAccess } from "../src/mastodon/access";
 import { ANONYMOUS, ANONYMOUS_LONG, type Caching, EVERYONE, PRIVATE } from "../src/mastodon/caching";
 import { DEPRECATED_ROUTES, ROUTES } from "../src/mastodon/routes";
 import { grants, type RequiredScope, SCOPES } from "../src/security/scopes";
-import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
+import mastodon from "./fixtures/mastodon-5.0.0-api-access.json";
 import { sameRoute, unroutedFailures } from "./mastodon-conformance";
 import { UNROUTED } from "./mastodon-routes-exceptions";
 
@@ -27,24 +27,24 @@ type MastodonRoute = (typeof mastodon.routes)[number];
 // Both sides as sides() writes them, and why they differ.
 type Exception = { kopje: string; mastodon: string; reason: string };
 
-// The collections routes under `prefix` (mastodon/collections.ts): R45 is the Store's (Mastodon: Pundit, unresolved),
-// and in_collections answers a request without a user 422 whether or not it sent a token.
-function collectionExceptions(prefix: string): Record<string, Exception> {
+// The collections routes (mastodon/collections.ts): R45 is the Store's (Mastodon: Pundit, unresolved), and
+// in_collections answers a request without a user 422 whether or not it sent a token.
+function collectionExceptions(): Record<string, Exception> {
   const read = "optional token, scopes read read:collections, no user required";
   return {
-    [`GET ${prefix}/accounts/:id/collections`]: {
+    "GET /api/v1/accounts/:id/collections": {
       kopje: read,
       mastodon: `unresolved (Pundit policy: authorize @account, :index_collections?; verify_authorized): ${read}`,
       reason: "R45 is the Store's (Mastodon: Pundit AccountPolicy#index_collections?, unresolved)",
     },
-    [`GET ${prefix}/accounts/:id/in_collections`]: {
+    "GET /api/v1/accounts/:id/in_collections": {
       kopje: read,
       mastodon: "required token, scopes read read:collections, user required",
       reason:
         "authorize_if_got_token! then require_user!: without a token the answer is require_user!'s 422, not a 401, " +
         "which the handler gives (domain/collections.ts inCollections)",
     },
-    [`GET ${prefix}/collections/:id`]: {
+    "GET /api/v1/collections/:id": {
       kopje: read,
       mastodon: `unresolved (Pundit policy: authorize @collection, :show?; verify_authorized): ${read}`,
       reason: "R45 is the Store's (Mastodon: Pundit CollectionPolicy#show?, unresolved)",
@@ -91,6 +91,13 @@ const EXCEPTIONS: Record<string, Exception> = {
     kopje: "required token, scopes any, no user required",
     mastodon: "required token, scopes any, user required",
     reason: "any token at the route; placeholders.identityProofs refuses one without a user",
+  },
+  "GET /api/v1/accounts/verify_credentials": {
+    kopje: "required token, scopes profile read read:accounts, user required",
+    mastodon: "required token, scopes profile read read:accounts, no user required",
+    reason:
+      "require_potential_user!, which the generator cannot read, answers a token without a user 422 as require_user! " +
+      "does, allow_nonfunctional or not (accounts.verifyCredentials)",
   },
   "POST /api/v1/accounts": {
     kopje: "required token, scopes any, no user required",
@@ -171,8 +178,7 @@ const EXCEPTIONS: Record<string, Exception> = {
   },
 
   // Mastodon's StatusPolicy#show? (Pundit) decides per viewer; Kopje's Store applies the visibility rules.
-  ...collectionExceptions("/api/v1"),
-  ...collectionExceptions("/api/v1_alpha"),
+  ...collectionExceptions(),
   "GET /api/v1/statuses/:id": {
     kopje: "optional token, scopes read read:statuses, no user required",
     mastodon:
@@ -373,11 +379,14 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
     const guarded = mastodon.routes
       .filter((route) => (route.guards ?? []).includes("require_moderator_or_admin_permissions"))
       .map((route) => `${route.method} ${route.path}`);
-    expect(guarded).toHaveLength(63);
+    expect(guarded).toHaveLength(64);
     const gated = ROUTES.filter((route) => typeof route.access === "object" && route.access.admin === true).map(
       (route) => `${route.method} ${mastodonRoute(route.method, route.path)?.path ?? route.path}`,
     );
-    expect(gated.toSorted()).toEqual(guarded.toSorted());
+    // A guarded route Kopje leaves unrouted as an open gap (UNROUTED) is not gated; only these are.
+    const gaps = guarded.filter((name) => UNROUTED[name]?.status === "open");
+    expect(gaps).toEqual(["GET /api/v2/admin/server_checks"]);
+    expect(gated.toSorted()).toEqual(guarded.filter((name) => !gaps.includes(name)).toSorted());
   });
 
   it("lists exceptions only for routes of the table", () => {
@@ -387,7 +396,7 @@ describe(`route access matches Mastodon v${mastodon.mastodon}`, () => {
 
   it("routes every route of Mastodon, or lists why not", () => {
     // A tripwire for a generator that loses routes, which this check cannot otherwise see.
-    expect(mastodon.routes.filter((route) => ADMIN_PATH.test(route.path))).toHaveLength(63);
+    expect(mastodon.routes.filter((route) => ADMIN_PATH.test(route.path))).toHaveLength(64);
     expect(unroutedFailures(mastodon.mastodon, mastodon.routes, ROUTES, UNROUTED)).toEqual([]);
   });
 
@@ -591,7 +600,7 @@ describe(`route caching matches Mastodon v${mastodon.mastodon}`, () => {
   it("reads the caching of every route Mastodon has", () => {
     // A tripwire for a generator that loses the field.
     expect(mastodon.routes.filter((route) => !("cache" in route))).toEqual([]);
-    expect(mastodon.routes.filter((route) => route.cache.public !== null)).toHaveLength(40);
+    expect(mastodon.routes.filter((route) => route.cache.public !== null)).toHaveLength(37);
   });
 
   it("sees a declaration moved to or from ANONYMOUS_LONG, and one public to the wrong callers", () => {
@@ -628,36 +637,14 @@ const TRENDS_CONDITION =
   "{ request.path == '/api/v1/trends' }`): not deprecated";
 const NEVER_THAT_PATH = "Mastodon's condition is the request path, which on this route is never /api/v1/trends";
 
-// The collections and items controllers deprecate their actions `if: :alpha_path?`, which the fixture leaves
-// unresolved: Kopje lists them deprecated under /api/v1_alpha alone (DEPRECATED_ROUTES).
-function collectionDeprecationExceptions(prefix: "/api/v1" | "/api/v1_alpha"): Record<string, Exception> {
-  const alpha = prefix === "/api/v1_alpha";
-  const condition = (controller: string) =>
-    `unresolved (app/controllers/api/v1/${controller}_controller.rb: \`deprecate_api '2026-06-10', if: :alpha_path?\`): ` +
-    "not deprecated";
-  const exception = (controller: string): Exception => ({
-    kopje: alpha ? "deprecated 2026-06-10" : "not deprecated",
-    mastodon: condition(controller),
-    reason: alpha
-      ? "Mastodon's condition is the request path, which on this route is always under /api/v1_alpha"
-      : "Mastodon's condition is the request path, which on this route is never under /api/v1_alpha",
-  });
-  return {
-    [`GET ${prefix}/accounts/:id/collections`]: exception("collections"),
-    [`POST ${prefix}/collections`]: exception("collections"),
-    [`GET ${prefix}/collections/:id`]: exception("collections"),
-    [`PATCH ${prefix}/collections/:id`]: exception("collections"),
-    [`PUT ${prefix}/collections/:id`]: exception("collections"),
-    [`DELETE ${prefix}/collections/:id`]: exception("collections"),
-    [`POST ${prefix}/collections/:id/items`]: exception("collection_items"),
-    [`DELETE ${prefix}/collections/:id/items/:item_id`]: exception("collection_items"),
-    [`POST ${prefix}/collections/:id/items/:item_id/revoke`]: exception("collection_items"),
-  };
-}
-
 const DEPRECATION_EXCEPTIONS: Record<string, Exception> = {
-  ...collectionDeprecationExceptions("/api/v1"),
-  ...collectionDeprecationExceptions("/api/v1_alpha"),
+  // Api::V1::AccountsController declares deprecate_api '2026-10-01' after check_enabled_registrations, so with
+  // registrations closed its 403 carries no Deprecation; Kopje's registrations are always closed (MD-1).
+  "POST /api/v1/accounts": {
+    kopje: "not deprecated",
+    mastodon: "deprecated 2026-10-01",
+    reason: "registrations are closed: Mastodon's 403 comes before the deprecation's before_action, without the header",
+  },
   "GET /api/v1/trends": {
     kopje: "deprecated 2022-03-30",
     mastodon: TRENDS_CONDITION,
@@ -704,7 +691,7 @@ describe(`route deprecations match Mastodon v${mastodon.mastodon}`, () => {
   it("reads the deprecation of every route Mastodon has", () => {
     // A tripwire for a generator that loses the field.
     expect(mastodon.routes.filter((route) => !("deprecation" in route))).toEqual([]);
-    expect(mastodon.routes.filter((route) => route.deprecation.date !== null)).toHaveLength(9);
+    expect(mastodon.routes.filter((route) => route.deprecation.date !== null)).toHaveLength(10);
   });
 
   it("sees a deprecation removed, added or with another date", () => {
