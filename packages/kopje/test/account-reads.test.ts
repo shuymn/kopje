@@ -17,7 +17,7 @@ import { block, community, domainBlock, follow, getJson, mute, remoteFollows } f
 // (VIS-8), and bounds (RES-3, RES-7).
 
 describe("preferences", () => {
-  it("shows the posting defaults, Mastodon’s reading defaults and that home shows the user’s own", async () => {
+  it("shows the posting defaults, Mastodon’s reading defaults and displaying:own:boosts and :posts true", async () => {
     const h = await community(["alice"]);
     const { token } = h.users.alice;
     expect(await getJson(h, "/api/v1/preferences", token)).toEqual({
@@ -42,6 +42,8 @@ describe("preferences", () => {
       "posting:default:visibility": "private",
       "posting:default:sensitive": true,
       "posting:default:language": "ja",
+      "displaying:own:boosts": true,
+      "displaying:own:posts": true,
     });
   });
 
