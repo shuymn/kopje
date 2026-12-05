@@ -65,7 +65,7 @@ import { MAX_SEARCH_OFFSET, resolveQuery, searchParams } from "./search";
 
 export const verifyCredentials: ApiHandler = withParams(async (c, deps, p) => {
   // allow_nonfunctional (Mastodon 5.0) lets an app read a user who cannot use the API yet; every user AUTH-2 lets
-  // through is functional (domain/accounts.ts CredentialState), so it changes nothing. An app token without a user is
+  // through is functional (domain/accounts.ts CredentialState), so a well-formed value changes nothing. An app token without a user is
   // refused 422 either way, as Mastodon refuses it.
   void p.get("allow_nonfunctional");
   const credential = userCredential(c, deps);

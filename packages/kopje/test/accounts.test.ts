@@ -90,7 +90,7 @@ describe("credentials", () => {
 
   // Mastodon 5.0's CredentialAccount#state and allow_nonfunctional (Api::V1::Accounts::CredentialsController
   // #require_potential_user!): every user Kopje lets through is functional, and the parameter changes no answer.
-  it("answers state on verify_credentials and update_credentials, with or without allow_nonfunctional", async () => {
+  it("answers state on verify_credentials, with or without allow_nonfunctional, and on update_credentials", async () => {
     const h = await aliceSession();
     const FUNCTIONAL = { functional: true, confirmed: true, approved: true, error_code: null, error: null };
     const verify = async (query: string, token: string | null) => {
