@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { ROUTES } from "../src/mastodon/routes";
-import { bearer, sql } from "./api-helpers";
+import { bearer, form, sql } from "./api-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
 import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
 import { covers, paramFailures } from "./mastodon-conformance";
@@ -255,6 +255,18 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
     expect(observer.reads()).toContainEqual({ method: "file", name: "file" });
     // A read the coverage rule takes for the name it returns.
     expect(observer.reads().some((read) => covers(read, "description"))).toBe(true);
+  });
+
+  // Read by Mastodon 5.0 (#40803, #40226), which the 4.7.7 fixture does not name yet; neither changes Kopje's answer.
+  it("reads verify_credentials' allow_nonfunctional and follow's ref", async () => {
+    observer.clear();
+    const verify = "/api/v1/accounts/verify_credentials?allow_nonfunctional=true";
+    expect((await w.h.request(verify, bearer(w.owner.token))).status).toBe(200);
+    expect(observer.reads().some((read) => covers(read, "allow_nonfunctional"))).toBe(true);
+    observer.clear();
+    const follow = bearer(w.owner.token, form({ ref: "profile" }));
+    expect((await w.h.request(`/api/v1/accounts/${w.bob.id}/follow`, follow)).status).toBe(200);
+    expect(observer.reads().some((read) => covers(read, "ref"))).toBe(true);
   });
 
   it.each(served)(

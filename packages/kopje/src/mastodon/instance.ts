@@ -5,7 +5,13 @@ import { AV_UPLOAD_LIMIT } from "../domain/media-processing";
 import { DEFAULT_THUMBNAIL, DEFAULT_THUMBNAIL_DESCRIPTION, INSTANCE_ICONS } from "../platform/brand-assets";
 import { IMAGE_MATRIX_LIMIT } from "../platform/images";
 import { railsBlank } from "../platform/rails-blank";
-import { MAX_MEDIA_DESCRIPTION_LENGTH, PROFILE_DESCRIPTION_LIMIT } from "../platform/stored-bounds";
+import {
+  COLLECTION_DESCRIPTION_LENGTH,
+  COLLECTION_MAX_ITEMS,
+  COLLECTION_NAME_LENGTH,
+  MAX_MEDIA_DESCRIPTION_LENGTH,
+  PROFILE_DESCRIPTION_LIMIT,
+} from "../platform/stored-bounds";
 import { rubyStrip } from "../platform/strip";
 import {
   type ApiContext,
@@ -205,6 +211,12 @@ export const instanceV2: ApiHandler = async (c, deps) => {
         trending_link_feeds: { local: "public", remote: "public" },
       },
       limited_federation: false,
+      // The limits a local collection is held to (domain/collections.ts); v2 only, as Mastodon's v1 serializer has none.
+      collections: {
+        max_items: COLLECTION_MAX_ITEMS,
+        max_name_length: COLLECTION_NAME_LENGTH.local,
+        max_description_length: COLLECTION_DESCRIPTION_LENGTH.local,
+      },
     },
     registrations: {
       enabled: false,
