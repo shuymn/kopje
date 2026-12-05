@@ -67,7 +67,7 @@ import {
   setup,
   statusRow,
 } from "./inbox-status-helpers";
-import { jsonValues, mastodonCompaction, patch } from "./ld-compaction";
+import { jsonValues, mastodonCompaction, patch, safeForForwarding } from "./ld-compaction";
 import { quoteAccept, quoteRequest, quoting } from "./quote-helpers";
 
 // Activities that carry a Linked Data signature, read as received where Mastodon 4.7 reads them as their compaction
@@ -93,6 +93,8 @@ type Entry = {
   mastodon?: Json;
   fallback?: string;
   forwarded?: Json;
+  handled?: false;
+  relayed?: true;
 };
 type Effect = { name: string; reference: string; error?: string; effect: Json & { statuses?: Json[] } };
 
@@ -186,6 +188,22 @@ const FORM_4_PARTED = [
   "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment before a fragment",
   "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment before a query",
 ];
+
+// Mastodon 4.7's patched compaction of a form (JsonLdHelper#compact, its signature put back, patch_for_forwarding!),
+// before safe_for_forwarding? may drop the signature from what its handler reads and before different_actor? may return
+// with none: 5.0.0's compaction, patched by the copy of 4.7's patch. Undefined where Mastodon reads the body as received.
+function patchedCompaction(name: string): Json | undefined {
+  const entry = forms50.get(name)!;
+  if (entry.fallback !== undefined) {
+    return undefined;
+  }
+  if (typeof entry.received.signature !== "object") {
+    return entry.mastodon!;
+  }
+  const reading = structuredClone({ ...entry.mastodon!, signature: entry.received.signature });
+  patch(entry.received, reading);
+  return reading;
+}
 
 // Whether Mastodon's reading of a form 4 body lifts bob's block (undo.rb): an Undo of a Block whose object names
 // alice, as undo_block seeks the account by it, or of an untyped activity whose id is the block's, as
@@ -345,7 +363,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     expect(corpusRows).toHaveLength(
       corpus50.length + corpus.filter((entry) => entry.reference === MASTODON_477).length,
     );
-    expect(corpusRows.filter((entry) => entry.reference === MASTODON_477)).toHaveLength(62);
+    expect(corpusRows.filter((entry) => entry.reference === MASTODON_477)).toHaveLength(64);
   });
 
   // The Update(Person) whose featuredCollections the reading renames, the sender's context leaving it undefined: Kopje
@@ -908,10 +926,12 @@ describe("D1: forms whose readings differ, each named by its class", () => {
             : value;
       const parted: string[] = [];
       for (const name of FORM_4) {
-        const { received, mastodon, fallback } = form(name);
+        const { received, fallback } = form(name);
         const reading = await mastodonCompaction(received, fullContext);
         const agrees =
-          fallback === undefined ? JSON.stringify(sorted(reading)) === JSON.stringify(sorted(mastodon)) : !reading;
+          fallback === undefined
+            ? JSON.stringify(sorted(reading)) === JSON.stringify(sorted(patchedCompaction(name)))
+            : !reading;
         if (!agrees) {
           parted.push(name);
         }
@@ -932,10 +952,10 @@ describe("D1: forms whose readings differ, each named by its class", () => {
     it("bounds the values of Mastodon's compaction of each captured retraction", () => {
       let compacted = 0;
       let refused = 0;
-      for (const { name, received, mastodon, fallback } of forms.values()) {
+      for (const { name, received, fallback } of forms.values()) {
         const bound = typeof received.signature === "object" ? retractionWrittenBound(received) : null;
         if (bound !== null && fallback === undefined) {
-          expect(bound, name).toBeGreaterThanOrEqual(jsonValues(mastodon));
+          expect(bound, name).toBeGreaterThanOrEqual(jsonValues(patchedCompaction(name)));
           compacted++;
         } else if (bound !== null && fallback?.includes("too many nodes") && jsonValues(received) <= 1_000) {
           expect(bound, name).toBeGreaterThan(1_000);
@@ -949,10 +969,9 @@ describe("D1: forms whose readings differ, each named by its class", () => {
     // At the boundary: a value a name typed @id does not take (a number) is written under the name's IRI as given, its
     // own count, so that the bound is Ruby's count where three for each would pass 1,000, and the Undo applies.
     it("bounds 400 numbers where an IRI is expected at the values of Mastodon's compaction", () => {
-      const { received, mastodon } = form(
-        "Undo of a block, both typed as absolute IRIs, with 400 numbers where an IRI is expected",
-      );
-      expect(jsonValues(mastodon)).toBe(508);
+      const name = "Undo of a block, both typed as absolute IRIs, with 400 numbers where an IRI is expected";
+      expect(jsonValues(patchedCompaction(name))).toBe(508);
+      const { received } = form(name);
       expect(retractionWrittenBound(received)).toBe(508);
     });
 
@@ -3009,9 +3028,9 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     expect(more).toEqual([]);
   });
 
-  // Mastodon 5.0's service, which no longer patches the compaction, hands on a reading of the Deletes whose object is an
-  // array where 4.7's patch raised; its inbox still raises on each before the job, so that each applies nothing, and
-  // every retraction is handled as 4.7.7 handles it.
+  // Of the Deletes whose object is an array, Mastodon 5.0's run gives a reading where 4.7.7's raised (in the service or
+  // in the reads of what it handed on: retractions.rb records either as `error`); its inbox still raises on each
+  // before the job, so that each applies nothing, and every retraction is handled as 4.7.7 handles it.
   it("Mastodon 5.0 handles each retraction as 4.7.7 does", () => {
     expect(captured50.size).toBe(captured.size);
     expect(retractionsFixture.reference).toBe(MASTODON_50);
@@ -3099,7 +3118,8 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       ["its actor as the toot namespace in an array", ["http://joinmastodon.org/ns#"]],
     ] as const) {
       const actor = form(`Undo of a block typed as absolute IRIs, with ${name}`);
-      expect(actor.mastodon!.actor, name).toEqual(compacted);
+      expect(patchedCompaction(actor.name)!.actor, name).toEqual(compacted);
+      expect(actor.handled, name).toBe(false);
       expect(await ldSignedReading(actor.received), name).toBeNull();
       expect(await ldSignedReading(actor.received, { retractions: false }), name).not.toBeNull();
     }
@@ -3455,36 +3475,84 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
 describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
   const rows = [...corpus50, ...forms50.values()];
 
-  // The 4.7.7 rows, and the 5.0.0 rows that stand for 4.7.7's, are 5.0's compaction with 4.7's patch applied.
-  it("4.7.7's reading of every body is 5.0.0's compaction, patched", () => {
-    let patched = 0;
+  // What 4.7.7's handler reads (the 4.7.7 rows, and the 5.0.0 rows that stand for 4.7.7's) is 5.0.0's: the compaction
+  // patched by 4.7's patch_for_forwarding! (its copy, patch), its signature then dropped unless safe_for_forwarding?
+  // holds (its copy, safeForForwarding; process_activity_service.rb:64-76 at v4.7.7), or, where the service took the
+  // body as relayed and returned before both, the same body as 5.0's.
+  it("4.7.7's handler reads 5.0.0's compaction, patched, its signature kept only where safe", () => {
+    const kept = { patched: 0, dropped: 0, rows: 0 };
     for (const entry of rows) {
       const label = `${entry.sender ?? ""} ${entry.name}`;
       const theirs = reading477(entry.sender === undefined ? formRows : corpusRows, entry);
+      kept.rows += theirs === entry ? 0 : 1;
       expect(theirs.fallback === undefined, label).toBe(entry.fallback === undefined);
-      if (entry.fallback !== undefined) {
-        expect(theirs.fallback!.split(":")[0], label).toBe(entry.fallback.split(":")[0]);
+      expect(theirs.handled, label).toBe(entry.handled);
+      if (entry.fallback !== undefined || entry.handled === false) {
+        expect(theirs.fallback?.split(":")[0], label).toBe(entry.fallback?.split(":")[0]);
+        expect(theirs.mastodon, label).toEqual(entry.mastodon);
+        continue;
+      }
+      if (typeof entry.received.signature !== "object") {
+        expect(theirs.mastodon, label).toEqual(entry.mastodon);
         continue;
       }
       const reading = structuredClone(entry.mastodon!);
       patch(entry.received, reading);
-      expect(reading, label).toEqual(theirs.mastodon);
-      if (theirs !== entry) {
-        expect(entry.mastodon, label).not.toEqual(theirs.mastodon);
-        patched++;
+      // The patch alone: 4.7.7's body but its signature (a blank node's label, which Ruby's json-ld numbers anew in
+      // each run, aside).
+      const unlabelled = (json: Json) => JSON.parse(JSON.stringify(json).replaceAll(/"_:g\d+"/g, '"_:g"')) as Json;
+      expect(unlabelled(without(reading, "signature")), label).toEqual(
+        unlabelled(without(theirs.mastodon!, "signature")),
+      );
+      if (JSON.stringify(without(reading, "signature")) !== JSON.stringify(without(entry.mastodon!, "signature"))) {
+        kept.patched++;
       }
+      // Then the signature, kept only where the patched compaction is safe to forward.
+      const safe = safeForForwarding(entry.received, reading);
+      expect(theirs.mastodon!.signature, label).toEqual(safe ? entry.received.signature : undefined);
+      kept.dropped += safe ? 0 : 1;
     }
-    expect(patched).toBe(62 + 88);
+    expect(kept).toEqual({ patched: 146, dropped: 160, rows: 64 + 188 });
   });
 
-  // Each body here is sent by its own actor, so 5.0 forwards one that carries a signature or a proof as received,
-  // whatever its handler reads (the compaction, or the body without its signature where the compaction failed), and
-  // forwards none of the unsigned forms.
-  it("forwards each signed body as received, and no unsigned one", () => {
+  // The patch's copy against Ruby's, run once in the v4.7.7 image (json_ld_helper.rb:208-228 at v4.7.7): a
+  // one-element array the compaction wrote as its value is the array again, false included, and the patch stops at an
+  // array whose length the compaction changed, leaving what follows; safe_for_forwarding? then fails on that member.
+  it("the patch's copy writes what Mastodon 4.7.7's patch_for_forwarding! writes", () => {
+    const cases: [Json, Json, Json, boolean][] = [
+      [{ object: { sensitive: [false] } }, { object: { sensitive: false } }, { object: { sensitive: [false] } }, true],
+      [
+        { to: [`${AS}#Public`], cc: [false, false] },
+        { to: "as:Public", cc: false },
+        { to: [`${AS}#Public`], cc: false },
+        false,
+      ],
+    ];
+    for (const [received, compacted, ruby, safe] of cases) {
+      patch(received, compacted);
+      expect(compacted).toEqual(ruby);
+      expect(safeForForwarding(received, compacted)).toBe(safe);
+    }
+  });
+
+  // Each body here is sent by its signer: one whose compaction names another actor (four forms of an Undo of a block,
+  // whose actor is a one-element array of an IRI the compaction writes otherwise) Mastodon takes as relayed, and with
+  // its placeholder signature and no proof verifying, it hands no handler the activity and forwards nothing
+  // (process_activity_service.rb:42-79 at v5.0.0); 4.7.7 does the same. 5.0 forwards every other one that carries a
+  // signature or a proof as received, whatever its handler reads (the compaction, or the body without its signature
+  // where the compaction failed), and none of the unsigned forms.
+  it("forwards each signed body its own actor sends as received, and no relayed or unsigned one", () => {
     let signed = 0;
+    const relayed: string[] = [];
     for (const entry of rows) {
       const label = `${entry.sender ?? ""} ${entry.name}`;
       expect(entry.reference, label).toBe(MASTODON_50);
+      if (entry.handled === false) {
+        expect(entry, label).toMatchObject({ relayed: true });
+        expect(entry.forwarded, label).toBeUndefined();
+        relayed.push(entry.name);
+        continue;
+      }
       if (entry.received.signature === undefined && entry.received.proof === undefined) {
         expect(entry.forwarded, label).toBeUndefined();
         continue;
@@ -3492,13 +3560,25 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
       expect(entry.forwarded, label).toEqual(entry.received);
       signed++;
     }
+    expect(relayed).toEqual(
+      [
+        "its actor under the toot namespace in an array",
+        "its actor as a node under the toot namespace in an array",
+        "its actor as an IRI of a mixed-case scheme in an array",
+        "its actor as the toot namespace in an array",
+      ].map((shape) => `Undo of a block typed as absolute IRIs, with ${shape}`),
+    );
+    for (const name of relayed) {
+      expect(reading477(formRows, forms50.get(name)!), name).toMatchObject({ handled: false, relayed: true });
+    }
     expect(signed).toBeGreaterThan(corpus50.length);
     expect(corpus50.every((entry) => entry.forwarded !== undefined)).toBe(true);
     expect(rows.some((entry) => entry.fallback !== undefined && entry.forwarded?.signature !== undefined)).toBe(true);
   });
 
-  // Where 5.0's compaction makes a one-element array its item, its handlers apply what 4.7's raised on (the patch put
-  // the array back); Kopje refuses each, as 4.7 applies none.
+  // Where 5.0's compaction makes a one-element array its item, its handlers apply what 4.7.7's did not: its job raised
+  // where a handler read the array 4.7's patch put back, and an array of one type matched no handler. Kopje refuses
+  // each, as 4.7 applies none.
   const APPLIED_BY_50: [string, Json][] = [
     ["type as a one-element array", { favourites: ["https://kopje.test/ap/o/local-1"] }],
     ["Follow object as a one-element array", { follows: ["alice"] }],
@@ -3507,10 +3587,6 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     [
       "Announce object as a one-element array",
       { statuses: [expect.objectContaining({ reblog_of: "https://kopje.test/ap/o/local-1" })] },
-    ],
-    [
-      "Delete object as a one-element array",
-      { removed_statuses: ["https://mastodon.example/users/bob/statuses/deleted"] },
     ],
     ["Add object as a one-element array", { pins: ["https://mastodon.example/users/bob/statuses/pinned"] }],
     ["Remove object as a one-element array", {}],
@@ -3540,13 +3616,30 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     }
   });
 
-  it("5.0 reads a Move's target of a one-element array (and fetches it), Kopje reads none", async () => {
+  // A Delete typed by its plain name whose object is an array: 5.0's job would remove the status, but its inbox reads
+  // the object first (inboxes_controller.rb unknown_affected_account?: value_or_id of an array raises), answers 500 and
+  // queues nothing, so that nothing is applied, as with Kopje's refusal.
+  it("5.0's job applies a Delete whose object is a one-element array, which its inbox raises on first", async () => {
+    const name = "Delete object as a one-element array";
+    expect(applied50(name)).toEqual({
+      name,
+      inbox: expect.stringMatching(/^TypeError/),
+      effect: { removed_statuses: ["https://mastodon.example/users/bob/statuses/deleted"] },
+    });
+    expect(await layered(form(name))).toMatchObject({ ok: false });
+  });
+
+  // A Move whose target is a one-element array: 5.0 reads the target and fetches it (activity/move.rb), which the
+  // capture serves no answer to, so that the move it would make is not observed; Kopje reads no target.
+  it("5.0 reads a Move's target of a one-element array and fetches it, Kopje reads none", async () => {
     const name = "Move target as a one-element array";
     expect(applied50(name)).toEqual({
       name,
-      error: expect.stringContaining("https://mastodon.example/users/bob2"),
+      error: expect.stringMatching(/^HTTP::ConnectionError/),
+      fetched: ["https://mastodon.example/users/bob2"],
       effect: {},
     });
+    expect(applied(name)).toMatchObject({ error: expect.stringMatching(/^TypeError/) });
     expect(await layered(form(name))).toMatchObject({ ok: true, target: null });
   });
 
@@ -3579,13 +3672,16 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(statusOf(await layered(form(name))).poll).toMatchObject({ options: ["Only"] });
   });
 
+  // What a row applied, and the class of the error its job raised: the URLs 5.0's handlers fetched and its inbox's
+  // check are compared on their own above.
+  const outcome = (effect: Omit<Effect, "reference"> & { inbox?: string; fetched?: string[] }) =>
+    JSON.stringify({ error: effect.error?.split(":")[0], effect: effect.effect });
   it("names every form whose effect 5.0 changed", () => {
-    const changed = [...effects.keys()].filter(
-      (name) => JSON.stringify(applied(name)) !== JSON.stringify(applied50(name)),
-    );
+    const changed = [...effects.keys()].filter((name) => outcome(applied(name)) !== outcome(applied50(name)));
     expect(changed.toSorted()).toEqual(
       [
         ...APPLIED_BY_50.map(([name]) => name),
+        "Delete object as a one-element array",
         "Undo object as a one-element array",
         "Reject object as a one-element array",
         "Move target as a one-element array",
@@ -3596,6 +3692,10 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
         "Question with one option",
       ].toSorted(),
     );
+    // Of all the forms, only that Delete's body makes 5.0's inbox raise.
+    expect([...effects50.values()].filter((effect) => "inbox" in effect).map((effect) => effect.name)).toEqual([
+      "Delete object as a one-element array",
+    ]);
   });
 
   // Form 4: the Undos of bob's block whose reading lifts the block under 5.0 and not under 4.7 (a one-element array

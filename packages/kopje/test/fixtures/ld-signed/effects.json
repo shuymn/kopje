@@ -75,6 +75,7 @@
   {
     "name": "Delete object as a one-element array",
     "reference": "mastodon-5.0.0",
+    "inbox": "TypeError: no implicit conversion of String into Integer",
     "effect": {
       "removed_statuses": ["https://mastodon.example/users/bob/statuses/deleted"]
     }
@@ -147,7 +148,8 @@
   {
     "name": "Move target as a one-element array",
     "reference": "mastodon-5.0.0",
-    "error": "HTTP::ConnectionError: failed to connect: No address for mastodon.example on https://mastodon.example/users/bob2",
+    "error": "HTTP::ConnectionError: not served in the capture: https://mastodon.example/users/bob2",
+    "fetched": ["https://mastodon.example/users/bob2"],
     "effect": {}
   },
   {
@@ -251,6 +253,7 @@
   {
     "name": "sensitive as a one-element array",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/1.png"],
     "effect": {
       "statuses": [
         {
@@ -600,6 +603,7 @@
   {
     "name": "sensitive left undefined",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/2.png"],
     "effect": {
       "statuses": [
         {
@@ -1494,6 +1498,7 @@
   {
     "name": "Note, its extension members and tag types left undefined",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/3.png"],
     "effect": {
       "statuses": [
         {
@@ -1540,6 +1545,11 @@
   {
     "name": "Update(Person), its extension members and types left undefined",
     "reference": "mastodon-5.0.0",
+    "fetched": [
+      "https://mastodon.example/users/bob/outbox",
+      "https://mastodon.example/users/bob/following",
+      "https://mastodon.example/users/bob/followers"
+    ],
     "effect": {
       "display_name": "Bob renamed"
     }
@@ -1571,6 +1581,7 @@
   {
     "name": "Note, its extension members and tag types defined",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/3.png", "https://mastodon.example/emoji/kopje.png"],
     "effect": {
       "statuses": [
         {
@@ -1644,6 +1655,12 @@
   {
     "name": "Update(Person), its extension members and types defined",
     "reference": "mastodon-5.0.0",
+    "fetched": [
+      "https://mastodon.example/users/bob/outbox",
+      "https://mastodon.example/users/bob/following",
+      "https://mastodon.example/users/bob/followers",
+      "https://mastodon.example/emoji/bob.png"
+    ],
     "effect": {
       "display_name": "Bob renamed",
       "fields": ["Site"],
@@ -1750,6 +1767,7 @@
   {
     "name": "Note, its sensitive typed @id, given an IRI",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/4.png"],
     "effect": {
       "statuses": [
         {
@@ -1767,6 +1785,7 @@
   {
     "name": "Note, its sensitive typed @id, given false",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/4.png"],
     "effect": {
       "statuses": [
         {
@@ -1784,6 +1803,7 @@
   {
     "name": "Note, its sensitive typed as a boolean, given false",
     "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/4.png"],
     "effect": {
       "statuses": [
         {

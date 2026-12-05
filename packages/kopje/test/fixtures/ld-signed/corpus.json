@@ -36103,13 +36103,6 @@
         "endpoints": {
           "sharedInbox": "https://mastodon.example/inbox"
         }
-      },
-      "signature": {
-        "type": "RsaSignature2017",
-        "creator": "https://mastodon.example/ap/users/117618077201692915#rsa-d0600b361019fac4",
-        "created": "2026-11-16T03:58:56Z",
-        "expires": "2026-11-18T03:58:56Z",
-        "signatureValue": "placeholder-signature-value"
       }
     }
   },
@@ -39425,12 +39418,6 @@
         "endpoints": {
           "sharedInbox": "https://mastodon.example/inbox"
         }
-      },
-      "signature": {
-        "type": "RsaSignature2017",
-        "creator": "https://mastodon.example/ap/users/117618077213859260#main-key",
-        "created": "2026-11-16T03:59:38Z",
-        "signatureValue": "placeholder-signature-value"
       }
     }
   },
@@ -43458,14 +43445,159 @@
         ],
         "to": "https://www.w3.org/ns/activitystreams#Public"
       },
-      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "to": "https://www.w3.org/ns/activitystreams#Public"
+    }
+  },
+  {
+    "name": "EmojiReact, RSA",
+    "sender": "fedify-2.4.5",
+    "received": {
+      "@context": [
+        "https://w3id.org/identity/v1",
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "litepub": "http://litepub.social/ns#",
+          "toot": "http://joinmastodon.org/ns#",
+          "EmojiReact": "litepub:EmojiReact",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "EmojiReact",
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1",
       "signature": {
         "@context": "https://w3id.org/identity/v1",
         "creator": "https://fedify.example/users/alice#main-key",
-        "created": "2026-11-16T04:01:26.623Z",
+        "created": "2026-11-16T04:01:26.645Z",
         "type": "RsaSignature2017",
         "signatureValue": "placeholder-signature-value"
       }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "http://litepub.social/ns#EmojiReact",
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1"
     }
   },
   {
@@ -44559,14 +44691,159 @@
         ],
         "to": "https://www.w3.org/ns/activitystreams#Public"
       },
-      "to": "https://www.w3.org/ns/activitystreams#Public",
+      "to": "https://www.w3.org/ns/activitystreams#Public"
+    }
+  },
+  {
+    "name": "EmojiReact, RSA",
+    "sender": "fedify-2.4.6",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://w3id.org/security/data-integrity/v1",
+        "https://gotosocial.org/ns",
+        {
+          "litepub": "http://litepub.social/ns#",
+          "toot": "http://joinmastodon.org/ns#",
+          "EmojiReact": "litepub:EmojiReact",
+          "Emoji": "toot:Emoji"
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "EmojiReact",
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1",
       "signature": {
         "@context": "https://w3id.org/security/v1",
         "creator": "https://fedify.example/users/alice#main-key",
-        "created": "2026-12-05T19:07:49.380Z",
+        "created": "2026-12-05T19:07:49.392Z",
         "type": "RsaSignature2017",
         "signatureValue": "placeholder-signature-value"
       }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://fedify.example/reacts/1",
+      "type": "http://litepub.social/ns#EmojiReact",
+      "actor": "https://fedify.example/users/alice",
+      "content": "👍",
+      "object": "https://kopje.test/ap/o/remote-1"
     }
   }
 ]

@@ -6,7 +6,7 @@
 //
 //   node test/fixtures/ld-signed/retractions-in.mjs > retractions-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
-//     ghcr.io/mastodon/mastodon:v5.0.0 exec ruby /f/retractions.rb /w/retractions-in.json \
+//     ghcr.io/mastodon/mastodon:v5.0.0 exec ruby /f/compact-offline.rb /f/retractions.rb /w/retractions-in.json \
 //     > test/fixtures/ld-signed/retractions.json
 //
 // The signature is a placeholder: Mastodon compacts a body whose signature is an object before it verifies anything,
