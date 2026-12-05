@@ -74,25 +74,9 @@ const patch = route("PATCH");
 const put = route("PUT");
 const del = route("DELETE");
 
-// Collections (mastodon/collections.ts) under /api/v1; Mastodon 5.0 removed their /api/v1_alpha copies. The reads are
-// cached as Mastodon's index and show (cache_if_unauthenticated!): in_collections needs a user, so it is never public
-// in practice.
-function collectionRoutes(): Route[] {
-  const read = { scope: "read:collections", optional: true } as const;
-  const write = { scope: "write:collections" } as const;
-  return [
-    get("/api/v1/accounts/:id/collections", read, collections.accountCollections, ANONYMOUS),
-    get("/api/v1/accounts/:id/in_collections", read, collections.inCollections, ANONYMOUS),
-    post("/api/v1/collections", write, collections.createCollection),
-    get("/api/v1/collections/:id", read, collections.showCollection, ANONYMOUS),
-    patch("/api/v1/collections/:id", write, collections.updateCollection),
-    put("/api/v1/collections/:id", write, collections.updateCollection),
-    del("/api/v1/collections/:id", write, collections.deleteCollection),
-    post("/api/v1/collections/:id/items", write, collections.addCollectionItem),
-    del("/api/v1/collections/:id/items/:item_id", write, collections.removeCollectionItem),
-    post("/api/v1/collections/:id/items/:item_id/revoke", write, collections.revokeCollectionItem),
-  ];
-}
+// The collections routes' access (mastodon/collections.ts).
+const COLLECTIONS_READ = { scope: "read:collections", optional: true } as const;
+const COLLECTIONS_WRITE = { scope: "write:collections" } as const;
 
 export const ROUTES: readonly Route[] = [
   post("/api/v1/apps", "anonymous", oauth.registerApp),
@@ -233,7 +217,19 @@ export const ROUTES: readonly Route[] = [
 
   get("/api/v1/accounts/:id/lists", { scope: "read:lists" }, lists.accountLists),
 
-  ...collectionRoutes(),
+  // Collections (mastodon/collections.ts) under /api/v1; Mastodon 5.0 removed their /api/v1_alpha copies. The reads
+  // are cached as Mastodon's index and show (cache_if_unauthenticated!): in_collections needs a user, so it is never
+  // public in practice.
+  get("/api/v1/accounts/:id/collections", COLLECTIONS_READ, collections.accountCollections, ANONYMOUS),
+  get("/api/v1/accounts/:id/in_collections", COLLECTIONS_READ, collections.inCollections, ANONYMOUS),
+  post("/api/v1/collections", COLLECTIONS_WRITE, collections.createCollection),
+  get("/api/v1/collections/:id", COLLECTIONS_READ, collections.showCollection, ANONYMOUS),
+  patch("/api/v1/collections/:id", COLLECTIONS_WRITE, collections.updateCollection),
+  put("/api/v1/collections/:id", COLLECTIONS_WRITE, collections.updateCollection),
+  del("/api/v1/collections/:id", COLLECTIONS_WRITE, collections.deleteCollection),
+  post("/api/v1/collections/:id/items", COLLECTIONS_WRITE, collections.addCollectionItem),
+  del("/api/v1/collections/:id/items/:item_id", COLLECTIONS_WRITE, collections.removeCollectionItem),
+  post("/api/v1/collections/:id/items/:item_id/revoke", COLLECTIONS_WRITE, collections.revokeCollectionItem),
 
   // Blocks, mutes and domain blocks (mastodon/blocks.ts).
   post("/api/v1/accounts/:id/block", { scope: "write:blocks" }, blocks.block),
