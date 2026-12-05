@@ -2243,6 +2243,12 @@ follow 4.7.5)
   (accepted). Mastodon's list membership goes by its foreign key's cascade, which unmerges nothing, and its list
   endpoint reads the list's feed as it was merged (`Api::V1::Timelines::ListController`, `ListFeed`), so those statuses
   stay in the list until they fall off. Accepted, 2026-11-18.
+- Home and the `user` stream show the user's own boosts, and `/api/v1/preferences` reports `displaying:own:boosts`
+  (and `displaying:own:posts`) true. Mastodon 5.0 stops adding a user's own boosts to home unless the user turns on
+  the web setting `display_own_boosts`, off by default (`user_settings.rb`, `FeedManager#push_to_home`); those already
+  in the feed stay, and regenerating the feed brings them back (`FeedManager#populate_home`). Kopje has no such
+  setting, so it shows what a Mastodon 5.0 user with the setting on sees; following 5.0's default would hide every own
+  boost, past ones included, with no way to show them again. Accepted, 2026-12-06.
 
 ### Feed streams
 
