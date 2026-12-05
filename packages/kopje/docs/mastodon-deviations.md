@@ -1143,18 +1143,24 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - `GET /api/v1/collections/:id` of a collection whose owner is unavailable (R1: suspended, being deleted or covered by
   a suspend domain block) answers 404 `Record not found`, where Mastodon 4.7.7 answers 403 `This action is not
   allowed` (`CollectionPolicy#show?`, `app/policies/collection_policy.rb:9`; `concerns/api/error_handling.rb:31-33`).
-  Kopje answers an unavailable account as absent everywhere (R1), and a client shows the collection on neither answer.
-  Accepted, 2026-12-05.
-- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) is still served while
-  the collection's owner is unavailable here, where Mastodon 4.7.7 answers 404
+  An unavailable owner's collections are listed nowhere in Kopje (R1), so its collection is not found by its id
+  either, and a client shows the collection on neither answer. Accepted, 2026-12-05.
+- `GET /api/v1/accounts/:id/collections` answers 404 for an owner Kopje holds unavailable (R1), and a suspend domain
+  block covers an account by its stored domain or its actor's host from the block's commit (R38). Mastodon 4.7.7
+  answers 404 once its block job has marked the account suspended, selecting accounts by their stored domain only: for
+  an account whose actor host alone is blocked, or for the time before the job runs, Mastodon still lists the
+  collections where Kopje answers 404. Accepted, 2026-12-05.
+- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) is still served while the
+  collection's owner is unavailable here, where Mastodon 4.7.7 answers 404
   (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-29`,
   authorizes the collection's `show?`). Mastodon's verifier (`ActivityPub::VerifyFeaturedItemService`) marks an item
-  rejected when its authorization answers 404, so a local suspension of a collection's owner would end, on other
-  servers, the memberships the local member granted; the document states only the member's own consent. Accepted,
-  2026-12-05.
+  rejected when it verifies the authorization and that answers 404, so a local suspension of a collection's owner would
+  end, on other servers, the memberships the local member granted; the document states only the member's own consent.
+  Accepted, 2026-12-05.
 - `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable answers 200 with every
-  list empty, where Mastodon 4.7.7 answers 403 to the whole search (`ResolveURLService#process_url`,
-  `resolve_url_service.rb:31-34`, authorizes the fetched or stored collection without a rescue). A URL query is
+  list empty, where Mastodon 4.7.7 answers 403 to the whole search when its fetch of the collection succeeds
+  (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, authorizes the fetched collection without a
+  rescue; when the fetch fails it answers 200 with every list empty, as Kopje does). A URL query is
   answered by its lookup alone in both servers, and the API returns an empty result, as Mastodon does for a local
   collection's URL it does not show (`#check_collection`, `:125-130`). Accepted, 2026-12-05.
 - The `Link` headers of `GET /api/v1/accounts/:id/collections` continue while a page is full, step by the page's

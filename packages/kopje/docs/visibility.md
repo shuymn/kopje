@@ -723,14 +723,15 @@ nobody. The top hashtag is a name of the owner's own counted statuses, presented
 Collections (`src/domain/collections.ts`, `/api/v1/collections` and `/api/v1_alpha/collections`, Mastodon's `Collection`
 and `CollectionItem`) are a local account's lists of accounts it features. A collection is found while its owner is
 available; otherwise it is not found by its id, where Mastodon 4.7.7 answers 403, and is listed nowhere, the owner's
-list answering 404 as Mastodon's does. It is shown to an anonymous viewer and to any account its owner neither blocks
-nor domain-blocks: one the owner blocks gets 403 by its id and `{"collections": []}` for the owner's list. The owner's
-list shows only discoverable collections, but to the owner; a non-discoverable collection is still shown by its id. Its
-items, and the accounts `GET /api/v1/collections/:id` presents with it, are those `collectionItemShownSql` admits for
-the viewer: an unavailable member is left out where Mastodon shows it. An item of a remote owner's collection is shown
-only while the owner lists it (its `uri` set) or to its own member signed in, so a local member sees its own row at once
-and everyone else once the owner lists it, where Mastodon shows an accepted item to everyone at once (ID-6, ID-9 in
-[threat-model.md](threat-model.md)).
+list answering 404 as Mastodon's does for a suspended account (where a domain block's coverage differs, see
+[mastodon-deviations.md](mastodon-deviations.md)). It is shown to an anonymous viewer and to any account its owner
+neither blocks nor domain-blocks: one the owner blocks gets 403 by its id and `{"collections": []}` for the owner's
+list. The owner's list shows only discoverable collections, but to the owner; a non-discoverable collection is still
+shown by its id. Its items, and the accounts `GET /api/v1/collections/:id` presents with it, are those
+`collectionItemShownSql` admits for the viewer: an unavailable member is left out where Mastodon shows it. An item of a
+remote owner's collection is shown only while the owner lists it (its `uri` set) or to its own member signed in, so a
+local member sees its own row at once and everyone else once the owner lists it, where Mastodon shows an accepted item
+to everyone at once (ID-6, ID-9 in [threat-model.md](threat-model.md)).
 
 An account may be featured only with its consent (`mayFeatureSql`): its answer to the owner (`featureApprovalSql`) is
 `automatic` or `manual`. A remote account answers by the `canFeature` its actor document states (`missing` while it
