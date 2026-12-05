@@ -29,6 +29,7 @@ import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
   fepActor,
+  forwardedContextWithout,
   MASTODON_45_FORWARDED_CONTEXT,
   MASTODON_47_FORWARDED_CONTEXT,
   MASTODON_FORWARDED_CONTEXTS,
@@ -714,13 +715,28 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     await refused(await build(bob, status), bob, STAMP(bob, status).uri);
   });
 
-  it("passes with any subset of the allowed terms, the author's own alone included", async () => {
+  it("passes with only ostatus and atomUri inline, the terms of the author's own context", async () => {
     const { bob, status } = await world();
     const signed = await mastodonSigned(mastodonDelete(bob, status), bob);
     const atom = { ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" };
     for (const named of MASTODON_NAMED_CONTEXTS) {
       expect(await proves(mastodonForwarded(signed, [...named, atom]), bob, status), named.join(" ")).toBe(true);
     }
+  });
+
+  // Each signed in its forwarded form, so that Fedify alone accepts it (its verifier drops the undefined key's statement
+  // from the graph it hashes, as the signer did); the same body with the term defined proves.
+  it.each([
+    ["status Delete whose @context leaves atomUri undefined, as Mastodon 4.7.7", "atomUri", false],
+    ["stamp Delete whose @context leaves interactingObject undefined, as Mastodon 4.7.7", "interactingObject", true],
+  ] as const)("refuses a forwarded %s", async (_name, term, isStamp) => {
+    const { bob, status } = await world();
+    const stamp = STAMP(bob, status);
+    const body = isStamp ? mastodonStampDelete(bob, stamp) : mastodonDelete(bob, status);
+    const object = isStamp ? stamp.uri : status;
+    const sign = (context: unknown) => mastodon47Signed(forwarded(body, context), bob, { unsafe: true });
+    expect(await proves(await sign(MASTODON_47_FORWARDED_CONTEXT), bob, object)).toBe(true);
+    await refused(await sign(forwardedContextWithout(term)), bob, object);
   });
 
   it("passes under each definition any release gave a term, under the 4.5 and the 4.7 sequences", async () => {

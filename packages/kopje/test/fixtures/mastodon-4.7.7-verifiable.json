@@ -1,5 +1,5 @@
 {
-  "mastodon": "4.7.5",
+  "mastodon": "4.7.7",
   "addressable": "2.9.2",
   "generated": false,
   "method": "hand-written from the Addressable 2.9.2 source (lib/addressable/uri.rb parse, normalized_host, normalized_path, normalize_component, normalize_path; lib/addressable/idna/native.rb to_ascii) and libidn's ToASCII (RFC 3490 section 4.1), as Mastodon loads idn-ruby; not run against Mastodon",

@@ -5,7 +5,7 @@ Other documents point here rather than repeat the release.
 
 ## What Kopje follows
 
-- **Client API.** Kopje follows the client API as **Mastodon v4.7.5** serves it, the reference release, apart from the
+- **Client API.** Kopje follows the client API as **Mastodon v4.7.7** serves it, the reference release, apart from the
   departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
   series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
   behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
@@ -16,7 +16,7 @@ Other documents point here rather than repeat the release.
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
-  They rise only when every feature a client switches on at the higher value is served. Mastodon v4.7.5 advertises
+  They rise only when every feature a client switches on at the higher value is served. Mastodon v4.7.7 advertises
   `api_versions.mastodon` 11 too; `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no
   client switches on by it a 4.6 or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
   - 8, `exclude_direct` (`mastodon#37763`), with the departures under "Paged status lists with request conditions";
@@ -66,7 +66,7 @@ Other documents point here rather than repeat the release.
   `test-node/stream-output.test.ts`. Accepted, 2026-11-17.
 - **Federation.** Kopje federates with every Mastodon series upstream still supports (its `SECURITY.md`), so it names
   no single release here. A behaviour takes as its reference the release its code and the threat model name:
-  remote-status ingestion and handle confirmation follow Mastodon v4.7.5, with Kopje's failure handling under NET-4, and
+  remote-status ingestion and handle confirmation follow Mastodon v4.7.7, with Kopje's failure handling under NET-4, and
   local collections are published as its FEP-7aa9 documents. A supported series whose activities Kopje refuses or
   misreads is a gap.
 
@@ -89,8 +89,8 @@ deletion removes, say) shows in the API without touching a route.
 - **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
   adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
   inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
-  above. Before the reference series leaves upstream support (4.7: no date in v4.7.5's `SECURITY.md`), decide whether to
-  follow a supported one.
+  above. Before the reference series leaves upstream support (4.7: no date in v4.7.7's `SECURITY.md`, which ends 4.6 on
+  2027-02-20), decide whether to follow a supported one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures
@@ -946,12 +946,12 @@ A pull request that fixes a gap removes the exceptions that cite it.
   store. Mastodon checks at every full processing of an account that is not suspended and holds a verifiable field
   not yet verified (`process_account_service.rb:92-97,336-338`, `account/field.rb:35-55`). Only the first 4 shown
   fields whose value is a link are tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a
-  candidate only when the actor's `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's
-  `property_values`), and its original value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with
-  double-quoted, distinct attributes separated by HTML whitespace, text and `<span>`s of text only, no character
-  reference but `&amp;`, whose href (at most 1,016 bytes of printable ASCII, none of ``"<>\^`{|}``) equals its text and
-  passes the local accounts' rule (Profile credentials) (`test/field-verification.test.ts` lists what Mastodon accepts
-  beyond this).
+  candidate only when it is an object of the actor's `attachment` (one object read as a list of one) whose `type` is
+  exactly `PropertyValue`, as Mastodon 4.7.7's `property_values` reads it, and its original value, of at most 2,047
+  bytes with no NUL, is one lowercase `<a>` with double-quoted, distinct attributes separated by HTML whitespace, text
+  and `<span>`s of text only, no character reference but `&amp;`, whose href (at most 1,016 bytes of printable ASCII,
+  none of ``"<>\^`{|}``) equals its text and passes the local accounts' rule (Profile credentials)
+  (`test/field-verification.test.ts` lists what Mastodon accepts beyond this).
 - A remote verified time is kept while the href and the link back stay, where Mastodon schedules a check of each
   verifiable field at every full processing of an account that is not suspended (so a revoked rel=me goes unnoticed
   until the href or the profile URL changes); an unverified link is checked again at a store at most once a day; a
@@ -1168,19 +1168,19 @@ A pull request that fixes a gap removes the exceptions that cite it.
   and a local member's `FeatureAuthorization` of one of its items). Kopje matches the block by the account's stored
   domain or by its actor id's host (`inDomainSql`, [visibility.md](visibility.md)), where Mastodon 4.7.7 matches the
   stored domain alone (`Account::Interactions#blocking_or_domain_blocking?`,
-  `app/models/concerns/account/interactions.rb:158-169`). So a request naming the key of an account whose actor host
-  alone the owner blocked gets 404 where Mastodon answers 200, and a Mastodon verifier that receives that 404 for the
-  authorization marks its copy of the item rejected (`ActivityPub::VerifyFeaturedItemService#call`,
-  `verify_featured_item_service.rb:6-12`). The documents stay public to an unsigned request. The owner's block is
-  honoured when the request identifies the fetcher, and an account confirmed on another domain does not escape a block
-  of the server its actor lives on. Accepted, 2026-12-06.
+  `app/models/concerns/account/interactions.rb:158-169`). So for a request naming the key of an account whose actor
+  host alone the owner blocked, Kopje answers 404 where Mastodon would otherwise serve the document, and a Mastodon
+  verifier that receives that 404 for the authorization marks its copy of the item rejected
+  (`ActivityPub::VerifyFeaturedItemService#call`, `verify_featured_item_service.rb:6-12`). The block leaves otherwise
+  servable unsigned requests unchanged. The owner's block is honoured when the request identifies the fetcher, and an
+  account confirmed on another domain does not escape a block of the server its actor lives on. Accepted, 2026-12-06.
 - A local member's `FeatureAuthorization`, of a local or a remote collection's item, is also answered 404 to a
   request whose signature names the stored key of an account the member blocks or domain-blocks (by stored domain or
   actor host, as above), where Mastodon 4.7.7 checks only the collection's owner
   (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-28`,
   `CollectionPolicy#show?`). A Mastodon verifier that receives that 404 marks its copy of the item rejected
-  (`verify_featured_item_service.rb:6-12`). The authorization stays public to an unsigned request; the member's block
-  is honoured when the request identifies the fetcher. Accepted, 2026-12-06.
+  (`verify_featured_item_service.rb:6-12`). The block leaves otherwise servable unsigned requests unchanged; the
+  member's block is honoured when the request identifies the fetcher. Accepted, 2026-12-06.
 - `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
   collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
   `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
@@ -3423,14 +3423,24 @@ in [threat-model.md](threat-model.md))
   and one it received from another server with a verified LD signature compacted without `patch_for_forwarding!`; one
   carrying an FEP-8b32 proof it forwards as received, which applies only in a form below); and a `Delete` Fedify 2.4.5
   signs with an FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's
-  context and keys, refusing only JSON-LD features it does not support (`json_ld_helper.rb`
-  `unsupported_jsonld_features?`). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose `full_context`
+  context and keys, refusing only JSON-LD features it does not support and, from 4.7.7, an ambiguous structure or a
+  body its safe RDF canonicalization refuses, such as one with a key left undefined
+  (`app/lib/activitypub/linked_data_signature.rb:12-34` at v4.7.7; `app/helpers/json_ld_helper.rb`
+  `unsupported_jsonld_features?`, `ambiguous_jsonld_structure?`, `canonicalize`). So a relayed `Delete` from Misskey,
+  or forwarded by a Mastodon whose `full_context`
   holds a named context, term or definition outside 4.4 to 5.0, is dropped with 202, as Mastodon drops one whose
   signature does not verify, and an author's own `Delete` in such a form applies but is not forwarded. Adding a profile
   is a change of its own. Accepted, 2026-11-13. Mastodon 4.7 also verifies an `mldsa44-jcs-2024` proof and a proof with
   `expires`, judged at receipt (`object_integrity_proof.rb:7`, `:19`). Kopje answers either as a proof that does not
   verify: no sender of a profile writes them, its verifier (Fedify 2.4.5) does not include the ML-DSA-44 suite although
   the runtime could verify it, and it judges `expires` at its own clock. Accepted, 2026-11-15.
+- An author's own stamp `Delete` (its `QuoteAuthorization` embedded) in a forwarded `@context` that leaves
+  `interactingObject` undefined revokes the local quote and sends its `Update` without the stamp, but forwards no
+  `Delete`, since it is not proven (`leavesKeyUndefined`, `revokeLocalStamp` in `src/domain/quotes.ts`). Mastodon
+  4.7.7 forwards it with its signature removed, which its compaction leaves unsafe to forward
+  (`process_activity_service.rb:64-76`, `activity/delete.rb:57-65` at v4.7.7). The reviewed Mastodon serializers
+  define `interactingObject` from 4.5.10 (`context_helper.rb` `quote_authorizations`), as do the bodies of the three
+  sender versions captured in `test/fixtures/ld-signed/`. Kopje forwards only a proven `Delete`. Accepted, 2026-12-06.
 - The local boosts still get their `Undo(Announce)`, after the forwarded `Delete` in each lane; Mastodon's
   `RemoveStatusService` sends none for them.
 

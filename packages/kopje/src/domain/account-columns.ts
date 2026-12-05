@@ -52,13 +52,14 @@ export const REMOTE_FIELDS_BYTES = 32 * 1024;
 // counts as a list of one. SQLite counts code points where JavaScript counts code units, so remoteFields cuts again.
 // `eligibility` (ingestion only, remote-field-links.ts): each entry kept by the same filter, order, limit and window
 // (counted on the entry without it) also carries `src`, its original value before any cut, only when Mastodon would
-// read the field (ActivityPub::ProcessAccountService#property_values: an attachment that is an array, a type that is
-// exactly the text 'PropertyValue') and that value is text of at most REMOTE_FIELD_SOURCE_BYTES bytes with no NUL (so
-// within Account::Field::MAX_CHARACTERS_COMPAT, uncut); remoteFieldLink judges it.
+// read the field (ActivityPub::ProcessAccountService#property_values, 4.7.7: an object entry of the attachment, one
+// object read as a list of one, whose type is exactly the text 'PropertyValue') and that value is text of at most
+// REMOTE_FIELD_SOURCE_BYTES bytes with no NUL (so within Account::Field::MAX_CHARACTERS_COMPAT, uncut);
+// remoteFieldLink judges it.
 export function remoteAttachmentSql({ eligibility }: { eligibility: boolean }): string {
   const value = "e.value ->> '$.value'";
   const src = eligibility
-    ? `, CASE WHEN json_type(a.raw, '$.attachment') = 'array' AND json_type(e.value, '$.type') = 'text'
+    ? `, CASE WHEN json_type(e.value, '$.type') = 'text'
 				AND e.value ->> '$.type' = 'PropertyValue' AND length(CAST(${value} AS BLOB)) <= ${REMOTE_FIELD_SOURCE_BYTES}
 				AND instr(CAST(${value} AS BLOB), x'00') = 0 THEN ${value} END AS src`
     : "";

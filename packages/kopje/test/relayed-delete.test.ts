@@ -10,6 +10,7 @@ import { bearer, settle, sql } from "./api-helpers";
 import { countingStore, harness, inboxDeps, NOW, offline } from "./app-helpers";
 import {
   fepActor,
+  forwardedContextWithout,
   MASTODON_46_FORWARDED_CONTEXT,
   MASTODON_47_FORWARDED_CONTEXT,
   MASTODON_477_FORWARDED_CONTEXT,
@@ -479,7 +480,29 @@ describe("a relayed status Delete that does not meet every condition changes not
     expect(await stored(t.store, status.uri)).toBeNull();
   });
 
-  it("drops such a Delete at a spooled request's replay too", async () => {
+  // A forwarded LD-signed Delete whose @context leaves one of its keys undefined is not proven, as in Mastodon 4.7.7
+  // (author-proof.ts leavesKeyUndefined), before the author's document is fetched: alone, and with the object reusing
+  // the Delete's id, while bob's document cannot be loaded (which, fetched, would answer 503).
+  it.each([
+    ["atomUri undefined", false],
+    ["atomUri undefined and the object reusing the Delete's id", true],
+  ])("drops a forwarded Delete with %s without fetching its author", async (_name, reused) => {
+    const { t, bob, dan } = await world();
+    const status = await note(t, bob);
+    const id = reused ? status.uri : `${status.uri}#delete-${nextId()}`;
+    const forwarded = mastodonForwarded(mastodonDelete(bob, status.uri, id), forwardedContextWithout("atomUri"));
+    const body = await mastodon47Signed(forwarded, bob, { unsafe: true });
+    t.web.fail(bob.uri, 503);
+    const fetched = t.web.fetched.length;
+    expect(await loggedRefusals(() => t.post(dan, body))).toEqual({
+      status: 202,
+      refused: [[{ event: "kopje.inbox.refused", status: 202, reason: "proof-invalid" }]],
+    });
+    expect(t.web.fetched.slice(fetched).filter((url) => url === bob.uri)).toEqual([]);
+    expect(await stored(t.store, status.uri)).toEqual({ visibility: "public", withdrawn: 0 });
+  });
+
+  it("drops a relayed Delete whose embedded object reuses the Delete's id at a spooled replay too", async () => {
     const { t, bob, dan } = await world();
     const status = await note(t, bob);
     const init = await signedInit(dan, "/inbox", await ldSigned(mastodonDelete(bob, status.uri, status.uri), bob), {

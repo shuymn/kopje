@@ -32,7 +32,7 @@ import { isActivityPubMediaType, parseMediaType } from "../platform/media-type";
 import { railsBlank } from "../platform/rails-blank";
 import { callStore } from "../platform/store-client";
 import { type GoneSettled, goneSettler, type SettleGone } from "./actor-gone";
-import { describesItsIdTwice, hasAuthorProof, verifyAuthorProof } from "./author-proof";
+import { describesItsIdTwice, hasAuthorProof, leavesKeyUndefined, verifyAuthorProof } from "./author-proof";
 import { COLLECTIONS_CAPS } from "./collections";
 import { featuredCollectionOf, featuredItemOf } from "./featured-collections";
 import {
@@ -1167,8 +1167,8 @@ async function relayed(deps: InboundDeps, relay: Relay): Promise<InboxOutcome> {
   let actor: RemoteActorInput | null = null;
   let proven = false;
   if (hasAuthorProof(json)) {
-    // Not proven, as Mastodon 4.7.7 proves no relay of that shape, before anything is fetched for it.
-    if (describesItsIdTwice(json)) {
+    // Not proven, as Mastodon 4.7.7 proves no relay of either shape, before fetching the author's document.
+    if (describesItsIdTwice(json) || leavesKeyUndefined(json)) {
       return { status: 202, reason: "proof-invalid", dropped: true };
     }
     const fetched = await fetchActor(actorUri, loaders.document, loaders.context);
@@ -1387,6 +1387,10 @@ async function proveDelete(
   receivedAt: number,
   settle: (fetched: FetchedActor) => Promise<GoneSettled>,
 ): Promise<boolean | "transient"> {
+  // Not proven before the author's document is fetched, as on the relay.
+  if (leavesKeyUndefined(body)) {
+    return false;
+  }
   const fetched = await fetchActor(actorUri, loaders.document, loaders.context);
   if (fetched.kind === "transient") {
     return "transient";

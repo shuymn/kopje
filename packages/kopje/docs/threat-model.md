@@ -147,7 +147,7 @@ against their own instance. TLS is assumed between all parties.
   Mastodon or Fedify 2.4.5 writes it for that name (`MASTODON_CONTEXT_TERMS`, 4.4 to 5.0; `MASTODON_OLM_TERMS`, the
   olm extension 3.5.0 to 4.2.29 write in every actor's context; `FEDIFY_CONTEXT_TERMS`; compared exactly), a type only
   as a plain term (ASCII letters, digits, `_` and `-`) or an absolute IRI, and a proof only as Fedify writes one (an
-  object, or an array of at most four, `MAX_PROOFS`, of a `@context` and names given strings). Mastodon 3.5 to 4.7.5 and
+  object, or an array of at most four, `MAX_PROOFS`, of a `@context` and names given strings). Mastodon 3.5 to 4.7.7 and
   Fedify write nothing else, Kopje's own LD-signed deletions included, and the forms where Ruby's json-ld and jsonld.js
   part lie outside it. Any other is ignored before the gate, on the inbox, its replay
   and the rollback drain alike (`ldSignedReading` in `src/federation/ld-signed-body.ts`, called by the envelope check of
@@ -337,9 +337,14 @@ against their own instance. TLS is assumed between all parties.
   `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
   `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
   webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
-  types a profile body cannot have). Mastodon 5.0 forwards a `Delete` its author sent it as received, in the author's
-  profile, and one it received from another server with a verified LD signature as that compaction without
-  `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an FEP-8b32 proof it forwards as
+  types a profile body cannot have). After the profile matches, a proof check refuses a forwarded LD-signed Delete
+  whose @context leaves one of its keys undefined, as Mastodon 4.7.7 does (`leavesKeyUndefined`; its rationale in
+  `definesEveryKey`); Kopje refuses it before fetching the author's document, where Mastodon 4.7.7 may fetch the key
+  before its safe canonicalization refuses the body (`linked_data_signature.rb:24-32` at v4.7.7). Mastodon 5.0
+  forwards a `Delete` its author sent
+  it as received, in the author's profile, and one it received from another server with a verified LD signature as
+  that compaction without `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an
+  FEP-8b32 proof it forwards as
   received, which a profile admits only in a proved sender's form (a proof with `expires`, or beside an LD signature,
   is in none). A Mastodon before 4.5.10, whose
   `full_context` lacks the stamp's terms, forwards Mastodon's stamp `Delete` without its signature
@@ -391,7 +396,9 @@ against their own instance. TLS is assumed between all parties.
   with `expires`, which Fedify accepts, refused, and no verifier run for an `mldsa44-jcs-2024` proof; an `expires`
   changed, added or removed after signing refused by Fedify and by Kopje; Mastodon's and Kopje's stamp `Delete`s in the
   forwarded form passing under each release's context, and refused with a key added to the object or a `cc`, another
-  object type, the other sender's signature form or a redefined stamp term; no allowed term, nor any term webfinger or
+  object type, the other sender's signature form or a redefined stamp term; a forwarded status or stamp `Delete` whose
+  `@context` leaves `atomUri` or `interactingObject` undefined refused, signed as such so that Fedify accepts it, and
+  proven with the term defined; no allowed term, nor any term webfinger or
   cid/v1 defines, that is or aliases a decision term; no network fetch while verifying, and an actor document naming a
   context that is not preloaded refused; the request's shared context cache is not observed by a test; both proof forms
   by an actor whose `icon` and `followers` are typed `Document`, relayed and applied, and as its own `Delete` proven and
@@ -2041,11 +2048,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `denied` with none and across a block either way or for an unavailable account; the viewer is the account the Store
   judged the token to be (the Worker sends the origin alone), so no request reads another account's answer. A local
   collection's ActivityPub documents (FEP-7aa9: `featured_collections` and its pages, the `FeaturedCollection`, a
-  `FeaturedItem`, a member's `FeatureAuthorization`) apply the same rule with the fetcher as the viewer, the remote
-  account whose stored key the request's signature names (unverified: every document is also served unsigned, so a named
-  key only narrows the answer): not found to a fetcher the owner blocks or domain-blocks, nor, but for an authorization,
-  while the owner is unavailable; an authorization only while its item is accepted and its member local, available and
-  not blocking the fetcher or its domain, and never cached.
+  `FeaturedItem`, and a local member's `FeatureAuthorization`, also of a remote collection's item) apply the same rule
+  with the fetcher as the viewer, the remote account whose stored key the request's signature names (unverified: every
+  document is also served unsigned, so a named key only narrows the answer): not found to a fetcher the owner blocks or
+  domain-blocks, nor, but for an authorization, while the owner is unavailable; an authorization only while its item is
+  accepted and its member local, available and not blocking the fetcher or its domain, and never cached.
   Every member list and count in them, embedded copies included, holds only accepted items
   whose member is available, so a suspended member is in none and its `FeaturedItem` is not found. Each change of a
   local collection (its `Add`, `Update` and `Remove`, an item's `Add` and `Remove`, the owner's `Remove` of an item its
@@ -3063,7 +3070,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   refresh fetches the post's document by its signer's key (DATA-7) through the request's own memo, never from the
   signed-document cache (`createPollFetcher` in `src/federation/poll-refresh.ts`;
   `test/poll-refresh-store-calls.test.ts` ("Store calls of a poll read")). A URL that answers 200
-  with another type is followed as Mastodon 4.7.5's `FetchResourceService` follows it (`process_link_headers ||
+  with another type is followed as Mastodon 4.7.7's `FetchResourceService` follows it (`process_link_headers ||
   process_html`): to the document its `Link` header names (`rel` exactly `alternate`, `type` exactly
   `application/activity+json`, else the ActivityStreams-profiled `application/ld+json`) and, when that alternate gives
   one of Mastodon's nil answers (another status, a redirect, another type, context or id, a body that is no document),
@@ -3079,7 +3086,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   host check's (WEB-6), `resolutionGate` in `src/domain/inbox.ts`: a failing token is answered first, and a refusal
   hands over no signer or key; a write refused while resolving (the final store, or the instance key's creation) also
   leaves the answer to the plain search (`resolveQuery` in `src/mastodon/search.ts`). An account's handle is decided as
-  Mastodon 4.7.5's `ActivityPub::ProcessAccountService#check_webfinger!` decides it. The actor document claims one: its
+  Mastodon 4.7.7's `ActivityPub::ProcessAccountService#check_webfinger!` decides it. The actor document claims one: its
   FEP-2c59 `webfinger`, else its `preferredUsername` at the actor id's host (`claimedHandle` in
   `src/federation/remote-actor.ts`). WebFinger confirms the claim before the Store takes it (`confirmHandle` in
   `src/federation/resolve.ts`): the answer for `acct:<claim>`, fetched unsigned within the request's fetch budget and

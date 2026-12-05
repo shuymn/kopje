@@ -33,6 +33,9 @@ import {
 } from "@fedify/vocab";
 import { Temporal } from "temporal-polyfill";
 
+// The rows' sender: the @fedify/fedify the package installs.
+import fedify from "../../../node_modules/@fedify/fedify/package.json" with { type: "json" };
+
 const ORIGIN = "https://fedify.example";
 const LOCAL = "https://kopje.test";
 const PLACEHOLDER = "placeholder-signature-value";
@@ -169,7 +172,7 @@ for (const [name, activity] of Object.entries(activities)) {
     if (received.proof !== undefined) {
       received.proof.proofValue = PLACEHOLDER;
     }
-    out.push({ name: `${name}, ${variant}`, sender: "fedify-2.4.5", received });
+    out.push({ name: `${name}, ${variant}`, sender: `fedify-${fedify.version}`, received });
   }
 }
 console.log(JSON.stringify(out, null, 2));

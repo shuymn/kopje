@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import type { Node } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
-import mastodon from "../test/fixtures/mastodon-4.7.5-api-access.json" with { type: "json" };
-import avMeta from "../test/fixtures/mastodon-4.7.5-av-meta.json" with { type: "json" };
+import mastodon from "../test/fixtures/mastodon-4.7.7-api-access.json" with { type: "json" };
+import avMeta from "../test/fixtures/mastodon-4.7.7-av-meta.json" with { type: "json" };
 import {
   accepted,
   deviationIds,
@@ -404,7 +404,7 @@ describe(`entity fields match Mastodon v${mastodon.mastodon}`, () => {
 });
 
 // A playable file's meta.original (#1828 P16): every fact Mastodon writes of a video or audio file beyond its
-// dimensions (Mastodon's "30/1" frame rate among them, test/fixtures/mastodon-4.7.5-av-meta.json) is a property of
+// dimensions (Mastodon's "30/1" frame rate among them, test/fixtures/mastodon-4.7.7-av-meta.json) is a property of
 // Kopje's PlayableFacts, typed as the fixture's value is. The values the presenter shows are checked in workerd
 // (test/status-presenter.test.ts), from the same fixture.
 describe("a playable file's meta matches Mastodon's", () => {
