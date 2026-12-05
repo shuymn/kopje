@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { ROUTES } from "../src/mastodon/routes";
-import { bearer, sql } from "./api-helpers";
+import { bearer, form, sql } from "./api-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
 import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
 import { covers, paramFailures } from "./mastodon-conformance";
@@ -264,7 +264,7 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
     expect((await w.h.request(verify, bearer(w.owner.token))).status).toBe(200);
     expect(observer.reads().some((read) => covers(read, "allow_nonfunctional"))).toBe(true);
     observer.clear();
-    const follow = bearer(w.owner.token, { method: "POST", body: new URLSearchParams({ ref: "profile" }) });
+    const follow = bearer(w.owner.token, form({ ref: "profile" }));
     expect((await w.h.request(`/api/v1/accounts/${w.bob.id}/follow`, follow)).status).toBe(200);
     expect(observer.reads().some((read) => covers(read, "ref"))).toBe(true);
   });

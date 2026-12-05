@@ -218,14 +218,6 @@ type CredentialState = {
   error: string | null;
 };
 
-const FUNCTIONAL: CredentialState = {
-  functional: true,
-  confirmed: true,
-  approved: true,
-  error_code: null,
-  error: null,
-};
-
 export type Relationship = {
   id: string;
   following: boolean;
@@ -1144,7 +1136,7 @@ export function credentialAccount(db: Db, accountId: string, present: Present): 
       attribution_domains: presentedAttributionDomains(local.attribution_domains),
       quote_policy: local.default_quote_policy,
     },
-    state: { ...FUNCTIONAL },
+    state: { functional: true, confirmed: true, approved: true, error_code: null, error: null },
     // The OAuth admin has the Owner role with the permissions Kopje serves; every other user the default role.
     role: localRole(db, accountId),
   };

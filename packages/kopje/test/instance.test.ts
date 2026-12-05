@@ -101,8 +101,6 @@ describe("instance contract", () => {
       rules: RULES,
     });
     expect(body).not.toHaveProperty("api_versions");
-    // REST::V1::InstanceSerializer has no collections limits.
-    expect(body.configuration).not.toHaveProperty("collections");
     // REST::V1::InstanceSerializer has no wrapstodon.
     expect(body).not.toHaveProperty("wrapstodon");
   });

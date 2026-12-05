@@ -22,9 +22,21 @@ import { NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
 import { BUILD } from "./helpers";
 import { appToken, scopedToken } from "./read-helpers";
-import { block, community, domainBlock, follow, getJson, ids as listIds, mute, remoteFollows } from "./status-helpers";
+import {
+  block,
+  community,
+  domainBlock,
+  follow,
+  getJson,
+  ids as listIds,
+  mute,
+  posting,
+  remoteFollows,
+} from "./status-helpers";
 
 type Account = Record<string, unknown> & { id: string };
+
+const FUNCTIONAL = { functional: true, confirmed: true, approved: true, error_code: null, error: null };
 
 async function aliceSession(): Promise<ApiHarness & { aliceId: string; token: string }> {
   const h = await apiHarness();
@@ -83,7 +95,7 @@ describe("credentials", () => {
         attribution_domains: [],
         quote_policy: "public",
       },
-      state: { functional: true, confirmed: true, approved: true, error_code: null, error: null },
+      state: FUNCTIONAL,
       role: { id: "-99", name: "", permissions: "0", color: "", highlighted: false, collection_limit: 10 },
     });
   });
@@ -92,12 +104,8 @@ describe("credentials", () => {
   // #require_potential_user!): every user Kopje lets through is functional, and the parameter changes no answer.
   it("answers state on verify_credentials, with or without allow_nonfunctional, and on update_credentials", async () => {
     const h = await aliceSession();
-    const FUNCTIONAL = { functional: true, confirmed: true, approved: true, error_code: null, error: null };
-    const verify = async (query: string, token: string | null) => {
-      const path = `/api/v1/accounts/verify_credentials${query}`;
-      const response = await h.request(path, token === null ? {} : bearer(token));
-      return { status: response.status, body: await response.json<Record<string, unknown>>() };
-    };
+    const verify = (query: string, token: string | null) =>
+      getJson<Record<string, unknown>>(h, `/api/v1/accounts/verify_credentials${query}`, token ?? undefined);
     const plain = await verify("", h.token);
     expect(plain.status).toBe(200);
     expect(plain.body.state).toEqual(FUNCTIONAL);
@@ -107,12 +115,11 @@ describe("credentials", () => {
     }
     const updated = await h.request(
       "/api/v1/accounts/update_credentials",
-      bearer(h.token, { ...json({ display_name: "Alice B" }), method: "PATCH" }),
+      bearer(h.token, json({ display_name: "Alice B" }, { method: "PATCH" })),
     );
     expect(updated.status).toBe(200);
     expect(await updated.json()).toMatchObject({ display_name: "Alice B", state: FUNCTIONAL });
 
-    // An app token has no user: 422 whatever allow_nonfunctional says; no token 401; a suspended owner 403.
     const app = await appToken(h);
     for (const query of ["", "?allow_nonfunctional=true"]) {
       expect(await verify(query, app)).toEqual({
@@ -1014,13 +1021,11 @@ describe("follow and relationships", () => {
     expect(await (await h.request(`/api/v1/accounts/${bob}`)).json()).toMatchObject({ followers_count: 0 });
   });
 
-  // Mastodon 5.0 reads `ref` (the client surface a follow came from) only to count it in Redis, which no API shows.
   it("answers a follow with ref as without it", async () => {
     const h = await aliceSession();
     const bob = await seedAccount(h.store, { username: "bob" });
     const follow = async (body: Record<string, unknown>) => {
-      const response = await h.request(`/api/v1/accounts/${bob}/follow`, bearer(h.token, json(body)));
-      const answer = { status: response.status, body: await response.json() };
+      const answer = await posting(h, h.token, body, { path: `/api/v1/accounts/${bob}/follow` });
       await h.request(`/api/v1/accounts/${bob}/unfollow`, bearer(h.token, { method: "POST" }));
       return answer;
     };
