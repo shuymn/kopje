@@ -420,8 +420,6 @@ function withoutSignature(json: Json): Json {
   return rest;
 }
 
-// The shape of a Fedify Delete carrying a proof, values aside: its keys, contexts and the keys of its object, proof and
-// signature.
 function fedifyShape(json: Json) {
   const keys = (value: unknown) => Object.keys(value as Json).toSorted();
   const proof = json.proof as Json;
@@ -517,12 +515,10 @@ describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBot
     for (const { name, body } of forms.filter((form) => form.body.signature !== undefined)) {
       const unsigned = withoutSignature(body);
       const tampered = { ...unsigned, proof: { ...(unsigned.proof as Json), created: "2026-11-14T00:00:00Z" } };
-      const resigned = await signJsonLd(tampered, fep.actor.privateKey, new URL(fep.actor.keyId), {
-        contextLoader: contexts,
-      });
+      const resigned = await fedifySigned(tampered, fep.actor);
       const ld = {
         ...resigned,
-        signature: { ...resigned.signature, "@context": (body.signature as Json)["@context"] },
+        signature: { ...(resigned.signature as Json), "@context": (body.signature as Json)["@context"] },
       };
       // The LD signature verifies on its own; the proof does not.
       expect(await verifyJsonLd(ld, { contextLoader: contexts, documentLoader: actorLoader(fep.actor) }), name).toBe(

@@ -1,7 +1,6 @@
 import { signJsonLd } from "@fedify/fedify";
 import { describe, expect, it } from "vitest";
 
-import { forwardSubject } from "../src/domain/deliveries";
 import { processInbox } from "../src/federation/inbox";
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
 import { actorProjection } from "../src/federation/remote-actor";
@@ -37,9 +36,11 @@ import {
   AS,
   create,
   followed,
+  forwards,
   mastodonNote,
   nextId,
   PUBLIC,
+  receive,
   setup,
   type Setup,
   token,
@@ -435,12 +436,7 @@ describe("a relayed Delete Fedify signs with both a proof and an LD signature (I
 
   // The onward body of the forward recorded through alice's boost of `uri`.
   async function onward(t: Setup, uri: string): Promise<unknown[]> {
-    const rows = await sql<{ body: string }>(
-      t.store,
-      "SELECT body FROM outbound_activities WHERE object_uri = ? ORDER BY id",
-      forwardSubject(uri),
-    );
-    return rows.map((row) => (JSON.parse(row.body) as { activity: unknown }).activity);
+    return (await forwards(t.store, uri)).map((row) => (JSON.parse(row.body) as { activity: unknown }).activity);
   }
 
   const FORMS = ["2.4.6 dual-signed", "2.4.6 proof only", "2.4.5 dual-signed", "2.4.5 proof only"];
@@ -480,24 +476,7 @@ describe("a relayed Delete Fedify signs with both a proof and an LD signature (I
   it("applies the dual-signed form at a spooled replay, and forwards it without signature", async () => {
     const { t, dan, fiona, status } = await boostedFedify();
     const body = await relayedForm(fiona, status.uri, "2.4.6 dual-signed");
-    const init = await signedInit(dan, "/inbox", body, { at: NOW });
-    const request = {
-      url: "https://kopje.test/inbox",
-      method: "POST",
-      headers: [...new Headers(init.headers)],
-      body: new TextEncoder().encode(init.body as string),
-      receivedAt: NOW,
-    };
-    expect(
-      await processInbox(
-        t.env,
-        inboxDeps(() => t.store, t.web.loader),
-        request,
-        "replay",
-      ),
-    ).toMatchObject({
-      status: 202,
-    });
+    expect(await receive(t, dan, body, "replay")).toMatchObject({ status: 202 });
     expect(await onward(t, status.uri)).toEqual([withoutSignature(body)]);
     await settle(t.store);
     expect(await stored(t.store, status.uri)).toBeNull();

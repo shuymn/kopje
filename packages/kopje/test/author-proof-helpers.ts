@@ -374,21 +374,22 @@ export function mastodonForwardedActivity(signed: Json, context: unknown = MASTO
   return { ...(compacted(body) as Json), "@context": context, signature };
 }
 
-// An actor of mastodon.example with an RSA key (its HTTP signatures) and an Ed25519 assertion method (Multikey, its
-// FEP-8b32 proofs), served on `web`, with two signers by that key:
+// An actor of `origin` (mastodon.example by default) with an RSA key (its HTTP signatures) and an Ed25519 assertion
+// method (Multikey, its FEP-8b32 proofs), served on `web`, with signers by those keys:
 //   - fedify: the Delete Fedify's signObject writes (its default Delete context, copied into the proof), as a sender
 //     built on Fedify sends it;
 //   - sign: an eddsa-jcs-2022 proof over any document (vc-di-eddsa §3.3: the SHA-256 of the JCS of the proof
 //     configuration, its @context `proofContext`, by default the document's, then of the document), its proof carrying
-//     that @context unless `omitContext`, and the proof options `extra` in its configuration and proof.
-export async function fepActor(web: RemoteWeb, username: string) {
+//     that @context unless `omitContext`, and the proof options `extra` in its configuration and proof;
+//   - both: the Delete Fedify signs with both keys (fedifyDualSigned).
+export async function fepActor(web: RemoteWeb, username: string, options: { origin?: string } = {}) {
   const rsa = (await crypto.subtle.generateKey(
     { ...RSA_ALGORITHM, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
     ["sign", "verify"],
   )) as CryptoKeyPair;
   const ed = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair;
-  const uri = `${MASTODON}/users/${username}`;
+  const uri = `${options.origin ?? MASTODON}/users/${username}`;
   const keyId = `${uri}#ed25519-key`;
   const person = new Person({
     id: new URL(uri),
@@ -427,7 +428,7 @@ export async function fepActor(web: RemoteWeb, username: string) {
 // embedded and `to` the public collection's full IRI (normalizeOutgoingActivityJsonLd), an eddsa-jcs-2022 proof over it,
 // then an RsaSignature2017 over the body and the proof by signJsonLd (its own @context security/v1). `before246`: as
 // Fedify 2.4.5 writes it, identity/v1 leading the body's context (and the proof's) and naming the signature's own.
-export async function fedifyDualSigned(options: {
+async function fedifyDualSigned(options: {
   actor: string;
   id: string;
   object: string;

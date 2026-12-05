@@ -29,15 +29,14 @@ import {
 } from "../src/domain/inbox";
 import { SWEEP_BATCH } from "../src/domain/remote-actors";
 import { verifyAuthorProof } from "../src/federation/author-proof";
-import { processInbox } from "../src/federation/inbox";
 import { deliveryRound } from "../src/jobs/deliver";
 import { MAX_JSON_DEPTH, withinJsonBounds } from "../src/platform/json-bounds";
 import type { StoreStub } from "../src/platform/store-client";
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
 import { bearer, json, sql } from "./api-helpers";
-import { countingStore, harness, inboxDeps, NOW } from "./app-helpers";
+import { countingStore, harness, NOW } from "./app-helpers";
 import {
-  fedifyDualSigned,
+  fepActor as fedifyActor,
   forwardedContextWithout,
   MASTODON_47_FORWARDED_CONTEXT,
   mastodon47Signed,
@@ -60,10 +59,13 @@ import {
   DAVE,
   DAVE_URI,
   followed,
+  type Forward,
+  forwards,
   mastodonNote,
   nextId,
   OTHER,
   PUBLIC,
+  receive,
   setup,
   token,
 } from "./inbox-status-helpers";
@@ -142,18 +144,6 @@ function answers(w: World): ReceiveResult[] {
 
 const proofRounds = (w: World) => answers(w).filter((a) => a.need?.kind === "proof").length;
 const actorFetches = (w: World) => w.t.web.fetched.filter((url) => url === w.bob.uri).length;
-
-type Forward = { id: string; account_id: string; body: string; staged: string | null; superseded: number };
-
-// The forwards of `uri` recorded (FORWARD_SUBJECT), in id order.
-function forwards(store: StoreStub, uri: string): Promise<Forward[]> {
-  return sql<Forward>(
-    store,
-    `SELECT CAST(id AS TEXT) AS id, account_id, body, staged, superseded FROM outbound_activities
-		WHERE object_uri = ? ORDER BY id`,
-    forwardSubject(uri),
-  );
-}
 
 const jobBound = async (store: StoreStub, id: string) =>
   (
@@ -540,19 +530,14 @@ describe("the author's own Delete Fedify signs with both a proof and an LD signa
   // erin's status, boosted by alice, and erin's Delete of it in `form`, a dual-signed one with its LD signature
   // altered (its value changed, its creator another actor's): the proof alone proves it.
   async function erinsDelete(w: World, form: string) {
-    const { erin, ed } = await fepActor(w);
+    const fep = await fedifyActor(w.t.web, "erin", { origin: OTHER });
+    const erin = fep.actor;
+    await followed(w.t, erin);
     const note = mastodonNote(erin);
     expect(await w.post(erin, create(erin, note))).toBe(202);
     await boost(w, await statusId(w.t.store, note.id));
     await deliver(w);
-    const both = await fedifyDualSigned({
-      actor: erin.uri,
-      id: `${note.id}#delete`,
-      object: note.id,
-      ed: { privateKey: ed.privateKey, keyId: `${erin.uri}#ed25519-key` },
-      rsa: erin,
-      before246: form.startsWith("2.4.5"),
-    });
+    const both = await fep.both(`${note.id}#delete`, note.id, { before246: form.startsWith("2.4.5") });
     const { signature, ...proofOnly } = both;
     if (form.endsWith("proof only")) {
       return { erin, note, json: proofOnly };
@@ -602,24 +587,7 @@ describe("the author's own Delete Fedify signs with both a proof and an LD signa
   it("the dual-signed form at a spooled replay forwards as received", async () => {
     const w = await world();
     const { erin, note, json } = await erinsDelete(w, "2.4.6 dual-signed");
-    const init = await signedInit(erin, "/inbox", json, { at: NOW });
-    const request = {
-      url: "https://kopje.test/inbox",
-      method: "POST",
-      headers: [...new Headers(init.headers)],
-      body: new TextEncoder().encode(init.body as string),
-      receivedAt: NOW,
-    };
-    expect(
-      await processInbox(
-        w.t.env,
-        inboxDeps(() => w.t.store, w.t.web.loader),
-        request,
-        "replay",
-      ),
-    ).toMatchObject({
-      status: 202,
-    });
+    expect(await receive(w.t, erin, json, "replay")).toMatchObject({ status: 202 });
     const recorded = await forwards(w.t.store, note.id);
     expect(recorded.map((f) => (JSON.parse(f.body) as { activity: unknown }).activity)).toEqual([json]);
   });
