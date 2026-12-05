@@ -336,10 +336,10 @@ against their own instance. TLS is assumed between all parties.
   verified, nor its `creator` compared with the actor: such a body is proven by its proof alone, verified over the body
   without `signature`, which the proof does not cover (FEP-8b32; Mastodon 5.0 `process_activity_service.rb:114`), by
   the key its `verificationMethod` names, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds
-  (`:54-59,66-72`); the embedded-id check below does not apply to it, as `ObjectIntegrityProof#verify_actor!` makes none. An
-  `mldsa44-jcs-2024` proof is in no profile: no sender of one writes it, and Fedify's verifier does not include the
-  suite; none is handed to a verifier. Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a
-  forwarded profile's
+  (`:54-59,66-72`); the embedded-id check below does not apply to it, as `ObjectIntegrityProof#verify_actor!` makes
+  none. An `mldsa44-jcs-2024` proof is in no profile: no sender of one writes it, and Fedify's verifier does not
+  include the suite; none is handed to a verifier.
+  Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a forwarded profile's
   `@context` is one release line's named contexts in order (`MASTODON_NAMED_CONTEXTS`: activitystreams and
   security/v1, then webfinger from 4.6, cid/v1 and webfinger from 4.7) and one object whose every term is in
   `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
