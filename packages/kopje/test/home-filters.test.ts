@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { storeSqlView } from "../src/db/sql";
 import { homeTimeline } from "../src/domain/timelines";
 import { readWindow } from "../src/domain/windows";
 import { verifyQuotes } from "../src/federation/quotes";
@@ -22,7 +23,7 @@ import {
   setup,
 } from "./inbox-status-helpers";
 import { quoting, serveStamp } from "./quote-helpers";
-import { type PlannedStatement, plannedRun } from "./read-helpers";
+import { type PlannedStatement, plannedSql } from "./read-helpers";
 import { community, mute, remoteAccount, seedStatus, type User } from "./status-helpers";
 
 // GET /api/v1/timelines/home's exclude_direct, exclude_reblogs, exclude_quotes and exclude_replies (Mastodon 5.0's
@@ -554,14 +555,17 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
   });
 });
 
-// H9 (RES-7): the filters add nothing to the candidate selection: the merged window is the same statement, plan and
-// rows as unfiltered, and the rule's select over its candidates reads at most one quotes key per candidate more. The
+// H9 (RES-7): the filters add nothing to the candidate selection: from the merged window to presentation's first read
+// (activeFilters) the Store runs that window, the same statement, plan and rows as unfiltered, then the rule's select
+// over its candidates, which reads at most one quotes key per candidate more, and nothing else. The
 // world is the worst the window meets: one author with most of the history, behind a long range of boosts the
 // audience hides; 1,100 eligible followed authors (over 2,000 streams); 300 followed accounts muted and 300 in an
-// exclusive list (rejected as authors); a followed hashtag whose newest 500 rows are stale (a boost's, a private
-// status's); and statuses of each kind the filters test.
+// exclusive list (rejected as authors); a followed hashtag whose newest 500 rows are stale (public boosts of private
+// originals); and statuses of each kind the filters test.
 const SELECTION = /json_group_array\(id\) AS members|json_each\(\?3\) c CROSS JOIN/;
+const MERGED_WINDOW = "json_group_array(id) AS members";
 const CANDIDATE_SELECT = "json_each(?3) c CROSS JOIN";
+const PRESENTATION = "FROM filters f WHERE f.account_id = ?1";
 
 async function selectionWorld() {
   const h = await community(["alice"]);
@@ -654,7 +658,7 @@ async function selectionWorld() {
 				'public', ?2 FROM n`,
       at,
     );
-    // #cats: 500 stale public rows (boosts and private statuses of the dominant's) above 100 good ones.
+    // #cats: 500 stale public rows (the dominant's newest, public boosts of private originals) above 100 good ones.
     db.exec(
       `INSERT INTO status_tags (status_id, name, public)
 			SELECT id, 'cats', 1 FROM statuses WHERE account_id = ?1 ORDER BY id DESC LIMIT 500`,
@@ -674,17 +678,33 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read", now: NOW } as const;
     const limit = 40;
     const run = async (exclude: Record<string, boolean>) => {
-      const { result, plans } = await plannedRun(h, SELECTION, homeTimeline, {
-        credential,
-        now: NOW,
-        page: { limit },
-        present: PRESENT,
-        exclude,
-      } as never);
+      const input = { credential, now: NOW, page: { limit }, present: PRESENT, exclude } as never;
+      // Every statement's SQL, in order, beside the plans of the two selection statements.
+      const { result, plans, all } = await runInDurableObject(h.store, (_instance, state) => {
+        const plans: PlannedStatement[] = [];
+        const all: string[] = [];
+        const planned = plannedSql(state.storage.sql, SELECTION, plans);
+        const recorded = storeSqlView(state.storage.sql, (query, ...params) => {
+          all.push(query);
+          return planned.exec(query, ...params);
+        });
+        const result = homeTimeline.run(recorded, input, (fn) => state.storage.transactionSync(fn));
+        return { result, plans, all };
+      });
       const authorized = result as { status: string; value: { items: unknown[] } };
       expect(authorized.status).toBe("ok");
       const items = authorized.value.items;
-      const window = plans.filter((plan) => !plan.query.includes(CANDIDATE_SELECT));
+      // From the window to presentation: the window, then the select, and no other statement.
+      const start = all.findIndex((query) => query.includes(MERGED_WINDOW));
+      const end = all.findIndex((query, i) => i > start && query.includes(PRESENTATION));
+      expect([start >= 0, end > start]).toEqual([true, true]);
+      const kinds = all
+        .slice(start, end)
+        .map((query) =>
+          query.includes(MERGED_WINDOW) ? "window" : query.includes(CANDIDATE_SELECT) ? "select" : query,
+        );
+      expect(kinds).toEqual(["window", "select"]);
+      const window = plans.filter((plan) => plan.query.includes(MERGED_WINDOW));
       const select = plans.filter((plan) => plan.query.includes(CANDIDATE_SELECT));
       expect([window.length, select.length]).toEqual([1, 1]);
       return { items, window: window[0]!, select: select[0]! };
