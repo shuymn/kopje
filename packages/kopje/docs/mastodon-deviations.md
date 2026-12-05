@@ -3354,8 +3354,9 @@ in [threat-model.md](threat-model.md))
   (a stamp's by `Activity::Delete#revoke_quote`, through the local sharers of the quoting status, with no `forwardable?`
   check; a Mastodon before 4.5.10 drops Mastodon's stamp signature, its `full_context` lacking the stamp's terms),
   compacted under its `full_context` (`app/helpers/context_helper.rb`; 5.0 forwards one its author sent it as received,
-  and one it received from another server compacted without `patch_for_forwarding!`); and a `Delete` Fedify 2.4.5 signs
-  with an FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's
+  and one it received from another server with a verified LD signature compacted without `patch_for_forwarding!`; one
+  carrying an FEP-8b32 proof it forwards as received, which applies only in a form below); and a `Delete` Fedify 2.4.5
+  signs with an FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's
   context and keys, refusing only JSON-LD features it does not support (`json_ld_helper.rb`
   `unsupported_jsonld_features?`). So a relayed `Delete` from Misskey, or forwarded by a Mastodon whose `full_context`
   holds a named context, term or definition outside 4.4 to 5.0, is dropped with 202, as Mastodon drops one whose

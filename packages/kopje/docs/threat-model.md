@@ -334,8 +334,10 @@ against their own instance. TLS is assumed between all parties.
   `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
   webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
   types a profile body cannot have). Mastodon 5.0 forwards a `Delete` its author sent it as received, in the author's
-  profile, and one it received from another server as that compaction without `patch_for_forwarding!`, its `to` the
-  single value `as:Public`. A Mastodon before 4.5.10, whose
+  profile, and one it received from another server with a verified LD signature as that compaction without
+  `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an FEP-8b32 proof it forwards as
+  received, which a profile admits only in a proved sender's form (a proof with `expires`, or beside an LD signature,
+  is in none). A Mastodon before 4.5.10, whose
   `full_context` lacks the stamp's terms, forwards Mastodon's stamp `Delete` without its signature
   (`safe_for_forwarding?`): a relay without a proof. In a profile the `@context` is deep-equal to the sender's (or,
   forwarded, in that form), every URL in it preloaded, and every key at every level is one the sender writes (`type` the
