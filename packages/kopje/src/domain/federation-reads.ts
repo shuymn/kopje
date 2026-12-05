@@ -48,8 +48,8 @@ export const apEmoji = federationRead<{ id: string }, { emoji: EmojiTag | null }
   emoji: localEmojiObjectOf(db, id, `https://${domain}`),
 }));
 
-// A local account's collections and their parts (collection-documents.ts), each refused to a fetcher its owner (the
-// member, for an authorization) blocks (VIS-33): the document's JSON, or null.
+// A local account's collections and their parts (collection-documents.ts), each refused to a fetcher its owner (for an
+// authorization, also its member) blocks (VIS-33): the document's JSON, or null.
 type CollectionDocument = { document: string | null };
 
 const serialized = (document: Record<string, unknown> | null) => ({
