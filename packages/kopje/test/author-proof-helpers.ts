@@ -327,6 +327,12 @@ export const MASTODON_FORWARDED_CONTEXTS = [
   ["4.7.7", MASTODON_477_FORWARDED_CONTEXT],
 ] as const;
 
+// `context` (a forwarded one, MASTODON_47_FORWARDED_CONTEXT by default) with `term` left out of its inline object.
+export function forwardedContextWithout(term: string, context: readonly unknown[] = MASTODON_47_FORWARDED_CONTEXT) {
+  const { [term]: _left, ...inline } = context.at(-1) as Json;
+  return [...context.slice(0, -1), inline];
+}
+
 // `signed` with its @context replaced by `context` and its signature kept: what a Mastodon holding a boost or quote of a
 // status forwards of its signed Delete (JsonLdHelper#compact under full_context, then patch_for_forwarding! putting back
 // every value but the @context). Every key of Mastodon's and Kopje's status Deletes is a full_context term, so the

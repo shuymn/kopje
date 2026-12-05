@@ -36,6 +36,7 @@ import { RSA_ALGORITHM } from "../src/security/key-wrap";
 import { bearer, json, sql } from "./api-helpers";
 import { countingStore, harness, NOW } from "./app-helpers";
 import {
+  forwardedContextWithout,
   MASTODON_47_FORWARDED_CONTEXT,
   mastodon47Signed,
   mastodonDelete,
@@ -480,9 +481,8 @@ describe("the proof round (need proof)", () => {
   it("the author's own Delete in a forwarded @context leaving atomUri undefined deletes and forwards nothing", async () => {
     const w = await world();
     const { o } = await boosted(w);
-    const { atomUri: _atomUri, ...extensions } = MASTODON_47_FORWARDED_CONTEXT.at(-1) as Record<string, unknown>;
-    const context = [...MASTODON_47_FORWARDED_CONTEXT.slice(0, -1), extensions];
-    const body = await mastodon47Signed(mastodonForwarded(deletion(w.bob, o.uri), context), w.bob, { unsafe: true });
+    const forwarded = mastodonForwarded(deletion(w.bob, o.uri), forwardedContextWithout("atomUri"));
+    const body = await mastodon47Signed(forwarded, w.bob, { unsafe: true });
     w.t.web.fail(w.bob.uri, 503);
     const fetched = actorFetches(w);
     expect(await w.post(w.bob, body)).toBe(202);
@@ -1366,6 +1366,30 @@ describe("the body from the request to the POST", () => {
       const expected = { id: body.id as string, actor: w.bob.uri, object: stamp };
       expect(await verifyAuthorProof(d.json, expected, w.bob.document, NOW)).toBe(true);
     }
+  });
+
+  // docs/mastodon-deviations.md: not proven (leavesKeyUndefined), so the quote is revoked and nothing is forwarded.
+  it("the author's own stamp Delete leaving interactingObject undefined revokes the quote and forwards nothing", async () => {
+    const w = await world();
+    const stamp = `${w.bob.uri}/quote_authorizations/${nextId()}`;
+    const mine = await quotedWithStamp(w, stamp);
+    const quoteRow = () =>
+      sql<{ state: string; quoted_uri: string }>(
+        w.t.store,
+        "SELECT q.state, q.quoted_uri FROM quotes q JOIN statuses s ON s.id = q.status_id WHERE s.uri = ?",
+        mine,
+      );
+    const quoted = (await quoteRow())[0]!.quoted_uri;
+    const forwarded = mastodonForwarded(
+      mastodonStampDelete(w.bob, { uri: stamp, quoting: mine, quoted }),
+      forwardedContextWithout("interactingObject"),
+    );
+    const body = await mastodon47Signed(forwarded, w.bob, { unsafe: true });
+    const fetched = actorFetches(w);
+    expect(await w.post(w.bob, body)).toBe(202);
+    expect(actorFetches(w) - fetched).toBe(0);
+    expect(await quoteRow()).toEqual([{ state: "revoked", quoted_uri: quoted }]);
+    expect(await sql(w.t.store, "SELECT 1 FROM outbound_activities WHERE object_uri = ?", stamp)).toEqual([]);
   });
 });
 

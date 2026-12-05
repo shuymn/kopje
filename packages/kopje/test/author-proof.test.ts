@@ -29,6 +29,7 @@ import { bearer, settle, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import {
   fepActor,
+  forwardedContextWithout,
   MASTODON_45_FORWARDED_CONTEXT,
   MASTODON_47_FORWARDED_CONTEXT,
   MASTODON_FORWARDED_CONTEXTS,
@@ -714,7 +715,7 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     await refused(await build(bob, status), bob, STAMP(bob, status).uri);
   });
 
-  it("passes with any subset of the allowed terms, the author's own alone included", async () => {
+  it("passes with only ostatus and atomUri inline, the terms of the author's own context", async () => {
     const { bob, status } = await world();
     const signed = await mastodonSigned(mastodonDelete(bob, status), bob);
     const atom = { ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" };
@@ -733,11 +734,9 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     const stamp = STAMP(bob, status);
     const body = isStamp ? mastodonStampDelete(bob, stamp) : mastodonDelete(bob, status);
     const object = isStamp ? stamp.uri : status;
-    const { [term]: _left, ...without } = EXTENSIONS_46;
-    const named = MASTODON_47_FORWARDED_CONTEXT.slice(0, -1);
-    const sign = (extensions: Json) => mastodon47Signed(forwarded(body, [...named, extensions]), bob, { unsafe: true });
-    expect(await proves(await sign(EXTENSIONS_46), bob, object)).toBe(true);
-    await refused(await sign(without), bob, object);
+    const sign = (context: unknown) => mastodon47Signed(forwarded(body, context), bob, { unsafe: true });
+    expect(await proves(await sign(MASTODON_47_FORWARDED_CONTEXT), bob, object)).toBe(true);
+    await refused(await sign(forwardedContextWithout(term)), bob, object);
   });
 
   it("passes under each definition any release gave a term, under the 4.5 and the 4.7 sequences", async () => {

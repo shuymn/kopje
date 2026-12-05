@@ -10,6 +10,7 @@ import { bearer, settle, sql } from "./api-helpers";
 import { countingStore, harness, inboxDeps, NOW, offline } from "./app-helpers";
 import {
   fepActor,
+  forwardedContextWithout,
   MASTODON_46_FORWARDED_CONTEXT,
   MASTODON_47_FORWARDED_CONTEXT,
   MASTODON_477_FORWARDED_CONTEXT,
@@ -488,12 +489,9 @@ describe("a relayed status Delete that does not meet every condition changes not
   ])("drops a forwarded Delete with %s without fetching its author", async (_name, reused) => {
     const { t, bob, dan } = await world();
     const status = await note(t, bob);
-    const { atomUri: _atomUri, ...extensions } = MASTODON_47_FORWARDED_CONTEXT.at(-1) as Json;
-    const context = [...MASTODON_47_FORWARDED_CONTEXT.slice(0, -1), extensions];
     const id = reused ? status.uri : `${status.uri}#delete-${nextId()}`;
-    const body = await mastodon47Signed(mastodonForwarded(mastodonDelete(bob, status.uri, id), context), bob, {
-      unsafe: true,
-    });
+    const forwarded = mastodonForwarded(mastodonDelete(bob, status.uri, id), forwardedContextWithout("atomUri"));
+    const body = await mastodon47Signed(forwarded, bob, { unsafe: true });
     t.web.fail(bob.uri, 503);
     const fetched = t.web.fetched.length;
     expect(await loggedRefusals(() => t.post(dan, body))).toEqual({
@@ -504,7 +502,7 @@ describe("a relayed status Delete that does not meet every condition changes not
     expect(await stored(t.store, status.uri)).toEqual({ visibility: "public", withdrawn: 0 });
   });
 
-  it("drops such a Delete at a spooled request's replay too", async () => {
+  it("drops a relayed Delete whose embedded object reuses the Delete's id at a spooled replay too", async () => {
     const { t, bob, dan } = await world();
     const status = await note(t, bob);
     const init = await signedInit(dan, "/inbox", await ldSigned(mastodonDelete(bob, status.uri, status.uri), bob), {
