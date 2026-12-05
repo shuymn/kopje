@@ -1542,8 +1542,8 @@ A pull request that fixes a gap removes the exceptions that cite it.
 - An application (`POST /api/v1/apps`, `GET /api/v1/apps/verify_credentials`) carries `vapid_key`, the instance's Web
   Push key, which Mastodon 5.0 no longer presents there (mastodon#41859): it presents the same key as
   `configuration.vapid.public_key` of `/api/v2/instance` and as a push subscription's `server_key`, which Kopje also
-  serves. Both carry the same value, so a
-  client that still reads the field gets the instance's key, and one that does not ignores it. Accepted, 2026-12-06.
+  serves. A client that still reads the field gets the instance's key, and one that does not ignores it. Accepted,
+  2026-12-06.
 - An app website longer than 2,000 UTF-8 bytes is refused at registration too (`Website is invalid`); Mastodon 4.7.5
   counts 2,000 characters (`application_extension.rb:8,17`), so it accepts a longer one that is not ASCII. The bound
   in bytes is the one a status's presentation reads (RES-3). Accepted, 2026-11-29.
