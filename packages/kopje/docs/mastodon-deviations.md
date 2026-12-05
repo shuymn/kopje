@@ -2966,7 +2966,10 @@ and RES-2 in [threat-model.md](threat-model.md))
   fetched it for its key (none, when it names none), else the stored one. The received URL is never stored, and a
   received value that names no collection (null, a number, a relative reference) clears the URL, as the member's
   absence does (`keepingCollections` in `src/federation/inbound.ts`, `upsertEmbeddedActor` in
-  `src/domain/remote-actors.ts`; `test/inbox-actor-collections-url.test.ts`). The owner's `Add` and `Remove` of a
+  `src/domain/remote-actors.ts`; `test/inbox-actor-collections-url.test.ts`). A body whose compaction passes
+  Mastodon's JSON-LD limits, `full_context` holding more values than the sender's context, Mastodon reads as received,
+  its `featuredCollections` included, and so does Kopje (`compactedPastLimits` in `src/federation/ld-signed-body.ts`
+  counts that compaction for this body). The owner's `Add` and `Remove` of a
   collection still apply, so a collection it removes does not stay on a local member's account, where a later read of
   the owner's collections keeps a collection that holds a local member's row. Accepted, 2026-12-05.
 - A remote status's `url` is the first `Link` of its `url` whose `mediaType` is `text/html`, else its first value (a

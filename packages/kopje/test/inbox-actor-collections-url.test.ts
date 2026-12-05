@@ -18,8 +18,9 @@ import {
   syncAll,
 } from "./featured-collection-helpers";
 import corpus from "./fixtures/ld-signed/corpus.json";
-import { LOCAL, signedInit, type TestActor } from "./inbox-helpers";
+import { LOCAL, mastodonActor, signedInit, type TestActor } from "./inbox-helpers";
 import { ALICE, ALICE_URI, AS, nextId, type Setup, setup } from "./inbox-status-helpers";
+import { jsonValues } from "./ld-compaction";
 
 // The collections URL an LD-signed Update(Person) leaves undefined in its context (docs/mastodon-deviations.md,
 // "Reading inbound activities"): Mastodon before 4.6.12 and 4.7.6 writes featuredCollections in an actor's document
@@ -290,5 +291,41 @@ describe("an owner's Add and Remove of a collection after an Update(Person) of t
     expect(await t.post(owner, addOrRemove("Remove", listed.id))).toBe(202);
     expect((await collectionRows(t)).map((row) => row.uri)).toEqual([added.id]);
     expect(await localRows(t, ALICE)).toEqual([]);
+  });
+});
+
+// Mastodon checks its JSON-LD limits again on the compaction, which writes full_context for the body's context: an
+// Update(Person) of that form within 1,000 values as received may pass them once compacted, and Mastodon then reads it
+// as received, its featuredCollections included (compactedPastLimits). Mastodon 4.7.5's Update(Person) of the corpus
+// with 829 more recipients compacts, under Mastodon 4.7.7's own code, to 1,000 values, and with 830 to 1,001 (measured
+// with compact-offline.rb, json_ld_helper.rb's check_jsonld_limits!).
+describe("an Update(Person) of that form at Mastodon's limit once compacted (Q4)", () => {
+  const sent = corpus.find((entry) => entry.sender === "mastodon-4.7.5" && entry.name === "Update(Person)")!
+    .received as Json;
+  const uri = sent.actor as string;
+  const received = (sent.object as Json).featuredCollections as string;
+
+  it.each([
+    [829, "keeps the stored URL where the compaction stays within the limit", false],
+    [830, "takes the received URL where Mastodon reads the body as received", true],
+  ])("with %i more recipients: %s", async (recipients, _, asReceived) => {
+    const t = await setup();
+    const R = `${uri}/featured_collections_stored`;
+    const owner = await mastodonActor(t.web, "alice", {
+      uri,
+      extra: { featuredCollections: R, webfinger: "alice@mastodon.example" },
+    });
+    await storedOwner(t, owner);
+    const update = {
+      ...structuredClone(sent),
+      id: `${uri}#updates/${nextId()}`,
+      cc: Array.from({ length: recipients }, (_, n) => `https://mastodon.example/users/r${n}`),
+    };
+    expect(jsonValues(update)).toBeLessThanOrEqual(1_000);
+    expect(await t.post(owner, update)).toBe(202);
+    const raw = await stored(t, owner);
+    expect(raw.featuredCollections).toBe(asReceived ? received : R);
+    expect(raw).not.toHaveProperty("_:featuredCollections");
+    expect(await displayName(t, owner)).toBe("Alice :kopje:");
   });
 });

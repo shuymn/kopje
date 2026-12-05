@@ -1454,8 +1454,11 @@ export async function ldSignedReading(
   const named = namedAsCompacted(body, context.meanings);
   if (!(retracts && shown()) || inboxRaises(json)) {
     const received = undefinedCollections(body, named, context.meanings);
-    return received === undefined
-      ? { readType, body: named }
+    if (received === undefined) {
+      return { readType, body: named };
+    }
+    return (await compactedPastLimits(json))
+      ? { readType, body: json }
       : { readType, body: named, undefinedCollections: received };
   }
   const patched = patchedAsMastodon(body, named, context.meanings);
@@ -1487,6 +1490,22 @@ function undefinedCollections(
   const [own] = scopedMeanings(object.type, meanings);
   const meaning = own.get("featuredCollections") ?? meanings.get("featuredCollections");
   return meaning === undefined ? { received: object.featuredCollections } : undefined;
+}
+
+// Whether Mastodon's JSON-LD limits refuse its compaction of `json` under full_context (check_jsonld_limits! after
+// JsonLdHelper#compact: more than 1,000 values, or a @graph, @included or @reverse key), so that it reads the body as
+// received. Counted on jsonld.js's compaction, only for the body undefinedCollections reports a value of (its
+// compaction may pass the limit where the body as received does not, full_context holding more values than its
+// context), where it decides whether Mastodon reads the collections URL as received; a compaction jsonld.js refuses
+// is taken as within the limits.
+async function compactedPastLimits(json: Json): Promise<boolean> {
+  const { signature, ...unsigned } = json;
+  try {
+    const compacted = (await jsonld.compact(unsigned, FULL_CONTEXT, { documentLoader: preloaded })) as Json;
+    return jsonLdValues({ ...compacted, signature }) > JSONLD_BUDGET;
+  } catch {
+    return false;
+  }
 }
 
 // Whether Mastodon's inbox answers the request 500 before it queues the job (inboxes_controller.rb:7 and :29-38,
