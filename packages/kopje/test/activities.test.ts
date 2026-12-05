@@ -4,7 +4,7 @@ import { documentFacts } from "../src/domain/status-presenter";
 import { DOCUMENT_DIMENSION_MAX } from "../src/platform/document-dimension";
 import { sql } from "./api-helpers";
 import { convertToVideo, imageUpload, postAs } from "./av-posting-helpers";
-import avMeta from "./fixtures/mastodon-4.7.7-av-meta.json";
+import avMeta from "./fixtures/mastodon-5.0.0-av-meta.json";
 import { AUDIO, avWorld, clock, completed, SECOND, T0 } from "./media-processing-helpers";
 import { outbound, remoteAccount, remoteFollows } from "./status-helpers";
 
