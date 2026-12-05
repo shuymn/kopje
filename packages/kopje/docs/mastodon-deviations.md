@@ -72,7 +72,9 @@ Other documents point here rather than repeat the release.
 
 ## Following a Mastodon release
 
-Every release of every supported series is read for the parts below. A change found is fixed, accepted here as a
+Every release of the reference series is read for the client API, and every release of every supported series for
+federation alone: a series other than the reference one is read only for the federation part below, since Kopje serves
+its clients one release but federates with servers of every series. A change found is fixed, accepted here as a
 departure, or opened as a gap, and the reference release moves only when every change up to it has had one of these.
 The paths below are where to start: an entry of the changelog is traced to the services, models and libraries that
 implement it, since a change there (what an account's deletion removes, say) shows in the API without touching a route.
