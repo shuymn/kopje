@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "3312da61fece6837a8c2c97891d0fc2745e046c4",
+  "confirmed": "0bf6b17093be6b5ab8e909c31f83a9a4c6ac5f3f",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,13 +12,13 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "0883748231718827a31dfae0727e7b5b08f8696f"
+      "blob": "1f765fb4579d48887f541b6ddd5281a61fbd4e68"
     },
     {
       "path": "src/federation/inbound.ts",
       "functions": ["receiveInbound", "fetchesFirst"],
       "spec": "CollectionConsent.tla KRecv and NeedsFetch: an inbound activity's routing; the Store's need to fetch the instrument of a FeatureRequest for a collection Kopje does not store (the step's response \"fetch\"), then the resumed activity's own transaction and final status (202, 503)",
-      "blob": "c4983bd9a57929e32cc701b7d301c847aef73210"
+      "blob": "391793d2a27ae0adb4051dffea5d0be8fa4e3a1f"
     },
     {
       "path": "src/domain/inbound-feature-requests.ts",
@@ -75,7 +75,7 @@
       "path": "src/domain/collection-documents.ts",
       "functions": ["featureAuthorizationDocument", "recordItemRemove"],
       "spec": "CollectionConsentKopje.tla AuthorizationServed: GET of an authorization, 200 with interactingObject C and interactionTarget L while the row is accepted and L available, else 404; the Delete an answer records",
-      "blob": "d0b9c29164474321638251c517a98bd588e7f77c"
+      "blob": "28535a2fbd0e5b95075b607adc4d25ea66133993"
     },
     {
       "path": "src/domain/activities.ts",
@@ -112,7 +112,7 @@
       "path": "src/domain/collection-requests.ts",
       "functions": ["markCollectionsChanged"],
       "spec": "CollectionConsent.tla Touch: a valid push of R's collections outdates a read under way (outd), apart from the row fence (chg)",
-      "blob": "9fb8179f549a348efddad7a1eccf0f4daecd9007"
+      "blob": "baf6141e20678c4438f120fce9fb00b9c57dc3ee"
     },
     {
       "path": "src/domain/audience.ts",
