@@ -1,12 +1,12 @@
 // LD-signed Notes with a picture whose context defines `sensitive` otherwise than full_context (which leaves it
 // untyped), each given each shape of value: the compaction writes it under the name all the same where the definition
 // takes it, and Mastodon marks the status sensitive by what its boolean column makes of it
-// (inbox-signed-forms.test.ts). sensitive-shapes.json holds Mastodon's reading of each, in this order. To capture it,
-// from packages/kopje:
+// (inbox-signed-forms.test.ts). sensitive-shapes.json holds Mastodon 5.0.0's reading of each, in this order, and
+// sensitive-shapes-4.7.7.json 4.7.7's (the same command with the v4.7.7 image). To capture it, from packages/kopje:
 //
 //   node test/fixtures/ld-signed/sensitive-shapes-in.mjs > sensitive-shapes-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
-//     ghcr.io/mastodon/mastodon:v4.7.7 exec ruby /f/readings.rb /w/sensitive-shapes-in.json sensitive \
+//     ghcr.io/mastodon/mastodon:v5.0.0 exec ruby /f/readings.rb /w/sensitive-shapes-in.json sensitive \
 //     > test/fixtures/ld-signed/sensitive-shapes.json
 
 const AS = "https://www.w3.org/ns/activitystreams";
