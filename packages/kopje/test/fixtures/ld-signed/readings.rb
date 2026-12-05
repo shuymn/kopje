@@ -30,8 +30,15 @@ end
 load '/opt/mastodon/lib/mastodon/version.rb'
 load '/opt/mastodon/app/helpers/context_helper.rb'
 load '/opt/mastodon/app/helpers/json_ld_helper.rb'
+# json-ld keeps the contexts it loaded in RDF::Util::Cache, which holds them weakly, so the collector may drop one
+# within a run. A context dropped while a proof's own @context is being processed is then loaded again by json-ld's
+# default loader, not load_jsonld_context; with no network that fails, and the body reads `r` where it otherwise reads
+# `k` or `c`, at indices that change from run to run. Plain Hashes keep every context for the run, so the readings are
+# the ones a server that fetches the context reads, and the same in every run.
+JSON::LD::Context.instance_variable_set(:@cache, {})
+JSON::LD::Context.instance_variable_set(:@inverse_cache, {})
 
-input = JSON.parse(File.read(ARGV[0]))
+input =JSON.parse(File.read(ARGV[0]))
 CONTEXTS = input['contexts']
 
 class Reader
