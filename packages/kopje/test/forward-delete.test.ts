@@ -475,6 +475,24 @@ describe("the proof round (need proof)", () => {
     expect(sent.map((s) => s.inbox).toSorted()).toEqual([`${FANS}/inbox`, `${MASTODON}/inbox`, RECEIPTS]);
   });
 
+  // author-proof.ts leavesKeyUndefined, judged before the author's document is fetched (which fails here, and fetched
+  // would answer 503): unproven, the Delete applies as bob's.
+  it("the author's own Delete in a forwarded @context leaving atomUri undefined deletes and forwards nothing", async () => {
+    const w = await world();
+    const { o } = await boosted(w);
+    const { atomUri: _atomUri, ...extensions } = MASTODON_47_FORWARDED_CONTEXT.at(-1) as Record<string, unknown>;
+    const context = [...MASTODON_47_FORWARDED_CONTEXT.slice(0, -1), extensions];
+    const body = await mastodon47Signed(mastodonForwarded(deletion(w.bob, o.uri), context), w.bob, { unsafe: true });
+    w.t.web.fail(w.bob.uri, 503);
+    const fetched = actorFetches(w);
+    expect(await w.post(w.bob, body)).toBe(202);
+    expect(proofRounds(w)).toBe(1);
+    expect(actorFetches(w) - fetched).toBe(0);
+    expect(await forwards(w.t.store, o.uri)).toEqual([]);
+    await jobs(w.t.store);
+    expect(await sql(w.t.store, "SELECT id FROM statuses WHERE id = ?", o.id)).toEqual([]);
+  });
+
   it("an expired proof deletes and forwards nothing", async () => {
     const w = await world();
     const { o } = await boosted(w);

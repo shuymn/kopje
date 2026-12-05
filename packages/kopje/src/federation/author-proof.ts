@@ -282,8 +282,7 @@ function profileOf(json: Json): { profile: Profile; object: string } | null {
       json.type !== "Delete" ||
       typeof json.id !== "string" ||
       typeof json.actor !== "string" ||
-      !profile.extra.every((k) => json[k] === undefined || isAddress(json[k])) ||
-      (profile.context === "forwarded" && !definesEveryKey(json))
+      !profile.extra.every((k) => json[k] === undefined || isAddress(json[k]))
     ) {
       continue;
     }
@@ -397,6 +396,14 @@ export function describesItsIdTwice(json: Json): boolean {
   );
 }
 
+// Whether `json`, in a forwarded profile, leaves one of its keys undefined (definesEveryKey): not proven, judged after
+// the profile is recognized and before the author's document is fetched (inbound.ts relayed and proveDelete), so a body
+// of both this shape and describesItsIdTwice's is refused by either check.
+export function leavesKeyUndefined(json: Json): boolean {
+  const matched = profileOf(json);
+  return matched !== null && matched.profile.context === "forwarded" && !definesEveryKey(json);
+}
+
 // Whether the body carries an author proof at all (an LD signature or an FEP-8b32 proof), valid or not.
 export function hasAuthorProof(json: Json): boolean {
   return (json.signature !== undefined && json.signature !== null) || (json.proof !== undefined && json.proof !== null);
@@ -418,6 +425,7 @@ export async function verifyAuthorProof(
   const matched = profileOf(json);
   if (
     matched === null ||
+    (matched.profile.context === "forwarded" && !definesEveryKey(json)) ||
     json.id !== expected.id ||
     json.actor !== expected.actor ||
     matched.object !== expected.object ||
