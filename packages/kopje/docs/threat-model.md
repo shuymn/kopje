@@ -6153,7 +6153,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   request's own conditions that no index serves are tested outside the window's `LIMIT`, at most `CONDITION_WALK`
   (2,000) entries within the audience a page, so a range they reject costs at most that and a walk the budget cuts
   continues from the last candidate it examined (`walkedWindow`; docs/visibility.md "Read bounds";
-  `test/condition-walk.test.ts`, `test/condition-walk-reads.test.ts`). A status page's replies read their window from
+  `test/condition-walk.test.ts`, `test/condition-walk-reads.test.ts`). Home's `exclude_direct`, `exclude_reblogs`,
+  `exclude_quotes` and `exclude_replies` are not walked: they are tested by key on the candidates of home's own window,
+  with the rule and in the same statement, so the window is the one the request without them reads and
+  `exclude_quotes` adds one `quotes` key probe a candidate, at most `readWindow` (`test/home-filters.test.ts`). A
+  status page's replies read their window from
   the partial index `statuses_public_replies` (migration `0082_public_replies`), so a status's private, direct, limited
   and withdrawn replies are never read and never a cursor, and a page reads the same rows however many there are
   (`test/web-thread.test.ts` ("seeks the public replies’ index from the cursor both ways, with stale statistics", "names
