@@ -35,7 +35,7 @@ import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor
 //   - A body Fedify signs with both (fedifyBoth*: the proof first, then the LD signature over the body and the proof) is
 //     proven by its proof alone, verified over the body without `signature`, which the proof does not cover (FEP-8b32;
 //     Mastodon 5.0 process_activity_service.rb:114); the signature is only matched to Fedify's shape and never
-//     verified, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds (:54-59). Relayed, it is
+//     verified, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds (:54-59,66-72). Relayed, it is
 //     forwarded without that signature (relayedOnward). Before any verifier runs, such a body costs what any body here
 //     does: matching the profiles, each linear in the body (within INBOX_BODY_LIMIT, RES-1), and one shallow copy
 //     without `signature` (its top-level keys, at most the profile's eight); then one verifyObject, no verifyJsonLd and

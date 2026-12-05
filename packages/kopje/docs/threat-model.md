@@ -336,7 +336,7 @@ against their own instance. TLS is assumed between all parties.
   verified, nor its `creator` compared with the actor: such a body is proven by its proof alone, verified over the body
   without `signature`, which the proof does not cover (FEP-8b32; Mastodon 5.0 `process_activity_service.rb:114`), by
   the key its `verificationMethod` names, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds
-  (`:54-59`); the embedded-id check below does not apply to it, as `ObjectIntegrityProof#verify_actor!` makes none. An
+  (`:54-59,66-72`); the embedded-id check below does not apply to it, as `ObjectIntegrityProof#verify_actor!` makes none. An
   `mldsa44-jcs-2024` proof is in no profile: no sender of one writes it, and Fedify's verifier does not include the
   suite; none is handed to a verifier. Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a
   forwarded profile's

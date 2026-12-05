@@ -566,7 +566,7 @@ describe("the author's own Delete Fedify signs with both a proof and an LD signa
     return { erin, note, json: { ...both, signature: altered } };
   }
 
-  it.each(FORMS)("the %s form forwards as received, POSTed byte for byte", async (form) => {
+  it.each(FORMS)("the %s form forwards as received, POSTed as the Store serialized it", async (form) => {
     const w = await world();
     const { erin, note, json } = await erinsDelete(w, form);
     const fetched = w.t.web.fetched.filter((url) => url === erin.uri).length;
