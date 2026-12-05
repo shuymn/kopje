@@ -268,6 +268,7 @@ const credential: CredentialAccount = {
     attribution_domains: [],
     quote_policy: "public",
   },
+  state: { functional: true, confirmed: true, approved: true, error_code: null, error: null },
   role: OWNER_ROLE,
 };
 

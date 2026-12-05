@@ -8,6 +8,13 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Added
+
+- Mastodon 5.0's new fields: `configuration.collections` in `/api/v2/instance` (the limits a local collection is held
+  to), `state` on the `CredentialAccount` of `verify_credentials` and `update_credentials` (always functional, as every
+  Kopje user is), and `reactions_allowed: true` on announcements, in REST and on the `user` stream.
+  `verify_credentials` reads `allow_nonfunctional` and a follow reads `ref`; neither changes the answer.
+
 ### Changed
 
 - An LD-signed activity is read as Mastodon 4.7.7 reads it, its `full_context` defining `featuredCollections`. An

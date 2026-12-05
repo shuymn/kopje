@@ -45,7 +45,7 @@ const DERIVED = derivedAnnouncementMaxima();
 const DERIVED_MENTIONS = 107_329;
 const DERIVED_TAGS = 53_761;
 const DERIVED_REACTIONS = 9801;
-const DERIVED_REST = 282;
+const DERIVED_REST = 307;
 const DERIVED_ENTITY = ANNOUNCEMENT_JSON;
 
 type Entity = Record<string, unknown> & {

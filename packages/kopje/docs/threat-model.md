@@ -4690,7 +4690,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   aggregate response tests prove the budgets. Maxima of each presented shape: "Maxima of presented units" below
   (`test/status-bounds.test.ts`; a notification's `fallback` within `FALLBACK_JSON_MAX`, derived by
   `test/notification-fallback.test.ts`). _Enforced (main)_ for announcements: the list holds at most 16 (every
-  published one), each within its derived conservative maximum of 248,997 JSON bytes ("Maxima of presented units"),
+  published one), each within its derived conservative maximum of 249,022 JSON bytes ("Maxima of presented units"),
   admitted within `ARRAY_ANSWER_BYTES` as a backstop that never cuts; the Access admin's page holds at most 50;
   `test/announcement-bounds.test.ts`. _Enforced (main)_ for trends: `GET /api/v1/trends/tags` holds at most 20 hashtags
   (Count), `/statuses` at most 40 statuses within the answer budget, continued at the statuses it consumed (Budget,
@@ -6567,7 +6567,7 @@ logs (6.01 MB escaped, 4.64 MB raw, the fill of the largest SQLite read) are mea
 | ActivityPub Note: a local status at its bounds, 1,000 addressed  | 3,821,648         | 4,279,101       |                   | 1,343     | 3,212 | 51.0%          |
 | Its Create (the Note and its addressing again)                   |                   | 6,335,745       |                   |           |       | 75.5%          |
 | Profile, derived from its caps                                   |                   | 326,185         | 372,038           |           |       | 4.4%           |
-| Announcement: each part derived from its caps                    |                   | 121,774         | 248,997           |           |       | 3.0%           |
+| Announcement: each part derived from its caps                    |                   | 121,799         | 249,022           |           |       | 3.0%           |
 | Trending hashtag (Tag with history), derived from its caps       |                   | 4,508           | 4,572             |           |       | 0.1%           |
 | Listed hashtag (search, followed, suggested), from its caps      |                   | 4,543           | 5,070             |           |       | 0.1%           |
 | Access admin's trending hashtag, derived from its caps           |                   | 4,551           | 4,625             |           |       | 0.1%           |
@@ -6678,8 +6678,8 @@ username (twice, also in `acct`), a 2,048-byte profile URL escaped to two bytes 
 2,040 bytes (107,329). Hashtags: 16 names of 256 three-byte code units with their percent-encoded URLs on a 253-byte
 host (53,761). Emoji: the 12,288-byte presented bound. Reactions: 8 custom emoji of 128-byte shortcodes with two
 512-byte images and a count of `Number.MAX_SAFE_INTEGER` (9,801). Content: the 65,536-byte budget. Keys, id, times and
-flags: 282. One announcement is at most 248,997 bytes (3.0% of 8 MiB), the list at most 3,983,969, a stream payload
-double-encoded at most 497,996, past the hub's 254 KiB, so an announcement at it is skipped on the stream and listed by
+flags: 307. One announcement is at most 249,022 bytes (3.0% of 8 MiB), the list at most 3,984,369, a stream payload
+double-encoded at most 498,046, past the hub's 254 KiB, so an announcement at it is skipped on the stream and listed by
 `GET /api/v1/announcements` (`docs/mastodon-deviations.md`, "Streaming."). The fills in
 `test/announcement-bounds.test.ts` and `test/streaming/announcements.test.ts` exercise escaping, IDNA, NFKC expansion
 and Store RPC/stream delivery within these bounds. The rows the list reads are bounded from per-column maxima

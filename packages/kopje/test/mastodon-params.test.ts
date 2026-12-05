@@ -257,6 +257,18 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
     expect(observer.reads().some((read) => covers(read, "description"))).toBe(true);
   });
 
+  // Read by Mastodon 5.0 (#40803, #40226), which the 4.7.7 fixture does not name yet; neither changes Kopje's answer.
+  it("reads verify_credentials' allow_nonfunctional and follow's ref", async () => {
+    observer.clear();
+    const verify = "/api/v1/accounts/verify_credentials?allow_nonfunctional=true";
+    expect((await w.h.request(verify, bearer(w.owner.token))).status).toBe(200);
+    expect(observer.reads().some((read) => covers(read, "allow_nonfunctional"))).toBe(true);
+    observer.clear();
+    const follow = bearer(w.owner.token, { method: "POST", body: new URLSearchParams({ ref: "profile" }) });
+    expect((await w.h.request(`/api/v1/accounts/${w.bob.id}/follow`, follow)).status).toBe(200);
+    expect(observer.reads().some((read) => covers(read, "ref"))).toBe(true);
+  });
+
   it.each(served)(
     "%s",
     async (name, route, theirs) => {

@@ -20,6 +20,7 @@ import {
 } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
+import { BUILD } from "./helpers";
 import { appToken, scopedToken } from "./read-helpers";
 import { block, community, domainBlock, follow, getJson, ids as listIds, mute, remoteFollows } from "./status-helpers";
 
@@ -82,8 +83,51 @@ describe("credentials", () => {
         attribution_domains: [],
         quote_policy: "public",
       },
+      state: { functional: true, confirmed: true, approved: true, error_code: null, error: null },
       role: { id: "-99", name: "", permissions: "0", color: "", highlighted: false, collection_limit: 10 },
     });
+  });
+
+  // Mastodon 5.0's CredentialAccount#state and allow_nonfunctional (Api::V1::Accounts::CredentialsController
+  // #require_potential_user!): every user Kopje lets through is functional, and the parameter changes no answer.
+  it("answers state on verify_credentials and update_credentials, with or without allow_nonfunctional", async () => {
+    const h = await aliceSession();
+    const FUNCTIONAL = { functional: true, confirmed: true, approved: true, error_code: null, error: null };
+    const verify = async (query: string, token: string | null) => {
+      const path = `/api/v1/accounts/verify_credentials${query}`;
+      const response = await h.request(path, token === null ? {} : bearer(token));
+      return { status: response.status, body: await response.json<Record<string, unknown>>() };
+    };
+    const plain = await verify("", h.token);
+    expect(plain.status).toBe(200);
+    expect(plain.body.state).toEqual(FUNCTIONAL);
+    expect(Object.keys(plain.body).slice(-3)).toEqual(["source", "state", "role"]);
+    for (const value of ["true", "1", "false", ""]) {
+      expect(await verify(`?allow_nonfunctional=${value}`, h.token)).toEqual(plain);
+    }
+    const updated = await h.request(
+      "/api/v1/accounts/update_credentials",
+      bearer(h.token, { ...json({ display_name: "Alice B" }), method: "PATCH" }),
+    );
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({ display_name: "Alice B", state: FUNCTIONAL });
+
+    // An app token has no user: 422 whatever allow_nonfunctional says; no token 401; a suspended owner 403.
+    const app = await appToken(h);
+    for (const query of ["", "?allow_nonfunctional=true"]) {
+      expect(await verify(query, app)).toEqual({
+        status: 422,
+        body: { error: "This method requires an authenticated user" },
+      });
+      expect(await verify(query, null)).toEqual({ status: 401, body: { error: "The access token is invalid" } });
+    }
+    expect(await h.store.suspendAccount(BUILD, { accountId: h.aliceId, now: NOW })).toEqual({ suspended: true });
+    for (const query of ["", "?allow_nonfunctional=true"]) {
+      expect(await verify(query, h.token)).toEqual({
+        status: 403,
+        body: { error: "Your login is currently disabled" },
+      });
+    }
   });
 
   it("counts follow requests of available accounts, at most 40, among the newest 120", async () => {
@@ -968,6 +1012,22 @@ describe("follow and relationships", () => {
     const unfollowed = await h.request(`/api/v1/accounts/${bob}/unfollow`, bearer(h.token, { method: "POST" }));
     expect(await unfollowed.json()).toMatchObject({ following: false, requested: false });
     expect(await (await h.request(`/api/v1/accounts/${bob}`)).json()).toMatchObject({ followers_count: 0 });
+  });
+
+  // Mastodon 5.0 reads `ref` (the client surface a follow came from) only to count it in Redis, which no API shows.
+  it("answers a follow with ref as without it", async () => {
+    const h = await aliceSession();
+    const bob = await seedAccount(h.store, { username: "bob" });
+    const follow = async (body: Record<string, unknown>) => {
+      const response = await h.request(`/api/v1/accounts/${bob}/follow`, bearer(h.token, json(body)));
+      const answer = { status: response.status, body: await response.json() };
+      await h.request(`/api/v1/accounts/${bob}/unfollow`, bearer(h.token, { method: "POST" }));
+      return answer;
+    };
+    const without = await follow({ notify: true });
+    expect(without).toMatchObject({ status: 200, body: { following: true, notifying: true } });
+    expect(await follow({ notify: true, ref: "profile" })).toEqual(without);
+    expect(await follow({ notify: true, ref: "not-a-surface" })).toEqual(without);
   });
 
   it("requests a locked or remote account and leaves remote counters alone", async () => {

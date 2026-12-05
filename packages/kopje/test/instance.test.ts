@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest";
 import { MAX_DISPLAY_NAME, MAX_FIELD_NAME, MAX_FIELD_VALUE, MAX_FIELDS, MAX_NOTE } from "../src/domain/accounts";
 import { PIN_LIMIT } from "../src/domain/activities";
 import { MAX_FEATURED_TAGS } from "../src/domain/featured-tags";
+import {
+  COLLECTION_DESCRIPTION_LENGTH,
+  COLLECTION_MAX_ITEMS,
+  COLLECTION_NAME_LENGTH,
+} from "../src/platform/stored-bounds";
 import { type ApiHarness, apiHarness, bearer, json, seedAccount, setSetting, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { fixtureKeyGen } from "./federation-helpers";
@@ -96,6 +101,8 @@ describe("instance contract", () => {
       rules: RULES,
     });
     expect(body).not.toHaveProperty("api_versions");
+    // REST::V1::InstanceSerializer has no collections limits.
+    expect(body.configuration).not.toHaveProperty("collections");
     // REST::V1::InstanceSerializer has no wrapstodon.
     expect(body).not.toHaveProperty("wrapstodon");
   });
@@ -145,6 +152,7 @@ describe("instance contract", () => {
           trending_link_feeds: { local: "public", remote: "public" },
         },
         limited_federation: false,
+        collections: { max_items: 25, max_name_length: 40, max_description_length: 100 },
       },
       registrations: {
         enabled: false,
@@ -162,6 +170,16 @@ describe("instance contract", () => {
     // The account limits in REST::InstanceSerializer's order, which toEqual does not compare.
     const { accounts } = body.configuration as { accounts: Record<string, number> };
     expect(Object.keys(accounts)).toEqual(Object.keys(ACCOUNT_LIMITS));
+  });
+
+  it("advertises on v2 the collection limits a local collection is held to", async () => {
+    const h = await configured();
+    const body = await (await h.request("/api/v2/instance")).json<{ configuration: { collections: unknown } }>();
+    expect(body.configuration.collections).toEqual({
+      max_items: COLLECTION_MAX_ITEMS,
+      max_name_length: COLLECTION_NAME_LENGTH.local,
+      max_description_length: COLLECTION_DESCRIPTION_LENGTH.local,
+    });
   });
 
   it("names the privacy policy and terms of service pages on v2 only while they are available", async () => {
