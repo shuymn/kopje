@@ -726,9 +726,8 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
   // Each signed in its forwarded form, so that Fedify alone accepts it (its verifier drops the undefined key's statement
   // from the graph it hashes, as the signer did); the same body with the term defined proves.
   it.each([
-    ["a status Delete whose @context leaves atomUri undefined, as Mastodon 4.7.7", "atomUri", false],
-    ["a stamp Delete whose @context leaves interactingObject undefined, as Mastodon 4.7.7", "interactingObject", true],
-    ["a stamp Delete whose @context leaves its object's type QuoteAuthorization undefined", "QuoteAuthorization", true],
+    ["status Delete whose @context leaves atomUri undefined, as Mastodon 4.7.7", "atomUri", false],
+    ["stamp Delete whose @context leaves interactingObject undefined, as Mastodon 4.7.7", "interactingObject", true],
   ] as const)("refuses a forwarded %s", async (_name, term, isStamp) => {
     const { bob, status } = await world();
     const stamp = STAMP(bob, status);

@@ -253,13 +253,11 @@ const NAMED_TERMS: ReadonlyMap<string, readonly string[]> = new Map(
   }),
 );
 
-// Whether a forwarded body's @context (isForwardedContext) defines every key of the body and of its embedded object,
-// and each one's type. ActivityStreams' `@vocab` is `_:`, so an undefined key is a blank-node predicate, which Mastodon
-// 4.7.7 refuses when it canonicalizes a relayed body (JsonLdHelper#canonicalize, safe: true) and Fedify's verifier
-// drops from the graph it hashes. A forwarded LD-signed Delete whose @context leaves one of its keys undefined is not
-// proven, as in Mastodon 4.7.7. An undefined type becomes a blank node, which 4.7.7 accepts; no forwarder writes one
-// (its compaction writes the full IRI of a type full_context leaves undefined, which no profile admits), and a type
-// whose meaning is a blank node is refused too.
+// Whether a forwarded body's @context (isForwardedContext) defines every key of the body and of its embedded object.
+// ActivityStreams' `@vocab` is `_:`, so a key left undefined is a blank-node predicate, which Mastodon 4.7.7 refuses
+// when it canonicalizes a relayed body (JsonLdHelper#canonicalize, safe: true) and Fedify's verifier drops from the
+// graph it hashes. A forwarded LD-signed Delete whose @context leaves one of its keys undefined is not proven, as in
+// Mastodon 4.7.7.
 function definesEveryKey(json: Json): boolean {
   const defined = new Set(
     (json["@context"] as unknown[]).flatMap((entry) =>
@@ -268,11 +266,7 @@ function definesEveryKey(json: Json): boolean {
   );
   return [json, json.object]
     .filter(isJson)
-    .every(
-      (node) =>
-        Object.keys(node).every((key) => key.startsWith("@") || defined.has(key)) &&
-        (typeof node.type !== "string" || defined.has(node.type)),
-    );
+    .every((node) => Object.keys(node).every((key) => key.startsWith("@") || defined.has(key)));
 }
 
 // The profile `json` is in exactly, and its literal object id; null when it is in none.
