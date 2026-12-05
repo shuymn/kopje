@@ -327,7 +327,8 @@ export type InboundActivity =
       proven?: Record<string, unknown>;
     }
   // A Delete another server relayed (its HTTP signer is not the actor). proven: it carries the actor's own proof,
-  // verified by the Worker (federation/author-proof.ts); body: then, the body as received.
+  // verified by the Worker (federation/author-proof.ts); body: then, the body as received, less an LD signature its
+  // verified proof does not cover (author-proof.ts relayedOnward).
   | {
       type: "RelayedDelete";
       id: string;
@@ -2786,14 +2787,15 @@ const LIVE_QUOTE_WINDOW = `SELECT w.status_id AS id, CASE WHEN s.withdrawn = 0 T
 // its kept local boosts and live local quotes (VIS-3, ID-1; Mastodon's ActivityPub::Forwarder, with the departures in
 // docs/mastodon-deviations.md): one intent per owner, at most MAX_FORWARD_OWNERS (the boosters first by account id,
 // then the owners of the first MAX_FORWARD_QUOTES quotes by account id, so a quote never takes a booster's place; a
-// suspended owner's too, a retraction), signed by it,
-// immutable (the body as received, byte for byte), its audience its references (Audience.shares: its boost and its
+// suspended owner's too, a retraction), signed by it, immutable (`proven` serialized once by JSON.stringify: its
+// members and values as the Worker parsed them, not the request's bytes; a relay's without an LD signature its proof
+// does not cover, author-proof.ts relayedOnward), its audience its references (Audience.shares: its boost and its
 // quoting statuses that reach its followers; receiptShares: its direct and limited ones, their class fixed here, as a
-// quoting status's own deletion rewrites it to direct), its targets staged before their evidence goes
-// (stageForwards). The quote window's overflow is decided on its raw candidates. The intents' ids go into the job's
-// bound (FORWARDS_BOUND). Nothing is recorded for a body over FORWARD_BODY_MAX UTF-8 bytes as serialized, or holding a
-// number JSON cannot carry (1e400 parses to Infinity), which re-serializing would change. Writes at most
-// MAX_FORWARD_OWNERS intents and the bound, outside the batch's budget; returns whether it recorded any.
+// quoting status's own deletion rewrites it to direct), its targets staged before their evidence goes (stageForwards).
+// The quote window's overflow is decided on its raw candidates. The intents' ids go into the job's bound
+// (FORWARDS_BOUND). Nothing is recorded for a body over FORWARD_BODY_MAX UTF-8 bytes as serialized, or holding a number
+// JSON cannot carry (1e400 parses to Infinity), which re-serializing would change. Writes at most MAX_FORWARD_OWNERS
+// intents and the bound, outside the batch's budget; returns whether it recorded any.
 function recordForwards(db: Db, statusId: string, proven: Record<string, unknown>, now: number): boolean {
   let finite = true;
   const s = JSON.stringify(proven, (_key, value: unknown) => {

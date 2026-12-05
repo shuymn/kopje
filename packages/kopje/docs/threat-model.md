@@ -327,11 +327,19 @@ against their own instance. TLS is assumed between all parties.
   Mastodon's status `Delete` (the same body from 4.4 to 4.7) and stamp `Delete` (as 4.5.10 to 4.7 write it), signed by
   `LinkedDataSignature#sign!`, which writes `expires` from 4.7.0; Kopje's status and stamp `Delete`; Mastodon's and
   Kopje's status and stamp `Delete` as a Mastodon 4.4 to 4.7 holding a boost or quote of the status (for a stamp, of the
-  quoting status) forwards it; and a `Delete` Fedify 2.4.5 signs with an FEP-8b32 proof (its default `Delete` context,
-  the object an IRI, the body keys `@context`, `id`, `type`, `actor`, `object`, `to` and `cc`, and a single
-  `eddsa-jcs-2022` proof with exactly the keys Fedify's `createProof` writes, no `expires`). An `mldsa44-jcs-2024` proof
-  is in no profile: no sender of one writes it, and Fedify 2.4.5's verifier does not include the suite; none is handed
-  to a verifier. Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a forwarded profile's
+  quoting status) forwards it; and a `Delete` Fedify 2.4.5 or 2.4.6 signs with an FEP-8b32 proof (its default
+  `Delete` context, the object an IRI or the two-key `Tombstone` Fedify embeds, the body keys `@context`, `id`, `type`,
+  `actor`, `object`, `to` and `cc`, and a single `eddsa-jcs-2022` proof with exactly the keys Fedify's `createProof`
+  writes, no `expires`), alone (`fedifyProof*`) or followed, as Fedify's `sendActivity` signs for a sender with an RSA
+  key too, by an RsaSignature2017 over the body and the proof (`fedifyBoth*`). That signature is only matched to the
+  shape Fedify writes (its own `@context` security/v1 or identity/v1, no `expires`, no other key) and is never
+  verified, nor its `creator` compared with the actor: such a body is proven by its proof alone, verified over the body
+  without `signature`, which the proof does not cover (FEP-8b32; Mastodon 5.0 `process_activity_service.rb:114`), by
+  the key its `verificationMethod` names, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds
+  (`:54-59`); the embedded-id check below does not apply to it, as `ObjectIntegrityProof#verify_actor!` makes none. An
+  `mldsa44-jcs-2024` proof is in no profile: no sender of one writes it, and Fedify's verifier does not include the
+  suite; none is handed to a verifier. Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a
+  forwarded profile's
   `@context` is one release line's named contexts in order (`MASTODON_NAMED_CONTEXTS`: activitystreams and
   security/v1, then webfinger from 4.6, cid/v1 and webfinger from 4.7) and one object whose every term is in
   `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
@@ -345,8 +353,8 @@ against their own instance. TLS is assumed between all parties.
   it as received, in the author's profile, and one it received from another server with a verified LD signature as
   that compaction without `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an
   FEP-8b32 proof it forwards as
-  received, which a profile admits only in a proved sender's form (a proof with `expires`, or beside an LD signature,
-  is in none). A Mastodon before 4.5.10, whose
+  received, less a `signature` its proof does not cover when it received the body from another server, which a profile
+  admits only in a proved sender's form (a proof with `expires` is in none). A Mastodon before 4.5.10, whose
   `full_context` lacks the stamp's terms, forwards Mastodon's stamp `Delete` without its signature
   (`safe_for_forwarding?`): a relay without a proof. In a profile the `@context` is deep-equal to the sender's (or,
   forwarded, in that form), every URL in it preloaded, and every key at every level is one the sender writes (`type` the
@@ -384,7 +392,10 @@ against their own instance. TLS is assumed between all parties.
   graph that does not assert `Delete`, a remote context, and a proof whose author's document is gone, with 503 while it
   is unavailable; and the refusal of a missing proof, a signer that does not own its key, another author's status, a uri
   of another origin, a private, direct or limited status, a boost, and a status that turned private while the proof was
-  verified; the drop of a relayed `Delete` of an actor and of a forwarded reply or edit whose signer owns its key,
+  verified; Fedify's dual-signed `Delete`, its signature altered, and the same without `signature`, applied live and on
+  replay and forwarded without `signature`, and dropped with a tampered proof, "a relayed Delete Fedify signs with both
+  a proof and an LD signature"; the drop of a relayed `Delete` of an actor and of a forwarded reply or edit whose signer
+  owns its key,
   stored or fetched, nothing written, and the 401 for one whose signer does not own its key, is local, or whose actor is
   local), `test/author-proof.test.ts` (each profile built by its sender's code, the forwarded ones from a fixture
   derived from the sender's source with only the `@context` replaced (the `full_context` of v4.5.21, v4.6.11, v4.6.13,
@@ -393,7 +404,11 @@ against their own instance. TLS is assumed between all parties.
   profile check above that Fedify alone would pass (the named contexts out of order, missing or repeated, an `expires`
   not in `sign!`'s form or on Fedify's signature), and for the JSON-LD type, signature, proof and context confusion
   cases; an `expires` earlier than the request refused before Fedify runs, one equal to it passing; an FEP-8b32 proof
-  with `expires`, which Fedify accepts, refused, and no verifier run for an `mldsa44-jcs-2024` proof; an `expires`
+  with `expires`, which Fedify accepts, refused, and no verifier run for an `mldsa44-jcs-2024` proof; Fedify's
+  dual-signed `Delete` and the same without `signature`, of both Fedify cohorts, each proven by one proof verification,
+  no LD one and no load but the actor's key, also with its signature's value and `creator` altered, and refused with a
+  tampered proof under an LD signature made over it, a proof by another actor's key under the author's signature, or a
+  key or signature outside Fedify's shape, "a Delete Fedify signs with both a proof and an LD signature"; an `expires`
   changed, added or removed after signing refused by Fedify and by Kopje; Mastodon's and Kopje's stamp `Delete`s in the
   forwarded form passing under each release's context, and refused with a key added to the object or a `cc`, another
   object type, the other sender's signature form or a redefined stamp term; a forwarded status or stamp `Delete` whose
@@ -420,7 +435,9 @@ against their own instance. TLS is assumed between all parties.
   proof verifies the same way; a proof that is present but does not verify, or none, forwards nothing, and the `Delete`
   applies as its actor's (`test/forward-delete.test.ts` ("an invalid proof deletes and forwards nothing", "an expired
   proof deletes and forwards nothing", "an FEP-8b32 proof forwards too", "a Mastodon 4.7 signature with expires
-  forwards")).
+  forwards", "the author's own Delete Fedify signs with both a proof and an LD signature": each Fedify cohort's
+  dual-signed form, its signature altered, and the same without `signature`, forwarded as received, live and on replay,
+  and with a tampered proof applied with no forward)).
   See `src/federation/ld-sign.ts`, `test/quote-requests.test.ts` and the fedify-usage lint rule
   (`packages/kopje/lint/fedify-usage.js`).
 - **ID-2: a fetched document is trusted only for its own origin.** The identity of a fetched object is its parsed `id`
@@ -1078,7 +1095,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   who unfollows, or whose inbox changes, between the unboost and the staging, and who has no delivery evidence of the
   boost, misses the `Undo`; so does a server that learned of the boost only from the outbox.
   A remote author's `Delete` of its own public or unlisted original, its author proof verified (ID-1), whether it
-  comes from the author's server or another server relays it, is forwarded as received by each local account holding a
+  comes from the author's server or another server relays it, is forwarded as received (a relayed one in a
+  `fedifyBoth*` profile less its `signature`, which its verified proof does not cover and the relaying server could have
+  altered, `relayedOnward` in `src/federation/author-proof.ts`; the author's own keeps it, covered by the author's HTTP
+  signature) by each local account holding a
   kept boost of it that is not direct or limited (a converted one, which its booster's followers may not see, forwards
   nothing) or a local quote of it in any state whose quoting status is
   not withdrawn (`quotes.withdrawn`, migration `0091_live_local_quotes`, a copy its triggers keep: a withdrawn one is

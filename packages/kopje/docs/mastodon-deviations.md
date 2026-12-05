@@ -3361,8 +3361,9 @@ in [threat-model.md](threat-model.md))
 - Kopje forwards only once the author's own proof verifies, an RsaSignature2017 Linked Data Signature or an FEP-8b32
   proof; Mastodon's `forwardable?` checks only that a `signature` is present, so it forwards an unverified LD signature
   and never an FEP-8b32 proof alone.
-- The body goes as received, serialized once in the Store (`JSON.stringify`), byte for byte to every inbox; Mastodon
-  sends its processed document (`JSON.generate(@json)`, compacted JSON-LD after `patch_for_forwarding!`). A status's
+- The body goes as received, serialized once in the Store (`JSON.stringify`), the same bytes to every inbox (a relayed
+  dual-signed Fedify `Delete` without its `signature`, below); Mastodon sends its processed document
+  (`JSON.generate(@json)`, compacted JSON-LD after `patch_for_forwarding!`). A status's
   `Delete` whose signature Mastodon drops as unsafe to forward is not forwarded at all, as `forwardable?` needs one
   (`forwarder.rb:10-12`, `delete.rb:51`); only a stamp's `Delete` goes on without it (`delete.rb:61`).
 - Each local booster or quoter forwards it to its own reach, signed with its own key: its followers' inboxes (shared,
@@ -3421,9 +3422,11 @@ in [threat-model.md](threat-model.md))
   check; a Mastodon before 4.5.10 drops Mastodon's stamp signature, its `full_context` lacking the stamp's terms),
   compacted under its `full_context` (`app/helpers/context_helper.rb`; 5.0 forwards one its author sent it as received,
   and one it received from another server with a verified LD signature compacted without `patch_for_forwarding!`; one
-  carrying an FEP-8b32 proof it forwards as received, which applies only in a form below); and a `Delete` Fedify 2.4.5
-  signs with an FEP-8b32 proof (`eddsa-jcs-2022`, without `expires`). Mastodon verifies a signature whatever the body's
-  context and keys, refusing only JSON-LD features it does not support and, from 4.7.7, an ambiguous structure or a
+  whose FEP-8b32 proof verifies it forwards as received, less a `signature` that did not verify, which applies only in
+  a form below); and a `Delete` Fedify 2.4.5 or 2.4.6 signs with an FEP-8b32 proof (`eddsa-jcs-2022`, without
+  `expires`), its object an IRI or the Tombstone Fedify embeds, alone or followed by the RsaSignature2017 Fedify's
+  `sendActivity` adds for a sender with an RSA key (below). Mastodon verifies a signature whatever the body's context
+  and keys, refusing only JSON-LD features it does not support and, from 4.7.7, an ambiguous structure or a
   body its safe RDF canonicalization refuses, such as one with a key left undefined
   (`app/lib/activitypub/linked_data_signature.rb:12-34` at v4.7.7; `app/helpers/json_ld_helper.rb`
   `unsupported_jsonld_features?`, `ambiguous_jsonld_structure?`, `canonicalize`). So a relayed `Delete` from Misskey,
@@ -3434,6 +3437,15 @@ in [threat-model.md](threat-model.md))
   `expires`, judged at receipt (`object_integrity_proof.rb:7`, `:19`). Kopje answers either as a proof that does not
   verify: no sender of a profile writes them, its verifier (Fedify 2.4.5) does not include the ML-DSA-44 suite although
   the runtime could verify it, and it judges `expires` at its own clock. Accepted, 2026-11-15.
+- A `Delete` Fedify signs with both an FEP-8b32 proof and an LD signature is proven by its proof alone, verified over
+  the body without `signature`, as Mastodon 5.0 does (`process_activity_service.rb:114`): its signature is only matched
+  to the shape Fedify writes and is never verified, nor its `creator` compared with the actor. Relayed, Kopje forwards
+  it without `signature`, which the proof does not cover and the relaying server could have altered, as Mastodon 5.0
+  forwards a relay whose LD signature fails and whose proof verifies (`:54-59,66-72`); the author's own goes as
+  received, `signature` included, as 5.0 forwards an author's own `Delete` (`:73-74`). A Mastodon 4.6 receiver applies
+  neither onward form: it has no FEP-8b32 verifier, and its LD signature check refuses the body's `data-integrity/v1`
+  proof as an unsupported JSON-LD feature, so it could not verify the body with `signature` intact either; 4.7 and 5.0
+  receivers verify the proof over the body without `signature`. Accepted, 2026-12-06.
 - An author's own stamp `Delete` (its `QuoteAuthorization` embedded) in a forwarded `@context` that leaves
   `interactingObject` undefined revokes the local quote and sends its `Update` without the stamp, but forwards no
   `Delete`, since it is not proven (`leavesKeyUndefined`, `revokeLocalStamp` in `src/domain/quotes.ts`). Mastodon

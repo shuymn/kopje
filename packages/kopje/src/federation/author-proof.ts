@@ -32,6 +32,14 @@ import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor
 //   - A signature's signatureValue is at most SIGNATURE_VALUE_MAX UTF-16 code units and a proof's proofValue at most
 //     PROOF_VALUE_MAX (RES-2), the longest a valid one can be: checked with the profile, before the actor's document is
 //     read and before Fedify decodes either value.
+//   - A body Fedify signs with both (fedifyBoth*: the proof first, then the LD signature over the body and the proof) is
+//     proven by its proof alone, verified over the body without `signature`, which the proof does not cover (FEP-8b32;
+//     Mastodon 5.0 process_activity_service.rb:114); the signature is only matched to Fedify's shape and never
+//     verified, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds (:54-59). Relayed, it is
+//     forwarded without that signature (relayedOnward). Before any verifier runs, such a body costs what any body here
+//     does: matching the profiles, each linear in the body (within INBOX_BODY_LIMIT, RES-1), and one shallow copy
+//     without `signature` (its top-level keys, at most the profile's eight); then one verifyObject, no verifyJsonLd and
+//     no load but the actor's document.
 
 type Json = Record<string, unknown>;
 
@@ -49,9 +57,14 @@ type Profile = {
   context: readonly unknown[] | "forwarded";
   // The top-level keys the sender may write besides @context, id, type, actor, object and its proof.
   extra: readonly string[];
-  // The object: an IRI string, or an embedded object with exactly these keys, its `type` this one, every value a string.
-  object: "iri" | { type: string; keys: readonly string[] };
+  // The forms the object may take: an IRI string, or an embedded object with exactly these keys, its `type` this one,
+  // every value a string.
+  object: readonly ObjectForm[];
+  // For a proof profile, an LD signature the body also carries, in Fedify's shape (isSignature), never verified.
+  signature?: "fedify";
 };
+
+type ObjectForm = "iri" | { type: string; keys: readonly string[] };
 
 const TOMBSTONE = { type: "Tombstone", keys: ["id", "type", "atomUri"] } as const;
 const QUOTE_AUTHORIZATION = {
@@ -63,6 +76,9 @@ const FEATURE_AUTHORIZATION = {
   type: "FeatureAuthorization",
   keys: ["id", "type", "interactingObject", "interactionTarget"],
 } as const;
+
+// The Tombstone @fedify/vocab writes for a Delete of a status (Fedify 2.4.5 and 2.4.6).
+const FEDIFY_TOMBSTONE = { type: "Tombstone", keys: ["id", "type"] } as const;
 
 // The tail of the default context @fedify/vocab gives a Delete, the same in 2.4.5 and 2.4.6.
 const FEDIFY_DELETE_CONTEXT = [
@@ -100,7 +116,7 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
     form: "mastodon",
     context: [AS, { ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" }, SECURITY],
     extra: ["to"],
-    object: TOMBSTONE,
+    object: [TOMBSTONE],
   },
   // Mastodon's stamp Delete: ActivityPub::DeleteQuoteAuthorizationSerializer, its object the
   // QuoteAuthorizationSerializer's as 4.5.10 and later write it (context_helper.rb quote_authorizations), signed as
@@ -118,7 +134,7 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
       SECURITY,
     ],
     extra: ["to"],
-    object: QUOTE_AUTHORIZATION,
+    object: [QUOTE_AUTHORIZATION],
   },
   // Mastodon 4.7.5's feature authorization Delete: ActivityPub::DeleteFeatureAuthorizationSerializer, its object the
   // FeatureAuthorizationSerializer's (context_helper.rb feature_authorizations), signed as above
@@ -136,7 +152,7 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
       SECURITY,
     ],
     extra: ["to"],
-    object: FEATURE_AUTHORIZATION,
+    object: [FEATURE_AUTHORIZATION],
   },
   // Kopje's status Delete (domain/activities.ts deleteSigning, SIGNED_DELETE_CONTEXT; federation/ld-sign.ts).
   kopjeStatus: {
@@ -147,10 +163,10 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
       SECURITY,
     ],
     extra: ["to"],
-    object: TOMBSTONE,
+    object: [TOMBSTONE],
   },
   // Kopje's stamp Delete (domain/activities.ts stampDeleteActivity; federation/ld-sign.ts).
-  kopjeStamp: { form: "fedify", context: [AS, SECURITY], extra: ["to"], object: "iri" },
+  kopjeStamp: { form: "fedify", context: [AS, SECURITY], extra: ["to"], object: ["iri"] },
   // Mastodon's and Kopje's status and stamp Delete, as a Mastodon (4.4 to 5.0) forwards them: a status's when it holds
   // a boost or quote of the status, a stamp's when it holds a quote naming the stamp (Activity::Delete#revoke_quote,
   // with no forwardable? check, through the local sharers of the quoting status). ActivityPub::ProcessCollectionService
@@ -163,21 +179,27 @@ export const PROFILES: Readonly<Record<string, Profile>> = {
   // proof. 5.0 forwards a Delete its author sent it as received (in its author's own profile), and one it received
   // from another server as the compaction alone, with no patch_for_forwarding! (mastodon#41856): `to` the single value
   // as:Public, which `extra` admits as a string.
-  mastodonForwardedStatus: { form: "mastodon", context: "forwarded", extra: ["to"], object: TOMBSTONE },
-  kopjeForwardedStatus: { form: "fedify", context: "forwarded", extra: ["to"], object: TOMBSTONE },
-  mastodonForwardedStamp: { form: "mastodon", context: "forwarded", extra: ["to"], object: QUOTE_AUTHORIZATION },
-  kopjeForwardedStamp: { form: "fedify", context: "forwarded", extra: ["to"], object: "iri" },
+  mastodonForwardedStatus: { form: "mastodon", context: "forwarded", extra: ["to"], object: [TOMBSTONE] },
+  kopjeForwardedStatus: { form: "fedify", context: "forwarded", extra: ["to"], object: [TOMBSTONE] },
+  mastodonForwardedStamp: { form: "mastodon", context: "forwarded", extra: ["to"], object: [QUOTE_AUTHORIZATION] },
+  kopjeForwardedStamp: { form: "fedify", context: "forwarded", extra: ["to"], object: ["iri"] },
   // A Delete Fedify signs with an FEP-8b32 proof (signObject) under its default Delete context (@fedify/vocab
   // Delete#toJsonLd docContext), which copies that context into the proof: from 2.4.6 ActivityStreams and security/v1
-  // lead it, before 2.4.6 identity/v1 and ActivityStreams, a sender on either still current.
-  fedifyProof: { form: "proof", context: [AS, SECURITY, ...FEDIFY_DELETE_CONTEXT], extra: ["to", "cc"], object: "iri" },
-  fedifyProofBefore246: {
-    form: "proof",
-    context: [IDENTITY, AS, ...FEDIFY_DELETE_CONTEXT],
-    extra: ["to", "cc"],
-    object: "iri",
-  },
+  // lead it, before 2.4.6 identity/v1 and ActivityStreams, a sender on either still current. Its object an IRI, or the
+  // Tombstone Fedify embeds; without `signature`, also the body a Mastodon 5.0 forwards from a relay it received
+  // (process_activity_service.rb:54-59,66-72).
+  fedifyProof: fedifyProfile([AS, SECURITY, ...FEDIFY_DELETE_CONTEXT]),
+  fedifyProofBefore246: fedifyProfile([IDENTITY, AS, ...FEDIFY_DELETE_CONTEXT]),
+  // The same, as Fedify's sendActivity writes it when its sender has both an Ed25519 and an RSA key: the proof, then an
+  // RsaSignature2017 over the body and the proof (middleware sendActivity, signJsonLd after signOutgoingActivity),
+  // received from its author or as a Mastodon 5.0 forwards an author's own Delete (process_activity_service.rb:73-74).
+  fedifyBoth: { ...fedifyProfile([AS, SECURITY, ...FEDIFY_DELETE_CONTEXT]), signature: "fedify" },
+  fedifyBothBefore246: { ...fedifyProfile([IDENTITY, AS, ...FEDIFY_DELETE_CONTEXT]), signature: "fedify" },
 };
+
+function fedifyProfile(context: readonly unknown[]): Profile {
+  return { form: "proof", context, extra: ["to", "cc"], object: ["iri", FEDIFY_TOMBSTONE] };
+}
 
 const SIGNATURE_KEYS = ["type", "creator", "created", "signatureValue"];
 // The form of `created` and `expires` in LinkedDataSignature#sign! (Time#iso8601 of a UTC time).
@@ -269,14 +291,15 @@ function definesEveryKey(json: Json): boolean {
     .every((node) => Object.keys(node).every((key) => key.startsWith("@") || defines(key)));
 }
 
-// The profile `json` is in exactly, and its literal object id; null when it is in none.
-function profileOf(json: Json): { profile: Profile; object: string } | null {
+// The profile `json` is in exactly, its literal object id, and whether that object is embedded; null when it is in none.
+function profileOf(json: Json): { profile: Profile; object: string; embedded: boolean } | null {
   for (const profile of Object.values(PROFILES)) {
     const context = json["@context"];
     if (profile.context === "forwarded" ? !isForwardedContext(context) : !deepEqual(context, profile.context)) {
       continue;
     }
-    const base = ["@context", "id", "type", "actor", "object", profile.form === "proof" ? "proof" : "signature"];
+    const proofs = profile.form !== "proof" ? ["signature"] : profile.signature ? ["proof", "signature"] : ["proof"];
+    const base = ["@context", "id", "type", "actor", "object", ...proofs];
     if (
       !hasKeys(json, base, profile.extra) ||
       json.type !== "Delete" ||
@@ -287,21 +310,30 @@ function profileOf(json: Json): { profile: Profile; object: string } | null {
       continue;
     }
     const object = objectId(json.object, profile.object);
-    if (object === null || !(profile.form === "proof" ? isProof(json) : isSignature(json.signature, profile.form))) {
+    if (
+      object === null ||
+      !(profile.form === "proof"
+        ? isProof(json) && (profile.signature === undefined || isSignature(json.signature, profile.signature))
+        : isSignature(json.signature, profile.form))
+    ) {
       continue;
     }
-    return { profile, object };
+    return { profile, object, embedded: typeof json.object !== "string" };
   }
   return null;
 }
 
-function objectId(value: unknown, form: Profile["object"]): string | null {
-  if (form === "iri") {
-    return typeof value === "string" ? value : null;
+function objectId(value: unknown, forms: readonly ObjectForm[]): string | null {
+  for (const form of forms) {
+    if (form === "iri") {
+      if (typeof value === "string") {
+        return value;
+      }
+    } else if (isJson(value) && hasKeys(value, form.keys) && everyString(value) && value.type === form.type) {
+      return value.id as string;
+    }
   }
-  return isJson(value) && hasKeys(value, form.keys) && everyString(value) && value.type === form.type
-    ? (value.id as string)
-    : null;
+  return null;
 }
 
 // Fedify's createSignature names one of FEDIFY_SIGNATURE_CONTEXTS as the signature's own @context and writes no
@@ -365,14 +397,21 @@ function withoutFragment(url: string): string {
   return hash === -1 ? url : url.slice(0, hash);
 }
 
-// The key ids a body in a profile names (its signature's creator, every proof's verificationMethod): strings there.
-function keyIdsOf(json: Json): string[] {
-  if (isJson(json.signature)) {
-    return [json.signature.creator as string];
+// The key ids that prove a body in `profile` (its signature's creator, or for a proof profile every proof's
+// verificationMethod, whatever signature it also carries): strings there.
+function keyIdsOf(json: Json, profile: Profile): string[] {
+  if (profile.form !== "proof") {
+    return [(json.signature as Json).creator as string];
   }
   return (Array.isArray(json.proof) ? json.proof : [json.proof]).map(
     (proof) => (proof as Json).verificationMethod as string,
   );
+}
+
+// `json` without its `signature` member: what an FEP-8b32 proof covers.
+function withoutSignature(json: Json): Json {
+  const { signature: _signature, ...rest } = json;
+  return rest;
 }
 
 // Whether a Mastodon signature's `expires` (its form checked by isSignature) is earlier than `receivedAt`; equal is
@@ -388,12 +427,7 @@ function expired(json: Json, receivedAt: number): boolean {
 // object given as an IRI are not checked, as there (ObjectIntegrityProof#verify_actor! calls no such check).
 export function describesItsIdTwice(json: Json): boolean {
   const matched = profileOf(json);
-  return (
-    matched !== null &&
-    matched.profile.form !== "proof" &&
-    matched.profile.object !== "iri" &&
-    matched.object === json.id
-  );
+  return matched !== null && matched.profile.form !== "proof" && matched.embedded && matched.object === json.id;
 }
 
 // Whether `json`, in a forwarded profile, leaves one of its keys undefined (definesEveryKey): a proof check after
@@ -402,6 +436,15 @@ export function describesItsIdTwice(json: Json): boolean {
 export function leavesKeyUndefined(json: Json): boolean {
   const matched = profileOf(json);
   return matched !== null && matched.profile.context === "forwarded" && !definesEveryKey(json);
+}
+
+// The body a proven relayed Delete is forwarded as (domain/inbox.ts recordForwards): in a proof profile that also
+// carries an LD signature (fedifyBoth*), the body without `signature`, which the verified proof does not cover and the
+// relaying server could have altered, as Mastodon 5.0 forwards a relay whose proof alone verifies
+// (process_activity_service.rb:54-59,66-72); any other, as received.
+export function relayedOnward(json: Json): Json {
+  const matched = profileOf(json);
+  return matched?.profile.form === "proof" && matched.profile.signature !== undefined ? withoutSignature(json) : json;
 }
 
 // Whether the body carries an author proof at all (an LD signature or an FEP-8b32 proof), valid or not.
@@ -429,7 +472,7 @@ export async function verifyAuthorProof(
     json.id !== expected.id ||
     json.actor !== expected.actor ||
     matched.object !== expected.object ||
-    !keyIdsOf(json).every((id) => withoutFragment(id) === expected.actor) ||
+    !keyIdsOf(json, matched.profile).every((id) => withoutFragment(id) === expected.actor) ||
     expired(json, receivedAt)
   ) {
     return false;
@@ -447,7 +490,7 @@ export async function verifyAuthorProof(
     if (matched.profile.form !== "proof") {
       proven = (await verifiers.verifyJsonLd(json, options)) ? await Delete.fromJsonLd(json, options) : null;
     } else {
-      proven = await verifiers.verifyObject(Delete, json, options);
+      proven = await verifiers.verifyObject(Delete, withoutSignature(json), options);
     }
     return (
       proven instanceof Delete &&

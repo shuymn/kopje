@@ -1,5 +1,5 @@
 import { exportSpki, signJsonLd, signObject } from "@fedify/fedify";
-import { CryptographicKey, Delete, Multikey, Person } from "@fedify/vocab";
+import { CryptographicKey, Delete, Multikey, Person, PUBLIC_COLLECTION, Tombstone } from "@fedify/vocab";
 import jsonld from "jsonld/dist/jsonld.esm.js";
 
 import { RSA_ALGORITHM } from "../src/security/key-wrap";
@@ -14,6 +14,7 @@ import { contexts } from "./quote-helpers";
 type Json = Record<string, unknown>;
 
 const SECURITY = "https://w3id.org/security/v1";
+const IDENTITY = "https://w3id.org/identity/v1";
 
 // ActivityPub::DeleteSerializer's status Delete: the TombstoneSerializer's atom_uri extension
 // (app/helpers/context_helper.rb), and security/v1 that LinkedDataSignature#sign! appends. `id` defaults to the
@@ -414,28 +415,70 @@ export async function fepActor(web: RemoteWeb, username: string) {
     });
     return (await signed.toJsonLd({ format: "compact", contextLoader: contexts })) as Json;
   };
-  const sign = async (
-    body: Json,
-    options: { proofContext?: unknown; omitContext?: boolean; extra?: Json } = {},
-  ): Promise<Json> => {
-    const config = {
-      "@context": options.proofContext ?? body["@context"],
-      type: "DataIntegrityProof",
-      cryptosuite: "eddsa-jcs-2022",
-      verificationMethod: keyId,
-      proofPurpose: "assertionMethod",
-      created: "2026-11-13T00:00:00Z",
-      ...options.extra,
-    };
-    const digest = async (value: unknown) =>
-      new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(value))));
-    const message = new Uint8Array([...(await digest(config)), ...(await digest(body))]);
-    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", ed.privateKey, message));
-    const { "@context": context, ...rest } = config;
-    const proof = { ...(options.omitContext === true ? {} : { "@context": context }), ...rest };
-    return { ...body, proof: { ...proof, proofValue: `z${base58btc(signature)}` } };
+  const sign = (body: Json, options: ProofOptions = {}) =>
+    dataIntegrityProof(body, { privateKey: ed.privateKey, keyId }, options);
+  const both = (id: string, object: string, options: { before246?: boolean } = {}) =>
+    fedifyDualSigned({ actor: uri, id, object, ed: { privateKey: ed.privateKey, keyId }, rsa: actor, ...options });
+  return { actor, fedify, sign, both };
+}
+
+// The Delete of the status `object` that Fedify's sendActivity writes for a sender with an Ed25519 and an RSA key
+// (test/fixtures/ld-signed/fedify.mjs, corpus.json "Delete(Note), RSA and Ed25519"): its compact form with its Tombstone
+// embedded and `to` the public collection's full IRI (normalizeOutgoingActivityJsonLd), an eddsa-jcs-2022 proof over it,
+// then an RsaSignature2017 over the body and the proof by signJsonLd (its own @context security/v1). `before246`: as
+// Fedify 2.4.5 writes it, identity/v1 leading the body's context (and the proof's) and naming the signature's own.
+export async function fedifyDualSigned(options: {
+  actor: string;
+  id: string;
+  object: string;
+  ed: { privateKey: CryptoKey; keyId: string };
+  rsa: { privateKey: CryptoKey; keyId: string };
+  before246?: boolean;
+}): Promise<Json> {
+  const { actor, id, object, ed, rsa } = options;
+  const unsigned = new Delete({
+    id: new URL(id),
+    actor: new URL(actor),
+    to: PUBLIC_COLLECTION,
+    object: new Tombstone({ id: new URL(object) }),
+  });
+  const compact = (await unsigned.toJsonLd({ format: "compact", contextLoader: contexts })) as Json;
+  const context = compact["@context"] as unknown[];
+  const body = {
+    ...compact,
+    "@context": options.before246 === true ? [IDENTITY, AS, ...context.slice(2)] : context,
+    to: PUBLIC,
   };
-  return { actor, fedify, sign };
+  const proven = await dataIntegrityProof(body, ed, { created: new Date(NOW).toISOString() });
+  const signed = await signJsonLd(proven, rsa.privateKey, new URL(rsa.keyId), { contextLoader: contexts });
+  return options.before246 === true ? { ...signed, signature: { ...signed.signature, "@context": IDENTITY } } : signed;
+}
+
+type ProofOptions = { proofContext?: unknown; omitContext?: boolean; extra?: Json; created?: string };
+
+// `body` with an eddsa-jcs-2022 proof by `ed`, made as Fedify's createProof makes one (its options hashed under the
+// body's @context unless `proofContext`), the proof's own @context written unless `omitContext`.
+async function dataIntegrityProof(
+  body: Json,
+  ed: { privateKey: CryptoKey; keyId: string },
+  options: ProofOptions = {},
+): Promise<Json> {
+  const config = {
+    "@context": options.proofContext ?? body["@context"],
+    type: "DataIntegrityProof",
+    cryptosuite: "eddsa-jcs-2022",
+    verificationMethod: ed.keyId,
+    proofPurpose: "assertionMethod",
+    created: options.created ?? "2026-11-13T00:00:00Z",
+    ...options.extra,
+  };
+  const digest = async (value: unknown) =>
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(value))));
+  const message = new Uint8Array([...(await digest(config)), ...(await digest(body))]);
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", ed.privateKey, message));
+  const { "@context": context, ...rest } = config;
+  const proof = { ...(options.omitContext === true ? {} : { "@context": context }), ...rest };
+  return { ...body, proof: { ...proof, proofValue: `z${base58btc(signature)}` } };
 }
 
 // JCS (RFC 8785) of JSON made of strings, arrays, objects, booleans and null: members sorted by their UTF-16 names.
