@@ -150,9 +150,10 @@ export const INTERACTION_POLICIES_TERMS = {
 } as const;
 
 // What a local actor document says of its collections (ActivityPub::ActorSerializer#featured_collections and
-// #interaction_policy, D19): where they are (`featuredCollections`, a bare key: no context term defines it, as
-// Mastodon's), and who may feature the account without asking, from its stored settings (a suspended account's too):
-// itself alone when not discoverable, its followers when locked, else anyone. The instance actor says neither.
+// #interaction_policy, D19): where they are (`featuredCollections`, FEP-7aa9's term, which the actor endpoint's and the
+// Update's contexts define, as Mastodon's from 4.7.6 does), and who may feature the account without asking, from its
+// stored settings (a suspended account's too): itself alone when not discoverable, its followers when locked, else
+// anyone. The instance actor says neither.
 export function actorCollectionTerms(
   actorUri: string,
   settings: { discoverable: boolean | null; locked: boolean },

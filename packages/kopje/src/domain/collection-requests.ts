@@ -148,7 +148,8 @@ export function collectionSql(raw: string, member: "followers" | "following"): s
 }
 
 // The collections a stored actor document names (collectionUri), normalized as fetch targets. featuredCollections is
-// FEP-7aa9's (Mastodon 4.7.5's collections_url, process_account_service.rb:249), a bare key of Mastodon's actor.
+// FEP-7aa9's (Mastodon 4.7.7's collections_url, process_account_service.rb:249), read by its spelling as Mastodon reads
+// it.
 export type ActorCollections = {
   featured: string | null;
   featuredCollections: string | null;
