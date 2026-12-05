@@ -2844,16 +2844,17 @@ and RES-2 in [threat-model.md](threat-model.md))
   is. Mastodon 4.7 reads it as its compaction under `full_context` (`JsonLdHelper#compact`), unless its JSON-LD limits
   (1,000 values; no `@graph`, `@included` or `@reverse`) or the compaction refuse it, patched toward the body as
   received (`JsonLdHelper#patch_for_forwarding!`): under each key the two share, a one-element array the compaction made
-  a single value is an array again, and `as:Public` is the public collection's IRI again. Checked against Mastodon
-  4.7.7's own pipeline and readers: what Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0 LD-sign (Create and Update of a Note
-  and a Question, Delete of a Note, Announce and its Undo, `Update(Person)`, Delete of an account, Add and Remove of a
-  featured hashtag, Move, QuoteRequest, FeatureRequest, and the Delete of a quote's and of a collection item's stamp)
-  and Fedify 2.4.5's Create of a Note and of a Question, `Update(Person)`, Follow, Like, Announce, Undo, Delete, Accept,
-  Block and EmojiReact, with and without an FEP-8b32 proof, Kopje reads as Mastodon reads them. Mastodon's reading of
-  each is the body as received but for Fedify's `votersCount` and `EmojiReact` without a proof, names Fedify's context
-  defines otherwise than `full_context`, which neither reads (below), and the `featuredCollections` of Mastodon 4.6.11's
-  and 4.7.5's `Update(Person)` (below); a Fedify activity with a proof Mastodon reads as received, and so does Kopje,
-  which reads an `EmojiReact` as a favourite, as it does unsigned, where Mastodon has no reader for
+  a single value is an array again, and `as:Public` is the public collection's IRI again (without its signature where
+  the patch leaves a member otherwise, `safe_for_forwarding?`). Checked against Mastodon 4.7.7's own pipeline and
+  readers: what Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0 LD-sign (Create and Update of a Note and a Question, Delete of a
+  Note, Announce and its Undo, `Update(Person)`, Delete of an account, Add and Remove of a featured hashtag, Move,
+  QuoteRequest, FeatureRequest, and the Delete of a quote's and of a collection item's stamp) and Fedify 2.4.5's Create
+  of a Note and of a Question, `Update(Person)`, Follow, Like, Announce, Undo, Delete, Accept, Block and EmojiReact,
+  with and without an FEP-8b32 proof, Kopje reads as Mastodon 4.7.7 reads them. Mastodon 4.7.7's reading of each is the
+  body as received but for Fedify's `votersCount` and `EmojiReact` without a proof, names Fedify's context defines
+  otherwise than `full_context`, which neither reads (below), and the `featuredCollections` of Mastodon 4.6.11's and
+  4.7.5's `Update(Person)` (below); a Fedify activity with a proof Mastodon 4.7.7 reads as received, and so does Kopje,
+  which reads an `EmojiReact` as a favourite, as it does unsigned, where Mastodon 4.7.7 has no reader for
   one. The fixtures and their capture scripts are in `test/fixtures/ld-signed/` (`test/inbox-signed-forms.test.ts`). The
   activity's `type` and its embedded object's (an `Undo`'s, a `Reject`'s or an `Accept`'s) given as an absolute IRI
   (a compact one such as `as:Follow` is ignored, below) are read as the name the compaction gives them, as Mastodon
@@ -3048,15 +3049,19 @@ and RES-2 in [threat-model.md](threat-model.md))
   actor context from 3.5.0 to 4.3.23 (`test/fixtures/ld-signed/context-maps.json`). Accepted, 2026-11-17.
 - Kopje reads an LD-signed activity as Mastodon 4.7 does, with `patch_for_forwarding!` (above). Mastodon 5.0 removed
   the patch (`app/helpers/json_ld_helper.rb`, `app/services/activitypub/process_activity_service.rb` at v5.0.0), so
-  that its handlers read the compaction itself, a one-element array as its element. In these forms 5.0 applies an
-  LD-signed activity Kopje refuses: the activity's `type`; the `object` of a `Follow`, `Block`, `Like`, `Announce`,
-  `Delete`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`; an `Add`'s or `Remove`'s `target`, a
-  `QuoteRequest`'s `instrument` or a `Move`'s target; or the `object` or `type` of the `Block` an `Undo` names, each
-  given as a one-element array. Of a status so given its `content`, `summary` or `name`, 5.0 stores the text and Kopje
-  stores none; so given its `inReplyTo`, 5.0 stores the reply with its parent and Kopje without. The reverse for a
-  `Question` whose `oneOf` is one option: Kopje stores the poll, where 5.0's job raises. No known sender writes these
-  forms: Mastodon's captured releases and Fedify do not (`test/fixtures/ld-signed/`, each body read by 5.0.0 beside
-  4.7.7's reading; `test/inbox-signed-forms.test.ts`). Accepted, 2026-12-06.
+  that its handlers read the compaction itself, a one-element array as its element. In these forms, each given as a
+  one-element array, Mastodon 5.0 applies an LD-signed activity at its inbox where Kopje refuses it: the activity's
+  `type`; the `object` of a `Follow`, `Block`, `Like`, `Announce`, `Add`, `Remove`, `QuoteRequest`, `Undo` or `Reject`;
+  an `Add`'s or `Remove`'s `target` or a `QuoteRequest`'s `instrument`; or the `object` or `type` of the `Block` an
+  `Undo` names. Of a status, Mastodon 5.0 stores such a `content`, `summary` or `name` as its text, where Kopje stores
+  none, and such an `inReplyTo` as the reply's parent, where Kopje stores the reply without one. Mastodon 5.0 reads
+  such a `Move` target and fetches it (`app/lib/activitypub/activity/move.rb`), where Kopje reads none. A `Delete` whose
+  `object` is such an array, Mastodon 5.0's job would apply, but its inbox raises on the body before it queues the job
+  (`app/controllers/activitypub/inboxes_controller.rb`, `unknown_affected_account?`), so that it applies nothing, as
+  Kopje does. The reverse for a `Question` whose `oneOf` is one option: Kopje stores the poll, where Mastodon 5.0's job
+  raises. The captured payloads of Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0 and of Fedify 2.4.5 and 2.4.6 include none
+  of these forms (`test/fixtures/ld-signed/`, each body read by Mastodon 5.0.0 beside 4.7.7's reading;
+  `test/inbox-signed-forms.test.ts`). Accepted, 2026-12-06.
 - An `Update(Person)` that carries a Linked Data signature and whose context leaves `featuredCollections` undefined
   (Mastodon before 4.6.12 and 4.7.6 names the member in an actor's document with no definition) is read as Mastodon
   4.7.7 reads it: the compaction writes the member as a blank node's name, which neither reads (mastodon#41728).
