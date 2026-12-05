@@ -8,6 +8,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Added
+
+- `/api/v1/preferences` reports `displaying:own:boosts` and `displaying:own:posts`, both true: home shows the user's
+  own posts and boosts ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Home and lists").
+
 ### Changed
 
 - An LD-signed activity is read as Mastodon 4.7.7 reads it, its `full_context` defining `featuredCollections`. An
