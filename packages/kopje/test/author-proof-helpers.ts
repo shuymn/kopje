@@ -299,11 +299,29 @@ export const MASTODON_47_FORWARDED_CONTEXT = [
   MASTODON_46_EXTENSIONS,
 ];
 
-// The @context a Mastodon of each release line forwards under (full_context at v4.5.21, v4.6.11 and v4.7.5).
+// full_context's extension object at v4.6.12, v4.6.13, v4.7.6, v4.7.7 and v5.0.0: 4.6.0's with featuredCollections
+// appended (actor_featured_collections, mastodon#41728).
+const MASTODON_4612_EXTENSIONS = {
+  ...MASTODON_46_EXTENSIONS,
+  featuredCollections: { "@id": "https://w3id.org/fep/7aa9#featuredCollections", "@type": "@id" },
+};
+
+// The @context of a Delete Mastodon 4.6.13 forwards, and of one Mastodon 4.7.7 forwards: full_context at those tags
+// (and at v5.0.0, the 4.7.7 one).
+export const MASTODON_4613_FORWARDED_CONTEXT = [
+  ...MASTODON_46_FORWARDED_CONTEXT.slice(0, -1),
+  MASTODON_4612_EXTENSIONS,
+];
+export const MASTODON_477_FORWARDED_CONTEXT = [...MASTODON_47_FORWARDED_CONTEXT.slice(0, -1), MASTODON_4612_EXTENSIONS];
+
+// The @context a Mastodon of each release line forwards under (full_context at v4.5.21, v4.6.11, v4.6.13, v4.7.5 and
+// v4.7.7).
 export const MASTODON_FORWARDED_CONTEXTS = [
   ["4.5.21", MASTODON_45_FORWARDED_CONTEXT],
   ["4.6.11", MASTODON_46_FORWARDED_CONTEXT],
+  ["4.6.13", MASTODON_4613_FORWARDED_CONTEXT],
   ["4.7.5", MASTODON_47_FORWARDED_CONTEXT],
+  ["4.7.7", MASTODON_477_FORWARDED_CONTEXT],
 ] as const;
 
 // `signed` with its @context replaced by `context` and its signature kept: what a Mastodon holding a boost or quote of a
@@ -313,6 +331,16 @@ export const MASTODON_FORWARDED_CONTEXTS = [
 // (4.5.10 on) and Kopje's are forwarded this way too (checked with jsonld.js, not with Mastodon's Ruby).
 export function mastodonForwarded(signed: Json, context: unknown = MASTODON_45_FORWARDED_CONTEXT): Json {
   return { ...signed, "@context": context };
+}
+
+// What a Mastodon 5.0 forwards of a signed Delete it received from another server than its author's, the LD signature
+// verified (ActivityPub::ProcessActivityService at v5.0.0, :42-62, mastodon#41856): the body as JsonLdHelper#compact
+// left it under full_context, the signature kept, with no patch_for_forwarding!, so a one-element `to` is its item and
+// the public collection as:Public. Compacted here by jsonld.js, not by Mastodon's Ruby.
+export async function mastodon50Reforwarded(received: Json): Promise<Json> {
+  const { signature, ...body } = received;
+  const compacted = await jsonld.compact(body, MASTODON_477_FORWARDED_CONTEXT, { documentLoader: contexts });
+  return { ...(compacted as Json), "@context": MASTODON_477_FORWARDED_CONTEXT, signature };
 }
 
 // What a Mastodon 4.7 forwards of a signed activity it did not author, as received: a reply to a local status

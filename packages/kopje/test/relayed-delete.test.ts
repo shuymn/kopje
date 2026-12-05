@@ -11,8 +11,11 @@ import {
   fepActor,
   MASTODON_46_FORWARDED_CONTEXT,
   MASTODON_47_FORWARDED_CONTEXT,
+  MASTODON_477_FORWARDED_CONTEXT,
+  MASTODON_4613_FORWARDED_CONTEXT,
   mastodon47Actor,
   mastodon47Signed,
+  mastodon50Reforwarded,
   mastodonDelete,
   mastodonForwarded,
   mastodonForwardedActivity,
@@ -276,14 +279,23 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
     }
   }, 60_000);
 
-  it("applies a status Delete a Mastodon 4.6 or 4.7 forwards, its signature by 4.6's sign! or 4.7's (expires)", async () => {
+  it("applies a status Delete a Mastodon 4.6, 4.7 or 5.0 forwards, its signature by 4.6's sign! or 4.7's (expires)", async () => {
+    const under = (context: unknown) => (signed: Json) => Promise.resolve(mastodonForwarded(signed, context));
     const cases = [
-      ["4.6 forward", mastodonSigned, MASTODON_46_FORWARDED_CONTEXT, false],
-      ["4.7 forward", mastodonSigned, MASTODON_47_FORWARDED_CONTEXT, false],
-      ["4.7 forward of a 4.7 signature", mastodon47Signed, MASTODON_47_FORWARDED_CONTEXT, false],
-      ["4.7 forward of a 4.7 author's, its key #rsa-…", mastodon47Signed, MASTODON_47_FORWARDED_CONTEXT, true],
+      ["4.6 forward", mastodonSigned, under(MASTODON_46_FORWARDED_CONTEXT), false],
+      ["4.6.13 forward", mastodonSigned, under(MASTODON_4613_FORWARDED_CONTEXT), false],
+      ["4.7 forward", mastodonSigned, under(MASTODON_47_FORWARDED_CONTEXT), false],
+      ["4.7 forward of a 4.7 signature", mastodon47Signed, under(MASTODON_47_FORWARDED_CONTEXT), false],
+      ["4.7 forward of a 4.7 author's, its key #rsa-…", mastodon47Signed, under(MASTODON_47_FORWARDED_CONTEXT), true],
+      ["4.7.7 forward of a 4.7 signature", mastodon47Signed, under(MASTODON_477_FORWARDED_CONTEXT), false],
+      [
+        "5.0 forward of a 4.7.7 forward",
+        mastodon47Signed,
+        (signed: Json) => mastodon50Reforwarded(mastodonForwarded(signed, MASTODON_477_FORWARDED_CONTEXT)),
+        false,
+      ],
     ] as const;
-    for (const [name, sign, context, author47] of cases) {
+    for (const [name, sign, forward, author47] of cases) {
       const { t, bob, dan } = await world();
       // A 4.7 author, followed by alice; its documents and HTTP signatures name its #rsa- key.
       const author = author47 ? await mastodon47Actor(t.web, "ann", { key: 4 }) : bob;
@@ -292,7 +304,7 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
       }
       const status = await note(t, author);
       await boostAndListen(t, status.id);
-      const forwarded = mastodonForwarded(await sign(deletion(author, status.uri), author), context);
+      const forwarded = await forward(await sign(deletion(author, status.uri), author));
       expect(await t.post(dan, forwarded), name).toBe(202);
       const after = await effects(t, status.uri);
       expect(after, name).toMatchObject({ statuses: 0, streamed: 1, retractions: 2, boosts: 0 });

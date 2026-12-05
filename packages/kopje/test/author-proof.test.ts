@@ -26,9 +26,11 @@ import {
   MASTODON_45_FORWARDED_CONTEXT,
   MASTODON_47_FORWARDED_CONTEXT,
   MASTODON_FORWARDED_CONTEXTS,
+  MASTODON_477_FORWARDED_CONTEXT,
   mastodon47Actor,
   mastodon47Signed,
   mastodonDelete,
+  mastodon50Reforwarded,
   mastodonForwarded,
   mastodonSigned,
   mastodonStampDelete,
@@ -561,10 +563,11 @@ describe("the author proof reads its actor's document within a generous time (RE
   });
 });
 
-// A Mastodon holding a boost or quote forwards a signed Delete compacted under its full_context
-// (ActivityPub::ProcessCollectionService, ProcessActivityService from 4.7): the forwarded profiles accept one release
-// line's MASTODON_NAMED_CONTEXTS and one object of MASTODON_CONTEXT_TERMS (src/federation/mastodon-context.ts), with
-// the senders' keys.
+// A Mastodon 4.4 to 4.7 holding a boost or quote forwards a signed Delete compacted under its full_context
+// (ActivityPub::ProcessCollectionService, ProcessActivityService from 4.7), and a Mastodon 5.0 one it received from
+// another server than its author's: the forwarded profiles accept one release line's MASTODON_NAMED_CONTEXTS and one
+// object of MASTODON_CONTEXT_TERMS (src/federation/mastodon-context.ts), with the senders' keys. A Delete Mastodon 5.0
+// received from its author it forwards as received, in its author's own profile.
 describe("a Delete a Mastodon forwards (ID-1)", () => {
   const STAMP = (bob: TestActor, status: string) => ({
     uri: `${bob.uri}/quote_authorizations/1`,
@@ -574,7 +577,7 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
   // `body` in the form a Mastodon forwards it, under 4.7.5's context unless another is given.
   const forwarded = (body: Json, context: unknown = MASTODON_47_FORWARDED_CONTEXT) => mastodonForwarded(body, context);
 
-  it("passes for Mastodon's and Kopje's status Deletes, under the context Mastodon 4.5.21, 4.6.11 or 4.7.5 forwards", async () => {
+  it("passes for Mastodon's and Kopje's status Deletes, under the context each Mastodon release line forwards", async () => {
     const { bob, status } = await world();
     const signing = deleteSigning({ uri: status, actorUri: bob.uri, visibility: "public" });
     const kopje = await fedifySigned((signing as { activity: Json }).activity, bob);
@@ -593,7 +596,7 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     }
   });
 
-  it("passes for Mastodon's and Kopje's stamp Deletes, under the context Mastodon 4.5.21, 4.6.11 or 4.7.5 forwards", async () => {
+  it("passes for Mastodon's and Kopje's stamp Deletes, under the context each Mastodon release line forwards", async () => {
     const { bob, status } = await world();
     const stamp = STAMP(bob, status);
     const bodies = [
@@ -605,6 +608,23 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
       for (const [release, context] of MASTODON_FORWARDED_CONTEXTS) {
         expect(await proves(mastodonForwarded(body, context), bob, stamp.uri), `${name}, ${release}`).toBe(true);
       }
+    }
+  });
+
+  it("passes for each sender's Delete as Mastodon 5.0 forwards it from another forwarder: compacted, not patched", async () => {
+    const { bob, status } = await world();
+    const stamp = STAMP(bob, status);
+    const signing = deleteSigning({ uri: status, actorUri: bob.uri, visibility: "public" });
+    const bodies = [
+      ["Mastodon's status", await mastodon47Signed(mastodonDelete(bob, status), bob), status],
+      ["Kopje's status", await fedifySigned((signing as { activity: Json }).activity, bob), status],
+      ["Mastodon's stamp", await mastodon47Signed(mastodonStampDelete(bob, stamp), bob), stamp.uri],
+      ["Kopje's stamp", await fedifySigned(stampDeleteActivity(bob.uri, stamp.uri), bob), stamp.uri],
+    ] as const;
+    for (const [name, signed, object] of bodies) {
+      const body = await mastodon50Reforwarded(mastodonForwarded(signed, MASTODON_477_FORWARDED_CONTEXT));
+      expect(body.to, name).toBe("as:Public");
+      expect(await proves(body, bob, object), name).toBe(true);
     }
   });
 
