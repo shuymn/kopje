@@ -446,17 +446,32 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     expect(await statuses(server.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses(stranger)).toEqual([200, 200, 200, 200, 200]);
     await sql(h.store, "DELETE FROM domain_blocks");
-    // A block of the host its actor lives on covers an account stored under another domain (inDomainSql), where
+    // An account confirmed on another domain than its actor's host (canonical.example; actor and key on actor.example,
+    // the key on its actor's origin as remote-actors.ts stores keys) is covered by a block of either (inDomainSql), where
     // Mastodon 4.7.7 reads the stored domain alone (docs/mastodon-deviations.md, Collections): the owner's refuses it
     // every document, the member's its authorization.
-    const moved = await fetcher(h, "frank", "canonical.example");
-    await sql(h.store, "UPDATE accounts SET uri = 'https://actor.example/users/frank' WHERE id = ?", moved.id);
+    const frank = await remoteAccount(h.store, "frank", "canonical.example");
+    await sql(h.store, "UPDATE accounts SET uri = 'https://actor.example/users/frank' WHERE id = ?", frank);
+    await sql(
+      h.store,
+      "INSERT INTO remote_keys (key_id, account_id, pem, fetched_at) VALUES ('https://actor.example/users/frank#main-key', ?, 'pem', ?)",
+      frank,
+      NOW,
+    );
+    const moved = {
+      signature: {
+        signature:
+          'keyId="https://actor.example/users/frank#main-key",algorithm="rsa-sha256",headers="(request-target)",signature="x"',
+      },
+    };
     expect(await statuses(moved.signature)).toEqual([200, 200, 200, 200, 200]);
-    await sql(h.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, 'actor.example')", alice.id);
-    expect(await statuses(moved.signature)).toEqual([404, 404, 404, 404, 404]);
-    await sql(h.store, "UPDATE domain_blocks SET account_id = ?", bob.id);
-    expect(await statuses(moved.signature)).toEqual([200, 200, 200, 200, 404]);
-    await sql(h.store, "DELETE FROM domain_blocks");
+    for (const domain of ["actor.example", "canonical.example"]) {
+      await sql(h.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", alice.id, domain);
+      expect(await statuses(moved.signature), domain).toEqual([404, 404, 404, 404, 404]);
+      await sql(h.store, "UPDATE domain_blocks SET account_id = ?", bob.id);
+      expect(await statuses(moved.signature), domain).toEqual([200, 200, 200, 200, 404]);
+      await sql(h.store, "DELETE FROM domain_blocks");
+    }
     // The member blocks her: only its authorization refuses her.
     await block(h.store, bob.id, eve.id);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 404]);
