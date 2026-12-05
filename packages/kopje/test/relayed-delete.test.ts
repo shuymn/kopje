@@ -36,9 +36,11 @@ import {
   AS,
   create,
   followed,
+  forwards,
   mastodonNote,
   nextId,
   PUBLIC,
+  receive,
   setup,
   type Setup,
   token,
@@ -394,6 +396,91 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
     await settle(t.store);
     expect(await stored(t.store, status.uri)).toBeNull();
   }, 60_000);
+});
+
+// S4, P10 (§2.J of #1969): a Delete Fedify signs with both a proof and an LD signature, relayed as received (a
+// Mastodon 5.0 forwards an author's own so) or without `signature` (as a 5.0 forwards a relay whose proof alone
+// verifies), in each Fedify cohort: applied as the author's own, and forwarded through alice's boost without
+// `signature`, which the verified proof does not cover.
+describe("a relayed Delete Fedify signs with both a proof and an LD signature (ID-1)", () => {
+  // fiona (mastodon.example), a Fedify author with an RSA and an Ed25519 key, followed by alice, who boosts her status.
+  async function boostedFedify() {
+    const w = await world();
+    const fiona = await fepActor(w.t.web, "fiona");
+    await followed(w.t, fiona.actor);
+    const status = await note(w.t, fiona.actor);
+    await boostAndListen(w.t, status.id);
+    return { ...w, fiona, status };
+  }
+
+  const withoutSignature = ({ signature: _signature, ...rest }: Json): Json => rest;
+
+  // The forms a relay carries: dual-signed with its LD signature altered (its value changed, its creator another
+  // actor's), and the proof alone, each cohort's.
+  async function relayedForm(fiona: Awaited<ReturnType<typeof fepActor>>, uri: string, form: string) {
+    const both = await fiona.both(`${uri}#delete`, uri, { before246: form.startsWith("2.4.5") });
+    if (form.endsWith("proof only")) {
+      return withoutSignature(both);
+    }
+    const signature = both.signature as Json;
+    const value = signature.signatureValue as string;
+    return {
+      ...both,
+      signature: {
+        ...signature,
+        signatureValue: `${value[0] === "A" ? "B" : "A"}${value.slice(1)}`,
+        creator: `${RELAY}/users/dan#main-key`,
+      },
+    };
+  }
+
+  // The onward body of the forward recorded through alice's boost of `uri`.
+  async function onward(t: Setup, uri: string): Promise<unknown[]> {
+    return (await forwards(t.store, uri)).map((row) => (JSON.parse(row.body) as { activity: unknown }).activity);
+  }
+
+  const FORMS = ["2.4.6 dual-signed", "2.4.6 proof only", "2.4.5 dual-signed", "2.4.5 proof only"];
+
+  it.each(FORMS)("applies the %s form and forwards it without signature, fetching the author once", async (form) => {
+    const { t, dan, fiona, status } = await boostedFedify();
+    const body = await relayedForm(fiona, status.uri, form);
+    const fetched = t.web.fetched.length;
+    expect(await loggedRefusals(() => t.post(dan, body))).toEqual({ status: 202, refused: [] });
+    expect(t.web.fetched.slice(fetched).filter((url) => url === fiona.actor.uri)).toHaveLength(1);
+    expect(await onward(t, status.uri)).toEqual([withoutSignature(body)]);
+    const after = await effects(t, status.uri);
+    expect(after).toMatchObject({ statuses: 0, streamed: 1, retractions: 2, boosts: 0 });
+    expect(after.outbound).toEqual([
+      { account_id: ALICE, type: "Delete", immutable: 1 },
+      { account_id: ALICE, type: "Undo", immutable: null },
+    ]);
+  });
+
+  it.each(FORMS)(
+    "drops the %s form with a tampered proof, its LD signature made over the tampered body",
+    async (form) => {
+      const { t, dan, fiona, status } = await boostedFedify();
+      const valid = await relayedForm(fiona, status.uri, form);
+      const tampered = {
+        ...withoutSignature(valid),
+        proof: { ...(valid.proof as Json), created: "2026-11-14T00:00:00Z" },
+      };
+      const body = form.endsWith("proof only")
+        ? tampered
+        : await signJsonLd(tampered, fiona.actor.privateKey, new URL(fiona.actor.keyId), { contextLoader: contexts });
+      await dropped(t, fiona.actor, dan, body, status.uri, "proof-invalid");
+      expect(await onward(t, status.uri)).toEqual([]);
+    },
+  );
+
+  it("applies the dual-signed form at a spooled replay, and forwards it without signature", async () => {
+    const { t, dan, fiona, status } = await boostedFedify();
+    const body = await relayedForm(fiona, status.uri, "2.4.6 dual-signed");
+    expect(await receive(t, dan, body, "replay")).toMatchObject({ status: 202 });
+    expect(await onward(t, status.uri)).toEqual([withoutSignature(body)]);
+    await settle(t.store);
+    expect(await stored(t.store, status.uri)).toBeNull();
+  });
 });
 
 describe("a relayed status Delete that does not meet every condition changes nothing (ID-1)", () => {

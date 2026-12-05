@@ -1,10 +1,12 @@
 import { expect } from "vitest";
 
+import { forwardSubject } from "../src/domain/deliveries";
 import { MAX_RETRACTIONS_PER_ACTOR } from "../src/domain/retractions";
+import { processInbox } from "../src/federation/inbox";
 import type { StoreStub } from "../src/platform/store-client";
 import { sha256Hex } from "../src/security/tokens";
 import { sql } from "./api-helpers";
-import { harness, NOW } from "./app-helpers";
+import { harness, inboxDeps, NOW } from "./app-helpers";
 import { fixtureKeyGen, LEGACY_EMPTY_KEK, seedLocalAccount } from "./federation-helpers";
 import { completeSetup, migratedStore } from "./helpers";
 import { LOCAL, MISSKEY, RemoteWeb, type SignOptions, signedInit, type TestActor } from "./inbox-helpers";
@@ -237,6 +239,36 @@ export const statusRow = async (store: StoreStub, uri: string) =>
   )[0];
 export const notifications = (store: StoreStub) =>
   sql<{ account_id: string; type: string }>(store, "SELECT account_id, type FROM notifications ORDER BY id");
+// The outcome of processInbox (status and reason) for `activity` signed by `actor` at NOW.
+export async function receive(t: Setup, actor: TestActor, activity: unknown, mode: "live" | "replay" = "live") {
+  const init = await signedInit(actor, "/inbox", activity);
+  const request = {
+    url: `${LOCAL}/inbox`,
+    method: "POST",
+    headers: [...new Headers(init.headers)],
+    body: new TextEncoder().encode(init.body as string),
+    receivedAt: NOW,
+  };
+  return processInbox(
+    t.env,
+    inboxDeps(() => t.store, t.web.loader),
+    request,
+    mode,
+  );
+}
+
+export type Forward = { id: string; account_id: string; body: string; staged: string | null; superseded: number };
+
+// The forwards of `uri` recorded (FORWARD_SUBJECT), in id order.
+export function forwards(store: StoreStub, uri: string): Promise<Forward[]> {
+  return sql<Forward>(
+    store,
+    `SELECT CAST(id AS TEXT) AS id, account_id, body, staged, superseded FROM outbound_activities
+		WHERE object_uri = ? ORDER BY id`,
+    forwardSubject(uri),
+  );
+}
+
 export const accountId = async (store: StoreStub, uri: string) =>
   (await sql<{ id: string }>(store, "SELECT id FROM accounts WHERE uri = ?", uri))[0]?.id;
 

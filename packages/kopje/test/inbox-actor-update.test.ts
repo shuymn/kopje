@@ -7,7 +7,6 @@ import { ACCOUNT_STALE_MS } from "../src/domain/remote-actors";
 import { webfingerUrl } from "../src/domain/remote-statuses";
 import { suspendRemote } from "../src/domain/remote-suspension";
 import { fetchesFirst, parseActivity } from "../src/federation/inbound";
-import { processInbox } from "../src/federation/inbox";
 import { actorProjection, INBOX_URL_LIMIT, KEY_PEM_CHARS } from "../src/federation/remote-actor";
 import { INBOX_BODY_LIMIT } from "../src/federation/spool";
 import { runScheduledJobs } from "../src/jobs/queue";
@@ -17,7 +16,7 @@ import { deepest, observeHandOff, padded, SCOPED } from "./actor-witness";
 import { sql } from "./api-helpers";
 import { inboxDeps, NOW } from "./app-helpers";
 import { RSA_4096_PEM } from "./fixtures/witness-keys";
-import { LOCAL, MASTODON, mastodonActor, serveWebFinger, signedInit, type TestActor } from "./inbox-helpers";
+import { LOCAL, MASTODON, mastodonActor, serveWebFinger, type TestActor } from "./inbox-helpers";
 import {
   accountId,
   announce,
@@ -26,6 +25,7 @@ import {
   mastodonNote,
   nextId,
   OTHER,
+  receive,
   type Setup,
   setup,
 } from "./inbox-status-helpers";
@@ -71,24 +71,6 @@ const updateOf = (actor: TestActor, object: unknown = actor.document, context: u
 });
 // The actor's document as served, changed by `change`: what its Update embeds.
 const embedded = (actor: TestActor, change: Record<string, unknown>) => ({ ...actor.document, ...change });
-
-// The outcome of processInbox (status and reason) for `activity` signed by `actor` at NOW.
-async function receive(t: Setup, actor: TestActor, activity: unknown, mode: "live" | "replay" = "live") {
-  const init = await signedInit(actor, "/inbox", activity);
-  const request = {
-    url: `${LOCAL}/inbox`,
-    method: "POST",
-    headers: [...new Headers(init.headers)],
-    body: new TextEncoder().encode(init.body as string),
-    receivedAt: NOW,
-  };
-  return processInbox(
-    t.env,
-    inboxDeps(() => t.store, t.web.loader),
-    request,
-    mode,
-  );
-}
 
 type Row = {
   username: string;

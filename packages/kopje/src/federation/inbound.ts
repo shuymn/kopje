@@ -32,7 +32,13 @@ import { isActivityPubMediaType, parseMediaType } from "../platform/media-type";
 import { railsBlank } from "../platform/rails-blank";
 import { callStore } from "../platform/store-client";
 import { type GoneSettled, goneSettler, type SettleGone } from "./actor-gone";
-import { describesItsIdTwice, hasAuthorProof, leavesKeyUndefined, verifyAuthorProof } from "./author-proof";
+import {
+  describesItsIdTwice,
+  hasAuthorProof,
+  leavesKeyUndefined,
+  relayedOnward,
+  verifyAuthorProof,
+} from "./author-proof";
 import { COLLECTIONS_CAPS } from "./collections";
 import { featuredCollectionOf, featuredItemOf } from "./featured-collections";
 import {
@@ -1204,7 +1210,7 @@ async function relayed(deps: InboundDeps, relay: Relay): Promise<InboxOutcome> {
       object: activity.object,
       atomUri: activity.atomUri ?? null,
       proven,
-      ...(proven ? { body: json } : {}),
+      ...(proven ? { body: relayedOnward(json) } : {}),
     },
     target: null,
     actorUri,

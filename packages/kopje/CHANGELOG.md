@@ -43,6 +43,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ### Fixed
 
+- A status `Delete` that Fedify signs with both an FEP-8b32 proof and an LD signature, its `Tombstone` embedded, is
+  proven by its proof, as Mastodon 5.0 proves it: sent by its author, or relayed with or without its `signature` (as a
+  Mastodon 5.0 forwards it). A relayed one is applied and forwarded without its `signature`, which the proof does not
+  cover; the author's own is forwarded as received. A relayed one was dropped, and the author's own was applied but not
+  forwarded ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Forwarded deletes").
 - A remote account's profile field whose actor gives `attachment` as a single `PropertyValue` object, not an array, is
   checked for a verified link, as Mastodon 4.7.7 does (mastodon#41659).
 - `GET /api/v1/accounts/:id/collections` (also under `/api/v1_alpha`) answers 404 `Record not found` for an account

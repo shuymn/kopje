@@ -17,6 +17,7 @@ import {
   PROFILES,
   PROOF_VALUE_MAX,
   type ProofVerifiers,
+  relayedOnward,
   verifyAuthorProof,
 } from "../src/federation/author-proof";
 import { DOCUMENT_BODY_LIMIT } from "../src/federation/loader";
@@ -43,6 +44,7 @@ import {
   mastodonStampDelete,
   signTime,
 } from "./author-proof-helpers";
+import corpus from "./fixtures/ld-signed/corpus.json";
 import { RSA_16384_DELETE, RSA_16384_PEM } from "./fixtures/rsa-16384-delete";
 import { RSA_2048_PEM } from "./fixtures/witness-keys";
 import { loggedRefusals, MASTODON, mastodonActor, RemoteWeb, type TestActor } from "./inbox-helpers";
@@ -79,14 +81,18 @@ function proves(body: Json, actor: TestActor, object: string, at = NOW): Promise
   return verifyAuthorProof(body, { id: body.id as string, actor: actor.uri, object }, actor.document, at);
 }
 
-// Whether Fedify alone, given the actor's document and every context, accepts `body`'s signature or proof: so that a
-// refusal of `verifyAuthorProof` comes from Kopje's clause alone.
-async function fedifyAccepts(body: Json, actor: TestActor): Promise<boolean> {
-  const documentLoader: DocumentLoader = (url) =>
+// The actor's document at its URI (any fragment), every context at its own.
+function actorLoader(actor: TestActor): DocumentLoader {
+  return (url) =>
     url.split("#")[0] === actor.uri
       ? Promise.resolve({ document: actor.document, documentUrl: actor.uri, contextUrl: null })
       : contexts(url);
-  const options = { documentLoader, contextLoader: contexts };
+}
+
+// Whether Fedify alone, given the actor's document and every context, accepts `body`'s signature or proof: so that a
+// refusal of `verifyAuthorProof` comes from Kopje's clause alone.
+async function fedifyAccepts(body: Json, actor: TestActor): Promise<boolean> {
+  const options = { documentLoader: actorLoader(actor), contextLoader: contexts };
   return "proof" in body ? (await verifyObject(Delete, body, options)) !== null : verifyJsonLd(body, options);
 }
 
@@ -135,7 +141,7 @@ describe("each sender profile passes as its sender builds it", () => {
         : p.context.filter((c): c is string => typeof c === "string"),
     );
     expect(urls.filter((url) => preloadedContexts[url] === undefined)).toEqual([]);
-    const keys = Object.values(PROFILES).map((p) => JSON.stringify([p.context, p.form, p.object]));
+    const keys = Object.values(PROFILES).map((p) => JSON.stringify([p.context, p.form, p.object, p.signature]));
     expect(new Set(keys).size).toBe(keys.length);
   });
 
@@ -240,6 +246,16 @@ describe("a Delete whose embedded object has its own id", () => {
       expect(describesItsIdTwice(body)).toBe(false);
     }
     expect(await proves(distinct[2]!, fep.actor, status)).toBe(true);
+    // Fedify's embedded Tombstone under a proof, with an LD signature or without: not checked, as in Mastodon 5.0
+    // (ObjectIntegrityProof#verify_actor!).
+    const fepStatus = `${fep.actor.uri}/statuses/1`;
+    for (const before246 of [false, true]) {
+      const both = await fep.both(fepStatus, fepStatus, { before246 });
+      for (const body of [both, withoutSignature(both)]) {
+        expect(describesItsIdTwice(body)).toBe(false);
+        expect(await proves(body, fep.actor, fepStatus)).toBe(true);
+      }
+    }
   });
 });
 
@@ -398,6 +414,212 @@ describe("a body outside every profile is refused, its signature valid (ID-1)", 
     });
   });
 });
+
+function withoutSignature(json: Json): Json {
+  const { signature: _signature, ...rest } = json;
+  return rest;
+}
+
+function fedifyShape(json: Json) {
+  const keys = (value: unknown) => Object.keys(value as Json).toSorted();
+  const proof = json.proof as Json;
+  const signature = json.signature as Json | undefined;
+  return {
+    keys: keys(json),
+    context: json["@context"],
+    to: json.to,
+    object: { keys: keys(json.object), type: (json.object as Json).type },
+    proof: { keys: keys(proof), context: proof["@context"], type: proof.type, cryptosuite: proof.cryptosuite },
+    signature: signature === undefined ? null : { keys: keys(signature), context: signature["@context"] },
+  };
+}
+
+// S4, P10 (§2.J of #1969): a Delete Fedify signs with both an FEP-8b32 proof and an LD signature (sendActivity, a
+// sender with an Ed25519 and an RSA key), as its author sends it or a Mastodon 5.0 forwards it from the author, and the
+// same without `signature`, as a Mastodon 5.0 forwards it from a relay: proven by its proof alone, in each cohort.
+describe("a Delete Fedify signs with both a proof and an LD signature (fedifyBoth*, ID-1)", () => {
+  async function bodies() {
+    const { fep } = await world();
+    const status = `${fep.actor.uri}/statuses/1`;
+    const forms = [];
+    for (const before246 of [false, true]) {
+      const both = await fep.both(`${status}#delete`, status, { before246 });
+      const cohort = before246 ? "2.4.5" : "2.4.6";
+      forms.push(
+        { name: `${cohort} dual-signed`, body: both },
+        { name: `${cohort} proof only`, body: withoutSignature(both) },
+      );
+    }
+    return { fep, status, forms };
+  }
+
+  it("builds each cohort's body in the shape Fedify's sendActivity writes it (corpus.json)", async () => {
+    const { forms } = await bodies();
+    for (const [sender, name] of [
+      ["fedify-2.4.6", "2.4.6 dual-signed"],
+      ["fedify-2.4.5", "2.4.5 dual-signed"],
+    ] as const) {
+      const row = corpus.find((entry) => entry.sender === sender && entry.name === "Delete(Note), RSA and Ed25519");
+      const built = forms.find((form) => form.name === name)!.body;
+      expect(fedifyShape(built), sender).toEqual(fedifyShape(row!.received as Json));
+    }
+  });
+
+  it("proves each form by one proof verification over the body without signature, no LD one, loading nothing else", async () => {
+    const { fep, status, forms } = await bodies();
+    for (const { name, body } of forms) {
+      const fetched = network({});
+      const handed = observeHandOff();
+      const { verifiers, calls } = countingVerifiers();
+      const expected = { id: body.id as string, actor: fep.actor.uri, object: status };
+      try {
+        expect(await verifyAuthorProof(body, expected, fep.actor.document, NOW, verifiers), name).toBe(true);
+      } finally {
+        handed.stop();
+      }
+      expect(calls, name).toEqual({ verifyObject: 1, verifyJsonLd: 0 });
+      expect(fetched, name).not.toHaveBeenCalled();
+      expect(
+        handed.seen.map((h) => [h.path, h.url]),
+        name,
+      ).toEqual([["authorProof", `${fep.actor.uri}#ed25519-key`]]);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("proves a valid proof whatever the LD signature holds: its value changed, its creator another actor's", async () => {
+    const { fep, status, forms } = await bodies();
+    for (const { name, body } of forms.filter((form) => form.body.signature !== undefined)) {
+      const signature = body.signature as Json;
+      const value = signature.signatureValue as string;
+      const altered = {
+        ...body,
+        signature: {
+          ...signature,
+          signatureValue: `${value[0] === "A" ? "B" : "A"}${value.slice(1)}`,
+          creator: `${RELAY}/users/mallory#main-key`,
+        },
+      };
+      // The changed value alone makes the LD signature fail; the proof alone proves the Delete.
+      const changed = { ...body, signature: { ...altered.signature, creator: signature.creator } };
+      expect(
+        await verifyJsonLd(changed, { contextLoader: contexts, documentLoader: actorLoader(fep.actor) }),
+        name,
+      ).toBe(false);
+      expect(await proves(altered, fep.actor, status), name).toBe(true);
+    }
+  });
+
+  it("refuses a tampered proof under an LD signature made over the tampered body", async () => {
+    const { fep, status, forms } = await bodies();
+    for (const { name, body } of forms.filter((form) => form.body.signature !== undefined)) {
+      const unsigned = withoutSignature(body);
+      const tampered = { ...unsigned, proof: { ...(unsigned.proof as Json), created: "2026-11-14T00:00:00Z" } };
+      const resigned = await fedifySigned(tampered, fep.actor);
+      const ld = {
+        ...resigned,
+        signature: { ...(resigned.signature as Json), "@context": (body.signature as Json)["@context"] },
+      };
+      // The LD signature verifies on its own; the proof does not.
+      expect(await verifyJsonLd(ld, { contextLoader: contexts, documentLoader: actorLoader(fep.actor) }), name).toBe(
+        true,
+      );
+      expect(await fedifyAccepts(withoutSignature(ld), fep.actor), name).toBe(false);
+      expect(await proves(ld, fep.actor, status), name).toBe(false);
+    }
+  });
+
+  it("refuses a proof by another actor's key under the author's LD signature, before any verifier runs", async () => {
+    const { web, fep, status } = await world();
+    const frank = await fepActor(web, "frank");
+    for (const before246 of [false, true]) {
+      // erin's Delete with a valid proof by frank's key, then erin's LD signature over it: its creator erin's key.
+      const body = withoutSignature(withoutProof(await fep.both(`${status}#delete`, status, { before246 })));
+      const signed = await fedifySigned(await frank.sign(body), fep.actor);
+      expect((signed.signature as Json).creator).toBe(fep.actor.keyId);
+      expect((signed.proof as Json).verificationMethod).toBe(`${frank.actor.uri}#ed25519-key`);
+      const { verifiers, calls } = countingVerifiers();
+      const expected = { id: signed.id as string, actor: fep.actor.uri, object: status };
+      expect(await verifyAuthorProof(signed, expected, fep.actor.document, NOW, verifiers)).toBe(false);
+      expect(calls).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
+      // The same body proven by erin's own key passes.
+      const own = await fedifySigned(await fep.sign(body), fep.actor);
+      expect(await verifyAuthorProof(own, expected, fep.actor.document, NOW, verifiers)).toBe(true);
+      expect(calls).toEqual({ verifyObject: 1, verifyJsonLd: 0 });
+    }
+  });
+
+  it.each([
+    ["a top-level key the sender does not write", (body: Json) => ({ ...body, published: "2026-11-13T00:00:00Z" })],
+    [
+      "a key in the Tombstone the sender does not write",
+      (body: Json) => ({
+        ...body,
+        object: { ...(body.object as Json), name: "deleted" },
+      }),
+    ],
+  ])("refuses %s, its proof and LD signature valid", async (_name, change) => {
+    const { fep, status, forms } = await bodies();
+    for (const { name, body } of forms) {
+      const changed = change(withoutSignature(withoutProof(body)));
+      const proven = await fep.sign(changed, { created: (body.proof as Json).created as string });
+      const signed = body.signature === undefined ? proven : await fedifySigned(proven, fep.actor);
+      expect(await fedifyAccepts(withoutSignature(signed), fep.actor), name).toBe(true);
+      const { verifiers, calls } = countingVerifiers();
+      const expected = { id: signed.id as string, actor: fep.actor.uri, object: status };
+      expect(await verifyAuthorProof(signed, expected, fep.actor.document, NOW, verifiers), name).toBe(false);
+      expect(calls, name).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
+    }
+  });
+
+  it.each([
+    ["a key Fedify's signature does not write", (signature: Json) => ({ ...signature, nonce: "n1" })],
+    ["expires", (signature: Json) => ({ ...signature, expires: "2099-01-01T00:00:00Z" })],
+    ["no @context (Mastodon's shape)", ({ "@context": _context, ...signature }: Json) => signature],
+    ["another type", (signature: Json) => ({ ...signature, type: "Ed25519Signature2018" })],
+    [
+      "a signatureValue over SIGNATURE_VALUE_MAX",
+      (signature: Json) => ({
+        ...signature,
+        signatureValue: "A".repeat(SIGNATURE_VALUE_MAX + 1),
+      }),
+    ],
+  ])("refuses an LD signature with %s, before any verifier runs, though the proof is valid", async (_name, change) => {
+    const { fep, status, forms } = await bodies();
+    for (const { name, body } of forms.filter((form) => form.body.signature !== undefined)) {
+      const changed = { ...body, signature: change(body.signature as Json) };
+      expect(await fedifyAccepts(withoutSignature(changed), fep.actor), name).toBe(true);
+      const { verifiers, calls } = countingVerifiers();
+      const expected = { id: body.id as string, actor: fep.actor.uri, object: status };
+      expect(await verifyAuthorProof(changed, expected, fep.actor.document, NOW, verifiers), name).toBe(false);
+      expect(calls, name).toEqual({ verifyObject: 0, verifyJsonLd: 0 });
+      expect(await verifyAuthorProof(body, expected, fep.actor.document, NOW, verifiers), name).toBe(true);
+    }
+  });
+
+  it("gives the onward body of a relay: without signature for a dual-signed Delete, any other as received", async () => {
+    const { bob, status } = await world();
+    const { forms } = await bodies();
+    for (const { name, body } of forms) {
+      expect(relayedOnward(body), name).toEqual(withoutSignature(body));
+      expect(relayedOnward(body), name).not.toHaveProperty("signature");
+    }
+    const proofOnly = forms.find((form) => form.body.signature === undefined)!.body;
+    expect(relayedOnward(proofOnly)).toBe(proofOnly);
+    const mastodon = await mastodonSigned(mastodonDelete(bob, status), bob);
+    expect(relayedOnward(mastodon)).toBe(mastodon);
+    const forwarded = mastodonForwarded(await mastodon47Signed(mastodonDelete(bob, status), bob));
+    expect(relayedOnward(forwarded)).toBe(forwarded);
+    // A body in no profile, signature and all, goes as received (it is never proven).
+    const unknown = { ...forms[0]!.body, published: "2026-11-13T00:00:00Z" };
+    expect(relayedOnward(unknown)).toBe(unknown);
+  });
+});
+
+function withoutProof(json: Json): Json {
+  const { proof: _proof, ...rest } = json;
+  return rest;
+}
 
 // `body` with an mldsa44-jcs-2024 proof as Mastodon 4.7 verifies one (ObjectIntegrityProof.verify_mldsa44_jcs_2024: a
 // single proof, its options without @context, which the verifier takes from the body), by an ML-DSA-44 key of

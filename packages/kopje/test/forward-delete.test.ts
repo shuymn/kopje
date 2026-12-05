@@ -36,6 +36,7 @@ import { RSA_ALGORITHM } from "../src/security/key-wrap";
 import { bearer, json, sql } from "./api-helpers";
 import { countingStore, harness, NOW } from "./app-helpers";
 import {
+  fepActor as fedifyActor,
   forwardedContextWithout,
   MASTODON_47_FORWARDED_CONTEXT,
   mastodon47Signed,
@@ -58,10 +59,13 @@ import {
   DAVE,
   DAVE_URI,
   followed,
+  type Forward,
+  forwards,
   mastodonNote,
   nextId,
   OTHER,
   PUBLIC,
+  receive,
   setup,
   token,
 } from "./inbox-status-helpers";
@@ -140,18 +144,6 @@ function answers(w: World): ReceiveResult[] {
 
 const proofRounds = (w: World) => answers(w).filter((a) => a.need?.kind === "proof").length;
 const actorFetches = (w: World) => w.t.web.fetched.filter((url) => url === w.bob.uri).length;
-
-type Forward = { id: string; account_id: string; body: string; staged: string | null; superseded: number };
-
-// The forwards of `uri` recorded (FORWARD_SUBJECT), in id order.
-function forwards(store: StoreStub, uri: string): Promise<Forward[]> {
-  return sql<Forward>(
-    store,
-    `SELECT CAST(id AS TEXT) AS id, account_id, body, staged, superseded FROM outbound_activities
-		WHERE object_uri = ? ORDER BY id`,
-    forwardSubject(uri),
-  );
-}
 
 const jobBound = async (store: StoreStub, id: string) =>
   (
@@ -526,6 +518,78 @@ describe("the proof round (need proof)", () => {
     expect(await w.post(w.bob, body)).toBe(202);
     expect(proofRounds(w)).toBe(2);
     expect(await forwards(w.t.store, o.uri)).toHaveLength(1);
+  });
+});
+
+// S4, P10 (§2.J of #1969): the author's own Delete that Fedify signs with both a proof and an LD signature, or the
+// proof alone, in each Fedify cohort: proven by its proof, and forwarded as received, `signature` and all (the author's
+// HTTP signature covers the whole body), as a Mastodon 5.0 forwards an author's own Delete.
+describe("the author's own Delete Fedify signs with both a proof and an LD signature", () => {
+  const FORMS = ["2.4.6 dual-signed", "2.4.6 proof only", "2.4.5 dual-signed", "2.4.5 proof only"];
+
+  // erin's status, boosted by alice, and erin's Delete of it in `form`, a dual-signed one with its LD signature
+  // altered (its value changed, its creator another actor's): the proof alone proves it.
+  async function erinsDelete(w: World, form: string) {
+    const fep = await fedifyActor(w.t.web, "erin", { origin: OTHER });
+    const erin = fep.actor;
+    await followed(w.t, erin);
+    const note = mastodonNote(erin);
+    expect(await w.post(erin, create(erin, note))).toBe(202);
+    await boost(w, await statusId(w.t.store, note.id));
+    await deliver(w);
+    const both = await fep.both(`${note.id}#delete`, note.id, { before246: form.startsWith("2.4.5") });
+    const { signature, ...proofOnly } = both;
+    if (form.endsWith("proof only")) {
+      return { erin, note, json: proofOnly };
+    }
+    const value = (signature as { signatureValue: string }).signatureValue;
+    const altered = {
+      ...(signature as Record<string, unknown>),
+      signatureValue: `${value[0] === "A" ? "B" : "A"}${value.slice(1)}`,
+      creator: `${FANS}/users/carol#main-key`,
+    };
+    return { erin, note, json: { ...both, signature: altered } };
+  }
+
+  it.each(FORMS)("the %s form forwards as received, POSTed as the Store serialized it", async (form) => {
+    const w = await world();
+    const { erin, note, json } = await erinsDelete(w, form);
+    const fetched = w.t.web.fetched.filter((url) => url === erin.uri).length;
+    expect(await w.post(erin, json)).toBe(202);
+    expect(proofRounds(w)).toBe(1);
+    expect(w.t.web.fetched.filter((url) => url === erin.uri).length - fetched).toBe(1);
+    const recorded = await forwards(w.t.store, note.id);
+    expect(recorded.map((f) => (JSON.parse(f.body) as { activity: unknown }).activity)).toEqual([json]);
+    await jobs(w.t.store);
+    const sent = (await deliver(w)).filter((s) => s.json.type === "Delete");
+    expect(sent.map((s) => s.inbox)).toContain(`${FANS}/inbox`);
+    for (const s of sent) {
+      expect(s.body).toBe(JSON.stringify(json));
+    }
+    expect(await sql(w.t.store, "SELECT id FROM statuses WHERE uri = ?", note.id)).toEqual([]);
+  });
+
+  it.each(FORMS)("the %s form with a tampered proof deletes and forwards nothing", async (form) => {
+    const w = await world();
+    const { erin, note, json } = await erinsDelete(w, form);
+    const tampered = {
+      ...json,
+      proof: { ...(json.proof as Record<string, unknown>), created: "2026-11-14T00:00:00Z" },
+    };
+    expect(await w.post(erin, tampered)).toBe(202);
+    expect(proofRounds(w)).toBe(1);
+    expect(await forwards(w.t.store, note.id)).toEqual([]);
+    await jobs(w.t.store);
+    expect(await sql(w.t.store, "SELECT id FROM statuses WHERE uri = ?", note.id)).toEqual([]);
+    expect((await deliver(w)).filter((s) => s.json.type === "Delete")).toEqual([]);
+  });
+
+  it("the dual-signed form at a spooled replay forwards as received", async () => {
+    const w = await world();
+    const { erin, note, json } = await erinsDelete(w, "2.4.6 dual-signed");
+    expect(await receive(w.t, erin, json, "replay")).toMatchObject({ status: 202 });
+    const recorded = await forwards(w.t.store, note.id);
+    expect(recorded.map((f) => (JSON.parse(f.body) as { activity: unknown }).activity)).toEqual([json]);
   });
 });
 
