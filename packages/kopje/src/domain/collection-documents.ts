@@ -2,7 +2,14 @@ import { ACCOUNTS_ID_INDEX, COLLECTION_ITEMS_ID_INDEX, COLLECTIONS_ID_INDEX } fr
 import type { Db } from "../db/sql";
 import { MAX_STORED_COLLECTIONS } from "../platform/stored-bounds";
 import { FEATURED_COLLECTIONS_TERMS, followersUri, recordOutbound } from "./activities";
-import { availableSql, blockedSql, collectionItemShownSql, collectionShownSql, PUBLIC_COLLECTION } from "./audience";
+import {
+  availableSql,
+  blockedSql,
+  collectionItemShownSql,
+  collectionShownSql,
+  collectionViewerSql,
+  PUBLIC_COLLECTION,
+} from "./audience";
 import { type CollectionOwner, collectionOwnerSql, collectionUrl, localCollectionUri } from "./collection-presenter";
 import { beginFollowerStaging, type DeliveryEnvelope } from "./deliveries";
 import { allocateLocalId } from "./ids";
@@ -16,7 +23,7 @@ import { normalizeTag } from "./tag-name";
 // request (D18), and embedded in the activities collections.ts records (D17, at the end). Every member list and count
 // is R45's federation projection: the accepted items whose member is available (collectionItemShownSql with no
 // viewer), so a member R1 hides is in none of them. Each read answers null (404) while the owner is unavailable, and to
-// a fetcher the owner (the member, for an authorization) blocks or whose domain it blocks.
+// a fetcher the owner (for an authorization, the owner or the member) blocks or whose domain it blocks.
 //
 // The fetcher is the account whose stored key the request's signature names by keyId (fetcherOf), unverified: the
 // documents are served to anyone, so naming a key only ever narrows the answer, and a forged keyId refuses only its own
@@ -437,8 +444,9 @@ export function featuredItemDocument(db: Db, input: DocumentRequest & { id: stri
 }
 
 // /ap/users/:username/feature_authorizations/:id (FeatureAuthorizationsController#show): the FeatureAuthorization of
-// the item `id` of the local member `username`, only while it is accepted, the member available and not blocking the
-// fetcher or its domain. Its collection is a local one's id (localCollectionUri), or a remote one's as stored while it
+// the item `id` of the local member `username`, only while it is accepted, the member available, and neither the
+// member nor the collection's owner blocks the fetcher or its domain (R45 for the owner, CollectionPolicy#show?; the
+// owner's availability is not read: docs/mastodon-deviations.md, Collections). Its collection is a local one's id (localCollectionUri), or a remote one's as stored while it
 // is not on the instance's domain (onConfiguredDomain, the domain read here), where only a local collection is (#1589's
 // D2: a restored row).
 export function featureAuthorizationDocument(
@@ -458,7 +466,7 @@ export function featureAuthorizationDocument(
 			CROSS JOIN collections c INDEXED BY ${COLLECTIONS_ID_INDEX} ON c.id = i.collection_id
 			CROSS JOIN accounts o INDEXED BY ${ACCOUNTS_ID_INDEX} ON o.id = c.account_id
 		WHERE i.id = ?1 AND i.account_id = ?2 AND i.state = 1 AND ${availableSql("i.account_id")}
-			AND (?3 IS NULL OR NOT ${blockedSql("i.account_id", "?3")})`,
+			AND (?3 IS NULL OR NOT ${blockedSql("i.account_id", "?3")}) AND ${collectionViewerSql("c", "?3")}`,
     input.id,
     member,
     fetcherOf(db, input.keyId),

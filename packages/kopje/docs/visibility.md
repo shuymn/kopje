@@ -800,10 +800,11 @@ A local account's collections are served over ActivityPub (FEP-7aa9, `src/domain
 `featured_collections` collection and its pages, a `FeaturedCollection`, a `FeaturedItem` and a member's
 `FeatureAuthorization`. Each reads R45 with the fetcher as its viewer: the remote account whose stored key the request's
 signature names by its `keyId` (unverified, since every document is also served unsigned and naming a key only narrows
-the answer), else none. A document other than an authorization is not found while its owner is unavailable, or to a
-fetcher the owner blocks or domain-blocks. An authorization is served while the collection's owner is unavailable, where
-Mastodon 4.7.7 answers 404 ([mastodon-deviations.md](mastodon-deviations.md), Collections); it is not found to a fetcher
-its member blocks or domain-blocks, and exists only while its item is accepted and its member local and available. Every
+the answer), else none. Each document is not found to a fetcher the collection's owner blocks or domain-blocks, and a
+document other than an authorization also while its owner is unavailable. An authorization is served while the
+collection's owner is unavailable, where Mastodon 4.7.7 answers 404 ([mastodon-deviations.md](mastodon-deviations.md),
+Collections); it is also not found to a fetcher its member blocks or domain-blocks, and exists only while its item is
+accepted and its member local and available. Every
 member list and count the documents give, embedded copies included, holds the accepted items whose member is available,
 so a suspended member is in none of them and its `FeaturedItem` is not found. A non-discoverable collection is served:
 `discoverable` governs listings only. Each change of a local collection is sent, signed by its owner, to the owner's

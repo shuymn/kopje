@@ -405,10 +405,10 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     }
   });
 
-  // 3-T3 (refusal). Fails if the reads pass NULL for the fetcher (the block arms never run), or the authorization drops
-  // its state test (the pending item answers 200).
+  // 3-T3 (refusal). Fails if the reads pass NULL for the fetcher (the block arms never run), the authorization drops
+  // its state test (the pending item answers 200), or it drops the owner's block arm or the member's.
   it("refuses a fetcher the owner blocks or domain-blocks, and an authorization to one its member blocks", async () => {
-    const { h, alice, bob, id, items } = await world();
+    const { h, alice, bob, erin, id, items } = await world();
     const eve = await fetcher(h, "eve", "fetch.example");
     // eve's server's instance actor, whose key the Store lists too, and a key on that server the Store does not list.
     const server = await fetcher(h, "fetch.example", "fetch.example");
@@ -433,22 +433,52 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     // Unsigned, and signed by eve, before any block.
     expect(await statuses({})).toEqual([200, 200, 200, 200, 200]);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 200]);
-    // The owner blocks eve: its documents refuse her; bob's authorization does not, and no one else is refused, her
-    // server's instance actor included.
+    // The owner blocks eve: its documents and bob's authorization of its collection refuse her (CollectionPolicy#show?),
+    // and no one else is refused, her server's instance actor included.
     await block(h.store, alice.id, eve.id);
-    expect(await statuses(eve.signature)).toEqual([404, 404, 404, 404, 200]);
+    expect(await statuses(eve.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses({})).toEqual([200, 200, 200, 200, 200]);
     expect(await statuses(server.signature)).toEqual([200, 200, 200, 200, 200]);
     await sql(h.store, "DELETE FROM blocks");
     // The owner blocks her domain: every listed key of it is refused, and a key the Store does not list names no one.
     await sql(h.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, 'fetch.example')", alice.id);
-    expect(await statuses(eve.signature)).toEqual([404, 404, 404, 404, 200]);
-    expect(await statuses(server.signature)).toEqual([404, 404, 404, 404, 200]);
+    expect(await statuses(eve.signature)).toEqual([404, 404, 404, 404, 404]);
+    expect(await statuses(server.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses(stranger)).toEqual([200, 200, 200, 200, 200]);
     await sql(h.store, "DELETE FROM domain_blocks");
+    // An account confirmed on another domain than its actor's host (canonical.example; actor and key on actor.example,
+    // the key on its actor's origin as remote-actors.ts stores keys) is covered by a block of either (inDomainSql), where
+    // Mastodon 4.7.7 reads the stored domain alone (docs/mastodon-deviations.md, Collections): the owner's refuses it
+    // every document, the member's its authorization.
+    const frank = await remoteAccount(h.store, "frank", "canonical.example");
+    await sql(h.store, "UPDATE accounts SET uri = 'https://actor.example/users/frank' WHERE id = ?", frank);
+    await sql(
+      h.store,
+      "INSERT INTO remote_keys (key_id, account_id, pem, fetched_at) VALUES ('https://actor.example/users/frank#main-key', ?, 'pem', ?)",
+      frank,
+      NOW,
+    );
+    const moved = {
+      signature: {
+        signature:
+          'keyId="https://actor.example/users/frank#main-key",algorithm="rsa-sha256",headers="(request-target)",signature="x"',
+      },
+    };
+    expect(await statuses(moved.signature)).toEqual([200, 200, 200, 200, 200]);
+    for (const domain of ["actor.example", "canonical.example"]) {
+      await sql(h.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", alice.id, domain);
+      expect(await statuses(moved.signature), domain).toEqual([404, 404, 404, 404, 404]);
+      await sql(h.store, "UPDATE domain_blocks SET account_id = ?", bob.id);
+      expect(await statuses(moved.signature), domain).toEqual([200, 200, 200, 200, 404]);
+      await sql(h.store, "DELETE FROM domain_blocks");
+    }
     // The member blocks her: only its authorization refuses her.
     await block(h.store, bob.id, eve.id);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 404]);
+    await sql(h.store, "DELETE FROM blocks");
+    // Another member's block of her refuses her nothing here.
+    await block(h.store, erin.id, eve.id);
+    expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 200]);
     // A key the Store does not list names no one: served as unsigned.
     await block(h.store, alice.id, eve.id);
     expect(await statuses(stranger)).toEqual([200, 200, 200, 200, 200]);
