@@ -271,13 +271,25 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
       return { walked, kept };
     };
     const omitted = await pages("");
-    // Today's pages: every status once, three a page, next at each page's last and prev at its first.
+    // Today's pages: every status once, three a page, next at each page's last and prev at its first; the last page,
+    // short and its window not cut, prev alone. Each status has its id, content and reblog, null on an original.
     expect(omitted.kept.flatMap(ids)).toEqual(shown);
-    type Shown = { id: string; content: string; reblog: { id: string } | null };
+    type Shown = { id: string; content: string; reblog?: { id: string } | null };
     const fields = (page: Answer<{ id: string }[]>) =>
-      (page.body as Shown[]).map(({ id, content, reblog }) => ({ id, content, reblog: reblog?.id ?? null }));
+      (page.body as Shown[]).map((status) => ({
+        id: status.id,
+        content: status.content,
+        reblog: !("reblog" in status) ? "absent" : status.reblog === null ? null : status.reblog?.id,
+      }));
     expect(omitted.kept.flatMap(fields)).toEqual(body);
-    expect(omitted.walked[0]).toMatchObject({ next: { max_id: shown[2] }, prev: { min_id: shown[0] } });
+    const chunks = Array.from({ length: Math.ceil(shown.length / 3) }, (_, i) => shown.slice(3 * i, 3 * i + 3));
+    expect(chunks.at(-1)!.length).toBeLessThan(3);
+    expect(omitted.walked.map(({ next, prev }) => ({ next, prev }))).toEqual(
+      chunks.map((chunk, i) => ({
+        next: i < chunks.length - 1 ? { max_id: chunk.at(-1) } : null,
+        prev: { min_id: chunk[0] },
+      })),
+    );
     for (const inactive of [
       "exclude_reblogs=false",
       "exclude_direct=0",
