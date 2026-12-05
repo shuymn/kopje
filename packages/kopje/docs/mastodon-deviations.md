@@ -20,9 +20,12 @@ Other documents point here rather than repeat the release.
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
-  They rise only when every feature a client switches on at the higher value is served. Mastodon v4.7.7 advertises
-  `api_versions.mastodon` 11 too; `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no
-  client switches on by it a 4.6 or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
+  They rise only when every feature a client switches on at the higher value is served. Mastodon v5.0.0 advertises
+  `api_versions.mastodon` 12, for the home timeline's `exclude_*` filters (`mastodon#40833`); Kopje serves them, with
+  the departures under "Paged status lists with request conditions", and stays at 11 until the clients that switch on
+  at 12 have been surveyed and the official iOS app has been seen to page through the short and empty pages they give.
+  `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no client switches on by it a 4.6
+  or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
   - 8, `exclude_direct` (`mastodon#37763`), with the departures under "Paged status lists with request conditions";
     from 8 the official Android and iOS apps also edit the profile through `/api/v1/profile`;
   - 9, the image descriptions of `/api/v1/profile` (`mastodon#38221`);
@@ -93,8 +96,9 @@ deletion removes, say) shows in the API without touching a route.
 - **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
   adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
   inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
-  above. Before the reference series leaves upstream support (4.7: no date in v4.7.7's `SECURITY.md`, which ends 4.6 on
-  2027-02-20), decide whether to follow a supported one.
+  above. Before the reference series leaves upstream support (5.0: no date in v5.0.0's `SECURITY.md`, which supports
+  4.7 with no date either, ends 4.6 and 4.5 on 2027-02-20 and 4.4 on 2026-12-17), decide whether to follow a supported
+  one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures
@@ -1534,6 +1538,10 @@ A pull request that fixes a gap removes the exceptions that cite it.
   these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
   surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
   (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
+- An application (`POST /api/v1/apps`, `GET /api/v1/apps/verify_credentials`) carries `vapid_key`, the instance's Web
+  Push key, which Mastodon 5.0 no longer presents there (mastodon#41859): it presents the same key only as
+  `configuration.vapid.public_key` of `/api/v2/instance`, which Kopje also serves. Both carry the same value, so a
+  client that still reads the field gets the instance's key, and one that does not ignores it. Accepted, 2026-12-06.
 - An app website longer than 2,000 UTF-8 bytes is refused at registration too (`Website is invalid`); Mastodon 4.7.5
   counts 2,000 characters (`application_extension.rb:8,17`), so it accepts a longer one that is not ASCII. The bound
   in bytes is the one a status's presentation reads (RES-3). Accepted, 2026-11-29.

@@ -27,7 +27,7 @@ import { mastodonError } from "./errors";
 import { LANGUAGES } from "./languages";
 import { avUploadActivation } from "./media-av";
 
-// /api/v1/instance and /api/v2/instance in their Mastodon 4.7.5 shapes. The payloads are frozen by a contract test.
+// /api/v1/instance and /api/v2/instance in their Mastodon 5.0.0 shapes. The payloads are frozen by a contract test.
 //
 // Clients choose APIs by these two numbers, so they are the highest at which every feature a client switches on is
 // one Kopje serves or one whose missing parts the client gets past:
@@ -43,7 +43,9 @@ import { avUploadActivation } from "./media-av";
 //     account's on its Featured tab and lets a member revoke its item, the iOS app lists them, Ice Cubes shows them on
 //     a profile and filters the two collection notification types, and Phanpy lists and opens them, resolves one by
 //     its URL, and asks for those types; 11 the avatar and header descriptions of update_credentials, and Tuba shows
-//     the display settings and writes them with PATCH /api/v1/profile.
+//     the display settings and writes them with PATCH /api/v1/profile. Mastodon 5.0 advertises 12, for home's exclude_*
+//     filters (served, with short or empty pages: docs/mastodon-deviations.md); it stays 11 until the clients that
+//     switch on at 12 are surveyed and the official iOS app is checked against those pages (#1969).
 //   - version is 4.6.1, the first release to advertise api_versions 11 (4.6.0 advertised 10). Ice Cubes reads it and
 //     switches on at 4.3 grouped notifications, the notification policy and the link timeline, all served, and nothing
 //     above 4.3; the official apps read only its major number; Phanpy reads it only when NodeInfo names the software
