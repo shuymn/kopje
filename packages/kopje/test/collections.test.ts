@@ -818,10 +818,66 @@ describe("collections: R45", () => {
       status: 403,
       body: { error: "This action is not allowed" },
     });
-    // An unavailable owner: not found by id, and listed nowhere.
+    // An unavailable owner: not found by id (where Mastodon 4.7.7 answers 403, docs/mastodon-deviations.md), nor its
+    // list (the next test).
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", T, alice.id);
     expect((await call(h, "GET", `/api/v1/collections/${open.id}`)).status).toBe(404);
-    expect(await list()).toEqual([]);
+  });
+
+  // Mastodon 4.7.7's set_account (Account.without_suspended, mastodon#41869): an unavailable owner's list is not found,
+  // with no Link, while its collections are kept.
+  it("answers 404 for the list of an owner that becomes unavailable, under both prefixes", async () => {
+    const h = await community(["alice"]);
+    const { alice } = h.users;
+    const owners = {
+      local: alice.id,
+      remote: await remoteAccount(h.store, "far"),
+      covered: await remoteAccount(h.store, "far", "blocked.example"),
+      deleted: await remoteAccount(h.store, "gone"),
+    };
+    const listed = Object.fromEntries(
+      await Promise.all(
+        Object.entries(owners).map(async ([name, owner], n) => [name, await seedCollection(h, owner, n)] as const),
+      ),
+    );
+    const answers = async (owner: string) =>
+      Promise.all(
+        PREFIXES.flatMap((prefix) => [
+          call(h, "GET", `${prefix}/accounts/${owner}/collections`),
+          call(h, "GET", `${prefix}/accounts/${owner}/collections?offset=1`),
+        ]),
+      );
+    // Listed while available, and an offset links back.
+    for (const [name, owner] of Object.entries(owners)) {
+      for (const [i, answer] of (await answers(owner)).entries()) {
+        expect(answer.status, `${name} ${i}`).toBe(200);
+        expect(answer.body.collections.map((c) => c.id)).toEqual(i % 2 === 0 ? [listed[name]] : []);
+        expect(answer.headers.get("link")?.includes('rel="prev"') ?? false).toBe(i % 2 === 1);
+      }
+    }
+    await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", T, owners.local);
+    await sql(
+      h.store,
+      "UPDATE accounts SET suspended_at = ?, suspension_source = 'account' WHERE id = ?",
+      T,
+      owners.remote,
+    );
+    await sql(
+      h.store,
+      "INSERT INTO instance_domain_blocks (domain, severity, created_at, updated_at) VALUES ('blocked.example', 'suspend', ?1, ?1)",
+      T,
+    );
+    await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", T, owners.deleted);
+    // Every owner, every prefix, with and without an offset: one comparison, so each case shows in a failure.
+    const after: Record<string, unknown[][]> = {};
+    for (const [name, owner] of Object.entries(owners)) {
+      after[name] = (await answers(owner)).map((a) => [a.status, a.text, a.headers.get("link")]);
+    }
+    const notFound = [404, '{"error":"Record not found"}', null];
+    expect(after).toEqual(
+      Object.fromEntries(Object.keys(owners).map((name) => [name, PREFIXES.flatMap(() => [notFound, notFound])])),
+    );
+    expect(await count(h, "collections")).toBe(4);
   });
 
   it("asks the member's consent: discoverable, and unlocked or followed, no block either way, local", async () => {

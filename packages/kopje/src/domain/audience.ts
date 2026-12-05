@@ -1452,7 +1452,7 @@ export function annualReportCountedSql(s: string): string {
 // account id, NULL when anonymous or app-only (Mastodon's nil current_account).
 
 // R45 (with R1): whether the collection `c` is found: its owner is available. An unavailable owner's collection is
-// found nowhere, where Mastodon shows a suspended owner's (docs/mastodon-deviations.md, "Collections").
+// found nowhere, where Mastodon 4.7.7 answers 403 by its id (docs/mastodon-deviations.md, "Collections").
 export function collectionFoundSql(c: string): string {
   return availableSql(`${c}.account_id`);
 }

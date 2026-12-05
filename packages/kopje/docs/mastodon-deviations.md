@@ -1138,9 +1138,25 @@ A pull request that fixes a gap removes the exceptions that cite it.
 (`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`, also under `/api/v1_alpha`; R45 in
 [visibility.md](visibility.md))
 
-- A collection whose owner is suspended, hidden or otherwise unavailable is not found, and an unavailable member is
-  left out of `items` and `accounts`, where Mastodon shows both: Kopje hides an unavailable account everywhere (R1).
-  Accepted, 2026-11-16.
+- An unavailable member is left out of `items` and `accounts`, where Mastodon shows it: Kopje hides an unavailable
+  account everywhere (R1). Accepted, 2026-11-16.
+- `GET /api/v1/collections/:id` of a collection whose owner is unavailable (R1: suspended, being deleted or covered by
+  a suspend domain block) answers 404 `Record not found`, where Mastodon 4.7.7 answers 403 `This action is not
+  allowed` (`CollectionPolicy#show?`, `app/policies/collection_policy.rb:9`; `concerns/api/error_handling.rb:31-33`).
+  Kopje answers an unavailable account as absent everywhere (R1), and a client shows the collection on neither answer.
+  Accepted, 2026-12-05.
+- A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) is still served while
+  the collection's owner is unavailable here, where Mastodon 4.7.7 answers 404
+  (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-29`,
+  authorizes the collection's `show?`). Mastodon's verifier (`ActivityPub::VerifyFeaturedItemService`) marks an item
+  rejected when its authorization answers 404, so a local suspension of a collection's owner would end, on other
+  servers, the memberships the local member granted; the document states only the member's own consent. Accepted,
+  2026-12-05.
+- `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable answers 200 with every
+  list empty, where Mastodon 4.7.7 answers 403 to the whole search (`ResolveURLService#process_url`,
+  `resolve_url_service.rb:31-34`, authorizes the fetched or stored collection without a rescue). A URL query is
+  answered by its lookup alone in both servers, and the API returns an empty result, as Mastodon does for a local
+  collection's URL it does not show (`#check_collection`, `:125-130`). Accepted, 2026-12-05.
 - The `Link` headers of `GET /api/v1/accounts/:id/collections` continue while a page is full, step by the page's
   limit and never carry a negative offset, where Mastodon's `next` stops after the first page (`offset * limit`), its
   links step by at most 80, and its `prev` can be negative. Accepted, 2026-11-16.

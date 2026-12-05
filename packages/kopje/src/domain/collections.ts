@@ -143,7 +143,11 @@ function foundCollection(db: Db, id: string): CollectionRow | undefined {
 // else read as Ruby's to_i reads it), unless it is unavailable (R1): Kopje features no unavailable account.
 function availableAccount(db: Db, raw: string): string | null {
   const id = routeAccountId(db, raw) ?? routeAccountId(db, storedIdOf(requestedId(raw)));
-  return id === null || db.first(`SELECT 1 AS x WHERE ${availableSql("?1")}`, id) === undefined ? null : id;
+  return id === null || !available(db, id) ? null : id;
+}
+
+function available(db: Db, id: string): boolean {
+  return db.first(`SELECT 1 AS x WHERE ${availableSql("?1")}`, id) !== undefined;
 }
 
 function mayFeature(db: Db, owner: string, member: string): boolean {
@@ -152,14 +156,15 @@ function mayFeature(db: Db, owner: string, member: string): boolean {
 
 // GET /api/v1/accounts/:account_id/collections: the account's collections R45 lists to the viewer, newest first,
 // `offset` and `limit` as Mastodon reads them (LIMIT/OFFSET over at most MAX_STORED_COLLECTIONS index entries). Null
-// for an account not found; no collections when R45 refuses its owner. `owner`: the account's id, which the links name;
-// `full`: the page holds `limit` collections, so a next page may follow.
+// for an account not found or unavailable (R1; Account.without_suspended in Mastodon 4.7.7's set_account); no
+// collections when R45 refuses the viewer. `owner`: the account's id, which the links name; `full`: the page holds
+// `limit` collections, so a next page may follow.
 export const accountCollections = optionalUserReadOperation<
   { account: string; offset: number; limit: number; present: PresentInput },
   { owner: string; collections: Collection[]; full: boolean } | null
 >((db, input, { accountId: viewer }) => {
   const owner = routeAccountId(db, input.account);
-  if (owner === null) {
+  if (owner === null || !available(db, owner)) {
     return null;
   }
   const rows =

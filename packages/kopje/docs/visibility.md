@@ -720,16 +720,16 @@ nobody. The top hashtag is a name of the owner's own counted statuses, presented
 
 ### Collections (R45)
 
-Collections (`src/domain/collections.ts`, `/api/v1/collections` and `/api/v1_alpha/collections`, Mastodon's
-`Collection` and `CollectionItem`) are a local account's lists of accounts it features. A collection is found while its
-owner is available; otherwise it is not found by its id and is listed nowhere, where Mastodon shows a suspended owner's.
-It is shown to an anonymous viewer and to any account its owner neither blocks nor domain-blocks: one the owner blocks
-gets 403 by its id and `{"collections": []}` for the owner's list. The owner's list shows only discoverable
-collections, but to the owner; a non-discoverable collection is still shown by its id. Its items, and the accounts
-`GET /api/v1/collections/:id` presents with it, are those `collectionItemShownSql` admits for the viewer: an
-unavailable member is left out where Mastodon shows it. An item of a remote owner's collection is shown only while the
-owner lists it (its `uri` set) or to its own member signed in, so a local member sees its own row at once and everyone
-else once the owner lists it, where Mastodon shows an accepted item to everyone at once (ID-6, ID-9 in
+Collections (`src/domain/collections.ts`, `/api/v1/collections` and `/api/v1_alpha/collections`, Mastodon's `Collection`
+and `CollectionItem`) are a local account's lists of accounts it features. A collection is found while its owner is
+available; otherwise it is not found by its id, where Mastodon 4.7.7 answers 403, and is listed nowhere, the owner's
+list answering 404 as Mastodon's does. It is shown to an anonymous viewer and to any account its owner neither blocks
+nor domain-blocks: one the owner blocks gets 403 by its id and `{"collections": []}` for the owner's list. The owner's
+list shows only discoverable collections, but to the owner; a non-discoverable collection is still shown by its id. Its
+items, and the accounts `GET /api/v1/collections/:id` presents with it, are those `collectionItemShownSql` admits for
+the viewer: an unavailable member is left out where Mastodon shows it. An item of a remote owner's collection is shown
+only while the owner lists it (its `uri` set) or to its own member signed in, so a local member sees its own row at once
+and everyone else once the owner lists it, where Mastodon shows an accepted item to everyone at once (ID-6, ID-9 in
 [threat-model.md](threat-model.md)).
 
 An account may be featured only with its consent (`mayFeatureSql`): its answer to the owner (`featureApprovalSql`) is
@@ -797,19 +797,21 @@ unless the owner blocks that account or its domain), or show a copy it holds to 
 
 A local account's collections are served over ActivityPub (FEP-7aa9, `src/domain/collection-documents.ts`): the
 `featured_collections` collection and its pages, a `FeaturedCollection`, a `FeaturedItem` and a member's
-`FeatureAuthorization`. Each reads R45 with the fetcher as its viewer: the remote account whose stored key the
-request's signature names by its `keyId` (unverified, since every document is also served unsigned and naming a key
-only narrows the answer), else none. A document is not found while its owner is unavailable, or to a fetcher the owner
-blocks or domain-blocks; an authorization is not found to a fetcher its member blocks or domain-blocks, and exists only
-while its item is accepted and its member local and available. Every member list and count the documents give,
-embedded copies included, holds the accepted items whose member is available, so a suspended member is in none of
-them and its `FeaturedItem` is not found. A non-discoverable collection is served: `discoverable` governs listings
-only. Each change of a local collection is sent, signed by its owner, to the owner's followers and the collection's
-pending and accepted remote members (R23: an `Update` is content, an `Add` or `Remove` other): its `Add`, `Update`
-and `Remove`, and the `Add` and `Remove` of an item, the `Remove` also to the item's member, and recorded too when a
-member revokes its item or a block takes it out. A block's `Remove` goes to the members from the block on and to the
-owner's followers as a collection job reads them after it (as Mastodon's `CollectionRawDistributionWorker`), after the
-item's `Add` in every lane. Its `Add` and `Update` embed the same projection; a suspension sends nothing.
+`FeatureAuthorization`. Each reads R45 with the fetcher as its viewer: the remote account whose stored key the request's
+signature names by its `keyId` (unverified, since every document is also served unsigned and naming a key only narrows
+the answer), else none. A document other than an authorization is not found while its owner is unavailable, or to a
+fetcher the owner blocks or domain-blocks. An authorization is served while the collection's owner is unavailable, where
+Mastodon 4.7.7 answers 404 ([mastodon-deviations.md](mastodon-deviations.md), Collections); it is not found to a fetcher
+its member blocks or domain-blocks, and exists only while its item is accepted and its member local and available. Every
+member list and count the documents give, embedded copies included, holds the accepted items whose member is available,
+so a suspended member is in none of them and its `FeaturedItem` is not found. A non-discoverable collection is served:
+`discoverable` governs listings only. Each change of a local collection is sent, signed by its owner, to the owner's
+followers and the collection's pending and accepted remote members (R23: an `Update` is content, an `Add` or `Remove`
+other): its `Add`, `Update` and `Remove`, and the `Add` and `Remove` of an item, the `Remove` also to the item's member,
+and recorded too when a member revokes its item or a block takes it out. A block's `Remove` goes to the members from the
+block on and to the owner's followers as a collection job reads them after it (as Mastodon's
+`CollectionRawDistributionWorker`), after the item's `Add` in every lane. Its `Add` and `Update` embed the same
+projection; a suspension sends nothing.
 
 ## Filters
 

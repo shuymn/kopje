@@ -8,6 +8,12 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /api/v1/accounts/:id/collections` (also under `/api/v1_alpha`) answers 404 `Record not found` for an account
+  that is suspended, being deleted or covered by a suspend domain block, as Mastodon 4.7.7 does (mastodon#41869). It
+  answered 200 with an empty list (#1968).
+
 ## [0.10.3] - 2026-12-05
 
 A patch release, published under the npm dist-tag `latest`. A status's or a quote's stamp `Delete` that a Mastodon
