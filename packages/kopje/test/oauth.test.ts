@@ -1381,6 +1381,34 @@ describe("response_mode and lang", () => {
       expect(await response.text()).toBe(plain);
     }
   });
+
+  // Mastodon first shows a signed-in user a page to sign out and continue for `login` and `create`
+  // (oauth/authorizations_controller.rb require_reauth!); Kopje's user is signed in by Access, so the page is the one
+  // without `prompt`, its headers and form the same.
+  it("shows the same consent page for prompt login, create, an unknown value and a repeat", async () => {
+    const h = await withAlice();
+    const app = await registerApp(h);
+    const assertion = await h.team.assertion();
+    const headers = { "cf-access-jwt-assertion": assertion };
+    const plainResponse = await h.request(authorizeUrl(app, []), { headers });
+    const plainHeaders = [...plainResponse.headers];
+    const plain = await plainResponse.text();
+    for (const prompt of [
+      [["prompt", "login"]],
+      [["prompt", "create"]],
+      [["prompt", "bogus"]],
+      [
+        ["prompt", "login"],
+        ["prompt", "create"],
+      ],
+    ] as [string, string][][]) {
+      const label = JSON.stringify(prompt);
+      const response = await h.request(authorizeUrl(app, prompt), { headers });
+      expect(response.status, label).toBe(200);
+      expect([...response.headers], label).toEqual(plainHeaders);
+      expect(await response.text(), label).toBe(plain);
+    }
+  });
 });
 
 const challenge = (description: string, error = "invalid_token") =>

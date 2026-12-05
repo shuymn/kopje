@@ -484,6 +484,8 @@ export const authorizationServerMetadata: ApiHandler = (c) => {
       service_documentation: "https://docs.joinmastodon.org/",
       // Not RFC 7591 dynamic client registration: Mastodon's own app registration, under Mastodon's name for it.
       app_registration_endpoint: `${origin}/api/v1/apps`,
+      // `prompt` is not read: no forced re-authentication and no sign-up (app/authorize.tsx).
+      prompt_values_supported: [],
     }),
   );
 };
