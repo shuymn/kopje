@@ -1564,6 +1564,15 @@ A pull request that fixes a gap removes the exceptions that cite it.
   a matching token of the user and `force_login` is not true (`oauth/authorizations_controller.rb:20-22`; Doorkeeper
   5.9.9 `authorizations_controller.rb:39-47,85-99`), and always for its own web app (`skip_authorization`,
   `config/initializers/doorkeeper.rb:175-177`). Accepted, 2026-11-29.
+- `prompt` is not read, the metadata's `prompt_values_supported` is empty and `/api/v2/instance`'s
+  `registrations.oauth` is false: nobody signs up through an app (MD-1), and Cloudflare Access, not Kopje, signs the
+  user in, so Kopje cannot ask for a new sign-in. With a user signed in to Access, `prompt=login` and `prompt=create`
+  show the consent page as without them. Mastodon 5.0 first shows a signed-in user a page to sign out and continue for
+  either, and sends a signed-out user to its registration page for `create`, where its registration policy applies
+  (`oauth/authorizations_controller.rb:38-61`), lists both in
+  `prompt_values_supported` (`app/presenters/oauth_metadata_presenter.rb:72-74`) and gives `registrations.oauth` true
+  (`app/serializers/rest/instance_serializer.rb:145`). A user not signed in to Access meets its sign-in first, as for
+  every authorization. Accepted, 2026-11-29.
 - `response_mode` `query`, `fragment` and `form_post` are accepted and every answer goes in the query, as Mastodon's
   rendered consent form answers them: the form carries no mode. A decision posted directly with `fragment` or
   `form_post` is also answered in the query, where Doorkeeper would honour the mode, as Mastodon does when it skips the
