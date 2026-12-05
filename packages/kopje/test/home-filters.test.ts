@@ -336,6 +336,10 @@ describe("exclude_quotes", () => {
     await received(t, carol, remove(carol, revoked.stamp));
     const tombstone = mastodonNote(bob, { quote: { type: "Tombstone" } });
     await received(t, bob, create(bob, tombstone));
+    // A Tombstone naming the status itself is a deleted quote all the same (no self-reference rule for a Tombstone).
+    const selfTombstone = mastodonNote(bob);
+    selfTombstone.quote = { type: "Tombstone", id: selfTombstone.id };
+    await received(t, bob, create(bob, selfTombstone));
     const legacy = mastodonNote(bob, { _misskey_quote: accepted.target.id });
     await received(t, bob, create(bob, legacy));
     const boost = announce(bob, accepted.quote.id);
@@ -363,6 +367,7 @@ describe("exclude_quotes", () => {
       rejected: rejected.quote.id,
       revoked: revoked.quote.id,
       deleted: tombstone.id,
+      deletedSelf: selfTombstone.id,
       legacy: legacy.id,
     };
     expect(Object.entries(quotes).map(([state, uri]) => [state, row(uri).state])).toEqual([
@@ -371,6 +376,7 @@ describe("exclude_quotes", () => {
       ["rejected", "rejected"],
       ["revoked", "revoked"],
       ["deleted", "deleted"],
+      ["deletedSelf", "deleted"],
       ["legacy", "pending"],
     ]);
     expect(row(legacy.id).legacy).toBe(1);
