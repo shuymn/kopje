@@ -113,15 +113,16 @@ partial index `status_mentions_requires_mention` of the mentions in direct and l
 author (`status_mentions.requires_mention` and `author_id`, which the writers of `status_mentions` copy from the status,
 migration `0008_status_mentions_requires_mention`), and the followed hashtags' streams. An account the rule rejects as
 a whole (unavailable, blocking the viewer, filtered by them) has no stream. The rule, the follow's options,
-`homeFilterSql` and, on home, the request's `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and
-`exclude_replies` then apply to the window's candidates. Mastodon filters home as statuses arrive, and 5.0 applies the
-`exclude_*` to its whole cached feed; Kopje filters it as it is read, so a page whose window holds mostly what the
-filters leave out is short or empty, and, when the window was cut, its next link moves on past the window. A followed
-account's direct and limited statuses to others are never read, and neither are the viewer's mentions in public,
-unlisted and private statuses or by accounts they do not follow. The number of streams is the number of accounts the
-viewer follows (a list's active members are among them): the viewer's own choice, not data others control, and not a
-hard bound. The follow API has Mastodon's `FollowLimitValidator` as an admission rule on the viewer's own follows: a new
-follow or request is refused (422) once the viewer has 7,500 accepted follows, or past that 1.1 times their followers
+`homeFilterSql` and, on home, the request's `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and `exclude_replies`
+then apply to the window's candidates. Mastodon filters home as statuses arrive, and 5.0 applies the `exclude_*` to its
+cached feed within the cursor range; Kopje filters it as it is read, so a page whose window holds mostly what the
+filters leave out is short or empty, and, when the window was cut and byte admission did not cut the page, its link in
+the direction of travel (`next`, or `prev` for `min_id`) moves on past the window. A followed account's direct and
+limited statuses to others are never read, and neither are the viewer's mentions in public, unlisted and private
+statuses or by accounts they do not follow. The number of streams is the number of accounts the viewer follows (a list's
+active members are among them): the viewer's own choice, not data others control, and not a hard bound. The follow API
+has Mastodon's `FollowLimitValidator` as an admission rule on the viewer's own follows: a new follow or request is
+refused (422) once the viewer has 7,500 accepted follows, or past that 1.1 times their followers
 (`test/follow-limit.test.ts`). Pending requests do not count and may all be accepted later, authorizing a request or a
 Move's follower transfer is not limited, and the ratio grows with followers, so the rule keeps the windows near 7,500
 only for an account that follows through the API and has few followers.
