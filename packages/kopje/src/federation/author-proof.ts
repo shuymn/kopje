@@ -1,4 +1,4 @@
-import { type DocumentLoader, verifyJsonLd, verifyObject } from "@fedify/fedify";
+import { type DocumentLoader, preloadedContexts, verifyJsonLd, verifyObject } from "@fedify/fedify";
 import { Delete } from "@fedify/vocab";
 
 import { SIGNATURE_VALUE_MAX } from "../domain/activities";
@@ -11,12 +11,13 @@ import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor
 // Delete with always_sign) or an FEP-8b32 Object Integrity Proof, which Fedify verifies. A body is considered only in
 // one of the closed forms below (PROFILES), taken from its sender's source: its @context deep-equal to the profile's
 // (or, as Mastodon forwards it, one release line's MASTODON_NAMED_CONTEXTS and an object of MASTODON_CONTEXT_TERMS
-// alone), every URL in it preloaded, and every key at every level one the sender writes. In that form the body's
-// JSON-LD meaning is its literal JSON, so what Fedify verifies is what Kopje reads: no inline term can nest, drop,
-// alias or redefine a key (`@nest`, `null`, `proof`, `type`), and no context resolves differently between verification
-// and parsing. Any other form, a relayed Delete from Misskey or from a Mastodon release with another context included,
-// is answered as a proof that does not verify (docs/mastodon-deviations.md): relayed, dropped with 202 (inbound.ts
-// relayed, proof-invalid); the author's own Delete applies as unproven and forwards nothing (inbound.ts proveDelete).
+// alone that together define every key, definesEveryKey), every URL in it preloaded, and every key at every level one
+// the sender writes. In that form the body's JSON-LD meaning is its literal JSON, so what Fedify verifies is what Kopje
+// reads: no inline term can nest, drop, alias or redefine a key (`@nest`, `null`, `proof`, `type`), and no context
+// resolves differently between verification and parsing. Any other form, a relayed Delete from Misskey or from a
+// Mastodon release with another context included, is answered as a proof that does not verify
+// (docs/mastodon-deviations.md): relayed, dropped with 202 (inbound.ts relayed, proof-invalid); the author's own Delete
+// applies as unproven and forwards nothing (inbound.ts proveDelete).
 //   - A Mastodon signature's `expires` (LinkedDataSignature#sign! writes it from 4.7.0) is judged at the instant the
 //     request reached the inbox (OPS-1): one earlier does not prove, as Mastodon's verify_actor! refuses a past one.
 //     Fedify covers it with the signature but compares it with no clock.
@@ -243,6 +244,37 @@ function isForwardedContext(context: unknown): boolean {
   );
 }
 
+// The terms each of MASTODON_NAMED_CONTEXTS defines, from its preloaded document (keywords aside).
+const NAMED_TERMS: ReadonlyMap<string, readonly string[]> = new Map(
+  MASTODON_NAMED_CONTEXTS.flat().map((url) => {
+    const context: unknown = (preloadedContexts[url] as Json | undefined)?.["@context"];
+    const objects = (Array.isArray(context) ? context : [context]).filter(isJson);
+    return [url, objects.flatMap((object) => Object.keys(object).filter((term) => !term.startsWith("@")))];
+  }),
+);
+
+// Whether a forwarded body's @context (isForwardedContext) defines every key of the body and of its embedded object,
+// and each one's type. ActivityStreams' `@vocab` is `_:`, so an undefined key is a blank-node predicate, which Mastodon
+// 4.7.7 refuses when it canonicalizes a relayed body (JsonLdHelper#canonicalize, safe: true) and Fedify's verifier
+// drops from the graph it hashes. A forwarded LD-signed Delete whose @context leaves one of its keys undefined is not
+// proven, as in Mastodon 4.7.7. An undefined type becomes a blank node, which 4.7.7 accepts; no forwarder writes one
+// (its compaction writes the full IRI of a type full_context leaves undefined, which no profile admits), and a type
+// whose meaning is a blank node is refused too.
+function definesEveryKey(json: Json): boolean {
+  const defined = new Set(
+    (json["@context"] as unknown[]).flatMap((entry) =>
+      typeof entry === "string" ? (NAMED_TERMS.get(entry) ?? []) : isJson(entry) ? Object.keys(entry) : [],
+    ),
+  );
+  return [json, json.object]
+    .filter(isJson)
+    .every(
+      (node) =>
+        Object.keys(node).every((key) => key.startsWith("@") || defined.has(key)) &&
+        (typeof node.type !== "string" || defined.has(node.type)),
+    );
+}
+
 // The profile `json` is in exactly, and its literal object id; null when it is in none.
 function profileOf(json: Json): { profile: Profile; object: string } | null {
   for (const profile of Object.values(PROFILES)) {
@@ -256,7 +288,8 @@ function profileOf(json: Json): { profile: Profile; object: string } | null {
       json.type !== "Delete" ||
       typeof json.id !== "string" ||
       typeof json.actor !== "string" ||
-      !profile.extra.every((k) => json[k] === undefined || isAddress(json[k]))
+      !profile.extra.every((k) => json[k] === undefined || isAddress(json[k])) ||
+      (profile.context === "forwarded" && !definesEveryKey(json))
     ) {
       continue;
     }

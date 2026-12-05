@@ -337,9 +337,12 @@ against their own instance. TLS is assumed between all parties.
   `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
   `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
   webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
-  types a profile body cannot have). Mastodon 5.0 forwards a `Delete` its author sent it as received, in the author's
-  profile, and one it received from another server with a verified LD signature as that compaction without
-  `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an FEP-8b32 proof it forwards as
+  types a profile body cannot have); together they define every key of the body and of its embedded object, and each
+  one's type, so that none is a blank-node term activitystreams' `@vocab` gives and Fedify's verifier drops (a
+  forwarded LD-signed Delete whose @context leaves one of its keys undefined is not proven, as in Mastodon 4.7.7,
+  `definesEveryKey`). Mastodon 5.0 forwards a `Delete` its author sent it as received, in the author's profile, and
+  one it received from another server with a verified LD signature as that compaction without `patch_for_forwarding!`,
+  its `to` the single value `as:Public`; one it received with an FEP-8b32 proof it forwards as
   received, which a profile admits only in a proved sender's form (a proof with `expires`, or beside an LD signature,
   is in none). A Mastodon before 4.5.10, whose
   `full_context` lacks the stamp's terms, forwards Mastodon's stamp `Delete` without its signature
@@ -391,7 +394,9 @@ against their own instance. TLS is assumed between all parties.
   with `expires`, which Fedify accepts, refused, and no verifier run for an `mldsa44-jcs-2024` proof; an `expires`
   changed, added or removed after signing refused by Fedify and by Kopje; Mastodon's and Kopje's stamp `Delete`s in the
   forwarded form passing under each release's context, and refused with a key added to the object or a `cc`, another
-  object type, the other sender's signature form or a redefined stamp term; no allowed term, nor any term webfinger or
+  object type, the other sender's signature form or a redefined stamp term; a forwarded status or stamp `Delete` whose
+  `@context` leaves `atomUri`, `interactingObject` or the type `QuoteAuthorization` undefined refused, signed as such
+  so that Fedify accepts it, and proven with the term defined; no allowed term, nor any term webfinger or
   cid/v1 defines, that is or aliases a decision term; no network fetch while verifying, and an actor document naming a
   context that is not preloaded refused; the request's shared context cache is not observed by a test; both proof forms
   by an actor whose `icon` and `followers` are typed `Document`, relayed and applied, and as its own `Delete` proven and

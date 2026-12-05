@@ -723,6 +723,24 @@ describe("a Delete a Mastodon forwards (ID-1)", () => {
     }
   });
 
+  // Each signed in its forwarded form, so that Fedify alone accepts it (its verifier drops the undefined key's statement
+  // from the graph it hashes, as the signer did); the same body with the term defined proves.
+  it.each([
+    ["a status Delete whose @context leaves atomUri undefined, as Mastodon 4.7.7", "atomUri", false],
+    ["a stamp Delete whose @context leaves interactingObject undefined, as Mastodon 4.7.7", "interactingObject", true],
+    ["a stamp Delete whose @context leaves its object's type QuoteAuthorization undefined", "QuoteAuthorization", true],
+  ] as const)("refuses a forwarded %s", async (_name, term, isStamp) => {
+    const { bob, status } = await world();
+    const stamp = STAMP(bob, status);
+    const body = isStamp ? mastodonStampDelete(bob, stamp) : mastodonDelete(bob, status);
+    const object = isStamp ? stamp.uri : status;
+    const { [term]: _left, ...without } = EXTENSIONS_46;
+    const named = MASTODON_47_FORWARDED_CONTEXT.slice(0, -1);
+    const sign = (extensions: Json) => mastodon47Signed(forwarded(body, [...named, extensions]), bob, { unsafe: true });
+    expect(await proves(await sign(EXTENSIONS_46), bob, object)).toBe(true);
+    await refused(await sign(without), bob, object);
+  });
+
   it("passes under each definition any release gave a term, under the 4.5 and the 4.7 sequences", async () => {
     const { bob, status } = await world();
     const signed = await mastodonSigned(mastodonDelete(bob, status), bob);

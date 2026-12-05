@@ -107,7 +107,7 @@ export function signTime(epochMs: number): string {
 export async function mastodon47Signed(
   json: Json,
   signer: TestActor,
-  options: { created?: string; expires?: string | number } = {},
+  options: { created?: string; expires?: string | number; unsafe?: true } = {},
 ): Promise<Json> {
   const { signature: _signature, ...body } = json;
   const created = options.created ?? signTime(NOW);
@@ -117,6 +117,9 @@ export async function mastodon47Signed(
       algorithm: "RDFC-1.0",
       format: "application/n-quads",
       documentLoader: contexts,
+      // unsafe: canonicalized as Mastodon before 4.7.7 signs, dropping a statement it cannot express (an undefined
+      // key's blank-node predicate) where safe mode refuses the body.
+      ...(options.unsafe === true ? { safe: false } : {}),
     });
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
     return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
