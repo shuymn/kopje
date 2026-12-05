@@ -169,6 +169,37 @@ describe("an Update(Person) embedding its actor, signed with a fresh key (ID-1)"
     ]);
   });
 
+  // mastodon#41659: Mastodon 4.7.7 reads a single PropertyValue object as a list of one (remote-field-links.ts arms its
+  // link), through the Worker's fetch and parse of the document and of an embedded actor alike.
+  const field = (href: string) => ({ type: "PropertyValue", name: "Site", value: `<a href="${href}">${href}</a>` });
+  const links = async (t: Setup, actor: TestActor) =>
+    (
+      await sql<{ links: string }>(
+        t.store,
+        "SELECT r.links FROM remote_field_links r JOIN accounts a ON a.id = r.account_id WHERE a.uri = ?",
+        actor.uri,
+      )
+    ).map((r) => JSON.parse(r.links) as unknown);
+
+  it("tracks the link of a single-object attachment in a fetched document", async () => {
+    const t = await setup();
+    const bob = await mastodonActor(t.web, "bob");
+    // His first activity here fetches his document.
+    t.web.serve(bob.uri, { ...bob.document, attachment: field("https://a.example/") });
+    await followed(t, bob);
+    expect(t.web.fetched).toContain(bob.uri);
+    expect(await links(t, bob)).toEqual([[[0, "https://a.example/", null, 0]]]);
+  });
+
+  it("tracks the link of a single-object attachment in an embedded actor", async () => {
+    const { t, bob } = await bobWorld();
+    expect(await links(t, bob)).toEqual([]);
+    const update = updateOf(bob, embedded(bob, { attachment: field("https://b.example/") }));
+    expect(await receive(t, bob, update)).toMatchObject({ status: 202, reason: "actor-updated" });
+    expect(t.web.fetched).toEqual([]);
+    expect(await links(t, bob)).toEqual([[[0, "https://b.example/", null, 0]]]);
+  });
+
   it("applies an embedded actor whose header is a Document (#1672)", async () => {
     const { t, bob } = await bobWorld();
     const update = updateOf(
