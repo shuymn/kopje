@@ -43,7 +43,7 @@ Other documents point here rather than repeat the release.
   descriptions of emoji (320,000) or beside three long links in each post (R about 281,000); a post without a quote is
   sent with four descriptions of emoji (160,000, R about 70,000) while its boost is not (R about 108,000), and skipped
   with four of U+0001 (280,000). A moderation warning whose account has its fields and texts at their limits (about
-  336,000 bytes) and an announcement near its derived maximum (497,996) are skipped too, as are events whose statuses
+  336,000 bytes) and an announcement near its derived maximum (498,046) are skipped too, as are events whose statuses
   are near their stored bounds (remote statuses, or content filled by mentions). The figures are pinned by
   `test/streaming/public.test.ts` and `test/status-bounds.test.ts`, the skips of a notification and an announcement with
   their REST reads by `test/streaming/public.test.ts` and `test/streaming/announcements.test.ts`. Accepted, 2026-11-15,

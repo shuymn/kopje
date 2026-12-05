@@ -12,6 +12,11 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 
 - `/api/v1/preferences` reports `displaying:own:boosts` and `displaying:own:posts`, both true: home shows the user's
   own posts and boosts ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Home and lists").
+- Mastodon 5.0's new fields: `configuration.collections` in `/api/v2/instance` (the limits a local collection is held
+  to), `state` on the `CredentialAccount` of `verify_credentials` and `update_credentials` (always functional, for
+  an account that passes the credential checks), and `reactions_allowed: true` on announcements, in REST and on the
+  `user` stream. `verify_credentials` reads `allow_nonfunctional` and a follow reads `ref`; a well-formed value of
+  either changes nothing.
 
 ### Changed
 

@@ -49,6 +49,7 @@ describe("GET /api/v1/announcements", () => {
       "all_day",
       "published_at",
       "updated_at",
+      "reactions_allowed",
       "read",
       "mentions",
       "statuses",
@@ -70,6 +71,7 @@ describe("GET /api/v1/announcements", () => {
       all_day: true,
       published_at: created.published_at,
       updated_at: created.updated_at,
+      reactions_allowed: true,
       read: false,
       mentions: [
         { id: h.users.bob.id, username: "bob", url: "https://kopje.test/@bob", acct: "bob" },

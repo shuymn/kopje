@@ -90,7 +90,8 @@ type Reaction = { name: string; count: number; me?: boolean; url?: string; stati
 type AnnouncementTag = { name: string; url: string };
 
 // REST::AnnouncementSerializer (app/serializers/rest/announcement_serializer.rb), in its key order; `read` only with a
-// viewer. `statuses` is always empty (MD-4).
+// viewer. `statuses` is always empty (MD-4). `reactions_allowed` (Mastodon 5.0) is always true: Mastodon makes it false
+// only under DISABLE_ANNOUNCEMENT_REACTIONS, and Kopje always serves reactions.
 export type Announcement = {
   id: string;
   content: string;
@@ -99,6 +100,7 @@ export type Announcement = {
   all_day: boolean;
   published_at: string;
   updated_at: string;
+  reactions_allowed: true;
   read?: boolean;
   mentions: AnnouncementMention[];
   statuses: never[];
@@ -339,6 +341,7 @@ function presentAnnouncement(
     all_day: row.all_day === 1,
     published_at: row.published_at ?? row.created_at,
     updated_at: row.updated_at,
+    reactions_allowed: true as const,
     ...(options.viewer === null ? {} : { read: options.read === true }),
     mentions: parts.mentions,
     statuses: [],
