@@ -116,15 +116,15 @@ a whole (unavailable, blocking the viewer, filtered by them) has no stream. The 
 `homeFilterSql` and, on home, the request's `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and
 `exclude_replies` then apply to the window's candidates. Mastodon filters home as statuses arrive, and 5.0 applies the
 `exclude_*` to its whole cached feed; Kopje filters it as it is read, so a page whose window holds mostly what the
-filters leave out is short or empty, and its next link moves on past the window. A followed account's direct and
-limited statuses to others are never read, and neither are the viewer's mentions in public, unlisted and private
-statuses or by accounts they do not follow. The number of streams is the number of accounts the viewer follows (a
-list's active members are among them): the viewer's own choice, not data others control, and not a hard bound. The
-follow API has Mastodon's `FollowLimitValidator` as an admission rule on the viewer's own follows: a new follow or
-request is refused (422) once the viewer has 7,500 accepted follows, or past that 1.1 times their followers
-(`test/follow-limit.test.ts`). Pending requests do not count and may all be accepted later,
-authorizing a request or a Move's follower transfer is not limited, and the ratio grows with followers, so the rule
-keeps the windows near 7,500 only for an account that follows through the API and has few followers.
+filters leave out is short or empty, and, when the window was cut, its next link moves on past the window. A followed
+account's direct and limited statuses to others are never read, and neither are the viewer's mentions in public,
+unlisted and private statuses or by accounts they do not follow. The number of streams is the number of accounts the
+viewer follows (a list's active members are among them): the viewer's own choice, not data others control, and not a
+hard bound. The follow API has Mastodon's `FollowLimitValidator` as an admission rule on the viewer's own follows: a new
+follow or request is refused (422) once the viewer has 7,500 accepted follows, or past that 1.1 times their followers
+(`test/follow-limit.test.ts`). Pending requests do not count and may all be accepted later, authorizing a request or a
+Move's follower transfer is not limited, and the ratio grows with followers, so the rule keeps the windows near 7,500
+only for an account that follows through the API and has few followers.
 
 A list (`src/domain/lists.ts`) belongs to a local account and holds the owner or accounts the owner follows or has asked
 to follow (Mastodon's `ListAccount#validate_relationship`). A member leaves the owner's lists when that follow ends,
@@ -1321,7 +1321,7 @@ limit, 40); statuses page by 20 and at most 40, accounts and notifications by 40
 | Read                                 | Window                                                                                                                          | What its candidates may hide                                                                        |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | home                                 | `streamWindow` per followed account, mention stream, own and followed hashtag; merged `readWindow`                              | availability of a boosted original, filters, follow options, home filter, the request's `exclude_*` |
-| list timeline                        | `streamWindow` per active member; merged `readWindow`                                                                           | as home                                                                                             |
+| list timeline                        | `streamWindow` per active member; merged `readWindow`                                                                           | availability of a boosted original, filters, follow options, home filter; no `exclude_*`            |
 | public timeline                      | `readWindow`, on `statuses_public`                                                                                              | availability, the viewer's filters, a blocking author                                               |
 | hashtag timeline                     | `streamWindow` per name (at most five), on `status_tags_public`; merged `readWindow`; with conditions, walked                   | as the public timeline                                                                              |
 | link timeline                        | `readWindow` of the link's public copies, on `status_cards_public_link`                                                         | availability, discoverable and moved authors, the viewer's filters                                  |

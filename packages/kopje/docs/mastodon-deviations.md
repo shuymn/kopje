@@ -2174,13 +2174,14 @@ R38 in [visibility.md](visibility.md))
 - The `Link` of `GET /api/v1/accounts/:id/statuses` keeps `exclude_direct`, as it keeps every other parameter, so the
   next page leaves direct posts out too. Mastodon's drops it (`AccountStatusesFilter::KEYS` lacks it), so its next page
   lists them.
-- `GET /api/v1/timelines/home` with `exclude_direct`, `exclude_reblogs`, `exclude_quotes` or `exclude_replies`
-  applies them to the same merged window a page without them reads, as it applies the follow's options and the home
-  filter ([visibility.md](visibility.md), "Read bounds"). A page whose window holds fewer passing statuses than `limit`
-  is short or empty, and its `Link` continues from the window's last entry (`prev` from its first, on an empty page).
-  Mastodon 5.0 filters its whole cached feed, at most 800 entries, and answers a full page from it (`Feed#from_redis`).
-  Clients that page by `Link` reach every status; one that stops at a short or empty page stops early. Accepted,
-  2026-12-06.
+- `GET /api/v1/timelines/home` with `exclude_direct`, `exclude_reblogs`, `exclude_quotes` or `exclude_replies` applies
+  them to the same merged window a page without them reads, as it applies the follow's options and the home filter
+  ([visibility.md](visibility.md), "Read bounds"). A page whose window holds fewer passing statuses than `limit` is
+  short or empty. When its window was cut, its `Link` continues in the direction of travel from the window's last entry,
+  not the page's last status, and an empty page links back from the window's first entry. Mastodon 5.0 filters its whole
+  cached feed, at most 800 entries, and answers up to `limit` matching entries within the cursor range, linking both
+  ways from a nonempty page (`Feed#from_redis`). Clients that page by `Link` reach every status; one that stops at a
+  short or empty page stops early. Accepted, 2026-12-06.
 - Home's `exclude_replies` leaves out every reply (`in_reply_to_uri IS NULL`). Mastodon 5.0 keeps a reply whose
   `in_reply_to_id` is null or equals the viewer's account id (`feed.rb:30`), so it shows a reply whose parent was
   deleted after it arrived, a reply reaching home through a followed hashtag whose parent it never fetched, the
@@ -2190,8 +2191,9 @@ R38 in [visibility.md](visibility.md))
   value and a bare name do not exclude. Mastodon 5.0 excludes on any value but a bare name, `exclude_reblogs=false`
   and `exclude_reblogs=` included.
 - Home's `exclude_quotes` leaves out a status with a quote in any state, and keeps a boost of a quote, as Mastodon 5.0
-  does; it shows a status whose quote property names no http(s) URI, or names the status itself, for which Kopje stores
-  no quote and Mastodon does (until that ingestion gap is closed).
+  does; it shows a status whose quote property is a nonblank, non-Tombstone reference naming no http(s) URI, or names
+  the status itself, for which Kopje stores no quote and Mastodon does (until that ingestion gap is closed). A Tombstone
+  quote, with or without an id, is stored as a deleted quote and left out.
 
 ### Notification policy
 

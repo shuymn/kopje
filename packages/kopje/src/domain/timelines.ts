@@ -297,8 +297,9 @@ function followedAuthorSql(author: string): string {
 // has no streams. A status in more than one stream is shown once. Mentions by accounts the viewer does not follow, or
 // in public, unlisted and private statuses, are never read, and neither are a hashtag's statuses that are not public.
 // The followed hashtags are capped (MAX_FOLLOWED_TAGS in tags.ts).
-// The request's exclude_* (homeRequestSql) narrow the same candidates beside the follow's options: the window is the
-// one an unfiltered page reads, so a page they thin is short or empty and its Link moves on past the window.
+// The request's exclude_* (homeRequestTerms) narrow the same candidates beside the follow's options: the window is the
+// one an unfiltered page reads, so a page they thin is short or empty and, when the window was cut, its Link moves on
+// past the window.
 export const homeTimeline = userReadOperation<
   { page: PageQuery; present: PresentInput; exclude?: HomeExclusions },
   Page<Status>
