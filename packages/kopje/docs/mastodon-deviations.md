@@ -946,12 +946,12 @@ A pull request that fixes a gap removes the exceptions that cite it.
   store. Mastodon checks at every full processing of an account that is not suspended and holds a verifiable field
   not yet verified (`process_account_service.rb:92-97,336-338`, `account/field.rb:35-55`). Only the first 4 shown
   fields whose value is a link are tracked and shown verified, of the 16 shown (Mastodon checks up to 50). A field is a
-  candidate only when the actor's `attachment` is an array and its `type` exactly `PropertyValue` (Mastodon's
-  `property_values`), and its original value, of at most 2,047 bytes with no NUL, is one lowercase `<a>` with
-  double-quoted, distinct attributes separated by HTML whitespace, text and `<span>`s of text only, no character
-  reference but `&amp;`, whose href (at most 1,016 bytes of printable ASCII, none of ``"<>\^`{|}``) equals its text and
-  passes the local accounts' rule (Profile credentials) (`test/field-verification.test.ts` lists what Mastodon accepts
-  beyond this).
+  candidate only when it is an object of the actor's `attachment` (one object read as a list of one) whose `type` is
+  exactly `PropertyValue`, as Mastodon 4.7.7's `property_values` reads it, and its original value, of at most 2,047
+  bytes with no NUL, is one lowercase `<a>` with double-quoted, distinct attributes separated by HTML whitespace, text
+  and `<span>`s of text only, no character reference but `&amp;`, whose href (at most 1,016 bytes of printable ASCII,
+  none of ``"<>\^`{|}``) equals its text and passes the local accounts' rule (Profile credentials)
+  (`test/field-verification.test.ts` lists what Mastodon accepts beyond this).
 - A remote verified time is kept while the href and the link back stay, where Mastodon schedules a check of each
   verifiable field at every full processing of an account that is not suspended (so a revoked rel=me goes unnoticed
   until the href or the profile URL changes); an unverified link is checked again at a store at most once a day; a

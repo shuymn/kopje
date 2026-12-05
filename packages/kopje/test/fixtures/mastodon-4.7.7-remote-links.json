@@ -198,9 +198,8 @@
           "name": "a",
           "value": "<a href=\"https://x.test/\">https://x.test/</a>"
         },
-        "links": [],
-        "reason": "a single object: attachment is not an Array",
-        "overAcceptance": true
+        "links": [0],
+        "reason": "a single object is read as an array of one (as_array)"
       },
       {
         "attachment": [

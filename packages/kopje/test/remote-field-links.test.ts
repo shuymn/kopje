@@ -106,7 +106,7 @@ describe("arming remote field links at a store", () => {
   it("follows the attachment cases of the pinned Mastodon fixture, the over-acceptance ones refused", async () => {
     type Attachment = { attachment: unknown; links: number[]; reason: string; overAcceptance?: true };
     const cases = (remote as { attachments: { cases: Attachment[] } }).attachments.cases;
-    expect(cases.filter((c) => c.overAcceptance === true)).toHaveLength(3);
+    expect(cases.filter((c) => c.overAcceptance === true)).toHaveLength(2);
     for (const { attachment, links, reason } of cases) {
       const w = await world();
       await w.put(actor(attachment));
@@ -260,6 +260,31 @@ describe("arming remote field links at a store", () => {
     expect(statements).toBeLessThanOrEqual(4);
     expect(await w.links()).toEqual([[0, A, null, 0]]);
     expect(await w.links(target)).toEqual([[0, B, null, 0]]);
+  });
+
+  it("tracks the link of a single-object attachment an Update(Person) embeds, as Mastodon 4.7.7 reads it", async () => {
+    const w = await world();
+    await w.put(actor([property("text")]));
+    expect(await w.row()).toBeUndefined();
+    const { keys: _keys, inboxUrl: _inbox, sharedInboxUrl: _shared, ...profile } = actor(property(link(B)));
+    const result = await runInDurableObject(w.store, (_instance, state) =>
+      receiveActivity.run(
+        state.storage.sql,
+        {
+          now: NOW,
+          storeNow: NOW,
+          origin: ORIGIN,
+          actorUri: URI,
+          actor: null,
+          profile,
+          actorRevision: actorState(new Db(state.storage.sql), URI).revision,
+          activity: { type: "UpdateActor", id: `${URI}#updates/1` },
+        },
+        (fn) => state.storage.transactionSync(fn),
+      ),
+    );
+    expect(result).toMatchObject({ applied: true });
+    expect(await w.links()).toEqual([[0, B, null, 0]]);
   });
 
   it("is deleted by the purge of its account, within its batch", async () => {
