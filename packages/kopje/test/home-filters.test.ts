@@ -459,8 +459,13 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
       // Empty and cut, each direction: both links, from the window's first candidate and its end.
       [`max_id=${at(99)}`, [], { max_id: at(139) }, { min_id: at(100) }],
       [`min_id=${at(145)}`, [], { max_id: at(144) }, { min_id: at(105) }],
-      // Empty and not cut: none.
-      [`max_id=${at(144)}&since_id=${at(141)}`, [], null, null],
+      // Short and cut ascending: next at its oldest row, prev at the window's end.
+      [`min_id=${at(146)}`, [at(145)], { max_id: at(145) }, { min_id: at(106) }],
+      // Short and not cut ascending (terminal): prev at its newest row, no next.
+      [`min_id=${at(3)}`, [at(0), at(2)], null, { min_id: at(0) }],
+      // Empty and not cut, the window holding only rejected candidates, each direction: none.
+      [`max_id=${at(141)}&since_id=${at(144)}`, [], null, null],
+      [`max_id=${at(141)}&min_id=${at(144)}`, [], null, null],
       [`since_id=${at(0)}`, [], null, null],
     ];
     for (const [cursor, expected, next, prev] of cases) {
