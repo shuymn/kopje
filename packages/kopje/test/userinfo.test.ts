@@ -158,6 +158,7 @@ describe("/.well-known/oauth-authorization-server", () => {
       code_challenge_methods_supported: ["S256"],
       service_documentation: "https://docs.joinmastodon.org/",
       app_registration_endpoint: "https://kopje.test/api/v1/apps",
+      prompt_values_supported: [],
     });
   });
 
