@@ -2045,7 +2045,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   account whose stored key the request's signature names (unverified: every document is also served unsigned, so a named
   key only narrows the answer): not found to a fetcher the owner blocks or domain-blocks, nor, but for an authorization,
   while the owner is unavailable; an authorization only while its item is accepted and its member local, available and
-  not blocking the fetcher or its domain, and never cached. Every member list and count in them, embedded copies included, holds only accepted items
+  not blocking the fetcher or its domain, and never cached.
+  Every member list and count in them, embedded copies included, holds only accepted items
   whose member is available, so a suspended member is in none and its `FeaturedItem` is not found. Each change of a
   local collection (its `Add`, `Update` and `Remove`, an item's `Add` and `Remove`, the owner's `Remove` of an item its
   member revokes or a block takes out) is sent, signed by the owner, to the owner's followers and the collection's
