@@ -551,7 +551,7 @@ export const ROUTES: readonly Route[] = [
 ];
 
 // The routes Mastodon (v5.0.0) deprecates with deprecate_api, by method and path, with its date: every answer of each
-// carries `Deprecation` (mastodon/caching.ts). /api/v1/trends is deprecated by that path only (Api::V1::Trends::
+// past the token and suspension checks carries `Deprecation` (mastodon/caching.ts). /api/v1/trends is deprecated by that path only (Api::V1::Trends::
 // TagsController's `if: -> { request.path == '/api/v1/trends' }`), an alias of /api/v1/trends/tags, and
 // /api/v1/suggestions on its index only. POST /api/v1/accounts is not listed: Mastodon checks registrations before it
 // marks the answer, and Kopje's registrations are closed (test/mastodon-access.test.ts).

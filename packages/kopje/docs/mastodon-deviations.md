@@ -15,8 +15,8 @@ Other documents point here rather than repeat the release.
   and `test-node/mastodon-reference.test.ts` checks that they name the release this page does. A route Mastodon serves
   and Kopje leaves unrouted as a gap is listed in `UNROUTED` (`test/mastodon-routes-exceptions.ts`) with its issue:
   `GET /api/v2/admin/server_checks` (v5.0.0) answers 404, since none of the checks Mastodon reports there (its job
-  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, and an empty list would
-  report them passed (#1985). Links, URL lengths and mention hosts in a post's text follow Kopje's model of the
+  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, so it has no results
+  to report (#1985). Links, URL lengths and mention hosts in a post's text follow Kopje's model of the
   twitter-text extraction Mastodon 4.7 used, not v5.0.0's UTS #58 URL extraction and wider `MENTION_RE` hosts (#1986).
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
@@ -1540,8 +1540,9 @@ A pull request that fixes a gap removes the exceptions that cite it.
   surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
   (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
 - An application (`POST /api/v1/apps`, `GET /api/v1/apps/verify_credentials`) carries `vapid_key`, the instance's Web
-  Push key, which Mastodon 5.0 no longer presents there (mastodon#41859): it presents the same key only as
-  `configuration.vapid.public_key` of `/api/v2/instance`, which Kopje also serves. Both carry the same value, so a
+  Push key, which Mastodon 5.0 no longer presents there (mastodon#41859): it presents the same key as
+  `configuration.vapid.public_key` of `/api/v2/instance` and as a push subscription's `server_key`, which Kopje also
+  serves. Both carry the same value, so a
   client that still reads the field gets the instance's key, and one that does not ignores it. Accepted, 2026-12-06.
 - An app website longer than 2,000 UTF-8 bytes is refused at registration too (`Website is invalid`); Mastodon 4.7.5
   counts 2,000 characters (`application_extension.rb:8,17`), so it accepts a longer one that is not ASCII. The bound
@@ -3168,9 +3169,11 @@ and RES-2 in [threat-model.md](threat-model.md))
   Accepted, 2026-11-17.
 
 - An actor whose personal `inbox` is not blank but names no usable URL (its string, the first element of an array or an
-  object's `id` is no http(s) URL with a host Addressable reads) is stored without a personal inbox (`projectedInbox`,
-  `src/federation/remote-actor.ts:213-226`), as Mastodon 4.7.7 stores `''` (`valid_collection_uri`,
-  `process_account_service.rb:223,235-245` at v4.7.7). Mastodon 5.0 refuses to create such an account, or to change a
+  object's `id` is no http(s) URL with a host by Kopje's URL parser) is stored without a personal inbox
+  (`projectedInbox`, `src/federation/remote-actor.ts:213-226`), as Mastodon 4.7.7 stores `''` for one its Addressable
+  parser refuses (`valid_collection_uri`, `process_account_service.rb:223,235-245` at v4.7.7). The parsers differ at
+  the edges: Addressable 2.9.2 (4.7.7) keeps a port above 65,535, which Kopje's parser and Addressable 2.10.0 (5.0)
+  refuse. Mastodon 5.0 refuses to create such an account, or to change a
   stored one's inbox to `''` (`validates :inbox_url, presence: true`, `app/models/account.rb:135`). Kopje delivers to
   such an actor through its `sharedInbox` when that is usable (`src/domain/deliveries.ts:469-477`), and nothing
   addressed to its personal inbox alone. A blank or absent `inbox` is refused by both (`blankInbox`,

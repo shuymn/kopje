@@ -8,7 +8,7 @@ export const UNROUTED: Record<string, Exception> = {
   ...open(
     1985,
     "Mastodon 5.0's server checks (Sidekiq, Elasticsearch, schema, media privacy, rules, software version) are none " +
-      "Kopje runs, and an empty list would claim they passed",
+      "Kopje runs, so it has no results to report",
     "GET /api/v2/admin/server_checks",
   ),
   // Served outside ROUTES by streamingRoutes (src/mastodon/streaming.ts), as a WebSocket only.
