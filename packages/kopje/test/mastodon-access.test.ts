@@ -27,30 +27,8 @@ type MastodonRoute = (typeof mastodon.routes)[number];
 // Both sides as sides() writes them, and why they differ.
 type Exception = { kopje: string; mastodon: string; reason: string };
 
-// The collections routes (mastodon/collections.ts): R45 is the Store's (Mastodon: Pundit, unresolved), and
-// in_collections answers a request without a user 422 whether or not it sent a token.
-function collectionExceptions(): Record<string, Exception> {
-  const read = "optional token, scopes read read:collections, no user required";
-  return {
-    "GET /api/v1/accounts/:id/collections": {
-      kopje: read,
-      mastodon: `unresolved (Pundit policy: authorize @account, :index_collections?; verify_authorized): ${read}`,
-      reason: "R45 is the Store's (Mastodon: Pundit AccountPolicy#index_collections?, unresolved)",
-    },
-    "GET /api/v1/accounts/:id/in_collections": {
-      kopje: read,
-      mastodon: "required token, scopes read read:collections, user required",
-      reason:
-        "authorize_if_got_token! then require_user!: without a token the answer is require_user!'s 422, not a 401, " +
-        "which the handler gives (domain/collections.ts inCollections)",
-    },
-    "GET /api/v1/collections/:id": {
-      kopje: read,
-      mastodon: `unresolved (Pundit policy: authorize @collection, :show?; verify_authorized): ${read}`,
-      reason: "R45 is the Store's (Mastodon: Pundit CollectionPolicy#show?, unresolved)",
-    },
-  };
-}
+// What the collections routes' reads ask (mastodon/collections.ts).
+const COLLECTION_READ = "optional token, scopes read read:collections, no user required";
 
 const EXCEPTIONS: Record<string, Exception> = {
   // Not Mastodon /api routes.
@@ -177,8 +155,26 @@ const EXCEPTIONS: Record<string, Exception> = {
     reason: "grants() lets `follow` cover write:mutes everywhere; Mastodon omits follow here",
   },
 
+  // The collections routes (mastodon/collections.ts): R45 is the Store's (Mastodon: Pundit, unresolved), and
+  // in_collections answers a request without a user 422 whether or not it sent a token.
+  "GET /api/v1/accounts/:id/collections": {
+    kopje: COLLECTION_READ,
+    mastodon: `unresolved (Pundit policy: authorize @account, :index_collections?; verify_authorized): ${COLLECTION_READ}`,
+    reason: "R45 is the Store's (Mastodon: Pundit AccountPolicy#index_collections?, unresolved)",
+  },
+  "GET /api/v1/accounts/:id/in_collections": {
+    kopje: COLLECTION_READ,
+    mastodon: "required token, scopes read read:collections, user required",
+    reason:
+      "authorize_if_got_token! then require_user!: without a token the answer is require_user!'s 422, not a 401, " +
+      "which the handler gives (domain/collections.ts inCollections)",
+  },
+  "GET /api/v1/collections/:id": {
+    kopje: COLLECTION_READ,
+    mastodon: `unresolved (Pundit policy: authorize @collection, :show?; verify_authorized): ${COLLECTION_READ}`,
+    reason: "R45 is the Store's (Mastodon: Pundit CollectionPolicy#show?, unresolved)",
+  },
   // Mastodon's StatusPolicy#show? (Pundit) decides per viewer; Kopje's Store applies the visibility rules.
-  ...collectionExceptions(),
   "GET /api/v1/statuses/:id": {
     kopje: "optional token, scopes read read:statuses, no user required",
     mastodon:

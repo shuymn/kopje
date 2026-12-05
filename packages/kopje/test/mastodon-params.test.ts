@@ -238,7 +238,7 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
     expect(observer.reads().some((read) => covers(read, "description"))).toBe(true);
   });
 
-  // Read by Mastodon 5.0 (#40803, #40226), which the 4.7.7 fixture does not name yet; neither changes Kopje's answer.
+  // Read by Mastodon 5.0 (#40803, #40226); neither changes Kopje's answer.
   it("reads verify_credentials' allow_nonfunctional and follow's ref", async () => {
     observer.clear();
     const verify = "/api/v1/accounts/verify_credentials?allow_nonfunctional=true";

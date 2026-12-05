@@ -21,7 +21,7 @@ import {
   COLLECTION_URL_BYTES,
   LOCAL_USERNAME_BYTES,
 } from "../src/platform/stored-bounds";
-import { type ApiHarness, bearer, seedAccount, sql } from "./api-helpers";
+import { type ApiHarness, bearer, json, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { malformed } from "./collection-maxima";
 import { BUILD } from "./helpers";
@@ -44,10 +44,7 @@ type Body = {
 type Answer = { status: number; body: Body; text: string; headers: Headers };
 
 async function call(h: ApiHarness, method: string, path: string, token?: string, body?: unknown): Promise<Answer> {
-  const init: RequestInit = {
-    method,
-    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  };
+  const init: RequestInit = body === undefined ? { method } : json(body, { method });
   const response = await h.request(path, token === undefined ? init : bearer(token, init));
   const text = await response.text();
   return {
@@ -876,8 +873,8 @@ describe("collections: R45", () => {
     for (const [name, owner] of Object.entries(owners)) {
       for (const [i, answer] of (await answers(owner)).entries()) {
         expect(answer.status, `${name} ${i}`).toBe(200);
-        expect(answer.body.collections.map((c) => c.id)).toEqual(i % 2 === 0 ? [listed[name]] : []);
-        expect(answer.headers.get("link")?.includes('rel="prev"') ?? false).toBe(i % 2 === 1);
+        expect(answer.body.collections.map((c) => c.id)).toEqual(i === 0 ? [listed[name]] : []);
+        expect(answer.headers.get("link")?.includes('rel="prev"') ?? false).toBe(i === 1);
       }
     }
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", T, owners.local);

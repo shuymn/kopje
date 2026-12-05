@@ -214,7 +214,6 @@ describe("Deprecation", () => {
     for (const [label, response, expected] of answers) {
       expect(deprecationOf(response), label).toEqual(expected);
     }
-    // The table holds these ten routes and no other.
     const deprecated = answers.filter(([, , expected]) => expected.deprecation !== null).map(([label]) => label);
     expect([...DEPRECATED_ROUTES.keys()].toSorted()).toEqual(deprecated.toSorted());
   });
