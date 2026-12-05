@@ -473,6 +473,12 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
       [`max_id=${at(2)}&min_id=${at(20)}`, [at(14), at(16), at(18)], { max_id: at(18) }, { min_id: at(14) }],
       // min_id wins over since_id.
       [`since_id=${at(20)}&min_id=${at(30)}`, [at(24), at(26), at(28)], { max_id: at(28) }, { min_id: at(24) }],
+      [
+        `max_id=${at(2)}&since_id=${at(20)}&min_id=${at(30)}`,
+        [at(24), at(26), at(28)],
+        { max_id: at(28) },
+        { min_id: at(24) },
+      ],
       // Empty and cut, each direction: both links, from the window's first candidate and its end.
       [`max_id=${at(99)}`, [], { max_id: at(139) }, { min_id: at(100) }],
       [`min_id=${at(145)}`, [], { max_id: at(144) }, { min_id: at(105) }],
