@@ -5,12 +5,12 @@ Other documents point here rather than repeat the release.
 
 ## What Kopje follows
 
-- **Client API.** Kopje follows the client API as **Mastodon v4.7.5** serves it, the reference release, apart from
-  the departures below and the gaps open issues track. The claim is for that tag. A fix that a later Mastodon release
-  makes may be followed before the reference release moves; the entry or code comment that describes the fixed
-  behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes
-  and their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same
-  test), the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
+- **Client API.** Kopje follows the client API as **Mastodon v4.7.5** serves it, the reference release, apart from the
+  departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
+  series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
+  behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
+  their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same test),
+  the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
   (`test-node/mastodon-entities.test.ts`). Their fixtures carry the release in their names and their `mastodon` field,
   and `test-node/mastodon-reference.test.ts` checks that they name the release this page does.
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
@@ -72,10 +72,13 @@ Other documents point here rather than repeat the release.
 
 ## Following a Mastodon release
 
-Every release of every supported series is read for the parts below. A change found is fixed, accepted here as a
-departure, or opened as a gap, and the reference release moves only when every change up to it has had one of these.
-The paths below are where to start: an entry of the changelog is traced to the services, models and libraries that
-implement it, since a change there (what an account's deletion removes, say) shows in the API without touching a route.
+Kopje follows one reference release for its client API and federates with servers of every series upstream supports. So
+every release of the reference series is read for the client API, every release of every supported series for
+federation, and a series other than the reference one for federation only, until a switch of the reference series is
+considered (below). A change found is fixed, accepted here as a departure, or opened as a gap, and the reference release
+moves only when every change up to it has had one of these. The paths below are where to start: an entry of the
+changelog is traced to the services, models and libraries that implement it, since a change there (what an account's
+deletion removes, say) shows in the API without touching a route.
 
 - **A patch of the reference series.** Read its changelog and the diff of `config/routes*`, `app/controllers/api`,
   `app/controllers/oauth`, `app/controllers/concerns`, `app/serializers/rest` and `streaming/`. A patch can change
@@ -83,10 +86,11 @@ implement it, since a change there (what an account's deletion removes, say) sho
   release, regenerate the access fixture from the new tag with `scripts/mastodon-scopes.mjs` (and add any new entity to
   its `ENTITIES`), rename the hand-written fixtures and their imports after re-checking them against it, review each
   new exception and each route the route check reports, and change the release on this page.
-- **A new minor series.** Whether to follow it is decided on what it adds to the surface Kopje already serves, judged
-  at its latest patch. Following it is the same move with a larger inventory (routes, parameters, entities, behaviour);
-  raising `version` and `api_versions` is a separate step, as above. Before the reference series leaves upstream
-  support (4.7: no date in v4.7.5's `SECURITY.md`), decide whether to follow a supported one.
+- **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
+  adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
+  inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
+  above. Before the reference series leaves upstream support (4.7: no date in v4.7.5's `SECURITY.md`), decide whether to
+  follow a supported one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures
@@ -2932,7 +2936,8 @@ and RES-2 in [threat-model.md](threat-model.md))
   send directly; every other type keeps the reading as received.
   Compacting would add JSON-LD processing to every signed activity before its HTTP signature is verified, and its
   readers would read a form other than the one the author proof verifies. This is weighed again when a sender is seen
-  writing one of these forms, or when the fixtures re-captured at a new reference release no longer read the same.
+  writing one of these forms, or when the fixtures re-captured at a release of any supported series no longer read the
+  same.
   Accepted, 2026-11-16.
 - An activity that carries a Linked Data signature is read only where nothing Kopje reads from it has another meaning in
   Mastodon's reading, and is otherwise ignored (answered 202): its contexts must give each ActivityStreams term and each
