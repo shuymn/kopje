@@ -6,7 +6,7 @@
 //
 //   node test/fixtures/ld-signed/sensitive-shapes-in.mjs > sensitive-shapes-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
-//     ghcr.io/mastodon/mastodon:v4.7.5 exec ruby /f/readings.rb /w/sensitive-shapes-in.json sensitive \
+//     ghcr.io/mastodon/mastodon:v4.7.7 exec ruby /f/readings.rb /w/sensitive-shapes-in.json sensitive \
 //     > test/fixtures/ld-signed/sensitive-shapes.json
 
 const AS = "https://www.w3.org/ns/activitystreams";

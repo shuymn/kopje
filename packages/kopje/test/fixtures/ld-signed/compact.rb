@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Mastodon's reading of each received body (ActivityPub::ProcessActivityService#call in v4.7.5): when its signature is
+# Mastodon's reading of each received body (ActivityPub::ProcessActivityService#call in v4.7.7): when its signature is
 # an object, check_jsonld_limits!, compact under full_context, check_jsonld_limits! again (process_activity_service.rb
 # :23-38); Mastodon::InvalidJsonLdError or JSON::LD::JsonLdError reads the body as received without signature. A
 # compaction that keeps its signature (the sender is the activity's actor, as in every entry here) is then patched

@@ -21,7 +21,7 @@
 # his display name, fields, the emojis read from his tags or his status's, whether he is locked or discoverable, follows
 # and follow requests, favourites, blocks, reblogs, pins, featured tags, reports, quotes and the seeded quotes whose
 # state changed, removed statuses, follows and follow requests (his, and the local account's of him), and any error the
-# job would raise (Sidekiq then retries it). effects.json is this over forms.json's entries, run on Mastodon 4.7.5 as
+# job would raise (Sidekiq then retries it). effects.json is this over forms.json's entries, run on Mastodon 4.7.7 as
 # alice.
 
 require 'sidekiq/testing'

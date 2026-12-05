@@ -19,7 +19,7 @@ import corpus from "./fixtures/ld-signed/corpus.json";
 import forms from "./fixtures/ld-signed/forms.json";
 
 // ldSignedBodyReadable's tables (src/federation/ld-signed-body.ts) are built without JSON-LD processing; here jsonld.js
-// (the copy Fedify resolves) processes Mastodon 4.7.5's full_context and each preloaded context, and the tables must be
+// (the copy Fedify resolves) processes Mastodon 4.7.7's full_context and each preloaded context, and the tables must be
 // what that processing gives (ID-1, docs/mastodon-deviations.md "Reading inbound activities").
 
 type Json = Record<string, unknown>;
@@ -41,7 +41,7 @@ const options = { documentLoader };
 const process = (active: ActiveContext, local: unknown) => jsonld.processContext(active, local, options);
 const initial = () => jsonld.processContext({}, null, options);
 
-// Mastodon 4.7.5's full_context, as its own compaction writes it (the corpus's readings).
+// Mastodon 4.7.7's full_context, as its own compaction writes it (the corpus's readings).
 const fullContext = (corpus as { reference: string; mastodon?: Json }[]).find((entry) => entry.mastodon)!.mastodon![
   "@context"
 ] as unknown[];
@@ -80,7 +80,7 @@ describe("ldSignedBodyReadable's tables", () => {
     expect(FULL_CONTEXT_VALUES).toBe(values(fullContext));
   });
 
-  it("the vocabulary is jsonld.js's processing of Mastodon 4.7.5's full_context, restricted to its names", async () => {
+  it("the vocabulary is jsonld.js's processing of Mastodon 4.7.7's full_context, restricted to its names", async () => {
     expect(fullContext.slice(0, -1)).toEqual([
       AS,
       "https://w3id.org/security/v1",

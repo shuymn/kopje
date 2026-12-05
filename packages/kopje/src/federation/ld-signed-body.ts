@@ -4,12 +4,7 @@ import jsonld from "jsonld/dist/jsonld.esm.js";
 import { railsBoolean } from "../platform/rails-boolean";
 import { FEDIFY_CONTEXT_TERMS } from "./fedify-context";
 import { isObject } from "./json-shapes";
-import {
-  MASTODON_475_CONTEXT_TERMS,
-  MASTODON_CONTEXT_TERMS,
-  MASTODON_NAMED_CONTEXTS,
-  MASTODON_OLM_TERMS,
-} from "./mastodon-context";
+import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS, MASTODON_OLM_TERMS } from "./mastodon-context";
 
 // ID-1, VIS-1: an activity that carries a Linked Data signature is read as received, as every activity is, where
 // Mastodon 4.7 reads it as its compaction under full_context, patched toward the body as received
@@ -50,10 +45,10 @@ import {
 // the body's contexts leave undefined it writes as a blank node's), and under it only the values its type takes, and
 // Kopje reads the body so named (namedAsCompacted); it also drops nulls, flattens arrays, and drops or renames what the
 // vocabulary does not define, and the readers on each side read some shapes differently. Those differences are listed
-// by form in the deviations page. The tables are built once from the preloaded contexts and Mastodon 4.7.5's extension
-// object (MASTODON_475_CONTEXT_TERMS; featuredCollections, which 4.7.6 adds, is outside the vocabulary), with no
-// JSON-LD processing; test/ld-signed-vocabulary.test.ts holds them to jsonld.js's processing of Mastodon 4.7.5's
-// full_context and of each preloaded context. Only a data-integrity proof is expanded, by jsonld.js, to tell whether
+// by form in the deviations page. The tables are built once from the preloaded contexts and Mastodon 4.7.7's extension
+// object (the last definition of each of MASTODON_CONTEXT_TERMS), with no JSON-LD processing;
+// test/ld-signed-vocabulary.test.ts holds them to jsonld.js's processing of Mastodon 4.7.7's full_context and of each
+// preloaded context. Only a data-integrity proof is expanded, by jsonld.js, to tell whether
 // Mastodon reads the body as received (proofExpandsToSomething). Kopje reads, from an activity, no name outside the
 // vocabulary that Mastodon also reads (EmojiReact and EmojiReaction, which Kopje reads as a favourite, Mastodon reads
 // in no form; test/inbox-signed-forms.test.ts).
@@ -136,9 +131,9 @@ function vocabulary(): ReadonlyMap<string, string> {
   }
   const prefixes = new Map(AS_PREFIXES);
   for (const name of MASTODON_PREFIXES) {
-    prefixes.set(name, MASTODON_475_CONTEXT_TERMS[name]![0] as string);
+    prefixes.set(name, MASTODON_CONTEXT_TERMS[name]![0] as string);
   }
-  for (const [name, definitions] of Object.entries(MASTODON_475_CONTEXT_TERMS)) {
+  for (const [name, definitions] of Object.entries(MASTODON_CONTEXT_TERMS)) {
     if (!MASTODON_PREFIXES.has(name)) {
       const iri = iriOf(definitions[0], prefixes);
       if (names.has(name) && names.get(name) !== iri) {
@@ -161,7 +156,7 @@ const VOCABULARY_IRIS: ReadonlySet<string> = new Set(ACTIVITY_VOCABULARY.values(
 function typeNames(): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const [name, iri] of ACTIVITY_VOCABULARY) {
-    const definition = MASTODON_475_CONTEXT_TERMS[name]?.at(-1) ?? AS_DEFINITIONS[name];
+    const definition = MASTODON_CONTEXT_TERMS[name]?.at(-1) ?? AS_DEFINITIONS[name];
     const { "@container": container, "@type": type, "@language": language } = isObject(definition) ? definition : {};
     const written = type === undefined ? language === undefined : type === "@id";
     if (!iri.startsWith("@") && (container === undefined || container === "@set") && written) {
@@ -452,12 +447,10 @@ function jsonLdValues(value: unknown): number {
   return count;
 }
 
-// Mastodon 4.7.5's full_context: its named contexts and its extension object, in order.
+// Mastodon 4.7.7's full_context: its named contexts and its extension object, in order.
 const FULL_CONTEXT = [
   ...MASTODON_NAMED_CONTEXTS.at(-1)!,
-  Object.fromEntries(
-    Object.entries(MASTODON_475_CONTEXT_TERMS).map(([name, definitions]) => [name, definitions.at(-1)]),
-  ),
+  Object.fromEntries(Object.entries(MASTODON_CONTEXT_TERMS).map(([name, definitions]) => [name, definitions.at(-1)])),
 ];
 
 export const FULL_CONTEXT_VALUES = jsonLdValues(FULL_CONTEXT);

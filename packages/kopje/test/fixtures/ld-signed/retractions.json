@@ -1,5 +1,5 @@
 {
-  "reference": "mastodon-4.7.5",
+  "reference": "mastodon-4.7.7",
   "readings": [
     {
       "name": "Undo(Follow), actor as a one-element array",

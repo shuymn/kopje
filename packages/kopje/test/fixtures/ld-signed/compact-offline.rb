@@ -9,7 +9,7 @@
 #
 #   node test/fixtures/ld-signed/forms.mjs > forms-in.json
 #   docker run --rm --network none -i -v "$PWD/test/fixtures/ld-signed:/f:ro" --entrypoint bundle \
-#     ghcr.io/mastodon/mastodon:v4.7.5 exec ruby /f/compact-offline.rb /f/compact.rb < forms-in.json > read.json
+#     ghcr.io/mastodon/mastodon:v4.7.7 exec ruby /f/compact-offline.rb /f/compact.rb < forms-in.json > read.json
 
 require 'bundler/setup'
 require 'json'

@@ -1,6 +1,3957 @@
 [
   {
     "name": "Update(Person)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "toot": "http://joinmastodon.org/ns#",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "discoverable": "toot:discoverable",
+          "suspended": "toot:suspended",
+          "memorial": "toot:memorial",
+          "indexable": "toot:indexable",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          },
+          "Emoji": "toot:Emoji",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "Hashtag": "as:Hashtag"
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360#updates/1796474971",
+      "type": "Update",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360",
+        "webfinger": "alice@mastodon.example",
+        "type": "Person",
+        "following": "https://mastodon.example/ap/users/117733783755851360/following",
+        "followers": "https://mastodon.example/ap/users/117733783755851360/followers",
+        "inbox": "https://mastodon.example/ap/users/117733783755851360/inbox",
+        "outbox": "https://mastodon.example/ap/users/117733783755851360/outbox",
+        "featured": "https://mastodon.example/ap/users/117733783755851360/collections/featured",
+        "featuredTags": "https://mastodon.example/ap/users/117733783755851360/collections/tags",
+        "preferredUsername": "alice",
+        "name": "Alice :kopje:",
+        "summary": "<p>Bio with <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> and <a href=\"https://example.com/page\" target=\"_blank\" rel=\"nofollow noopener\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">example.com/page</span><span class=\"invisible\"></span></a></p>",
+        "url": "https://mastodon.example/@alice",
+        "manuallyApprovesFollowers": false,
+        "discoverable": false,
+        "indexable": false,
+        "published": "2026-12-05T00:00:00Z",
+        "memorial": false,
+        "showFeatured": true,
+        "showMedia": true,
+        "showRepliesInMedia": true,
+        "interactionPolicy": {
+          "canFeature": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "featuredCollections": "https://mastodon.example/ap/users/117733783755851360/featured_collections",
+        "attributionDomains": ["example.com", "news.example"],
+        "publicKey": {
+          "id": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+          "owner": "https://mastodon.example/ap/users/117733783755851360",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtJxSpFswWbafB0OJGgou\n5oSvTMGmsvBdO0wxl0Ss4U2ZjOMTJeAN6idVfL0s6qzm6A/wANoOBKvSTyXiFpeW\ni9yU+rW2+n1ZuyIk9c/B97BbpkGXQiIov0pR+wOq90vlh95OOy7utbx5qcf1jFqz\nSzkUxM4q2tMVLwSVXJDqwPZQIf1zr8DW3sdTFPnpec9CyjOifE6vjCOV0A0yjgBm\nd566SiM3e0AM2KtIEDHsP/PTV5QZ8Ea+88vdUhwddszkYicW7Z6QxqlOLwtxp+kr\nYHYXhkndIODG3pZWziWFqrHldHDbfToMIDGbVKU8Se3Cwh/wzOqZBNYDXOxy4hJq\nkwIDAQAB\n-----END PUBLIC KEY-----\n"
+        },
+        "tag": [
+          {
+            "id": "https://mastodon.example/emojis/1",
+            "type": "Emoji",
+            "name": ":kopje:",
+            "updated": "2026-11-16T12:00:00Z",
+            "icon": {
+              "type": "Image",
+              "mediaType": "image/png",
+              "url": "https://mastodon.example/system/custom_emojis/images/000/000/001/original/kopje.png"
+            }
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/kopje",
+            "name": "#kopje"
+          }
+        ],
+        "attachment": [
+          {
+            "type": "PropertyValue",
+            "name": "Site",
+            "value": "<a href=\"https://example.com\" target=\"_blank\" rel=\"nofollow noopener me\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">example.com</span><span class=\"invisible\"></span></a>"
+          },
+          {
+            "type": "PropertyValue",
+            "name": "Pronouns",
+            "value": "they/them"
+          },
+          {
+            "type": "PropertyValue",
+            "name": "Matrix",
+            "value": "<span class=\"h-card\" translate=\"no\"><a href=\"https://mastodon.example/@alice\" class=\"u-url mention\">@<span>alice</span></a></span>:example.com"
+          },
+          {
+            "type": "PropertyValue",
+            "name": "Since",
+            "value": "2026"
+          }
+        ],
+        "endpoints": {
+          "sharedInbox": "https://mastodon.example/inbox"
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360#updates/1796474971",
+      "type": "Update",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360",
+        "webfinger": "alice@mastodon.example",
+        "type": "Person",
+        "following": "https://mastodon.example/ap/users/117733783755851360/following",
+        "followers": "https://mastodon.example/ap/users/117733783755851360/followers",
+        "inbox": "https://mastodon.example/ap/users/117733783755851360/inbox",
+        "outbox": "https://mastodon.example/ap/users/117733783755851360/outbox",
+        "featured": "https://mastodon.example/ap/users/117733783755851360/collections/featured",
+        "featuredTags": "https://mastodon.example/ap/users/117733783755851360/collections/tags",
+        "preferredUsername": "alice",
+        "name": "Alice :kopje:",
+        "summary": "<p>Bio with <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> and <a href=\"https://example.com/page\" target=\"_blank\" rel=\"nofollow noopener\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">example.com/page</span><span class=\"invisible\"></span></a></p>",
+        "url": "https://mastodon.example/@alice",
+        "manuallyApprovesFollowers": false,
+        "discoverable": false,
+        "indexable": false,
+        "published": "2026-12-05T00:00:00Z",
+        "memorial": false,
+        "showFeatured": true,
+        "showMedia": true,
+        "showRepliesInMedia": true,
+        "interactionPolicy": {
+          "canFeature": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "featuredCollections": "https://mastodon.example/ap/users/117733783755851360/featured_collections",
+        "attributionDomains": ["example.com", "news.example"],
+        "publicKey": {
+          "id": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+          "owner": "https://mastodon.example/ap/users/117733783755851360",
+          "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtJxSpFswWbafB0OJGgou\n5oSvTMGmsvBdO0wxl0Ss4U2ZjOMTJeAN6idVfL0s6qzm6A/wANoOBKvSTyXiFpeW\ni9yU+rW2+n1ZuyIk9c/B97BbpkGXQiIov0pR+wOq90vlh95OOy7utbx5qcf1jFqz\nSzkUxM4q2tMVLwSVXJDqwPZQIf1zr8DW3sdTFPnpec9CyjOifE6vjCOV0A0yjgBm\nd566SiM3e0AM2KtIEDHsP/PTV5QZ8Ea+88vdUhwddszkYicW7Z6QxqlOLwtxp+kr\nYHYXhkndIODG3pZWziWFqrHldHDbfToMIDGbVKU8Se3Cwh/wzOqZBNYDXOxy4hJq\nkwIDAQAB\n-----END PUBLIC KEY-----\n"
+        },
+        "tag": [
+          {
+            "id": "https://mastodon.example/emojis/1",
+            "type": "Emoji",
+            "name": ":kopje:",
+            "updated": "2026-11-16T12:00:00Z",
+            "icon": {
+              "type": "Image",
+              "mediaType": "image/png",
+              "url": "https://mastodon.example/system/custom_emojis/images/000/000/001/original/kopje.png"
+            }
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/kopje",
+            "name": "#kopje"
+          }
+        ],
+        "attachment": [
+          {
+            "type": "PropertyValue",
+            "name": "Site",
+            "value": "<a href=\"https://example.com\" target=\"_blank\" rel=\"nofollow noopener me\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">example.com</span><span class=\"invisible\"></span></a>"
+          },
+          {
+            "type": "PropertyValue",
+            "name": "Pronouns",
+            "value": "they/them"
+          },
+          {
+            "type": "PropertyValue",
+            "name": "Matrix",
+            "value": "<span class=\"h-card\" translate=\"no\"><a href=\"https://mastodon.example/@alice\" class=\"u-url mention\">@<span>alice</span></a></span>:example.com"
+          },
+          {
+            "type": "PropertyValue",
+            "name": "Since",
+            "value": "2026"
+          }
+        ],
+        "endpoints": {
+          "sharedInbox": "https://mastodon.example/inbox"
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Create(Note) plain",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "sensitive": "as:sensitive",
+          "toot": "http://joinmastodon.org/ns#",
+          "votersCount": "toot:votersCount",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          }
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/activity",
+      "type": "Create",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:01Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158",
+        "type": "Note",
+        "summary": null,
+        "inReplyTo": null,
+        "published": "2026-11-16T12:00:01Z",
+        "url": "https://mastodon.example/@alice/117626005188323158",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005188323158:objectType=Status",
+        "inReplyToAtomUri": null,
+        "conversation": null,
+        "context": null,
+        "content": "<p>A plain post</p>",
+        "contentMap": {
+          "en": "<p>A plain post</p>"
+        },
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/activity",
+      "type": "Create",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:01Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158",
+        "type": "Note",
+        "published": "2026-11-16T12:00:01Z",
+        "url": "https://mastodon.example/@alice/117626005188323158",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005188323158:objectType=Status",
+        "content": "<p>A plain post</p>",
+        "contentMap": {
+          "en": "<p>A plain post</p>"
+        },
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005188323158/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Create(Note) rich",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "sensitive": "as:sensitive",
+          "toot": "http://joinmastodon.org/ns#",
+          "votersCount": "toot:votersCount",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "blurhash": "toot:blurhash",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "Hashtag": "as:Hashtag",
+          "Emoji": "toot:Emoji"
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/activity",
+      "type": "Create",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:02Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687",
+        "type": "Note",
+        "summary": "Content warning",
+        "inReplyTo": null,
+        "published": "2026-11-16T12:00:02Z",
+        "url": "https://mastodon.example/@alice/117626005274364687",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+        "sensitive": true,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005274364687:objectType=Status",
+        "inReplyToAtomUri": null,
+        "conversation": null,
+        "context": null,
+        "content": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a></p>",
+        "contentMap": {
+          "en": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a></p>"
+        },
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/188/191/768/original/image1.png",
+            "name": "Image 1",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          },
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/256/098/602/original/image2.png",
+            "name": "Image 2",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          }
+        ],
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/kopje",
+            "name": "#kopje"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/activitypub",
+            "name": "#activitypub"
+          },
+          {
+            "id": "https://mastodon.example/emojis/1",
+            "type": "Emoji",
+            "name": ":kopje:",
+            "updated": "2026-11-16T12:00:00Z",
+            "icon": {
+              "type": "Image",
+              "mediaType": "image/png",
+              "url": "https://mastodon.example/system/custom_emojis/images/000/000/001/original/kopje.png"
+            }
+          }
+        ],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/activity",
+      "type": "Create",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:02Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687",
+        "type": "Note",
+        "summary": "Content warning",
+        "published": "2026-11-16T12:00:02Z",
+        "url": "https://mastodon.example/@alice/117626005274364687",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+        "sensitive": true,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005274364687:objectType=Status",
+        "content": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a></p>",
+        "contentMap": {
+          "en": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a></p>"
+        },
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/188/191/768/original/image1.png",
+            "name": "Image 1",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          },
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/256/098/602/original/image2.png",
+            "name": "Image 2",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          }
+        ],
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/kopje",
+            "name": "#kopje"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/activitypub",
+            "name": "#activitypub"
+          },
+          {
+            "id": "https://mastodon.example/emojis/1",
+            "type": "Emoji",
+            "name": ":kopje:",
+            "updated": "2026-11-16T12:00:00Z",
+            "icon": {
+              "type": "Image",
+              "mediaType": "image/png",
+              "url": "https://mastodon.example/system/custom_emojis/images/000/000/001/original/kopje.png"
+            }
+          }
+        ],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Update(Note)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "sensitive": "as:sensitive",
+          "toot": "http://joinmastodon.org/ns#",
+          "votersCount": "toot:votersCount",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "blurhash": "toot:blurhash",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "Hashtag": "as:Hashtag",
+          "Emoji": "toot:Emoji"
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687#updates/1794830460",
+      "type": "Update",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:01:00Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687",
+        "type": "Note",
+        "summary": "Content warning",
+        "inReplyTo": null,
+        "published": "2026-11-16T12:00:02Z",
+        "url": "https://mastodon.example/@alice/117626005274364687",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+        "sensitive": true,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005274364687:objectType=Status",
+        "inReplyToAtomUri": null,
+        "conversation": null,
+        "context": null,
+        "content": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a> (edited)</p>",
+        "contentMap": {
+          "en": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a> (edited)</p>"
+        },
+        "updated": "2026-11-16T12:01:00Z",
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/188/191/768/original/image1.png",
+            "name": "Image 1",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          },
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/256/098/602/original/image2.png",
+            "name": "Image 2",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          }
+        ],
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/kopje",
+            "name": "#kopje"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/activitypub",
+            "name": "#activitypub"
+          },
+          {
+            "id": "https://mastodon.example/emojis/1",
+            "type": "Emoji",
+            "name": ":kopje:",
+            "updated": "2026-11-16T12:00:00Z",
+            "icon": {
+              "type": "Image",
+              "mediaType": "image/png",
+              "url": "https://mastodon.example/system/custom_emojis/images/000/000/001/original/kopje.png"
+            }
+          }
+        ],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687#updates/1794830460",
+      "type": "Update",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:01:00Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687",
+        "type": "Note",
+        "summary": "Content warning",
+        "published": "2026-11-16T12:00:02Z",
+        "url": "https://mastodon.example/@alice/117626005274364687",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers", "https://kopje.test/ap/users/alice"],
+        "sensitive": true,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005274364687:objectType=Status",
+        "content": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a> (edited)</p>",
+        "contentMap": {
+          "en": "<p>Hello <span class=\"h-card\" translate=\"no\"><a href=\"https://kopje.test/@alice\" class=\"u-url mention\">@<span>alice@kopje.test</span></a></span> :kopje: <a href=\"https://mastodon.example/tags/kopje\" class=\"mention hashtag\" rel=\"tag\">#<span>kopje</span></a> <a href=\"https://mastodon.example/tags/ActivityPub\" class=\"mention hashtag\" rel=\"tag\">#<span>ActivityPub</span></a> (edited)</p>"
+        },
+        "updated": "2026-11-16T12:01:00Z",
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/188/191/768/original/image1.png",
+            "name": "Image 1",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          },
+          {
+            "type": "Document",
+            "mediaType": "image/png",
+            "url": "https://mastodon.example/system/media_attachments/files/117/626/005/256/098/602/original/image2.png",
+            "name": "Image 2",
+            "blurhash": "UBL_:rOpGG-;~qRjWBay00xu-;of4.WBt7of",
+            "focalPoint": [0.5, -0.25],
+            "width": 640,
+            "height": 480
+          }
+        ],
+        "tag": [
+          {
+            "type": "Mention",
+            "href": "https://kopje.test/ap/users/alice",
+            "name": "@alice@kopje.test"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/kopje",
+            "name": "#kopje"
+          },
+          {
+            "type": "Hashtag",
+            "href": "https://mastodon.example/tags/activitypub",
+            "name": "#activitypub"
+          },
+          {
+            "id": "https://mastodon.example/emojis/1",
+            "type": "Emoji",
+            "name": ":kopje:",
+            "updated": "2026-11-16T12:00:00Z",
+            "icon": {
+              "type": "Image",
+              "mediaType": "image/png",
+              "url": "https://mastodon.example/system/custom_emojis/images/000/000/001/original/kopje.png"
+            }
+          }
+        ],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005274364687/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Delete(Note)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri"
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005339770786#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005339770786",
+        "type": "Tombstone",
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005339770786:objectType=Status"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005339770786#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005339770786",
+        "type": "Tombstone",
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005339770786:objectType=Status"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Announce",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005409470379/activity",
+      "type": "Announce",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:04Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://kopje.test/ap/users/alice", "https://mastodon.example/ap/users/117733783755851360/followers"],
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005409470379/activity",
+      "type": "Announce",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:04Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://kopje.test/ap/users/alice", "https://mastodon.example/ap/users/117733783755851360/followers"],
+      "object": "https://kopje.test/ap/o/remote-1",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Undo(Announce)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+      "id": "https://mastodon.example/ap/users/117733783755851360#announces/117626005409470379/undo",
+      "type": "Undo",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005409470379/activity",
+        "type": "Announce",
+        "actor": "https://mastodon.example/ap/users/117733783755851360",
+        "published": "2026-11-16T12:00:04Z",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://kopje.test/ap/users/alice", "https://mastodon.example/ap/users/117733783755851360/followers"],
+        "object": "https://kopje.test/ap/o/remote-1"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360#announces/117626005409470379/undo",
+      "type": "Undo",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005409470379/activity",
+        "type": "Announce",
+        "actor": "https://mastodon.example/ap/users/117733783755851360",
+        "published": "2026-11-16T12:00:04Z",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://kopje.test/ap/users/alice", "https://mastodon.example/ap/users/117733783755851360/followers"],
+        "object": "https://kopje.test/ap/o/remote-1"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Create(Question)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "sensitive": "as:sensitive",
+          "toot": "http://joinmastodon.org/ns#",
+          "votersCount": "toot:votersCount",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          }
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/activity",
+      "type": "Create",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:05Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910",
+        "type": "Question",
+        "summary": null,
+        "inReplyTo": null,
+        "published": "2026-11-16T12:00:05Z",
+        "url": "https://mastodon.example/@alice/117626005441459910",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005441459910:objectType=Status",
+        "inReplyToAtomUri": null,
+        "conversation": null,
+        "context": null,
+        "content": "<p>A poll</p>",
+        "contentMap": {
+          "en": "<p>A poll</p>"
+        },
+        "endTime": "2026-11-17T12:00:00Z",
+        "closed": "2026-11-17T12:00:00Z",
+        "votersCount": 3,
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/shares",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 2
+            }
+          },
+          {
+            "type": "Note",
+            "name": "No",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 1
+            }
+          }
+        ]
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/activity",
+      "type": "Create",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "published": "2026-11-16T12:00:05Z",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910",
+        "type": "Question",
+        "published": "2026-11-16T12:00:05Z",
+        "url": "https://mastodon.example/@alice/117626005441459910",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005441459910:objectType=Status",
+        "content": "<p>A poll</p>",
+        "contentMap": {
+          "en": "<p>A poll</p>"
+        },
+        "endTime": "2026-11-17T12:00:00Z",
+        "closed": "2026-11-17T12:00:00Z",
+        "votersCount": 3,
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/shares",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 2
+            }
+          },
+          {
+            "type": "Note",
+            "name": "No",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 1
+            }
+          }
+        ]
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Update(Question)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "sensitive": "as:sensitive",
+          "toot": "http://joinmastodon.org/ns#",
+          "votersCount": "toot:votersCount",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          }
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910#updates/0",
+      "type": "Update",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910",
+        "type": "Question",
+        "summary": null,
+        "inReplyTo": null,
+        "published": "2026-11-16T12:00:05Z",
+        "url": "https://mastodon.example/@alice/117626005441459910",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005441459910:objectType=Status",
+        "inReplyToAtomUri": null,
+        "conversation": null,
+        "context": null,
+        "content": "<p>A poll</p>",
+        "contentMap": {
+          "en": "<p>A poll</p>"
+        },
+        "endTime": "2026-11-17T12:00:00Z",
+        "closed": "2026-11-17T12:00:00Z",
+        "votersCount": 3,
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/shares",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 2
+            }
+          },
+          {
+            "type": "Note",
+            "name": "No",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 1
+            }
+          }
+        ]
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910#updates/0",
+      "type": "Update",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910",
+        "type": "Question",
+        "published": "2026-11-16T12:00:05Z",
+        "url": "https://mastodon.example/@alice/117626005441459910",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005441459910:objectType=Status",
+        "content": "<p>A poll</p>",
+        "contentMap": {
+          "en": "<p>A poll</p>"
+        },
+        "endTime": "2026-11-17T12:00:00Z",
+        "closed": "2026-11-17T12:00:00Z",
+        "votersCount": 3,
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005441459910/shares",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "oneOf": [
+          {
+            "type": "Note",
+            "name": "Yes",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 2
+            }
+          },
+          {
+            "type": "Note",
+            "name": "No",
+            "replies": {
+              "type": "Collection",
+              "totalItems": 1
+            }
+          }
+        ]
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Delete(Person)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+      "id": "https://mastodon.example/ap/users/117733783755851360#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": "https://mastodon.example/ap/users/117733783755851360",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": "https://mastodon.example/ap/users/117733783755851360",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Add(Hashtag)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "Hashtag": "as:Hashtag"
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "type": "Add",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "target": "https://mastodon.example/ap/users/117733783755851360/collections/featured",
+      "object": {
+        "type": "Hashtag",
+        "href": "https://mastodon.example/@alice/tagged/kopje",
+        "name": "#kopje"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "type": "Add",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "target": "https://mastodon.example/ap/users/117733783755851360/collections/featured",
+      "object": {
+        "type": "Hashtag",
+        "href": "https://mastodon.example/@alice/tagged/kopje",
+        "name": "#kopje"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Remove(Hashtag)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "Hashtag": "as:Hashtag"
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "type": "Remove",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "target": "https://mastodon.example/ap/users/117733783755851360/collections/featured",
+      "object": {
+        "type": "Hashtag",
+        "href": "https://mastodon.example/@alice/tagged/kopje",
+        "name": "#kopje"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "type": "Remove",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "target": "https://mastodon.example/ap/users/117733783755851360/collections/featured",
+      "object": {
+        "type": "Hashtag",
+        "href": "https://mastodon.example/@alice/tagged/kopje",
+        "name": "#kopje"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Move",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": ["https://www.w3.org/ns/activitystreams", "https://w3id.org/security/v1"],
+      "id": "https://mastodon.example/ap/users/117733783755851360#moves/1",
+      "type": "Move",
+      "target": "https://kopje.test/ap/users/alice",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "object": "https://mastodon.example/ap/users/117733783755851360",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360#moves/1",
+      "type": "Move",
+      "target": "https://kopje.test/ap/users/alice",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "object": "https://mastodon.example/ap/users/117733783755851360",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "QuoteRequest",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "sensitive": "as:sensitive",
+          "toot": "http://joinmastodon.org/ns#",
+          "votersCount": "toot:votersCount",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          }
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/users/alice/quote_requests/1",
+      "type": "QuoteRequest",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "instrument": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330",
+        "type": "Note",
+        "summary": null,
+        "inReplyTo": null,
+        "published": "2026-11-16T12:00:06Z",
+        "url": "https://mastodon.example/@alice/117626005511703330",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005511703330:objectType=Status",
+        "inReplyToAtomUri": null,
+        "conversation": null,
+        "context": null,
+        "content": "<p class=\"quote-inline\">RE: <a href=\"https://kopje.test/@alice/remote-1\" target=\"_blank\" rel=\"nofollow noopener\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">kopje.test/@alice/remote-1</span><span class=\"invisible\"></span></a></p><p>Quoting</p>",
+        "contentMap": {
+          "en": "<p class=\"quote-inline\">RE: <a href=\"https://kopje.test/@alice/remote-1\" target=\"_blank\" rel=\"nofollow noopener\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">kopje.test/@alice/remote-1</span><span class=\"invisible\"></span></a></p><p>Quoting</p>"
+        },
+        "quote": "https://kopje.test/ap/o/remote-1",
+        "_misskey_quote": "https://kopje.test/ap/o/remote-1",
+        "quoteUri": "https://kopje.test/ap/o/remote-1",
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/users/alice/quote_requests/1",
+      "type": "QuoteRequest",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "object": "https://kopje.test/ap/o/remote-1",
+      "instrument": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330",
+        "type": "Note",
+        "published": "2026-11-16T12:00:06Z",
+        "url": "https://mastodon.example/@alice/117626005511703330",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": ["https://mastodon.example/ap/users/117733783755851360/followers"],
+        "sensitive": false,
+        "atomUri": "tag:mastodon.example,2026-11-16:objectId=117626005511703330:objectType=Status",
+        "content": "<p class=\"quote-inline\">RE: <a href=\"https://kopje.test/@alice/remote-1\" target=\"_blank\" rel=\"nofollow noopener\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">kopje.test/@alice/remote-1</span><span class=\"invisible\"></span></a></p><p>Quoting</p>",
+        "contentMap": {
+          "en": "<p class=\"quote-inline\">RE: <a href=\"https://kopje.test/@alice/remote-1\" target=\"_blank\" rel=\"nofollow noopener\" translate=\"no\"><span class=\"invisible\">https://</span><span class=\"\">kopje.test/@alice/remote-1</span><span class=\"invisible\"></span></a></p><p>Quoting</p>"
+        },
+        "quote": "https://kopje.test/ap/o/remote-1",
+        "_misskey_quote": "https://kopje.test/ap/o/remote-1",
+        "quoteUri": "https://kopje.test/ap/o/remote-1",
+        "interactionPolicy": {
+          "canQuote": {
+            "automaticApproval": ["https://mastodon.example/ap/users/117733783755851360"]
+          }
+        },
+        "attachment": [],
+        "tag": [],
+        "replies": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/replies",
+          "type": "Collection",
+          "first": {
+            "type": "CollectionPage",
+            "next": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/replies?only_other_accounts=true&page=true",
+            "partOf": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/replies",
+            "items": []
+          }
+        },
+        "likes": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/likes",
+          "type": "Collection",
+          "totalItems": 0
+        },
+        "shares": {
+          "id": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005511703330/shares",
+          "type": "Collection",
+          "totalItems": 0
+        }
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Delete(QuoteAuthorization)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "gts": "https://gotosocial.org/ns#",
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          }
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/quote_authorizations/117626018264463301#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/quote_authorizations/117626018264463301",
+        "type": "QuoteAuthorization",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "interactingObject": "https://kopje.test/ap/o/remote-1",
+        "interactionTarget": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005574636548"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/quote_authorizations/117626018264463301#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/quote_authorizations/117626018264463301",
+        "type": "QuoteAuthorization",
+        "attributedTo": "https://mastodon.example/ap/users/117733783755851360",
+        "interactingObject": "https://kopje.test/ap/o/remote-1",
+        "interactionTarget": "https://mastodon.example/ap/users/117733783755851360/statuses/117626005574636548"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "FeatureRequest",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest"
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/users/alice/feature_requests/1",
+      "type": "FeatureRequest",
+      "instrument": "https://mastodon.example/ap/users/117733783755851360/collections/117626024763518647",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/users/alice/feature_requests/1",
+      "type": "FeatureRequest",
+      "instrument": "https://mastodon.example/ap/users/117733783755851360/collections/117626024763518647",
+      "object": "https://kopje.test/ap/users/alice",
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Delete(FeatureAuthorization)",
+    "sender": "mastodon-4.7.7",
+    "received": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        {
+          "gts": "https://gotosocial.org/ns#",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          }
+        },
+        "https://w3id.org/security/v1"
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/feature_authorizations/117626031415709821#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/feature_authorizations/117626031415709821",
+        "type": "FeatureAuthorization",
+        "interactingObject": "https://kopje.test/ap/users/alice/collections/1",
+        "interactionTarget": "https://mastodon.example/ap/users/117733783755851360"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    },
+    "reference": "mastodon-4.7.7",
+    "mastodon": {
+      "@context": [
+        "https://www.w3.org/ns/activitystreams",
+        "https://w3id.org/security/v1",
+        "https://www.w3.org/ns/cid/v1",
+        "https://purl.archive.org/socialweb/webfinger",
+        {
+          "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+          "sensitive": "as:sensitive",
+          "Hashtag": "as:Hashtag",
+          "movedTo": {
+            "@id": "as:movedTo",
+            "@type": "@id"
+          },
+          "alsoKnownAs": {
+            "@id": "as:alsoKnownAs",
+            "@type": "@id"
+          },
+          "toot": "http://joinmastodon.org/ns#",
+          "Emoji": "toot:Emoji",
+          "featured": {
+            "@id": "toot:featured",
+            "@type": "@id"
+          },
+          "featuredTags": {
+            "@id": "toot:featuredTags",
+            "@type": "@id"
+          },
+          "schema": "http://schema.org#",
+          "PropertyValue": "schema:PropertyValue",
+          "value": "schema:value",
+          "ostatus": "http://ostatus.org#",
+          "atomUri": "ostatus:atomUri",
+          "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+          "conversation": "ostatus:conversation",
+          "focalPoint": {
+            "@container": "@list",
+            "@id": "toot:focalPoint"
+          },
+          "blurhash": "toot:blurhash",
+          "discoverable": "toot:discoverable",
+          "indexable": "toot:indexable",
+          "memorial": "toot:memorial",
+          "votersCount": "toot:votersCount",
+          "suspended": "toot:suspended",
+          "attributionDomains": {
+            "@id": "toot:attributionDomains",
+            "@container": "@set"
+          },
+          "showFeatured": "toot:showFeatured",
+          "showMedia": "toot:showMedia",
+          "showRepliesInMedia": "toot:showRepliesInMedia",
+          "QuoteRequest": "https://w3id.org/fep/044f#QuoteRequest",
+          "quote": {
+            "@id": "https://w3id.org/fep/044f#quote",
+            "@type": "@id"
+          },
+          "quoteUri": "http://fedibird.com/ns#quoteUri",
+          "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+          "quoteAuthorization": {
+            "@id": "https://w3id.org/fep/044f#quoteAuthorization",
+            "@type": "@id"
+          },
+          "gts": "https://gotosocial.org/ns#",
+          "interactionPolicy": {
+            "@id": "gts:interactionPolicy",
+            "@type": "@id"
+          },
+          "canFeature": {
+            "@id": "https://w3id.org/fep/7aa9#canFeature",
+            "@type": "@id"
+          },
+          "canQuote": {
+            "@id": "gts:canQuote",
+            "@type": "@id"
+          },
+          "automaticApproval": {
+            "@id": "gts:automaticApproval",
+            "@type": "@id"
+          },
+          "manualApproval": {
+            "@id": "gts:manualApproval",
+            "@type": "@id"
+          },
+          "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+          "interactingObject": {
+            "@id": "gts:interactingObject",
+            "@type": "@id"
+          },
+          "interactionTarget": {
+            "@id": "gts:interactionTarget",
+            "@type": "@id"
+          },
+          "FeatureRequest": "https://w3id.org/fep/7aa9#FeatureRequest",
+          "FeaturedCollection": "https://w3id.org/fep/7aa9#FeaturedCollection",
+          "FeaturedItem": "https://w3id.org/fep/7aa9#FeaturedItem",
+          "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+          "topic": {
+            "@id": "https://w3id.org/fep/7aa9#topic",
+            "@type": "@id"
+          },
+          "featuredObject": {
+            "@id": "https://w3id.org/fep/7aa9#featuredObject",
+            "@type": "@id"
+          },
+          "featureAuthorization": {
+            "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
+          }
+        }
+      ],
+      "id": "https://mastodon.example/ap/users/117733783755851360/feature_authorizations/117626031415709821#delete",
+      "type": "Delete",
+      "actor": "https://mastodon.example/ap/users/117733783755851360",
+      "to": ["https://www.w3.org/ns/activitystreams#Public"],
+      "object": {
+        "id": "https://mastodon.example/ap/users/117733783755851360/feature_authorizations/117626031415709821",
+        "type": "FeatureAuthorization",
+        "interactingObject": "https://kopje.test/ap/users/alice/collections/1",
+        "interactionTarget": "https://mastodon.example/ap/users/117733783755851360"
+      },
+      "signature": {
+        "type": "RsaSignature2017",
+        "creator": "https://mastodon.example/ap/users/117733783755851360#rsa-2cefa4cd7a829d09",
+        "created": "2026-12-05T12:49:40Z",
+        "expires": "2026-12-07T12:49:40Z",
+        "signatureValue": "placeholder-signature-value"
+      }
+    }
+  },
+  {
+    "name": "Update(Person)",
     "sender": "mastodon-4.7.5",
     "received": {
       "@context": [
@@ -159,7 +4110,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -268,6 +4219,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -302,7 +4257,7 @@
             "automaticApproval": ["https://mastodon.example/ap/users/117618077201692915"]
           }
         },
-        "featuredCollections": "https://mastodon.example/ap/users/117618077201692915/featured_collections",
+        "_:featuredCollections": "https://mastodon.example/ap/users/117618077201692915/featured_collections",
         "attributionDomains": ["example.com", "news.example"],
         "publicKey": {
           "id": "https://mastodon.example/ap/users/117618077201692915#rsa-d0600b361019fac4",
@@ -471,7 +4426,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -579,6 +4534,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -804,7 +4763,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -912,6 +4871,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1187,7 +5150,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1295,6 +5258,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1435,7 +5402,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1543,6 +5510,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1585,7 +5556,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1693,6 +5664,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -1739,7 +5714,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -1847,6 +5822,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2002,7 +5981,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2110,6 +6089,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2318,7 +6301,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2426,6 +6409,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2523,7 +6510,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2631,6 +6618,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2676,7 +6667,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2784,6 +6775,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2832,7 +6827,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -2940,6 +6935,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -2979,7 +6978,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3087,6 +7086,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3216,7 +7219,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3324,6 +7327,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3425,7 +7432,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3533,6 +7540,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3580,7 +7591,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3688,6 +7699,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -3743,7 +7758,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -3851,6 +7866,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -4033,7 +8052,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4142,6 +8161,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -4176,7 +8199,7 @@
             "automaticApproval": ["https://mastodon.example/ap/users/117618077213859260"]
           }
         },
-        "featuredCollections": "https://mastodon.example/ap/users/117618077213859260/featured_collections",
+        "_:featuredCollections": "https://mastodon.example/ap/users/117618077213859260/featured_collections",
         "attributionDomains": ["example.com", "news.example"],
         "publicKey": {
           "id": "https://mastodon.example/ap/users/117618077213859260#main-key",
@@ -4343,7 +8366,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4451,6 +8474,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -4674,7 +8701,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -4782,6 +8809,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -5055,7 +9086,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -5163,6 +9194,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -5301,7 +9336,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -5409,6 +9444,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -5449,7 +9488,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -5557,6 +9596,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -5601,7 +9644,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -5709,6 +9752,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -5862,7 +9909,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -5970,6 +10017,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6176,7 +10227,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6284,6 +10335,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6379,7 +10434,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6487,6 +10542,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6530,7 +10589,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6638,6 +10697,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6684,7 +10747,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6792,6 +10855,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -6829,7 +10896,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -6937,6 +11004,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7064,7 +11135,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7172,6 +11243,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7271,7 +11346,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7379,6 +11454,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7424,7 +11503,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7532,6 +11611,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7585,7 +11668,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7693,6 +11776,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -7800,7 +11887,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -7908,6 +11995,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8087,7 +12178,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -8198,7 +12289,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8306,6 +12397,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8531,7 +12626,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -8559,7 +12654,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8667,6 +12762,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8726,7 +12825,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -8755,7 +12854,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -8863,6 +12962,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -8924,7 +13027,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -8980,7 +13083,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9088,6 +13191,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9203,7 +13310,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9242,7 +13349,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9350,6 +13457,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9431,7 +13542,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9486,7 +13597,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9594,6 +13705,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9707,7 +13822,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9737,7 +13852,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -9845,6 +13960,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -9908,7 +14027,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -9933,7 +14052,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10042,6 +14161,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -10094,7 +14217,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -10168,7 +14291,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10276,6 +14399,10 @@
           },
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
+            "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
             "@type": "@id"
           }
         }
@@ -10430,7 +14557,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   },
   {
@@ -10462,7 +14589,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "mastodon": {
       "@context": [
         "https://www.w3.org/ns/activitystreams",
@@ -10571,6 +14698,10 @@
           "featureAuthorization": {
             "@id": "https://w3id.org/fep/7aa9#featureAuthorization",
             "@type": "@id"
+          },
+          "featuredCollections": {
+            "@id": "https://w3id.org/fep/7aa9#featuredCollections",
+            "@type": "@id"
           }
         }
       ],
@@ -10637,7 +14768,7 @@
         "signatureValue": "placeholder-signature-value"
       }
     },
-    "reference": "mastodon-4.7.5",
+    "reference": "mastodon-4.7.7",
     "fallback": "Mastodon::InvalidJsonLdError: contains unsupported JSON-LD features"
   }
 ]

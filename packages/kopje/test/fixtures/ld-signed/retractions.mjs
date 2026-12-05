@@ -1,11 +1,11 @@
-// LD-signed retractions in the forms Mastodon 4.7.5 applies where Kopje reads them as its compaction writes them
+// LD-signed retractions in the forms Mastodon 4.7.7 applies where Kopje reads them as its compaction writes them
 // (#1717, ld-signed-body.ts RETRACTIONS), each beside its controls (inbox-signed-forms.test.ts). Each entry is
 // { name, signer, body }; retractions.json holds, in this order, what Mastodon's ActivityPub::ProcessActivityService did
 // with each when its signer sent it (retractions.rb). To capture it, from packages/kopje:
 //
 //   node test/fixtures/ld-signed/retractions-in.mjs > retractions-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
-//     ghcr.io/mastodon/mastodon:v4.7.5 exec ruby /f/retractions.rb /w/retractions-in.json \
+//     ghcr.io/mastodon/mastodon:v4.7.7 exec ruby /f/retractions.rb /w/retractions-in.json \
 //     > test/fixtures/ld-signed/retractions.json
 //
 // The signature is a placeholder: Mastodon compacts a body whose signature is an object before it verifies anything,
