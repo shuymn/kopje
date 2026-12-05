@@ -1381,6 +1381,22 @@ describe("response_mode and lang", () => {
       expect(await response.text()).toBe(plain);
     }
   });
+
+  // Mastodon asks a signed-in user to sign in again for `login` and `create` (oauth/authorizations_controller.rb
+  // require_reauth!); Kopje's user is signed in by Access, so the page is the one without `prompt`, its form the same.
+  it("shows the same consent page whatever prompt says", async () => {
+    const h = await withAlice();
+    const app = await registerApp(h);
+    const assertion = await h.team.assertion();
+    const headers = { "cf-access-jwt-assertion": assertion };
+    const plain = await (await h.request(authorizeUrl(app, []), { headers })).text();
+    for (const prompt of ["login", "create"]) {
+      const response = await h.request(authorizeUrl(app, [["prompt", prompt]]), { headers });
+      expect(response.status, prompt).toBe(200);
+      expect(response.headers.get("location"), prompt).toBeNull();
+      expect(await response.text(), prompt).toBe(plain);
+    }
+  });
 });
 
 const challenge = (description: string, error = "invalid_token") =>

@@ -23,9 +23,10 @@ import { CONSENT_HEADERS, PRIVATE_HEADERS } from "./web-headers";
 // must also come from this origin.
 // An identity without an account but with an invitation sees the consent page with the invited username, and its
 // approval makes the account (AUTH-9, domain/account-invitations.ts); the GET writes nothing (WEB-1).
-// `lang` (Mastodon's page locale) has no effect: the page is English only. The pages are the private pages' (WEB-2,
-// PRIVATE_HEADERS) without the site's chrome, which would add a Store read to the flow, so the header names the
-// request's host; the consent page has no form-action (CONSENT_HEADERS).
+// `lang` (Mastodon's page locale) has no effect: the page is English only. `prompt` and `force_login` are not read:
+// every authorization shows the consent page, as Access signs the user in, and nobody signs up (MD-1). The pages are
+// the private pages' (WEB-2, PRIVATE_HEADERS) without the site's chrome, which would add a Store read to the flow, so
+// the header names the request's host; the consent page has no form-action (CONSENT_HEADERS).
 
 export type AuthorizeDeps = ApiDeps & { fetch: typeof fetch; keygen: KeyGen };
 
