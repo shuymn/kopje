@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "c953d1594ba62afc820d203ee8bcdf2ced049fa3",
+  "confirmed": "05503f7e0881bca9ca7f2bd063f0e6a856257fa7",
   "files": [
     {
       "path": "src/store.ts",
@@ -75,7 +75,7 @@
       "path": "src/domain/collection-documents.ts",
       "functions": ["featureAuthorizationDocument", "recordItemRemove"],
       "spec": "CollectionConsentKopje.tla AuthorizationServed: GET of an authorization, 200 with interactingObject C and interactionTarget L while the row is accepted and L available, else 404; the Delete an answer records",
-      "blob": "28535a2fbd0e5b95075b607adc4d25ea66133993"
+      "blob": "81f42e89188c9077196a8c783d758695ceedc873"
     },
     {
       "path": "src/domain/activities.ts",
