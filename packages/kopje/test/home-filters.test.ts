@@ -711,7 +711,7 @@ async function selectionWorld() {
 const TERMS = {
   direct: "s.visibility <> 'direct'",
   reblogs: "s.reblog_of_id IS NULL",
-  quotes: "NOT EXISTS (SELECT 1 FROM quotes hq WHERE hq.status_id = s.id)",
+  quotes: "NOT EXISTS (SELECT 1 FROM main.quotes hq INDEXED BY sqlite_autoindex_quotes_1 WHERE hq.status_id = s.id)",
   replies: "s.in_reply_to_uri IS NULL",
 } as const;
 const EXCLUSIONS = [
@@ -767,9 +767,10 @@ function expectSameTranscript(exclude: object, filtered: Statement[], unfiltered
   });
 }
 
-// What these tests cannot see: selection work keyed to how many candidates passed (a step that reads more when a page
-// comes out short), as the replay in the second test passes the same candidates as the filtered request. Home answers a
-// short or empty filtered page and continues from the window instead of reading again (docs/visibility.md
+// What these tests cannot see: selection work keyed to the filters' result, how many candidates passed or which (a step
+// that reads more when a page comes out short, or when a given candidate is left out), as the replay in the second test
+// passes the same candidates as the filtered request. Home's selection is one window and one candidate select, and a
+// short or empty filtered page is answered and continued from the window with no further read (docs/visibility.md
 // "Read bounds"), so such a step would change that rule and be reviewed as such.
 describe("the filters add no read to home's candidate selection (H9, RES-7)", () => {
   it("runs every statement an unfiltered page runs and no other, the select with the filter's terms", async () => {
