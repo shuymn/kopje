@@ -1145,12 +1145,13 @@ A pull request that fixes a gap removes the exceptions that cite it.
   (`CollectionPolicy#show?`, `app/policies/collection_policy.rb:9`; `concerns/api/error_handling.rb:31-33`). Kopje
   lists an unavailable owner's collections nowhere (R1), so it does not find one by its id either; a client shows the
   collection on neither answer. Accepted, 2026-12-05.
-- Which owners are unavailable differs with a suspend domain block. Kopje's block covers an account by its stored
-  domain or its actor's host, by the longest matching block, from the block's commit (R38). Mastodon 4.7.7 marks the
-  accounts of the blocked domain and its subdomains suspended in a job, selecting them by their stored domain. So an
-  account whose actor host alone is blocked, or one covered before the job runs, is still available in Mastodon, and an
-  account under a subdomain that has its own `noop` block is suspended by Mastodon's parent-domain job but available in
-  Kopje. The answers above and below follow each server's own availability. Accepted, 2026-12-05.
+- Which owners are unavailable differs with a suspend domain block. Kopje's block covers an account by its stored domain
+  or its actor's host, by the longest matching block, from the block's commit (R38). Mastodon 4.7.7 marks the accounts
+  of the blocked domain and its subdomains suspended in a job, selecting them by their stored domain. So an account
+  whose actor host alone is blocked, or one covered before the job runs, is still available in Mastodon, and an account
+  under a subdomain that has its own `noop` block, and whose actor host no suspend block covers, is suspended by
+  Mastodon's parent-domain job but available in Kopje. The answers above and below follow each server's own
+  availability. Accepted, 2026-12-05.
 - A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) that is otherwise served
   is not hidden because the collection's owner is unavailable, where Mastodon 4.7.7 answers 404
   (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-29`,
