@@ -180,7 +180,7 @@ against their own instance. TLS is assumed between all parties.
   RES-6); a proof past them or naming another context, and one whose expansion raises, is read as named. The
   compaction under `full_context` of an actor's `Update` of itself whose context leaves `featuredCollections`
   undefined, which decides whether Mastodon reads it as received (`compactedPastLimits`), runs before any signature is
-  verified too, within the same 1,000 values and 32 contexts counted over the whole body (`bodyContexts`); a body past
+  verified too, within the same 1,000 values and 32 contexts counted over the whole body (`pastContextLimit`); a body past
   them is read as named and the stored collections URL kept (`docs/mastodon-deviations.md`). A body with a
   node whose `type` and `@type` together give two types or more one of which is not a string or is shaped like a
   keyword on a line (`["Tombstone", "@foo"]`, `"x\n@abc"`), or that gives a type beside `@set`, on which Mastodon's

@@ -50,10 +50,11 @@ import { ACTOR_TYPES, idOf } from "./remote-status";
 // by form in the deviations page. The tables are built once from the preloaded contexts and Mastodon 4.7.7's extension
 // object (the last definition of each of MASTODON_CONTEXT_TERMS), with no JSON-LD processing;
 // test/ld-signed-vocabulary.test.ts holds them to jsonld.js's processing of Mastodon 4.7.7's full_context and of each
-// preloaded context. Only a data-integrity proof is expanded, by jsonld.js, to tell whether
-// Mastodon reads the body as received (proofExpandsToSomething). Kopje reads, from an activity, no name outside the
-// vocabulary that Mastodon also reads (EmojiReact and EmojiReaction, which Kopje reads as a favourite, Mastodon reads
-// in no form; test/inbox-signed-forms.test.ts).
+// preloaded context. jsonld.js expands only a data-integrity proof, to tell whether Mastodon reads the body as received
+// (proofExpandsToSomething), and compacts only an actor's Update of itself whose collections URL the reading renamed,
+// within PROOF_CONTEXT_LIMIT's contexts, to tell whether Mastodon's limits refuse its compaction (compactedPastLimits).
+// Kopje reads, from an activity, no name outside the vocabulary that Mastodon also reads (EmojiReact and EmojiReaction,
+// which Kopje reads as a favourite, Mastodon reads in no form; test/inbox-signed-forms.test.ts).
 
 type Json = Record<string, unknown>;
 
@@ -840,13 +841,13 @@ const nodeContexts = (node: Json) =>
 const memberContexts = (key: string, member: unknown) =>
   SCOPED_NAMES.has(key) ? Math.max(1, leaves(member).length) : 0;
 
-// The contexts of PROOF_CONTEXT_LIMIT a body gives, counted as comparableProof counts a proof's in every node of it
-// but inside a @context, a @value and a language map, until the count passes `limit`: so at most limit + 1, whatever
-// the body's size.
-function bodyContexts(json: Json, limit: number): number {
+// Whether a body gives more than PROOF_CONTEXT_LIMIT contexts, counted as comparableProof counts a proof's in every
+// node of it but inside a @context, a @value and a language map, until the count passes the limit, whatever the body's
+// size.
+function pastContextLimit(json: Json): boolean {
   let given = 0;
   const pending: unknown[] = [json];
-  while (pending.length > 0 && given <= limit) {
+  while (pending.length > 0 && given <= PROOF_CONTEXT_LIMIT) {
     const value = pending.pop();
     if (Array.isArray(value)) {
       pending.push(...(value as unknown[]));
@@ -860,7 +861,7 @@ function bodyContexts(json: Json, limit: number): number {
       }
     }
   }
-  return Math.min(given, limit + 1);
+  return given > PROOF_CONTEXT_LIMIT;
 }
 
 // The names a context in PROOF_CONTEXTS defines with a context of their own, at any depth (DataIntegrityProof,
@@ -1503,10 +1504,10 @@ export async function ldSignedReading(
 // The `featuredCollections` of an actor's Update of itself as received, when the reading renamed it
 // `_:featuredCollections` because the body's contexts leave the name undefined where full_context defines it
 // (namedAsCompacted): the Update(Person) of Mastodon before 4.6.12 and 4.7.6 (mastodon#41728). Only for an Update, as
-// the reading types it, whose object is of an actor type, has the actor's id, and names a collection (collectionHref,
-// as keepingCollections in inbound.ts reads it); not for a rename the body's own definition of the name made, nor for
-// one the name kept. Where the Worker reads the received value as a collection, the Store keeps the stored one
-// (inbound.ts, remote-actors.ts upsertEmbeddedActor).
+// the reading types it, whose object is of an actor type, has the actor's id, and names a collection
+// (collectionHref); not for a rename the body's own definition of the name made, nor for one the name kept. Where the
+// reading reports one, the Store keeps the stored collections URL (inbound.ts keepingCollections, remote-actors.ts
+// upsertEmbeddedActor).
 function undefinedCollections(
   body: Json,
   named: Json,
@@ -1540,14 +1541,14 @@ function undefinedCollections(
 // compaction may pass the limit where the body as received does not, full_context holding more values than its
 // context), where it decides whether Mastodon reads the collections URL as received. It runs before any signature is
 // verified, on a body within Mastodon's 1,000 values (mastodonReadsAsReceived) and within PROOF_CONTEXT_LIMIT's
-// contexts as a proof's expansion is (bodyContexts; RES-6). A body past those contexts is not compacted, and neither
+// contexts as a proof's expansion is (pastContextLimit; RES-6). A body past those contexts is not compacted, and neither
 // is one jsonld.js refuses: both are taken as within the limits (false), where Mastodon may read the body as received.
 // Kopje then reads less than Mastodon (the body as named, its other renamed members unread), and keeps the stored
 // collections URL rather than take the received one (keepingCollections), so no value Mastodon would not read is
 // adopted.
 async function compactedPastLimits(json: Json): Promise<boolean> {
   const { signature, ...unsigned } = json;
-  if (bodyContexts(unsigned, PROOF_CONTEXT_LIMIT) > PROOF_CONTEXT_LIMIT) {
+  if (pastContextLimit(unsigned)) {
     return false;
   }
   try {

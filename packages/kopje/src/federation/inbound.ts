@@ -12,7 +12,6 @@ import { CryptographicKey } from "@fedify/vocab";
 import { decodeDict, Item } from "structured-field-values";
 import { Temporal } from "temporal-polyfill";
 
-import { collectionHref } from "../domain/collection-requests";
 import {
   type ActivityRef,
   designatedSigner,
@@ -45,7 +44,7 @@ import {
   withinBounds,
 } from "./federation";
 import { signatureKeyId } from "./inbox-request";
-import { typeIs } from "./json-shapes";
+import { isObject, typeIs } from "./json-shapes";
 import { ldSignedReading, type Rules, type TypeReader } from "./ld-signed-body";
 import {
   createContextLoader,
@@ -72,6 +71,7 @@ import {
   ACTOR_TYPES,
   CONVERTED_TYPES,
   fetchRemoteStatus,
+  idOf,
   parseRemoteStatus,
   STATUS_TYPES,
   statusIdentity,
@@ -199,17 +199,6 @@ export function fetchesFirst(parsed: Parsed): string | null {
 // of a stale stored one).
 const MAX_STORE_ROUNDS = 3;
 
-function isObject(value: unknown): value is Json {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function idOf(value: unknown): string | null {
-  if (typeof value === "string") {
-    return value;
-  }
-  return isObject(value) && typeof value.id === "string" ? value.id : null;
-}
-
 // The types read as a Like: Misskey's reactions (a Like with _misskey_reaction or content), EmojiReact and
 // EmojiReaction (Misskey's isLike, core/activitypub/type.ts). A favourite; the emoji is not kept (as Mastodon).
 export const LIKE_TYPES: ReadonlySet<string> = new Set(["Like", "EmojiReact", "EmojiReaction"]);
@@ -276,7 +265,7 @@ async function activityEnvelope(
       readType: TypeReader;
       read: Json;
       signer?: true;
-      undefinedCollections?: { received: unknown };
+      keepsCollections?: true;
     }
   | { ok: false; reason: "no-context" | "ld-context" | "incomplete" }
 > {
@@ -288,7 +277,6 @@ async function activityEnvelope(
     return { ok: false, reason: "ld-context" };
   }
   const { readType, body: read } = reading;
-  const undefinedCollections = "undefinedCollections" in reading ? reading.undefinedCollections : undefined;
   const id = typeof read.id === "string" ? read.id : null;
   const type = typeof read.type === "string" ? readType(read.type) : null;
   const named = idOf(read.actor);
@@ -302,7 +290,7 @@ async function activityEnvelope(
     return { ok: false, reason: "incomplete" };
   }
   const envelope = { ok: true as const, actor, id, type, readType, read };
-  const kept = undefinedCollections === undefined ? envelope : { ...envelope, undefinedCollections };
+  const kept = "undefinedCollections" in reading ? { ...envelope, keepsCollections: true as const } : envelope;
   return unnamed ? { ...kept, signer: true } : kept;
 }
 
@@ -353,7 +341,7 @@ export async function parseActivity(body: Uint8Array, rules: Rules = {}, keyId: 
     return { ok: false, reason: envelope.reason, deleteOfSelf };
   }
   const { actor, id, type, readType, read } = envelope;
-  const activity = keepingCollections(activityOf(type, id, actor, read, readType), envelope.undefinedCollections);
+  const activity = keepingCollections(activityOf(type, id, actor, read, readType), envelope.keepsCollections);
   if (activity === null) {
     return { ok: false, reason: "unsupported", deleteOfSelf, actor };
   }
@@ -364,20 +352,16 @@ export async function parseActivity(body: Uint8Array, rules: Rules = {}, keyId: 
 }
 
 // An actor's Update of itself whose embedded actor's featuredCollections the LD-signed reading renamed, the sender's
-// context leaving the name undefined (ldSignedReading), and which names a collection: Mastodon 4.7.7 reads no
-// collections URL from it and clears the one it has, where Kopje keeps it (docs/mastodon-deviations.md). The renamed
-// member is dropped, so the received URL is never stored. A rename of a value that names no collection (null, an
-// empty string, a number) is read as it is: it clears the URL, as the key's absence does.
+// context leaving the name undefined (ldSignedReading), and which names a collection (the reading reports only such a
+// rename, as the envelope's keepsCollections): Mastodon 4.7.7 reads no collections URL from it and clears the one it
+// has, where Kopje keeps it (docs/mastodon-deviations.md). The renamed member is dropped, so the received URL is never
+// stored. A rename of a value that names no collection (null, an empty string, a number) is read as it is: it clears
+// the URL, as the key's absence does.
 function keepingCollections(
   activity: ParsedActivity | null,
-  undefinedCollections: { received: unknown } | undefined,
+  keepsCollections: true | undefined,
 ): ParsedActivity | null {
-  if (
-    activity?.type !== "UpdateActor" ||
-    activity.embedded === null ||
-    undefinedCollections === undefined ||
-    collectionHref(undefinedCollections.received) === null
-  ) {
+  if (activity?.type !== "UpdateActor" || activity.embedded === null || keepsCollections !== true) {
     return activity;
   }
   const { "_:featuredCollections": _renamed, ...embedded } = activity.embedded;

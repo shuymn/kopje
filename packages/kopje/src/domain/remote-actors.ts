@@ -382,20 +382,12 @@ export function upsertEmbeddedActor(
   expected: DocumentRevision,
   keepsCollections = false,
 ): StoredActor | "superseded" | undefined {
-  return storeActor(
-    db,
-    profile,
-    fetched,
-    origin,
-    now,
-    expected,
-    keepsCollections ? { from: fetched?.raw ?? null } : undefined,
-  );
+  return storeActor(db, profile, fetched, origin, now, expected, keepsCollections ? (fetched?.raw ?? null) : undefined);
 }
 
 // upsertRemoteActor's store, of a document's profile with `protocol`, its keys and inboxes, or with none (the stored
-// row's kept). keptCollections: the document whose collections URL the profile's document takes (upsertEmbeddedActor),
-// null for the stored row's.
+// row's kept). keptCollectionsSource: the document whose collections URL the profile's document takes
+// (upsertEmbeddedActor), null for the stored row's; undefined keeps the profile's own.
 function storeActor(
   db: Db,
   profile: RemoteProfileInput,
@@ -403,7 +395,7 @@ function storeActor(
   origin: string,
   now: number,
   expected?: DocumentRevision,
-  keptCollections?: { from: string | null },
+  keptCollectionsSource?: string | null,
 ): StoredActor | "superseded" | undefined {
   let actor = profile;
   if (
@@ -423,8 +415,8 @@ function storeActor(
     }
     return { ...frozen, syncWaiting: false, frozen: true };
   }
-  if (keptCollections !== undefined) {
-    actor = { ...actor, raw: withCollections(actor.raw, keptCollections.from ?? storedRaw(db, actor.uri)) };
+  if (keptCollectionsSource !== undefined) {
+    actor = { ...actor, raw: withCollections(actor.raw, keptCollectionsSource ?? storedRaw(db, actor.uri)) };
   }
   const published = actor.published === null ? NaN : Date.parse(actor.published);
   const createdAt = new Date(Number.isNaN(published) || published > now ? now : published).toISOString();
