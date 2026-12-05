@@ -1,6 +1,6 @@
 {
   "$comment": "Kopje's sources spec/collection-consent/ describes, and their blobs when it was last confirmed to (scripts/collection-consent-coverage.mjs). A null blob is a file the specification describes that Kopje does not have yet. test-node/collection-consent-coverage.test.ts fails once a blob differs.",
-  "confirmed": "98c140d8decb5e0bffb3299ea4270d74a6b74f66",
+  "confirmed": "f0940b049878807ba52be190e82ca4cc9ccdda75",
   "files": [
     {
       "path": "src/store.ts",
@@ -12,13 +12,13 @@
       "path": "src/domain/inbox.ts",
       "functions": ["receiveActivity", "startActorDeletion", "purgeBatch"],
       "spec": "CollectionConsent.tla RecvRes and Touch: which of CollectionConsentKopje.tla's operators an inbound activity runs, when it is ignored, and that every valid push of R's collections outdates a read under way, a no-op one included; OwnerGone and KPurge: an actor Delete writes R's tombstone and runs the first purge batch in its own transaction, which reaches C or not, and later batches purge the rest",
-      "blob": "1f765fb4579d48887f541b6ddd5281a61fbd4e68"
+      "blob": "dbcb33212bdad23a3a00525defee247741ebf812"
     },
     {
       "path": "src/federation/inbound.ts",
       "functions": ["receiveInbound", "fetchesFirst"],
       "spec": "CollectionConsent.tla KRecv and NeedsFetch: an inbound activity's routing; the Store's need to fetch the instrument of a FeatureRequest for a collection Kopje does not store (the step's response \"fetch\"), then the resumed activity's own transaction and final status (202, 503)",
-      "blob": "01bf969b7e3d78b50a07d79289addec60b33b579"
+      "blob": "da18a96b8aba83f63169ecc985c389542d3141d1"
     },
     {
       "path": "src/domain/inbound-feature-requests.ts",
