@@ -21,6 +21,7 @@ import {
 } from "./audience";
 import { optionalUserReadOperation, type UserContext, userReadOperation } from "./auth";
 import { holdingSql, ownList, type RepliesPolicy } from "./lists";
+import { makesQuoteSql } from "./quotes";
 import { presentation, type Status, statusStream } from "./status-presenter";
 import { normalizeTag } from "./tag-name";
 import { listedTrendLinkSql, publicCopiesSql, trendSettings } from "./trends";
@@ -296,16 +297,36 @@ function followedAuthorSql(author: string): string {
 // has no streams. A status in more than one stream is shown once. Mentions by accounts the viewer does not follow, or
 // in public, unlisted and private statuses, are never read, and neither are a hashtag's statuses that are not public.
 // The followed hashtags are capped (MAX_FOLLOWED_TAGS in tags.ts).
-export const homeTimeline = userReadOperation<{ page: PageQuery; present: PresentInput }, Page<Status>>(
-  (db, { page, present }, _viewer, viewer) => {
-    if (page.limit === 0) {
-      return emptyPage();
-    }
-    const cursor = statusPage(page);
-    const and = streamBitsSql(followOptionsSql(FOLLOWED_REPLIES_SQL));
-    return windowStatuses(db, viewer, "homeFilter", homeWindow(db, viewer, cursor), cursor, present, and);
-  },
-);
+// The request's exclude_* (homeRequestSql) narrow the same candidates beside the follow's options: the window is the
+// one an unfiltered page reads, so a page they thin is short or empty and its Link moves on past the window.
+export const homeTimeline = userReadOperation<
+  { page: PageQuery; present: PresentInput; exclude?: HomeExclusions },
+  Page<Status>
+>((db, { page, present, exclude }, _viewer, viewer) => {
+  if (page.limit === 0) {
+    return emptyPage();
+  }
+  const cursor = statusPage(page);
+  const and = [streamBitsSql(followOptionsSql(FOLLOWED_REPLIES_SQL)), ...homeRequestTerms(exclude ?? {})].join(" AND ");
+  return windowStatuses(db, viewer, "homeFilter", homeWindow(db, viewer, cursor), cursor, present, and);
+});
+
+// The exclude_* of GET /api/v1/timelines/home (Mastodon 5.0's Feed#from_redis), each true when the request asks for it.
+export type HomeExclusions = { direct?: boolean; reblogs?: boolean; quotes?: boolean; replies?: boolean };
+
+// Home's request conditions on the candidate `s` (a boost's own row), tested by key on the window's candidates: direct
+// statuses, limited kept, as 5.0; boosts; a status that makes a quote (makesQuoteSql, a primary-key probe), a boost of
+// a quote kept, as 5.0; and every reply, where 5.0 keeps a reply whose in_reply_to_id is null or equals the viewer's
+// account id (docs/mastodon-deviations.md, "Paged status lists with request conditions"). None for no exclusion, so the
+// read is the unfiltered one.
+function homeRequestTerms(exclude: HomeExclusions): string[] {
+  return [
+    ...(exclude.direct === true ? ["s.visibility <> 'direct'"] : []),
+    ...(exclude.reblogs === true ? ["s.reblog_of_id IS NULL"] : []),
+    ...(exclude.quotes === true ? [`NOT ${makesQuoteSql("s")}`] : []),
+    ...(exclude.replies === true ? ["s.in_reply_to_uri IS NULL"] : []),
+  ];
+}
 
 // Home's candidate window (mergedWindow; docs/visibility.md "Read bounds"): each stream is one index walk from the
 // cursor that stops at streamWindow(limit), whatever the rule leaves out, and the merge ends at the highest end of a

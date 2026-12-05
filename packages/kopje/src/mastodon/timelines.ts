@@ -23,10 +23,21 @@ const MAX_STATUS_LIMIT = 40;
 // Mastodon reads at most 4 extra tags each for any[], all[] and none[].
 const MAX_EXTRA_TAGS = 4;
 
+// exclude_* read as Rails booleans (parseBoolean): false, 0, f, off, a blank value and a bare name do not exclude; 5.0
+// excludes on any value but a bare name (docs/mastodon-deviations.md, "Paged status lists with request conditions").
+// The Link keeps them, as every parameter but the cursors.
 export const home: ApiHandler = withParams(async (c, deps, p) => {
   const page = feedPageQuery(p, STATUS_LIMIT, MAX_STATUS_LIMIT);
   const credential = userCredential(c, deps);
-  const result = await storeCall(c, deps, (s, b) => s.homeTimeline(b, { credential, page, present: present(c) }));
+  const exclude = {
+    direct: parseBoolean(p.get("exclude_direct")) ?? false,
+    reblogs: parseBoolean(p.get("exclude_reblogs")) ?? false,
+    quotes: parseBoolean(p.get("exclude_quotes")) ?? false,
+    replies: parseBoolean(p.get("exclude_replies")) ?? false,
+  };
+  const result = await storeCall(c, deps, (s, b) =>
+    s.homeTimeline(b, { credential, page, present: present(c), exclude }),
+  );
   return pageResponse(c, authorized(result), page.limit);
 });
 

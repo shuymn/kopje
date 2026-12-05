@@ -116,6 +116,12 @@ export const QUOTE_LEASE_MS = 25 * 60 * 1000;
 // Unresolved quotes that one newly stored status links at most (the rest stay unresolved, by uri), as replies are.
 export const MAX_LINKED_QUOTES = 100;
 
+// Whether the status `status` (an alias) makes a quote, in any state, legacy and deleted ones included: one probe of
+// the quotes primary key. Home's exclude_quotes (timelines.ts homeRequestTerms), as Mastodon 5.0 tests for a Quote.
+export function makesQuoteSql(status: string): string {
+  return `EXISTS (SELECT 1 FROM quotes hq WHERE hq.status_id = ${status}.id)`;
+}
+
 export type QuoteState = "pending" | "accepted" | "rejected" | "revoked" | "deleted";
 
 // Whether a round holds a quote's work: its claim's lease, which lasts only while verify_after still equals it.

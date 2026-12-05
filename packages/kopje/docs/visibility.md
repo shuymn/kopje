@@ -112,15 +112,17 @@ that mention the viewer, as a stream per followed account of the viewer's mentio
 partial index `status_mentions_requires_mention` of the mentions in direct and limited statuses by recipient and
 author (`status_mentions.requires_mention` and `author_id`, which the writers of `status_mentions` copy from the status,
 migration `0008_status_mentions_requires_mention`), and the followed hashtags' streams. An account the rule rejects as
-a whole (unavailable, blocking the viewer, filtered by them) has no stream. The rule, the follow's options and
-`homeFilterSql` then apply to the window's candidates. Mastodon filters home as statuses arrive; Kopje filters it as it
-is read, so a page whose window holds mostly what the filters leave out is short or empty, and its next link moves on
-past the window. A followed account's direct and limited statuses to others are never read, and neither are the
-viewer's mentions in public, unlisted and private statuses or by accounts they do not follow. The number of streams is
-the number of accounts the viewer follows (a list's active members are among them): the viewer's own choice, not data
-others control, and not a hard bound. The follow API has Mastodon's `FollowLimitValidator` as an admission rule on the
-viewer's own follows: a new follow or request is refused (422) once the viewer has 7,500 accepted follows, or past that
-1.1 times their followers (`test/follow-limit.test.ts`). Pending requests do not count and may all be accepted later,
+a whole (unavailable, blocking the viewer, filtered by them) has no stream. The rule, the follow's options,
+`homeFilterSql` and, on home, the request's `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and
+`exclude_replies` then apply to the window's candidates. Mastodon filters home as statuses arrive, and 5.0 applies the
+`exclude_*` to its whole cached feed; Kopje filters it as it is read, so a page whose window holds mostly what the
+filters leave out is short or empty, and its next link moves on past the window. A followed account's direct and
+limited statuses to others are never read, and neither are the viewer's mentions in public, unlisted and private
+statuses or by accounts they do not follow. The number of streams is the number of accounts the viewer follows (a
+list's active members are among them): the viewer's own choice, not data others control, and not a hard bound. The
+follow API has Mastodon's `FollowLimitValidator` as an admission rule on the viewer's own follows: a new follow or
+request is refused (422) once the viewer has 7,500 accepted follows, or past that 1.1 times their followers
+(`test/follow-limit.test.ts`). Pending requests do not count and may all be accepted later,
 authorizing a request or a Move's follower transfer is not limited, and the ratio grows with followers, so the rule
 keeps the windows near 7,500 only for an account that follows through the API and has few followers.
 
@@ -1277,7 +1279,9 @@ A paged read whose rule hides rows reads a candidate window (`src/domain/windows
   it). Each round continues from the last candidate of the one before. A walk whose first round rejects nothing answers
   as the read without conditions, ending where that read's window ends; one that collects its window's candidates, or
   reaches the end of its range, answers as a single window would; one the budget cuts first continues from the last
-  candidate it examined, which the audience passed, and its page may be short or empty.
+  candidate it examined, which the audience passed, and its page may be short or empty. Home's `exclude_*` are not
+  walked: they are tested by key with the rule on the candidates of home's own window, so the window is the one the
+  request without them reads, and `exclude_quotes` adds one `quotes` key probe a candidate.
 - It applies the rule to those candidates alone, each by its key, and returns the first that pass, at most a page.
 - The page may be short or empty. When the window ended before the cursor's range did, the page's far end is the
   window's last candidate (or the last item of a full page), and the next link is offered whatever the page holds
@@ -1314,32 +1318,32 @@ the same kind of boundary, `min_id` + 1.
 The windows, for a page of `limit` (`readWindow(limit)` = max(3 × limit, 40); `streamWindow(limit)` = max(2 ×
 limit, 40); statuses page by 20 and at most 40, accounts and notifications by 40 and at most 80):
 
-| Read                                 | Window                                                                                                                          | What its candidates may hide                                             |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| home                                 | `streamWindow` per followed account, mention stream, own and followed hashtag; merged `readWindow`                              | availability of a boosted original, filters, follow options, home filter |
-| list timeline                        | `streamWindow` per active member; merged `readWindow`                                                                           | as home                                                                  |
-| public timeline                      | `readWindow`, on `statuses_public`                                                                                              | availability, the viewer's filters, a blocking author                    |
-| hashtag timeline                     | `streamWindow` per name (at most five), on `status_tags_public`; merged `readWindow`; with conditions, walked                   | as the public timeline                                                   |
-| link timeline                        | `readWindow` of the link's public copies, on `status_cards_public_link`                                                         | availability, discoverable and moved authors, the viewer's filters       |
-| account statuses                     | `readWindow`, on `statuses_account` (`statuses_feed` with `exclude_direct` alone), within the audience; with conditions, walked | availability or filters of a boosted original                            |
-| bookmarks, favourites                | `readWindow` of the viewer's edges                                                                                              | the rule over the status the viewer saved                                |
-| notifications (v1)                   | `readWindow` of the viewer's notifications                                                                                      | R15                                                                      |
-| grouped notifications, unread counts | at most `GROUP_WALK` (2,000) per page or count; a group's count, samples and oldest among `GROUP_COUNT` (400)                   | R15                                                                      |
-| a group by its key                   | its own notifications, at most `GROUP_DISCOVERY` (20,000; see below)                                                            | R15                                                                      |
-| a group's accounts                   | `readWindow` of the group's notifications                                                                                       | R15                                                                      |
-| notification requests                | `readWindow` of the viewer's requests                                                                                           | an unavailable sender                                                    |
-| followers, following                 | `readWindow` of the account's accepted follows                                                                                  | the viewer's blocks and mutes                                            |
-| `favourited_by`, `reblogged_by`      | `readWindow` of the status's favourites, or of its public boosts not withdrawn (`statuses_reblogged_by`)                        | availability, the viewer's filters                                       |
-| list members, endorsements           | `readWindow` (1,000 answered without a page, within 8 MiB of accounts (RES-3): 3,000)                                           | availability                                                             |
-| profile web page tabs                | `readWindow` of 20 (60), public and unlisted only (accountStatuses), walked for Posts, Media and a hashtag                      | availability of a boosted original                                       |
-| follow list web pages                | `readWindow` of 40 (120) of the account's accepted follows                                                                      | availability                                                             |
-| Featured tab's endorsements          | `readWindow` of 40 (120) of the account's endorsements; its 10 hashtags by key                                                  | availability                                                             |
-| status web page's replies            | `readWindow` of 20 (60) of its public and unlisted replies not withdrawn, on `statuses_public_replies`                          | availability                                                             |
-| status web page's boosts, favourites | `readWindow` of 40 (120), as `favourited_by` and `reblogged_by` (`interactorsWithin`)                                           | availability                                                             |
-| status web page's quotes             | 20 accepted quotes and one more within the anonymous audience, as the quotes list (`statusQuotesWithin`)                        | R8                                                                       |
-| hashtag web page                     | `streamWindow` of 20 (40) of the hashtag's public rows, walked for local authors (tagTimeline)                                  | as the public timeline                                                   |
-| outbox                               | `readWindow` of 21 (63), public and unlisted only                                                                               | availability of a boosted original                                       |
-| quotes list (statuses.ts)            | `limit` + 1 accepted quotes; for anyone but the quoted author, within the audience (stricter than Mastodon)                     | R8, or R2 for the quoted author                                          |
+| Read                                 | Window                                                                                                                          | What its candidates may hide                                                                        |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| home                                 | `streamWindow` per followed account, mention stream, own and followed hashtag; merged `readWindow`                              | availability of a boosted original, filters, follow options, home filter, the request's `exclude_*` |
+| list timeline                        | `streamWindow` per active member; merged `readWindow`                                                                           | as home                                                                                             |
+| public timeline                      | `readWindow`, on `statuses_public`                                                                                              | availability, the viewer's filters, a blocking author                                               |
+| hashtag timeline                     | `streamWindow` per name (at most five), on `status_tags_public`; merged `readWindow`; with conditions, walked                   | as the public timeline                                                                              |
+| link timeline                        | `readWindow` of the link's public copies, on `status_cards_public_link`                                                         | availability, discoverable and moved authors, the viewer's filters                                  |
+| account statuses                     | `readWindow`, on `statuses_account` (`statuses_feed` with `exclude_direct` alone), within the audience; with conditions, walked | availability or filters of a boosted original                                                       |
+| bookmarks, favourites                | `readWindow` of the viewer's edges                                                                                              | the rule over the status the viewer saved                                                           |
+| notifications (v1)                   | `readWindow` of the viewer's notifications                                                                                      | R15                                                                                                 |
+| grouped notifications, unread counts | at most `GROUP_WALK` (2,000) per page or count; a group's count, samples and oldest among `GROUP_COUNT` (400)                   | R15                                                                                                 |
+| a group by its key                   | its own notifications, at most `GROUP_DISCOVERY` (20,000; see below)                                                            | R15                                                                                                 |
+| a group's accounts                   | `readWindow` of the group's notifications                                                                                       | R15                                                                                                 |
+| notification requests                | `readWindow` of the viewer's requests                                                                                           | an unavailable sender                                                                               |
+| followers, following                 | `readWindow` of the account's accepted follows                                                                                  | the viewer's blocks and mutes                                                                       |
+| `favourited_by`, `reblogged_by`      | `readWindow` of the status's favourites, or of its public boosts not withdrawn (`statuses_reblogged_by`)                        | availability, the viewer's filters                                                                  |
+| list members, endorsements           | `readWindow` (1,000 answered without a page, within 8 MiB of accounts (RES-3): 3,000)                                           | availability                                                                                        |
+| profile web page tabs                | `readWindow` of 20 (60), public and unlisted only (accountStatuses), walked for Posts, Media and a hashtag                      | availability of a boosted original                                                                  |
+| follow list web pages                | `readWindow` of 40 (120) of the account's accepted follows                                                                      | availability                                                                                        |
+| Featured tab's endorsements          | `readWindow` of 40 (120) of the account's endorsements; its 10 hashtags by key                                                  | availability                                                                                        |
+| status web page's replies            | `readWindow` of 20 (60) of its public and unlisted replies not withdrawn, on `statuses_public_replies`                          | availability                                                                                        |
+| status web page's boosts, favourites | `readWindow` of 40 (120), as `favourited_by` and `reblogged_by` (`interactorsWithin`)                                           | availability                                                                                        |
+| status web page's quotes             | 20 accepted quotes and one more within the anonymous audience, as the quotes list (`statusQuotesWithin`)                        | R8                                                                                                  |
+| hashtag web page                     | `streamWindow` of 20 (40) of the hashtag's public rows, walked for local authors (tagTimeline)                                  | as the public timeline                                                                              |
+| outbox                               | `readWindow` of 21 (63), public and unlisted only                                                                               | availability of a boosted original                                                                  |
+| quotes list (statuses.ts)            | `limit` + 1 accepted quotes; for anyone but the quoted author, within the audience (stricter than Mastodon)                     | R8, or R2 for the quoted author                                                                     |
 
 The public timeline tests its `local`, `remote` and `only_media` conditions, and its reply predicate, inside its
 window on `statuses_public`, so a range they reject costs its length (the RES-7 gap in the threat model).
