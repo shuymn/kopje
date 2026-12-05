@@ -1,0 +1,294 @@
+import { describe, expect, it } from "vitest";
+
+import { KEY_REFRESH_MS } from "../src/domain/inbox";
+import { processInbox } from "../src/federation/inbox";
+import { ldSignedReading } from "../src/federation/ld-signed-body";
+import { sql } from "./api-helpers";
+import { inboxDeps, NOW } from "./app-helpers";
+import {
+  ACCEPTED,
+  collection,
+  collectionRows,
+  COLLECTIONS_ONLY,
+  featuredOwner,
+  featureRequest,
+  localRows,
+  serveListing,
+  storedOwner,
+  syncAll,
+} from "./featured-collection-helpers";
+import corpus from "./fixtures/ld-signed/corpus.json";
+import { LOCAL, signedInit, type TestActor } from "./inbox-helpers";
+import { ALICE, ALICE_URI, AS, nextId, type Setup, setup } from "./inbox-status-helpers";
+
+// The collections URL an LD-signed Update(Person) leaves undefined in its context (docs/mastodon-deviations.md,
+// "Reading inbound activities"): Mastodon before 4.6.12 and 4.7.6 writes featuredCollections in an actor's document
+// with no definition, so Mastodon 4.7.7 reads it, compacted, as a blank node's name and clears the account's
+// collections URL. Kopje reads the body so too, and keeps the URL it has: the stored one, or the one in the actor's
+// document the same request fetched (federation/inbound.ts keepingCollections, domain/remote-actors.ts
+// upsertEmbeddedActor). Every other value clears or replaces it as the body gives it.
+
+type Json = Record<string, unknown>;
+type Owner = TestActor & { featuredCollections: string };
+
+const contextOf = (sender: string) =>
+  corpus.find((entry) => entry.sender === sender && entry.name === "Update(Person)")!.received["@context"];
+// Mastodon 4.7.5's actor context, which leaves featuredCollections undefined, and 4.7.7's, which defines it.
+const OLD_CONTEXT = contextOf("mastodon-4.7.5");
+const NEW_CONTEXT = contextOf("mastodon-4.7.7");
+
+const SIGNATURE = {
+  type: "RsaSignature2017",
+  creator: "",
+  created: "2026-12-01T00:00:00Z",
+  signatureValue: "placeholder-signature-value",
+};
+
+// The owner's Update(Person) of its served document changed by `change` (a member given undefined left out), under
+// `context`, LD-signed unless `signed` is false. The embedded document carries no context of its own, as Mastodon
+// sends it.
+function updateOf(owner: TestActor, context: unknown, change: Json, signed = true): Json {
+  const { "@context": _, ...document } = owner.document as Json;
+  const object = Object.fromEntries(
+    Object.entries({ ...document, ...change }).filter(([, value]) => value !== undefined),
+  );
+  return {
+    "@context": context,
+    id: `${owner.uri}#updates/${nextId()}`,
+    type: "Update",
+    actor: owner.uri,
+    to: ["https://www.w3.org/ns/activitystreams#Public"],
+    object,
+    ...(signed ? { signature: { ...SIGNATURE, creator: `${owner.uri}#main-key` } } : {}),
+  };
+}
+
+const stored = async (t: Setup, owner: TestActor) =>
+  JSON.parse(
+    (await sql<{ raw: string }>(t.store, "SELECT raw FROM accounts WHERE uri = ?", owner.uri))[0]!.raw,
+  ) as Json;
+const displayName = async (t: Setup, owner: TestActor) =>
+  (await sql<{ display_name: string }>(t.store, "SELECT display_name FROM accounts WHERE uri = ?", owner.uri))[0]!
+    .display_name;
+
+// An owner stored from its fetched document, which names `R` (its featuredCollections), with no collection.
+async function ownerWorld(username: string): Promise<{ t: Setup; owner: Owner; R: string }> {
+  const t = await setup();
+  const owner = await featuredOwner(t.web, username, COLLECTIONS_ONLY);
+  await storedOwner(t, owner);
+  expect((await stored(t, owner)).featuredCollections).toBe(owner.featuredCollections);
+  t.web.fetched.length = 0;
+  return { t, owner, R: owner.featuredCollections };
+}
+
+// The owner's keys stored a day ago: its next activity fetches its document for its key.
+const expire = (t: Setup, owner: TestActor) =>
+  sql(
+    t.store,
+    "UPDATE remote_keys SET fetched_at = ? WHERE account_id = (SELECT id FROM accounts WHERE uri = ?)",
+    NOW - KEY_REFRESH_MS,
+    owner.uri,
+  );
+
+describe("the reading's report of a featuredCollections left undefined (Q4)", () => {
+  const owner = { uri: "https://mastodon.example/users/reader", document: { type: "Person" } } as unknown as TestActor;
+  const E = `${owner.uri}/featured_collections`;
+  const object = (update: Json) => update.object as Json;
+
+  it("reports the received value only where the rename comes from the context leaving the name undefined", async () => {
+    const old = await ldSignedReading(updateOf(owner, OLD_CONTEXT, { featuredCollections: E }));
+    expect(old?.undefinedCollections).toEqual({ received: E });
+    expect(object(old!.body)).toEqual({ type: "Person", "_:featuredCollections": E });
+    // Defined: kept under its name, nothing reported.
+    const defined = await ldSignedReading(updateOf(owner, NEW_CONTEXT, { featuredCollections: E }));
+    expect(object(defined!.body).featuredCollections).toBe(E);
+    expect(defined).not.toHaveProperty("undefinedCollections");
+    // Defined otherwise (untyped, under the rules but the senders' shapes): renamed by that definition, not reported.
+    const otherwise = [
+      ...(OLD_CONTEXT as unknown[]),
+      { featuredCollections: { "@id": "https://w3id.org/fep/7aa9#featuredCollections" } },
+    ];
+    const renamed = await ldSignedReading(updateOf(owner, otherwise, { featuredCollections: E }), {
+      senderShapes: false,
+    });
+    expect(object(renamed!.body)).toEqual({ type: "Person", "_:featuredCollections": E });
+    expect(renamed).not.toHaveProperty("undefinedCollections");
+  });
+});
+
+describe("an LD-signed Update(Person) whose context leaves featuredCollections undefined (Q4)", () => {
+  it("keeps the stored collections URL, never the received one, and applies the rest of the profile", async () => {
+    const { t, owner, R } = await ownerWorld("q4keep");
+    const E = `${owner.uri}/featured_collections_embedded`;
+    const update = updateOf(owner, OLD_CONTEXT, { name: "renamed", featuredCollections: E });
+    expect(await t.post(owner, update)).toBe(202);
+    const raw = await stored(t, owner);
+    expect(raw.featuredCollections).toBe(R);
+    expect(raw).not.toHaveProperty("_:featuredCollections");
+    expect(JSON.stringify(raw)).not.toContain(E);
+    expect(await displayName(t, owner)).toBe("renamed");
+    // Nothing was fetched: the key was fresh.
+    expect(t.web.fetched).toEqual([]);
+  });
+
+  it("keeps it the same at a spooled request's replay", async () => {
+    const { t, owner, R } = await ownerWorld("q4replay");
+    const update = updateOf(owner, OLD_CONTEXT, { name: "replayed", featuredCollections: `${owner.uri}/embedded` });
+    const init = await signedInit(owner, "/inbox", update, { at: NOW });
+    const request = {
+      url: `${LOCAL}/inbox`,
+      method: "POST",
+      headers: [...new Headers(init.headers)],
+      body: new TextEncoder().encode(init.body as string),
+      receivedAt: NOW,
+    };
+    expect(
+      await processInbox(
+        t.env,
+        inboxDeps(() => t.store, t.web.loader),
+        request,
+        "replay",
+      ),
+    ).toMatchObject({ status: 202, reason: "actor-updated" });
+    expect((await stored(t, owner)).featuredCollections).toBe(R);
+    expect(await displayName(t, owner)).toBe("replayed");
+  });
+
+  it("stores no collections URL where none was stored", async () => {
+    const t = await setup();
+    const owner = await featuredOwner(t.web, "q4none", { ...COLLECTIONS_ONLY, featuredCollections: undefined });
+    await storedOwner(t, owner);
+    expect(await stored(t, owner)).not.toHaveProperty("featuredCollections");
+    const E = `${owner.uri}/featured_collections_embedded`;
+    expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { name: "renamed", featuredCollections: E }))).toBe(202);
+    const raw = await stored(t, owner);
+    expect(raw).not.toHaveProperty("featuredCollections");
+    expect(raw).not.toHaveProperty("_:featuredCollections");
+    expect(await displayName(t, owner)).toBe("renamed");
+  });
+
+  // Only a received value that names a collection is kept over: null, an omission and a value that names none clear
+  // the URL, as Mastodon's reading does and as every other Update does.
+  it.each([
+    ["null", null],
+    ["omitted", undefined],
+    ["a number", 42],
+    ["an empty string", ""],
+    ["a relative reference", "featured_collections"],
+  ])("clears the stored URL for a featuredCollections given as %s", async (_, value) => {
+    const { t, owner } = await ownerWorld(`q4clear${nextId()}`);
+    expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { name: "renamed", featuredCollections: value }))).toBe(
+      202,
+    );
+    expect(await stored(t, owner)).not.toHaveProperty("featuredCollections");
+    expect(await displayName(t, owner)).toBe("renamed");
+  });
+
+  it("adopts a featuredCollections the context defines (Mastodon 4.6.12, 4.7.6 and later)", async () => {
+    const { t, owner } = await ownerWorld("q4defined");
+    const R2 = `${owner.uri}/featured_collections_2`;
+    expect(await t.post(owner, updateOf(owner, NEW_CONTEXT, { featuredCollections: R2 }))).toBe(202);
+    expect((await stored(t, owner)).featuredCollections).toBe(R2);
+    // And a defined one removed clears it.
+    expect(await t.post(owner, updateOf(owner, NEW_CONTEXT, { featuredCollections: undefined }))).toBe(202);
+    expect(await stored(t, owner)).not.toHaveProperty("featuredCollections");
+  });
+
+  // Only the LD-signed reading marks the rename: an unsigned body is read as received, and its literal
+  // `_:featuredCollections` names no collections URL.
+  it("clears the URL for an unsigned body with a literal _:featuredCollections", async () => {
+    const { t, owner } = await ownerWorld("q4unsigned");
+    const E = `${owner.uri}/featured_collections_embedded`;
+    const update = updateOf(
+      owner,
+      OLD_CONTEXT,
+      { featuredCollections: undefined, "_:featuredCollections": E, name: "renamed" },
+      false,
+    );
+    expect(await t.post(owner, update)).toBe(202);
+    const raw = await stored(t, owner);
+    expect(raw).not.toHaveProperty("featuredCollections");
+    expect(raw["_:featuredCollections"]).toBe(E);
+    expect(await displayName(t, owner)).toBe("renamed");
+  });
+
+  it("is corrected by the next fetched document the account stores", async () => {
+    const { t, owner } = await ownerWorld("q4fetched");
+    const E = `${owner.uri}/featured_collections_embedded`;
+    expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { featuredCollections: E }))).toBe(202);
+    const F = `${owner.uri}/featured_collections_fetched`;
+    t.web.serve(owner.uri, { ...(owner.document as Json), featuredCollections: F, name: "fetched" });
+    // An Update that embeds no actor: its document is fetched and stored.
+    const byReference = { "@context": AS, id: `${owner.uri}#updates/${nextId()}`, type: "Update", actor: owner.uri };
+    expect(await t.post(owner, { ...byReference, object: owner.uri })).toBe(202);
+    expect((await stored(t, owner)).featuredCollections).toBe(F);
+    expect(await displayName(t, owner)).toBe("fetched");
+  });
+});
+
+// A stale key: the same request fetched and validated the actor's document, whose featuredCollections (or its
+// absence) the profile takes over the stored one; the embedded profile's other members are stored.
+describe("an LD-signed Update(Person) of that form signed with a key that needs a fetch (Q4)", () => {
+  it.each([
+    ["names another URL", "fetched", (owner: Owner) => `${owner.uri}/featured_collections_fetched`],
+    ["names the stored URL", "stored", (owner: Owner) => owner.featuredCollections],
+    ["names none", "none", () => undefined],
+  ])("takes the fetched document's when it %s", async (_, label, fetchedUrl) => {
+    const { t, owner, R } = await ownerWorld(`q4stale${label}`);
+    const F = fetchedUrl(owner);
+    const E = `${owner.uri}/featured_collections_embedded`;
+    expect(new Set([R, E, F].filter((url) => url !== undefined)).size).toBe(F === undefined || F === R ? 2 : 3);
+    await expire(t, owner);
+    const served = Object.fromEntries(
+      Object.entries({ ...(owner.document as Json), name: "served", featuredCollections: F }).filter(
+        ([, value]) => value !== undefined,
+      ),
+    );
+    t.web.serve(owner.uri, served);
+    expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { name: "embedded", featuredCollections: E }))).toBe(202);
+    expect(t.web.fetched.filter((url) => url === owner.uri)).toHaveLength(1);
+    const raw = await stored(t, owner);
+    if (F === undefined) {
+      expect(raw).not.toHaveProperty("featuredCollections");
+    } else {
+      expect(raw.featuredCollections).toBe(F);
+    }
+    expect(raw).not.toHaveProperty("_:featuredCollections");
+    expect(await displayName(t, owner)).toBe("embedded");
+  });
+});
+
+// Mastodon 4.7.7 ignores an owner's root-targeted Add or Remove of a collection until it stores the URL again; Kopje,
+// which kept it, applies them, so a removed collection holding a local member's row does not stay on her account
+// (deleteUnlisted keeps such a collection on a later read).
+describe("an owner's Add and Remove of a collection after an Update(Person) of that form (Q4)", () => {
+  it("applies both to the featuredCollections root, a collection holding a local member included", async () => {
+    const t = await setup();
+    await sql(t.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", ALICE);
+    const owner = await featuredOwner(t.web, "q4root", COLLECTIONS_ONLY);
+    const listed = collection(owner, []);
+    serveListing(t.web, owner, listed);
+    await storedOwner(t, owner);
+    await syncAll(t);
+    expect(await t.post(owner, featureRequest(owner, ALICE_URI, listed.id))).toBe(202);
+    expect(await localRows(t, ALICE)).toMatchObject([{ state: ACCEPTED }]);
+
+    const E = `${owner.uri}/featured_collections_embedded`;
+    expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { featuredCollections: E }))).toBe(202);
+
+    const root = owner.featuredCollections;
+    const added = collection(owner, []);
+    const addOrRemove = (type: "Add" | "Remove", object: unknown) => ({
+      "@context": AS,
+      type,
+      actor: owner.uri,
+      target: root,
+      object,
+    });
+    expect(await t.post(owner, addOrRemove("Add", added))).toBe(202);
+    expect((await collectionRows(t)).map((row) => row.uri).toSorted()).toEqual([listed.id, added.id].toSorted());
+    expect(await t.post(owner, addOrRemove("Remove", listed.id))).toBe(202);
+    expect((await collectionRows(t)).map((row) => row.uri)).toEqual([added.id]);
+    expect(await localRows(t, ALICE)).toEqual([]);
+  });
+});

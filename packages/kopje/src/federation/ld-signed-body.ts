@@ -1434,7 +1434,7 @@ function readBody(
 export async function ldSignedReading(
   json: Json,
   rules: Rules = {},
-): Promise<{ readType: TypeReader; body: Json } | null> {
+): Promise<{ readType: TypeReader; body: Json; undefinedCollections?: { received: unknown } } | null> {
   const read = readBody(json, rules);
   if (read === null) {
     return null;
@@ -1453,12 +1453,40 @@ export async function ldSignedReading(
   }
   const named = namedAsCompacted(body, context.meanings);
   if (!(retracts && shown()) || inboxRaises(json)) {
-    return { readType, body: named };
+    const received = undefinedCollections(body, named, context.meanings);
+    return received === undefined
+      ? { readType, body: named }
+      : { readType, body: named, undefinedCollections: received };
   }
   const patched = patchedAsMastodon(body, named, context.meanings);
   const actor = patched === null ? null : actorAsCompacted(patched);
   const undo = actor === null ? null : undoAsMastodon(actor, readType);
   return undo === null ? null : { readType, body: undo };
+}
+
+// The `featuredCollections` of the activity's embedded object (`object`) as received, when the reading renamed it
+// `_:featuredCollections` because the body's contexts leave the name undefined where full_context defines it
+// (namedAsCompacted): the Update(Person) of Mastodon before 4.6.12 and 4.7.6 (mastodon#41728). Not for a rename the
+// body's own definition of the name made, nor for one the name kept. Where the Worker reads the received value as a
+// collection, the Store keeps the stored one (inbound.ts, remote-actors.ts upsertEmbeddedActor).
+function undefinedCollections(
+  body: Json,
+  named: Json,
+  meanings: ReadonlyMap<string, Meaning>,
+): { received: unknown } | undefined {
+  const object = body.object;
+  const read = named.object;
+  if (
+    !isObject(object) ||
+    !isObject(read) ||
+    !Object.hasOwn(object, "featuredCollections") ||
+    !Object.hasOwn(read, "_:featuredCollections")
+  ) {
+    return undefined;
+  }
+  const [own] = scopedMeanings(object.type, meanings);
+  const meaning = own.get("featuredCollections") ?? meanings.get("featuredCollections");
+  return meaning === undefined ? { received: object.featuredCollections } : undefined;
 }
 
 // Whether Mastodon's inbox answers the request 500 before it queues the job (inboxes_controller.rb:7 and :29-38,

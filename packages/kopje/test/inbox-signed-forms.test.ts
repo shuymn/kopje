@@ -286,8 +286,23 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     }
   });
 
+  // The Update(Person) whose featuredCollections the reading renames, the sender's context leaving it undefined: Kopje
+  // reads it as Mastodon does but for the accepted departure (docs/mastodon-deviations.md): the renamed member dropped,
+  // and the Store told to keep the collections URL it has (keepsCollections).
+  const KEEPS_COLLECTIONS = new Set(["mastodon-4.7.5 Update(Person)", "mastodon-4.6.11 Update(Person)"]);
+  async function mastodonKept(entry: Entry): Promise<Reading> {
+    const reading = await mastodon(entry);
+    if (!KEEPS_COLLECTIONS.has(`${entry.sender} ${entry.name}`)) {
+      return reading;
+    }
+    const activity = accepted(reading);
+    const { "_:featuredCollections": renamed, ...embedded } = activity.embedded as Json;
+    expect(typeof renamed).toBe("string");
+    return { ...reading, activity: { ...activity, embedded, keepsCollections: true } } as Reading;
+  }
+
   it.each(corpus.map((entry) => [`${entry.sender} ${entry.name}`, entry] as const))("%s", async (_, entry) => {
-    expect(await kopje(entry)).toEqual(await mastodon(entry));
+    expect(await kopje(entry)).toEqual(await mastodonKept(entry));
   });
 
   // Fedify's two RSA-only bodies name what their contexts define otherwise than full_context, and Mastodon 4.7.5's and
@@ -334,7 +349,8 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
       expect(typeof url, sender).toBe("string");
       expect(mastodonReading(update).object as Json, sender).toMatchObject({ "_:featuredCollections": url });
       expect(mastodonReading(update).object as Json, sender).not.toHaveProperty("featuredCollections");
-      expect(await kopje(update), sender).toEqual(await mastodon(update));
+      expect(await kopje(update), sender).toEqual(await mastodonKept(update));
+      expect(accepted(await kopje(update)), sender).toMatchObject({ keepsCollections: true });
     }
     const current = corpus.find((e) => e.sender === "mastodon-4.7.7" && e.name === "Update(Person)")!;
     expect(mastodonReading(current).object as Json).toHaveProperty("featuredCollections");
