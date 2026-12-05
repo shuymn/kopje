@@ -38,7 +38,7 @@ load '/opt/mastodon/app/helpers/json_ld_helper.rb'
 JSON::LD::Context.instance_variable_set(:@cache, {})
 JSON::LD::Context.instance_variable_set(:@inverse_cache, {})
 
-input =JSON.parse(File.read(ARGV[0]))
+input = JSON.parse(File.read(ARGV[0]))
 CONTEXTS = input['contexts']
 
 class Reader
