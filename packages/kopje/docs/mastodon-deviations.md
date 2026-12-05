@@ -1163,21 +1163,24 @@ A pull request that fixes a gap removes the exceptions that cite it.
   rejected when it verifies the authorization and that answers 404, so a peer that re-verified while the owner was
   suspended here would end the membership the local member granted; the document states only the member's own consent.
   Accepted, 2026-12-05.
-- A local collection's owner's domain block refuses a fetcher of the collection's documents (`featured_collections`
-  and its pages, the `FeaturedCollection`, a `FeaturedItem`, and a local member's `FeatureAuthorization` of one of its
-  items) by the fetcher's stored domain or by its actor id's host (`inDomainSql`, [visibility.md](visibility.md)),
-  where Mastodon 4.7.7 matches the stored domain alone (`Account::Interactions#blocking_or_domain_blocking?`,
-  `app/models/concerns/account/interactions.rb:158-169`). So a server whose actor host alone the owner blocked cannot
-  read these documents, and a Mastodon peer that re-verifies the authorization then marks the item rejected
-  (`ActivityPub::VerifyFeaturedItemService#call`, `verify_featured_item_service.rb:6-12`). The owner chose to block
-  that host, and an account confirmed on another domain must not escape a block of the server its actor lives on.
-  Accepted, 2026-12-06.
-- A local member's `FeatureAuthorization`, of a local or a remote collection's item, is also not found to a fetcher
-  the member blocks or whose domain it blocks (by stored domain or actor host, as above), where Mastodon 4.7.7 checks
-  only the collection's owner (`ActivityPub::FeatureAuthorizationsController#set_collection_item`,
-  `feature_authorizations_controller.rb:22-28`, `CollectionPolicy#show?`). A peer fetching with a key the member
-  blocked fails to verify the membership and marks the item rejected (`verify_featured_item_service.rb:6-12`); the
-  member blocked that server, and the server learns nothing of the member's consent. Accepted, 2026-12-06.
+- A request whose signature names the stored key of an account a local collection's owner domain-blocks is answered
+  404 for the collection's documents (`featured_collections` and its pages, the `FeaturedCollection`, a `FeaturedItem`,
+  and a local member's `FeatureAuthorization` of one of its items). Kopje matches the block by the account's stored
+  domain or by its actor id's host (`inDomainSql`, [visibility.md](visibility.md)), where Mastodon 4.7.7 matches the
+  stored domain alone (`Account::Interactions#blocking_or_domain_blocking?`,
+  `app/models/concerns/account/interactions.rb:158-169`). So a request naming the key of an account whose actor host
+  alone the owner blocked gets 404 where Mastodon answers 200, and a Mastodon verifier that receives that 404 for the
+  authorization marks its copy of the item rejected (`ActivityPub::VerifyFeaturedItemService#call`,
+  `verify_featured_item_service.rb:6-12`). The documents stay public to an unsigned request. The owner's block is
+  honoured when the request identifies the fetcher, and an account confirmed on another domain does not escape a block
+  of the server its actor lives on. Accepted, 2026-12-06.
+- A local member's `FeatureAuthorization`, of a local or a remote collection's item, is also answered 404 to a
+  request whose signature names the stored key of an account the member blocks or domain-blocks (by stored domain or
+  actor host, as above), where Mastodon 4.7.7 checks only the collection's owner
+  (`ActivityPub::FeatureAuthorizationsController#set_collection_item`, `feature_authorizations_controller.rb:22-28`,
+  `CollectionPolicy#show?`). A Mastodon verifier that receives that 404 marks its copy of the item rejected
+  (`verify_featured_item_service.rb:6-12`). The authorization stays public to an unsigned request; the member's block
+  is honoured when the request identifies the fetcher. Accepted, 2026-12-06.
 - `/api/v2/search` with `resolve=true` of a remote collection's URL whose owner is unavailable does not return the
   collection, where Mastodon 4.7.7 answers 403 to the whole search when its resolution yields the collection and
   `show?` refuses it for the owner (`ResolveURLService#process_url`, `resolve_url_service.rb:31-34`, without a rescue).
