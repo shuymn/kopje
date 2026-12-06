@@ -60,7 +60,7 @@ class Reader
   end
 
   # Each outcome only from the phase that gives it: `k` from the limits (Mastodon::InvalidJsonLdError), `r` from the
-  # compaction (JSON::LD::JsonLdError), `e` from the compaction (another error json-ld raises); any other raises out.
+  # compaction (JSON::LD::JsonLdError), `e` from the compaction when json-ld itself raised it; any other raises out.
   def compaction(received)
     phase = :limits
     check_jsonld_limits!(received)
@@ -78,7 +78,7 @@ class Reader
 
     ['r', received.without('signature'), nil]
   rescue StandardError => e
-    raise unless phase == :compaction
+    raise unless phase == :compaction && e.backtrace&.first&.include?('/lib/json/ld/')
 
     ['e', nil, e]
   end
