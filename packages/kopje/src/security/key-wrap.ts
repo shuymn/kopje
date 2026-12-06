@@ -14,7 +14,6 @@ const SALT_BYTES = 16;
 const PEM_HEADER = "-----BEGIN PUBLIC KEY-----";
 const PEM_FOOTER = "-----END PUBLIC KEY-----";
 
-// Produces the key pair of a new actor. Tests inject a pre-generated pair; 4096-bit generation is slow.
 export type KeyGen = () => Promise<CryptoKeyPair>;
 
 export const generateRsaKeyPair: KeyGen = async () =>
@@ -40,14 +39,12 @@ export async function wrapPkcs8(kek: string, pkcs8: Uint8Array, salt: Uint8Array
   return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: salt }, key, pkcs8));
 }
 
-// Throws when the KEK is wrong or the bytes were altered (the GCM tag does not verify).
 export async function unwrapPkcs8(kek: string, { privkey, salt }: WrappedKey): Promise<Uint8Array> {
   const key = await wrappingKey(kek, salt);
   return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: salt }, key, privkey));
 }
 
-// Whether one KEK unwraps what the other wraps. They need not be equal strings: PBKDF2's HMAC pads a short KEK with
-// zero bytes, so '' and '\0', or a KEK and the same KEK with a NUL appended, wrap alike.
+// PBKDF2's HMAC pads a short KEK with zero bytes, so '' and '\0', or a KEK with a NUL appended, wrap alike.
 export async function wrapsAlike(a: string, b: string): Promise<boolean> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const privkey = await wrapPkcs8(a, new Uint8Array(1), salt);
@@ -59,14 +56,12 @@ export async function wrapsAlike(a: string, b: string): Promise<boolean> {
   }
 }
 
-// The same private key wrapped under another KEK, with a fresh salt (the KEK rewrap, app/key-rewrap.ts). Throws as
-// unwrapPkcs8 does when `from` does not unwrap it.
 export async function rewrapPkcs8(from: string, to: string, key: WrappedKey): Promise<WrappedKey> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   return { privkey: await wrapPkcs8(to, await unwrapPkcs8(from, key), salt), salt };
 }
 
-// Extractable because Fedify refuses non-extractable keys; the key lives only as long as the request using it.
+// Extractable because Fedify refuses non-extractable keys.
 export function importPrivateKey(pkcs8: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("pkcs8", pkcs8, RSA_ALGORITHM, true, ["sign"]);
 }

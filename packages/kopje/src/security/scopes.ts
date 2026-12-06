@@ -1,9 +1,5 @@
-// Mastodon's OAuth scopes (4.5) and the one rule that decides whether granted scopes cover a required one.
-//
-//   - A parent covers its children: `read` covers every `read:*`, `admin:read` covers every `admin:read:*`.
-//   - The legacy `follow` scope covers the relationship scopes it was split into.
-//   - Nothing else is implied (`write` does not cover `read`; `push` and `profile` stand alone, and `read` does not
-//     cover `profile`).
+// Mastodon's OAuth scopes (4.5) and whether granted scopes cover a required one: a parent covers its children, the
+// legacy `follow` covers the relationship scopes it was split into, and nothing else is implied.
 
 const TOP_LEVEL = ["read", "write", "follow", "push", "profile", "admin:read", "admin:write"] as const;
 
@@ -52,7 +48,6 @@ const CHILDREN = [
 
 export type Scope = (typeof TOP_LEVEL)[number] | (typeof CHILDREN)[number];
 
-// Every scope a token can be issued with (parseScopes accepts these and no other).
 export const SCOPES: readonly Scope[] = [...TOP_LEVEL, ...CHILDREN];
 
 const KNOWN = new Set<string>(SCOPES);
@@ -68,15 +63,13 @@ const FOLLOW_EXPANSION = new Set<string>([
 
 export const DEFAULT_SCOPES = "read";
 
-// Splits a scope string (space separated; `+` arrives already decoded to a space from forms and queries).
-// Returns null if any scope is unknown or none is given.
+// `+` arrives already decoded to a space from forms and queries.
 export function parseScopes(text: string): string[] | null {
   const scopes = [...new Set(text.split(/[\s+]+/).filter((s) => s !== ""))];
   return scopes.length > 0 && scopes.every((s) => KNOWN.has(s)) ? scopes : null;
 }
 
-// What a route requires: one scope, or any one of several (Mastodon's doorkeeper_authorize! with more than one, as
-// verify_credentials takes `profile` or `read:accounts`).
+// Mastodon's doorkeeper_authorize! with more than one scope (verify_credentials takes `profile` or `read:accounts`).
 export type RequiredScope = Scope | readonly Scope[];
 
 export function grantsAny(granted: readonly string[], required: RequiredScope): boolean {
@@ -90,7 +83,6 @@ export function grants(granted: readonly string[], required: Scope): boolean {
   );
 }
 
-// Each requested scope must be covered by the scopes the client registered.
 export function withinScopes(requested: readonly string[], registered: readonly string[]): boolean {
   return requested.every((scope) => KNOWN.has(scope) && grants(registered, scope as Scope));
 }
