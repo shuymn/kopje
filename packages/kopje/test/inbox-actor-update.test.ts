@@ -32,11 +32,8 @@ import {
 import { ecPem } from "./key-forms-helpers";
 import { staleAuthorWorld } from "./stale-author-helpers";
 
-// The actor an Update(Person) embeds (docs/threat-model.md ID-1, federation/inbound.ts receiveInbound,
-// domain/remote-actors.ts upsertEmbeddedActor): its profile, handle claim (confirmed by WebFinger when it changes),
-// movedTo and document are stored, read as a fetched document is; its keys and inboxes never are, and its actor's
-// document is fetched only when the signing key needs it. Each race holds one request at a fetch (RemoteWeb.hold)
-// while the other commits through the real inbox and Store.
+// The actor an Update(Person) embeds (ID-1, domain/remote-actors.ts upsertEmbeddedActor): its profile, handle claim,
+// movedTo and document are stored as a fetched document's; its keys and inboxes never are.
 
 const holds: { release: () => void }[] = [];
 const outstanding: Promise<unknown>[] = [];
@@ -61,7 +58,6 @@ type Json = Record<string, unknown>;
 const iso = (at: number) => new Date(at).toISOString();
 const avatar = (name: string) => `${MASTODON}/system/avatars/${name}.png`;
 
-// An Update(Person) of `actor` embedding `object` (its document as served, unless another is given).
 const updateOf = (actor: TestActor, object: unknown = actor.document, context: unknown = AS) => ({
   "@context": context,
   id: `${actor.uri}#updates/${nextId()}`,
@@ -69,7 +65,6 @@ const updateOf = (actor: TestActor, object: unknown = actor.document, context: u
   actor: actor.uri,
   object,
 });
-// The actor's document as served, changed by `change`: what its Update embeds.
 const embedded = (actor: TestActor, change: Record<string, unknown>) => ({ ...actor.document, ...change });
 
 type Row = {
@@ -100,7 +95,6 @@ const keys = (t: Setup, uri: string) =>
 		WHERE a.uri = ? ORDER BY k.key_id`,
     uri,
   );
-// The actor's stored keys listed a day ago: its next activity fetches its document for its key.
 const expire = (t: Setup, uri: string) =>
   sql(
     t.store,
@@ -110,7 +104,6 @@ const expire = (t: Setup, uri: string) =>
   );
 const fetchedActor = (t: Setup, actor: TestActor) => t.web.fetched.filter((url) => url === actor.uri);
 
-// bob, stored from his fetched document and followed by alice; nothing fetched yet.
 async function bobWorld(clock = { now: NOW }) {
   const t = await setup(clock);
   const bob = await mastodonActor(t.web, "bob");
@@ -151,8 +144,7 @@ describe("an Update(Person) embedding its actor, signed with a fresh key (ID-1)"
     ]);
   });
 
-  // mastodon#41659: Mastodon 4.7.7 reads a single PropertyValue object as a list of one (remote-field-links.ts arms its
-  // link), through the Worker's fetch and parse of the document and of an embedded actor alike.
+  // Mastodon 4.7.7 reads a single PropertyValue object as a list of one (mastodon#41659).
   const field = (href: string) => ({ type: "PropertyValue", name: "Site", value: `<a href="${href}">${href}</a>` });
   const links = async (t: Setup, actor: TestActor) =>
     (
@@ -166,7 +158,6 @@ describe("an Update(Person) embedding its actor, signed with a fresh key (ID-1)"
   it("tracks the link of a single-object attachment in a fetched document", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // His first activity here fetches his document.
     t.web.serve(bob.uri, { ...bob.document, attachment: field("https://a.example/") });
     await followed(t, bob);
     expect(t.web.fetched).toContain(bob.uri);
@@ -211,7 +202,6 @@ describe("an Update(Person) embedding its actor, signed with a fresh key (ID-1)"
     );
     expect(await receive(t, bob, update)).toMatchObject({ status: 202, reason: "actor-updated" });
     expect(t.web.fetched).toEqual([]);
-    // The literal icon is read; the spelled one is not.
     expect(await row(t, bob.uri)).toMatchObject({ display_name: "embedded name", avatar_url: avatar("bob") });
   });
 
@@ -238,8 +228,6 @@ describe("an Update(Person) embedding its actor, signed with a fresh key (ID-1)"
       inbox_url: before.row.inbox_url,
       shared_inbox_url: before.row.shared_inbox_url,
     });
-    // The embedded key was not trusted: a request signed by it under bob's key id fetches his document, which lists
-    // his own key, and is refused.
     const follow = { "@context": AS, id: `${bob.uri}#follows/${nextId()}`, type: "Follow", actor: bob.uri };
     expect(
       await t.post({ ...bob, privateKey: other.privateKey }, { ...follow, object: `${LOCAL}/ap/users/dave` }),
@@ -312,7 +300,6 @@ describe("the embedded actor's handle claim (NET-4)", () => {
     const { t, bob } = await bobWorld();
     await expire(t, bob.uri);
     serveWebFinger(t.web, "acct:robert@mastodon.example", "acct:robert@mastodon.example", bob.uri);
-    // The served document still claims bob (its cache), the embedded one robert.
     expect(await t.post(bob, updateOf(bob, embedded(bob, { preferredUsername: "robert" })))).toBe(202);
     expect(fetchedActor(t, bob)).toHaveLength(1);
     expect((await row(t, bob.uri)).username).toBe("robert");
@@ -320,8 +307,6 @@ describe("the embedded actor's handle claim (NET-4)", () => {
 });
 
 describe("the revision fence (ID-1)", () => {
-  // A is held at its claim's WebFinger, after the inbox gate read bob's revision; B's Update commits a store of bob
-  // meanwhile. A stores nothing and answers 503; its retry applies.
   it("answers 503 for an embedded actor whose store raced another, storing nothing of it", async () => {
     const { t, bob } = await bobWorld();
     serveWebFinger(t.web, "acct:robert@mastodon.example", "acct:robert@mastodon.example", bob.uri);
@@ -339,9 +324,6 @@ describe("the revision fence (ID-1)", () => {
     expect(await row(t, bob.uri)).toMatchObject({ username: "robert", display_name: "A" });
   });
 
-  // A boost of erin's status asks for her stale document, whose fetch is held (as served before her Update); her
-  // Update, embedding her new profile, commits meanwhile. The clock then moves past ACCOUNT_STALE_MS, so the row is
-  // stale again when A's refresh completes: only the revision it was decided under keeps it from being stored.
   it("stores none of a stale-author refresh decided before an embedded store", async () => {
     const { t, bob, erin, clock } = await staleAuthorWorld();
     const refresh = hold(t, erin.uri, { snapshot: true });
@@ -370,7 +352,6 @@ describe("the freshness an embedded store sets (ID-1)", () => {
     expect((await row(t, bob.uri)).fetched_at).toBe(iso(NOW + 60_000));
     expect((await keys(t, bob.uri)).map((k) => k.fetched_at)).toEqual([NOW]);
     expect(fetchedActor(t, bob)).toEqual([]);
-    // A day after the document was fetched, his next activity fetches it for its key.
     clock.now = NOW + KEY_REFRESH_MS;
     const follow = {
       "@context": AS,
@@ -396,7 +377,6 @@ describe("an inbox move sent only by an embedded actor", () => {
     expect((await row(t, bob.uri)).inbox_url).toBe(`${bob.uri}/inbox`);
     clock.now = NOW + KEY_REFRESH_MS + 60_000;
     await runScheduledJobs(t.env, { ...inboxDeps(() => t.store, t.web.loader), now: () => clock.now });
-    // The round ran, and read bob's collections (the sync his stored document asked for), never his document.
     expect(t.web.fetched.some((url) => url.startsWith(`${bob.uri}/`))).toBe(true);
     expect(fetchedActor(t, bob)).toEqual([]);
     expect((await row(t, bob.uri)).inbox_url).toBe(`${bob.uri}/inbox`);
@@ -426,7 +406,6 @@ describe("an Update(Person) that embeds no actor", () => {
     expect(await receive(t, bob, update)).toMatchObject({ status: 202, reason: "actor-updated" });
     expect(fetchedActor(t, bob)).toHaveLength(1);
     expect((await row(t, bob.uri)).display_name).toBe("served");
-    // One that embeds its actor is hinted no fetch.
     expect(fetchesFirst(await parseActivity(new TextEncoder().encode(JSON.stringify(updateOf(bob)))))).toBeNull();
   });
 });
@@ -442,7 +421,6 @@ describe("an embedded actor Kopje cannot read", () => {
     expect(await receive(t, bob, update)).toMatchObject({ status: 202, reason: "invalid-actor" });
     expect(await row(t, bob.uri)).toEqual(before);
     expect(t.web.fetched).toEqual([]);
-    // The same document readable is stored (the branch ran).
     expect(await t.post(bob, updateOf(bob, embedded(bob, { name: "read" })))).toBe(202);
     expect((await row(t, bob.uri)).display_name).toBe("read");
   });
@@ -459,8 +437,7 @@ describe("an embedded actor Kopje cannot read", () => {
 });
 
 // Mastodon's ProcessAccountService#call raises for a document whose own `inbox` is blank (Ruby's blank?,
-// process_account_service.rb:24) before it touches the account, fetched or embedded alike; Kopje's reader refuses it the
-// same way (remote-actor.ts remoteActorInput), so nothing of it is stored, a new actor's row nor a stored one's.
+// process_account_service.rb:24), fetched or embedded alike; Kopje's reader refuses it the same way.
 describe("an actor document whose inbox is blank", () => {
   it.each([
     ["missing", undefined],
@@ -474,7 +451,6 @@ describe("an actor document whose inbox is blank", () => {
     ["an empty object", {}],
   ])("is refused fetched or embedded, for a new actor and a stored one (inbox %s)", async (_name, inbox) => {
     const { t, bob } = await bobWorld();
-    // Fetched, a new actor: its Follow stores nothing.
     const fresh = await mastodonActor(t.web, "fresh", { key: 1 });
     t.web.serve(fresh.uri, { ...fresh.document, inbox });
     const follow = (actor: TestActor) => ({
@@ -486,19 +462,16 @@ describe("an actor document whose inbox is blank", () => {
     });
     expect(await receive(t, fresh, follow(fresh))).toMatchObject({ status: 202, reason: "invalid-actor" });
     expect(await accountId(t.store, fresh.uri)).toBeUndefined();
-    // Fetched, a stored actor: an Update naming bob by URI fetches his document, which changes nothing.
     const before = { row: await row(t, bob.uri), keys: await keys(t, bob.uri) };
     t.web.serve(bob.uri, { ...bob.document, inbox, name: "refetched" });
     const byUri = updateOf(bob, bob.uri);
     expect(await receive(t, bob, byUri)).toMatchObject({ status: 202, reason: "invalid-actor" });
     expect(await row(t, bob.uri)).toEqual(before.row);
-    // Embedded, a stored actor: nothing of it is applied.
     t.web.serve(bob.uri, bob.document);
     const embedding = updateOf(bob, embedded(bob, { inbox, name: "embedded" }));
     expect(await receive(t, bob, embedding)).toMatchObject({ status: 202, reason: "invalid-actor" });
     expect(await row(t, bob.uri)).toEqual(before.row);
     expect(await keys(t, bob.uri)).toEqual(before.keys);
-    // Embedded, a new actor: the document fetched for its key is stored as for any activity, nothing of the embedded.
     const carol = await mastodonActor(t.web, "carol", { origin: OTHER, key: 2 });
     const carolUpdate = updateOf(carol, embedded(carol, { inbox, name: "embedded" }));
     expect(await receive(t, carol, carolUpdate)).toMatchObject({ status: 202, reason: "invalid-actor" });
@@ -506,7 +479,6 @@ describe("an actor document whose inbox is blank", () => {
       display_name: "carol <b>display</b>",
       inbox_url: `${carol.uri}/inbox`,
     });
-    // The same documents with an inbox are stored (the branch ran).
     t.web.serve(fresh.uri, fresh.document);
     expect(await receive(t, fresh, follow(fresh))).toMatchObject({ status: 202 });
     expect(await accountId(t.store, fresh.uri)).toBeDefined();
@@ -515,9 +487,7 @@ describe("an actor document whose inbox is blank", () => {
   });
 });
 
-// Mastodon's blank test reads the `inbox` member as it receives it: a fetched document as served (json_ld_helper.rb
-// body_to_json), an embedded one in its activity as received. Mastodon compacts an LD-signed activity first; Kopje reads
-// it as received (#1680).
+// Mastodon's blank test reads `inbox` as received (json_ld_helper.rb body_to_json); Kopje reads LD-signed bodies so.
 describe("the inbox member the blank test reads", () => {
   const forms: [string, (bob: TestActor) => unknown, boolean][] = [
     ["a URL", (bob) => `${bob.uri}/inbox`, true],
@@ -544,7 +514,6 @@ describe("the inbox member the blank test reads", () => {
 
 describe("how the embedded actor is read (D3)", () => {
   const CONTEXTS = "https://contexts.example";
-  // A context at `path` reached through `hops` same-origin redirects: hops + 1 requests.
   function servedContext(t: Setup, path: string, hops: number): string {
     for (let hop = 0; hop < hops; hop++) {
       t.web.redirect(`${CONTEXTS}/${path}${hop === 0 ? "" : `-${hop}`}`, `${CONTEXTS}/${path}-${hop + 1}`);
@@ -557,9 +526,6 @@ describe("how the embedded actor is read (D3)", () => {
     return `${CONTEXTS}/${path}`;
   }
 
-  // The embedded actor is read by its projection (remote-actor.ts actorProjection), which applies no context it names:
-  // the activity's non-preloaded contexts are never fetched, so the request's budget is left to the claim's
-  // WebFinger, which confirms the new handle.
   it.each([
     ["one context", ["a"]],
     ["contexts that would spend the request's budget", ["a", "b"]],
@@ -609,8 +575,7 @@ describe("how the embedded actor is read (D3)", () => {
   });
 });
 
-// RES-2: the embedded actor is read by its projection (remote-actor.ts actorProjection), as a fetched one: no context
-// it names is applied, and key material past its length limit is never imported.
+// RES-2: the embedded actor is read by its projection: no context applied, overlong key material never imported.
 describe("an embedded actor read at the bounds within a generous time (RES-2)", () => {
   const GENEROUS_MS = 1_000;
 
@@ -632,15 +597,11 @@ describe("an embedded actor read at the bounds within a generous time (RES-2)", 
     expect(performance.now() - started).toBeLessThan(GENEROUS_MS);
     expect((await row(t, bob.uri)).display_name).toBe("Treed");
     expect(t.web.fetched).toEqual([]);
-    // What readEmbeddedActor handed Fedify: the projection of the object under the activity's context then its own,
-    // which holds no alias (the tree is no reference).
     const projection = await actorProjection({ ...(update.object as Json), "@context": [AS, ...context] });
     expect([projection.id, projection.name, projection.alsoKnownAs]).toEqual([bob.uri, "Treed", []]);
     expect(handed.seen).toEqual([{ path: "readActor", url: bob.uri, document: projection, contextUrl: null }]);
   });
 
-  // C8 through the inbox: the embedded actor's key entries are imported only by the projection, after their length
-  // check, with nothing before it.
   it.each([
     ["imports no key material past KEY_PEM_CHARS", KEY_PEM_CHARS + 1, 0],
     ["imports key material at KEY_PEM_CHARS", KEY_PEM_CHARS, 1],
@@ -656,7 +617,6 @@ describe("an embedded actor read at the bounds within a generous time (RES-2)", 
       const ofLong = importKey.mock.calls.filter(
         ([format, data]) => format === "spki" && bytesToBase64(new Uint8Array(data as ArrayBuffer)) === der,
       );
-      // The projection's import, then Fedify's own of the entry kept.
       expect(ofLong).toHaveLength(2 * imported);
     } finally {
       importKey.mockRestore();
@@ -666,13 +626,11 @@ describe("an embedded actor read at the bounds within a generous time (RES-2)", 
 });
 
 describe("the bounds of an embedded actor (RES-2, RES-1)", () => {
-  // Values counted as withinJsonBounds counts them.
   function nodes(value: unknown): number {
     return typeof value === "object" && value !== null
       ? 1 + Object.values(value).reduce<number>((sum, inner) => sum + nodes(inner), 0)
       : 1;
   }
-  // An Update whose activity has exactly `count` values: a filler array of the embedded actor grown to it.
   function withNodes(bob: TestActor, count: number) {
     const update = updateOf(bob, embedded(bob, { name: "bounded", filler: [] as number[] }));
     const filler = (update.object as { filler: number[] }).filler;
@@ -680,7 +638,6 @@ describe("the bounds of an embedded actor (RES-2, RES-1)", () => {
     expect(nodes(update)).toBe(count);
     return update;
   }
-  // An Update whose activity nests `depth` levels: a chain of arrays in the embedded actor.
   function withDepth(bob: TestActor, depth: number) {
     const update = updateOf(bob, embedded(bob, { name: "bounded", filler: 0 }));
     let chain: unknown = 0;
@@ -690,7 +647,6 @@ describe("the bounds of an embedded actor (RES-2, RES-1)", () => {
     (update.object as { filler: unknown }).filler = chain;
     return update;
   }
-  // An Update whose body is exactly `bytes` long: the embedded actor's own summary padded to it (cut when stored).
   function withBytes(bob: TestActor, bytes: number) {
     const update = updateOf(bob, embedded(bob, { name: "bounded", summary: "" }));
     const base = new TextEncoder().encode(JSON.stringify(update)).byteLength;
@@ -712,8 +668,6 @@ describe("the bounds of an embedded actor (RES-2, RES-1)", () => {
     expect((await row(t, bob.uri)).display_name).toBe("bounded");
   });
 
-  // The columns past their stored bounds (remoteActorInput's storedDisplayName, storedText, storedProfileUrl and the
-  // emoji snapshot), with NUL and astral characters: the embedded store keeps what a fetched store keeps.
   it("stores an embedded profile past every column's bound as a fetched one", async () => {
     const { t, bob } = await bobWorld();
     const emoji = (n: number) => ({

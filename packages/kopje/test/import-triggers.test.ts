@@ -503,7 +503,7 @@ describe("writing triggers and the importer", () => {
       const sql = state.storage.sql;
       const record = readFlags(sql).import!;
       const tables = record.header.tables;
-      // What an earlier version's verify calls left: links applied, then checksums over the raised counts, no quoteCounts.
+      // What an earlier version's verify calls left: links applied, then checksums over the raised counts.
       while (applyStagedLinks(sql, tables, 1 << 20, 2000)) {
         // applied in steps
       }
