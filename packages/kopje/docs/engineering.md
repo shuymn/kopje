@@ -170,7 +170,8 @@ constant, a CHECK constraint, a rule in `lint/` or a test. A comment is one of:
   client, a remote server, workerd, SQLite, Fedify, a specification), with its reference.
 
 A module header, when present, says in a line or two what the module owns and which documents it implements. A
-comment restates neither a document nor the code, and a change's history stays in git and `CHANGELOG.md`.
+comment restates neither a document nor the code, and a change's history stays in git and `CHANGELOG.md`. The share
+of comment lines in each tree is held under a ceiling by `test-node/comment-share.test.ts`.
 
 **Documents.** `docs/` holds what a reader needs without the code: Mastodon-visible behaviour and its departures,
 security invariants, visibility rules, limits and their reasons, accepted risks, and operator steps and values.
