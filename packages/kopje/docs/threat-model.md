@@ -41,15 +41,12 @@ Planned topics: the KV sweep (expired signed-fetch cache rows: NET-4, RES-4) and
   Durable Object, the Store, holds all state; each operation runs in `transactionSync` with no external I/O.
 - A request, a Queue batch and a Store invocation (a call or an alarm) may each use up to 60 s of CPU: the shipped
   configs set `limits.cpu_ms` to 60,000, twice the platform's default, so that each step of the Store's upgrade fits
-  in one invocation (`test-node/wrangler-configs.test.ts`). Before a release that adds migrations is tagged, each
-  step of its upgrade is timed on the Migration bench, on a benchmark Store at its full size and at a tenth of it;
-  when a trigger in `RELEASING.md` holds, each step also runs on Cloudflare at a tenth of the size, and must stay
-  under a threshold that assumes its cost grows at most forty times to the full size. A step that grows faster than
-  measured, a Store larger or shaped differently, or rows in tables the benchmark leaves empty are not covered, so a
-  step past the limit on an operator's Store is not excluded. Cloudflare lists the cron's CPU limit apart, at 30 s,
-  and the backup is sized to that (OPS-5). The bounds below are stated in rows, bytes, calls and turns and do not
-  grow with the limit; what it sets is how long one Store call within them may hold the Store before the platform
-  stops it (A11).
+  in one invocation (`test-node/wrangler-configs.test.ts`). The cron's limit is 30 s, and the backup is sized to it
+  (OPS-5). The bounds below are in rows, bytes, calls and turns and do not grow with the limit, which sets only how
+  long one Store call within them may hold the Store (A11).
+  - Each upgrade step is timed before release (`RELEASING.md`). A step that grows faster than measured, a Store larger
+    or shaped differently, or rows in tables the benchmark leaves empty are not covered, so a step past the limit on
+    an operator's Store is not excluded.
 - Access protects only `/oauth/authorize` and `/admin/*`, each with its own application; the Worker verifies the JWT.
 - Media originals live in R2 and are re-encoded by Images; cached remote files live in R2 under `remote/`, verified
   but not re-encoded (MEDIA-6, MEDIA-7). Backups are age-encrypted to an offline key.
@@ -128,572 +125,441 @@ against their own instance. TLS is assumed between all parties.
 
 - **ID-1: an inbound activity acts only for its signer.** It is processed only if its HTTP signature verifies, the key's
   owner equals `activity.actor`, and that actor is not local; an unsigned or unverifiable request changes nothing and
-  answers 401. A signature that does not cover the request does not verify: a draft-cavage signature covers
-  `(request-target)`, `date`, and `digest` when there is a body (Fedify's check); an RFC 9421 signature covers
-  `@method`, `@target-uri`, and `content-digest` unless the method is GET or HEAD, each without parameters (Mastodon
-  4.7), besides Fedify's `keyid` and `created`. Of at most three RFC 9421 signatures, the first that verifies is the one
-  checked (`verifyHttpSignature`; Mastodon refuses more than one, `docs/mastodon-deviations.md`). A covered digest is
-  compared with the body. The rollback drain (`verifySpooledRequest`, OPS-9) holds to the same rule. An activity
-  carrying a Linked Data signature is read only where nothing Kopje reads from it has another meaning in Mastodon's
-  reading (its compaction under `full_context`, patched back), and only in the shapes Mastodon and Fedify write
-  (`senderShaped`, the primary guard, checked before any context is read); any other is ignored before the gate, on the
-  inbox, its replay and the rollback drain alike, and logged once as `kopje.inbox.refused` with reason `ld-context` and
-  nothing of the body (DATA-5). The rules, their second layer and the names read as the compaction writes them: the
-  header of `src/federation/ld-signed-body.ts`. The JSON-LD expansion and compaction they run before any signature is
-  verified stay within Mastodon's 1,000 values and 32 contexts (`PROOF_CONTEXT_LIMIT`, RES-6); a body past them is read
-  as named. This keeps meanings and does not make the readings equal: no difference lets Kopje grant an access
-  Mastodon's reading would not (a follow, a status's audience, a lifted block, a quote's approval); those that keep one
-  Mastodon's reading would withdraw, and every other, are listed in `docs/mastodon-deviations.md` ("Reading inbound
-  activities"). A retraction (`RETRACTIONS`) is read as the compaction writes it only where Kopje shows the compaction
-  succeeds (`referencesAsIris`, `patchedAsMastodon`); a member Kopje reads (`id`, `type`, `actor`, `object`) that it
-  cannot read as Mastodon does refuses the activity. An applied `Undo` ends only what an unsigned one would (ID-6): what
-  its signer did or holds, or its own block. The owner is the actor whose document lists the key, by id and key
-  material, and the key names no other owner. An actor's keys are the RSA or Ed25519 keys its document embeds among the
-  first `MAX_PUBLIC_KEYS` entries of `publicKey` and of `assertionMethod` (FEP-521a `Multikey`), each with an id on its
-  origin (`ownKeys`); a key referenced from `assertionMethod` is not fetched. Fedify parses only `actorProjection`'s
-  view of an actor or key document (`src/federation/remote-actor.ts`), also for the documents it loads while verifying a
-  signature, live, on replay and in the rollback drain (`actorViewLoader`); leaving members out never adds a key or
-  changes the id. An RFC 9421 signature verifies with an RSA or Ed25519 key; a draft-cavage signature only with an RSA
-  key, any other answered 401. A stored key (`remote_keys`, per key id with its owner) is trusted for 24 hours after its
-  document was fetched; after that, or when its signature fails, key and document are fetched anew, bypassing the
-  document cache. The one exception is an actor's own `Delete` when its key and actor document both answer 404 or 410:
-  it is verified with its stored key at any age; another account's stale key, gone too, is refused (401) and not taken
-  for a relay. A live actor is never deleted with a key its current document does not list (401), and a transient
-  failure answers 503. _Enforced (main):_ `receiveInbound`, `verifyHttpSignature` and `verifySpooledRequest` in
-  `src/federation/inbound.ts`; `test/inbox.test.ts` ("ID-1: an inbound activity acts only for its signer", "refuses a
-  draft-cavage signature without", "refuses an RFC 9421 signature without", "accepts RFC 9421 signatures as Mastodon 4.7
-  and Fedify make them", "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a
-  spooled request to the same rule"), `test-node/fedify-usage.test.ts` ("reads Signature-Input with the one
-  structured-field-values Fedify resolves"), `test/inbox-regressions.test.ts` ("stored keys, rotation and ownership",
-  "refuses a gone actor's Delete signed with another account's stale stored key"); `ownKeys`, `actorProjection` and
-  `actorViewLoader` in `src/federation/remote-actor.ts`; `test/remote-actor-images.test.ts` ("verifies a signature by an
-  actor whose icon is not an Image", "verifies a key Fedify fetches itself, by an actor whose icon is not an Image",
-  "verifies a signature by an actor whose … is unreadable, its key at the actor's URL", "verifies a key document served
-  at the key's URL"), `test/remote-actor-view.test.ts` ("hands Fedify only the inventory"),
-  `test/remote-actor-url.test.ts` ("verifies such an actor's signature by its key alone, and applies only its own
-  document"), `test/inbox-key-forms.test.ts` ("a draft-cavage signature naming a key that is not RSA", "the keys of an
-  actor's document", "the keys read per actor", "a document whose context gives publicKey another meaning", "RFC 9421
-  signatures by an Ed25519 key", "a key replaced under the same id", "a draft-cavage signature naming an Ed25519 key
-  Kopje serves"), `test/remote-actor-view.test.ts` ("reads the members as spelled", "reads a standalone legacy key as
-  Mastodon admits it"), `test/inbox.test.ts` ("hands on through the rollback drain's check an Ed25519 RFC 9421 request",
-  "answers the rollback drain's check of a draft-cavage request naming a key that is not RSA as unverified"),
-  `test/cutover-rollback.test.ts` ("sets aside a draft-cavage request naming a key that is not RSA", "does not hand on
-  an LD-signed activity Kopje's inbox ignores"), `test/inbox-signed-forms.test.ts` ("ignores an LD-signed activity whose
-  context rebases its IRIs", "ignores an LD-signed activity that aliases a keyword or a member beside the literal one",
-  "a spooled LD-signed activity outside the vocabulary is ignored on replay", "reads an LD-signed activity in a real
-  sender's vocabulary", "rule (5): an LD-signed activity outside what real senders write is ignored", "#1717: LD-signed
-  retractions in the forms Mastodon compacts", "bounds the values of Mastodon's compaction of each captured
-  retraction"), `test/ld-written-values.test.ts` ("are at most the bound mastodonCompacts takes, for any body jsonld.js
-  compacts"), `test/ld-signed-vocabulary.test.ts` ("the vocabulary is jsonld.js's processing", "the allowed context URLs
-  are the preloaded ones", "FEDIFY_CONTEXT_TERMS is every inline definition @fedify/vocab writes, by name", "every
-  inline definition Mastodon 3.5 to 4.3 writes is one rule (5) admits"), `test/ld-signed-proof-shapes.test.ts` ("… reads
-  as received no body Mastodon compacts, and as named none whose proof it keeps but those listed", "… refuses each but a
-  proof as Fedify writes one, and reads more than Mastodon nowhere", "… reads as received no body Mastodon compacts, and
-  refuses each whose job raises") . A stored key list and inboxes are replaced only by a document fetched after the last
-  one stored; the profile, handle and `movedTo` also by the actor's own `Update(Person)` embedding its document
-  (`readEmbeddedActor`, `upsertEmbeddedActor`), which never writes keys, inboxes or a key's freshness, so a key's trust
-  still runs from the last fetched document. Every store of a remote actor's document issues a new
-  `accounts.document_revision`, and every writer that fetches a whole document reads the revision before the fetch and
-  stores only while it still holds, compared in the storing transaction; no response cached before the read is stored
-  under it (`afterRevisionRead` in `src/federation/federation.ts`). A superseded document stores nothing: an
-  `Update(Person)` or a `Move` target answers 503, search and the author refresh use the stored row. Writers that store
-  an author only while no row of it exists keep that absence check in the same transaction instead, and issue a revision
-  too. The same fence guards deletion: a stored remote actor whose own URI answers 410, with no redirect (ID-2), to one
-  of those fetches is deleted as by its `Delete` (ID-7) only while the revision read before that fetch holds; a 404, a
-  redirected 410, a 410 fetched before another store committed or with no revision read, and a 410 for a local or
-  never-stored actor delete nothing. A key-gone signature by the actor's own stored key fetches the document, so its 410
-  deletes too, answered 202. _Enforced (main):_ `upsertRemoteActor`, `applyRefresh`, `receive`, `inboxGate` and
-  `actorGone` in `src/domain/inbox.ts`, `quoteWork` in `src/domain/quotes.ts`, `resolveSearch` in
-  `src/domain/remote-statuses.ts`, `src/federation/resolve.ts`, `src/federation/actor-gone.ts`, `refetchDocument` in
-  `src/federation/collections.ts`, `completeDocumentRefresh` in `src/domain/remote-collections.ts`, `readMoved` in
-  `src/federation/collections.ts` and `completeCollectionRead` in `src/domain/remote-collections.ts`, `walkTurn` in
-  `src/federation/replies.ts`, `upsertEmbeddedActor` in `src/domain/remote-actors.ts`, `readEmbeddedActor` in
-  `src/federation/remote-actor.ts`; `test/inbox-actor-revision.test.ts`, `test/inbox-actor-update.test.ts`,
-  `test/inbox-gone.test.ts`, `test/quotes.test.ts` ("keeps a Move committed during a stale-author stage’s fetch"),
-  `test/remote-collections.test.ts` ("the document part of a refresh (D9)"), `test/collection-move-fetch.test.ts` ("the
-  move part's fences"), `test/reply-walk-rounds.test.ts` ("a walk's author whose URI answers 410"). A second exception:
-  a `Delete` another server relays, signed with its own key (Mastodon forwards an author's status `Delete` and a quoted
-  author's stamp revocation). Its signer must own its key; the `Delete` applies as its `actor`'s only with that actor's
-  own proof, an RsaSignature2017 Linked Data Signature or an FEP-8b32 proof, which Fedify verifies in the Worker before
-  the Store is called, against a key the actor's current document embeds (within `MAX_PUBLIC_KEYS` of each property),
-  fetched anew in the request in the same `actorProjection` view, never from a cache. A proof is considered only on a
-  body in one of the sender profiles (`PROFILES`); the profiles, the forwarded forms, the dual-signed Fedify form proven
-  by its proof alone, and the checks before any verifier runs: the header of `src/federation/author-proof.ts`. In a
-  profile the body's JSON-LD meaning is its literal JSON and contexts come only from Fedify's preloaded set. An
-  `mldsa44-jcs-2024` proof is in no profile. The proven `Delete` has exactly the literal id, one actor (the author) and
-  one object. Any other form is answered as a proof that does not verify: a relayed `Delete` from Misskey or from a
-  Mastodon release whose context differs is dropped (202), and an author's own `Delete` in such a form applies but
-  forwards nothing. A Mastodon signature's `expires` is judged at the time the request reached the inbox (its spool time
-  on replay, OPS-1). Applied, it reaches one handler, which decides again in the Store's transaction what it may act on:
-  never an actor; a stored status only with the proof, only a public or unlisted original (never a boost) whose author
-  is the actor and whose uri has the actor's origin, then exactly as the actor's own `Delete` of it (VIS-3, its forward
-  included); a feature authorization (the `mastodonFeature` profile) only with the proof, as the member's own `Delete`
-  of it (ID-6); anything else of the actor's origin as at most a stamp. A relay without a proof changes no status and
-  only makes Kopje verify the actor's accepted quote naming the stamp again. A proof that does not verify, or whose
-  author's document is gone or unusable, is answered 202, changes nothing and is logged, as Mastodon drops a relay whose
-  signature does not verify; any other relay by a signer that owns its key is answered 202, applies nothing and is
-  logged; a signer that does not own its key is answered 401. Fedify 2.4.5 refuses `@graph`, `@included` and `@reverse`
-  before and after compacting a signed document and verifies the compacted form, the Linked Data Signature bypass
-  Mastodon fixed in 4.5.10 (GHSA-53m7-2wrh-q839). _Enforced (main):_ `relayed` in `src/federation/inbound.ts`,
-  `src/federation/author-proof.ts`, `relayedDelete` in `src/domain/inbox.ts`; `test/relayed-delete.test.ts` ("a relayed
-  Delete Fedify signs with both a proof and an LD signature") , `test/author-proof.test.ts` ("a Delete Fedify signs with
-  both a proof and an LD signature", "proves a Delete by an actor whose icon is a Document, in both proof forms",
-  "refuses a proof by a key the actor does not embed") , `test/quotes.test.ts` ("relayed revocations (ID-1’s
-  exception)", "applies a stamp's Delete as a Mastodon forwards it", "drops a forwarded stamp Delete whose proof does
-  not hold", "judges a forwarded stamp Delete's expires at its spool time") , `test/forward-delete.test.ts` ("a stamp's
-  Delete forwarded by a Mastodon revokes the local quote and forwards the body as received"), `test/inbox.test.ts`
-  ("records no retraction for input that fails ID-1", "judges a relayed author proof's expires against the spool time").
-  Kopje's own stamp `Delete`s (VIS-28) and its `Delete`s of public or unlisted statuses (VIS-3) carry an
-  RsaSignature2017 signature by the author's `#main-key`. A remote author's own `Delete` of a status local accounts
-  boosted or quoted is forwarded (VIS-3) only once that proof verifies the same way; otherwise it applies as its actor's
-  and forwards nothing (`test/forward-delete.test.ts` ("an invalid proof deletes and forwards nothing", "an expired
-  proof deletes and forwards nothing", "an FEP-8b32 proof forwards too", "a Mastodon 4.7 signature with expires
-  forwards", "the author's own Delete Fedify signs with both a proof and an LD signature") ). See
-  `src/federation/ld-sign.ts`, `test/quote-requests.test.ts` and the fedify-usage lint rule
-  (`packages/kopje/lint/fedify-usage.js`).
+  answers 401. Live delivery, spool replay and the rollback drain (OPS-9) hold to the same rule.
+  - A signature verifies only if it covers the request: draft-cavage covers `(request-target)`, `date`, and `digest`
+    when there is a body (Fedify's check); RFC 9421 covers `@method`, `@target-uri`, and `content-digest` unless the
+    method is GET or HEAD, each without parameters (Mastodon 4.7), besides `keyid` and `created`. A covered digest is
+    compared with the body. Of at most three RFC 9421 signatures, the first that verifies is checked (Mastodon refuses
+    more than one, `docs/mastodon-deviations.md`). RFC 9421 verifies with an RSA or Ed25519 key, draft-cavage only with
+    RSA. _Enforced (main):_ `src/federation/inbound.ts`; `test/inbox.test.ts` ("ID-1: an inbound activity acts only for
+    its signer", "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a spooled
+    request to the same rule"), `test-node/fedify-usage.test.ts` ("reads Signature-Input with the one
+    structured-field-values Fedify resolves"), `test/inbox-key-forms.test.ts` ("RFC 9421 signatures by an Ed25519 key",
+    "a draft-cavage signature naming a key that is not RSA"), `test/cutover-rollback.test.ts` ("sets aside a
+    draft-cavage request naming a key that is not RSA").
+  - The key's owner is the actor whose document lists the key by id and key material, and the key names no other owner.
+    An actor's keys are the RSA or Ed25519 keys embedded among the first `MAX_PUBLIC_KEYS` entries of `publicKey` and of
+    `assertionMethod` (FEP-521a `Multikey`), each with an id on its origin; a referenced key is not fetched. Fedify
+    parses only a projection of actor and key documents, also those it loads while verifying; leaving members out never
+    adds a key or changes the id. _Enforced (main):_ `src/federation/remote-actor.ts`; `test/inbox-key-forms.test.ts`
+    ("the keys of an actor's document", "a key replaced under the same id"), `test/remote-actor-view.test.ts` ("hands
+    Fedify only the inventory"), `test/remote-actor-images.test.ts` ("verifies a key document served at the key's URL"),
+    `test/remote-actor-url.test.ts` ("verifies such an actor's signature by its key alone, and applies only its own
+    document").
+  - A stored key (`remote_keys`) is trusted for 24 hours after its document was fetched; after that, or when its
+    signature fails, key and document are fetched anew, bypassing the cache. Exception: an actor's own `Delete` whose
+    key and actor document both answer 404 or 410 verifies with its stored key at any age; another account's stale key
+    is refused (401) and not taken for a relay. A live actor is never deleted with a key its current document does not
+    list (401); a transient failure answers 503. _Enforced (main):_ `src/federation/inbound.ts`;
+    `test/inbox-regressions.test.ts` ("stored keys, rotation and ownership", "refuses a gone actor's Delete signed with
+    another account's stale stored key").
+  - An activity with a Linked Data signature is read only in the shapes Mastodon and Fedify write, and only where
+    nothing Kopje reads from it means something else in Mastodon's reading; any other is ignored before the gate and
+    logged once as `kopje.inbox.refused` with reason `ld-context` and nothing of the body (DATA-5). Expansion and
+    compaction stay within Mastodon's 1,000 values and 32 contexts (`PROOF_CONTEXT_LIMIT`, RES-6). No difference between
+    the readings grants an access Mastodon's would not (a follow, an audience, a lifted block, a quote's approval); the
+    others are in `docs/mastodon-deviations.md` ("Reading inbound activities"). A member Kopje reads (`id`, `type`,
+    `actor`, `object`) that it cannot read as Mastodon does refuses the activity, and an applied `Undo` ends only what
+    an unsigned one would (ID-6).
+  - _Enforced (main):_ `src/federation/ld-signed-body.ts`; `test/inbox-signed-forms.test.ts` ("ignores an LD-signed
+    activity whose context rebases its IRIs", "a spooled LD-signed activity outside the vocabulary is ignored on
+    replay", "#1717: LD-signed retractions in the forms Mastodon compacts"), `test/ld-written-values.test.ts` ("are at
+    most the bound mastodonCompacts takes, for any body jsonld.js compacts"), `test/ld-signed-vocabulary.test.ts` ("the
+    allowed context URLs are the preloaded ones"), `test/ld-signed-proof-shapes.test.ts` ("… refuses each but a proof as
+    Fedify writes one, and reads more than Mastodon nowhere"), `test/cutover-rollback.test.ts` ("does not hand on an
+    LD-signed activity Kopje's inbox ignores").
+  - Actor documents are fenced by revision. Keys and inboxes are replaced only by a document fetched after the last one
+    stored; the profile, handle and `movedTo` also by the actor's own `Update(Person)` embedding its document, which
+    never writes keys, inboxes or a key's freshness. Every store issues a new `accounts.document_revision`, and a writer
+    that fetches a whole document stores only while the revision it read before the fetch holds; a superseded
+    `Update(Person)` or `Move` target answers 503. A writer that stores an author only while no row exists checks that
+    absence in the storing transaction and issues a revision too.
+  - The same fence guards deletion: a stored remote actor whose own URI answers 410 with no redirect (ID-2) to one of
+    those fetches is deleted as by its `Delete` (ID-7) only while its revision holds; a 404, a redirected or stale 410,
+    and a 410 for a local or never-stored actor delete nothing. A key-gone signature by the actor's own stored key
+    fetches the document, so its 410 deletes too. _Enforced (main):_ `src/domain/inbox.ts`,
+    `src/domain/remote-actors.ts`, `src/federation/actor-gone.ts`; `test/inbox-actor-revision.test.ts`,
+    `test/inbox-actor-update.test.ts`, `test/inbox-gone.test.ts`, `test/quotes.test.ts` ("keeps a Move committed during
+    a stale-author stage’s fetch"), `test/remote-collections.test.ts` ("the document part of a refresh (D9)"),
+    `test/collection-move-fetch.test.ts` ("the move part's fences"), `test/reply-walk-rounds.test.ts` ("a walk's author
+    whose URI answers 410").
+  - A second exception is a `Delete` another server relays under its own key (Mastodon forwards an author's status
+    `Delete` and a quoted author's stamp revocation). Its signer must own its key, and it applies as its `actor`'s only
+    with that actor's own proof (RsaSignature2017 or FEP-8b32), verified in the Worker against a key the actor's current
+    document embeds, fetched anew, never from a cache. A proof counts only on a body in a sender profile of
+    `src/federation/author-proof.ts` (literal JSON, Fedify's preloaded contexts; `mldsa44-jcs-2024` is in none) whose
+    `Delete` has exactly the literal id, one actor and one object. Any other form is a proof that does not verify: a
+    relay from Misskey, or from a Mastodon release whose context differs, is dropped (202); an author's own `Delete` in
+    such a form applies but forwards nothing. A Mastodon signature's `expires` is judged at inbox arrival (the spool
+    time on replay, OPS-1).
+  - A proven relay acts on a stored public or unlisted original (never a boost) whose author is the actor and whose uri
+    has the actor's origin, as the actor's own `Delete` (VIS-3); on a feature authorization as the member's own `Delete`
+    (ID-6); on anything else of the actor's origin at most as a stamp; never on an actor. A relay without a proof
+    changes no status and only makes Kopje verify again the actor's accepted quote naming the stamp. A failed proof, a
+    gone author document, and any other relay by a key owner answer 202, change nothing and are logged; a signer that
+    does not own its key answers 401. Fedify 2.4.5 refuses `@graph`, `@included` and `@reverse` around compaction and
+    verifies the compacted form (the bypass Mastodon fixed in 4.5.10, GHSA-53m7-2wrh-q839).
+  - _Enforced (main):_ `src/federation/author-proof.ts`, `src/domain/inbox.ts`; `test/relayed-delete.test.ts` ("a
+    relayed Delete Fedify signs with both a proof and an LD signature"), `test/author-proof.test.ts` ("refuses a proof
+    by a key the actor does not embed"), `test/quotes.test.ts` ("relayed revocations (ID-1’s exception)", "drops a
+    forwarded stamp Delete whose proof does not hold", "judges a forwarded stamp Delete's expires at its spool time"),
+    `test/inbox.test.ts` ("records no retraction for input that fails ID-1", "judges a relayed author proof's expires
+    against the spool time").
+  - Kopje's own stamp `Delete`s (VIS-28) and `Delete`s of public or unlisted statuses (VIS-3) carry an RsaSignature2017
+    signature by the author's `#main-key`. A remote author's own `Delete` of a status local accounts boosted or quoted
+    is forwarded only once its proof verifies; otherwise it applies and forwards nothing. _Enforced (main):_
+    `src/federation/ld-sign.ts`, `packages/kopje/lint/fedify-usage.js`; `test/quote-requests.test.ts`,
+    `test/forward-delete.test.ts` ("an invalid proof deletes and forwards nothing", "an FEP-8b32 proof forwards too", "a
+    stamp's Delete forwarded by a Mastodon revokes the local quote and forwards the body as received").
 - **ID-2: a fetched document is trusted only for its own origin.** The identity of a fetched object is its parsed `id`
-  after JSON-LD processing, and it must have the origin of the final response URL. The loader's literal `id` check is a
-  pre-filter. Cross-origin redirects are refused. An actor's `id` is checked on the view of its document Fedify parses
-  (`actorProjection`, ID-1), which keeps the document's own `id` as written, or holds none. _Enforced (main):_
-  `src/federation/loader.ts`; `test/remote-identity.test.ts`, `test/loader.test.ts`. A search resolution's alternate
-  (NET-4) may be on another origin than the page, as Mastodon's `FetchResourceService` allows; its request follows no
-  redirect, and its document is taken only when its `id` is both the href and the URL requested. _Enforced (main):_
-  `fetchAlternate` in `src/federation/resolve.ts`; `test/resolve-alternate.test.ts` ("takes an alternate on another
-  origin whose id is the href, and none whose id is not", "makes no second hop: an alternate answering HTML that names
-  its own alternate resolves nothing"). The probe's own document is held to the same check
-  (`fetch_resource_service.rb:54-59`): one whose `id` is not both the URL searched and the URL that answered is taken
-  only as its `id` answers a fetch of it, so no other URL of a status's origin updates that status (ID-7). _Enforced
-  (main):_ `ownDocument` in `src/federation/resolve.ts`; `test/search-refetch.test.ts` ("updates nothing from another
-  URL of the origin whose document names a stored status's id", "updates nothing from a document its id redirects to"),
-  `test/interaction.test.ts` ("updates nothing from another URL naming a stored status's id"). A replies walk takes a
-  collection's items as ids only, an embedded object never as a status, and fetches a collection or page only on its
-  status's origin (Mastodon's `non_matching_uri_hosts?`); it stores only replies its stored rows link to its root,
-  judging a stored status by its stored parent, never by a fetched one. _Enforced (main):_ `src/domain/reply-walks.ts`,
-  `src/federation/replies.ts`; `test/reply-walk-rounds.test.ts` ("takes only the ids of embedded items", "fetches no
-  collection or page of another origin", "stores no self-parent, no two-node cycle", "judges a stored status by its
-  stored row", "leaves a stored cycle invalid").
+  after JSON-LD processing, which must have the origin of the final response URL; cross-origin redirects are refused. An
+  actor's `id` is checked on the projection Fedify parses (ID-1). _Enforced (main):_ `src/federation/loader.ts`;
+  `test/remote-identity.test.ts`, `test/loader.test.ts`.
+  - A search resolution's alternate (NET-4) may be on another origin, as Mastodon's `FetchResourceService` allows; it
+    follows no redirect and is taken only when its `id` is both the href and the URL requested. The probe's own document
+    whose `id` is not both the URL searched and the URL that answered is taken only as its `id` answers a fetch of it,
+    so no other URL of a status's origin updates that status (ID-7). _Enforced (main):_ `src/federation/resolve.ts`;
+    `test/resolve-alternate.test.ts` ("takes an alternate on another origin whose id is the href, and none whose id is
+    not", "makes no second hop: an alternate answering HTML that names its own alternate resolves nothing"),
+    `test/search-refetch.test.ts` ("updates nothing from another URL of the origin whose document names a stored
+    status's id", "updates nothing from a document its id redirects to"), `test/interaction.test.ts` ("updates nothing
+    from another URL naming a stored status's id").
+  - A replies walk takes a collection's items as ids only, never an embedded object as a status, and fetches a
+    collection or page only on its status's origin (Mastodon's `non_matching_uri_hosts?`); it stores only replies its
+    stored rows link to its root, judging a stored status by its stored parent. _Enforced (main):_
+    `src/domain/reply-walks.ts`, `src/federation/replies.ts`; `test/reply-walk-rounds.test.ts` ("takes only the ids of
+    embedded items", "fetches no collection or page of another origin", "stores no self-parent, no two-node cycle",
+    "judges a stored status by its stored row", "leaves a stored cycle invalid").
 - **ID-3: remote input never changes local actors or local objects.** No inbound activity updates, deletes, moves or
-  attributes anything to a local account or local status. _Enforced (main)_ for actors and relationships:
-  `upsertRemoteActor` and `localAccount` in `src/domain/inbox.ts`; `test/inbox.test.ts` ("a local actor URI is never
-  written", "an actor updates only itself"). An actor document on the instance's origin, the instance actor's included,
-  is never stored as a remote account, even when another server's WebFinger names it, and search resolution fetches
-  nothing for an address or URL on the instance's domain (`upsertRemoteActor`, `resolutionTarget` in
-  `src/domain/remote-statuses.ts`); `test/instance-actor-handle.test.ts`. _Enforced (main)_ for statuses, favourites and
-  boosts: a remote object must have its actor's origin and name no other author, and only its stored author updates or
-  deletes it, except that a 404 at a remote original's own URI to a pin sync's or a replies walk's fetch (ID-2) removes
-  it, as Mastodon's `fetch_status` does; so a local status is never created, updated or deleted from outside
-  (`storeRemoteStatus` and `updateRemoteStatus` in `src/domain/remote-statuses.ts`, `deleteObject` in
-  `src/domain/inbox.ts`, `removeGone` in `src/domain/remote-removal.ts`, which skips a local author's row);
-  `test/inbox-statuses.test.ts` ("nobody remote updates a local one (ID-3)", "nothing of anyone else’s (ID-6, ID-3)"). A
-  status matched by an object's `atomUri` (as Mastodon's `Create`, `Update`, `Delete` and `Undo` match one) keeps the
-  rule: a `Create` or an `Update` whose `atomUri` names another author's status, a local one included, is refused, and a
-  `Delete` or an `Undo` takes the actor's own status or boost by the object's id, else by its `atomUri`, and only then
-  finds another author's status under the id, which it refuses (`namedStatus` in `src/domain/inbox.ts`);
-  `test/inbox-atom-uri.test.ts`.
+  attributes anything to a local account or local status.
+  - _Enforced (main)_ for actors and relationships: `src/domain/inbox.ts`; `test/inbox.test.ts` ("a local actor URI is
+    never written", "an actor updates only itself"). An actor document on the instance's origin, the instance actor's
+    included, is never stored as a remote account, even when another server's WebFinger names it, and search fetches
+    nothing for an address or URL on the instance's domain (`src/domain/remote-statuses.ts`;
+    `test/instance-actor-handle.test.ts`).
+  - _Enforced (main)_ for statuses, favourites and boosts: a remote object must have its actor's origin and name no
+    other author, and only its stored author updates or deletes it; the one other removal is a 404 at a remote
+    original's own URI to a pin sync's or replies walk's fetch (ID-7), as Mastodon's `fetch_status`, which skips a local
+    author's row. `src/domain/remote-statuses.ts`, `src/domain/inbox.ts`, `src/domain/remote-removal.ts`;
+    `test/inbox-statuses.test.ts` ("nobody remote updates a local one (ID-3)", "nothing of anyone else’s (ID-6, ID-3)").
+  - A status matched by an object's `atomUri` (as Mastodon matches one) keeps the rule: a `Create` or `Update` whose
+    `atomUri` names another author's status, a local one included, is refused, and a `Delete` or `Undo` takes the
+    actor's own status or boost by the object's id, else by its `atomUri`, refusing another author's. _Enforced (main):_
+    `src/domain/inbox.ts`; `test/inbox-atom-uri.test.ts`.
 - **ID-4: `Move` requires the alias.** A `Move` is honoured only if the freshly fetched target lists the source in
-  `alsoKnownAs`. _Enforced (main):_ `prepare` in `src/federation/inbound.ts`, `move` in `src/domain/inbox.ts`;
-  `test/inbox.test.ts` ("ignores a Move whose target does not list the actor"). The stored move
-  (`accounts.moved_to_account_id`) is the source's own claim, as in Mastodon, and changes only its display, whether it
-  may be followed (R21 in `docs/visibility.md`), suggested (R39), listed by account search other than by its exact
-  address (R14) or by the profile directory (R12), and whether its posts appear in a link timeline (R8), each counting a
-  move as `movedTargetShownSql` and `movedRowSql` in `src/domain/audience.ts` do. An actor document's `movedTo`
-  (`namedMove` in `src/domain/collection-requests.ts`) may name any stored account or one the account's collection sync
-  fetches one hop and stores; `accounts.move_pending` holds the account, and a follow of it answers 503, while that
-  fetch is due. A verified `Move` sets it and ends a pending one. Followers move only on a verified `Move` whose target
-  has neither moved nor a pending move, checked at admission and before each batch (`moveTargetHeldSql` in
-  `src/domain/audience.ts`), each judged by R21 (`upsertRemoteActor` in `src/domain/remote-actors.ts` and `move` in
-  `src/domain/inbox.ts`; `test/inbox.test.ts` ("account moves")). Setting it issues a new revision of the source (ID-1),
-  so a document of the source fetched before the `Move` committed never clears it, a stale-author refresh included; a
-  target stored after its revision was read answers 503, having written nothing (`test/inbox-actor-revision.test.ts`).
-  Resolving the document's own destination issues no revision: the stored document already names it
-  (`test/collection-move-fetch.test.ts`).
+  `alsoKnownAs`. _Enforced (main):_ `src/federation/inbound.ts`, `src/domain/inbox.ts`; `test/inbox.test.ts` ("ignores a
+  Move whose target does not list the actor").
+  - The stored move (`accounts.moved_to_account_id`) is the source's own claim, as in Mastodon, and changes only its
+    display, whether it may be followed (R21 in `docs/visibility.md`), suggested (R39), found by account search other
+    than by exact address (R14) or listed in the directory (R12), and whether its posts appear in a link timeline (R8),
+    each counting a move as `src/domain/audience.ts` does.
+  - An actor document's `movedTo` may name any stored account or one the account's collection sync fetches one hop and
+    stores; while that fetch is due, `accounts.move_pending` is set and a follow of the account answers 503. A verified
+    `Move` sets the move and ends a pending one. Followers move only on a verified `Move` whose target has neither moved
+    nor a pending move, checked at admission and before each batch, each judged by R21. _Enforced (main):_
+    `src/domain/remote-actors.ts`, `src/domain/inbox.ts`; `test/inbox.test.ts` ("account moves").
+  - Setting the move issues a new revision of the source (ID-1), so a document fetched before the `Move` committed never
+    clears it; a target stored after its revision was read answers 503, having written nothing. Resolving the document's
+    own destination issues no revision. _Enforced (main):_ `test/inbox-actor-revision.test.ts`,
+    `test/collection-move-fetch.test.ts`.
 - **ID-5: local documents come from stored data only.** Actor ids derive from the domain fixed at setup and the stored
   username's exact spelling; public keys come from `local_accounts.pubkey`. Another spelling or host answers 404 and has
-  no key pair. An actor's `webfinger` handle names the host of the actor id its document declares, on the actor endpoint
-  and in a profile `Update`. The instance actor is served at `/actor` only, and WebFinger answers it for that URI and
-  for its handle, `acct:<domain>@<domain>` with the domain exactly as the username (`isInstanceHandle`); it has no
-  `accounts` row, so it is no account to lookup, search, mentions or the public pages. No local username is the domain
-  in any case (`localUsernameIsDomain` in `src/platform/identity-bounds.ts`): the cutover's conversion and verification,
-  the import verification and the domain's configuration refuse one, and invitations and `/setup` take only
-  `LOCAL_USERNAME`, which has no `.`. A Store that already holds one answers WebFinger for that handle with the account,
-  and its instance actor only by URI. _Enforced (main):_ `src/federation/federation.ts`, `documentOf` in
-  `src/domain/actor-update.ts`; `test/federation.test.ts` ("differently cased path", "another host, an unknown user, and
-  the request host", "by its handle, the domain at the domain", "no other handle at the domain", "never answers its
-  handle for a local account whose username is the domain"), `test/signed-fetch.test.ts` ("no key pairs for a
-  spelling"), `test/actor-update.test.ts` ("names the handle at its actor id's host"),
-  `test/instance-actor-handle.test.ts` ("names no account in lookup, mentions or the public pages"),
-  `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"), `test/dump-import.test.ts` ("a
-  local username that is the instance domain").
+  no key pair. An actor's `webfinger` handle names the host of the actor id its document declares. _Enforced (main):_
+  `src/federation/federation.ts`, `src/domain/actor-update.ts`; `test/federation.test.ts` ("differently cased path",
+  "another host, an unknown user, and the request host"), `test/signed-fetch.test.ts` ("no key pairs for a spelling"),
+  `test/actor-update.test.ts` ("names the handle at its actor id's host").
+  - The instance actor is served at `/actor` only; WebFinger answers it for that URI and for `acct:<domain>@<domain>`.
+    It has no `accounts` row, so lookup, search, mentions and the public pages never name it. No local username is the
+    domain in any case (`src/platform/identity-bounds.ts`): the cutover, the import verification and the domain's
+    configuration refuse one, and invitations and `/setup` take only `LOCAL_USERNAME`, which has no `.`. A Store that
+    already holds one answers WebFinger for that handle with the account. _Enforced (main):_ `test/federation.test.ts`
+    ("by its handle, the domain at the domain", "no other handle at the domain", "never answers its handle for a local
+    account whose username is the domain"), `test/instance-actor-handle.test.ts` ("names no account in lookup, mentions
+    or the public pages"), `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"),
+    `test/dump-import.test.ts` ("a local username that is the instance domain").
 - **ID-6: each activity type has a fixed authorization rule** (Mastodon 4.5.11's table, pinned by one negative test per
-  row). The activity `id`, when it has one, has the actor's origin before any idempotency key is reserved; only an `Add`
-  or `Remove` may have none (Mastodon sends them so), held to the rules of one with an id and keyed by nature (ID-7).
-  Only a `FeatureRequest` may name no actor (Mastodon 4.7.5 sends it so): its actor is then the one its signature's key
-  id names, which ID-1 requires to own the key, on the inbox, on replay and in the rollback drain (`activityEnvelope`,
-  `receiveInbound`, `verifySpooledRequest`; `test/federation-feature-requests.test.ts` ("takes Mastodon's actor-less
-  FeatureRequest as its verified signer's"), `test/cutover-rollback.test.ts` ("hands on Mastodon's actor-less
-  FeatureRequest as its signer's, and keeps one whose key another actor owns")). `Undo` requires the actor of the undone
-  activity. An undone `Follow` or `Block` named by its type requires its `object` to be a single IRI of a local account,
-  and ends the edge from the verified sender to that account whatever id the edge carries; an undone `Like` named by its
-  type requires a single IRI and ends only the sender's favourite of that status; an undone `Announce` ends the sender's
-  boost its id, or else its `atomUri`, names; an undone `Accept` turns a local account's accepted follow of the sender
-  whose id its `object` names byte for byte back into a request, as Mastodon's `undo_accept` does but for a follower at
-  its follow limit ([mastodon-deviations.md](mastodon-deviations.md)), ending the follower's list membership of the
-  sender and endorsement of it; an undone activity without a type is sought by its id; any other typed one changes
-  nothing, as does a malformed `object`, recording nothing. `Accept` and `Reject` require the target of the matching
-  `Follow`; `Update` and `Delete` require the object's current author, and an update never changes the author. A
-  same-origin but different actor is refused like a cross-origin one. _Enforced (main)_ for the id: `activityEnvelope`
-  (`ID_LESS`) in `src/federation/inbound.ts` reads a missing or non-string id of an `Add` or `Remove` as none and
-  refuses any other type without a string id; the origin checks skip only an id read as none;
-  `test/remote-collections.test.ts` ("Mastodon's Add and Remove without an id"), `test/inbox-signed-forms.test.ts`
-  ("reads Mastodon's Add and Remove, and FeatureRequest (no actor) only as its signer's, in both forms"),
-  `test/cutover-rollback.test.ts` ("hands on an Add without an id, as Mastodon sends it"). _Enforced (main)_ for Follow,
-  Accept, Reject, Undo, Block, Move and Update and Delete of actors: the table in `src/domain/inbox.ts`;
-  `test/inbox.test.ts` ("ID-6: the authorization table"), `test/inbox-undo-target.test.ts` ("ID-6: an Undo ends what its
-  undone activity's object names", "ID-6: another actor's Undo ends nothing of the pair it names"),
-  `test/inbox-undo-accept.test.ts` ("ID-6: an Undo of an Accept turns the local account's follow back into a request").
-  _Enforced (main)_ for Create, Update and Delete of statuses, Like and Announce (the rows of the same table): `Create`
-  needs the actor's origin and no other `attributedTo`; `Update` and `Delete` the stored status's author (a refused
-  `Delete` records no retraction); `Like` a local status the actor may see (VIS-1, which Mastodon does not check),
-  spelled `Like`, `EmojiReact` or `EmojiReaction` (`LIKE_TYPES` in `src/federation/inbound.ts`); `Announce` an original
-  that is public, unlisted or the actor's own (VIS-6); `Undo` of a `Like` or `Announce` only the actor's own;
-  `test/inbox-undo-target.test.ts` ("ID-6: a typed Undo of a Like ends only the favourite of the status its object
-  names"), `test/inbox-statuses.test.ts` ("ID-6: another actor of the same origin cannot update a status", "deletes the
-  author’s status with its children, and nothing of anyone else’s (ID-6, ID-3)", "ID-6, ID-7: keeps an Undo that arrived
-  before its Like", "ID-6, VIS-6: a boost of a private, direct or unfetchable object stores nothing"). _Enforced (main)_
-  for the `Delete` of a quote's stamp (FEP-044f's `QuoteAuthorization`): only the quoted status's author revokes, and
-  only the quotes of that author's statuses that name the stamp; the revocation is recorded for good under the stamp and
-  that author (`quote_revocations`), another actor's `Delete` of the same URI revokes nothing, and a `Delete` that
-  arrived before the quote wins (ID-7). A received quote is accepted only as a self-quote or by a stamp fetched from its
-  own id that passes every check (the quoted author's, on that author's origin, naming exactly this quote of exactly
-  that status); a local quoted status is never accepted from outside. A quoted Note embedded in a status is taken only
-  when it is that status's author's own. `revokeStamp` and `verifyQuote` in `src/domain/quotes.ts`;
-  `test/quotes.test.ts` ("is not taken from anyone but the quoted author", "leaves a quote pending when its stamp is …",
-  "wins over a quote that arrives after it"). For locally authored quotes of remote statuses, `Accept`/`Reject` must
-  come from the quoted author and name our request by its id, as a string or as an inlined `QuoteRequest`'s id (Mastodon
-  4.7's `quote_request_from_object`); a `QuoteRequest` inlined under another id changes nothing, whatever its instrument
-  and object. An `Accept`'s `result` must share their origin; `test/quote-authoring.test.ts` ("7: Accept and Reject are
-  each one compare-and-set"). _Enforced (main)_ for `Flag`: the actor is the reporter, available and not covered by a
-  domain block, and a domain block with `reject_reports` on its stored domain refuses it; the reported accounts are
-  local ones named by exact actor id, or available stored remote ones only with a named status of theirs replying to a
-  local account (Mastodon's `flag.rb:15-17`, R1); a named status is attached only when it is the reported account's
-  original and passes R34 (`remoteReportableSql`), and a named collection only when it is the reported account's.
-  Nothing is fetched. `fileRemoteReports` in `src/domain/reports.ts`; `test/inbox.test.ts` ("Flag: the actor is the
-  reporter"), `test/inbox-flag.test.ts`. _Enforced (main)_ for FEP-7aa9 remote collections: an `Add` or `Remove` acts
-  only on the actor's own collections (its `featuredCollections` or a stored remote collection of the actor's, on the
-  actor's origin with `attributedTo` the actor, an item on its collection's origin and its authorization on its
-  member's); an `Update` stores or changes a collection as an `Add` does; a `Delete` of a `FeatureAuthorization` is the
-  member's alone, revokes the member's item only while it names the item's current authorization, and is kept as the
-  member's retraction (ID-7) either way. A search with `resolve=true` stores a fetched `FeaturedCollection` only for the
-  stored account it is attributed to, by the same rules. A sync's read applies its listing only when no such change
-  committed after its round's claim (`collections_changed`), so an older listing never undoes a later one
-  (`test/collection-sync.test.ts` ("applies no listing read before …, and reads the collections again", "applies a read
-  claimed after the owner's change")). An item's revision is its member and listed authorization: an unchanged one
-  changes nothing; a new item or changed revision is pending, unverified, and queued for a check. A check accepts it
-  only when the fetch under its claim found the authorization served for the collection and the member and no other item
-  of the member holds that authorization verified (only the member's server can have said so); one whose authorization
-  the member retracted by its completion is revoked whatever the fetch found, since a Mastodon server serves a withdrawn
-  authorization from its cache for up to 30 seconds (`feature_authorizations_controller.rb:12`;
-  `test/remote-featured-collections.test.ts` ("revokes an item whose authorization its member deleted before the owner
-  listed it, though still served", "keeps revoked an item whose owner lists its deleted authorization again, though
-  still served")); a 4xx other than 401, 408 and 429 rejects it (`test/remote-featured-collections.test.ts` ("rejects on
-  a 4xx other than 401, 408 and 429, and retries those and a 5xx")), a transient failure retries, and any other outcome
-  leaves it pending and unqueued. A completion applies only to a pending item under the token its claim set, so another
-  owner's item listing the same authorization never prevents acceptance and a late completion changes nothing. A
-  rejected or revoked item is deleted 24 hours after its last change; a later listing of it is a new item
-  (`src/domain/remote-featured-collections.ts`, `src/domain/collection-checks.ts`); `test/inbox-collections.test.ts`,
-  `test/collection-sync.test.ts` ("refuses a collection of another host or another owner, and cuts a long name and
-  description"), `test/remote-featured-collections.test.ts` ("leaves pending, without an error, a match whose
-  authorization the member holds in another row", "accepts only an authorization naming the item's member as its target,
-  on that member's server", "claims no restored revoked row back to accepted while its member's server serves the
-  authorization"), `test/feature-lifecycle.test.ts` ("agrees with the policy after every step, and accepts a served
-  candidate once settled", "accepts O's item whose authorization X's item lists first", "changes nothing at a delayed
-  Delete of A after O's change to B", "revokes at the check of A listed again after A's Delete revoked O's item") ,
-  `test/remote-collections-api.test.ts` ("stores nothing for a collection whose owner Kopje does not store, or that its
-  owner does not attribute"). A change to these rules changes `test/feature-model.ts` with it. _Enforced (main)_ for a
-  remote member of a local collection: its item is added pending and its `FeatureRequest` names the item's request
-  (`activity_uri`). An `Accept` or `Reject` applies only from the item's own account, an `Accept`'s `result` only when
-  it is a URL on the member's origin; a request id held by more than one item (only an import writes one) answers no
-  request (`test/federation-feature-requests.test.ts` ("reads at most two rows holding a request's id, and answers none
-  that several rows hold")). A received `Delete` of an authorization is never overridden by a later positive answer for
-  it, though the member's server may serve it from cache for 30 seconds. An `Accept` changes only a pending item
-  awaiting no check: a `Delete` of the result that came first revokes the item; with no deletion recorded the item is
-  accepted and its `Add` sent; with another authorization's deletion recorded, the result is checked as above. A result
-  the member already holds as another item's authorization changes nothing. A `Reject` ends a pending or accepted item
-  as rejected and clears any check. A `Delete` of a `FeatureAuthorization` revokes the item only while it names its
-  current authorization or candidate (sending `Remove` when it was accepted), and is otherwise recorded as the item's
-  first deletion or kept as the member's retraction; at the member's retraction cap (ID-7) the item ends revoked
-  instead. A pending item is removed without a `Remove` (`src/domain/feature-requests.ts`,
-  `src/domain/remote-featured-collections.ts` `revokeFeatureAuthorization`, `src/domain/collection-checks.ts`);
-  `test/federation-feature-requests.test.ts` ("revokes the item by its current authorization, embedded or bare, and
-  sends its Remove", "revokes an accepted item at the member's retraction cap, keeping no retraction", "decides the
-  Accept by the deletions that came before it, in every order", "revokes at an Accept or a check of an authorization
-  whose bare Delete came before it", "ends a pending item revoked at a later deletion it cannot keep, at the member's
-  retraction cap"), `test/feature-lifecycle.test.ts` ("agrees with the policy after every step, and with the member once
-  settled outside F1-F5", "changes nothing at a delayed Delete of A after a re-add accepted with B", "ends a membership
-  revoked in the order …", "never accepts B, served from R's cache, at Delete(A), Delete(B) and then Accept(B)",
-  "rejects at a Reject between a check's claim and its completion, and excuses R's copy refused (F3)") . Agreement with
-  the member's server at quiescence has the exceptions F1-F5 (Accepted risks). _Enforced (main)_ for a local member of a
-  remote collection: a `FeatureRequest` is answered only when its object is a local account available to every read by
-  exact actor id (a suspended member's is ignored, R38), its id is on its actor's origin, and its instrument is the
-  actor's own collection, stored, or fetched once on the actor's origin under `COLLECTIONS_CAPS`. A fetched instrument
-  is applied only while no collection of that uri is stored, the owner has not retracted it (ID-7), and the owner holds
-  fewer than `MAX_STORED_COLLECTIONS` (else a `Reject`). The member's row decides: none, the consent rule (R45) gives an
-  accepted row in a live slot (25, local members' rows first), its notification and an `Accept`, else a `Reject`; an
-  accepted row, an `Accept` with no new policy check (the row is the consent, ID-9; Mastodon re-checks,
-  `feature_request.rb:14-18`), replacing the row's request for another id; a revoked row, a `Reject`. Every answer names
-  the request it answers and goes to the owner's personal inbox (RES-4) `src/domain/feature-answers.ts`;
-  `test/federation-feature-requests.test.ts` ("answers each request by the row's state, naming the request it answers,
-  an accepted row with no policy check", "refuses a request by consent, and ignores a foreign id or an instrument not
-  the actor's", "fetches the instrument once and applies it, its remote members' items queued for their checks", "leaves
-  a collection stored while its instrument was fetched as it is, the fetched listing unused", "refuses a request whose
-  new instrument the owner's held collections leave no room for"), `test/collection-sync.test.ts` ("refuses a request
-  when local members' rows hold every live slot", "applies a listing into the slots local members' rows leave, and gives
-  a request a slot")). Who else sees the row follows the owner's listings (R45): an `Add`, a read's listing or an
-  embedded listing shows it; only an untruncated read that does not name it (unless the row changed at or after the
-  read's claim), or the owner's `Remove` of its item, hides it. Visibility is eventual: no read is scheduled for it, so
-  a lost `Add` or `Remove` stands until a read covers the item, and a collection past the 10 a read applies, or a
-  truncated listing, keeps what was last observed (docs/mastodon-deviations.md, "Collections";
-  `test/collection-sync.test.ts` ("shows the row on a read that lists it, and hides it, never deletes it, on one that
-  omits it", "keeps a row changed at or after the read's claim shown, and leaves a revoked row to the cleanup", "hides
-  nothing on a truncated listing", "keeps a row an owner's … of the collection leaves out shown"),
-  `test/federation-feature-requests.test.ts` ("keeps an accepted row through Add(I1), Remove(I1) and Add(I2), and a read
-  lists I1 its retraction blocked", "shows an unlisted row to its member alone, and to everyone once the owner lists
-  it")). An owner's `Add`, or a read's listing, naming an authorization of the member that Kopje serves in no collection
-  is answered with the member's `Delete` of it to that owner's personal inbox alone; another owner's listing of an
-  authorization Kopje serves is not answered, since Mastodon applies such a `Delete` to whichever of its collections
-  holds it (`delete.rb:80`; `test/federation-feature-requests.test.ts` ("sends no Delete for another owner's … listing
-  an authorization served in this owner's collection")). The member's revoke sends its `Delete` LD-signed by the
-  member's key to the owner's personal inbox and the member's followers; a block's revocation and the answers are the
-  unsigned body to the owner's personal inbox alone, since Mastodon owner applies a `Delete` of a feature authorization
-  from its HTTP signer (`delete.rb:6`, `:68-81`) and only `RevokeCollectionItemService` LD-signs it
-  (`test/federation-feature-requests.test.ts` ("revokes with the member's LD-signed Delete to the owner and the member's
-  followers", "answers an Add of an authorization not served with the member's Delete to the owner alone", "sends the
-  block's Delete to the owner's personal inbox alone")). Against a Mastodon v4.7.5 owner, grant preservation (ID-9), no
-  unilateral end, corrective revocation and observed visibility hold with the exceptions F3, F7 and F8 (Accepted risks):
-  `spec/collection-consent/` checks them in every order of its scenarios (`test-node/collection-consent-spec/`), and its
-  fixtures are replayed against the Store (`test/collection-consent-replay.test.ts`).
+  row). A same-origin but different actor is refused like a cross-origin one.
+  - The activity `id`, when present, has the actor's origin before any idempotency key is reserved; only an `Add` or
+    `Remove` may have none (Mastodon sends them so), keyed by nature (ID-7). Only a `FeatureRequest` may name no actor
+    (Mastodon 4.7.5 sends it so): its actor is then the owner of its signature's key (ID-1). _Enforced (main):_
+    `src/federation/inbound.ts`; `test/remote-collections.test.ts` ("Mastodon's Add and Remove without an id"),
+    `test/inbox-signed-forms.test.ts` ("reads Mastodon's Add and Remove, and FeatureRequest (no actor) only as its
+    signer's, in both forms"), `test/federation-feature-requests.test.ts` ("takes Mastodon's actor-less FeatureRequest
+    as its verified signer's"), `test/cutover-rollback.test.ts` ("hands on an Add without an id, as Mastodon sends it",
+    "hands on Mastodon's actor-less FeatureRequest as its signer's, and keeps one whose key another actor owns").
+  - `Undo` requires the actor of the undone activity. An undone `Follow` or `Block` named by its type needs a single IRI
+    of a local account as `object` and ends the sender's edge to it whatever id the edge carries; a typed `Like`, a
+    single IRI, ends only the sender's favourite of that status; an `Announce` ends the sender's boost its id, else its
+    `atomUri`, names. An undone `Accept` turns a local account's accepted follow of the sender, named byte for byte,
+    back into a request, as Mastodon's `undo_accept` (except at the follow limit, `docs/mastodon-deviations.md`), ending
+    the follower's list membership and endorsement of the sender. An untyped undone activity is sought by its id; any
+    other typed one, or a malformed `object`, changes and records nothing.
+  - `Accept` and `Reject` require the target of the matching `Follow`; `Update` and `Delete` the object's current
+    author, and an update never changes the author. _Enforced (main)_ for Follow, Accept, Reject, Undo, Block, Move and
+    actor Update and Delete: `src/domain/inbox.ts`; `test/inbox.test.ts` ("ID-6: the authorization table"),
+    `test/inbox-undo-target.test.ts` ("ID-6: an Undo ends what its undone activity's object names", "ID-6: another
+    actor's Undo ends nothing of the pair it names"), `test/inbox-undo-accept.test.ts` ("ID-6: an Undo of an Accept
+    turns the local account's follow back into a request").
+  - _Enforced (main)_ for statuses, Like and Announce: `Create` needs the actor's origin and no other `attributedTo`;
+    `Update` and `Delete` the stored author (a refused `Delete` records no retraction); `Like` (spelled `Like`,
+    `EmojiReact` or `EmojiReaction`) a local status the actor may see (VIS-1, which Mastodon does not check); `Announce`
+    an original that is public, unlisted or the actor's own (VIS-6); `Undo` of a `Like` or `Announce` only the actor's
+    own. `src/federation/inbound.ts`, `src/domain/inbox.ts`; `test/inbox-undo-target.test.ts` ("ID-6: a typed Undo of a
+    Like ends only the favourite of the status its object names"), `test/inbox-statuses.test.ts` ("ID-6: another actor
+    of the same origin cannot update a status", "ID-6, ID-7: keeps an Undo that arrived before its Like", "ID-6, VIS-6:
+    a boost of a private, direct or unfetchable object stores nothing").
+  - _Enforced (main)_ for quotes (FEP-044f): only the quoted status's author revokes a stamp (`QuoteAuthorization`), and
+    only the quotes of that author's statuses naming it; the revocation is kept for good under the stamp and that author
+    (`quote_revocations`) and wins over a quote that arrives later (ID-7). A received quote is accepted only as a
+    self-quote or by a stamp fetched from its own id that names exactly this quote of exactly that status, on the quoted
+    author's origin; a local quoted status is never accepted from outside, and an embedded quoted Note is taken only as
+    its status's author's own. `src/domain/quotes.ts`; `test/quotes.test.ts` ("is not taken from anyone but the quoted
+    author", "leaves a quote pending when its stamp is …", "wins over a quote that arrives after it").
+  - For a local quote of a remote status, `Accept` or `Reject` must come from the quoted author and name Kopje's request
+    by its id, as a string or an inlined `QuoteRequest`'s id (Mastodon 4.7's `quote_request_from_object`); an `Accept`'s
+    `result` shares their origin. _Enforced (main):_ `test/quote-authoring.test.ts` ("7: Accept and Reject are each one
+    compare-and-set").
+  - _Enforced (main)_ for `Flag`: the actor is the reporter, available and not domain-blocked, and a domain block with
+    `reject_reports` refuses it; the reported accounts are local ones named by exact actor id, or available stored
+    remote ones only with a named status of theirs replying to a local account (Mastodon's `flag.rb:15-17`); a named
+    status is attached only when it is the reported account's original and passes R34, a named collection only when it
+    is the reported account's. Nothing is fetched. `src/domain/reports.ts`; `test/inbox.test.ts` ("Flag: the actor is
+    the reporter"), `test/inbox-flag.test.ts`.
+  - _Enforced (main)_ for remote collections (FEP-7aa9): an `Add`, `Remove` or `Update` acts only on the actor's own
+    collections (on its origin, `attributedTo` the actor), an item on its collection's origin and its authorization on
+    its member's; a search stores a fetched `FeaturedCollection` only for its stored attributed account. A `Delete` of a
+    `FeatureAuthorization` is the member's alone, revokes the member's item only while it names the current
+    authorization, and is kept as the member's retraction (ID-7). A sync applies a listing only when no change committed
+    after its claim, so an older listing never undoes a later one. `src/domain/remote-featured-collections.ts`;
+    `test/inbox-collections.test.ts`, `test/collection-sync.test.ts` ("refuses a collection of another host or another
+    owner, and cuts a long name and description", "applies a read claimed after the owner's change"),
+    `test/remote-collections-api.test.ts` ("stores nothing for a collection whose owner Kopje does not store, or that
+    its owner does not attribute").
+  - A new or changed item (its member and authorization) is pending and queued for a check, which accepts it only when
+    the fetch under its claim found the authorization served for the collection and member and no other item of the
+    member holds it verified. An authorization the member retracted by the check's completion revokes the item whatever
+    the fetch found, since a Mastodon server serves a withdrawn authorization from cache for up to 30 seconds
+    (`feature_authorizations_controller.rb:12`). A 4xx other than 401, 408 and 429 rejects; a transient failure retries.
+    A completion applies only under its claim's token. A rejected or revoked item is deleted 24 hours after its last
+    change. _Enforced (main):_ `src/domain/collection-checks.ts`; `test/remote-featured-collections.test.ts` ("revokes
+    an item whose authorization its member deleted before the owner listed it, though still served", "rejects on a 4xx
+    other than 401, 408 and 429, and retries those and a 5xx", "accepts only an authorization naming the item's member
+    as its target, on that member's server"), `test/feature-lifecycle.test.ts` ("accepts O's item whose authorization
+    X's item lists first").
+  - _Enforced (main)_ for a remote member of a local collection: its item is added pending and its `FeatureRequest`
+    names the item's request (`activity_uri`). An `Accept` or `Reject` applies only from the item's account, an
+    `Accept`'s `result` only as a URL on the member's origin; a request id several items hold (only an import writes
+    one) answers nothing. A received `Delete` of an authorization is never overridden by a later positive answer. An
+    `Accept` changes only a pending item awaiting no check, by the deletions recorded before it; a result the member
+    holds as another item's authorization changes nothing. A `Reject` ends a pending or accepted item. A `Delete` of the
+    current authorization revokes the item (sending `Remove` if accepted); at the member's retraction cap the item ends
+    revoked. `src/domain/feature-requests.ts`; `test/federation-feature-requests.test.ts` ("decides the Accept by the
+    deletions that came before it, in every order", "revokes an accepted item at the member's retraction cap, keeping no
+    retraction", "reads at most two rows holding a request's id, and answers none that several rows hold"),
+    `test/feature-lifecycle.test.ts` ("never accepts B, served from R's cache, at Delete(A), Delete(B) and then
+    Accept(B)").
+  - Agreement with the member's server at quiescence has the exceptions F1-F5 (Accepted risks). A change to these rules
+    changes `test/feature-model.ts` with it.
+  - _Enforced (main)_ for a local member of a remote collection: a `FeatureRequest` is answered only when its object is
+    a local account available to every read, by exact actor id (a suspended member's is ignored, R38), its id is on its
+    actor's origin, and its instrument is the actor's own collection, stored or fetched once under `COLLECTIONS_CAPS`. A
+    fetched instrument applies only while no collection of that uri is stored, the owner has not retracted it (ID-7),
+    and the owner holds fewer than `MAX_STORED_COLLECTIONS` (else a `Reject`). With no row, the consent rule (R45) gives
+    an accepted row in a live slot (local members' rows first) and an `Accept`, else a `Reject`; an accepted row answers
+    `Accept` with no new check (the row is the consent, ID-9; Mastodon re-checks, `feature_request.rb:14-18`); a revoked
+    row a `Reject`. Each answer names its request and goes to the owner's personal inbox (RES-4).
+    `src/domain/feature-answers.ts`; `test/federation-feature-requests.test.ts` ("answers each request by the row's
+    state, naming the request it answers, an accepted row with no policy check", "refuses a request by consent, and
+    ignores a foreign id or an instrument not the actor's", "refuses a request whose new instrument the owner's held
+    collections leave no room for"), `test/collection-sync.test.ts` ("refuses a request when local members' rows hold
+    every live slot").
+  - Who else sees the row follows the owner's listings (R45): an `Add` or a listing shows it; only an untruncated read
+    that omits it (unless the row changed at or after the read's claim), or the owner's `Remove` of its item, hides it.
+    Visibility is eventual: a lost `Add` or `Remove` stands until a read covers the item, and a truncated listing keeps
+    what was last observed (`docs/mastodon-deviations.md`, "Collections"). _Enforced (main):_
+    `test/collection-sync.test.ts` ("shows the row on a read that lists it, and hides it, never deletes it, on one that
+    omits it", "hides nothing on a truncated listing"), `test/federation-feature-requests.test.ts` ("shows an unlisted
+    row to its member alone, and to everyone once the owner lists it").
+  - An owner's listing of a member's authorization that Kopje serves in no collection is answered with the member's
+    `Delete` of it to that owner's personal inbox alone; one Kopje serves in another owner's collection is not answered,
+    since Mastodon applies such a `Delete` to whichever collection holds it (`delete.rb:80`). The member's revoke sends
+    its `Delete` LD-signed to the owner and the member's followers; a block's revocation and the answers go unsigned to
+    the owner's personal inbox alone, since Mastodon applies a feature authorization's `Delete` from its HTTP signer
+    (`delete.rb:6`). _Enforced (main):_ `test/federation-feature-requests.test.ts` ("sends no Delete for another owner's
+    … listing an authorization served in this owner's collection", "revokes with the member's LD-signed Delete to the
+    owner and the member's followers", "sends the block's Delete to the owner's personal inbox alone").
+  - Against a Mastodon v4.7.5 owner, grant preservation (ID-9), no unilateral end, corrective revocation and observed
+    visibility hold with the exceptions F3, F7 and F8 (Accepted risks): `spec/collection-consent/` checks them in every
+    order of its scenarios. _Enforced (main):_ `test-node/collection-consent-spec/`,
+    `test/collection-consent-replay.test.ts`.
 - **ID-7: replay changes nothing twice.** A repeated activity creates no second relationship, counter change,
   notification, push or outbound intent (natural keys), except the answers each copy is owed: a repeated
   `FeatureRequest` is answered again by the row's state (ID-6), and each listing of an authorization Kopje does not
-  serve again with the member's `Delete` (at most one waiting for a held row, RES-4). A valid `Delete` or `Undo` that
-  arrives before its target is recorded for 30 days and prevents the target from appearing later; so is a collection
-  owner's `Remove` of an item Kopje does not hold, which refuses the item's `Add` processed after it (#1589;
-  `test/inbox-collections.test.ts` ("records the Remove of an item it does not hold, refusing the Add processed after
-  it")), and so is its `Remove` of a collection, held or not, before the collection is deleted: no path stores that
-  collection again while the retraction lives, so a request's instrument fetched before the `Remove` and applied after
-  it stores nothing and grants nothing; at the owner's cap the `Remove` is answered 503 with nothing written, held or
-  not (#1589's D21, ID-9; `test/federation-feature-requests.test.ts` ("stores nothing from an instrument fetched before
-  the owner's Remove of its collection", "answers a held collection's Remove 503 at the owner's retraction cap, leaving
-  it stored, and deletes it on a retry")); and a member's `Delete` of a `FeatureAuthorization`, whether or not it
-  revokes an item, which revokes the item an `Accept` or a check of that authorization would accept (#1589, ID-6). Input
-  that fails ID-1 or ID-6 reserves no key and records no retraction. _Enforced (main):_ natural keys, `retract` and
-  `isRetracted` in `src/domain/retractions.ts`. A repeated `Add` or `Remove` of a post or a hashtag, with or without an
-  id, pins, features or removes once (`pinRemote` and `featureRemote` in `src/domain/remote-collections.ts`;
-  `test/remote-collections.test.ts` ("pins and features once at a repeated Add, and changes nothing at a repeated
-  Remove")). A `Flag` files one report per Flag id and reported account (`UNIQUE (uri, target_account_id)`, migration
-  `0054_remote_reports`): a redelivery writes nothing, and a Flag id past `ACTIVITY_ID_LIMIT` (4,096 JSON-escaped UTF-8
-  bytes) is ignored by the Worker and by the Store before any write, which the column's CHECK holds for dumps too
-  (`test/inbox-flag.test.ts`). A `Follow` or `Block` id past it is ignored the same way, so no edge, answer or
-  retraction is written for it; `follows.uri` and `blocks.uri` have no CHECK and keep what a dump or the cutover holds
-  (RES-2; `test/inbox-follow-ids.test.ts`). Report ids are never reused and remain within 18 digits. Migration 0054
-  starts the counter above retained references and holds the upgrade before writing when that start would pass 18
-  digits; exhaustion aborts the writer's whole transaction. See the migration header and `test/migrations.test.ts` . A
-  Follow has generations: a superseded, undone, refused or blocked Follow id is recorded as retracted, so no late Undo,
-  Accept, Reject or replay reaches a newer generation, and no Accept or Reject is recorded twice, except that a held
-  handshake or a held `Reject` is recorded once more per hold, with its original id, and one whose stored identity is
-  not valid UTF-8 is never sent (VIS-30); an answer's id derives from the Follow it answers; a new generation cancels
-  the answers it replaces that are not leased and supersedes a leased one, and an `Undo` those of the generation it
-  undoes: the answers naming its id or the ended edge's, and, for an edge stored without an id, that edge's own Accept,
-  which names no Follow (NET-2). A `Follow` or a `Block` named by its type in an `Undo` ends the sender's edge to the
-  local account its `object` names whatever id the edge carries, as Mastodon's `Undo` does (`undo.rb`), unless the
-  undone id has a live retraction, and both ids are recorded (a Follow's pair id excepted, and an edge's id past
-  `ACTIVITY_ID_LIMIT` bytes); so an `Undo` whose id has none ends the current generation (see the accepted risks). An
-  `Undo` of an `Accept` keeps the generation (the follow keeps its id) and records nothing, as Mastodon's: the `Accept`
-  delivered again accepts the follow again, and the `Follow` is retired, so no handshake replay or operator retry sends
-  it again; a copy already queued is still sent once (VIS-30's held handshakes). A Move is a job keyed by its id that
-  never moves a follow made after it. The Store rounds of one request carry the same actor document and revision, and
-  only the first round that finds the revision stores the document (ID-1). An actor's deletion is a tombstone
-  (`inbound_jobs`) independent of the retraction cap and TTL, honoured by every upsert and by every Move batch, and
-  recorded even for a verified Delete of an actor never stored. A 410 at a stored actor's own URI starts the same
-  deletion and tombstone under ID-1's revision fence; one for an actor never stored records nothing (`actorGone` in
-  `src/domain/inbox.ts`, `test/inbox-gone.test.ts`). A generation change whose retraction cannot be recorded (the
-  per-actor cap) is not made: a Block, and a local reject of a request (which records the remote Follow as retracted and
-  answers 503 if it cannot), change nothing then. Misskey's pair-shaped Follow id (`/follows/<a>/<b>`) is never recorded
-  as retracted, whether the Undo or the stored edge carries it, so the same pair can undo a later generation; the
-  exception applies only to a Follow: an Undo decides the undone type first (embedded, or a stored block with that id),
-  and a Block id is always recorded whatever its shape (an untyped pair-shaped id that matches nothing is not: see the
-  accepted risks); a `Reject` with a pair id matches our follow whatever its uri. Every Follow retraction (Undo, Block,
-  a refused or superseded Follow, a local reject, and R38's severing of a remote follower's follow or request) goes
-  through one helper (`retractFollow`) that never records a pair id, so on the reject path too a redelivered pair Follow
-  asks again. A redelivered generation id is refused only while its recorded retraction lives: never a pair id, and not
-  an id that severing could not newly record at the per-actor cap, since severing ends the follow all the same (an id
-  already recorded is renewed at the cap). A Block that takes a new id records its old id as retracted first (and
-  changes nothing if it cannot), so a redelivered old Block does not come back after an Undo of the new one (and at the
-  retraction cap the Block keeps its id, edges and deliveries). The limit is that a redelivered pair Undo or Reject
-  after a new Follow cannot be told from a new one. `test/inbox.test.ts` ("ID-7: replay changes nothing twice",
-  "OPS-1"), `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts` ("keeps a Block with a pair-shaped id
-  undone", "changes nothing when a Block takes a new id at the retraction cap"), `test/follow-lifecycle.test.ts` . A
-  change to a follow-lifecycle rule here changes `test/follow-model.ts` with it. _Enforced (main)_ for statuses,
-  favourites and boosts: a status, favourite or boost exists once per natural key (its uri; one favourite and one boost
-  per account and status), so a repeated `Create`, `Like` or `Announce` adds no row or notification; a `Delete` or
-  `Undo` that arrives first is recorded and keeps the object, favourite or boost from appearing, and a replay after it
-  changes nothing; an `Update` replaces the content only if its `updated` is newer than the last accepted version
-  (`statuses.remote_version`, kept as the remote wrote it whether or not the change wrote history, and compared
-  unclamped), so a reordered or repeated one changes no content whenever it arrives; one whose version equals the stored
-  one, or names none for a status never edited (no `edited_at`), still refreshes the status's poll (counts, end, voters)
-  and its quote policy, records a changed stamp of the same remote quoted status (not for an accepted self-quote), and
-  lets the job rounds verify again a kept pending or accepted quote of the same remote quoted status, work already under
-  way continuing as it is (`refreshQuote` in `src/domain/quotes.ts`; Mastodon's counterpart is
-  `handle_implicit_update!`, `process_status_update_service.rb:73-83`); an older one, or one that names none for an
-  edited status, changes nothing (Mastodon's `process_status_update_service.rb:32-34`), so a peer's cached copy from
-  before an edit rolls nothing back; an `Update` dated more than 5 minutes ahead of the Worker's clock when the delivery
-  is processed (on replay, the replay's time) is ignored (no change, history or notification) and answered 202, which
-  Mastodon's delivery worker takes as delivered (mastodon-deviations.md, "Retractions and edits of remote statuses"); a
-  status whose `Delete` was recorded takes no `Update`. A status Kopje fetches again that it stores under the document's
-  id, by its author (search, `/authorize_interaction`, a signed-in poll read, a pin sync, which fetches every status its
-  account's featured collection lists on the account's origin, stored or not, and a replies walk, which fetches every
-  node it records, its root included, stored or not: `storeFetchedStatus` in `src/domain/remote-statuses.ts`), is
-  applied as that author's `Update` under these rules, as Mastodon's `FetchRemoteStatusService` turns it into one, and
-  one it does not store is its `Create`, its document taken only from its `id` (ID-2); a pin sync applies only its
-  account's own (Mastodon's `expected_actor_uri`), so another author's listed status is fetched and left as stored. A
-  404 or 410 to a search's or an interaction's fetch removes nothing; a failed fetch answers a stored status only after
-  a 401, 403 or 404 and a stored account only after a 5xx or no answer (`resolve_url_service.rb:38-63`), and the
-  interaction page never a stored status (`test/search-refetch.test.ts`, `test/search-fallback.test.ts`,
-  `test/interaction.test.ts` ("applies a newer version of a stored status it finds again", "finds nothing for a stored
-  status whose fetch answers 410, and keeps it", "shows no stored status after a failed fetch")). A 404 to a pin sync's
-  fetch or to a replies walk's fetch of a node other than its root (the root's 404 removes nothing, as Mastodon hands
-  the root's body to `FetchReplyWorker`), answered by the status's own URI with no redirect, removes the status stored
-  under that URI when the fetch completes, judged on the row stored then (a status whose `Create` arrived after the
-  sync's read or the node's hand-out included), when it is a remote original, public or unlisted, and not withdrawn,
-  whoever its author, as Mastodon's `fetch_status` (`fetch_remote_status_service.rb:86-98`): its removal starts as a
-  `Delete`'s does but records no retraction and no deleted object and forwards nothing, as Mastodon's
-  `RemoveStatusService` keeps no tombstone, so a later `Create` of the uri stores it again once the removal ended, and
-  the hidden reply leaves its parent's `replies_count` at once (one key write; the removal's last batch recounts the
-  parent to the same value), as `RemoveStatusService` decrements it; a 410, a 404 after a redirect, and a private
-  status's 404 remove nothing (`removeGone` in `src/domain/remote-removal.ts`, `goneAt` in
-  `src/federation/actor-gone.ts`; `test/remote-collections.test.ts` ("a sync's fetch of every listed status"),
-  `test/reply-walk-refetch.test.ts`, `test/status-delete.test.ts` ("a pin sync's 404 of a stored reply counts it off its
-  parent at once", "a walk applies its root's edit, and its root's 404 removes nothing", "a walk's 404 of a stored reply
-  before its Delete and a Create retry")). An `Update` whose poll is accepted, its values changed or not, records the
-  Store's time as the poll's last fetch (`polls.fetched_at`); a refused or removed poll and a `Create` record none
-  (`test/polls-federation.test.ts` ("marks the poll fetched on an accepted Update, not on a Create or a refused one")).
-  A poll read's refresh applies its document only while the poll's revision is still the one its reservation took: every
-  write of the poll moves it to another value within 0 to 2^53 − 1 (the `polls_revision` trigger, the reservation
-  included), so a refresh never overwrites a vote, an `Update` or a newer reservation committed during its fetch
-  (`refreshPoll` in `src/domain/remote-statuses.ts`; `test/poll-refresh.test.ts` ("keeps what commits during the fetch",
-  "only the reservation's own refresh applies", "revisions from the maximum")). A stored status is also known by an
-  object's `atomUri` when no status has the object's id (an http(s) URI within `STATUS_URI_LIMIT`, `statusIdentity` in
-  `src/federation/remote-status.ts`): a `Create` or `Update` whose id or `atomUri` was retracted or deleted is not
-  applied, an `Update` found by `atomUri` edits the stored status under these version rules and its own uri, and a
-  `Delete` or `Undo` that found its status by `atomUri` records both ids as the actor's retractions, both or neither
-  within the cap (`retractMatched` in `src/domain/retractions.ts`), so neither id brings it back; such a `Delete`
-  records the stored status's own uri as deleted for every actor, and the object's id, never shown to be the actor's,
-  only as the actor's retraction, as an unknown object's (`test/inbox-atom-uri.test.ts`). A `Delete` of an unknown
-  object of the actor's origin is recorded for that actor only, so it cannot suppress another actor's objects never seen
-  here; the `Delete` of a stored status or boost is also recorded for every actor (`ANY_ACTOR`), so nobody, another
-  actor of the same origin included, creates or updates that uri again (bounded by the authors' caps: it is written only
-  with the author's own retraction of the uri, which counts against the author's cap). The wildcard's deadline is the
-  one the last `Delete` that found the author's stored row gave it: a `Delete` delivered again after the removal
-  finished finds no row and renews only the author's own retraction (`retractUnknown`), so the two can expire apart;
-  renewing the wildcard there would let another actor on the author's origin prolong it. A change whose retraction
-  cannot be recorded (the per-actor cap) is not made: the `Delete` of a stored status or boost, and an `Undo` of a
-  `Like` or `Announce`, answer 503 and the whole receive transaction rolls back, the actor document and keys refreshed
-  for it included (`RetryLater`, turned into the answer by the Store's RPC); a `Delete` of an unknown object at the cap
-  is not recorded and answers 202, and an untyped `Undo` that matches nothing stored answers 503 (it may name a `Like`
-  or `Announce` on its way), while one naming a stored follow or block keeps its answer. A remote favourite (one per
-  actor and status) tracks the ids of the actor's `Like`s of it whose `Undo` has not arrived (`favourite_likes`,
-  migration `0052_favourite_likes`) and exists while it tracks one: a server that replaces a reaction undoes the old
-  `Like` and sends a new one, and they arrive in any order, so an `Undo` removes only its own id and records only it; a
-  `Like` id is tracked once in the instance (`favourite_likes_uri` is unique, for imports too, so another actor's `Like`
-  under it is ignored and its `Undo` reaches only its own), and one past `ACTIVITY_ID_LIMIT` (4,096 JSON-escaped UTF-8
-  bytes, a CHECK for imports) is not stored. An `Undo` naming a status the actor holds a legacy favourite of (one with
-  no id at all: the cutover keeps none for a remote favourite) removes it, as Mastodon's `undo_like` finds the favourite
-  by its object; a `Like` of it makes it tracked. A favourite stored before that migration retains its `Like` id in
-  `favourites.uri` as one of its outstanding ids, counted under the cap, never retired, held instance-wide like a
-  tracked one, and cleared only by its own `Undo`, typed or not, even after a `Delete` of the id tombstoned it; the
-  favourite goes when no outstanding id remains. A favourite with an id of its own, tracked or retained, goes only by an
-  `Undo` of one of its ids; the fallback by object applies only to an id-less (converted) one, so an `Undo` that
-  overtakes its `Like` never removes it. Accepted limits: old data holding the same id on several of one actor's
-  favourites has only one of them ended by that id's `Undo`, and a retained id whose `Undo` was lost for good keeps one
-  of its favourite's 4 slots (the tracked ones still retire by age). These stored matches come first; then an `Undo` of
-  a `Like` naming anything but a local original records nothing (Mastodon's `undo_like`), so a server's Undos of
-  reactions to other servers' notes, which it also sends to the reactor's followers, spend no tombstone. A favourite
-  tracks at most `MAX_TRACKED_LIKES` (4) ids (a trigger holds it for imports too); at the cap a further `Like` answers
-  503 with nothing written, and the `Undo`s it waits for make room, except that the earliest id the Store received
-  `LIKE_RETIRE_AFTER_MS` (7 days, above Mastodon's and Misskey's delivery retry windows) before, by its own clock (never
-  the Worker's), is retired for it and recorded as retracted, so ids whose `Undo` was lost for good never strand the
-  pair and a replay of a retired `Like` does not come back; a younger id never is, and without room for the retraction
-  nothing is written (503). A local boost of a status that is deleted while its author is purged is withdrawn once: the
-  boost row's own marker (`statuses.withdrawn`) records that its Undo was recorded, whichever job did it, and lives
-  until the boost is deleted, however soon the intent itself goes once its deliveries settle; both jobs wait for the
-  intent's staging before they delete the boost. A local user's unboost (unreblog, or the `DELETE` of a boost) sets the
-  same marker in one compare-and-set, in the transaction that finds the kept boost: a second unboost finds none and
-  writes nothing, a second `DELETE` of the boost answers 404, and an unreblog, unfavourite or unbookmark by a withdrawn
-  boost's id answers 404 before its original is read (Mastodon's kept scope), so a retry cannot reach a newer boost; a
-  new boost of the original is a new kept key (`statuses_account_reblogs_kept`, migration 0075, unique), and the
-  original's removal continues the withdrawn boost's `Undo` instead of recording another (`test/unboost.test.ts`). While
-  an original's removal runs (its hide, which marks `statuses.withdrawn`, is done: by a local status's `DELETE`, or by a
-  remote status's `Delete` in its own transaction, or by a 404 at its own URI to a pin sync's or a walk's fetch, judged
-  on the row stored when the fetch completes, which records no retraction; or its author's purge started:
-  `removalBegunSql` in `src/domain/audience.ts`), its local boosters cannot undo their boosts: an unreblog of it and a
-  `DELETE` of a boost of it answer 404 before any write (as Mastodon's unreblog of a discarded status does), so no
-  second `Undo` is recorded and no receipt is deleted before the removal's own `Undo` has taken it as a target
-  (`test/remote-delete-cleanup.test.ts`). `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and
-  Delete", "ignores an Update that is not newer"), `test/inbox-statuses-edge.test.ts` ("ID-7: the Update watermark",
-  "leaves nothing for every order of Create, Update and Delete", "ID-7: an Update that names no version, of an edited
-  status", "ID-7: retractions at the per-actor cap", "removes only its own id", "withdraws a local boost once", "ID-7: a
-  retryable refusal commits nothing", "ID-6, ID-7: a deleted status is not created again by anyone", "after its
-  deliveries are done"), `test/inbox-reactions.test.ts` ("is retired by the Store’s clock", "Like ids are unique
-  instance-wide, and bounded", "Undos at the retraction cap", "records no tombstone, unless a stored favourite needs it
-  removed", "a legacy favourite of a local status") . `test/status-delete.test.ts` . A change to a status `Create`,
-  `Update` or `Delete` rule here changes `test/status-delete-model.ts` with it. A proven `Delete` of a status delivered
-  again records no second forward (VIS-3): the job's key, read before the proof is asked for, fences it, and two
-  deliveries held at their proofs record one set (`test/forward-delete.test.ts` ("mid-job ask for no proof", "two proven
-  requests held at their proof record one set", "asks for the proof once for a quote-only original")).
+  serve again with the member's `Delete` (at most one waiting for a held row, RES-4). Input that fails ID-1 or ID-6
+  reserves no key and records no retraction. _Enforced (main):_ `src/domain/retractions.ts`; `test/inbox.test.ts`
+  ("ID-7: replay changes nothing twice", "OPS-1").
+  - A valid `Delete` or `Undo` that arrives before its target is recorded for 30 days and keeps the target from
+    appearing later. So is a collection owner's `Remove` of an item Kopje does not hold, which refuses the item's later
+    `Add`, and its `Remove` of a collection, held or not: nothing stores that collection again while the retraction
+    lives, an instrument fetched before the `Remove` included; at the owner's cap the `Remove` answers 503 with nothing
+    written. So is a member's `Delete` of a `FeatureAuthorization`, which revokes the item a later `Accept` or check
+    would accept (ID-6). _Enforced (main):_ `test/inbox-collections.test.ts` ("records the Remove of an item it does not
+    hold, refusing the Add processed after it"), `test/federation-feature-requests.test.ts` ("stores nothing from an
+    instrument fetched before the owner's Remove of its collection", "answers a held collection's Remove 503 at the
+    owner's retraction cap, leaving it stored, and deletes it on a retry").
+  - A repeated `Add` or `Remove` of a post or hashtag, with or without an id, acts once. A `Flag` files one report per
+    Flag id and reported account (`UNIQUE (uri, target_account_id)`, migration `0054_remote_reports`). A `Flag`,
+    `Follow` or `Block` id past `ACTIVITY_ID_LIMIT` is ignored before any write; the reports column's CHECK holds it for
+    dumps, while `follows.uri` and `blocks.uri` keep what a dump or the cutover holds (RES-2). Report ids are never
+    reused and stay within 18 digits: migration 0054 holds the upgrade if its starting value would pass that, and
+    exhaustion aborts the writer's transaction. _Enforced (main):_ `src/domain/remote-collections.ts`;
+    `test/remote-collections.test.ts` ("pins and features once at a repeated Add, and changes nothing at a repeated
+    Remove"), `test/inbox-flag.test.ts`, `test/inbox-follow-ids.test.ts`, `test/migrations.test.ts`.
+  - A Follow has generations. A superseded, undone, refused or blocked Follow id is recorded as retracted, so no late
+    Undo, Accept, Reject or replay reaches a newer generation, and no Accept or Reject is recorded twice, except that a
+    held handshake or `Reject` is recorded once more per hold with its original id (one whose stored identity is not
+    valid UTF-8 is never sent, VIS-30). An answer's id derives from the Follow it answers. A new generation cancels the
+    unleased answers it replaces and supersedes a leased one; an `Undo` cancels those of the generation it undoes
+    (NET-2).
+  - A `Follow` or `Block` named by its type in an `Undo` ends the sender's edge to the named local account whatever id
+    the edge carries, as Mastodon's `undo.rb`, unless the undone id has a live retraction; both ids are recorded (except
+    a pair id and an id past `ACTIVITY_ID_LIMIT`), so an `Undo` with a fresh id ends the current generation (Accepted
+    risks). An `Undo` of an `Accept` keeps the generation and records nothing, as Mastodon's: the `Accept` delivered
+    again accepts again, and the retired `Follow` is not sent again by replay or retry (a queued copy still goes once).
+  - A Move is a job keyed by its id that never moves a follow made after it. An actor's deletion is a tombstone
+    (`inbound_jobs`) outside the retraction cap and TTL, honoured by every upsert and Move batch, and recorded even for
+    a verified `Delete` of an actor never stored; a 410 at a stored actor's own URI starts the same deletion under
+    ID-1's fence (`test/inbox-gone.test.ts`). A generation change whose retraction cannot be recorded (the per-actor
+    cap) is not made: a Block, and a local reject of a request (which answers 503), change nothing then.
+  - Misskey's pair-shaped Follow id (`/follows/<a>/<b>`) is never recorded as retracted, on any path including R38's
+    severing, so the same pair can undo a later generation; a redelivered pair Undo or Reject after a new Follow cannot
+    be told from a new one. The exception is only for a Follow: a Block id is always recorded (an untyped pair id
+    matching nothing is not, Accepted risks), and a `Reject` with a pair id matches Kopje's follow whatever its uri. A
+    redelivered generation id is refused only while its retraction lives; severing ends a follow even at the cap. A
+    Block taking a new id records its old one first, and at the cap keeps its id, edges and deliveries.
+  - _Enforced (main):_ `src/domain/inbox.ts`; `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts` ("keeps a
+    Block with a pair-shaped id undone", "changes nothing when a Block takes a new id at the retraction cap"),
+    `test/follow-lifecycle.test.ts`. A change to a follow-lifecycle rule here changes `test/follow-model.ts` with it.
+  - _Enforced (main)_ for statuses, favourites and boosts: each exists once per natural key (a status's uri; one
+    favourite and one boost per account and status), and a `Delete` or `Undo` that arrives first keeps it from
+    appearing. An `Update` replaces the content only if its `updated` is newer than the last accepted
+    (`statuses.remote_version`, stored as written, compared unclamped). One with an equal version, or none for a
+    never-edited status, still refreshes the poll and quote policy, records a changed stamp of the same quoted status,
+    and lets the rounds verify a kept quote again (Mastodon's `handle_implicit_update!`); an older one, or none for an
+    edited status, changes nothing (`process_status_update_service.rb:32-34`). An `Update` dated more than 5 minutes
+    ahead of the Worker's clock (the replay's time on replay) is ignored and answered 202
+    (`docs/mastodon-deviations.md`, "Retractions and edits of remote statuses"); a deleted status takes no `Update`.
+    `src/domain/quotes.ts`; `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and Delete", "ignores
+    an Update that is not newer"), `test/inbox-statuses-edge.test.ts` ("ID-7: the Update watermark", "leaves nothing for
+    every order of Create, Update and Delete", "ID-7: an Update that names no version, of an edited status").
+  - A status Kopje fetches again (search, `/authorize_interaction`, a signed-in poll read, a pin sync, a replies walk)
+    and stores under the document's id is applied as its author's `Update` under these rules, as Mastodon's
+    `FetchRemoteStatusService`, and one not stored as its `Create`, taken only from its `id` (ID-2); a pin sync applies
+    only its account's own statuses (Mastodon's `expected_actor_uri`). A 404 or 410 to a search's or interaction's fetch
+    removes nothing; a failed fetch answers a stored status only after a 401, 403 or 404 and a stored account only after
+    a 5xx or no answer (`resolve_url_service.rb:38-63`), and the interaction page never a stored status. _Enforced
+    (main):_ `src/domain/remote-statuses.ts`; `test/search-refetch.test.ts`, `test/search-fallback.test.ts`,
+    `test/interaction.test.ts` ("applies a newer version of a stored status it finds again", "finds nothing for a stored
+    status whose fetch answers 410, and keeps it", "shows no stored status after a failed fetch").
+  - A 404 at a status's own URI, with no redirect, to a pin sync's fetch or a replies walk's fetch of a node other than
+    its root (Mastodon hands the root to `FetchReplyWorker`) removes the status stored there when the fetch completes,
+    if it is then a public or unlisted remote original not withdrawn, whoever its author
+    (`fetch_remote_status_service.rb:86-98`). The removal records no retraction or deleted object and forwards nothing,
+    as Mastodon's `RemoveStatusService` keeps no tombstone, so a later `Create` stores the uri again; a hidden reply
+    leaves its parent's `replies_count` at once. A 410, a 404 after a redirect, and a private status's 404 remove
+    nothing. _Enforced (main):_ `src/domain/remote-removal.ts`, `src/federation/actor-gone.ts`;
+    `test/remote-collections.test.ts` ("a sync's fetch of every listed status"), `test/reply-walk-refetch.test.ts`,
+    `test/status-delete.test.ts` ("a pin sync's 404 of a stored reply counts it off its parent at once", "a walk applies
+    its root's edit, and its root's 404 removes nothing").
+  - An accepted poll `Update` records the Store's time as the poll's last fetch (`polls.fetched_at`); a refused or
+    removed poll and a `Create` record none. A poll read's refresh applies only while the poll's revision is the one its
+    reservation took; every write moves it (the `polls_revision` trigger), so a refresh never overwrites a vote, an
+    `Update` or a newer reservation. _Enforced (main):_ `test/polls-federation.test.ts` ("marks the poll fetched on an
+    accepted Update, not on a Create or a refused one"), `test/poll-refresh.test.ts` ("keeps what commits during the
+    fetch", "only the reservation's own refresh applies", "revisions from the maximum").
+  - A stored status is also found by an object's `atomUri` when no status has its id (an http(s) URI within
+    `STATUS_URI_LIMIT`): a `Create` or `Update` whose id or `atomUri` was retracted or deleted is not applied, an
+    `Update` found so edits under these rules, and a `Delete` or `Undo` found so records both ids as the actor's
+    retractions, both or neither within the cap; such a `Delete` records the stored uri as deleted for every actor and
+    the object's id only as the actor's retraction. _Enforced (main):_ `src/federation/remote-status.ts`;
+    `test/inbox-atom-uri.test.ts`.
+  - A `Delete` of an unknown object of the actor's origin is recorded for that actor only; that of a stored status or
+    boost is also recorded for every actor, so nobody creates or updates the uri again, bounded by the author's cap
+    since it is written only with the author's own retraction. The wildcard expires when the last `Delete` that found
+    the stored row set; a later redelivery renews only the author's own retraction, so another actor of the origin
+    cannot prolong it. _Enforced (main):_ `test/inbox-statuses-edge.test.ts` ("ID-6, ID-7: a deleted status is not
+    created again by anyone").
+  - A change whose retraction cannot be recorded (the per-actor cap) is not made: the `Delete` of a stored status or
+    boost, and an `Undo` of a `Like` or `Announce`, answer 503 and roll back the whole receive, its actor refresh
+    included; a `Delete` of an unknown object at the cap answers 202 unrecorded, and an untyped `Undo` matching nothing
+    stored answers 503. _Enforced (main):_ `test/inbox-statuses-edge.test.ts` ("ID-7: retractions at the per-actor cap",
+    "ID-7: a retryable refusal commits nothing"), `test/inbox-reactions.test.ts` ("Undos at the retraction cap").
+  - A remote favourite exists while it tracks the id of a `Like` whose `Undo` has not arrived (`favourite_likes`,
+    migration `0052_favourite_likes`), since a server that replaces a reaction undoes the old `Like` and sends a new one
+    in any order: an `Undo` removes and records only its own id. A `Like` id is tracked once in the instance (unique,
+    imports too; another actor's `Like` under it is ignored), and one past `ACTIVITY_ID_LIMIT` is not stored. A
+    favourite with an id of its own goes only by an `Undo` of one of its ids; an `Undo` by object removes only an
+    id-less (converted) one. A favourite from before that migration keeps its `Like` id in `favourites.uri` as an
+    outstanding id, cleared only by its own `Undo`. _Enforced (main):_ `test/inbox-statuses-edge.test.ts` ("removes only
+    its own id"), `test/inbox-reactions.test.ts` ("Like ids are unique instance-wide, and bounded", "a legacy favourite
+    of a local status").
+  - An `Undo` of a `Like` that matches no stored favourite and names anything but a local original records nothing
+    (Mastodon's `undo_like`), so Undos of reactions to other servers' notes spend no tombstone. A favourite tracks at
+    most `MAX_TRACKED_LIKES` ids (a trigger holds it for imports); at the cap a further `Like` answers 503, except that
+    the earliest id the Store received `LIKE_RETIRE_AFTER_MS` before, by its own clock, is retired and recorded as
+    retracted, beyond Mastodon's and Misskey's retry windows. Accepted limits: old data with one id on several of an
+    actor's favourites has only one ended by its `Undo`, and a retained id whose `Undo` was lost keeps a slot. _Enforced
+    (main):_ `test/inbox-reactions.test.ts` ("is retired by the Store’s clock", "records no tombstone, unless a stored
+    favourite needs it removed").
+  - A local boost of a status deleted during its author's purge is withdrawn once: `statuses.withdrawn` records that its
+    Undo was recorded, by whichever job, until the boost is deleted, and both jobs wait for the intent's staging first.
+    A local unboost sets the same marker in one compare-and-set: a second finds nothing and writes nothing, and an
+    unreblog, unfavourite or unbookmark by a withdrawn boost's id answers 404 before its original is read, so a retry
+    cannot reach a newer boost (a new boost is a new kept key, `statuses_account_reblogs_kept`, migration 0075). The
+    original's removal continues the withdrawn boost's `Undo`. _Enforced (main):_ `test/unboost.test.ts`,
+    `test/inbox-statuses-edge.test.ts` ("withdraws a local boost once", "after its deliveries are done").
+  - While an original's removal runs (its hide has marked `statuses.withdrawn`, by a local `DELETE`, a remote `Delete`
+    or a 404 removal, or its author's purge started; `src/domain/audience.ts`), its local boosters cannot undo their
+    boosts: an unreblog or a `DELETE` of a boost of it answers 404 before any write, as Mastodon's unreblog of a
+    discarded status, so the removal's own `Undo` is the only one. _Enforced (main):_
+    `test/remote-delete-cleanup.test.ts`, `test/status-delete.test.ts`. A change to a status `Create`, `Update` or
+    `Delete` rule here changes `test/status-delete-model.ts` with it.
+  - A proven `Delete` of a status delivered again records no second forward (VIS-3): the job's key, read before the
+    proof is asked for, fences it. _Enforced (main):_ `test/forward-delete.test.ts` ("mid-job ask for no proof", "two
+    proven requests held at their proof record one set", "asks for the proof once for a quote-only original").
 - **ID-8: only ActivityStreams media types become objects.** A fetched document is used as an actor, key or object only
   if served as `application/activity+json` or `application/ld+json` with the ActivityStreams profile, as Mastodon
   requires, and only if its root is a JSON object (JSON-LD would fetch a string root through the context loader). Other
-  JSON (an uploaded file, for example) is refused, and a combined or malformed Content-Type is refused. Signed-document
-  cache entries live under a versioned namespace that is bumped whenever this policy, or the reading of an actor's key
-  entries (ID-1), is tightened. _Enforced (main):_ `createSafeLoader` and `requireObjectRoot` in
-  `src/federation/loader.ts` (Fedify's document loaders, around their caches too) with `isActivityPubMediaType` in
-  `src/platform/media-type.ts`; JSON-LD contexts go through `createContextLoader`, which never yields an object;
-  `SIGNED_DOCUMENT_PREFIX` in `src/federation/federation.ts`; `test/loader.test.ts`, `test/media-type.test.ts`,
-  `test/document-root.test.ts`, `test/signed-fetch.test.ts` ("plain JSON-LD on the context loader only", "ignores
-  signed documents cached under").
+  JSON (an uploaded file, for example) and a combined or malformed Content-Type are refused. JSON-LD contexts never
+  yield an object. Signed-document cache entries live under a versioned namespace (`SIGNED_DOCUMENT_PREFIX`), bumped
+  whenever this policy or the reading of an actor's keys (ID-1) is tightened. _Enforced (main):_
+  `src/federation/loader.ts`, `src/platform/media-type.ts`, `src/federation/federation.ts`; `test/loader.test.ts`,
+  `test/media-type.test.ts`, `test/document-root.test.ts`, `test/signed-fetch.test.ts` ("plain JSON-LD on the context
+  loader only", "ignores signed documents cached under").
 - **ID-9: a local member's grant in a remote collection ends only with evidence.** A local member's accepted row in a
   remote collection, the consent its `Accept` granted, is deleted, by any path an import or a later release adds too,
-  only on evidence that the grant ended (#1589's D21 and D24): the member's revoke or block (the row retired first,
-  then deleted by the cleanup or as the oldest retired row at the stored bound; a block a `Move` carries to the owner
-  severs it as one the member makes), the owner's deletion (its purge), the owner's `Remove` of the collection, the
-  reset of an import not yet published, or the member's or the owner's account row gone. An omission is no evidence: a
-  read that does not list the row hides it (ID-6), a read that does not list the collection keeps it whole while it
-  holds a local member's row, in any state, and the owner's `Remove` of the row's item hides it, since Mastodon applies
-  an `Accept` to the item of that exact request whatever it listed (`activity.rb:163`) and a re-accept may have replaced
-  the item while the authorization stands. Capacity evicts no local member's accepted row: a request's live slot never
-  takes one, and the stored bound evicts only the oldest retired row, a local member's among them (F8). So an `Accept`
-  the owner processes late, by any amount, finds the row it answers. _Enforced (main):_ migration
-  `0118_feature_grant_guard`'s triggers refuse a delete of such a row, or of the collection holding one, without that
-  evidence: the row's state, the owner's `deleted_at`, or a `kopje_state` mark that the `Remove`'s delete
-  (`removeFeaturedCollection`, naming the collection) or a reset step (`src/platform/store-admin.ts`) writes and removes
-  inside its own transaction, so no committed state admits another delete; each probe names its index, so statistics
-  taken before the accounts grew do not widen it (RES-7). `deleteUnlisted` keeps the collection; the cleanup of a
-  member's last retired row in it requests the read that reclaims it (`src/domain/remote-featured-collections.ts`,
-  `src/domain/collections.ts` `pruneCollectionItems`); `test/feature-grant-guard.test.ts` ("refuses a delete of a local
-  member's accepted row in a remote collection with no evidence", "refuses a delete of the collection holding it, whose
-  cascade the item trigger cannot see", "lets a retired row go, and the collection that holds only retired local rows",
-  "lets the rows and the collection go once the owner's deletion has begun", "lets the collection go under its Remove's
-  mark for its uri, and no retraction or other mark", "lets the rows and the collection go under an import reset's
-  mark", "lets the cascade of the member's or the owner's account row through", "reads as many rows at each delete with
-  1,000 unrelated local members joined after the statistics as with 25"), `test/ops-reset-bound.test.ts` ("deletes a
-  local member's accepted row in a remote collection across repeated calls, leaving no mark"),
-  `test/collection-sync.test.ts` ("keeps a collection holding a local member's row that a complete read omits, until the
-  cleanup of the row", "shows the row on a read that lists it, and hides it, never deletes it, on one that omits it"),
-  `test/federation-feature-requests.test.ts` ("stores nothing from an instrument fetched before the owner's Remove of
-  its collection", "answers a held collection's Remove 503 at the owner's retraction cap, leaving it stored, and deletes
-  it on a retry", "deletes a held collection on its Remove whatever its stored creation time, leaving no mark", "ends
-  alice's membership of the Move target's collection when the Move carries her block to it"), and the replay of
-  `spec/collection-consent/`'s fixtures (`test/collection-consent-replay.test.ts`).
+  only on evidence that the grant ended: the member's revoke or block (including one a `Move` carries to the owner), the
+  owner's deletion, the owner's `Remove` of the collection, the reset of an unpublished import, or the member's or
+  owner's account row gone. So an `Accept` the owner processes late, by any amount, finds the row it answers.
+  - An omission is no evidence: a read that does not list the row hides it (ID-6); a read that does not list the
+    collection keeps it whole while it holds a local member's row in any state; the owner's `Remove` of the row's item
+    hides it, since Mastodon applies an `Accept` to the item of that exact request whatever it listed
+    (`activity.rb:163`). Capacity evicts no local member's accepted row: a live slot never takes one, and the stored
+    bound evicts only the oldest retired row (F8).
+  - _Enforced (main):_ migration `0118_feature_grant_guard`'s triggers refuse a delete of such a row, or of the
+    collection holding one, without that evidence: the row's state, the owner's `deleted_at`, or a `kopje_state` mark
+    that the `Remove`'s delete or a reset step writes and removes inside its own transaction. Each probe names its
+    index, so stale statistics do not widen it (RES-7). `src/domain/remote-featured-collections.ts`,
+    `src/domain/collections.ts`, `src/platform/store-admin.ts`; `test/feature-grant-guard.test.ts` ("refuses a delete of
+    a local member's accepted row in a remote collection with no evidence", "refuses a delete of the collection holding
+    it, whose cascade the item trigger cannot see", "lets the rows and the collection go under an import reset's mark",
+    "reads as many rows at each delete with 1,000 unrelated local members joined after the statistics as with 25"),
+    `test/ops-reset-bound.test.ts` ("deletes a local member's accepted row in a remote collection across repeated calls,
+    leaving no mark").
+  - _Enforced (main):_ `test/collection-sync.test.ts` ("keeps a collection holding a local member's row that a complete
+    read omits, until the cleanup of the row"), `test/federation-feature-requests.test.ts` ("deletes a held collection
+    on its Remove whatever its stored creation time, leaving no mark", "ends alice's membership of the Move target's
+    collection when the Move carries her block to it"), `test/collection-consent-replay.test.ts`.
 
 ### Visibility (VIS)
 
