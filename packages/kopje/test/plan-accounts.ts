@@ -1,7 +1,3 @@
-// The accounts of the plan witnesses that grow one viewer's key between two others (test/search-plans.test.ts,
-// test/tag-suggestions-plans.test.ts): three local accounts, LOW and HIGH on either side of VIEWER's id, and VIEWER's
-// access token "viewer" (scopes read and write).
-
 export const VIEWER = "600000000000000001";
 export const LOW = "500000000000000001";
 export const HIGH = "700000000000000001";

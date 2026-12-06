@@ -18,7 +18,6 @@ describe("the calibration variants against the replay", () => {
     if (found === undefined) throw new Error(`checks.json's replay names ${name}, which is no fixture`);
     return found;
   };
-  // Which fixtures the variant no longer reproduces.
   const failed = async (variant: string) => {
     const names: string[] = [];
     for (const [name, f] of fixtures) if (!(await reproduces(f, variant))) names.push(name);

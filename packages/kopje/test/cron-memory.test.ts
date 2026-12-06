@@ -13,28 +13,9 @@ import { fakeBinding } from "./images-binding";
 import { bytes } from "./media-helpers";
 import { linkCardRoundMemory } from "./memory-model";
 
-// The combined memory model of the cron's web rounds in one isolate (RES-6), from the bounds: they run in their own
-// waitUntil each, at once.
-// - A card image claim, one at a time, nothing collected early: the fetched body's buffer (fetchWebImage reads into
-//   one buffer of CARD_IMAGE_BODY_LIMIT bytes and returns a view of it), the WebP output's buffer
-//   (CARD_IMAGE_OUTPUT_LIMIT + 1, a view again), the RGBA output's buffer (CARD_DECODE_PIXELS × 4 + 1 at most:
-//   platform/images.ts encodeRgba reads within 4 × w × h of the checked WebP and returns a view) and the blurhash fit
-//   (BLURHASH_EDGE² × 4). On the Blob path (platform/images.ts CodecInput 'blob') the input is copied once more. A read
-//   of a stream that is not a byte stream also holds its incoming chunk while copying it (platform/body.ts), a native
-//   buffer like the transport's below.
-// - A call a round gave up keeps its claim's memory until it settles, and no claim starts meanwhile: the outstanding
-//   term replaces the active one, never adds to it (test/card-image-rounds.test.ts witnesses it on both paths).
-// - The link card round (test/memory-model.ts) and the field link round: one GET at a time, the body prefix and its
-//   copy and the scan's strings (two bytes a unit).
-// - The remote media round (federation/remote-media.ts), LANE0_CONCURRENCY files at once, each its body's buffer
-//   (fetchWebMedia reads into one buffer of the kind's cap + 1 bytes and returns a view of it; the verification
-//   strips it in place) and its still (imageStill copies it, at most the still cap). A put given up keeps its claim's
-//   buffers and no claim starts meanwhile: the outstanding term replaces the active one. The largest lane 0
-//   kind is an avatar or header. Beside it, LANE1_CONCURRENCY attachment files at once: an image read as lane 0's
-//   are (16 MiB with its still), or a streamed video or audio file, of which the round holds only the prefix it was
-//   recognized from (streamWebMedia: RECOGNITION_PREFIX_BYTES, one incoming chunk past it, native) while R2 reads it.
-// Not counted (named): quote verification and collection sync documents (RES-2), backup streams, deliveries, the
-// stream tick, the native transport buffers of fetch, Images and R2, lol-html and JSON.parse's internals.
+// RES-6: the combined memory model of the cron's web rounds in one isolate, each in its own waitUntil.
+// Not counted (RES-2): quote verification and collection sync documents, backup streams, deliveries, the stream tick,
+// the native transport buffers of fetch, Images and R2, lol-html and JSON.parse's internals.
 const ALLOWANCE = 64_000_000;
 
 describe("the combined cron memory model", () => {
@@ -90,7 +71,6 @@ describe("the combined cron memory model", () => {
       combined: 52_010_535,
       blob: 60_399_142,
     });
-    // The stop rule: a combined figure past the allowance stops the work for a review.
     expect(combined).toBeLessThanOrEqual(ALLOWANCE);
     expect(blob).toBeLessThanOrEqual(ALLOWANCE);
   });
@@ -109,7 +89,6 @@ describe("the combined cron memory model", () => {
       { maxBytes: limits.maxBytes },
     );
     expect(answer.ok && answer.bytes.buffer.byteLength).toBe(limits.maxBytes + 1);
-    // A still is a new buffer of at most the still cap (here, of an animated GIF far within it).
     const gif = bytes(ANIMATED_GIF);
     const still = imageStill(gif, "image/gif", limits.stillMaxBytes!);
     expect(still?.buffer.byteLength).toBeLessThanOrEqual(limits.stillMaxBytes!);
@@ -132,7 +111,6 @@ describe("the combined cron memory model", () => {
   });
 
   it("reads the largest RGBA output a checked WebP allows into one buffer of 4 × w × h + 1 bytes, as it counts it", async () => {
-    // 1,024 × 256 is CARD_DECODE_PIXELS, the most a checked WebP holds (I14).
     const size = { width: 1024, height: 256 };
     expect(size.width * size.height).toBe(CARD_DECODE_PIXELS);
     const binding = fakeBinding({ rgba: new Uint8Array(CARD_DECODE_PIXELS * 4) });

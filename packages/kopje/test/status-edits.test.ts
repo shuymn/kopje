@@ -12,9 +12,8 @@ import {
 import { avWorld, type AvWorld, clock, completed, queued, reserve, SECOND, T0 } from "./media-processing-helpers";
 import { mediaNotFound, posting } from "./status-helpers";
 
-// An edit's media under the posting rules for video and audio (#1828 P10, decision C9): an edit whose set of media is
-// new is held to them; one that keeps the set the status shows keeps today's outcome, so a status the cutover converted
-// with a video among images stays editable.
+// An edit that keeps the set the status shows keeps today's outcome, so a status the cutover converted with a video
+// among images stays editable.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -24,8 +23,7 @@ function edit(w: AvWorld, id: string, body: Record<string, unknown>) {
   return posting(w.h, w.h.users.alice.token, body, { method: "PUT", path: `/api/v1/statuses/${id}` });
 }
 
-// A status of alice's holding a video among `count - 1` images, as the cutover converts one (its second made a video
-// after the post).
+// As the cutover converts one.
 async function convertedStatus(w: AvWorld, count = 3): Promise<{ id: string; media: string[] }> {
   const media: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -57,7 +55,7 @@ describe("an edit's media (P10)", () => {
     const w = await avWorld();
     clock(T0 + SECOND);
     const { id, media } = await convertedStatus(w, 4);
-    // A fifth shown row after the four, as the cutover may leave one: the status shows the first MAX_STATUS_MEDIA.
+    // The cutover may leave a fifth shown row.
     const fifth = await imageUpload(w);
     await sql(
       w.store,
@@ -90,7 +88,6 @@ describe("an edit's media (P10)", () => {
       status: 422,
       body: IMAGES_AND_VIDEO,
     });
-    // The status is as it was.
     expect(
       await sql(
         w.store,
@@ -98,7 +95,7 @@ describe("an edit's media (P10)", () => {
         status.id,
       ),
     ).toEqual(status.media.map((id) => ({ id })));
-    // The video alone is a set Mastodon takes.
+    // Mastodon takes the video alone.
     expect(await edit(w, status.id, { status: "x", media_ids: [status.media[1]] })).toMatchObject({ status: 200 });
   });
 
@@ -111,13 +108,13 @@ describe("an edit's media (P10)", () => {
       bearer(w.h.users.alice.token, { method: "DELETE" }),
     );
     expect(deleted.status).toBe(200);
-    // A client redrafts from the answer: its source text and the ids of the media it showed.
+    // A client redrafts from the answer.
     const answer = await deleted.json<{ text: string; media_attachments: { id: string; type: string }[] }>();
     expect(answer.text).toBe("converted");
     const ids = answer.media_attachments.map((m) => m.id);
     expect(ids).toEqual(status.media);
     expect(await postAs(w, { status: answer.text, media_ids: ids })).toEqual({ status: 422, body: IMAGES_AND_VIDEO });
-    // Within the grace period the detached media is still its owner's, to post again in sets Mastodon takes.
+    // Within the grace period the detached media is still its owner's.
     for (const id of ids) {
       const shown = await w.h.request(`/api/v1/media/${id}`, bearer(w.h.users.alice.token));
       expect(shown.status).toBe(200);

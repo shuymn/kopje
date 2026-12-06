@@ -28,21 +28,18 @@ import { accessibleName, attr, elements, one, parseHtml, query, text } from "./w
 import { render } from "./web-fixtures";
 import { type Browser, countedHarness, csrfOf, postForm, signIn } from "./web-helpers";
 
-// The follow lists: /@user/followers and /@user/following (VIS-4, VIS-8, R13), the profile's links to them and the
-// settings page's hide_collections.
+// VIS-4, VIS-8, R13.
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
 const SITE: Site = { domain: "kopje.test", documents: { privacyPolicy: false, termsOfService: false } };
 
-// The conservative JSON of one presented account, every column at its bound ("Maxima of presented units" in
-// docs/threat-model.md; test/status-bounds.test.ts, "keeps the conservative JSON of every shape within the ceiling,
-// above every fill").
+// "Maxima of presented units" in docs/threat-model.md (test/status-bounds.test.ts).
 const ACCOUNT_JSON_MAX = 150_022;
 
 let nextAccount = 700_000_000_000_000_000n;
 
-// A remote account of `domain`, its id and its profile link (an actor id on its server, so the link is derived).
+// An actor id on its server, so the link is derived.
 async function remote(h: Harness, username: string, domain = "remote.example", displayName = ""): Promise<string> {
   const id = String(nextAccount++);
   await sql(
@@ -57,16 +54,13 @@ async function remote(h: Harness, username: string, domain = "remote.example", d
   return id;
 }
 
-// An edge of `from` following `to`, the next follow id.
 async function follow(h: Harness, from: string, to: string, state: "accepted" | "pending" = "accepted") {
   await sql(h.store, "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, ?)", from, to, state);
 }
 
-// What a page shows: its members (each row's profile link), its pager and its empty line.
 const shown = (html: string) =>
   shownAccounts(html, { newer: STRINGS.pager.newerAccounts, older: STRINGS.pager.olderAccounts });
 
-// A follow list walked both ways (walkPages).
 const walk = (get: (url: string) => Promise<string>, base: string) => walkPages(get, base, shown);
 
 type FollowsOk = Extract<FollowsAnswer, { status: "ok" }>;
@@ -89,7 +83,6 @@ function readWithin(h: Harness, path: string, answerBytes: number): Promise<Foll
   });
 }
 
-// A walk of the read within `answerBytes`, rendered as the route renders it; each answer within its budget.
 function within(h: Harness, answerBytes: number) {
   return async (path: string) => {
     const url = new URL(path, "https://kopje.test");
@@ -109,15 +102,12 @@ function within(h: Harness, answerBytes: number) {
   };
 }
 
-// The frame a follow list's answer reserves (docs/response-inventory.md), stated apart from the read's own.
+// docs/response-inventory.md.
 function frameBytes(site: Site): number {
   return jsonBytes({ status: "ok", account: null, hidden: true, accounts: [], paging: LONGEST_PAGING, site });
 }
 
-// alice's followers and following, each in follow order, with what each shows: available members (local and remote)
-// between runs of members a page leaves out, one run longer than three candidate windows (readWindow(40) = 120):
-// remote accounts suspended by the instance, accounts on a domain the instance blocks; and a local member suspended,
-// a local member alice blocked (the block ends the follow) and pending follows, which are never candidates.
+// Left-out runs longer than three candidate windows (readWindow(40) = 120); pending follows are never candidates.
 async function world() {
   const h = await community(["alice", "bob", "secretcarol", "secretdave"]);
   const { alice, bob, secretcarol, secretdave } = h.users;
@@ -163,7 +153,7 @@ async function world() {
         hiddenIds.push(id);
         await add(direction, id, null);
         if (i % 50 === 0) {
-          // A pending follow (VIS-8): never a candidate.
+          // VIS-8.
           const pending = await remote(h, `secretpending${n++}`, "remote.example", "HIDDEN pending");
           hiddenIds.push(pending);
           await add(direction, pending, null, "pending");
@@ -179,7 +169,7 @@ async function world() {
     await hidden(130);
     await visible(30);
   }
-  // alice blocks secretdave: the block ends both follows (blocks.ts endFollow).
+  // blocks.ts endFollow.
   const blocked = await h.request(`/api/v1/accounts/${secretdave.id}/block`, bearer(alice.token, { method: "POST" }));
   expect(blocked.status).toBe(200);
   expect(
@@ -189,7 +179,6 @@ async function world() {
   return { h, expected, hiddenIds };
 }
 
-// Whether `html` names a member that no page may show.
 function leaks(html: string, hiddenIds: readonly string[]): string[] {
   return [
     ...["HIDDEN", "secret"].filter((word) => html.includes(word)),
@@ -205,15 +194,13 @@ describe("the follow lists", () => {
       expect(expected[direction].length).toBeGreaterThan(2 * FOLLOWS_PAGE_SIZE);
       expect([direction, walked.down]).toEqual([direction, expected[direction]]);
       expect([direction, walked.up]).toEqual([direction, expected[direction]]);
-      // The runs of left-out members pass more than one window with nothing shown, and each such page links on.
       expect([direction, walked.sizes.join(" ")]).toEqual([direction, expect.stringMatching(/\b0 0\b/)]);
-      // The whole HTML of every page names no left-out member: no name, no id (its follow id may be a cursor, as
-      // a candidate's; an account id never).
+      // A follow id may be a cursor; an account id never.
       for (const html of walked.pages) {
         expect([direction, leaks(html, hiddenIds)]).toEqual([direction, []]);
       }
     }
-    // The guarded branch ran: the API, as an anonymous client reads it, lists the unavailable members redacted.
+    // The API lists the unavailable members redacted.
     const api = await h.request(`/api/v1/accounts/${h.users.alice.id}/followers?limit=80`);
     const listed = await api.json<{ username: string; suspended?: boolean }[]>();
     expect(listed.some((account) => account.username.startsWith("secret") && account.suspended === true)).toBe(true);
@@ -244,7 +231,6 @@ describe("the follow lists", () => {
       const walked = await walk(get, `/@alice/${direction}`);
       expect([direction, walked.down]).toEqual([direction, expected[direction]]);
       expect([direction, walked.up]).toEqual([direction, expected[direction]]);
-      // Cut by bytes: pages that link on with fewer than 40.
       expect([direction, walked.sizes.slice(0, -1).some((size) => size > 0 && size < FOLLOWS_PAGE_SIZE)]).toEqual([
         direction,
         true,
@@ -271,14 +257,12 @@ describe("the follow lists", () => {
       older: null,
       empty: [],
     });
-    // Past the oldest: only the pager, back to the follows above it.
     expect(shown(await (await h.request(`/@alice/followers?max_id=${follower}`)).text())).toEqual({
       items: [],
       newer: `/@alice/followers?min_id=${BigInt(follower) - 1n}`,
       older: null,
       empty: [],
     });
-    // Above the newest: only the pager, to the first page.
     expect(shown(await (await h.request(`/@alice/followers?min_id=${follower}`)).text())).toEqual({
       items: [],
       newer: null,
@@ -288,8 +272,7 @@ describe("the follow lists", () => {
   });
 });
 
-// An account's settings form as the page renders it, with `changes` applied: every control's value as a browser
-// submits it (a checked box posts its hidden false, then its value).
+// A checked box posts its hidden false, then its value.
 async function settingsForm(h: Harness, browser: Browser, changes: Record<string, boolean>) {
   const page = parseHtml(await (await h.request("/settings", { headers: { cookie: browser.cookie } })).text());
   const form = query(page, "form").find((f) => attr(f, "action") === "/settings/profile")!;
@@ -348,7 +331,6 @@ describe("hide_collections (R13)", () => {
     await recountFollows(h.store, alice.id);
     const browser = await signIn(h);
     const before = await settingsForm(h, browser, {});
-    // A labelled checkbox, unchecked.
     const box = query(before.page, "input").find((input) => attr(input, "name") === "hide_collections")!;
     expect(accessibleName(box, before.page)).toBe(STRINGS.settings.hideCollections);
     expect(before.boxes.hide_collections).toBe(false);
@@ -358,7 +340,7 @@ describe("hide_collections (R13)", () => {
     });
     expect(await lists()).toEqual({ followers: ["/@bob"], following: ["https://remote.example/users/carol"] });
 
-    // A forged form (no token) changes nothing.
+    // No token.
     const forged = await settingsForm(h, browser, { hide_collections: true });
     forged.fields.delete("csrf");
     expect((await postForm(h, browser, "/settings/profile", forged.fields)).status).toBe(403);
@@ -373,8 +355,6 @@ describe("hide_collections (R13)", () => {
       { hide_collections: 1 },
     ]);
 
-    // The pages: the account, the two tabs with their counts, and the line that says the lists are hidden: no list
-    // or pager.
     for (const direction of ["followers", "following"] as const) {
       const html = await (await h.request(`/@alice/${direction}`)).text();
       expect(html).not.toContain("bob");
@@ -393,7 +373,6 @@ describe("hide_collections (R13)", () => {
       ]);
       expect(text(main)).toBe("alice@alice@kopje.test1 following1 followeralice hides this list.");
     }
-    // A cursor shows nothing more.
     expect(shown(await (await h.request("/@alice/followers?max_id=999999")).text()).items).toEqual([]);
 
     const show = await settingsForm(h, browser, { hide_collections: false });
@@ -425,7 +404,7 @@ describe("the follow lists as pages", () => {
     }
   });
 
-  // Every page is noindex, as Mastodon's (follower_accounts/index.html.haml, following_accounts/index.html.haml).
+  // As Mastodon's follower_accounts/index.html.haml and following_accounts/index.html.haml.
   it("mark every page noindex, with its cursor-less URL canonical, and send no script", async () => {
     const h = await community(["alice"]);
     for (const direction of ["followers", "following"] as const) {
@@ -463,7 +442,7 @@ describe("the follow lists as pages", () => {
     const h = await community(["alice", "bob"]);
     await remote(h, "carol");
     const missing = await (await h.request("/@nobody")).text();
-    // Where Mastodon serves its web app's shell, the same 404 with `noindex` (test/web-robots.test.ts).
+    // Where Mastodon serves its web app's shell (test/web-robots.test.ts).
     const missingShell = await (await h.request("/@nobody@kopje.test")).text();
     for (const [path, bytes] of [
       ["/@nobody/followers", missing],
@@ -475,7 +454,6 @@ describe("the follow lists as pages", () => {
       const response = await h.request(path);
       expect([path, response.status, await response.text()]).toEqual([path, 404, bytes]);
     }
-    // The guarded branch: the same shapes of a served account answer.
     expect((await h.request("/@alice@kopje.test/followers")).status).toBe(200);
     await sql(
       h.store,
@@ -520,16 +498,13 @@ describe("the follow lists as pages", () => {
 });
 
 describe("the follow lists at their maxima (RES-3)", () => {
-  // The ceiling: the frame, the account and one member, each at the account maximum, fit WEB_PAGE_BYTES
-  // (docs/response-inventory.md), so strict admission never leaves a page without a member.
+  // docs/response-inventory.md: strict admission never leaves a page without a member.
   it("fit a member at the account maximum beside the account", () => {
     expect(frameBytes(SITE) + 2 * (ACCOUNT_JSON_MAX + 1)).toBeLessThanOrEqual(WEB_PAGE_BYTES);
   });
 
-  // A measurement, not a ceiling (the ceiling is the test above): through the real Store RPC, with the account's bio
-  // and display name at their caps, and 41 followers and 41 followings, each with a bio, display name, 16 fields and
-  // emoji at their bounds (maximalAccounts) and moved to an account at every cap of a moved-to account (movedAtCaps).
-  // Not at their caps: the account's fields, emoji and moved-to account, and the members' URLs, images and counts.
+  // A measurement, not a ceiling. Not at their caps: the account's fields, emoji and moved-to account, and the members'
+  // URLs, images and counts.
   it("keep each real RPC answer of members at their profile caps within WEB_PAGE_BYTES, cut by bytes (a measurement)", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -550,8 +525,6 @@ describe("the follow lists at their maxima (RES-3)", () => {
       await follow(h, alice.id, id);
     }
     for (const direction of ["followers", "following"] as const) {
-      // Walked to its end: every page within WEB_PAGE_BYTES, cut by bytes short of FOLLOWS_PAGE_SIZE, never empty,
-      // and every member once.
       const seen: string[] = [];
       let cursor: { maxId: string } | null = null;
       for (let pages = 0; pages < 50; pages++) {
@@ -579,9 +552,6 @@ describe("the follow lists at their maxima (RES-3)", () => {
 });
 
 describe('the follow lists’ reads (RES-7, docs/visibility.md "Read bounds")', () => {
-  // Each list's statements with statistics taken before the Store grew: the window seeks the account's follows from
-  // the cursor (follows_target, follows_following), never scanning follows or accounts, and a page below a fixed
-  // cursor reads the same rows with 20 or 2,020 newer follows, most of them of unavailable members, above it.
   it("seek from the cursor through the list’s index, with stale statistics", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;

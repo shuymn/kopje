@@ -1,13 +1,7 @@
-// The expected side of the conversion check, computed from the legacy data alone. It shares nothing with convert.js:
-// it reads legacy columns and JSON directly, takes every audience from the addressing as exported (captured before any
-// bridge migration ran), and writes each record in the comparison form of verify-actual.js, keyed by AP URIs (never by
-// the ids the converter assigns). The only shared code is the Worker's own runtime (kopje-runtime.js): its HTML
-// sanitizers and text bounds, which the Store applies to every stored value (HTML-1, RES-2), and its identity checks;
-// test-node/kopje-runtime.test.ts pins some of their output by hand. Where one of them gives a wrong value and both
-// records hold it, the record comparison misses the defect (docs/cutover.md, Verification).
-//
-// Records are kept as exact values, not digests, so a change of the same length is still a difference. They hold data
-// and are never printed: reports carry counts and digests only.
+// The expected side of the conversion check, computed from the legacy data alone (docs/cutover.md, "Verification").
+// It shares no code with convert.js but the Worker's runtime (kopje-runtime.js: HTML sanitizers, text bounds, identity
+// checks; HTML-1, RES-2), so a defect there that both sides share goes unseen. Records are keyed by AP URIs and kept as
+// exact values, never printed: reports carry counts and digests only.
 
 import { createHmac } from "node:crypto";
 import { domainToASCII } from "node:url";
@@ -98,10 +92,8 @@ function href(value) {
 /** @param {unknown} value */
 const text = (value) => (typeof value === "string" ? value.toWellFormed() : "");
 
-// ActiveModel's boolean cast as the Worker applies it to a remote actor's flag, `value || false`
-// (src/federation/remote-actor.ts), written here apart from the runtime's: false for false, 0 and these strings, each
-// in its own case only; null for "" (no discoverable; a new account's locked and indexable false); true for anything
-// else.
+// ActiveModel's boolean cast of `value || false` (src/federation/remote-actor.ts), written apart from the runtime's:
+// null for "" (no discoverable), false for these values, true for anything else.
 /** @type {ReadonlySet<unknown>} */
 const RAILS_FALSE = new Set([false, 0, "0", "f", "F", "false", "FALSE", "off", "OFF"]);
 /** @param {unknown} value */
@@ -127,9 +119,7 @@ function when(value) {
 }
 
 /**
- * The language a status declares, as Kopje reads one from an object (src/domain/language.ts), written out here on its
- * own: the first tag of its contentMap, else nameMap, else summaryMap, cut to its primary subtag in lowercase, when that
- * is two or three letters (ISO 639). Legacy itself never showed a language.
+ * The language as src/domain/language.ts reads one, written out here on its own. Legacy itself never showed one.
  * @param {Json} p
  */
 function languageOf(p) {
@@ -144,14 +134,8 @@ function languageOf(p) {
   return null;
 }
 
-// A hashtag as status_tags names it: Mastodon's HashtagNormalizer#normalize (hashtagPass) applied twice (hashtagName),
-// written out here apart from Kopje's (src/domain/tag-name.ts) so that verify-conversion checks the converter's names.
-// NFKC; each code point lowercased
-// (String#downcase has no final-sigma rule); a letter of ASCIIFolding's table replaced by its ASCII letter; and only the
-// characters Tag::HASHTAG_INVALID_CHARS_RE does not match kept: Alphabetic, decimal digits, Thai U+0E47 to U+0E4E and
-// the separators _, U+00B7, U+30FB and U+200C. So a received Hashtag's # goes with the other characters no hashtag
-// holds, and so does a fullwidth or small number sign in legacy's note_hashtags (the text after # in the status,
-// getHashtags). Empty is no hashtag.
+// A hashtag as status_tags names it (src/domain/tag-name.ts hashtagName), written out apart from Kopje's so that
+// verify-conversion checks the converter's names.
 const FOLDED_LETTERS =
   "ÀÁÂÃÄÅàáâãäåĀāĂăĄąÇçĆćĈĉĊċČčÐðĎďĐđÈÉÊËèéêëĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħÌÍÎÏìíîïĨĩĪīĬĭĮįİıĴĵĶķĸĹĺĻļĽľĿŀŁłÑñŃńŅņŇňŉŊŋÒÓÔÕÖØòóôõöøŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšſŢţŤťŦŧÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲųŴŵÝýÿŶŷŸŹźŻżŽž";
 const ASCII_LETTERS =
@@ -192,8 +176,7 @@ const hex = (bytes) =>
     .toUpperCase();
 
 /**
- * An address the way legacy resolves one (its getApId): a URL string in its normalized form, or an object's id,
- * followed through nested objects. Anything else could not be resolved by legacy, which is undefined here.
+ * Legacy's getApId; undefined where legacy could not resolve the address.
  * @param {unknown} value
  * @param {number} [hops]
  * @returns {string | undefined}
@@ -208,9 +191,8 @@ function address(value, hops = 0) {
   return undefined;
 }
 
-// A domain block's domain as Kopje stores it, worked out here on its own: a trailing slash and a trailing dot dropped,
-// lowercased, IDNA to ASCII (punycode), and only a hostname of two or more labels, not an IPv4 address. null when it
-// is no domain name (the converter drops the row).
+// A domain block's domain as Kopje stores it, worked out here on its own; null when it is no domain name (the
+// converter drops the row).
 /** @param {string} raw */
 function blockedDomainOf(raw) {
   const name = raw.trim().replace(/\/$/, "").replace(/\.$/, "");
@@ -221,10 +203,7 @@ function blockedDomainOf(raw) {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(ascii) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(ascii) ? ascii : null;
 }
 
-// A remote account's domain as Kopje stores it, worked out here on its own: the actor id's hostname (the URL parser's,
-// so lowercase and without the port), IDNA to ASCII, every trailing dot dropped (its empty last labels, which costs
-// no more than the labels themselves). null for an id that is not http or https, which the converter refuses (the
-// Worker fetches actors over https only, and such a host is no domain name).
+// A remote account's domain as Kopje stores it, worked out here on its own; null for an id that is not http or https.
 /** @param {string} uri @returns {string | null} */
 function accountDomainOf(uri) {
   const url = new URL(uri);
@@ -240,9 +219,7 @@ function accountDomainOf(uri) {
 }
 
 /**
- * The stored author's followers as legacy's detectVisibility sees them: actorFromRow keeps the property as spelled and
- * builds `<id>/followers` from the parsed actor id only when the property is missing; then followers.toString(). Undefined
- * where legacy fails (no loadable actor, a null value, an unparsable id).
+ * The followers value legacy's detectVisibility compares (actorFromRow, then toString()); undefined where legacy fails.
  * @param {string | null} actor
  * @param {{ present: boolean, value: unknown } | null | undefined} property
  * @returns {string | undefined}
@@ -262,10 +239,7 @@ export function followersOf(actor, property) {
 }
 
 /**
- * Who could read an object in legacy Wildebeest (status_visibility.ts): with Public in to, anyone; with the author's
- * followers in to, anyone (Public also in cc) or the followers; otherwise the accounts in to. Addresses are resolved as
- * getApId does; the followers value is matched as spelled, and 'ambiguous' where matching it normalized would differ.
- * 'unreadable' where legacy fails.
+ * Who could read an object in legacy (status_visibility.ts; docs/cutover.md, DATA-15); 'unreadable' where legacy fails.
  * @param {unknown} to
  * @param {unknown} cc
  * @param {string | undefined} followers from followersOf
@@ -298,7 +272,6 @@ const MASTODON_MISSING_AVATAR =
   "https://raw.githubusercontent.com/mastodon/mastodon/main/public/avatars/original/missing.png";
 
 /**
- * A media meta value in comparison form: full and preview sizes, null where absent.
  * @param {unknown} meta
  */
 function metaSizes(meta) {
@@ -403,9 +376,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   };
   /** @param {string} sql */
   const all = (sql) => db.prepare(sql).all();
-  // RES-2: a bio and status content within their JSON-byte bounds, as the converter and the Worker store them
-  // (src/security/html.ts), from the text as stored (src/platform/stored-bounds.ts storedText); a cut is a truncation
-  // too.
+  // RES-2: a bio and status content within their JSON-byte bounds, from the text as stored; a cut is a truncation.
   /** @param {unknown} value @param {number} bytes @param {(html: string) => string} within */
   const sanitizedWithin = (value, bytes, within) => {
     const stored = storedText(text(value));
@@ -423,7 +394,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   const bio = (value) => sanitizedWithin(value, REMOTE_BIO_BYTES, sanitizeRemoteBio);
   /** @param {unknown} value */
   const content = (value) => sanitizedWithin(value, STATUS_CONTENT_BYTES, sanitizeRemoteContent);
-  // A content warning and source text cut to their bounds (cutJsonString), each cut a truncation.
   /** @param {string} text @param {number} bytes */
   const bounded = (text, bytes) => {
     const value = storedText(text);
@@ -438,11 +408,8 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
   const local = new Set(all("SELECT actor_id FROM users").map((u) => String(u.actor_id)));
   const domain = [...local].map((uri) => new URL(uri).host.toLowerCase())[0] ?? "";
 
-  // With images.json: where a local reference to the operator's Cloudflare Images must point, from the mapping alone.
-  // Every media row showing a mapped image has a token of its own, HMAC-SHA256 under the image's secret of the
-  // reference's key (docs/cutover.md, "Media"), and is served from /media/<token>/{full,small}.<ext> on the instance
-  // origin, as PNG when it is a PNG and as WebP otherwise, with its type and sizes (full within 3840 pixels, the preview
-  // within 640 of that). A missing image and a default profile image are expected to be gone.
+  // With images.json: where a local reference to the operator's Cloudflare Images must point (docs/cutover.md,
+  // "Media").
   const imageCounts = { missing: 0, unmapped: 0 };
   /** @param {number} width @param {number} height @param {number} edge */
   const within = (width, height, edge) => {
@@ -451,7 +418,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
   };
   /**
-   * What a local reference becomes: gone, kept as it is, or an image of images.json.
    * @param {string | null} url
    * @param {boolean} profile
    * @returns {{ gone: true } | { gone: false, url: string | null, imageId: null }
@@ -696,7 +662,6 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
       addressing.cc,
       followersOf(stored, stored === null ? null : source.followers.get(stored)),
     );
-    // Each hashtag is listed on hashtag timelines (status_tags.public) when the status is public.
     const listed = audience.visibility === "public" ? 1 : 0;
     put("statuses", uri, [
       author,
@@ -712,11 +677,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
       [...new Set(hashtags.filter((x) => x !== ""))].toSorted().map((name) => [name, listed]),
     ]);
 
-    // Recipients: for public and unlisted, the tagged known accounts and, silently, the other addressed ones; for
-    // followers-only, none (a follow decides); for direct, exactly the known accounts in to (tagged ones not silent),
-    // each marked as a mention in a status only a mention lets one see (status_mentions.requires_mention), and each
-    // naming the status's author (status_mentions.author_id). Non-public audiences also name the author legacy
-    // authorized with.
+    // Recipients: docs/cutover.md, "The audience never widens".
     const requiresMention = audience.visibility === "direct" ? 1 : 0;
     const accountAt = (/** @type {unknown} */ x) => byAddress.get(address(x) ?? "");
     const tagged = new Set(
@@ -1094,9 +1055,7 @@ export function expectedFromLegacy(db, { originalActorIds, source, notificationS
     put("counters", "notifications", highest.toString());
   }
 
-  // Threads and conversations, worked out here on their own from the records above, each status once. A status's
-  // thread: a status that replies to no status carried takes the inReplyTo it names, else its own URI, and each reply
-  // below it takes its thread; a status in a cycle of replies, or below one, takes its own inReplyTo, else its URI.
+  // Threads and conversations, worked out here on their own from the records above (threadsOf), each status once.
   const threadOf = threadsOf(out.replies ?? {}, out.statuses ?? {}, namedConversations);
   for (const uri of Object.keys(out.statuses ?? {})) {
     put("threads", uri, threadOf(uri));

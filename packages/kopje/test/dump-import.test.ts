@@ -61,7 +61,7 @@ import {
   TABLES,
 } from "./stored-bounds-fixtures";
 
-// The migration that adds media_attachments.focus_given, by purpose rather than number.
+// Found by purpose rather than number.
 const FOCUS_GIVEN = MIGRATION_NAMES.find((name) => name.endsWith("_media_focus_given"))!;
 
 const TOKEN = { kind: "import-token" } as const;
@@ -100,7 +100,7 @@ describe("dump", () => {
     expect(chunks).toBeGreaterThan(3);
     const { trailer } = splitDump(text) as { trailer: DumpTrailer };
 
-    // Configuration (here the domain) is set with config, never imported.
+    // Configuration is set with config, never imported.
     const target = await migratedStore();
     await copyConfig(source, target);
     const { report, chunks: sent } = await importViaRpc(target, text, 8 * 1024);
@@ -110,7 +110,6 @@ describe("dump", () => {
       trailer.tables.map((t) => [t.name, t.rows, t.checksum]),
     );
 
-    // An independent comparison (typed hex of every value) agrees.
     expect(withoutState(await tableSnapshot(target))).toEqual(withoutState(await tableSnapshot(source)));
     const mutes = "SELECT hide_notifications, expires_at FROM mutes";
     const read = (store: StoreStub) =>
@@ -119,7 +118,6 @@ describe("dump", () => {
     const state = (await tableSnapshot(target)).kopje_state;
     expect(state).toContain("last_local_id=110000000000000099");
     expect(state).not.toContain("upgrade_bookmark=source-only");
-    // The imported Store serves again.
     expect(await target.setupState(BUILD)).toEqual({ complete: true });
   });
 
@@ -192,8 +190,7 @@ describe("dump", () => {
     expect(next).toBe(10);
   });
 
-  // The streaming journal's trigger (migration 0026_streaming) makes SQLite start the journal's AUTOINCREMENT counter
-  // on the first notification insert, recording or not; restored notifications must not leave a counter the dump lacks.
+  // 0026_streaming's trigger makes SQLite start the journal's AUTOINCREMENT counter on the first notification insert.
   it("round-trips a Store upgraded to 0026_streaming with notifications written before it", async () => {
     const source = freshStore();
     const before = MIGRATIONS.slice(0, MIGRATION_NAMES.indexOf("0026_streaming"));
@@ -208,9 +205,8 @@ describe("dump", () => {
     expect(withoutState(await tableSnapshot(target))).toEqual(withoutState(await tableSnapshot(source)));
   });
 
-  // A dump of a Store migrated to just before `migration`, seeded by `seed`, imported and verified into a Store at the
-  // same migrations (the import requires them equal), all through StoreAdmin over kernels of those migrations, so
-  // nothing upgrades the Store on its own. `check` then runs in the target, given the kernel that applies `migration`.
+  // Source and target at the same migrations (the import requires them equal), through StoreAdmin over kernels of those
+  // migrations, so nothing upgrades the Store on its own.
   async function restoredBefore(
     migration: string,
     seed: (sql: SqlStorage) => void,
@@ -272,9 +268,7 @@ describe("dump", () => {
     return target;
   }
 
-  // A dump taken before 0086_authorized_apps, of apps each holding an app token only: the upgrade through 0086 leaves
-  // them all pending, more than registration keeps (MAX_PENDING_APPS). The upgraded Store's own export restores: no
-  // import bound may refuse what an honest upgrade made.
+  // No import bound may refuse what an honest upgrade made.
   it("restores the export of a Store upgraded through 0086 with more pending apps than registration keeps", async () => {
     const apps = MAX_PENDING_APPS + 1;
     const restored = await restoredBefore(
@@ -305,11 +299,8 @@ describe("dump", () => {
     expect((await importViaRpc(target, text)).report).toMatchObject({ ok: true, problems: [] });
   }, 120_000);
 
-  // A dump taken before 0096_remote_handles, of remote rows sharing an address, restores and upgrades through 0096,
-  // which invalidates all but the oldest; the upgraded Store's own export restores into a Store at the latest file; a
-  // dump holding two remote rows of one address is refused by the UNIQUE index (D6). Domains with trailing dots, as a
-  // converter wrote them before it dropped every one (docs/cutover.md), are other addresses, kept byte for byte by the
-  // upgrade and the round trip: nothing rewrites a stored domain.
+  // Domains with trailing dots, as an earlier converter wrote them (docs/cutover.md), are other addresses: nothing
+  // rewrites a stored domain.
   it("restores a dump taken before 0096_remote_handles with shared addresses, and refuses a duplicate after it", async () => {
     const remote = (n: number, username: string, host = "d.example", domain = host) =>
       `INSERT INTO accounts (id, uri, username, domain) VALUES ('10000000000000000${n}', 'https://${host}/actors/${n}',
@@ -346,7 +337,6 @@ describe("dump", () => {
     expect(await runInDurableObject(target, (_instance, state) => state.storage.sql.exec(rows).toArray())).toEqual(
       upgraded,
     );
-    // The same dump with the invalidated row given the address back.
     const literal = "'! 100000000000000002'";
     expect(text).toContain(literal);
     const duplicate = await migratedStore();
@@ -356,8 +346,7 @@ describe("dump", () => {
     );
   }, 120_000);
 
-  // RES-2: a dump taken before 0048_stored_bounds, of rows past their stored bounds, restores into a Store at the
-  // same migrations, which then upgrades through 0048 to P(x) of every value.
+  // RES-2.
   it("restores a dump taken before 0048_stored_bounds, which then upgrades through it", async () => {
     await restoredBefore("0048_stored_bounds", seedBounded, async (sql, upgrade) => {
       const expected = TABLES.map((table) => sql.exec(storedSql(table, COLUMNS_0048)).toArray());
@@ -369,8 +358,7 @@ describe("dump", () => {
     });
   }, 120_000);
 
-  // RES-2: a dump taken before 0049_instance_bounds, of instance settings past their stored bounds, restores into a
-  // Store at the same migrations, which then upgrades through 0049 to P(x) of every value (no row where P is none).
+  // RES-2.
   it("restores a dump taken before 0049_instance_bounds, which then upgrades through it", async () => {
     const settings = {
       title: "T".repeat(1500),
@@ -405,12 +393,7 @@ describe("dump", () => {
     });
   }, 120_000);
 
-  // RES-2: a dump taken before 0053_custom_emoji_snapshots restores and upgrades with no emoji; one taken after carries
-  // the snapshots verbatim, at their stored caps, and the import's triggers accept them.
-  // A dump taken before 0056_announcements restores into a Store at its migrations
-  // (an import requires the same migrations), which then upgrades through 0056 with its rows and no announcement.
-  // A dump taken before 0057_trends restores into a Store at its migrations, which then upgrades through 0057 with its
-  // rows and no trend.
+  // RES-2.
   it("restores a dump taken before 0057_trends, which then upgrades through it", async () => {
     await restoredBefore(
       "0057_trends",
@@ -476,13 +459,11 @@ describe("dump", () => {
     expect(await read(target)).toEqual(await read(source));
   }, 120_000);
 
-  // RES-2: a snapshot holding a raw NUL after a complete JSON value, which SQLite's JSON functions read as valid, is
-  // refused by the importer's insert (the triggers of 0053), so no stored row can fail its presentation.
+  // RES-2: SQLite's JSON functions read a raw NUL after a complete JSON value as valid.
   it("refuses a snapshot with a raw NUL after a complete value on import", async () => {
     const source = await seeded(3);
     await runInDurableObject(source, (_instance, state) => {
       const sql = state.storage.sql;
-      // Written past the trigger, as a dump from elsewhere could hold it.
       sql.exec("DROP TRIGGER accounts_emojis_update");
       sql.exec("UPDATE accounts SET emojis = ? WHERE domain IS NOT NULL", '[["a","http://a/"]]\u0000junk');
       expect(
@@ -514,8 +495,6 @@ describe("dump", () => {
       expect(sql.exec("SELECT active_on FROM local_accounts").toArray()).toEqual([{ active_on: "2026-10-21" }]);
       expect(sql.exec("SELECT value FROM instance_settings WHERE name = 'contact_username'").one().value).toBe("alice");
     });
-    // A dump from elsewhere, as its text could hold it: a date that is none, a contact_username of the wrong shape and
-    // one of another storage class.
     const contact = (value: string) => text.replace("'contact_username','alice'", `'contact_username',${value}`);
     expect(contact("'x'")).not.toBe(text);
     for (const [dump, refused] of [
@@ -551,8 +530,6 @@ describe("dump", () => {
         target,
       );
     });
-    // A dump from elsewhere, as its text could hold it: the row's own id, and an id of the wrong length.
-    // The mover's row, as the dump's text holds it, naming the target.
     const quoted = `'${target}'`;
     const line = text.split("\n").find((row) => row.includes(`'${mover}'`) && row.includes(quoted))!;
     expect(line).toBeDefined();
@@ -641,7 +618,6 @@ describe("dump", () => {
         state.storage.sql.exec("SELECT count(*) AS n FROM accounts WHERE id IN (?, ?)", sibling, refused).one().n,
       ).toBe(0);
     });
-    // The import's progress still ends at the chunk before it.
     expect(await target.importBegin(BUILD, ACCESS, splitDump(dump).header)).toMatchObject({
       ok: true,
       resumed: true,
@@ -676,7 +652,6 @@ describe("dump", () => {
           .one(),
       ).toEqual({ a: still, h: null });
     });
-    // A dump from elsewhere, as its text could hold it: a static of 513 bytes.
     const quoted = `'${still}'`;
     const line = text.split("\n").find((row) => row.includes(quoted))!;
     expect(line).toBeDefined();
@@ -691,7 +666,7 @@ describe("dump", () => {
 
   it("round-trips descriptions and settings (0097), and refuses one past its bound on import", async () => {
     const source = await seeded(0);
-    // At the bound: 150 four-byte characters (600 bytes), and 150 ASCII characters; the settings off, on, off.
+    // 150 four-byte characters (600 bytes), and 150 ASCII characters.
     const avatar = "𠀀".repeat(150);
     const header = "h".repeat(150);
     const id = await runInDurableObject(source, (_instance, state) => {
@@ -723,9 +698,7 @@ describe("dump", () => {
           .one(),
       ).toEqual({ a: avatar, h: header, f: 0, m: 1, r: 0 });
     });
-    // A dump from elsewhere, as its text could hold it: a description of 151 characters, one of malformed bytes past
-    // the characters, a setting of 2, and NULL for each; and the local account's feature policy (0115, the column
-    // before 0125's move_pending, the last) not 0.
+    // The feature policy (0115) is the column before 0125's move_pending, the last.
     const values = `'${avatar}','${header}',0,1,0,0,0)`;
     expect(text.split(values)).toHaveLength(2);
     for (const [past, refusal] of [
@@ -775,8 +748,7 @@ describe("dump", () => {
     );
   }, 120_000);
 
-  // RES-2, RES-4: a local account keeps at most PIN_LIMIT pins (0089_pin_cap), so a dump holding more fails to import,
-  // as a value past any stored bound does; one at the limit round-trips.
+  // RES-2, RES-4.
   it("round-trips an account's pins at its limit, and refuses one past it on import (0089)", async () => {
     const source = await seeded(0);
     const local = await runInDurableObject(source, (_instance, state) => {
@@ -811,7 +783,6 @@ describe("dump", () => {
     await copyConfig(source, restored);
     await importViaRpc(restored, text);
     expect(await pins(restored)).toBe(PIN_LIMIT);
-    // The same dump with one more pin, as a Store before 0089 could hold it.
     await withoutTriggers(source);
     await runInDurableObject(source, (_instance, state) => {
       state.storage.sql.exec(
@@ -826,11 +797,9 @@ describe("dump", () => {
     expect(String(await rejectionOf(importViaRpc(target, past.text)))).toMatch(
       /status_pins: more pins than the account may keep/,
     );
-    // The same rows with the pins (and their statuses) before local_accounts (an import applies statements in the order
-    // received, and its trailer is recomputed to match): the account is local by its domain (accounts.domain IS NULL),
-    // which its row holds before any pin, so the pin past the local limit is refused all the same.
-    // Each piece is one statement (or the header or trailer line): a statement starts a line with INSERT or UPDATE,
-    // and a value spanning lines (a local account's key) never does.
+    // An import applies statements in the order received: the pins before local_accounts are still refused, since the
+    // account is local by accounts.domain IS NULL. A statement starts a line with INSERT or UPDATE; a multi-line value
+    // never does.
     const pieces = past.text.split(/\n(?=INSERT INTO |UPDATE )/);
     const ours = (piece: string, table: string) =>
       piece.startsWith(`INSERT INTO "${table}"`) && piece.includes("'99000000000000002");
@@ -858,7 +827,6 @@ describe("dump", () => {
       }
     }
     if (failed === undefined) {
-      // Every chunk applied: the import would complete with the pins past the limit.
       expect(await late.importFinish(BUILD, ACCESS, id, fixed)).toMatchObject({ ok: true });
       failed = await late.importVerify(BUILD, ACCESS, id);
     }
@@ -869,8 +837,7 @@ describe("dump", () => {
     });
   }, 120_000);
 
-  // RES-2, RES-6: a scheduled status holds at most MAX_STATUS_MEDIA uploads (0109_scheduled_media_cap), so a dump
-  // holding more fails to import, as a value past any stored bound does; one at the cap round-trips.
+  // RES-2, RES-6.
   it("round-trips a scheduled status's four held uploads, and refuses a fifth on import (0109)", async () => {
     const source = await seeded(0);
     const scheduled = "740000000000000001";
@@ -886,7 +853,6 @@ describe("dump", () => {
         account,
         "2026-12-01T00:00:00.000Z",
       );
-      // Four held, and a fifth upload unattached.
       for (let i = 0; i <= MAX_STATUS_MEDIA; i++) {
         sql.exec(
           `INSERT INTO media_attachments (id, account_id, scheduled_status_id, position, type, url, gc_at)
@@ -912,7 +878,6 @@ describe("dump", () => {
     await copyConfig(source, restored);
     await importViaRpc(restored, text);
     expect(await held(restored)).toBe(MAX_STATUS_MEDIA);
-    // The same dump with the fifth held, as a Store before 0109 could hold it.
     await runInDurableObject(source, (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TRIGGER media_attachments_scheduled_cap_insert");
@@ -932,8 +897,7 @@ describe("dump", () => {
     );
   }, 120_000);
 
-  // RES-2: a scheduled status's params are text with no NUL (0110_scheduled_params), so a dump holding others fails to
-  // import, as a value past any stored bound does; readable ones round-trip.
+  // RES-2.
   it("round-trips scheduled statuses' params, and refuses a NUL in them on import (0110)", async () => {
     const source = await seeded(0);
     const scheduled = "740000000000000001";
@@ -962,7 +926,6 @@ describe("dump", () => {
     await copyConfig(source, restored);
     await importViaRpc(restored, text);
     expect(await stored(restored)).toBe(await stored(source));
-    // The same row with a NUL past the object, as a Store before 0110 could hold it.
     await runInDurableObject(source, (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TRIGGER scheduled_statuses_params_insert");
@@ -978,7 +941,7 @@ describe("dump", () => {
     );
   }, 120_000);
 
-  // statuses.published_at and edited_at have no stored bound (RES-2): reads project them, a dump keeps them as stored.
+  // RES-2: statuses.published_at and edited_at have no stored bound.
   it("round-trips status times past the stored form unchanged", async () => {
     const source = await seeded(0);
     const rows: [string, SqlStorageValue, SqlStorageValue][] = [
@@ -1042,7 +1005,6 @@ describe("dump", () => {
           local,
           app,
         );
-      // One through an app the dump holds, one through an app since removed.
       insert("990000000000000001", client);
       insert("990000000000000002", "gone-app");
       return ["990000000000000001", "990000000000000002"];
@@ -1061,7 +1023,6 @@ describe("dump", () => {
         { id: ids[1], application_id: "gone-app" },
       ]);
     });
-    // A dump from elsewhere, as its text could hold it: an id of 65 bytes.
     const quoted = "'gone-app'";
     const line = text.split("\n").find((row) => row.includes(quoted))!;
     expect(line).toBeDefined();
@@ -1104,8 +1065,6 @@ describe("dump", () => {
 
   it("round-trips held handshakes (0088) at SAFE_MS, and refuses one past its bound or of no follow on import", async () => {
     const source = await seeded(0);
-    // A local follower's pending follow of a remote account, its hold at the bound, and a converted-row edge (no uri)
-    // held as well, parked.
     const SAFE = "9007199254740991";
     await runInDurableObject(source, (_instance, state) => {
       const sql = state.storage.sql;
@@ -1141,13 +1100,11 @@ describe("dump", () => {
     expect(await read(restored)).toEqual(await read(source));
     const line = text.split("\n").find((row) => row.includes("handshake_replays") && row.includes(SAFE))!;
     expect(line).toBeDefined();
-    // Past the bound: the CHECK names the column.
     const past = await migratedStore();
     await copyConfig(source, past);
     expect(
       String(await rejectionOf(importViaRpc(past, text.replace(line, line.replace(SAFE, "9007199254740992"))))),
     ).toMatch(/handshake_replays_check_at/);
-    // A hold of no follow: the foreign key check fails the import.
     const orphan = await migratedStore();
     await copyConfig(source, orphan);
     const dangling = text.replace(line, line.replace("880000000000000013", "880000000000000099"));
@@ -1161,8 +1118,7 @@ describe("dump", () => {
 
   it("round-trips held Rejects (0092) at their bounds, and refuses a Follow id past it, a local follower, a pair past the cap and a missing account (D1–D5)", async () => {
     const source = await seeded(0);
-    // A local account's holds: a Follow id at 4,096 escaped bytes, a malformed one (it imports, and is parked at
-    // replay), and an edge id at the 64-bit maximum, parked.
+    // A Follow id at 4,096 escaped bytes, a malformed one (parked at replay), and an edge id at the 64-bit maximum.
     const AT_BOUND = `https://remote.test/f/${"a".repeat(4096 - 22)}`;
     const local = await runInDurableObject(source, (_instance, state) => {
       const sql = state.storage.sql;
@@ -1202,20 +1158,20 @@ describe("dump", () => {
         (error: unknown) => String(error),
       );
     };
-    // D2: one byte past the bound.
     const first = lineOf("890000000000000011");
+    // D2.
     expect(await refused(text.replace(first, first.replace(AT_BOUND, `${AT_BOUND}a`)))).toMatch(
       /reject_replays_follow_uri/,
     );
-    // D5: a local follower.
+    // D5.
     expect(await refused(text.replace(first, first.replace("'890000000000000011'", `'${local}'`)))).toMatch(
       /reject_replays: the follower is local/,
     );
-    // D4: a follower that is not stored.
+    // D4.
     expect(await refused(text.replace(first, first.replace("890000000000000011", "890000000000000099")))).toMatch(
       /foreign_key_check reported 1 violation|FOREIGN KEY/,
     );
-    // D3: a dump whose account holds 101 pairs (written past the guard, which is then put back as 0092 made it).
+    // D3: 101 pairs, written past the guard, which is then put back as 0092 made it.
     const full = await seeded(0);
     await runInDurableObject(full, (_instance, state) => {
       const sql = state.storage.sql;
@@ -1323,7 +1279,6 @@ describe("dump", () => {
         { blurhash },
       ]);
     });
-    // A dump from elsewhere, as its text could hold it: a blurhash of 55 bytes.
     const quoted = `'${blurhash}'`;
     expect(text).toContain(quoted);
     const dump = text.replace(quoted, `'${blurhash}~'`);
@@ -1334,8 +1289,7 @@ describe("dump", () => {
     );
   }, 120_000);
 
-  // RES-2: a media description within MEDIA_DESCRIPTION_BYTES (0105), malformed UTF-8 that only an import holds, is
-  // dumped byte for byte and restored; one byte more, or a BLOB, is refused at apply.
+  // RES-2.
   it("round-trips a media description at its byte bound (0105), and refuses one past it or a BLOB on import", async () => {
     const source = await seeded(0);
     const id = "990000000000000012";
@@ -1367,7 +1321,6 @@ describe("dump", () => {
           .one().h,
     );
     expect(stored).toBe(at);
-    // A dump from elsewhere, as its text could hold it: one byte past the bound, or a BLOB.
     for (const literal of [`CAST(X'${at}80' AS TEXT)`, "X'616C74'"]) {
       const target = await migratedStore();
       await copyConfig(source, target);
@@ -1377,9 +1330,7 @@ describe("dump", () => {
     }
   }, 120_000);
 
-  // RES-2: a dump taken before 0105_media_description_bytes restores into a Store at the same migrations, which then
-  // upgrades through 0105: descriptions a writer stores unchanged, imported ones (a malformed run past the byte bound,
-  // a BLOB) to P(x).
+  // RES-2.
   it("restores a dump taken before 0105_media_description_bytes, which then upgrades through it", async () => {
     const values = [
       ["", "text"],
@@ -1427,10 +1378,7 @@ describe("dump", () => {
     });
   }, 120_000);
 
-  // RES-2, UC5: a remote status's untrusted counts (0114) at both ends of their bound and NULL are dumped and restored
-  // as they are; a dump holding one past either end, a fraction, other text or a BLOB is refused at apply, and numeric
-  // text or an integral REAL restores as the integer INTEGER affinity stores. Each probe rewrites the one count PROBE
-  // in the dump's text.
+  // RES-2. Numeric text or an integral REAL restores as the integer INTEGER affinity stores.
   it("round-trips untrusted counts (0114) at their bounds, and refuses one past them on import", async () => {
     const PROBE = 98_765_431;
     const rows: [string, number | null, number | null][] = [
@@ -1467,8 +1415,7 @@ describe("dump", () => {
     expect(await runInDurableObject(restored, (_instance, state) => state.storage.sql.exec(read).toArray())).toEqual(
       expected,
     );
-    // A dump from elsewhere, as its text could hold it, applied chunk by chunk (its trailer, sealed over the original
-    // literal, is not the point): the status's row as stored, or the refusal of its chunk.
+    // Applied chunk by chunk: the trailer, sealed over the original literal, is not the point.
     const applied = async (literal: string) => {
       const target = await migratedStore();
       await copyConfig(source, target);
@@ -1506,9 +1453,6 @@ describe("dump", () => {
     }
   }, 300_000);
 
-  // UC6: a dump taken before 0114_untrusted_counts restores into a Store at its own migrations, whose upgrade adds both
-  // columns NULL to every status it carries and their triggers; that Store's own export restores into a Store at the
-  // latest file with the same rows.
   it("restores a dump taken before 0114_untrusted_counts, which then upgrades through it and exports again", async () => {
     const restored = await restoredBefore(
       "0114_untrusted_counts",
@@ -1555,8 +1499,7 @@ describe("dump", () => {
     );
   }, 120_000);
 
-  // RES-2: whether an attachment's focus was given (media_attachments.focus_given) round-trips as 0 and 1; a dump
-  // holding any other value, NULL included, is refused at apply.
+  // RES-2.
   it(`round-trips media focus_given (${FOCUS_GIVEN}), and refuses any value but 0 or 1 on import`, async () => {
     const source = await seeded(0);
     await runInDurableObject(source, (_instance, state) => {
@@ -1583,8 +1526,7 @@ describe("dump", () => {
       { id: "990000000000000050", focus_given: 0 },
       { id: "990000000000000051", focus_given: 1 },
     ]);
-    // A dump from elsewhere, as its text could hold it: the given attachment's row with another value in focus_given,
-    // the column before thumbnail_of (0123_media_thumbnails), its last.
+    // focus_given is the column before thumbnail_of (0123_media_thumbnails), its last.
     const start = text.indexOf("'https://remote.test/m/focus-1'");
     const row = text.slice(start, text.indexOf(")", start) + 1);
     expect(row.endsWith(",1,NULL)"), row).toBe(true);
@@ -1599,9 +1541,7 @@ describe("dump", () => {
     }
   }, 300_000);
 
-  // DATA-3: a thumbnail (media_attachments.thumbnail_of, 0123_media_thumbnails) round-trips, current and retired; a
-  // current one whose parent is not a local video or audio upload of its account, or a retired one keeping its url, is
-  // refused once every row is in, whether the child's row comes before its parent's or after.
+  // DATA-3.
   describe("thumbnails (0123_media_thumbnails)", () => {
     const T = "2026-11-26T00:00:00.000Z";
     const media = (sql: SqlStorage, row: Record<string, SqlStorageValue>) => {
@@ -1673,7 +1613,6 @@ describe("dump", () => {
       ["a retired child that keeps its url", "none", { gc_at: T }],
       ["a retired child never completed", "none", { gc_at: T, url: "", processed: 0 }],
     ] as const) {
-      // Without a parent row the order is the same dump: one case.
       for (const order of parentOf === "none"
         ? (["child first"] as const)
         : (["child first", "parent first"] as const)) {
@@ -1682,7 +1621,6 @@ describe("dump", () => {
           await runInDurableObject(source, (_instance, state) => {
             const sql = state.storage.sql;
             const { local, remote } = accounts(sql);
-            // Ids order the dump: the child's row before or after its parent's.
             const [childId, parentId] =
               order === "child first"
                 ? ["990000000000000073", "990000000000000074"]
@@ -1704,7 +1642,7 @@ describe("dump", () => {
           const { id, report } = await importViaRpc(target, text);
           expect(report).toMatchObject({ ok: false });
           expect(JSON.stringify(report)).toMatch(/thumbnail-link-invalid/);
-          // The reset leaves no row, the delete trigger dooming a current child whose parent row it deletes first.
+          // The delete trigger dooms a current child whose parent row the reset deletes first.
           expect(await resetImport(target, id)).toMatchObject({ ok: true, done: true });
           const left = await runInDurableObject(target, (_instance, state) =>
             state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM media_attachments").one(),
@@ -1714,9 +1652,7 @@ describe("dump", () => {
       }
     }
 
-    // A dump of 0122 carries no thumbnail_of: a Store at 0123 or later refuses it, and one at its own migrations takes
-    // it and then upgrades through 0123 with every row as it was and the column NULL. 0123 is found by name, so later
-    // migrations leave the case as it is.
+    // 0123 is found by name, so later migrations leave the case as it is.
     it("refuses a dump of 0122 at 0123, and upgrades one restored at 0122 with every row kept", async () => {
       const { text } = await dumpViaRpc(await seeded(0));
       const header = splitDump(text).header as { migrations: { name: string }[] };
@@ -1756,8 +1692,7 @@ describe("dump", () => {
     }, 120_000);
   });
 
-  // A pending move (0125_account_move_pending) is restored only with what ends it: an unread collection sync and a
-  // movedTo the sync may fetch. Bob is seedStore's remote account; his sync and lease are kept as dumped.
+  // Bob is seedStore's remote account; his sync and lease are kept as dumped.
   describe("pending moves (0125_account_move_pending)", () => {
     const BOB = "110000000000000002";
     const pendingBob = (
@@ -1816,8 +1751,6 @@ describe("dump", () => {
       }, 120_000);
     }
 
-    // A dump of 0124 carries no move_pending: restored at its own migrations, it upgrades through 0125 with every
-    // account at 0, so no destination is fetched for it until its document is stored again.
     it("upgrades a dump restored at 0124 with every account not pending", async () => {
       await restoredBefore(
         "0125_account_move_pending",
@@ -1839,9 +1772,6 @@ describe("dump", () => {
     }, 120_000);
   });
 
-  // UC6: a dump taken before media_attachments.focus_given restores into a Store at its own migrations, whose upgrade
-  // gives every attachment it carries 0, so its stored point decides whether it shows a focus; that Store's own export
-  // restores into a Store at the latest file with the same rows.
   it(`restores a dump taken before ${FOCUS_GIVEN}, which then upgrades through it and exports again`, async () => {
     const restored = await restoredBefore(
       FOCUS_GIVEN,
@@ -1919,7 +1849,6 @@ describe("dump", () => {
         },
       ]);
     });
-    // Dumps from elsewhere, as their text could hold them.
     const quoted = `'${verified}'`;
     expect(text).toContain(quoted);
     for (const [dump, refusal] of [
@@ -1980,7 +1909,6 @@ describe("dump", () => {
         state.storage.sql.exec("SELECT unverified_links FROM local_accounts WHERE account_id = ?", local).toArray(),
       ).toEqual([{ unverified_links: unverified }]);
     });
-    // A dump from elsewhere, as its text could hold it: a value twice.
     const quoted = `'${unverified}'`;
     expect(text).toContain(quoted);
     const dump = text.replace(quoted, `'${JSON.stringify(["https://a.example/", "https://a.example/"])}'`);
@@ -2086,11 +2014,9 @@ describe("dump", () => {
           .toArray(),
       );
     expect(await authors(restored)).toEqual([{ status_id: status, a: account, t: "text" }]);
-    // A dump from elsewhere, as its text could hold it: 17 digits, a BLOB of 18 digits, and an author on a pending row.
     const line = text.split("\n").find((l) => l.startsWith('INSERT INTO "status_cards"'));
     expect(line).toContain(`'${account}');`);
-    // The row made pending: due_at 5 and fetched_at NULL (its title is judged on attached rows only, and the triggers
-    // refuse nothing else of it: test/migrations.test.ts "0098_card_attribution").
+    // Its title is judged on attached rows only (test/migrations.test.ts "0098_card_attribution").
     const pending = line!
       .replace("'https://a.example/',NULL,5,", "'https://a.example/',5,5,")
       .replace("NULL,NULL,9,0,", "NULL,NULL,NULL,0,");
@@ -2114,7 +2040,6 @@ describe("dump", () => {
     const at = "2026-11-16T00:00:00.000Z";
     await runInDurableObject(source, (_instance, state) => {
       const sql = state.storage.sql;
-      // An owner and 26 accounts, 25 of them accepted members of its collection and the 26th not.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 26)
 				INSERT INTO accounts (id, uri, username) SELECT printf('72%016d', i), 'https://kopje.test/ap/users/m' || i, 'm' || i FROM n`,
@@ -2157,7 +2082,6 @@ describe("dump", () => {
     expect(reports).toEqual([{ collection_ids: '["730000000000000001"]' }]);
     expect(await rows(restored)).toEqual(await rows(source));
 
-    // A dump from elsewhere, as its text could hold it: a 26th live member, and a report naming 51 collections.
     const item = text
       .split("\n")
       .find((l) => l.startsWith('INSERT INTO "collection_items"') && l.includes("740000000000000025"));
@@ -2184,8 +2108,6 @@ describe("dump", () => {
     }
   }, 120_000);
 
-  // #1589's D26 (0120_tagged_collections): a status's references to collections round-trip; a dump naming a missing
-  // status or collection, or holding more than MAX_TAGGING_STATUSES references of one collection, never publishes.
   it("round-trips status references (0120), and refuses an orphan or one past a collection's cap", async () => {
     const source = await seeded(1);
     const at = "2026-11-19T00:00:00.000Z";
@@ -2216,8 +2138,7 @@ describe("dump", () => {
     const { text } = await dumpViaRpc(source);
     const header = splitDump(text).header as { tables: { name: string; key: string[]; order: unknown }[] };
     const order = header.tables.map((t) => t.name);
-    // The catalog: both parents before the table (an import's reset deletes it before them), keyed by its composite
-    // key.
+    // An import's reset deletes the table before both parents.
     expect(order.indexOf("status_collections")).toBeGreaterThan(order.indexOf("statuses"));
     expect(order.indexOf("status_collections")).toBeGreaterThan(order.indexOf("collections"));
     expect(header.tables.find((t) => t.name === "status_collections")).toMatchObject({
@@ -2278,7 +2199,6 @@ describe("dump", () => {
     expect(text).not.toContain("_cf_");
     const header = splitDump(text).header as { tables: { name: string }[]; migrations: { name: string }[] };
     expect(header.migrations.map((m) => m.name)).toEqual(MIGRATION_NAMES);
-    // Parents come before children; sqlite_sequence is last.
     const order = header.tables.map((t) => t.name);
     expect(order.indexOf("accounts")).toBeLessThan(order.indexOf("local_accounts"));
     expect(order.indexOf("statuses")).toBeLessThan(order.indexOf("status_tags"));
@@ -2299,7 +2219,6 @@ describe("dump", () => {
       if (!next.ok) throw new Error(next.message);
       step++;
       if (step === 4) {
-        // The response is lost: the caller still holds the old cursor and asks again.
         const again = await source.dumpNext(BUILD, cursor, 2048);
         if (!again.ok) throw new Error(again.message);
         expect(again.chunk).toEqual(next.chunk);
@@ -2365,12 +2284,11 @@ describe("dump", () => {
       expect(await state.storage.getAlarm()).toBeGreaterThan(Date.now() + 60_000);
     });
     expect(await store.dumpFinish(BUILD, started.cursor, true)).toMatchObject({ ok: true });
-    // Finishing the dump schedules the deferred upgrade right away instead of after the lease (it may have run).
+    // Finishing the dump schedules the deferred upgrade at once instead of after the lease.
     await runInDurableObject(store, async (_instance, state) => {
       const alarm = await state.storage.getAlarm();
       expect(alarm === null || alarm <= Date.now() + 1000).toBe(true);
     });
-    // One step per alarm invocation, each scheduling the next, until the last deletes the alarm.
     await driveUpgrade(store);
     expect(await store.health(BUILD)).toMatchObject({ schema: { status: "current" }, readonly: false });
   });
@@ -2412,10 +2330,8 @@ describe("import", () => {
       digest = new Sha256().update(digest).update(chunk).hex();
     }
 
-    // The client restarts: begin with the same header resumes the same import.
     const resumed = await target.importBegin(BUILD, ACCESS, splitDump(text).header);
     expect(resumed).toMatchObject({ ok: true, resumed: true, progress: { id, lastSeq: 3, digest } });
-    // A chunk sent twice is reported, not applied twice.
     expect(await target.importChunk(BUILD, ACCESS, id, 3, chunks[2]!)).toMatchObject({ ok: true, duplicate: true });
     expect(await target.importChunk(BUILD, ACCESS, id, 5, chunks[4]!)).toMatchObject({
       ok: false,
@@ -2441,7 +2357,6 @@ describe("import", () => {
       const faulty = admin(state, {
         inject: (point, sql) => {
           if (point === "import-chunk-in-transaction") {
-            // A write that is not part of the dump, committed with the chunk.
             sql.exec("INSERT INTO instance_settings (name, value) VALUES ('stray', 'x')");
           }
           if (point === "import-chunk-after-commit") {
@@ -2452,7 +2367,6 @@ describe("import", () => {
       const result = await faulty.importChunk(BUILD, ACCESS, id, 1, chunks[0]!);
       expect(result).toMatchObject({ ok: false, code: "chunk-failed", applied: true, progress: { lastSeq: 1 } });
     });
-    // The client trusted the re-read progress and continues with chunk 2.
     for (const [i, chunk] of chunks.entries()) {
       if (i >= 1) {
         expect(await target.importChunk(BUILD, ACCESS, id, i + 1, chunk)).toMatchObject({ ok: true });
@@ -2462,10 +2376,8 @@ describe("import", () => {
     expect(report).toMatchObject({ ok: false });
     expect(report?.problems.join("\n")).toMatch(/instance_settings/);
     expect(await target.importProgress(BUILD, ACCESS)).toMatchObject({ progress: { state: "failed" } });
-    // A failed import keeps the Store closed.
     expect(toStoreUnavailable(await rejectionOf(target.setupState(BUILD)))?.reason).toBe("import-in-progress");
 
-    // Restart from scratch: the reset deletes the imported rows; the schema and the configuration stay.
     const reset = await resetImport(target, id);
     expect(reset).toMatchObject({ ok: true, done: true });
     expect(await target.importProgress(BUILD, ACCESS)).toEqual({ progress: null });
@@ -2497,7 +2409,6 @@ describe("import", () => {
     const { text } = await dumpViaRpc(await seeded(0));
     const header = splitDump(text).header as { migrations: { checksum: string }[]; tables: { columns: string[] }[] };
 
-    // An admin of the Store (Access authority is checked against its configuration) still needs an empty Store.
     const withData = await seeded(0);
     await ensureAdmin(withData);
     expect(await withData.importBegin(BUILD, ACCESS, header)).toMatchObject({ code: "not-empty" });
@@ -2529,7 +2440,6 @@ describe("import", () => {
       ok: false,
       code: "state-not-allowed",
     });
-    // Not a list, a repeated id, more ids than publication announces.
     for (const value of [
       { id: "1" },
       ["1", "2", "1"],
@@ -2546,8 +2456,7 @@ describe("import", () => {
     expect(await target.importProgress(BUILD, ACCESS)).toMatchObject({ progress: { lastSeq: 0, statements: 0 } });
   });
 
-  // A dump written before profile_updates was restorable declares only last_local_id: it is accepted, and holds to
-  // what it declares. A dump declaring a name this Store does not restore is refused.
+  // A dump written before profile_updates was restorable declares only last_local_id.
   it("accepts a dump that restores fewer kopje_state names, and only those", async () => {
     const { text } = await dumpViaRpc(await seeded(0));
     const header = splitDump(text).header as { tables: TableSpec[] };
@@ -2581,7 +2490,6 @@ describe("import", () => {
     expect(await target.importChunk(BUILD, ACCESS, id, 1, last)).toMatchObject({ ok: true });
   });
 
-  // A reset names its import; a serving Store has none, so there is nothing a reset could apply to.
   it("refuses to reset a serving Store", async () => {
     const store = await seeded(0);
     await ensureAdmin(store);
@@ -2600,7 +2508,6 @@ describe("import", () => {
     await setAccess(configured);
     expect(await configured.adminGate(BUILD)).toMatchObject({ bootstrap: false });
 
-    // The dump brings Access settings; they never authorize anyone, and the target's own (none) come back.
     const source = await seeded(0);
     await setAccess(source);
     const { text } = await dumpViaRpc(source);
@@ -2622,9 +2529,8 @@ describe("import", () => {
   });
 });
 
-// RES-6, DATA-3: an import call's work follows what it writes, not the bytes it receives. A link statement is short,
-// but SQLite rewrites the whole row it changes, so links are staged with their chunk and applied in verify steps
-// bounded by the bytes they rewrite; a chunk is bounded by statements as well as bytes.
+// RES-6, DATA-3: SQLite rewrites the whole row a link statement changes, so links are staged with their chunk and
+// applied in verify steps bounded by the bytes they rewrite.
 describe("import work per call", () => {
   const ROW = 300_000;
 
@@ -2632,7 +2538,6 @@ describe("import work per call", () => {
     return String(130_000_000_000_000_000n + BigInt(n));
   }
 
-  // A source whose replies are large rows that all need a link on import.
   async function largeReplies(replies: number): Promise<StoreStub> {
     const source = await seeded(0);
     await runInDurableObject(source, (_instance, state) => {
@@ -2677,11 +2582,9 @@ describe("import work per call", () => {
     for (const [i, chunk] of (await importChunks(text, 1 << 20)).entries()) {
       expect(await target.importChunk(BUILD, ACCESS, id, i + 1, chunk)).toMatchObject({ ok: true });
     }
-    // No chunk rewrote a row for a link.
     expect(await linkedReplies(target)).toBe(0);
     expect(await target.importFinish(BUILD, ACCESS, id, splitDump(text).trailer)).toMatchObject({ ok: true });
 
-    // Each step stops after the row that brings its rewritten bytes to the budget: two rows of ROW bytes here.
     const budget = ROW + ROW / 2;
     await runInDurableObject(target, async (_instance, state) => {
       const linkedNow = () =>
@@ -2717,7 +2620,6 @@ describe("import work per call", () => {
       expect(await target.importChunk(BUILD, ACCESS, id, i + 1, chunk)).toMatchObject({ ok: true });
     }
     await runInDurableObject(target, (_instance, state) => {
-      // Counts the staged links each query hands over.
       const batches: number[] = [];
       const sql = new Proxy(state.storage.sql, {
         get(target, property) {
@@ -2737,7 +2639,6 @@ describe("import work per call", () => {
         },
       });
       const tables = (splitDump(text).header as { tables: TableSpec[] }).tables;
-      // The budget is one large row: after it the step reads nothing more.
       expect(applyStagedLinks(sql, tables, ROW, MAX_IMPORT_CHUNK_STATEMENTS)).toBe(true);
       expect(Math.max(...batches)).toBe(1);
       const linked = state.storage.sql
@@ -2781,8 +2682,7 @@ describe("import work per call", () => {
 
   it("refuses verification when a staged link breaks a constraint", async () => {
     const { text } = await dumpViaRpc(await seeded(0));
-    // The reply's link also makes it a boost, which its CHECK forbids. The trailer's body fields follow the edit, so
-    // the import reaches verification.
+    // The trailer's body fields follow the edit, so the import reaches verification.
     const reply = /^UPDATE "statuses" SET "reblog_of_id"=NULL,"in_reply_to_id"=('\d+') /m.exec(text);
     if (reply === null) throw new Error("no reply link in the dump");
     const edited = text.replace(reply[0], reply[0].replace('"reblog_of_id"=NULL', `"reblog_of_id"=${reply[1]}`));
@@ -2841,7 +2741,6 @@ describe("maintenance flag", () => {
   });
 });
 
-// Runs the Store's alarm until none is set: an upgrade's steps, one per invocation.
 async function driveUpgrade(store: StoreStub): Promise<void> {
   for (let n = 0; n < 1000; n += 1) {
     if (!(await runDurableObjectAlarm(store))) {
@@ -2907,8 +2806,7 @@ describe("read-only SQL", () => {
   });
 });
 
-// ID-5: a local account whose username is the Store's domain, in any case, would hold the instance actor's
-// WebFinger handle. The import is verified against the domain the Store keeps (configuration is never imported).
+// ID-5. Configuration is never imported, so the domain is the Store's own.
 describe("a local username that is the instance domain", () => {
   async function restoreInto(domain: string, username: string) {
     const source = await seeded(0);
@@ -2966,8 +2864,7 @@ describe("a local username that is the instance domain", () => {
 describe("a boost of a boost (#1247)", () => {
   const seededId = (n: number) => String(110_000_000_000_000_000n + BigInt(n));
 
-  // A chain no writer makes, beside seedStore's boost B (12) of its parent (11): `after`, a status C boosting B, its
-  // row (and so its link) after B's; `before`, B boosting a new boost C of the parent, B's row before C's.
+  // A chain no writer makes, beside seedStore's boost B (12) of its parent (11).
   async function chained(order: "after" | "before"): Promise<StoreStub> {
     const source = await seeded();
     await runInDurableObject(source, (_instance, state) => {
@@ -2991,8 +2888,6 @@ describe("a boost of a boost (#1247)", () => {
     async (order) => {
       const source = await chained(order);
       const { text } = await dumpViaRpc(source, 4096);
-      // The links come in the dump's row order, each naming its row's key last: the chained boost's (the child's)
-      // after its target's, or before it.
       const child = order === "after" ? seededId(20) : seededId(12);
       const target = order === "after" ? seededId(12) : seededId(20);
       const keys = text
@@ -3005,7 +2900,6 @@ describe("a boost of a boost (#1247)", () => {
       await copyConfig(source, into);
       const { id, report } = await importViaRpc(into, text);
       expect(report).toMatchObject({ ok: false, problems: [expect.stringContaining("a boost of a boost")] });
-      // The import failed: verifying again gives the same report.
       expect(await into.importVerify(BUILD, ACCESS, id)).toMatchObject({ ok: true, done: true, report: { ok: false } });
     },
   );
@@ -3049,8 +2943,6 @@ describe("a boost of a boost (#1247)", () => {
       expect(await target.importChunk(BUILD, ACCESS, id, ++seq, chunk)).toMatchObject({ ok: true });
     }
     expect(await target.importFinish(BUILD, ACCESS, id, splitDump(text).trailer)).toMatchObject({ ok: true });
-    // Production verification (StoreAdmin.importVerify) over a SQL handle that records each statement's cursor, a
-    // small step per call so the statuses span several calls.
     type Seen = { query: string; params: SqlStorageValue[]; cursor: SqlStorageCursor<Record<string, SqlStorageValue>> };
     const calls = await runInDurableObject(target, async (_instance, state) => {
       const seen: Seen[] = [];
@@ -3081,8 +2973,7 @@ describe("a boost of a boost (#1247)", () => {
         expect(step).toMatchObject({ ok: true });
         const scan = seen.filter((s) => /FROM "statuses"/.test(s.query));
         const lookups = seen.filter((s) => s.query.startsWith("SELECT 1 AS x FROM statuses WHERE id = "));
-        // Any other statement over statuses but the links' updates (applied first, before the scan): the table named
-        // after FROM, JOIN, INTO or UPDATE, not a column of that name (annual_reports.statuses).
+        // annual_reports.statuses is a column, not the table.
         const other = seen.filter(
           (s) =>
             /\b(?:FROM|JOIN|INTO|UPDATE)\s+"?statuses\b/i.test(s.query) &&
@@ -3113,11 +3004,9 @@ describe("a boost of a boost (#1247)", () => {
       return out;
     });
     const checking = calls.filter((c) => c.lookups > 0);
-    // Every boost's target was sought once, over several calls.
     expect(calls.reduce((n, c) => n + c.lookups, 0)).toBe(boosts + 1);
     expect(checking.length).toBeGreaterThan(2);
     for (const call of checking) {
-      // A seek by the primary key, one row each, no more seeks than the statuses rows the call scanned.
       expect(call.plan).toMatch(/SEARCH statuses USING (?:INDEX sqlite_autoindex_statuses_1|PRIMARY KEY) \(id=\?\)/);
       expect(call.lookups).toBeLessThanOrEqual(call.scanned);
       expect(call.lookupRows).toBeLessThanOrEqual(call.lookups);

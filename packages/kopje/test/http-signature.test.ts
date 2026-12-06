@@ -5,10 +5,8 @@ import { describe, expect, it } from "vitest";
 import { createKeyring } from "../src/security/keyring";
 import { LEGACY, LEGACY_EMPTY_KEK, verifyCavage } from "./federation-helpers";
 
-// Signing and verification checked against Fedify's verifier and fixed vectors. Fedify reports a key it could not
-// resolve as invalidSignature (fetchKey returns no key). A bare key document such as { "@context": security/v1,
-// "type": "Key" } fails to parse ("Invalid type: Key"), which is why an earlier test saw a valid signature rejected.
-// Every case here serves what Mastodon serves: an actor with the key embedded under publicKey.
+// Checked against Fedify's verifier and fixed vectors. Fedify reports a key it could not resolve as invalidSignature,
+// and a bare key document ({ "type": "Key" }) fails to parse, so every case serves the key embedded as Mastodon does.
 
 const ACTOR = "https://social.example/ap/users/alice";
 const KEY_ID = new URL(`${ACTOR}#main-key`);

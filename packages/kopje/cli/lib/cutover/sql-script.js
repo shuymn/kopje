@@ -16,9 +16,8 @@ export class ExportError extends Error {
   }
 }
 
-// D1's own tables: _cf_* and d1_kv, which D1 creates in a database by itself. They hold none of the instance's data,
-// so the export leaves them out (fingerprint.js, TABLES_SQL) and the fingerprint and the conversion ignore them in an
-// export that has them.
+// D1's own tables (_cf_* and d1_kv) hold no instance data: the export leaves them out (TABLES_SQL), and the
+// fingerprint and the conversion ignore them where an export has them.
 /** @param {string} name */
 export function isPlatformTable(name) {
   return name.startsWith("_cf_") || name === "d1_kv";
@@ -130,10 +129,9 @@ export function quoteIdentifier(name) {
 
 /** @typedef {null | bigint | number | string | Uint8Array} Value */
 
-// Bounds on decoded data. SQLite's .dump writes replace(replace('<text>','\r',char(13)),'\n',char(10)) at most, so two
-// levels of replace are enough; an expansion is sized before it is built. One decoded literal may hold at most 16 Mi
-// UTF-16 units (a Store row is at most 2 MB anyway), and all literals of one pass over an export at most 1 Gi units,
-// the export size limit: a small statement cannot decode into more memory than the export could hold.
+// SQLite's .dump nests replace() at most twice, and an expansion is sized before it is built. One decoded literal
+// holds at most 16 Mi UTF-16 units (a Store row is at most 2 MB), and one pass over an export at most 1 Gi, the export
+// size limit, so a small statement cannot decode into more memory than the export could hold.
 const MAX_REPLACE_DEPTH = 2;
 const MAX_LITERAL_UNITS = 16 * 1024 * 1024;
 const MAX_DECODED_UNITS = 1024 * 1024 * 1024;
@@ -166,7 +164,6 @@ function spend(budget, units) {
 // sqlite_sequence row.
 const SEQUENCE_RESET = "DELETE FROM sqlite_sequence";
 
-// A cursor over one statement.
 class Scanner {
   /**
    * @param {string} text
@@ -292,7 +289,6 @@ function literal(s) {
 }
 
 /**
- * A quoted string at the cursor.
  * @param {Scanner} s
  */
 function quotedString(s) {
@@ -462,8 +458,7 @@ export function parseStatement(statement, budget = decodeBudget()) {
 }
 
 /**
- * A check of the order of one pass over an export's statements (all of its files, in order): the sqlite_sequence
- * reset may appear at most once, and only before that table's rows. Call it with every parsed statement.
+ * The sqlite_sequence reset may appear at most once per pass over an export, and only before that table's rows.
  * @returns {(parsed: Statement) => void}
  */
 export function exportOrder() {
@@ -482,11 +477,9 @@ export function exportOrder() {
 }
 
 /**
- * The DEFAULT, CHECK and generated-column (AS) expressions of a CREATE TABLE statement, each normalized outside string
- * literals (no whitespace or identifier quotes, upper case), so the same definition written with other spacing or
- * quoting compares equal and any other expression does not. A column's expressions are keyed by its name, so the same
- * columns in another order compare equal (ALTER TABLE ADD COLUMN appends a column, wherever another form of its
- * migration put it); the expressions of table constraints keep their order. Comments are left out.
+ * Normalized outside string literals (no whitespace or identifier quotes, upper case) and keyed by column name, so
+ * other spacing, quoting or column order compares equal (ALTER TABLE ADD COLUMN appends a column wherever another form
+ * of its migration put it); table constraints keep their order.
  * @param {string} sql
  * @returns {{ columns: [string, string[]][], constraints: string[] }} columns sorted by name
  */

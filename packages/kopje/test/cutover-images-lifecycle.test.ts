@@ -7,10 +7,7 @@ import { BUILD } from "./helpers";
 import { atStoreTime } from "./media-helpers";
 import { ADMIN_AUD, ADMIN_EMAIL, importViaRpc, setAccess } from "./ops-helpers";
 
-// Images moved out of Cloudflare Images by the cutover (`convert --images`, docs/cutover.md "Media") live by Kopje's
-// own per-row media lifecycle: every row has its own token, files and original, so when two statuses show the same
-// legacy image, deleting one of them with its media removes only that row's objects (test-node/cutover-global-setup.ts
-// converts the fixture whose unlisted status shows the image of the public one again).
+// Images the cutover moved out of Cloudflare Images (docs/cutover.md "Media") follow Kopje's per-row media lifecycle.
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -34,7 +31,6 @@ describe("media moved from Cloudflare Images", () => {
     expect(report).toMatchObject({ ok: true });
     await h.store.publish(BUILD, authority);
 
-    // The objects the runbook puts (originals) and media-rebuild makes (files), for every moved row.
     const rows = await sql<{ id: string; file_token: string; content: string | null }>(
       h.store,
       `SELECT m.id, m.file_token, s.content FROM media_attachments m LEFT JOIN statuses s ON s.id = m.status_id

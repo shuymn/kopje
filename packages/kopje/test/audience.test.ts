@@ -70,7 +70,6 @@ describe("interpretAddressing (Mastodon StatusParser#visibility, ProcessStatus#p
       visibility: "private",
       mentions: [{ accountId: "B", silent: true }],
     });
-    // A direct status delivered to someone not addressed is limited: they may see it, but are not listed.
     expect(interpretAddressing({ ...base, to: [], cc: [], deliveredTo: "B" }).visibility).toBe("limited");
   });
 });
@@ -114,7 +113,6 @@ describe("the recipient rule (recipientsFor, addresses)", () => {
     await remoteFollows(h.store, gone, alice.id);
     await remoteFollows(h.store, await remoteAccount(h.store, "fan", "other.example"), alice.id);
     const first = await post(h, alice, { status: "@gone@gone.example hello" });
-    // Its deletion starts (an inbound Delete of the actor), before the purge removes its follows and mentions.
     await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", new Date(NOW).toISOString(), gone);
 
     await post(h, alice, { status: "a new post" });
@@ -132,7 +130,6 @@ describe("the recipient rule (recipientsFor, addresses)", () => {
       );
       return rows.map((r) => [r.type, r.content, r.inbox_url]);
     };
-    // The first Create was recorded before the deletion started; the new post and the edit do not reach the account.
     const recorded = await targets();
     expect(recorded).toEqual(
       expect.arrayContaining([
@@ -148,8 +145,6 @@ describe("the recipient rule (recipientsFor, addresses)", () => {
       200,
     );
     await settleDeliveries(h.store);
-    // The edit could no longer mention the account, so it is a silent recipient now: the Delete reaches it at its
-    // personal inbox too, and at the shared inbox its Create went to.
     expect((await targets()).filter((t) => t[0] === "Delete").map((t) => t[2])).toEqual([
       "https://gone.example/inbox",
       "https://gone.example/users/gone/inbox",
@@ -287,7 +282,6 @@ describe("canView and the list rule", () => {
     for (const author of [blockedAuthor, mutedAuthor, domainBlocked]) {
       const status = await seedStatus(store, { accountId: author, visibility: "public" });
       expect(await view(store, viewer, status)).toEqual({ show: true, list: false });
-      // A boost of it by someone else is filtered too.
       const booster = await seedAccount(store, { username: `boost${author.slice(-4)}`, domain: "four.example" });
       const boost = await seedStatus(store, { accountId: booster, visibility: "public", reblogOfId: status });
       expect(await view(store, viewer, boost)).toEqual({ show: true, list: false });
@@ -304,7 +298,6 @@ describe("canView and the list rule", () => {
   });
 });
 
-// The ids the presenter accepts (docs/visibility.md, "Status ids the presenter accepts").
 describe("statusReads, the id brands and the presenter guard", () => {
   const NOW_ISO = new Date(NOW).toISOString();
   const PRESENT = { origin: "https://kopje.test" };
@@ -318,15 +311,12 @@ describe("statusReads, the id brands and the presenter guard", () => {
     return { store, author, booster, original, boost };
   }
 
-  // The reader writes each SELECT's projection (s.id) and puts its rule over that same `statuses s` as a conjunct of the
-  // SELECT's own WHERE; a caller supplies only the joins, its conditions and the tail.
   it("selects only ids its rule passed, whatever the caller writes around the rule", async () => {
     const { store, author, booster, boost } = await world();
     const hidden = await seedStatus(store, { accountId: author, visibility: "private" });
     await runInDurableObject(store, (_instance, state) => {
       const db = new Db(state.storage.sql);
       const viewer = { accountId: booster, now: NOW_ISO };
-      // `visible` takes no time; `listable` takes it at ?4.
       const read = statusReads(viewer, { viewer: "?1" });
       const timed = statusReads(viewer, { viewer: "?1", now: "?4" });
       const ids = (rows: { id: string }[]) => rows.map((row) => row.id).toSorted();
@@ -334,20 +324,16 @@ describe("statusReads, the id brands and the presenter guard", () => {
       const both = { where: "s.id IN (?2, ?3)" };
       expect(ids(read.select(db, "visible", both, ...params))).toEqual([boost]);
       expect(ids(timed.select(db, "listable", both, ...params, NOW_ISO))).toEqual([boost]);
-      // A condition with OR stays inside its own parentheses.
       expect(ids(read.select(db, "visible", { where: "s.id = ?3 OR 1" }, ...params))).not.toContain(hidden);
-      // A subquery naming another `statuses s` cannot take the rule's place.
       expect(
         ids(read.select(db, "visible", { where: "EXISTS (SELECT 1 FROM statuses s WHERE s.id = ?3)" }, ...params)),
       ).not.toContain(hidden);
-      // A WITH table is read by the conditions or joins only; the id is the joined status's, under the rule.
       const permitted = {
         with: "WITH permitted (id) AS (SELECT ?3)",
         from: "permitted p JOIN",
         join: "ON s.id = p.id",
       };
       expect(read.select(db, "visible", permitted, ...params)).toEqual([]);
-      // Every branch of a union is a ruled SELECT of the id alone (a branch takes no columns).
       const union = (branches: { where: string }[]) =>
         ids(read.union(db, "visible", { all: true, branches, tail: "ORDER BY id" }, ...params));
       expect(union([{ where: "s.id = ?2" }, { where: "s.id = ?3" }])).toEqual([boost]);
@@ -360,13 +346,11 @@ describe("statusReads, the id brands and the presenter guard", () => {
           ...params,
         ),
       ).toEqual([{ id: boost }]);
-      // Another viewer or time in the rule's parameters.
       const bound = "a status query must bind the viewer's account id and time";
       expect(() => read.select(db, "visible", both, null, boost, hidden)).toThrow(bound);
       expect(() => timed.select(db, "listable", both, booster, boost, hidden, "2026-10-13T00:00:00.000Z")).toThrow(
         bound,
       );
-      // A reader without a time has no rule that needs one.
       expect(() => statusReads(null, { viewer: "?1" }).select(db, "listable", both, null, boost, hidden)).toThrow(
         "this rule needs the time of the read",
       );
@@ -398,7 +382,6 @@ describe("statusReads, the id brands and the presenter guard", () => {
           NOW_ISO,
         ),
       ).toThrow(`${named} status_id`);
-      // A WITH table named like a table the reader or the rule reads does not replace it.
       const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
       const statuses = `WITH statuses (id, account_id, visibility, reblog_of_id) AS (
 				SELECT ?3, account_id, visibility, reblog_of_id FROM main.statuses WHERE id = ?2)`;
@@ -415,7 +398,6 @@ describe("statusReads, the id brands and the presenter guard", () => {
     await block(store, author, booster);
     await runInDurableObject(store, (_instance, state) => {
       const db = new Db(state.storage.sql);
-      // The boost row by itself passes the rule for its author; its original does not.
       const read = statusReads({ accountId: booster, now: NOW_ISO }, { viewer: "?1" });
       const rows = read.select(db, "visible", { where: "s.id = ?2" }, booster, boost);
       expect(rows.map((row) => row.id)).toEqual([boost]);
@@ -425,9 +407,7 @@ describe("statusReads, the id brands and the presenter guard", () => {
       const own = ownStatusId(db, booster, boost);
       expect(own).toBe(boost);
       expect(presentOwnStatus(db, own!, options)).toMatchObject({ id: boost, reblog: null });
-      // Not the viewer's own.
       expect(ownStatusId(db, booster, original)).toBeNull();
-      // The original's author sees both.
       const visible = viewableStatusId(db, author, boost);
       expect(visible).not.toBeNull();
       expect(

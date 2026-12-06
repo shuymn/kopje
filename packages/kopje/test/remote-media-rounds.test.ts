@@ -18,10 +18,6 @@ import { sql } from "./api-helpers";
 import { BUILD, deferred } from "./helpers";
 import { bucketWith, GIF, mediaWorld, PNG, settle } from "./remote-media-helpers";
 
-// The round (federation/remote-media.ts) over the production paths: the Store's calls, the sink, the bucket, with
-// explicit barriers where an actor is held while another commits.
-
-// The Store stub with every call counted by method, and `hook` run before the one named.
 function counted(store: StoreStub, hook?: { method: string; before: (n: number) => Promise<void> }) {
   const calls: string[] = [];
   const stub = new Proxy(store, {
@@ -43,7 +39,6 @@ function counted(store: StoreStub, hook?: { method: string; before: (n: number) 
   return { stub, calls };
 }
 
-// A bucket over the real one whose puts are recorded and may be held.
 function heldBucket(hold?: (key: string) => Promise<void>) {
   const puts: string[] = [];
   const bucket = bucketWith({
@@ -62,7 +57,6 @@ describe("the round, its calls and budgets", () => {
     { timeout: 60_000 },
     async () => {
       const w = await mediaWorld();
-      // Both lanes full: profile images, and attachments of statuses (a buffered image each, with its still).
       for (let i = 0; i < LANE0_CLAIMS; i++) {
         const a = await w.remote({ avatar: `https://files.example/g${i}.gif` });
         w.serve(a.avatar!, GIF);
@@ -80,8 +74,6 @@ describe("the round, its calls and budgets", () => {
       expect(out).toMatchObject({ claimed: claims, stored: claims });
       const own = calls.filter((call) => call !== "webHopRefused");
       const count = (method: string) => own.filter((call) => call === method).length;
-      // The maintenance, the orphan sweep's lookup (due on the first round), the claim, and per file two admissions and
-      // a record; no deletion or validation was due.
       expect({
         maintain: count("maintainRemoteMedia"),
         orphans: count("remoteMediaOrphans"),
@@ -99,7 +91,6 @@ describe("the round, its calls and budgets", () => {
       });
       expect(own.length).toBeLessThanOrEqual(REMOTE_MEDIA_OWN_STORE_CALLS);
       expect(REMOTE_MEDIA_OWN_STORE_CALLS).toBe(96);
-      // Each file's one hop is admitted before and after its DNS check.
       expect(calls.filter((call) => call === "webHopRefused")).toHaveLength(2 * claims);
       expect(puts).toHaveLength(REMOTE_MEDIA_PUTS);
       await w.exact();
@@ -121,7 +112,6 @@ describe("the round, its calls and budgets", () => {
     });
     try {
       const out = await w.round({ store: () => stub });
-      // The record is refused too (a write in maintenance): the reservation stays, to be doomed by its expiry.
       expect(out).toMatchObject({ claimed: 1, stored: 0 });
       expect(calls.filter((call) => call === "admitRemoteMedia")).toHaveLength(2);
       const [object] = await w.objects();
@@ -171,7 +161,6 @@ describe("the round, its calls and budgets", () => {
     for (let i = 0; i < 6; i++) {
       accounts.push(await w.remote());
     }
-    // The first file's put is held past its budget; the next two files are held in their fetch until it is given up.
     const gate = deferred();
     const { bucket, puts } = heldBucket(async () => {
       if (puts.length === 1) {
@@ -215,7 +204,6 @@ describe("the round, its calls and budgets", () => {
 });
 
 describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
-  // The account's purge as the job runs it, one batch a transaction, until nothing remains.
   async function purge(w: Awaited<ReturnType<typeof mediaWorld>>, uri: string) {
     const batches: { slots: number; account: boolean; nulled: number }[] = [];
     for (let more = true; more;) {
@@ -242,7 +230,6 @@ describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
     const [uri] = (await sql<{ uri: string }>(w.t.store, "SELECT uri FROM accounts WHERE id = ?", a.id)).map(
       (r) => r.uri,
     );
-    // One stored object (the round's) and one reserved one (a claim whose record never came).
     w.serve(a.avatar!, PNG);
     await sql(w.t.store, "UPDATE remote_media SET due_at = NULL, failed_at = 1 WHERE kind = 'header'");
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = pending - 1");
@@ -256,7 +243,6 @@ describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
     const batches = await purge(w, uri!);
     expect(batches.at(-1)).toEqual({ slots: 0, account: false, nulled: 0 });
     expect(batches.every((batch) => batch.nulled === 0)).toBe(true);
-    // The account row stays while a slot remains.
     expect(batches.filter((batch) => batch.slots > 0).every((batch) => batch.account)).toBe(true);
     expect((await w.objects()).every((o) => o.state === "doomed")).toBe(true);
     await w.exact();
@@ -268,8 +254,6 @@ describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
     const [uri] = (await sql<{ uri: string }>(w.t.store, "SELECT uri FROM accounts WHERE id = ?", a.id)).map(
       (r) => r.uri,
     );
-    // More slots of the account than one batch can retire, each failed (no object, nothing pending): attachments of
-    // its statuses, which the purge retires as it does its profile images.
     const slots = PURGE_BATCH + 100;
     await sql(
       w.t.store,
@@ -280,7 +264,6 @@ describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
       a.id,
       slots,
     );
-    // Its follows both ways, which the purge's next step would delete with what the batch has left.
     const local = (await sql<{ id: string }>(w.t.store, "SELECT account_id AS id FROM local_accounts LIMIT 1"))[0]!.id;
     await sql(
       w.t.store,
@@ -297,7 +280,6 @@ describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
         "SELECT count(*) AS n FROM follows WHERE account_id = ?1 OR target_account_id = ?1",
         a.id,
       ).then((rows) => rows[0]!.n);
-    // The first batch runs out mid-retirement: slots remain, and nothing else of the account was written.
     const first = await w.db((d: Db) => {
       const more = purgeBatch(d, uri!, w.clock.now);
       return { more, slots: d.first<{ n: number }>("SELECT count(*) AS n FROM remote_media")!.n };
@@ -322,7 +304,6 @@ describe("the purge of an account's slots (inbox.ts purgeBatch)", () => {
       column: "account_id",
       retire: true,
     });
-    // A slot that appears after the retire step, before the reference loop: written by the purge's first step.
     await sql(
       w.t.store,
       `CREATE TRIGGER test_late_slot AFTER DELETE ON account_notes BEGIN

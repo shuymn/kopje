@@ -36,15 +36,12 @@ import { contexts } from "./quote-helpers";
 import { type PlannedStatement, plannedSql, remoteAccounts, scansOf, staleStatistics } from "./read-helpers";
 import { staleAuthorWorld } from "./stale-author-helpers";
 
-// ID-1's revision fence (domain/remote-actors.ts DocumentRevision): a remote actor's document is stored only while the
-// revision read before it was fetched still holds, so a snapshot fetched before another store committed never replaces
-// it, whether it is replayed in a later Store round or delayed before the first. Each race holds one request at a fetch
-// (RemoteWeb.hold) while the other commits through the real inbox and Store.
+// ID-1's revision fence (domain/remote-actors.ts DocumentRevision): a snapshot fetched before another store committed
+// never replaces it.
 
 const iso = (at: number) => new Date(at).toISOString();
 
-// The fetches a test holds and the requests it leaves running, released and settled after each test, also when an
-// assertion failed before the test released them (docs/engineering.md, "Tests").
+// Released and settled after each test, also when an assertion failed first (docs/engineering.md, "Tests").
 const holds: { release: () => void }[] = [];
 const outstanding: Promise<unknown>[] = [];
 afterEach(async () => {
@@ -87,7 +84,6 @@ const keys = (t: Setup, uri: string) =>
 		WHERE a.uri = ? ORDER BY k.key_id`,
     uri,
   );
-// The stored key `keyId` (all of the actor's, when none is named) listed a day ago: its next use fetches the document.
 const expire = (t: Setup, uri: string, keyId?: string) =>
   sql(
     t.store,
@@ -98,7 +94,6 @@ const expire = (t: Setup, uri: string, keyId?: string) =>
     keyId ?? null,
   );
 
-// A minimal remote actor document of `uri`, as the Store receives one.
 const documentOf = (uri: string): RemoteActorInput => ({
   ...actorDefaults(),
   uri,
@@ -107,7 +102,6 @@ const documentOf = (uri: string): RemoteActorInput => ({
   inboxUrl: `${uri}/inbox`,
 });
 
-// carol's document on another server served with avatar `n`; extra replaces any other property.
 function carolAt(t: Setup, n: number, extra: Record<string, unknown> = {}) {
   return mastodonActor(t.web, "carol", {
     origin: OTHER,
@@ -116,7 +110,6 @@ function carolAt(t: Setup, n: number, extra: Record<string, unknown> = {}) {
   });
 }
 
-// bob's document served with avatar `n` and key `key`; extra replaces any other property.
 function bobAt(t: Setup, n: number, key = 0, extra: Record<string, unknown> = {}) {
   return mastodonActor(t.web, "bob", {
     key,
@@ -131,8 +124,7 @@ const updateOf = (actor: TestActor) => ({
   actor: actor.uri,
   object: actor.document,
 });
-// An Update(Person) naming its actor by URI (Mastodon's dereference_object!): it fetches the actor's document whatever
-// its key, where one embedding the document fetches only for its key (test/inbox-actor-update.test.ts).
+// Mastodon's dereference_object!: naming its actor by URI, it fetches the actor's document whatever its key.
 const fetchingUpdateOf = (actor: TestActor) => ({ ...updateOf(actor), object: actor.uri });
 const followOf = (actor: TestActor) => ({
   "@context": AS,
@@ -152,7 +144,6 @@ const boosted = async (t: Setup, uri: string) =>
     )
   )[0]!.n === 1;
 
-// bob's key listed by reference: the key's own document, at its own URL.
 function referencedKey(t: Setup, bob: TestActor, url: string): TestActor {
   t.web.serve(bob.uri, { ...bob.document, publicKey: url });
   t.web.serve(url, {
@@ -175,7 +166,6 @@ describe("a document replayed in a later Store round (ID-1)", () => {
       const served = (actor: TestActor) => (form === "embedded" ? actor : referencedKey(t, actor, keyUrl));
       const bob = served(await bobAt(t, 1));
       await followed(t, bob);
-      // The stored key a day old, so the boost fetches bob's document (input.actor is not null).
       await expire(t, bob.uri);
       const erin = await mastodonActor(t.web, "erin", { origin: OTHER, key: 3 });
       const note = mastodonNote(erin);
@@ -184,10 +174,8 @@ describe("a document replayed in a later Store round (ID-1)", () => {
       t.web.fetched.length = 0;
       const a = track(t.post(bob, announce(bob, note.id)));
       await original.reached;
-      // Round 0 stored the document it fetched, and answered that it needs the original.
       expect(t.web.fetched).toContain(bob.uri);
       expect(await keys(t, bob.uri)).toEqual([{ key_id: bob.keyId, pem: bob.pem, fetched_at: NOW }]);
-      // bob rotates his key under the same id, and his Update commits between A's rounds.
       const rotated = served(await bobAt(t, 2, 4));
       clock.now = NOW + 1;
       expect(await t.post(rotated, updateOf(rotated))).toBe(202);
@@ -197,7 +185,6 @@ describe("a document replayed in a later Store round (ID-1)", () => {
       expect(await boosted(t, note.id)).toBe(true);
       expect(await row(t, bob.uri)).toMatchObject({ avatar_url: avatar(2), fetched_at: iso(NOW + 1) });
       expect(await keys(t, bob.uri)).toEqual([{ key_id: bob.keyId, pem: rotated.pem, fetched_at: NOW + 1 }]);
-      // The rotated-out key is not trusted again.
       expect(await t.post(bob, followOf(bob))).toBe(401);
     },
   );
@@ -220,7 +207,6 @@ describe("a document fetched before another store committed (ID-1)", () => {
       target: carol.uri,
     };
     const a = track(t.post(bob, move));
-    // A fetched bob's document (v1) before the Move target, and nothing is stored yet.
     await target.reached;
     const rotated = await bobAt(t, 2, 4);
     expect(await t.post(rotated, updateOf(rotated))).toBe(202);
@@ -246,7 +232,6 @@ describe("a document fetched before another store committed (ID-1)", () => {
         await sql(t.store, "UPDATE accounts SET document_revision = ? WHERE uri = ?", imported, bob.uri);
       }
       const before = (await row(t, bob.uri)).document_revision;
-      // A's Update fetches v2 and is held; B's Update, which read the same revision, fetches v3 and is held too.
       await bobAt(t, 2);
       const first = hold(t, bob.uri, { snapshot: true });
       const a = track(t.post(bob, fetchingUpdateOf(bob)));
@@ -263,7 +248,6 @@ describe("a document fetched before another store committed (ID-1)", () => {
       second.release();
       expect(await b).toBe(503);
       expect(await row(t, bob.uri)).toEqual(stored);
-      // The retry fetches the current document and stores it.
       expect(await t.post(bob, fetchingUpdateOf(bob))).toBe(202);
       expect((await row(t, bob.uri)).avatar_url).toBe(avatar(3));
     },
@@ -284,12 +268,10 @@ describe("a document fetched before another store committed (ID-1)", () => {
     const bobSecond: TestActor = { ...bob, keyId: `${bob.uri}#second-key`, privateKey: second.privateKey };
     await followed(t, bob);
     expect((await keys(t, bob.uri)).length).toBe(2);
-    // A signs with the second key, a day old: it fetches bob's document (without movedTo) and is held there.
     await expire(t, bob.uri, bobSecond.keyId);
     const fetch = hold(t, bob.uri, { snapshot: true });
     const a = track(t.post(bobSecond, followOf(bobSecond)));
     await fetch.reached;
-    // B, a Move signed with the fresh main key, stores no document of bob (input.actor is null).
     const carol = await carolAt(t, 1, { alsoKnownAs: [bob.uri] });
     const move = {
       "@context": AS,
@@ -306,7 +288,6 @@ describe("a document fetched before another store committed (ID-1)", () => {
     expect(moved.document_revision).not.toBe(revision);
     fetch.release();
     expect(await a).toBe(202);
-    // A applied with the stored row: its follow is recorded, and the move stands.
     expect(
       await sql(
         t.store,
@@ -389,11 +370,9 @@ describe("a document fetched before another store committed (ID-1)", () => {
         new URL(carol.keyId),
         { contextLoader: contexts },
       );
-    // Under the actor's revision, carol's document fetched for her proof is stored.
     await carolAt(t, 2);
     expect(await t.post(dan, await deletion())).toBe(202);
     expect((await row(t, carol.uri)).avatar_url).toBe(`${OTHER}/avatars/carol-2.png`);
-    // One fetched before her own Update committed is not.
     await carolAt(t, 3);
     const fetch = hold(t, carol.uri, { snapshot: true });
     const relayed = track(t.post(dan, await deletion()));
@@ -441,7 +420,6 @@ describe("the Move target and search resolution (ID-1, ID-4)", () => {
     const t = await setup();
     const carol = await carolAt(t, 1);
     await followed(t, carol);
-    // The stored handle differs from carol's claim, so each store of her document confirms it by WebFinger (D4).
     await sql(t.store, "UPDATE accounts SET username = 'carol0' WHERE uri = ?", carol.uri);
     await carolAt(t, 2);
     const webfinger = hold(
@@ -469,9 +447,6 @@ describe("the Move target and search resolution (ID-1, ID-4)", () => {
     const t = await setup();
     const bob = await bobAt(t, 1);
     await followed(t, bob);
-    // bob's profile URL serves his document too. The search probes it (it is no stored actor's id, which would be
-    // resolved without a probe, resolve.ts resolveUrl); the probe answers the document before the rotation, and is
-    // held.
     const profile = `${MASTODON}/@bob`;
     t.web.serve(profile, bob.document);
     const probe = hold(t, profile, { snapshot: true });
@@ -489,7 +464,6 @@ describe("the Move target and search resolution (ID-1, ID-4)", () => {
     const found = await search;
     expect(found.status).toBe(200);
     expect(found.body.accounts.map((a) => a.id)).toEqual([await accountId(t.store, bob.uri)]);
-    // The actor document was fetched at its id after the revision was read (then the declared domain's WebFinger).
     expect(t.web.fetched.filter((url) => !url.includes("/.well-known/"))).toEqual([profile, bob.uri]);
     expect(updated.avatar_url).toBe(avatar(2));
     expect((await row(t, bob.uri)).avatar_url).toBe(avatar(2));
@@ -524,13 +498,11 @@ describe("the Move target and search resolution (ID-1, ID-4)", () => {
 describe("the stale-author refresh (ID-1, ID-4)", () => {
   it("keeps a Move committed while a boosted original’s stale author was refetched", async () => {
     const { t, bob, erin } = await staleAuthorWorld();
-    // erin's refetch answers her document as it was before the Move (no movedTo), and is held.
     const refresh = hold(t, erin.uri, { snapshot: true });
     const note = mastodonNote(erin);
     t.web.serve(note.id, { "@context": AS, ...note });
     const boost = track(t.post(bob, announce(bob, note.id)));
     await refresh.reached;
-    // Her Move, signed with her fresh stored key, stores no document of her and leaves fetched_at as it was.
     const frank = await mastodonActor(t.web, "frank", { origin: OTHER, key: 8, extra: { alsoKnownAs: [erin.uri] } });
     const move = {
       "@context": AS,
@@ -566,10 +538,8 @@ describe("a refresh need after the request fetched the document (ID-1, ID-4)", (
     t.web.serve(bob.uri, keyed(bob.document));
     const bobSecond: TestActor = { ...bob, keyId: `${bob.uri}#second-key`, privateKey: second.privateKey };
     await followed(t, bob);
-    // A stale profile, a fresh main key and a secondary key a day old.
     await sql(t.store, "UPDATE accounts SET fetched_at = ? WHERE uri = ?", iso(NOW - ACCOUNT_STALE_MS), bob.uri);
     await expire(t, bob.uri, bobSecond.keyId);
-    // frank, the Move's target, whom alice blocks: the Move keeps her follow of bob, so his boost still concerns her.
     const frank = await mastodonActor(t.web, "frank", { origin: OTHER, key: 8, extra: { alsoKnownAs: [bob.uri] } });
     await followed(t, frank, DAVE);
     await sql(
@@ -579,14 +549,11 @@ describe("a refresh need after the request fetched the document (ID-1, ID-4)", (
       (await accountId(t.store, frank.uri))!,
       iso(NOW),
     );
-    // A: bob's boost of his own status Kopje does not have, signed with the secondary key. Verifying it fetches his
-    // document (without movedTo) into the request's memo, and that fetch is held.
     const note = mastodonNote(bob);
     t.web.serve(note.id, { "@context": AS, ...note });
     const verification = hold(t, bob.uri, { snapshot: true });
     const a = track(t.post(bobSecond, announce(bobSecond, note.id)));
     await verification.reached;
-    // B: his Move, signed with the fresh main key, stores no document and leaves fetched_at stale.
     const move = {
       "@context": AS,
       id: `${bob.uri}#moves/${nextId()}`,
@@ -601,13 +568,10 @@ describe("a refresh need after the request fetched the document (ID-1, ID-4)", (
       moved_to_account_id: frankId,
       fetched_at: iso(NOW - ACCOUNT_STALE_MS),
     });
-    // From now on he serves his document as it is after the Move.
     t.web.serve(bob.uri, keyed({ ...bob.document, movedTo: frank.uri }));
     t.web.fetched.length = 0;
     verification.release();
     expect(await a).toBe(202);
-    // The sender's own store was superseded; the refresh need refetched his document after reading the revision
-    // instead of taking the one the request fetched before the Move.
     expect(t.web.fetched.filter((url) => url === bob.uri).length).toBeGreaterThanOrEqual(2);
     expect(await boosted(t, note.id)).toBe(true);
     expect(await row(t, bob.uri)).toMatchObject({ moved_to_account_id: frankId, fetched_at: iso(NOW) });
@@ -627,7 +591,6 @@ describe("the actor state reads’ plans (RES-7)", () => {
         const states = [actorState(db, bob.uri), actorState(db, missing)];
         const read = states.map((state) => state.revision);
         const handles = states.map((state) => state.handle);
-        // The comparison in a writing transaction, for both rows: superseded, so nothing is written.
         state.storage.transactionSync(() => {
           const stale = { ...documentOf(bob.uri), displayName: "stale" };
           expect(upsertRemoteActor(db, stale, "https://kopje.test", NOW, (read[0] ?? 0) + 1)).toBe("superseded");

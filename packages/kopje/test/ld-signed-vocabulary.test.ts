@@ -18,13 +18,9 @@ import contextMaps from "./fixtures/ld-signed/context-maps.json";
 import corpus from "./fixtures/ld-signed/corpus.json";
 import forms from "./fixtures/ld-signed/forms.json";
 
-// ldSignedBodyReadable's tables (src/federation/ld-signed-body.ts) are built without JSON-LD processing; here jsonld.js
-// (the copy Fedify resolves) processes Mastodon 4.7.7's full_context and each preloaded context, and the tables must be
-// what that processing gives (ID-1, docs/mastodon-deviations.md "Reading inbound activities").
+// ID-1.
 
 type Json = Record<string, unknown>;
-// The bodies here define names otherwise to hold the tables: they are read under the rules but (5), which refuses any
-// inline definition no real sender writes.
 const SECOND_LAYER: Rules = { senderShapes: false };
 type ActiveContext = Awaited<ReturnType<typeof jsonld.processContext>>;
 
@@ -102,10 +98,7 @@ describe("ldSignedBodyReadable's tables", () => {
     expect(Object.fromEntries(ACTIVITY_VOCABULARY)).toEqual(Object.fromEntries(computed));
   });
 
-  // Whether the preloaded context `url`, processed after ActivityStreams (or before it), keeps the vocabulary: every
-  // ActivityStreams term as ActivityStreams defines it, every other name of the vocabulary with its IRI, every other
-  // name it defines (its scoped contexts' included) an IRI outside the vocabulary's and no keyword, no base, and
-  // ActivityStreams' @vocab. A processing error keeps it too: Mastodon then reads the body as received.
+  // A processing error counts as keeping the vocabulary: Mastodon then reads the body as received.
   async function keeps(url: string, after: boolean): Promise<boolean> {
     const vocabularyIris = new Set(ACTIVITY_VOCABULARY.values());
     const baseline = await process(await initial(), AS);
@@ -159,16 +152,12 @@ describe("ldSignedBodyReadable's tables", () => {
       }
     }
     expect(Object.fromEntries(SIGNED_CONTEXT_URLS)).toEqual(Object.fromEntries(computed));
-    // The two preloaded contexts left out.
     expect(Object.keys(preloadedContexts).filter((url) => url !== AS && !computed.has(url))).toEqual(
       expect.arrayContaining(["http://schema.org/", "https://join-lemmy.org/context.json"]),
     );
     expect(Object.keys(preloadedContexts).length - computed.size).toBe(3);
   });
 
-  // A type given as an IRI of the vocabulary, absolute or over ActivityStreams' prefix: the name Kopje reads it as
-  // (ldSignedReading) is the one jsonld.js's compaction under full_context writes, and any type it writes as an
-  // IRI is read as given.
   it("reads a type given as a vocabulary IRI as jsonld.js's compaction under full_context names it", async () => {
     const context = [AS, "https://w3id.org/security/v1"];
     const { readType } = (await ldSignedReading({ "@context": context }, SECOND_LAYER))!;
@@ -191,11 +180,7 @@ describe("ldSignedBodyReadable's tables", () => {
     expect(named).toContain("QuoteRequest");
   });
 
-  // A name full_context defines that the body's contexts leave undefined, as a member or as a type, is read as the
-  // blank node's name jsonld.js's compaction under full_context writes (`_:QuoteRequest`); a name they define, and one
-  // full_context does not define, keep their own (ldSignedReading's body). Each such name, under the ActivityStreams
-  // and security contexts alone and with full_context's extension object (which leaves the cid and webfinger
-  // contexts' names undefined).
+  // A name only full_context defines is read as the blank node's name its compaction writes (`_:QuoteRequest`).
   it("names each member and type as jsonld.js's compaction under full_context names it", async () => {
     const base = new Set([AS, "https://w3id.org/security/v1"].flatMap((url) => Object.keys(definitions(url))));
     const names = [
@@ -223,14 +208,11 @@ describe("ldSignedBodyReadable's tables", () => {
         actor: "https://mastodon.example/users/bob",
         object: {
           id: "https://mastodon.example/users/bob/statuses/1",
-          // A language map's keys are tags, whatever names they spell.
           summaryMap: { value: "v", quote: "q", toot: "t" },
-          // focalPoint is a list term: the compaction writes it by its name only for a list (its two numbers).
           ...Object.fromEntries(
             tested.map((name) => [name, name === "focalPoint" ? [0.5, -0.5] : "https://mastodon.example/value"]),
           ),
         },
-        // A type named after a list term (focalPoint) the compaction writes as its IRI: no type Kopje reads is one.
         tag: tested.filter((name) => name !== "focalPoint").map((name) => ({ type: name })),
       };
       const compacted = (await jsonld.compact(
@@ -246,15 +228,9 @@ describe("ldSignedBodyReadable's tables", () => {
       expect((read.object as Json).summaryMap).toEqual((compacted.object as Json).summaryMap);
       renamed += types(read).filter((type) => String(type).startsWith("_:")).length;
     }
-    // Each name full_context defines is renamed under the two contexts alone, and the cid and webfinger contexts'
-    // names under the extension object too.
     expect(renamed).toBeGreaterThan(names.length);
   });
 
-  // A name that means in the body what it means in full_context holds only the values the compaction writes under it:
-  // one typed @id no boolean or number, one typed with a datatype no object, a language map only a map that holds a
-  // text, a list only members it takes all of; and `expiration` none, which the compaction writes `expires`. Each name
-  // full_context defines, each given each shape of value, and in an array beside an IRI.
   it("holds a name's values only where jsonld.js's compaction under full_context writes them under it", async () => {
     const names = [
       ...new Set(
@@ -299,7 +275,6 @@ describe("ldSignedBodyReadable's tables", () => {
         kept.set(shape, (kept.get(shape) ?? 0) + (read === undefined ? 0 : 1));
       }
     }
-    // Each shape is written under some names and not others, but a text and a node, which an untyped name takes.
     for (const [shape, count] of kept) {
       expect(count, shape).toBeGreaterThan(0);
     }
@@ -307,10 +282,8 @@ describe("ldSignedBodyReadable's tables", () => {
     expect(kept.get("a node")).toBeLessThan(names.length);
   });
 
-  // A type's own context gives a node's members their meaning in it: in the body, the context the type's name has
-  // there (the data-integrity contexts' DataIntegrityProof, the Multikey and CID contexts' Multikey), and in the
-  // compaction, full_context's for the type (the CID context's Multikey and JsonWebKey). A member is read where both
-  // mean the same by it.
+  // A type's own context gives a node's members their meaning; a member is read where the body's context and
+  // full_context's mean the same by it.
   it("names a typed node's members as jsonld.js's compaction under full_context names them", async () => {
     const proof = {
       type: "DataIntegrityProof",
@@ -350,7 +323,6 @@ describe("ldSignedBodyReadable's tables", () => {
       )) as Json;
       const read = (await ldSignedReading({ ...body, signature: { type: "RsaSignature2017" } }, SECOND_LAYER))!.body
         .object as Json;
-      // Each node wherever the compaction put it (under its member's name or IRI), by its name.
       const nodeNamed = (object: Json, name: string) =>
         Object.values(object)
           .flat()
@@ -367,13 +339,8 @@ describe("ldSignedBodyReadable's tables", () => {
     expect(renamed).toBeGreaterThan(0);
   });
 
-  // A name the body's contexts define otherwise than full_context, here each of its extension object's names but its
-  // namespace prefixes and its list term (focalPoint) and those ActivityStreams defines (which the rules hold to it),
-  // typed @id where full_context leaves it untyped and untyped where it types it @id: Kopje reads none of them but
-  // `sensitive`, as true. The compaction writes none given a value the definition coerces to a literal (an IRI string,
-  // untyped), and so reads it nowhere Kopje does not; given a node (an IRI string, typed @id, or an object with an id)
-  // it still writes the name, where Kopje reads less than Mastodon, but marks a status sensitive as Mastodon does (an
-  // object there is true). Types are read by their IRI, the same in both.
+  // A name the body's contexts define otherwise than full_context: Kopje reads none of them but `sensitive`, as true,
+  // and marks a status sensitive as Mastodon does.
   it("reads no member its context defines otherwise, where jsonld.js's compaction may still write one", async () => {
     const base = new Set([AS, "https://w3id.org/security/v1"].flatMap((url) => Object.keys(definitions(url))));
     const flippable = Object.keys(extension).filter(
@@ -470,9 +437,8 @@ describe("ldSignedBodyReadable's tables", () => {
     expect(Object.fromEntries([...written].toSorted(([a], [b]) => (a < b ? -1 : 1)))).toEqual(FEDIFY_CONTEXT_TERMS);
   });
 
-  // context-maps.json is each Mastodon release's CONTEXT_EXTENSION_MAP from 3.5.0 to 4.3.x (context-maps.rb), whose
-  // parts every serializer writes inline: MASTODON_CONTEXT_TERMS (4.4 to 5.0) holds each definition but the olm
-  // extension, which MASTODON_OLM_TERMS holds, and rule (5) reads a body under each release's whole map.
+  // context-maps.json is each Mastodon release's CONTEXT_EXTENSION_MAP from 3.5.0 to 4.3.x (context-maps.rb);
+  // MASTODON_CONTEXT_TERMS covers 4.4 to 5.0, and MASTODON_OLM_TERMS the olm extension.
   it("every inline definition Mastodon 3.5 to 4.3 writes is one rule (5) admits", () => {
     const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
     const sorted = (value: unknown) =>

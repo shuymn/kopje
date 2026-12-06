@@ -81,11 +81,9 @@ function refusal(input: Uint8Array, types: readonly ImageType[] = ALL) {
   return result.ok ? "accepted" : result.refusal;
 }
 
-// The first RECOGNITION_PREFIX_BYTES bytes of a file, as the streamed sink hands them over.
 const recognize = (file: Uint8Array) =>
   recognizeMedia(file.subarray(0, Math.min(file.length, RECOGNITION_PREFIX_BYTES)), file.length);
 
-// The JPEG with `segments` inserted right before the byte at `at`.
 const insertAt = (jpeg: Uint8Array, at: number, ...segments: Uint8Array[]) =>
   concat(jpeg.subarray(0, at), ...segments, jpeg.subarray(at));
 
@@ -118,7 +116,7 @@ describe("verifyRemoteImage: recognition", () => {
     expect(verified(bytes(AVIF)).animated).toBe(false);
     expect(remoteImageMetadata(bytes(GIF), "image/gif")).toBeNull();
     expect(remoteImageMetadata(bytes(AVIF), "image/avif")).toBeNull();
-    // The shared MEDIA-3 helpers, which only judge re-encoded output, do not know these types.
+    // The shared MEDIA-3 helpers judge re-encoded output only.
     expect(retainedMetadata(bytes(GIF), "image/gif")).toBe("unreadable");
   });
 
@@ -133,13 +131,13 @@ describe("verifyRemoteImage: recognition", () => {
     ] as const) {
       expect(refusal(file), name).toBe("type");
     }
-    // An emoji is PNG, GIF or WebP: a JPEG is refused for it, by its signature, not its name.
+    // By its signature, not its name.
     expect(refusal(bytes(JPEG_ICC), ["image/png", "image/gif", "image/webp"])).toBe("type");
     expect(refusal(bytes(AVIF), ["image/jpeg", "image/png", "image/gif", "image/webp"])).toBe("type");
   });
 
   it("refuses an image past the pixel limit, read from its header, and keeps one at it", () => {
-    // A PNG's IHDR stating 4096 × 4097 pixels, one row past REMOTE_IMAGE_MATRIX_LIMIT (16,777,216 = 4096 × 4096).
+    // One row past REMOTE_IMAGE_MATRIX_LIMIT (4096 × 4096).
     const png = bytes(PNG_PLAIN);
     const view = new DataView(png.buffer);
     view.setUint32(16, 4096);
@@ -148,12 +146,10 @@ describe("verifyRemoteImage: recognition", () => {
     view.setUint32(20, 4097);
     expect(REMOTE_IMAGE_MATRIX_LIMIT).toBe(4096 * 4096);
     expect(refusal(png)).toBe("pixels");
-    // A JPEG's SOF0 stating 5000 × 5000.
     const jpeg = bytes(JPEG_ICC);
     const sof = jpeg.findIndex((b, i) => b === 0xff && jpeg[i + 1] === 0xc0);
     jpeg.set([0x13, 0x88, 0x13, 0x88], sof + 5);
     expect(refusal(jpeg)).toBe("pixels");
-    // A WebP canvas of 2^24 × 6, its frames within it.
     const webp = bytes(ANIMATED_WEBP);
     webp.set([0xff, 0xff, 0xff, 0x05, 0x00, 0x00], 24);
     expect(refusal(webp)).toBe("pixels");
@@ -162,7 +158,6 @@ describe("verifyRemoteImage: recognition", () => {
 
 describe("verifyRemoteImage: the pixel gates of the GIF and AVIF walks (REMOTE_IMAGE_MATRIX_LIMIT)", () => {
   it("refuses a GIF frame past the limit inside a small screen, and keeps one at it", () => {
-    // The image descriptor's width and height (little-endian), the logical screen left as it is.
     const frame = (width: number, height: number) => {
       const gif = bytes(GIF);
       gif.set([width & 0xff, width >> 8, height & 0xff, height >> 8], 13 + 6 + 8 + 5);
@@ -170,13 +165,13 @@ describe("verifyRemoteImage: the pixel gates of the GIF and AVIF walks (REMOTE_I
     };
     expect(refusal(frame(4096, 4096))).toBe("accepted");
     expect(refusal(frame(4096, 4097))).toBe("pixels");
-    // The largest frame a GIF can state, whose area overflows a signed 32-bit product.
+    // Its area overflows a signed 32-bit product.
     expect(refusal(frame(0xffff, 0xffff))).toBe("pixels");
   });
 
   it("refuses an AVIF whose later ispe is past the limit, its first one small, and keeps one at it", async () => {
     const avif = await madeFixture("avif");
-    // A second ispe appended to ipco, after the image's own small one (which verifyRemoteImage's final check reads).
+    // verifyRemoteImage's final check reads the image's own small ispe.
     const secondIspe = (width: number, height: number) => {
       const size = new Uint8Array(8);
       const view = new DataView(size.buffer);
@@ -194,7 +189,6 @@ describe("verifyRemoteImage: JPEG metadata to EOI", () => {
     const progressive = await madeFixture("progressive-jpeg");
     const { sos, eoi } = jpegScans(progressive);
     expect(sos.length).toBeGreaterThan(1);
-    // Byte stuffing in the entropy-coded data.
     expect(progressive.some((b, i) => b === 0xff && progressive[i + 1] === 0x00)).toBe(true);
     const second = sos[1] ?? 0;
     const dirty = concat(
@@ -220,7 +214,6 @@ describe("verifyRemoteImage: JPEG metadata to EOI", () => {
     const result = verified(dirty);
     expect(result.bytes.length).toBeLessThan(original.length);
     expect(remoteImageMetadata(result.bytes, "image/jpeg")).toBeNull();
-    // An independent marker scan: no APP1, APP13, COM or APP3 is left, the ICC profile and every scan are kept.
     const markers = jpegMarkers(result.bytes);
     expect(markers.filter((m) => m === 0xe1 || m === 0xed || m === 0xfe || m === 0xe3)).toEqual([]);
     expect(markers.filter((m) => m === 0xe2)).toHaveLength(1);
@@ -228,21 +221,20 @@ describe("verifyRemoteImage: JPEG metadata to EOI", () => {
     expect(markers.at(-1)).toBe(0xd9);
     expect(result.bytes.at(-2)).toBe(0xff);
     expect(result.bytes.at(-1)).toBe(0xd9);
-    // An independent reader finds no Exif, XMP or IPTC and the same pixels.
     const after = await imageFacts(result.bytes);
     expect(after).toMatchObject({ format: "jpeg", exif: false, xmp: false, iptc: false });
     expect(after?.rgba).toEqual(before?.rgba);
   });
 
   it("walks restart markers and stuffing in the entropy-coded data, and keeps them", async () => {
-    // Levels whose DC codes put a 0xFF byte in the data, so that it is stuffed.
+    // DC codes that put a 0xFF byte in the data, so that it is stuffed.
     const jpeg = restartJpeg([255, 0, 128, 255, 255, 64, 200, 17, 255, 255]);
     expect(jpeg.some((b, i) => b === 0xff && jpeg[i + 1] === 0x00)).toBe(true);
     const restarts = jpeg.filter((b, i) => jpeg[i - 1] === 0xff && b >= 0xd0 && b <= 0xd7).length;
     expect(restarts).toBe(9);
     const decoded = await imageFacts(jpeg);
     expect(decoded).toMatchObject({ format: "jpeg", width: 80, height: 8 });
-    // Fill bytes before each restart marker: the scan goes on through them, and a decoder reads the same pixels.
+    // Fill bytes before each restart marker: a decoder reads the same pixels.
     const padded = restartJpeg([255, 0, 128, 255, 255, 64, 200, 17, 255, 255], 2);
     expect(padded.some((b, i) => b === 0xff && padded[i + 1] === 0xff && padded[i + 2] === 0xff)).toBe(true);
     expect([...verified(padded.slice()).bytes]).toEqual([...padded]);
@@ -266,7 +258,6 @@ describe("verifyRemoteImage: JPEG metadata to EOI", () => {
     const jpeg = bytes(JPEG_ICC);
     expect(refusal(jpeg.subarray(0, jpeg.length - 2))).toBe("malformed");
     expect(refusal(jpeg.subarray(0, 40))).toBe("malformed");
-    // A second SOI, and a byte outside a scan that is no marker.
     expect(refusal(insertAt(jpeg, 2, new Uint8Array([0xff, 0xd8])))).toBe("malformed");
     const sof = jpeg.findIndex((b, i) => b === 0xff && jpeg[i + 1] === 0xc0);
     expect(refusal(insertAt(jpeg, sof, new Uint8Array([0x00])))).toBe("malformed");
@@ -303,7 +294,7 @@ describe("verifyRemoteImage: orientation", () => {
 
   it("refuses an AVIF with a non-identity irot or any imir, and keeps irot 0", async () => {
     const avif = await madeFixture("avif");
-    // The pixi property (16 bytes) rewritten in place as a 16-byte irot or imir, so every offset stays valid.
+    // Rewritten in place at 16 bytes, so every offset stays valid.
     const pixi = avif.findIndex((_, i) => String.fromCharCode(...avif.subarray(i, i + 4)) === "pixi") - 4;
     expect(pixi).toBeGreaterThan(0);
     const withProperty = (type: string, value: number) => {
@@ -340,7 +331,6 @@ describe("verifyRemoteImage: PNG, WebP, GIF and AVIF metadata", () => {
     expect(verified(bytes(PNG_WITH_GPS)).bytes.length).toBeLessThan(bytes(PNG_WITH_GPS).length);
     expect(await imageFacts(verified(bytes(PNG_WITH_GPS)).bytes)).toMatchObject({ exif: false, comments: 0 });
     expect(refusal(pngWithChunkBeforeEnd(plain, "XYZW", new Uint8Array(1)))).toBe("malformed");
-    // Colour profiles stay.
     expect(verified(bytes(PNG_ICC)).bytes.length).toBe(bytes(PNG_ICC).length);
   });
 
@@ -364,7 +354,7 @@ describe("verifyRemoteImage: PNG, WebP, GIF and AVIF metadata", () => {
 
   it("strips GIF comments, plain text, foreign application extensions and data after the trailer", async () => {
     const gif = bytes(ANIMATED_GIF);
-    // The first block after the header and its global colour table (2 entries).
+    // After the header and its global colour table (2 entries).
     const at = 13 + 6;
     const dirty = concat(
       gifWithBlocks(gif, at, gifComment("shot by alice"), gifXmp(), gifPlainText()),
@@ -378,7 +368,6 @@ describe("verifyRemoteImage: PNG, WebP, GIF and AVIF metadata", () => {
     expect((await imageFacts(result.bytes))?.rgba).toEqual(before?.rgba);
     expect(remoteImageMetadata(gifWithBlocks(gif, at, gifXmp()), "image/gif")).toBe("segment");
     expect(remoteImageMetadata(gifWithBlocks(gif, at, gifPlainText()), "image/gif")).toBe("text");
-    // The looping extension is kept.
     expect(verified(gif).bytes.length).toBe(gif.length);
     expect(refusal(gifWithBlocks(gif, at, gifExtension(0x02, new Uint8Array(3))))).toBe("malformed");
     expect(refusal(gif.subarray(0, gif.length - 1))).toBe("malformed");
@@ -391,7 +380,6 @@ describe("verifyRemoteImage: PNG, WebP, GIF and AVIF metadata", () => {
     expect(refusal(exif)).toBe("metadata");
     const plain = bytes(AVIF);
     expect(refusal(concat(plain, box("uuid", new Uint8Array(16), text("<x:xmpmeta/>"))))).toBe("metadata");
-    // An infe of type mime (XMP) in place of the av01 one.
     const mime = plain.slice();
     const infe = mime.findIndex((_, i) => String.fromCharCode(...mime.subarray(i, i + 4)) === "av01");
     mime.set(text("mime"), infe);
@@ -440,7 +428,6 @@ describe("verifyRemoteImage: malformed input", () => {
 
   it("walks a hostile 16 MiB file of each type in linear time", { timeout: 60_000 }, () => {
     const size = 16 * 1024 * 1024;
-    // A JPEG scan of one long entropy run, a GIF of one-byte sub-blocks, a PNG and a WebP of tiny chunks.
     const jpegHead = bytes(JPEG_ICC);
     const sos = jpegScans(jpegHead).sos[0] ?? 0;
     const length = ((jpegHead[sos + 2] ?? 0) << 8) | (jpegHead[sos + 3] ?? 0);
@@ -479,7 +466,6 @@ describe("verifyRemoteImage: malformed input", () => {
   });
 });
 
-// An M4A whose mdat precedes moov and is sized in 64 bits (size 1 and a largesize).
 function largeMdatFirst(): Uint8Array {
   const file = mp4({ brands: ["M4A ", "isom"], handlers: ["soun"] });
   const ftypEnd = new DataView(file.buffer).getUint32(0);
@@ -525,7 +511,6 @@ describe("recognizeMedia", () => {
     expect(recognize(mp4({ brands: ["isom", "qt  "] }))).toEqual({ ok: false, refusal: "quicktime" });
     const late = mp4({ before: RECOGNITION_PREFIX_BYTES + 1024 });
     expect(recognize(late)).toEqual({ ok: false, refusal: "moov" });
-    // The same layout within the prefix is read.
     expect(recognize(mp4({ before: 4096 }))).toMatchObject({ ok: true, category: "video" });
     expect(recognize(concat(mp4({ handlers: [] })))).toEqual({ ok: false, refusal: "tracks" });
     expect(recognize(mp4({ handlers: ["text"] }))).toEqual({ ok: false, refusal: "tracks" });
@@ -537,7 +522,6 @@ describe("recognizeMedia", () => {
     expect(recognize(webm({ docType: "matroska" }))).toEqual({ ok: false, refusal: "matroska" });
     expect(recognize(webm({ clusterFirst: true }))).toEqual({ ok: false, refusal: "tracks" });
     expect(recognize(webm({ tracks: [0x11] }))).toEqual({ ok: false, refusal: "tracks" });
-    // A video track is a video, whatever the file was declared as.
     expect(recognize(webm({ tracks: [2, 1] }))).toMatchObject({ category: "video" });
   });
 
@@ -556,7 +540,6 @@ describe("recognizeMedia", () => {
     ]) {
       expect(recognize(file).ok).toBe(false);
     }
-    // An AVIF still image starts with ftyp too, and is refused by its brand.
     expect(recognize(bytes(AVIF))).toEqual({ ok: false, refusal: "heif" });
   });
 
@@ -581,8 +564,7 @@ describe("recognizeMedia", () => {
   });
 });
 
-// Shifts each item's base offset in an AVIF's iloc by `delta`, after mdat moved (iloc version 0, as sharp writes it:
-// 4-byte offsets, lengths and base offsets).
+// iloc version 0, as sharp writes it: 4-byte offsets, lengths and base offsets.
 function shiftIloc(out: Uint8Array, delta: number): void {
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   const iloc = out.findIndex((_, i) => String.fromCharCode(...out.subarray(i + 4, i + 8)) === "iloc");
@@ -595,9 +577,7 @@ function shiftIloc(out: Uint8Array, delta: number): void {
   }
 }
 
-// The AVIF with `child` inserted as the last child of the innermost of `parents` (box types found in the file,
-// outermost first), each of them grown to hold it, and iloc's base offsets shifted past the insertion (mdat comes
-// after it).
+// iloc's base offsets are shifted past the insertion, since mdat comes after it.
 function avifWith(avif: Uint8Array, parents: string[], child: Uint8Array): Uint8Array {
   const find = (type: string) => avif.findIndex((_, i) => String.fromCharCode(...avif.subarray(i + 4, i + 8)) === type);
   const starts = parents.map(find);
@@ -619,7 +599,7 @@ describe("verifyRemoteImage: AVIF allowlists", () => {
     const major = avif.slice();
     major.set(text("avis"), 8);
     expect(refusal(major)).toBe("type");
-    // The compatible brands at offset 16: mif1 becomes avis.
+    // The compatible brands at offset 16.
     const compatible = avif.slice();
     const at = compatible.findIndex(
       (_, i) => i >= 16 && String.fromCharCode(...compatible.subarray(i, i + 4)) === "mif1",
@@ -637,7 +617,6 @@ describe("verifyRemoteImage: AVIF allowlists", () => {
     expect(await imageFacts(alpha)).toMatchObject({ format: "heif", width: 64, height: 48 });
     const avif = await madeFixture("avif");
     const udes = avifWith(avif, ["meta", "iprp", "ipco"], fullBox("udes", 0, text("en\0name\0description\0tags\0")));
-    // The grown file is still a valid AVIF to a decoder.
     expect(await imageFacts(udes)).toMatchObject({ width: 64, height: 48 });
     expect(remoteImageMetadata(udes, "image/avif")).toBe("segment");
     expect(refusal(udes)).toBe("metadata");
@@ -668,14 +647,12 @@ describe("verifyRemoteImage: AVIF allowlists", () => {
       shiftIloc(out, brands.length + 4);
       return out;
     };
-    // The construction keeps a decodable AVIF: a decoder reads it with 10 more brands. (libvips identifies a HEIF
-    // file from its first bytes and does not take one whose ftyp runs to the long case's 1.6 MB.)
+    // libvips identifies a HEIF file from its first bytes and does not take one whose ftyp runs to 1.6 MB.
     expect(await imageFacts(grown(brands.subarray(0, 40), "miaf"))).toMatchObject({ width: 64, height: 48 });
     expect(refusal(grown(brands.subarray(0, 40), "miaf"))).toBe("accepted");
     const sequence = grown(brands, "avis");
     const still = grown(brands, "miaf");
-    // Reading brands keeps no list that grows with the ftyp: a scoped counter (restored in finally, no call history
-    // kept) records the longest array any push extends while the brands are read.
+    // Restored in finally, no call history kept.
     const longestPush = (work: () => void) => {
       const push = Array.prototype.push;
       let longest = 0;
@@ -699,7 +676,6 @@ describe("verifyRemoteImage: AVIF allowlists", () => {
         expect(refusal(still)).toBe("accepted");
       }),
     ).toBeLessThan(1000);
-    // An MP4's long ftyp within the prefix: heic last.
     const heif = mp4({ brands: ["isom", ...Array.from({ length: 200_000 }, () => "iso2"), "heic"] });
     const video = mp4({ brands: ["isom", ...Array.from({ length: 200_000 }, () => "iso2")] });
     expect(
@@ -723,7 +699,6 @@ describe("verifyRemoteImage: WebP frames", () => {
       ["EXIF", webpChunk("EXIF", exifOrientation(1).subarray(6))],
       ["XMP", webpChunk("XMP ", text("<x:xmpmeta/>"))],
       ["unknown", webpChunk("ABCD", new Uint8Array(3))],
-      // One byte and its padding, the frame's last chunk.
       ["JUNK", webpChunk("JUNK", new Uint8Array(1))],
     ] as const) {
       const file = animatedWebp([first, second], size, {
@@ -736,7 +711,6 @@ describe("verifyRemoteImage: WebP frames", () => {
       expect(stripped, name).toEqual(plain);
       expect(stripped?.buffer, name).toBe(file.buffer);
     }
-    // The first frame has ALPH then VP8; reversed in the second frame.
     const reversed = animatedWebp([first, first], size, {
       frameChunks: (chunks, i) => (i === 1 ? [...chunks].toReversed() : chunks),
     });
@@ -749,14 +723,12 @@ describe("recognizeMedia: hostile WebM", () => {
     const long = new TextEncoder().encode("webm".padEnd(400 * 1024, "x"));
     expect(() => recognize(webm({ docTypeBytes: long }))).not.toThrow();
     expect(recognize(webm({ docTypeBytes: long }))).toEqual({ ok: false, refusal: "type" });
-    // webm padded with NULs is webm.
     const padded = concat(text("webm"), new Uint8Array(300 * 1024));
     expect(recognize(webm({ docTypeBytes: padded }))).toMatchObject({ ok: true, type: "video/webm" });
   });
 });
 
-// Images' output stripped before its check (platform/images.ts encodeChecked): production Images keeps a PNG's Exif
-// and XMP.
+// MEDIA-3: production Images keeps a PNG's Exif and XMP.
 describe("stripImageOutput (MEDIA-3)", () => {
   const pngTypes = (png: Uint8Array) => {
     const types: string[] = [];
@@ -796,7 +768,7 @@ describe("stripImageOutput (MEDIA-3)", () => {
     const stripped = stripImageOutput(output.slice(), "image/png");
     expect(stripped).toEqual(output);
     expect(pngTypes(stripped!)).toEqual(expect.arrayContaining(["iCCP", "cICP", "mDCV", "cLLI"]));
-    // A cached remote image keeps them too (NET-3).
+    // NET-3.
     const remote = verifyRemoteImage(output.slice(), ["image/png"]);
     expect(remote.ok && pngTypes(remote.bytes)).toEqual(expect.arrayContaining(["cICP", "mDCV", "cLLI"]));
   });

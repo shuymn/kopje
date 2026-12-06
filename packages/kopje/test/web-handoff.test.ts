@@ -22,16 +22,10 @@ import {
 import { account, customEmoji } from "./web-fixtures";
 import { countedHarness, ORIGIN, signIn } from "./web-helpers";
 
-// Following and interacting from another server: the profile's and the status's dialogs, and the handoff pages they
-// submit to, /@username/interact and /@username/:id/interact (VIS-4, WEB-2, WEB-3, WEB-5). The handoff names a server
-// only by a bounded DNS name, links to its /authorize_interaction with the target's URI, and fetches, stores,
-// redirects and signs in nothing. What the dialogs and the copy control do once rendered is the browser job's
-// (browser/pages.spec.ts).
+// Following and interacting from another server (VIS-4, WEB-2, WEB-3, WEB-5).
 
 type Harness = Awaited<ReturnType<typeof community>>;
 
-// The handoff page's headers, as literals: the script-free CSP without media, no framing, kept by no shared cache and
-// revalidated.
 const HANDOFF = {
   "content-type": "text/html; charset=UTF-8",
   "content-security-policy":
@@ -65,15 +59,12 @@ const EXPECTED_HEADERS = {
   "set-cookie": null,
 };
 
-// A page's copy fields: the value shown, the button's value and texts, and whether it is hidden.
 function copyFields(doc: Document | Element) {
   return query(doc, "div", "copyfield").map((field) => {
-    // Absent on a page without the L1 bundle: the value alone.
     const button = query(field, "button")[0];
     const of = (name: string) => (button === undefined ? null : attr(button, name));
     return {
       label: text(query(field, "p", "flabel")[0]!),
-      // What to do with the value, in the hint under it (the failure note shares its place).
       hint: query(field, "p", "hint")
         .filter((p) => !(attr(p, "class") ?? "").includes("copy-failed"))
         .map(text),
@@ -91,7 +82,6 @@ function copyFields(doc: Document | Element) {
   });
 }
 
-// The GET form naming the server, as the page emits it.
 function serverForm(doc: Document | Element) {
   const [form] = query(doc, "form");
   const input = query(form!, "input")[0]!;
@@ -125,10 +115,8 @@ describe("the follow and interact dialogs", () => {
     const dialog = byId(doc, "follow")!;
     expect(dialog.tagName).toBe("dialog");
     expect(attr(dialog, "open")).toBeNull();
-    // Light dismiss, as every dialog: an outside click closes it.
     expect(attr(dialog, "closedby")).toBe("any");
     expect(accessibleName(dialog, doc)).toBe("Follow alice");
-    // The opener sits beside the avatar in the profile card.
     const openers = query(doc, "button").filter((b) => attr(b, "commandfor") === "follow");
     expect(
       openers.map((b) => [
@@ -142,7 +130,6 @@ describe("the follow and interact dialogs", () => {
       ["button", "close", "Close", true],
     ]);
     expect(closest(openers[0]!, (e) => attr(e, "class") === "card profile")).not.toBeNull();
-    // The server field takes focus when it opens, and keeps the browser's autocomplete.
     expect(serverForm(dialog)).toEqual({
       method: "get",
       action: "/@alice/interact",
@@ -155,7 +142,6 @@ describe("the follow and interact dialogs", () => {
       invalid: null,
       describedBy: ["Its domain, for example social.example"],
     });
-    // The handle, whole, with its hidden copy button and the catalogue's result texts.
     expect(copyFields(dialog)).toEqual([
       {
         label: "Handle",
@@ -184,7 +170,6 @@ describe("the follow and interact dialogs", () => {
     expect(copyFields(interact).map(({ shown, copy, name }) => ({ shown, copy, name }))).toEqual([
       { shown: String(status.url), copy: String(status.url), name: "Copy URL" },
     ]);
-    // The focal post's counts row ends in "Share", whose menu opens both.
     const acts = query(query(doc, "article")[0]!, "span", "acts")[0]!;
     expect(
       query(acts, "button").map((b) => [attr(b, "commandfor"), attr(b, "command"), accessibleName(b, doc)]),
@@ -207,13 +192,11 @@ describe("the follow and interact dialogs", () => {
     expect(oembed.status).toBe(200);
     const { html: code } = await oembed.json<{ html: string }>();
     const embed = byId(doc, "embed")!;
-    // Nothing is typed in it: light dismiss, and focus on its heading.
     expect(attr(embed, "closedby")).toBe("any");
     expect(query(embed, "div", "dhead").map((d) => [attr(d, "autofocus"), attr(d, "tabindex")])).toEqual([["", "-1"]]);
     expect(copyFields(embed).map(({ shown, copy, name, hidden }) => ({ shown, copy, name, hidden }))).toEqual([
       { shown: code, copy: code, name: "Copy code", hidden: true },
     ]);
-    // The code is shown on one line, cut with an ellipsis (kopje.css); the whole of it is still the field's text.
     expect(query(embed, "span", "mono").map((d) => attr(d, "class"))).toEqual(["mono oneline"]);
   });
 
@@ -237,8 +220,6 @@ describe("the follow and interact dialogs", () => {
       ).toEqual([["show-modal", "follow"]]);
       expect(byId(doc, "follow")?.nodeName, path).toBe("dialog");
       const head = html.slice(html.indexOf('<section class="card profile">'), html.indexOf("</dialog>"));
-      // A tab without the L1 bundle (Featured, a tagged list) shows the handle alone, without the copy control
-      // that only the bundle runs; otherwise every tab's head is the same.
       heads.push(
         html.includes(L1_SCRIPT)
           ? head
@@ -279,7 +260,6 @@ describe("the handoff pages", () => {
       expect(headersOf(response), handoff).toEqual(EXPECTED_HEADERS);
       expect(html, handoff).not.toContain("<script");
       expect(text(query(doc, "h1")[0]!)).toBe(title);
-      // Outside a dialog, nothing takes focus by itself.
       expect(serverForm(doc), handoff).toMatchObject({
         method: "get",
         action: handoff,
@@ -288,7 +268,6 @@ describe("the handoff pages", () => {
       });
       expect(query(doc, "p").filter((p) => attr(p, "role") === "alert")).toEqual([]);
       expect(copyFields(doc).map((field) => field.shown)).toEqual([value]);
-      // Script-free: the value alone, with no copy button, status element or failure note.
       expect(copyFields(doc).map(({ copy, status }) => ({ copy, status }))).toEqual([{ copy: null, status: [] }]);
       expect(query(doc, "p", "copy-failed")).toEqual([]);
     }
@@ -305,7 +284,6 @@ describe("the handoff pages", () => {
       ["/@alice/interact", actor, "/@alice", "@alice@kopje.test"],
       [`${path}/interact`, String(status.uri), path, String(status.url)],
     ] as const) {
-      // An IDN, with spaces around it and in another case, is its canonical ASCII name.
       for (const [server, host] of [
         ["social.example", "social.example"],
         [" Bücher.Example ", "xn--bcher-kva.example"],
@@ -321,7 +299,6 @@ describe("the handoff pages", () => {
         expect(
           query(query(doc, "main")[0]!, "a").map((a) => [attr(a, "href"), attr(a, "rel"), accessibleName(a, doc)]),
         ).toEqual([
-          // Back above the heading, then the one action; the server is named once, in the heading.
           [back, null, "Back"],
           [`https://${host}/authorize_interaction?uri=${encodeURIComponent(uri)}`, "nofollow noopener", "Continue"],
         ]);
@@ -333,7 +310,6 @@ describe("the handoff pages", () => {
           ],
         ]);
       }
-      // The link's uri is what another Kopje's /authorize_interaction takes: this one's prefills its form with it.
       const form = await page(h, `/authorize_interaction?uri=${encodeURIComponent(uri)}`);
       expect(query(form.doc, "input").find((i) => attr(i, "name") === "uri")?.attrs).toContainEqual({
         name: "value",
@@ -402,17 +378,14 @@ describe("the handoff pages", () => {
     const refused = [
       "",
       "   ",
-      // One label.
       "localhost",
       "example",
-      // IP literals, in every form the URL parser reads as one.
       "192.0.2.1",
       "0x7f.1",
       "2130706433",
       "1.2.3",
       "[2001:db8::1]",
       "2001:db8::1",
-      // More than a host name.
       "social.example:443",
       "https://social.example",
       "social.example/path",
@@ -422,12 +395,10 @@ describe("the handoff pages", () => {
       "user:pass@social.example",
       "//social.example",
       "social.example.",
-      // Past DNS's lengths: the whole name, a label, and an IDN label whose ASCII form is past 63.
       `${longest}a`,
       `a.${longest}`,
       `${label(64)}.example`,
       `${"ü".repeat(60)}.example`,
-      // Characters no DNS name has, and hyphens at a label's end.
       "soc ial.example",
       "social_example.com",
       "social.example\u0000",
@@ -448,14 +419,12 @@ describe("the handoff pages", () => {
     expect(bytes.size).toBe(1);
     const [html] = [...bytes] as [string];
     const doc = parseHtml(html);
-    // The form again, refusing with an alert the field names, and nothing of what was given.
     const alert = query(doc, "p").filter((p) => attr(p, "role") === "alert");
     expect(alert.map(text)).toEqual(["Enter the domain of your server, for example social.example."]);
     expect(serverForm(doc)).toMatchObject({
       action: "/@alice/interact",
       invalid: "true",
       autofocus: false,
-      // The error stands in for the hint while it shows.
       describedBy: ["Enter the domain of your server, for example social.example."],
     });
     expect(html).not.toContain("authorize_interaction");
@@ -492,7 +461,6 @@ describe("the handoff pages", () => {
       `/@carol@carol.example/${remote}/interact`,
       `/@alice/${remote}/interact`,
       "/@alice/100000000000000001/interact",
-      // A legacy id has no handoff of its own: the dialog names the status by its API id.
       "/@alice/3f1c2b9e-0000-4000-8000-000000000001/interact",
     );
     const hidden = async (path: string, expected: typeof missing) => {
@@ -502,8 +470,6 @@ describe("the handoff pages", () => {
         expect(answer.html, `${path}${query}`).toBe(expected.html);
       }
     };
-    // With alice active, so each refusal is its target's own: the guarded branch runs, as the same requests for
-    // what the pages show answer 200.
     const visible = [
       ["/@alice/interact", missing],
       [`${pathOf(String(shown.url))}/interact`, missingShell],
@@ -515,7 +481,6 @@ describe("the handoff pages", () => {
     for (const path of shellPaths) {
       await hidden(path, missingShell);
     }
-    // A suspended account, and its status that was shown before: the same 404.
     await sql(
       h.store,
       "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?",

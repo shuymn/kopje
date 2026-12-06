@@ -49,7 +49,6 @@ describe("features without data yet", () => {
     expect(await send(h, method, route, await scopedToken(h, scope))).toEqual({ status, body });
     expect((await send(h, method, route)).status).toBe(401);
     expect((await send(h, method, route, "nope")).status).toBe(401);
-    // A scope the route does not take (read and write are disjoint; push covers neither).
     const other = scope.startsWith("read") ? "write" : scope.startsWith("write") ? "read" : "push";
     expect(await send(h, method, route, await scopedToken(h, other))).toEqual({
       status: 403,
@@ -84,9 +83,7 @@ describe("features without data yet", () => {
   });
 });
 
-// Routes that answer as Mastodon with the feature off and need no token, yet read a sent one as Mastodon's
-// Api::BaseController does: a suspended user's held token is refused, and any other token that is not a valid user
-// token reads as none (MD-3; AUTH-2's exception).
+// MD-3, AUTH-2.
 describe("feature-off routes that read a sent token", () => {
   const userRequired = { status: 422, body: JSON.stringify({ error: "This method requires an authenticated user" }) };
   const disabled = { status: 403, body: JSON.stringify({ error: "Your login is currently disabled" }) };
@@ -125,24 +122,19 @@ describe("feature-off routes that read a sent token", () => {
     expect(await subscribe(h, "0")).toEqual(recordNotFound);
     expect(await subscribe(h, carol)).toEqual(recordNotFound);
     expect(await subscribe(h, alice)).toEqual(emptyNotFound);
-    // The target's own suspension: Account.local finds it.
     await suspend(h, bob);
     expect(await subscribe(h, bob)).toEqual(emptyNotFound);
-    // Any token but a suspended user's leaves the anonymous answer.
     const valid = await scopedToken(h, "read");
     for (const token of ["nope", await appToken(h), valid]) {
       expect(await subscribe(h, alice, token)).toEqual(emptyNotFound);
       expect(await subscribe(h, "0", token)).toEqual(recordNotFound);
     }
-    // The caller's suspension comes first, whatever the id names.
     await suspend(h, alice);
     expect(await subscribe(h, alice, valid)).toEqual(disabled);
     expect(await subscribe(h, "0", valid)).toEqual(disabled);
   });
 
-  // M8: Mastodon reads an expired or revoked token's owner here (Api::BaseController#current_user); Kopje answers
-  // such a token of an available owner as none, a deleted (revoked) one as none whatever its owner, and a held one of
-  // a suspended owner, expired or of an earlier epoch, as on every route (AUTH-1: suspension first).
+  // AUTH-1.
   const cases: [string, "available" | "suspended", typeof userRequired, typeof userRequired][] = [
     ["expired", "available", userRequired, emptyNotFound],
     ["expired", "suspended", disabled, disabled],

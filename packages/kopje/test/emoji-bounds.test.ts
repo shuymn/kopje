@@ -23,16 +23,13 @@ import {
 } from "./emoji-fixtures";
 import { freshStore } from "./helpers";
 
-// RES-2: the stored bound of the emoji snapshot columns (migration 0053_custom_emoji_snapshots). Each literal input
-// has its own expected verdict, written by hand, which both the SQL predicate (as the triggers run it) and its JS
-// twin must give.
+// RES-2: the stored bound of the emoji snapshot columns (migration 0053_custom_emoji_snapshots).
 
 const S = STATUS_EMOJIS_BYTES;
 const A = ACCOUNT_EMOJIS_BYTES;
 const ok = (pairs: Pairs) => JSON.stringify(pairs);
 const one = (name: string, url = "http://a/") => ok([[name, url]]);
 
-// [case, stored text, bound, valid]
 const CASES: [string, string, number, boolean][] = [
   ["the smallest snapshot", one("a"), S, true],
   ["a scheme of https", one("a", "https://a/"), S, true],
@@ -121,7 +118,6 @@ describe("the emoji snapshot predicate and its JS twin (RES-2)", () => {
     expect(presentedEmojiBytes(statusShortNames(true))).toBe(S + 1);
     expect(presentedEmojiBytes(accountAtCap())).toBe(A);
     expect(presentedEmojiBytes(accountAtCap(true))).toBe(A + 1);
-    // The presented size is the JSON of the entity's entries, which need no escapes.
     const entities = statusAtCap().map(([name, url]) => customEmoji(name, url));
     expect(new TextEncoder().encode(JSON.stringify(entities)).length).toBe(S);
     expect(new TextEncoder().encode(padded(statusAtCap(), S)).length).toBe(S);

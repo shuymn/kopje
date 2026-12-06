@@ -9,10 +9,7 @@ import { migratedStore } from "./helpers";
 import { singletonStatistics } from "./plan-audit-store";
 import { type PlannedStatement, plannedSql } from "./read-helpers";
 
-// RES-7 witnesses of three scans the plan audit lists that read nothing or one row (test/plan-audit-entries.ts, their reasons): each
-// statement's plan names the scan, and its rows read stay the same as the scanned table grows, under the plan audit's
-// singleton statistics and after ANALYZE, taken once every population exists. Each population is counted by its own
-// predicate and asserted to grow.
+// RES-7 witnesses of three scans test/plan-audit-entries.ts lists.
 
 const STATISTICS = ["singleton", "analyzed"] as const;
 const FEW = 5;
@@ -20,7 +17,7 @@ const MANY = 300;
 const AUTHOR = "500000000000000001";
 const ALICE = "600000000000000001";
 const ISO = new Date(NOW).toISOString();
-// A status id of NOW (domain/ids.ts), so its tag is within the history's seven days.
+// So its tag is within the history's seven days.
 const STATUS = String(BigInt(NOW) << 16n);
 
 type Run = { populations: Record<string, number>; plans: PlannedStatement[]; result: unknown };
@@ -57,7 +54,6 @@ function grows(few: Run, many: Run) {
   }
 }
 
-// A remote author's public status tagged #tag, and `n` remote accounts following the author.
 function tagged(sql: SqlStorage, n: number) {
   sql.exec(
     "INSERT INTO accounts (id, uri, username, domain) VALUES (?, ?, 'author', 'r.example')",
@@ -110,8 +106,7 @@ describe("a hashtag's history beside the follows (RES-7)", () => {
   );
 });
 
-// A local account with `n` statuses each quoted with its fetch_as (quotes.fetch_as references local_accounts, with no
-// index), and `n` announcements each with its reaction (announcement_reactions.account_id, not the index's first key).
+// quotes.fetch_as has no index, and announcement_reactions.account_id is not its index's first key.
 function children(sql: SqlStorage, n: number) {
   sql.exec("INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/alice', 'alice')", ALICE);
   sql.exec(
@@ -181,7 +176,7 @@ describe("a new local account beside the rows that reference local accounts (RES
   });
 });
 
-// `n` local accounts and no configuration row: an imported Store before /setup.
+// An imported Store before /setup.
 function locals(sql: SqlStorage, n: number) {
   sql.exec(
     `WITH RECURSIVE i(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM i WHERE k < ?1 - 1)

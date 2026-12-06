@@ -15,12 +15,7 @@ import { BUILD, claimSent, type SentClaim } from "./helpers";
 import { QueueSim } from "./queue-sim";
 import { act, community, post, remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
-// Regressions in outbound delivery: silent recipients on Misskey, lane order across a server's inboxes, wake-ups,
-// retractions against outstanding deliveries, superseded retries, cascaded boost receipts, the delivery time budget,
-// admission limits and the outbox count. Each case failed before its fix.
-
 const OK: DeliveryOutcome = { kind: "delivered", status: 202 };
-// A permanent refusal: a 404, 405 or 410 from a shared inbox would move a Like to the personal inbox instead.
 const REFUSED: DeliveryOutcome = { kind: "failed", status: 403, error: "HTTP 403", permanent: true };
 const publicHost = () => Promise.resolve({ kind: "public" } as const);
 
@@ -66,15 +61,11 @@ describe("silent recipients (VIS-2, VIS-3, VIS-7)", () => {
       status: "@carol@carol.example @erin@misskey.example psst",
       visibility: "direct",
     });
-    // The Creates are in flight (one lane per server) when the edit removes both mentions; they stay addressed as
-    // silent recipients.
     const claimed = await claim(h.store, NOW, "a");
     await h.request(
       `/api/v1/statuses/${direct.id}`,
       bearer(alice.token, json({ status: "edited" }, { method: "PUT" })),
     );
-    // The Creates first (one lane per server), then the current Creates of the edit fan-out pair (a leased Create may
-    // give up); complete them to reach the Updates.
     for (const delivery of claimed.deliveries) {
       await complete(h.store, delivery.id, "a", NOW, OK);
     }
@@ -92,7 +83,6 @@ describe("silent recipients (VIS-2, VIS-3, VIS-7)", () => {
     expect(carol.to).toEqual(["https://carol.example/users/carol"]);
     expect(misskeyVisibleUsers(carol.object)).toEqual(["https://carol.example/users/carol"]);
     expect(misskeyVisibleUsers(erin.object)).toEqual(["https://misskey.example/users/erin"]);
-    // Each copy names only its own recipient, and never as a Mention.
     expect(JSON.stringify(carol)).not.toContain("erin");
     expect(JSON.stringify(erin)).not.toContain("carol");
     expect(carol.object.tag).toEqual([]);
@@ -113,7 +103,6 @@ describe("silent recipients (VIS-2, VIS-3, VIS-7)", () => {
     const carol = await remoteAccount(h.store, "carol", "carol.example");
     await remoteFollows(h.store, await remoteAccount(h.store, "fan", "carol.example"), alice.id);
     const status = await post(h, alice, { status: "@carol@carol.example hi", visibility: "private" });
-    // The Create is in flight when the edit comes; the edit's Updates go to the personal inbox and the followers'.
     await h.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "in-flight" });
     await h.request(
       `/api/v1/statuses/${status.id}`,
@@ -139,7 +128,6 @@ describe("lane order across a server (NET-2)", () => {
     const { alice } = h.users;
     await remoteAccount(h.store, "carol", "carol.example");
     const direct = await post(h, alice, { status: "@carol@carol.example psst", visibility: "direct" });
-    // The Create is in flight when the edit comes; the edit fan-out pair follows it in the server's one lane.
     await h.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "in-flight" });
     await h.request(
       `/api/v1/statuses/${direct.id}`,
@@ -229,7 +217,6 @@ describe("retractions against outstanding deliveries (VIS-3)", () => {
     const status = await post(h, alice, { status: "soon gone", visibility: "private" });
     const leased = await claim(h.store, NOW, "a");
     expect(leased.deliveries).toHaveLength(2);
-    // other leaves while its Create is in flight; then the status is deleted.
     await sql(h.store, "DELETE FROM follows WHERE account_id = ?", other);
     await h.request(`/api/v1/statuses/${status.id}`, bearer(alice.token, { method: "DELETE" }));
     await settleDeliveries(h.store);
@@ -239,7 +226,6 @@ describe("retractions against outstanding deliveries (VIS-3)", () => {
       ["Delete", "https://fans.example/inbox", "queued"],
       ["Delete", "https://other.example/inbox", "queued"],
     ]);
-    // other's Create succeeds; fans' POST succeeds too but its completion is lost, and it is claimed again.
     const otherCreate = leased.deliveries.find((d) => d.inbox === "https://other.example/inbox");
     await complete(h.store, otherCreate?.id ?? "", "a", NOW, OK);
     const again = await claim(h.store, NOW + deliveries.LEASE_MS, "b");
@@ -280,7 +266,6 @@ describe("operator retry of superseded activities (RES-5)", () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     await remoteFollows(h.store, await remoteAccount(h.store, "fan", "fans.example"), alice.id);
-    // Sends the next delivery of the lane and completes it with the outcome; returns its id and activity type.
     const next = async (outcome: DeliveryOutcome) => {
       const claimed = await claim(h.store, NOW, "x");
       const delivery = claimed.deliveries[0];
@@ -315,7 +300,6 @@ describe("operator retry of superseded activities (RES-5)", () => {
       code: "superseded",
       ids: [remove.id],
     });
-    // Another hashtag's Add is not superseded by them.
     expect(await h.store.retryDeliveries(BUILD, { ids: [dogs.id], now: NOW })).toMatchObject({ ok: true, retried: 1 });
   });
 
@@ -338,7 +322,6 @@ describe("operator retry of superseded activities (RES-5)", () => {
       code: "superseded",
       ids: [likeId],
     });
-    // The Undo is delivered and gone; the Like is still superseded.
     const undo = await claim(h.store, NOW, "b");
     await complete(h.store, undo.deliveries[0]?.id ?? "", "b", NOW, OK);
     expect(await h.store.retryDeliveries(BUILD, { ids: [likeId], now: NOW })).toMatchObject({ ok: false });
@@ -401,7 +384,6 @@ describe("delivery time budget (NET-2, RES-6)", () => {
       Promise.resolve(new Response(null, { status: 202 })),
     ) as unknown as typeof globalThis.fetch;
     let calls = 0;
-    // The clock jumps past the lease right after the claim.
     const now = () => (calls++ === 0 ? NOW : NOW + deliveries.LEASE_MS);
     await deliveryRound({ ...env, USER_KEK: LEGACY.kek } as unknown as Env, roundDeps(h.store, fetch, now));
     expect(fetch).not.toHaveBeenCalled();
@@ -458,8 +440,6 @@ describe("admission limits (RES-4, RES-6)", () => {
     await post(h, alice, { status: "to many servers" });
     expect(await rows(h.store)).toHaveLength(deliveries.EXPANSION_STEP);
     await post(h, alice, { status: "second" });
-    // The second post's transaction expands one more step, of the first post: nothing of the second is written
-    // before the first is fully expanded.
     const afterSecond = await rows(h.store);
     expect(afterSecond).toHaveLength(deliveries.EXPANSION_STEP * 2);
     expect(new Set(afterSecond.map((r) => r.type))).toEqual(new Set(["Create"]));

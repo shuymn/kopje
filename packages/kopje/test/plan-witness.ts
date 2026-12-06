@@ -6,26 +6,11 @@ import { singletonStatistics } from "./plan-audit-store";
 import { type SqlRow, watchedCursor } from "./read-helpers";
 import { normalized } from "./sql-text";
 
-// The side-by-side witness of a statement rewritten for its plan (docs/engineering.md, "Queries"; RES-7): main's
-// statement is its own literal baseline, guarded by its audited identity, and each case names the baselines its flow
-// runs, every one in order. A production statement pairs with the next only when it is that baseline's rewrite (its
-// pins taken out, or its rewritten text exactly); it then runs main's statement first, with the same parameters, in a
-// savepoint rolled back before the rewrite runs. Each pair returns the same rows, writes as many and changes the same
-// rows (a write's rows listed before and after, by its `writes` query), and the rewrite reads no more than main's under
-// ANALYZE. Statistics are taken after the world is built: the plan audit's singleton statistics, or ANALYZE. Each
-// population a case grows is counted by its own query, asserted to grow, and its measured gain is what a read may grow
-// by.
+// RES-7: main's statement is its own literal baseline, guarded by its audited identity.
 
 export const STATISTICS = ["singleton", "analyzed"] as const;
 export type Statistics = (typeof STATISTICS)[number];
 
-// main's statement, by its audited identity: its literal SQL, and how its rewrite reads, either `pins` (the rewrite's
-// text, whitespace collapsed, back to main's) or `text` (the rewrite exactly, whitespace collapsed). `writes`: a query
-// listing the rows the statement writes, read before and after it on both sides. `result`: where the rewrite returns
-// rows of another shape that its caller turns into the same answer (mergedWindow's rows and their bound), each side's
-// rows as its caller reads them, given the parameters that side ran with, compared in their place. `params`: main's
-// parameters, taken from the rewrite's where the rewrite binds more than main's statement takes (a bound it adds),
-// since a statement refuses a binding it lacks.
 export type Baseline = {
   sql: string;
   pins?: (text: string) => string;
@@ -40,18 +25,10 @@ export type Baseline = {
 
 type Measure = { rows: number; written: number; result: unknown; removed: string[]; added: string[] };
 
-// One production statement: `id` the baseline it is the rewrite of; `fault` set when it did not pair (out of order,
-// past the sequence, main's own statement unchanged, a statement of the family no baseline names, one the witness does
-// not allow) or did not finish (`incomplete`: main's statement or the rewrite threw), with nothing compared.
 export type Side = { id: string; query: string; fault?: string; mine: Measure; main: Measure };
 
-// How many times a run executes an allowed statement: `constant`, plus `perCandidate` for each of the run's candidates
-// (the recipients a fan-out notifies, the notifications a window reads). A number is a constant count. Only a statement
-// main's flow already runs per candidate has a coefficient, and a rewrite adds none: a count is main's.
 export type Count = number | { readonly perCandidate: number; readonly constant: number };
 
-// `counts`: each counted allowed statement's executions, by its normalized text, and `due` what its Count gives for the
-// run's candidates.
 export type Run = {
   expected: readonly string[];
   sides: Side[];
@@ -63,12 +40,6 @@ export type Run = {
 const ROLLBACK = new Error("rolled back");
 const empty = (): Measure => ({ rows: 0, written: 0, result: [], removed: [], added: [] });
 
-// `family`, when given: the statements the rewritten code writes, each of which must be some baseline's rewrite (one
-// that is no baseline's is recorded as a fault, so the case fails). `allowed`, when given: every other statement the
-// run may make, each literally (whitespace collapsed); any statement that is neither a baseline's nor allowed is
-// recorded as a fault, so no read the witness does not measure can grow unseen. Given as a record, each allowed
-// statement has its Count, and the witness counts its executions: expectBeside holds each to its Count, and the flow
-// to as many statements as main's, and expectGrowth holds each count's growth to its coefficient.
 export class PlanWitness {
   readonly #allowed: ReadonlySet<string> | undefined;
   readonly counted: ReadonlyMap<string, Count> | undefined;
@@ -86,7 +57,6 @@ export class PlanWitness {
     }
   }
 
-  // Each baseline is main's audited statement, with exactly one way its rewrite reads.
   async expectAudited(): Promise<void> {
     expect(Object.keys(this.baselines).length).toBeGreaterThan(0);
     for (const [id, baseline] of Object.entries(this.baselines)) {
@@ -95,7 +65,6 @@ export class PlanWitness {
     }
   }
 
-  // The baseline `text` is the rewrite of, `main` when it is a baseline's own statement, or undefined.
   kindOf(text: string): { id: string; main: boolean } | undefined {
     for (const [id, baseline] of Object.entries(this.baselines)) {
       const main = normalized(baseline.sql);
@@ -109,8 +78,6 @@ export class PlanWitness {
     return undefined;
   }
 
-  // A SqlStorage over `real` that pairs the production statements with `expected` (baseline ids, in order); every
-  // statement that is no baseline's runs as it is.
   sideBySide(
     real: SqlStorage,
     transact: <T>(fn: () => T) => T,
@@ -139,7 +106,6 @@ export class PlanWitness {
         side.fault = kind.main ? "main's own" : next === undefined ? "past the sequence" : `not ${next}`;
         return real.exec(query, ...params);
       }
-      // Incomplete until both sides are measured: a throw on either (caught by the flow) leaves the pair faulty.
       side.fault = "incomplete";
       let measured = false;
       const baseline = this.baselines[kind.id]!;
@@ -189,8 +155,6 @@ export class PlanWitness {
     });
   }
 
-  // Counts `populations` on the world as built, takes the statistics, and runs `run` over sideBySide in one
-  // transaction (as an operation runs). `candidates`: the run's, for the counted statements' coefficients.
   measure(
     state: DurableObjectState,
     spec: {
@@ -231,14 +195,8 @@ export class PlanWitness {
 
 const total = (counts: Record<string, number>) => Object.values(counts).reduce((sum, n) => sum + n, 0);
 
-// A statement whose rewrite changes its meaning as well and so reads more than main's by a stated number of rows per
-// run, with the reason (the issue and decision): main's baseline plus `rows` is its bound, so a further growth still
-// fails.
 export type RowAllowance = { readonly rows: number; readonly reason: string };
 
-// The run paired every statement with its expected baseline, the whole sequence in order; each pair returned the same
-// rows, wrote as many and changed the same rows; under ANALYZE the rewrite read no more than main (plus its
-// `rowAllowances` entry, by baseline id, when it has one), and with `singletonRows` under singleton statistics too.
 export function expectBeside(
   statistics: Statistics,
   run: Run,
@@ -267,15 +225,10 @@ export function expectBeside(
   }
 }
 
-// A population's gain from `base` to `grown`.
 export function gain(base: Run, grown: Run, population: string): number {
   return grown.populations[population]! - base.populations[population]!;
 }
 
-// Growth from `base` to `grown`: each of `populations` grew. `perSide` (same sequence): each statement reads no fewer
-// rows, and more by at most perRun rows per row its population gained (`*` for any statement; none: no more).
-// `total`: the flow's rows read grew by at least `atLeast` (`gain`: one per row `populations` gained together), and at
-// most `walks` per row they gained together.
 export function expectGrowth(
   base: Run,
   grown: Run,
@@ -285,7 +238,6 @@ export function expectGrowth(
     total?: { atLeast: number | "gain"; walks?: number };
   },
 ): void {
-  // A counted statement's executions grow only as main's do: by its own per-candidate coefficient.
   if (base.counts !== undefined || grown.counts !== undefined) {
     const growth = (run: Run, key: "executed" | "due") =>
       Object.fromEntries(

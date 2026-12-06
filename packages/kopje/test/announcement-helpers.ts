@@ -25,12 +25,8 @@ import { BUILD } from "./helpers";
 import { ACCESS, setAccess } from "./ops-helpers";
 import { community } from "./status-helpers";
 
-// Announcements (migration 0056_announcements, domain/announcements.ts): the Access admin's writes through the Store,
-// signed-in users' requests, and rows inserted as an import writes them.
-
 const DEFAULTS: AnnouncementInput = { text: "hello", startsAt: null, endsAt: null, allDay: false, scheduledAt: null };
 
-// The Store's admin writes as the Access admin (ACCESS by default), each throwing on a refusal.
 export function announcementAdmin(store: StoreStub, authority: ImportAuthority = ACCESS) {
   const ok = <T extends { ok: boolean }>(result: T): Extract<T, { ok: true }> => {
     if (!result.ok) {
@@ -49,8 +45,6 @@ export function announcementAdmin(store: StoreStub, authority: ImportAuthority =
   };
 }
 
-// Signed-in local users (each with a token of every scope) on a Store whose Access admin is ACCESS on the harness's
-// team (so later sign-ins still pass), and that admin's writes.
 export async function announcementHarness<const N extends string>(names: readonly N[], scope?: string) {
   const h = await community(names, scope);
   await setAccess(h.store, { access_team_domain: h.team.teamDomain });
@@ -60,7 +54,6 @@ export async function announcementHarness<const N extends string>(names: readonl
 
 export type Sent = { status: number; body: unknown };
 
-// A request of the user's token with `method`, its status and parsed body.
 export async function send(
   h: Pick<ApiHarness, "request">,
   method: string,
@@ -71,15 +64,12 @@ export async function send(
   return { status: response.status, body: await response.json<unknown>() };
 }
 
-// The reaction route of an announcement and a name, the name percent-encoded.
 export function reactionPath(id: string, name: string): string {
   return `/api/v1/announcements/${id}/reactions/${encodeURIComponent(name)}`;
 }
 
 export const T0 = "2026-10-12T00:00:00.000Z";
 
-// An announcement row inserted as an import writes it (no API, no journal): published at `published_at` unless it
-// is null; the text as given.
 export async function seedAnnouncement(
   store: StoreStub,
   row: { id: string; text: string } & Partial<Record<string, string | number | null>>,
@@ -101,8 +91,6 @@ export async function seedAnnouncement(
   return row.id;
 }
 
-// A remote account of `username` on `domain` with a 2,048-byte profile URL of backslashes on the shortest host (the
-// `i`th), so the most of it is backslashes, which the URL keeps in its query and JSON escapes to two bytes each.
 async function widestAccount(store: StoreStub, i: number, username: string, domain: string): Promise<void> {
   const account = await seedAccount(store, { username, domain });
   const prefix = `https://${(i + 10).toString(36)}/?`;
@@ -114,12 +102,9 @@ async function widestAccount(store: StoreStub, i: number, username: string, doma
   );
 }
 
-// The widest mentions a 10,000-byte text reaches (RES-3): `count` (16) remote accounts of 255-character usernames on
-// 367-character domains (625 bytes of text each), each with a 2,048-byte profile URL of backslashes in its query, which
-// the URL keeps and JSON escapes to two bytes each. Returns the text that mentions them all.
+// The widest mentions a 10,000-byte text reaches (RES-3).
 export async function mentionFill(store: StoreStub, count = 16, first = 0): Promise<string> {
   const label = (c: string, n: number) => c.repeat(n);
-  // 367 bytes, and 368 for the first, which the 10,000 bytes leave room for.
   const domain = (i: number) =>
     [`${String(i).padStart(2, "0")}${label("d", 60)}`, label("e", 60), label("f", 60), label("g", 60), label("h", 60)]
       .concat(label("i", 55), "example")
@@ -134,30 +119,13 @@ export async function mentionFill(store: StoreStub, count = 16, first = 0): Prom
   return refs.join(" ");
 }
 
-// The widest hashtags (RES-3): 16 names of a CJK character and 85 U+0F77, which NFKC makes 256 code units of three
-// bytes (U+0F77 is U+0FB2 U+0F71 U+0F80), the most a presented name holds; 260 bytes of text each.
+// The widest hashtags (RES-3): NFKC makes 85 U+0F77 into 256 code units of three bytes (U+0FB2 U+0F71 U+0F80).
 export function tagFill(count = 16): string {
   return Array.from({ length: count }, (_, i) => `#${String.fromCharCode(0x4e00 + i)}${"\u0F77".repeat(85)}`).join(" ");
 }
 
-// The conservative maximum of each presented part of an announcement (RES-3), derived from the caps of the columns
-// and of the presenter, each at its worst JSON escaping, never from a fill: a fill only witnesses that what is
-// reachable stays within it.
-//   - mentions: MAX_ANNOUNCEMENT_MENTIONS entries, each an 18-digit id, a username of USERNAME_LIMIT (the lookup
-//     matches the text's ASCII handle, so it needs no escape), a url of PROFILE_URL_LIMIT serialized bytes all escaped
-//     to two (a backslash survives a URL's query), and an acct of that username, "@" and a looked-up domain of
-//     MENTION_DOMAIN_BYTES (hostname or word characters, no escape);
-//   - tags: MAX_ANNOUNCEMENT_TAGS entries, each a name of MAX_TAG_LENGTH three-byte code units within TAG_NAME_BYTES
-//     (alphabetic, no escape) and its url: an origin of a 253-byte host, /tags/ and the name percent-encoded (three
-//     bytes a byte);
-//   - emojis: STATUS_EMOJIS_BYTES, the presented bound;
-//   - reactions: MAX_REACTION_NAMES entries, each the wider of a custom emoji's (an ASCII shortcode of
-//     REACTION_NAME_BYTES and two urls of EMOJI_URL_LIMIT, whose alphabet needs no escape) and a Unicode one's (a name
-//     of REACTION_NAME_BYTES stored bytes, each decoded to U+FFFD, three bytes; no url), with a count of
-//     Number.MAX_SAFE_INTEGER and `me` false;
-//   - content: ANNOUNCEMENT_CONTENT_BYTES;
-//   - the rest: keys, the id, four times of 24 bytes, all_day and read false, "statuses":[].
-// Each part is its whole JSON value; the entity is the sum, the list 16 of them with brackets and separators.
+// RES-3: the maximum of each presented part, derived from the column and presenter caps at worst JSON escaping, never
+// from a fill.
 export function derivedAnnouncementMaxima() {
   const x = (n: number, c = "x") => c.repeat(n);
   const username = x(USERNAME_LIMIT, "u");
@@ -211,9 +179,7 @@ export function derivedAnnouncementMaxima() {
   return { parts, entity, list: MAX_LIVE_ANNOUNCEMENTS * entity + MAX_LIVE_ANNOUNCEMENTS + 1, stream: 2 * entity + 2 };
 }
 
-// The widest IDN mentions: 16 remote accounts of 255-character usernames on a domain spelled with 120
-// "é." labels, which URL.hostname makes punycode of 966 ASCII bytes (the account's stored domain), each with a
-// 2,048-byte profile URL of backslashes. Returns the text that mentions them in the Unicode spelling.
+// The widest IDN mentions: a domain of 120 "é." labels, which URL.hostname makes punycode of 966 ASCII bytes.
 export async function idnMentionFill(store: StoreStub): Promise<string> {
   const spelled = `${"\u00e9.".repeat(120)}a.test`;
   const domain = new URL(`https://${spelled}`).hostname;

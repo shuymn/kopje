@@ -11,11 +11,8 @@ import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 import { watchedCursor } from "./read-helpers";
 
-// Cursor ranges are direct ranges (docs/visibility.md "Read bounds"; test-node/range-predicates.test.ts keeps the
-// nullable form out of src). Paging keeps Mastodon's max_id, since_id and min_id with or without a cursor, and a read
-// with an index ending in its id seeks its cursor there, so a page below a cursor reads the same rows however many
-// newer rows the list holds. Blocks, mutes and domain blocks have no such index (their pair indexes order by target):
-// they read all of the viewer's rows and sort them, the plan recorded below, until one is added.
+// Cursor ranges are direct ranges (docs/visibility.md "Read bounds"); paging keeps Mastodon's max_id, since_id and
+// min_id.
 
 const PRESENT = { origin: "https://kopje.test" };
 const TOKEN = "range-predicates-token";
@@ -24,8 +21,6 @@ const VIEWER = "900000000000000001";
 const TARGET = 500000000000000000n;
 const SCHEDULED = 100000000000000000n;
 
-// Row i (0 the oldest) of each list: its paging cursor and the item a page shows for it. The INTEGER ids are i + 1
-// (each table starts empty); the scheduled statuses' TEXT ids follow SCHEDULED.
 const target = (i: number) => String(TARGET + BigInt(i));
 const integerCursor = (i: number) => String(i + 1);
 const scheduledCursor = (i: number) => String(SCHEDULED + BigInt(i));
@@ -37,12 +32,9 @@ type Read = {
   items: (output: unknown) => string[];
   item: (i: number) => string;
   cursor: (i: number) => string;
-  // The statement that reads the page, and its access to the paged table, the same with and without a cursor.
   statement: RegExp;
   access: string;
-  // The plan sorts the viewer's rows (no index ends in the id): left out of the growth case.
   sorts?: boolean;
-  // deliveriesReport pages by `before` only (max_id).
   maxOnly?: boolean;
 };
 
@@ -98,8 +90,6 @@ const READS: Read[] = [
     items: pageItems,
     item: target,
     cursor: integerCursor,
-    // The candidate window of the requests (windows.ts); the presented accounts, and each request's follower
-    // (followEdgeSql's lookup by rowid), are read by key after it.
     statement: /FROM follows f\s+WHERE f\.target_account_id/,
     access: "SEARCH f USING COVERING INDEX follows_target (target_account_id=? AND state=? AND rowid>? AND rowid<?)",
   },
@@ -110,7 +100,6 @@ const READS: Read[] = [
     items: pageItems,
     item: scheduledCursor,
     cursor: scheduledCursor,
-    // The page of ids; each admitted scheduled status is then read by key.
     statement: /SELECT ss\.id FROM scheduled_statuses ss/,
     access: "SEARCH ss USING COVERING INDEX scheduled_statuses_account (account_id=? AND id>? AND id<?)",
   },
@@ -127,7 +116,6 @@ const READS: Read[] = [
   },
 ];
 
-// The viewer's lists, `count` rows each, oldest first.
 async function world(count: number): Promise<StoreStub> {
   const store = await migratedStore();
   await runInDurableObject(store, (_instance, state) => {
@@ -200,9 +188,6 @@ async function run(store: StoreStub, r: Read, page: PageQuery): Promise<string[]
   return r.items(output);
 }
 
-// The statement `r` reads its page with, as the operation runs it: its top-level plan (the presented accounts'
-// correlated subqueries left out) and the rows it reads. The given-up deliveries' report also counts the whole
-// backlog, by design, so only the page's statement is measured.
 async function probe(store: StoreStub, r: Read, page: PageQuery): Promise<{ plan: string[]; rows: number }> {
   return runInDurableObject(store, (_instance, state) => {
     const real = state.storage.sql;
@@ -235,7 +220,6 @@ describe("own lists paged by id", () => {
     const store = await world(count);
     const limit = 5;
     const all = Array.from({ length: count }, (_, i) => i);
-    // The expected page: the rows strictly inside the bounds, newest first; min_id takes the oldest `limit` of them.
     const expected = (r: Read, max: number | null, min: number | null, ascending: boolean) => {
       const inside = all.filter((i) => (max === null || i < max) && (min === null || i > min));
       const page = ascending ? inside.slice(0, limit) : inside.toReversed().slice(0, limit);
@@ -288,8 +272,6 @@ describe("own lists paged by id", () => {
   }, 120_000);
 
   it("read the same rows below a cursor with 100 or 20,000 newer rows", async () => {
-    // 30 rows (ids below the cursor) are older than the newer ones; a page of 20 below the cursor, and a min_id page
-    // of 20 above the oldest row.
     const older = 30;
     const grown: string[] = [];
     const rows = new Map<string, number[]>();

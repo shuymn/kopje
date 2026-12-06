@@ -37,14 +37,7 @@ import { mastodonActor, type TestActor } from "./inbox-helpers";
 import { accountId, ALICE_URI, AS, DAVE_URI, nextId, OTHER, PUBLIC, setup, type Setup } from "./inbox-status-helpers";
 import { runs } from "./policy-world";
 
-// 5-T20: model-based checks of remote collections' items (#1589's D21 and D22; ID-6, ID-7 and RES-6 in
-// docs/threat-model.md). The owner O lists the member M with M's authorization A or B, changes it, removes M and lists
-// it again; the owner X lists M with O's authorization A; each listing reaches Kopje by a read of the owner's
-// collections or by the owner's Add, Remove or Update. M's server withdraws A or B and sends its Delete, directly or
-// relayed by O with M's proof. Kopje's check rounds claim, fetch (each fetch observing M's server at that moment),
-// complete in any order or not at all, and let leases run out; the 24-hour cleanup runs as the clock moves. After every
-// step the Store's items must equal FeaturePolicy's (test/feature-model.ts), and once everything has settled O's item
-// whose candidate M serves must be accepted unless its revision's check gave up.
+// ID-6, ID-7, RES-6: model-based checks of remote collections' items against FeaturePolicy (test/feature-model.ts).
 
 type Stats = Record<string, number>;
 const tally = (stats: Stats, key: string) => {
@@ -112,14 +105,9 @@ function listed(w: World, owner: Owner) {
   return collection(w.owners[owner], items, {}, 1);
 }
 
-// The owner's collections as its server serves them: its one collection with its current listing.
 function serve(w: World, owner: Owner): void {
   serveCollections(w.t.web, w.owners[owner], [[listed(w, owner)]]);
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// The Store's items against the policy's
-// ---------------------------------------------------------------------------------------------------------------
 
 async function project(w: World): Promise<Partial<Record<Owner, Row>>> {
   const rows = await sql<{
@@ -158,12 +146,6 @@ function step(w: World, line: string, ...labels: string[]): void {
   labels.forEach((label) => tally(w.stats, label));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The owners: listings by a read, an Add, a Remove or an Update
-// ---------------------------------------------------------------------------------------------------------------
-
-// A read of every account whose sync is requested (the owner's own request among them), each applying the owner's
-// current listing.
 async function read(w: World): Promise<string[]> {
   const requested = new Set(
     (await sql<{ account_id: string }>(w.t.store, "SELECT account_id FROM collection_syncs")).map((r) => r.account_id),
@@ -211,7 +193,6 @@ async function convey(w: World, owner: Owner, path: Path, removed: string | null
   ];
 }
 
-// The owner lists M: O with `authorization` (its item kept, or a new one when it lists none), X with O's A.
 async function list(w: World, owner: Owner, authorization: string, path: "read" | "add" | "update"): Promise<void> {
   const uri = w.listings[owner]?.uri ?? `${w.owners[owner].uri}/collection_items/${++w.items}`;
   w.listings[owner] = { uri, authorization: owner === "X" ? w.a : authorization };
@@ -228,10 +209,6 @@ async function unlist(w: World, owner: Owner, path: "read" | "remove" | "update"
   step(w, `${owner} removes M by ${path}`, ...(await convey(w, owner, path, removed)), `via ${path}`);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// M's server
-// ---------------------------------------------------------------------------------------------------------------
-
 function withdraw(w: World, authorization: string): void {
   if (w.withdrawn.has(authorization)) {
     return;
@@ -241,7 +218,6 @@ function withdraw(w: World, authorization: string): void {
   step(w, `M withdraws ${authorization === w.a ? "A" : "B"}`, w.policy.withdraw(authorization));
 }
 
-// M's Delete of `authorization` (its authorizations name O's collection), sent by M or relayed by O with M's proof.
 async function deliver(w: World, index: number, relayed: boolean): Promise<void> {
   if (w.outbox.length === 0) {
     return;
@@ -259,10 +235,6 @@ async function deliver(w: World, index: number, relayed: boolean): Promise<void>
   step(w, `Delete(${authorization === w.a ? "A" : "B"}) ${relayed ? "relayed by O" : "from M"}`, label);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Kopje's check rounds, split into their claim, fetches and completion, and the clock
-// ---------------------------------------------------------------------------------------------------------------
-
 async function claim(w: World): Promise<void> {
   const { checks } = await w.t.store.claimItemChecks(BUILD, { now: w.clock.now });
   const claimed = new Map<Owner, string>();
@@ -274,7 +246,6 @@ async function claim(w: World): Promise<void> {
   step(w, `claim (${[...claimed.keys()].join(" ") || "none"})`, ...w.policy.claim(w.clock.now, claimed));
 }
 
-// A claimed check's fetch: M serves A and B for O's collection until it withdraws them.
 function fetchOf(w: World, flight: Flight, transient: boolean): void {
   flight.outcome = transient
     ? "transient"
@@ -294,8 +265,6 @@ async function complete(w: World, flight: Flight): Promise<void> {
   step(w, `complete ${flight.owner} ${token.slice(0, 8)} ${outcome}`, label);
 }
 
-// The clock moves to the next due check (a lease running out or a backoff ending), or by a day (and the cron's cleanup
-// runs).
 function advance(w: World, day: boolean): void {
   const due = w.policy.nextDue();
   w.clock.now = day ? w.clock.now + DAY_MS + 1 : due !== null && due > w.clock.now ? due : w.clock.now + CHECK_LEASE_MS;
@@ -306,10 +275,6 @@ async function cleanup(w: World): Promise<void> {
   await w.t.store.pruneCollectionItems(BUILD, { now: w.clock.now });
   step(w, "cleanup", ...w.policy.cleanup(w.clock.now));
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Actions and runs
-// ---------------------------------------------------------------------------------------------------------------
 
 type Action =
   | { k: "list"; owner: Owner; b: boolean; path: "read" | "add" | "update" }
@@ -401,8 +366,6 @@ async function act(w: World, a: Action): Promise<void> {
   await check(w);
 }
 
-// Quiescence: every Delete delivered, every requested read run, the checks in flight abandoned (their leases run out),
-// then check rounds whose fetches all complete until no item is queued; then the policy's quiescence relation.
 async function settle(w: World): Promise<string> {
   w.trace.push("-- settle");
   while (w.outbox.length > 0) {
@@ -441,7 +404,6 @@ async function run(actions: readonly Action[]): Promise<World> {
   return w;
 }
 
-// Each transition kind the seed's runs reach (FeaturePolicy's labels), and each path.
 const REQUIRED = [
   "O.lists:unchanged",
   "O.lists:new revision",
@@ -486,7 +448,7 @@ describe("remote collections' items: Kopje against its policy (5-T20)", () => {
       runs(CASES, SEED),
     );
     console.log("feature lifecycle coverage", JSON.stringify(stats, null, 1));
-    // The seed's runs reach every kind (a replayed FC_SEED need not).
+    // A replayed FC_SEED need not reach every kind.
     if (inject("fcSeed") === "") {
       expect(REQUIRED.filter((key) => stats[key] === undefined)).toEqual([]);
     }
@@ -520,8 +482,6 @@ describe("remote collections' items: Kopje against its policy (5-T20)", () => {
     expect(w.policy.rows.get("O")).toMatchObject({ state: "accepted", approval: w.b });
   });
 
-  // The Delete that revoked O's item is kept as M's retraction of A, which the check of O's later revision listing A
-  // again reads.
   it("revokes at the check of A listed again after A's Delete revoked O's item", async () => {
     const checked: Action[] = [{ k: "claim" }, { k: "fetch", i: 0, transient: false }, { k: "complete", i: 0 }];
     const w = await run([
@@ -545,23 +505,13 @@ describe("remote collections' items: Kopje against its policy (5-T20)", () => {
     ]);
     expect(w.stats["quiescent: exception check-gave-up"]).toBe(1);
     expect(w.policy.rows.get("O")).toMatchObject({ state: "pending", attempts: 5, due: null, token: null });
-    // The predicate needs every one of the five claims.
     const first = w.policy.log.findIndex((e) => e.k === "claim" && e.result === "claimed");
     expect(checkGaveUp(w.policy.log.toSpliced(first, 1), "O")).toBe(false);
   });
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// 4-T9: a remote member R of alice's collection C (#1589's D17, D23 and D25; ID-6 and F1-F5 in
-// docs/threat-model.md). alice (L) adds R, removes its item, adds it again, blocks and unblocks it; Kopje's lane
-// delivers its bodies to R's inbox in order, sending its head twice when a lease ran out; R's server (MemberPeer,
-// Mastodon v4.7.5) processes each delivered copy in a job of its own, in any order, consents or refuses, revokes,
-// changes its policy, blocks and unblocks alice and runs its cleanup, and its deliveries reach Kopje in any order and
-// again; Kopje's check rounds verify an Accept that followed a deletion, at 5 attempts. After every step the Store
-// equals MemberPolicy (test/feature-model.ts), its lane included, and the policy's safety rules hold; at quiescence
-// Kopje equals R outside F1-F5, and a request R accepted that no one ended is accepted on both sides unless its check
-// gave up (F4).
-// ---------------------------------------------------------------------------------------------------------------
+// ID-6, F1-F5: alice's collection with a remote member R whose server (MemberPeer, Mastodon v4.7.5) processes each
+// delivered copy in any order, against MemberPolicy (test/feature-model.ts).
 
 const CAN_FEATURE = { interactionPolicy: { canFeature: { automaticApproval: [PUBLIC] } } };
 
@@ -571,14 +521,13 @@ async function memberWorld() {
   const clock = { now: NOW };
   const t = await setup(clock);
   const r = await mastodonActor(t.web, "r", { extra: CAN_FEATURE });
-  // Stored by its Follow of dave; alice and R follow neither, so alice's block sends R its Block alone.
+  // alice and R follow neither, so alice's block sends R its Block alone.
   await t.post(r, { "@context": AS, id: `${r.uri}#follows/1`, type: "Follow", actor: r.uri, object: DAVE_URI });
   const rId = (await accountId(t.store, r.uri))!;
   const made = await alice(t, "POST", "/api/v1/collections", { name: "c", sensitive: false, discoverable: true });
   const cId = (made.body.collection as { id: string }).id;
   const log: MemberLogged[] = [];
   const peer = new MemberPeer(r.uri, log);
-  // The lane starts after the setup's own deliveries (dave's Accept of R's Follow).
   await settleDeliveries(t.store, clock.now);
   const { since } = (
     await sql<{ since: number }>(t.store, "SELECT coalesce(max(id), 0) AS since FROM outbound_activities")
@@ -594,10 +543,8 @@ async function memberWorld() {
     peer,
     policy: new MemberPolicy(log, peer.issued),
     log,
-    // Kopje's lane to R: the bodies the Store recorded for R's inboxes, in order, and how many were delivered.
     lane: [] as ToMember[],
     delivered: 0,
-    // The copies delivered to R's inbox that its server has not processed.
     jobs: [] as ToMember[],
     flights: [] as MemberFlight[],
     stats: {} as Stats,
@@ -663,7 +610,6 @@ function toMember(activity: Record<string, unknown>): ToMember {
   throw new Error(`unexpected ${String(activity.type)} for R`);
 }
 
-// The bodies the Store recorded with a delivery to R's inbox or its server's shared inbox, in record order.
 async function laneOf(w: MemberWorld): Promise<ToMember[]> {
   await settleDeliveries(w.t.store, w.clock.now);
   const rows = await sql<{ body: string }>(
@@ -690,8 +636,6 @@ function memberStep(w: MemberWorld, line: string, ...labels: string[]): void {
   w.trace.push(`${w.trace.length} @${w.clock.now - NOW} ${line}${labels.length > 0 ? ` -> ${labels.join(", ")}` : ""}`);
   labels.forEach((label) => tally(w.stats, label));
 }
-
-// ---- alice through the API
 
 async function addMember(w: MemberWorld): Promise<void> {
   const added = await alice(w.t, "POST", `/api/v1/collections/${w.cId}/items`, { account_id: w.rId });
@@ -730,7 +674,6 @@ async function blockMember(w: MemberWorld): Promise<void> {
     return;
   }
   expect((await alice(w.t, "POST", `/api/v1/accounts/${w.rId}/block`)).status).toBe(200);
-  // The block's Remove is released once its collection job has reached the owner's followers.
   for (let round = 0; round < 8 && (await sql(w.t.store, "SELECT 1 FROM collection_jobs")).length > 0; round++) {
     await w.t.store.runCollectionJobs(BUILD, { now: w.clock.now });
   }
@@ -745,8 +688,6 @@ async function unblockMember(w: MemberWorld): Promise<void> {
   expect((await alice(w.t, "POST", `/api/v1/accounts/${w.rId}/unblock`)).status).toBe(200);
   memberStep(w, "L unblocks R", w.policy.unblock(uri));
 }
-
-// ---- Kopje's lane and R's server
 
 function deliverToMember(w: MemberWorld, dup: boolean): void {
   const head = w.lane[w.delivered];
@@ -794,7 +735,7 @@ function bodyOf(w: MemberWorld, message: FromMember): Record<string, unknown> {
         result: message.result,
       };
     case "Reject":
-      // RejectFeatureRequestSerializer#id of the unsaved item it builds: no id after the path.
+      // Mastodon's RejectFeatureRequestSerializer#id of the unsaved item it builds: no id after the path.
       return {
         "@context": AS,
         id: `${actor}#rejects/feature_requests/`,
@@ -818,7 +759,6 @@ function bodyOf(w: MemberWorld, message: FromMember): Record<string, unknown> {
   }
 }
 
-// One of R's deliveries reaching Kopje; a retry leaves it in R's outbox.
 async function sendFromMember(w: MemberWorld, pick: number | ((m: FromMember) => boolean), dup: boolean) {
   const outbox = w.peer.outbox;
   const index = typeof pick === "number" ? pick % Math.max(outbox.length, 1) : outbox.findIndex(pick);
@@ -844,8 +784,6 @@ async function sendFromMember(w: MemberWorld, pick: number | ((m: FromMember) =>
   memberStep(w, `${dup ? "a retry of " : ""}R's ${message.type} to Kopje`, label);
 }
 
-// ---- Kopje's check rounds and the clock
-
 async function memberClaim(w: MemberWorld): Promise<void> {
   const { checks } = await w.t.store.claimItemChecks(BUILD, { now: w.clock.now });
   for (const c of checks) {
@@ -854,8 +792,7 @@ async function memberClaim(w: MemberWorld): Promise<void> {
   memberStep(w, `claim (${checks.length})`, ...w.policy.claim(w.clock.now, checks[0]?.token ?? null));
 }
 
-// A claimed check's fetch: R's server serves an authorization while its item is accepted, and its cache for a while
-// after (MemberPeer.fetched), so a fetch at the clock's moment of a withdrawal still matches.
+// R's server serves an authorization from its cache for a while after a withdrawal (MemberPeer.fetched).
 function memberFetch(w: MemberWorld, flight: MemberFlight, transient: boolean): void {
   flight.outcome = transient ? "transient" : w.peer.fetched(flight.authorization, w.clock.now) ? "match" : "gone";
   memberStep(w, `fetch ${flight.token.slice(0, 8)}`, w.policy.fetched(flight.token, flight.outcome));
@@ -883,8 +820,6 @@ async function memberAdvance(w: MemberWorld, day: boolean): Promise<void> {
     memberStep(w, "cleanups", ...w.policy.cleanup(w.clock.now), ...w.peer.cleanup(w.clock.now));
   }
 }
-
-// ---- Actions and runs
 
 type MemberAction =
   | { k: "add" }
@@ -937,9 +872,7 @@ const memberActionArb: fc.Arbitrary<MemberAction> = fc.oneof(
   { arbitrary: fc.record({ k: fc.constant("advance" as const), day: fc.boolean() }), weight: 3 },
 );
 
-// Runs of single actions, with short steps the single ones reach rarely in order: Kopje's head carried through R's
-// server and R's answer back to Kopje; alice's removal and add again; and the same after R revoked, then a day (R's
-// cleanup frees it to accept), so that R's Delete of an earlier membership's authorization meets the new request.
+// Short steps the single actions reach rarely in order.
 const memberRunArb: fc.Arbitrary<MemberAction[]> = fc
   .array(
     fc.oneof(
@@ -1031,8 +964,6 @@ async function memberAct(w: MemberWorld, a: MemberAction): Promise<void> {
   await memberCheck(w);
 }
 
-// Quiescence: the checks in flight abandoned (their leases run out); then, until nothing moves, Kopje's lane delivered,
-// R's jobs processed, R's deliveries sent, and the due checks claimed, fetched and completed; then the relation.
 async function memberSettle(w: MemberWorld): Promise<string> {
   w.trace.push("-- settle");
   w.flights = [];
@@ -1083,8 +1014,6 @@ async function memberRun(actions: readonly MemberAction[]): Promise<MemberWorld>
   return w;
 }
 
-// Steps of the witnesses: Kopje's head to R (head), R's processing of a delivered body of a type, and R's delivery of a
-// message of a type (an authorization of R's n-th item: A is 1, B is 2).
 const head = (dup = false): MemberAction => ({ k: "deliver", dup });
 const processes = (type: ToMember["type"]): MemberAction => ({ k: "process", i: (m) => m.type === type });
 const auth = (n: number) => (a: string) => a.endsWith(`/feature_authorizations/${n}`);
@@ -1097,8 +1026,6 @@ const sends = (type: FromMember["type"], n?: number): MemberAction => ({
       (m.type === "Delete" && auth(n)(m.authorization))),
   dup: false,
 });
-// A first membership accepted with A and named by its Add, then revoked by R and removed by alice, and R's item gone
-// with its Remove; alice adds R again and R accepts with B: R's Delete(A) and Accept(B) wait in its outbox.
 const REASKED: MemberAction[] = [
   { k: "add" },
   head(),
@@ -1124,8 +1051,6 @@ const accepted = (w: MemberWorld, n: number) =>
       (e.k === "K.complete" && e.result === "accepted"),
   );
 
-// Each transition kind the seed's runs reach (MemberPolicy's and MemberPeer's labels), and the quiescent outcomes; the
-// orders they reach rarely are the witnesses below.
 const MEMBER_REQUIRED = [
   "L.add:pending",
   "L.add:taken",
@@ -1196,8 +1121,6 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.stats["quiescent: accepted"]).toBe(1);
   });
 
-  // The six orders of Delete(A), Delete(B) and Accept(B), R having withdrawn B before its Delete: each ends revoked
-  // with no membership; the two where both Deletes come first never accept B, and send no Add of it.
   const ORDERS: [string, MemberAction[], boolean][] = [
     ["Accept(B), Delete(A), Delete(B)", [ACCEPT_B, DELETE_A, DELETE_B], true],
     ["Accept(B), Delete(B), Delete(A)", [ACCEPT_B, DELETE_B, DELETE_A], true],
@@ -1214,16 +1137,13 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.policy.queued.some((m) => m.type === "Add" && auth(2)(m.authorization))).toBe(passes);
   });
 
-  // R withdrew B, which its cache still serves; Kopje receives the delayed Delete(A), then Delete(B), then Accept(B). B's Delete is kept as R's retraction (A holds the item's first deletion), and the Accept
-  // ends the item revoked without a check, so the cached B never accepts it. Fails if the Accept does not read the
-  // retraction (Kopje queues a check the policy does not).
+  // B's Delete is kept as R's retraction, so the cached B never accepts the item.
   it("never accepts B, served from R's cache, at Delete(A), Delete(B) and then Accept(B)", async () => {
     const w = await memberRun([...REASKED, { k: "revoke" }, DELETE_A, DELETE_B, ACCEPT_B, { k: "claim" }]);
     expect(w.stats["K.Delete:recorded"]).toBe(1);
     expect(w.stats["K.Delete:retracted"]).toBe(1);
     expect(w.stats["K.Accept:revoked"]).toBe(1);
     expect(w.stats["K.claim"]).toBeUndefined();
-    // A check of B would have matched: R's cache still serves it.
     expect(w.peer.served(`${w.r.uri}/feature_authorizations/2`)).toBe(false);
     expect(w.peer.fetched(`${w.r.uri}/feature_authorizations/2`, w.clock.now)).toBe(true);
     expect(accepted(w, 2)).toBe(false);
@@ -1237,8 +1157,7 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.policy.queued.at(-1)).toMatchObject({ type: "Remove" });
   });
 
-  // A Reject between a check's claim (B fetched and served) and its completion: rejected, and the completion fenced. R
-  // refused a second copy of the request it had accepted (F3).
+  // F3.
   it("rejects at a Reject between a check's claim and its completion, and excuses R's copy refused (F3)", async () => {
     const w = await memberRun([
       ...REASKED.slice(0, -2),
@@ -1261,8 +1180,6 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.stats["quiescent: exception F3"]).toBe(1);
   });
 
-  // A late Accept: R's retry of its Accept after its Delete, received first, revoked the item changes nothing (an Accept
-  // changes only a pending item).
   it("ignores a retried Accept after the Delete received before it revoked the item", async () => {
     const w = await memberRun([
       { k: "add" },
@@ -1279,7 +1196,7 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.policy.row).toMatchObject({ state: "revoked", approval: null });
   });
 
-  // F1: R's server processes the item's Remove before its Add, which then names R's item.
+  // F1.
   it("excuses R's item named by an Add that its Remove overtook (F1)", async () => {
     const w = await memberRun([
       { k: "add" },
@@ -1297,8 +1214,7 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.stats["quiescent: exception F1"]).toBe(1);
   });
 
-  // F5: a late copy of the first membership's Add names R's item of the second, whose Remove of the first then
-  // destroys it.
+  // F5.
   it("excuses R's item named by a late copy of an earlier membership's Add (F5)", async () => {
     const w = await memberRun([
       { k: "add" },
@@ -1324,7 +1240,7 @@ describe("a remote member of a local collection: Kopje against its policy and a 
     expect(w.stats["quiescent: exception F5"]).toBe(1);
   });
 
-  // F4: each of the check's five claims ran out, and the sixth ended it while R serves the candidate.
+  // F4.
   it("excuses a check whose five claims ran out (F4)", async () => {
     const lapse: MemberAction[] = [{ k: "claim" }, { k: "advance", day: false }];
     const w = await memberRun([...REASKED, DELETE_A, ACCEPT_B, ...Array.from({ length: 5 }, () => lapse).flat()]);

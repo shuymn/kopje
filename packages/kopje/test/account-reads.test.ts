@@ -13,8 +13,7 @@ import { NOW } from "./app-helpers";
 import { appToken, remoteAccounts, rowsRead, scopedToken } from "./read-helpers";
 import { block, community, domainBlock, follow, getJson, mute, remoteFollows } from "./status-helpers";
 
-// GET /api/v1/preferences and /api/v1/accounts/familiar_followers: shapes, scopes (AUTH-2), accepted follows only
-// (VIS-8), and bounds (RES-3, RES-7).
+// AUTH-2, VIS-8, RES-3, RES-7.
 
 describe("preferences", () => {
   it("shows the posting defaults, Mastodon’s reading defaults and displaying:own:boosts and :posts true", async () => {
@@ -91,7 +90,6 @@ describe("familiar followers", () => {
       { id: remote, accounts: [dave.id, carol.id, bob.id] },
       { id: carol.id, accounts: [dave.id, bob.id] },
     ]);
-    // Full Account entities.
     expect(body[1]?.accounts[0]).toMatchObject({ id: dave.id, acct: "dave", url: "https://kopje.test/@dave" });
   });
 
@@ -138,7 +136,6 @@ describe("familiar followers", () => {
     expect(body[0]?.accounts.map((account) => account.id)).toEqual([dave.id, carol.id]);
     await sql(h.store, "UPDATE local_accounts SET hide_collections = 1 WHERE account_id = ?", carol.id);
     expect((await getJson(h, path(carol.id), alice.token)).body).toEqual([{ id: carol.id, accounts: [] }]);
-    // carol asks about herself: she follows dave, who follows her; still nothing while she hides her network.
     await follow(h, carol, dave.id);
     expect((await getJson(h, path(carol.id), carol.token)).body).toEqual([{ id: carol.id, accounts: [] }]);
     await sql(h.store, "UPDATE local_accounts SET hide_collections = 0 WHERE account_id = ?", carol.id);
@@ -165,7 +162,6 @@ describe("familiar followers", () => {
       );
     expect(await shown()).toEqual([frank, dave.id, bob.id]);
 
-    // A mute applies until its expiry, judged at the request time.
     await sql(
       h.store,
       "INSERT INTO mutes (account_id, target_account_id, expires_at) VALUES (?, ?, ?), (?, ?, ?)",
@@ -190,8 +186,8 @@ describe("familiar followers", () => {
     expect((await h.request(path(remote), bearer(await appToken(h)))).status).toBe(422);
   });
 
-  // Remote accounts around a target: `mutual` follow it first and are followed by alice, then `unrelated` follow it
-  // later, and alice also follows `aliceOnly` accounts that do not follow it. `spare` more accounts exist to ask about.
+  // `mutual` follow the target first and are followed by alice, then `unrelated` follow it later; alice also follows
+  // `aliceOnly` accounts that do not follow it.
   async function crowd({ mutual = 0, unrelated = 0, aliceOnly = 0, spare = 0 }) {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -248,7 +244,6 @@ describe("familiar followers", () => {
     const fewOthers = await rowsReadFor(await crowd({ mutual: 10, unrelated: 1000 }));
     const manyOthers = await rowsReadFor(await crowd({ mutual: 10, unrelated: 4000 }));
     expect(manyOthers).toBeLessThan(fewOthers * 1.5);
-    // The viewer's follows are read up to the window only.
     const atWindow = await rowsReadFor(await crowd({ aliceOnly: FAMILIAR_FOLLOWERS_WINDOW }));
     const pastWindow = await rowsReadFor(await crowd({ aliceOnly: FAMILIAR_FOLLOWERS_WINDOW * 2 }));
     expect(pastWindow).toBeLessThan(atWindow * 1.2);
@@ -258,7 +253,6 @@ describe("familiar followers", () => {
     const { h, alice, target, mutual, spare } = await crowd({ mutual: MAX_FAMILIAR_FOLLOWERS + 20, spare: 25 });
     expect((await getJson<unknown[]>(h, path(...spare), alice.token)).body).toHaveLength(MAX_FAMILIAR_FOLLOWERS_IDS);
     const shown = await getJson<{ accounts: { id: string }[] }[]>(h, path(target), alice.token);
-    // The newest follows of the account first.
     expect(shown.body[0]?.accounts.map((account) => account.id)).toEqual(
       mutual.slice(-MAX_FAMILIAR_FOLLOWERS).toReversed(),
     );
@@ -280,12 +274,9 @@ describe("familiar followers", () => {
   });
 });
 
-// R1's account reads (domain/accounts.ts routeAccountId, foundSql): a remote account whose deletion has started is not
-// found, as Mastodon 4.7's AccountsController, Accounts::BaseController, LookupController and RelationshipsController
-// leave a deleted account out (Account.without_requested_deletion); a suspended account is still found, redacted.
+// R1: Mastodon 4.7 leaves a deleted account out (Account.without_requested_deletion); a suspended one is still found.
 describe("a remote account whose deletion has started", () => {
-  // Every /api/v1/accounts/:id route the route table holds, but email_subscriptions, which reads local accounts only
-  // (emailSubscriptionTarget). identity_proofs is a placeholder that answers [] for an account getAccount finds.
+  // email_subscriptions reads local accounts only.
   const NOT_ACCOUNT_READS = new Set(["/api/v1/accounts/:id/email_subscriptions"]);
   const ACCOUNT_ROUTES = ROUTES.filter(
     (route) => /^\/api\/v1\/accounts\/:id(?:\/|$)/.test(route.path) && !NOT_ACCOUNT_READS.has(route.path),
@@ -315,7 +306,6 @@ describe("a remote account whose deletion has started", () => {
       expect.arrayContaining(["GET /api/v1/accounts/:id", "GET /api/v1/accounts/:id/statuses"]),
     );
     expect(ACCOUNT_ROUTES.length).toBe(22);
-    // Each route reaches the account first: before the deletion none answers 404.
     for (const route of ACCOUNT_ROUTES) {
       expect({ route: route.path, status: await statusOf(h, route, remote, token) }).not.toMatchObject({ status: 404 });
     }
@@ -339,7 +329,6 @@ describe("a remote account whose deletion has started", () => {
       `/api/v1/accounts/relationships?id[]=${remote}&id[]=${alice.id}&with_suspended=${withSuspended}`;
     const idsOf = async (path: string) =>
       (await getJson<{ id: string }[]>(h, path, alice.token)).body.map((entry) => entry.id);
-    // Found before.
     expect((await getJson(h, lookup)).status).toBe(200);
     expect(await idsOf(batch)).toEqual([remote, alice.id]);
     expect(await idsOf(related(false))).toEqual([remote, alice.id]);

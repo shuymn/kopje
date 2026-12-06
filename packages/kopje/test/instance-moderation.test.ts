@@ -40,13 +40,8 @@ import {
 import { runs } from "./policy-world";
 import { world as adminWorld } from "./remote-suspension-helpers";
 
-// Model-based checks of instance domain blocks and remote suspension (R38, VIS-30; #1411, machine 3). Generated
-// sequences of admin decisions, the moderation rounds that apply them, local actions, remote activity and delivery
-// steps run through the production admin API, Store receive, moderation rounds and delivery operations. After every
-// step the Store's projection and every answer must equal the world policy's (test/instance-moderation-model.ts), and
-// each round is checked against the work ledger and the job's durable frontier. P1 compares a run with its twin whose
-// rounds all run at settlement; P2 compares R1's follows of L1 both ways with machine 1's Mastodon v4.7.5 peer once
-// settled, except where an accepted risk or a known defect names the difference.
+// Model-based checks of instance domain blocks and remote suspension (R38, VIS-30) against
+// test/instance-moderation-model.ts; P2 compares with a Mastodon v4.7.5 peer.
 
 const D = "d.example";
 const SUB = "sub.d.example";
@@ -66,7 +61,7 @@ const CAPS: Caps = {
 const SETTLE_ROUNDS = 400;
 
 // The remote accounts (visibility.md: "covered by either key"): R1 and R2 under d.example by both keys, R3 on a host
-// under d.example with the stored domain other.example (a confirmed address), R4 the control, R5 absent at the start.
+// under d.example with the stored domain other.example, R4 the control, R5 absent at the start.
 const SPEC: Record<Remote, { id: string | null; uri: string; domain: string; shared: string | null }> = {
   R1: { id: "300000000000000001", uri: "https://d.example/users/r1", domain: D, shared: "https://d.example/inbox" },
   R2: { id: "300000000000000002", uri: "https://sub.d.example/users/r2", domain: SUB, shared: null },
@@ -93,10 +88,6 @@ export type Stats = Record<string, number>;
 const tally = (stats: Stats, key: string, n = 1) => {
   stats[key] = (stats[key] ?? 0) + n;
 };
-
-// ---------------------------------------------------------------------------------------------------------------
-// The world
-// ---------------------------------------------------------------------------------------------------------------
 
 type Attempt = {
   token: string;
@@ -183,10 +174,8 @@ async function setup(seed: Seed) {
     reportIds: new Map<string, string>(),
     listId: "",
     attempts: [] as Attempt[],
-    // The inbox each intent was recorded for (by pair and seq), and the severing Rejects among them.
     inboxes: new Map<string, string>(),
     severingRejects: new Set<string>(),
-    // Generations a round severed (P1), and the bodies confirmed (by pair).
     severedByRound: new Set<string>(),
     sent: [] as { local: Local; remote: Remote; type: string; ref: string | null }[],
     fences: new Map<string, JobRow>(),
@@ -194,7 +183,6 @@ async function setup(seed: Seed) {
     peer: null as Peer | null,
     // R1's server as L2's peer (AC-11): R1's request of L2 as its server holds it, fed the bodies L2 confirmed to R1.
     peerL2: null as Peer | null,
-    // P2's records for the quiescence exceptions.
     receivedAt: new Map<string, number>(),
     undoReceivedAt: new Map<string, number>(),
     ignoredFollows: new Map<string, number>(),
@@ -308,10 +296,6 @@ async function report(w: World, r: Remote): Promise<number> {
   }
   return answer.status;
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Reading the Store
-// ---------------------------------------------------------------------------------------------------------------
 
 type LaneRow = {
   type: string;
@@ -435,7 +419,6 @@ async function read(w: { store: StoreStub; remoteIds: Record<Remote, string | nu
     const holds = q<{ follow: string; check_at: number; attempts: number }>(
       "SELECT CAST(follow_id AS TEXT) AS follow, check_at, attempts FROM handshake_replays ORDER BY follow_id",
     );
-    // The held Rejects (migration 0092_reject_replays), by their pair.
     const rejectHolds = q<{ id: string; account: string; follower: string; check_at: number; attempts: number }>(
       `SELECT CAST(id AS TEXT) AS id, account_id AS account, follower_id AS follower, check_at, attempts
 			FROM reject_replays ORDER BY id`,
@@ -479,7 +462,6 @@ async function read(w: { store: StoreStub; remoteIds: Record<Remote, string | nu
 
 type State = Awaited<ReturnType<typeof read>>;
 
-// The projection compared with the policy, by label.
 function projection(w: World, s: State) {
   const name = (id: string) => labelOf(w, id) ?? id;
   const rowRef = (row: State["lanes"][number]) =>
@@ -641,9 +623,7 @@ function expected(w: World) {
   };
 }
 
-// Records the inbox of every intent recorded since the last step: the remote's current inbox (shared, else
-// personal), but the personal one for a severing Reject (visibility.md R38, as Mastodon v4.7.5's
-// reject_remote_follows! sends it to inbox_url: suspend_account_service.rb:37; delete_account_service.rb:121-134).
+// R38.
 function assignInboxes(w: World) {
   for (const l of LOCALS) {
     for (const r of REMOTES) {
@@ -679,7 +659,6 @@ async function check(w: World, answer: { actual: unknown; predicted: unknown } |
   return s;
 }
 
-// The per-step API reads: availability as L1 sees it (`suspended`), and the admin's paged list of suspended accounts.
 async function apiReads(w: World): Promise<void> {
   for (const r of REMOTES) {
     const id = w.remoteIds[r];
@@ -716,10 +695,6 @@ async function adminSuspended(w: World): Promise<Remote[] | 503> {
   return REMOTES.filter((r) => found.includes(r));
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Actions
-// ---------------------------------------------------------------------------------------------------------------
-
 type Admin =
   | { k: "create"; domain: Domain; severity: "suspend" | "noop" | "silence"; rejectReports: boolean }
   | { k: "update"; i: number; severity: "suspend" | "noop" | "silence" | null; flag: Flag | null; value: boolean }
@@ -751,7 +726,6 @@ async function admin(w: World, a: Admin): Promise<void> {
       if (answer.status === 200) {
         w.blockIds.set(a.domain, (answer.body as { id: string }).id);
       }
-      // C2: a refused create names the ruling block (ExistingDomainBlockErrorSerializer); silence has no such body.
       const ruling = ruleOf(p.blocks, a.domain);
       if (answer.status === 422 && a.severity !== "silence" && ruling !== undefined) {
         expect(answer.body, context(w)).toMatchObject({
@@ -767,7 +741,6 @@ async function admin(w: World, a: Admin): Promise<void> {
       return void (await after(w, { actual: answer.status, predicted }));
     }
     case "update": {
-      // An existing block, when there is one.
       const domains = [...p.blocks.keys()];
       const domain = domains.length > 0 ? domains[a.i % domains.length]! : DOMAINS[a.i % DOMAINS.length]!;
       const id = w.blockIds.get(domain) ?? "999999";
@@ -800,7 +773,6 @@ async function admin(w: World, a: Admin): Promise<void> {
     case "suspend":
       return suspend(w, a.r);
     case "unsuspend": {
-      // An individually suspended account, when there is one.
       const held = REMOTES.filter((r) => p.remotes[r].stored && p.remotes[r].source === "account");
       const stored = REMOTES.filter((r) => p.remotes[r].stored);
       const r = held.length > 0 ? held[a.i % held.length]! : stored[a.i % stored.length]!;
@@ -831,7 +803,6 @@ async function unsuspend(w: World, r: Remote): Promise<void> {
   await after(w, { actual: answer.status, predicted: predicted.status });
 }
 
-// After a step that is not a round: the answer, the projection, the API reads.
 async function after(w: World, answer: { actual: unknown; predicted: unknown }): Promise<State> {
   w.trace.push(`  -> ${JSON.stringify(answer.actual)}`);
   const s = await check(w, answer);
@@ -839,8 +810,6 @@ async function after(w: World, answer: { actual: unknown; predicted: unknown }):
   return s;
 }
 
-// The completed set of a round or a call, applied to the policy: each severed follow by its pair and side (out before
-// in, as the walks sever), list memberships, marks and clears, resolved reports, and the jobs that ended.
 function adopt(w: World, before: State, now: State): void {
   const p = w.policy;
   const gone = new Set(now.follows.map((f) => f.id));
@@ -909,8 +878,6 @@ function ledger(w: World, before: State, now: State, ran: string | null, rows: n
   expect(failures, context(w)).toEqual([]);
 }
 
-// One round of the remote jobs (remoteModerationRound in its own transaction, as runModerationJobs runs each), with
-// the rows it wrote; null when no job may run.
 async function round(w: World): Promise<{ id: string } | null> {
   const before = w.last!;
   const { result, rows } = await writtenBy(w.store, (db) => remoteModerationRound(db, w.clock));
@@ -935,7 +902,6 @@ async function moderation(w: World): Promise<boolean> {
   const { pending } = await w.store.runModerationJobs(BUILD, { now: w.clock });
   const s = await read(w);
   ledger(w, before, s, null, null);
-  // Rule 6: pending is "some job is fresh, or backing off and due".
   expect(pending, context(w)).toBe(pendingAt(s.jobs, w.clock));
   adopt(w, before, s);
   await check(w);
@@ -943,10 +909,8 @@ async function moderation(w: World): Promise<boolean> {
   return pending;
 }
 
-// The activity each side of a hold records.
 const HOLD_TYPES: Record<Hold["side"], string> = { lr: "Follow", rl: "Accept", reject: "Reject" };
 
-// The follow a hold holds, by its id in the Store (the replay's order within equal times); a held Reject's own id.
 function holdFollowId(w: World, hold: Hold): bigint {
   if (hold.side === "reject") {
     const held = w.last!.rejectHolds.find(
@@ -966,8 +930,6 @@ function holdFollowId(w: World, hold: Hold): bigint {
   return BigInt(f.id);
 }
 
-// A round of the held handshakes (Store.runHandshakeReplays) at the clock, which first moves on to the earliest hold's
-// check when one is held: its answer and the policy's agree, and so does the projection after it.
 async function replay(w: World): Promise<boolean> {
   const held = w.policy.holds();
   if (held.length > 0) {
@@ -1018,7 +980,6 @@ async function local(w: World, a: LocalAction): Promise<void> {
 
 let leaseSequence = 0;
 
-// The lane head the next claim takes (the first due row), as its pair.
 async function nextDue(w: World): Promise<{ local: Local; remote: Remote } | null> {
   const row = (
     await sql<{ account: string; inbox: string }>(
@@ -1035,10 +996,8 @@ async function nextDue(w: World): Promise<{ local: Local; remote: Remote } | nul
   return { local: labelOf(w, row.account) as Local, remote };
 }
 
-// The pair's hold times: its Follow's, its Accept's and its Reject's.
 const heldTimes = (pair: Policy) => [pair.heldLR, pair.heldRL, pair.heldReject?.checkAt ?? null];
 
-// The holds a claim or confirmation wrote, from the pair's holds before it (heldTimes).
 function tallyHeld(w: World, at: "claim" | "confirm", held: (number | null)[], pair: Policy): void {
   for (const [i, now] of heldTimes(pair).entries()) {
     if (now !== null && now !== held[i]) {
@@ -1056,7 +1015,6 @@ async function claim(w: World): Promise<Attempt | null> {
   log(w, `claim ${due.local} -> ${due.remote}`);
   const result = await w.store.claimDeliveries(BUILD, { now: w.clock, leaseToken: token, limit: 1 });
   const pair = w.policy.pair(due.local, due.remote);
-  // The head's inbox, as the last projection (checked against the policy) holds it.
   const inbox = projection(w, w.last!).lanes[`${due.local} ${due.remote}`]?.[0]?.inbox;
   const held = heldTimes(pair);
   const predicted = pair.claim(w.clock, token);
@@ -1139,8 +1097,6 @@ function handOver(w: World, attempt: Attempt): void {
   peer?.receive(JSON.parse(attempt.body!) as Body, attempt.token);
 }
 
-// The usual path in one step: a claim whose row is confirmed and completed, its body handed to R1's server when it is
-// L1's to R1 and a peer runs.
 async function send(w: World): Promise<boolean> {
   const attempt = await claim(w);
   if (attempt === null) {
@@ -1154,12 +1110,6 @@ async function send(w: World): Promise<boolean> {
   return true;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Settlement
-// ---------------------------------------------------------------------------------------------------------------
-
-// Rounds until no job is left, then deliveries until no row is left, then the held handshakes (replays); then rule
-// 4's settlement and rule 6.
 async function settle(w: World): Promise<void> {
   w.trace.push("-- settle");
   for (let i = 0; ; i++) {
@@ -1182,8 +1132,6 @@ async function settle(w: World): Promise<void> {
 
 const replayableHolds = (w: World) => w.policy.holds().filter((h) => w.policy.replayable(h));
 
-// Settlement's replays: when a hold is replayable, the clock moves on to the earliest such hold's check (holds due
-// before it, not replayable, are moved on as it passes) and rounds run while they ask for more. Whether one ran.
 async function replayDue(w: World): Promise<boolean> {
   const replayable = replayableHolds(w);
   if (replayable.length === 0) {
@@ -1218,10 +1166,6 @@ async function drainDeliveries(w: World): Promise<void> {
   }
   throw new Error(`deliveries did not settle\n${context(w)}`);
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// P1: decisions and rounds, with a twin whose rounds all run at settlement
-// ---------------------------------------------------------------------------------------------------------------
 
 const remoteArb = (...rs: Remote[]) => fc.constantFrom(...rs);
 
@@ -1296,10 +1240,6 @@ async function runP1(seed: Seed, actions: readonly Action[], deferred: boolean):
 
 const SEED_LABELS = SEEDS as readonly string[];
 
-// The P1 relation ("P1" in the design): what is a function of the final decisions is equal; severing is monotone, so
-// the twin severed a subset, and every generation only the run severed was severed by a round in which it was
-// eligible (each round's ledger check); reports alike; each ended generation had at most one ending intent of its
-// type.
 function p1Relation(a: World, b: World): void {
   const trace = `${context(a)}\n-- twin\n${context(b)}`;
   const decided = (w: World) => ({
@@ -1348,8 +1288,6 @@ function p1Relation(a: World, b: World): void {
         ).toEqual([]);
       }
     }
-    // Ending intents: a withdrawing Reject for an accepted remote follower, none for a request, an Undo for a local
-    // follower; at most one each.
     for (const g of seeded) {
       const [follower, target] = g.split(">") as [string, string];
       const uri = follower.startsWith("L")
@@ -1383,7 +1321,6 @@ describe("instance moderation P1: decisions and rounds against the policy, the l
   it("agrees with the policy after every step, and with its twin once settled", async () => {
     await fc.assert(
       fc.asyncProperty(seedArb, fc.array(p1Arb, { minLength: 12, maxLength: 20 }), async (seed, actions) => {
-        // Report labels are positional, so each run counts its own from the same start.
         const start = sequence;
         const a = await runP1(seed, actions, false);
         sequence = start;
@@ -1417,9 +1354,7 @@ describe("instance moderation P1 witnesses", () => {
   }, 60_000);
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// P2: federation while decisions are in force (R1's server is machine 1's Mastodon v4.7.5 peer for R1 and L1)
-// ---------------------------------------------------------------------------------------------------------------
+// P2: federation while decisions are in force (R1's server is a Mastodon v4.7.5 peer).
 
 type Variant = "name" | "key" | "routing";
 type P2Action =
@@ -1435,7 +1370,6 @@ type P2Action =
 let flagSequence = 0;
 let documentSequence = 0;
 
-// A verified actor document of `r`, as remote-actor.ts reads one, with the routing given.
 function documentOf(w: World, r: Remote, doc: Document): RemoteActorInput {
   const a = w.policy.remotes[r];
   return {
@@ -1452,9 +1386,6 @@ function documentOf(w: World, r: Remote, doc: Document): RemoteActorInput {
 
 const outstanding = (w: World, r: Remote) => LOCALS.some((l) => w.policy.pair(l, r).lane.length > 0);
 
-// A document carried by an Update of the actor: its name, its key or its routing changed (a routing change only while
-// nothing is outstanding to the remote, so each intent keeps one row at its current inbox; witness 13 covers the
-// rest), under the stored revision or a superseded one.
 async function document(w: World, r: Remote, variant: Variant, stale: boolean): Promise<void> {
   const a = w.policy.remotes[r];
   const n = ++documentSequence;
@@ -1465,7 +1396,6 @@ async function document(w: World, r: Remote, variant: Variant, stale: boolean): 
   } else if (variant === "key") {
     doc.keys = [`${r}-key-${n}`];
   } else if (!outstanding(w, r)) {
-    // A routing change renames the account too, which only a full refresh stores.
     doc.name = `${r} ${n}`;
     doc.inbox = flip(doc.inbox);
     doc.sharedInbox = doc.sharedInbox === null ? null : flip(doc.sharedInbox);
@@ -1678,8 +1608,6 @@ const p2Arb: fc.Arbitrary<P2Action> = fc.oneof(
   { arbitrary: fc.constant({ k: "send" as const }), weight: 7 },
 );
 
-// Settles both sides: rounds until no job is left, deliveries, and R1's server's processing and messages, each in
-// order, until nothing moves.
 async function settleP2(w: World): Promise<void> {
   const peer = w.peer!;
   w.trace.push("-- settle");
@@ -1730,8 +1658,6 @@ async function settleP2(w: World): Promise<void> {
 const peerState = (edge: { state: string; uri: string | null } | null) =>
   edge === null ? null : { state: edge.state === "pending" ? "requested" : edge.state, uri: edge.uri ?? "" };
 
-// The differences allowed on R1's follow of L1 at quiescence, each naming R1's newest generation g and the events that
-// produced it.
 function rlException(w: World, mine: { state: string; uri: string } | null): string | null {
   const peer = w.peer!;
   const g = peer.lastRGeneration;
@@ -1749,12 +1675,12 @@ function rlException(w: World, mine: { state: string; uri: string } | null): str
   const theirs = peer.rl;
   const ignoredAt = w.ignoredFollows.get(g);
   // X1 (accepted risk): g arrived while R1 was unavailable and was ignored, with no answer, as in Mastodon
-  // (process_activity_service.rb:87-93); R1's server keeps it requested.
+  // (process_activity_service.rb:87-93).
   if (ignoredAt !== undefined && mine === null && theirs?.state === "requested" && theirs.uri === g) {
     return "X1";
   }
-  // X1, the late answer: an Accept of an earlier generation h, confirmed before Kopje received g, reached R1's server
-  // after g and was applied to it by the pair (accept.rb:4-34).
+  // X1, the late answer: an earlier generation's Accept reached R1's server after g and was applied to it by the pair
+  // (accept.rb:4-34).
   const applied = peer.events.pairAnswer.get(g);
   if (
     ignoredAt !== undefined &&
@@ -1786,8 +1712,7 @@ function lrException(w: World, mine: { state: string; uri: string } | null): str
   if (w.ignoredAccepts.has(u) && mine?.uri === u && mine.state === "requested" && theirs?.uri === u) {
     return "X2";
   }
-  // Held (VIS-30): u's Follow is held while R1 is still unavailable at quiescence (an individual suspension keeps local
-  // follows of it), so R1's server has not heard of it yet; its replay sends it once R1 is available.
+  // Held (VIS-30): u's Follow is held while R1 is still unavailable at quiescence.
   if (
     w.policy.pair("L1", "R1").heldLR !== null &&
     w.policy.refused("R1") &&
@@ -1852,10 +1777,7 @@ async function p2World(seed: Seed): Promise<World> {
 
 const P2_CASES = 30;
 
-// A handshake cycle (VIS-30's held handshakes): L1's Follow of R1 or its Accept of R1's Follow, refused for R1's
-// suspension at its claim or at its confirmation, and R1 unsuspended. A minority of P2 runs start with one, so the
-// replays are reached; the actions after it are arbitrary. Its seed holds no follow between L1 and R1, so the cycle
-// records a handshake.
+// A handshake cycle (VIS-30's held handshakes).
 type Cycle = { direction: "Follow" | "Accept"; at: "claim" | "confirm" };
 
 const cycleArb: fc.Arbitrary<Cycle> = fc.record({
@@ -1899,15 +1821,10 @@ describe("instance moderation P2: federation while decisions are in force, again
       runs(P2_CASES, SEED),
     );
     console.log("instance moderation P2 coverage", JSON.stringify(STATS.P2, null, 1));
-    // The campaign reaches the replays: a seed set whose runs record none checks nothing of them.
     const replayed = (STATS.P2?.["replayed: Follow"] ?? 0) + (STATS.P2?.["replayed: Accept"] ?? 0);
     expect(replayed, JSON.stringify(STATS.P2)).toBeGreaterThan(0);
   }, 600_000);
 });
-
-// ---------------------------------------------------------------------------------------------------------------
-// Deterministic witnesses through the same harness (every step checked against the policy, rounds by the ledger)
-// ---------------------------------------------------------------------------------------------------------------
 
 const without = (...gens: string[]): Seed => ({ ...ALL, follows: SEEDS.map((g) => !gens.includes(g)) });
 const block = (domain: Domain, severity: "suspend" | "noop" | "silence" = "suspend", rejectReports = false): Admin => ({
@@ -1934,8 +1851,8 @@ const source = (w: World, r: Remote) => w.last!.remotes.find((a) => a.id === w.r
 const domainJob = (w: World) => w.last!.jobs.find((j) => j.kind === "domain");
 
 describe("instance moderation witnesses: decisions", () => {
-  // Witness 1 (visibility.md, "Precedence"): a child noop created before the parent's suspend exempts R2; the
-  // reverse order answers 422 exists; moving a child from suspend to noop resets the job, which clears R2's mark.
+  // Visibility.md, "Precedence": a child noop created before the parent's suspend exempts R2; the reverse order answers
+  // 422.
   it("a child noop exempts its subdomain only when created first; a child moved to noop clears its mark", async () => {
     const w = await p1World();
     await steps(w, [block(SUB, "noop"), block(D)]);
@@ -1952,7 +1869,6 @@ describe("instance moderation witnesses: decisions", () => {
     await settle(v);
     expect(source(v, "R2")).toBeNull();
     expect(v.stats["mark cleared"]).toBe(1);
-    // A stricter child under a suspend parent covers no new host: no reset.
     await steps(v, [{ k: "delete", i: 1 }]);
     await settle(v);
     await steps(v, [block(SUB)]);
@@ -1960,8 +1876,6 @@ describe("instance moderation witnesses: decisions", () => {
     expect(v.last!.jobs).toEqual([]);
   }, 60_000);
 
-  // Witness 2 (visibility.md, the remote suspension paragraphs): a domain mark alone cannot be unsuspended; an
-  // individual suspension under the block converts; an unblock clears the mark and ends the account job.
   it("a domain mark answers 403; a covered unsuspension converts; an unblock clears the mark", async () => {
     const w = await p1World();
     await steps(w, [block(D)]);
@@ -1981,7 +1895,6 @@ describe("instance moderation witnesses: decisions", () => {
     expect(w.stats["job ended account"]).toBeGreaterThanOrEqual(1);
   }, 60_000);
 
-  // Witness 9 (visibility.md: "flags and obfuscate reset nothing"; "silence answers 422").
   it("flag and obfuscate toggles reset nothing, and silence changes nothing", async () => {
     const w = await p1World();
     await steps(w, [block(D)]);
@@ -1995,8 +1908,7 @@ describe("instance moderation witnesses: decisions", () => {
     expect(w.last!.jobs).toEqual([]);
   }, 60_000);
 
-  // Witness 10 (VIS-29's fence; reports.ts:92-98): a report of a suspended account is not found; a report filed after
-  // the unsuspension is resolved by the next suspension's fence, and so is one of an account suspended already.
+  // VIS-29's fence: a report of a suspended account is not found.
   it("report fences: refused while suspended, resolved by a later suspension, also of a suspended account", async () => {
     const w = await p1World({ ...ALL, reports: [false, false] });
     await steps(w, [
@@ -2012,7 +1924,6 @@ describe("instance moderation witnesses: decisions", () => {
     ]);
     await settle(w);
     expect(w.policy.reports.map((r) => r.resolved)).toEqual([true]);
-    // Re-fencing: a report of the still suspended account, then a suspension again.
     const [reporter] = await sql<{ id: string }>(w.store, "SELECT account_id AS id FROM reports");
     await sql(
       w.store,
@@ -2030,8 +1941,6 @@ describe("instance moderation witnesses: decisions", () => {
     expect(w.policy.reports.map((r) => r.resolved)).toEqual([true, true]);
   }, 60_000);
 
-  // Witness 4 (visibility.md, "clear"): after an unblock, R1's document under the stored revision clears its stale
-  // mark before the clear round; a superseded one clears nothing.
   it("an unblock, then R1's document: a superseded one clears nothing, a current one clears the mark", async () => {
     const w = await p1World();
     await steps(w, [block(D)]);
@@ -2044,8 +1953,6 @@ describe("instance moderation witnesses: decisions", () => {
     await settle(w);
   }, 60_000);
 
-  // Witness 7 (visibility.md, "Writes"): no account is stored into a covered domain or host; one stored first is
-  // marked by the next block.
   it("R5 on a covered host is not stored; stored first, it is marked by the next block", async () => {
     const w = await p1World();
     await steps(w, [block(D)]);
@@ -2060,7 +1967,6 @@ describe("instance moderation witnesses: decisions", () => {
     expect(source(v, "R5")).toBe("domain");
   }, 60_000);
 
-  // Witness 8 (visibility.md, "The admin API": reject_reports reads the reporter's stored domain only).
   it("reject_reports refuses by the stored domain; a suspend refuses as actor-suspended", async () => {
     const w = await p1World();
     await steps(w, [block(D, "noop", true), { k: "flag", r: "R1" }, { k: "flag", r: "R3" }]);
@@ -2073,8 +1979,7 @@ describe("instance moderation witnesses: decisions", () => {
     expect(w.stats["flag actor-suspended"]).toBe(1);
   }, 60_000);
 
-  // Witness 6 (visibility.md: a routing refresh; ID-1): only the individually suspended, uncovered account under the
-  // stored revision takes it, its routing only; the severing Reject then uses the new personal inbox.
+  // ID-1.
   it("a routing refresh applies to an individually suspended, uncovered account only", async () => {
     const w = await p1World(without("R2>L1", "R4>L1"));
     await steps(w, [{ k: "suspend", r: "R1" }]);
@@ -2092,7 +1997,6 @@ describe("instance moderation witnesses: decisions", () => {
     expect(w.sent.filter((s) => s.type === "Reject").map((s) => s.remote)).toEqual(["R1"]);
     expect(w.policy.remotes.R1.inbox).toBe(`${SPEC.R1.uri}/inbox2`);
     expect(w.stats["severing Reject at a personal inbox beside a shared one"]).toBe(1);
-    // Covered: nothing changes.
     await steps(w, [block(D)]);
     expect(await route(false)).toBe(false);
   }, 60_000);
@@ -2191,9 +2095,7 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect(w.stats["exception X2"]).toBe(1);
   }, 60_000);
 
-  // #1463, AC-11 (VIS-30, held Rejects): L2's Reject of R1's request, refused at its claim for R1's suspension, is held
-  // and replayed with its id once R1 is available; R1's server (L2's peer, fed the bodies L2 confirmed) then holds no
-  // request either. Without the hold the Reject is lost and R1's server keeps the request.
+  // VIS-30, held Rejects.
   it("#1463: a Reject of a request dropped at send time is held, replayed, and both servers agree", async () => {
     const w = await p2World(peerSeed);
     expect(w.peerL2?.rl).toMatchObject({ state: "requested" });
@@ -2211,8 +2113,7 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect({ rl: w.peerL2!.rl, pairAnswers: w.peerL2!.events.pairAnswer.size }).toEqual({ rl: null, pairAnswers: 0 });
   }, 60_000);
 
-  // #1422 (VIS-30, held handshakes): L1's Follow queued at the suspension is dropped at send time, held, and replayed
-  // with its id once R1 is available; both servers then agree, with no exception.
+  // VIS-30, held handshakes.
   it("#1422: a Follow dropped at send time is held and replayed after the unsuspension", async () => {
     const w = await runP2(peerSeed, [
       { k: "follow", r: "R1" },
@@ -2250,8 +2151,6 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect(w.policy.holds()).toHaveLength(1);
   }, 60_000);
 
-  // Settlement with mixed deadlines: R4's hold (R4 still suspended) is due before R1's (R1 unsuspended); the clock moves
-  // on to R1's, passing R4's, which is moved on, not replayed.
   it("settlement replays a later replayable hold past an earlier one that is not", async () => {
     const w = await p2World(without("R1>L1", "L1>R1", "L1>R4"));
     await steps(w, [{ k: "follow", r: "R4" }, { k: "follow", r: "R1" }, { k: "suspend", r: "R4" }, { k: "send" }]);
@@ -2271,8 +2170,6 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect(w.policy.holds().map((h) => h.r)).toEqual(["R4"]);
   }, 60_000);
 
-  // A replay refused again during settlement: recorded, then R1 is suspended again before it is claimed; settlement's
-  // claim holds it again, and it stays owed while R1 stays suspended.
   it("a replay refused again at its claim is held again", async () => {
     const w = await runP2(peerSeed, [
       { k: "follow", r: "R1" },
@@ -2287,10 +2184,8 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect(w.stats["exception held"]).toBe(1);
   }, 60_000);
 
-  // #1424 (visibility.md R38): an individual suspension's job ends R1's accepted follow of L1 and keeps its pending
-  // request to locked L2, as Mastodon v4.7.5's reject_remote_follows! keeps FollowRequests: unanswerable while R1 is
-  // suspended, with no Reject and no retraction, and answerable after the unsuspension. The ledger's rule 1 refuses a
-  // severed request in mode `account`.
+  // R38: an individual suspension's job keeps R1's pending request, as Mastodon v4.7.5's reject_remote_follows! keeps
+  // FollowRequests.
   it("#1424: an individual suspension keeps a pending request, answerable after the unsuspension", async () => {
     const w = await p1World();
     const uri = `${SPEC.R1.uri}#follows/seed-L2`;
@@ -2311,8 +2206,8 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect(edges()).toEqual([{ gen: "R1>L2", state: "accepted", uri }]);
   }, 60_000);
 
-  // #1425 (visibility.md R38): the severing Reject goes to R1's personal inbox, though its shared one is known, as
-  // Mastodon v4.7.5's reject_remote_follows! sends it to inbox_url.
+  // R38: the severing Reject goes to R1's personal inbox, as Mastodon v4.7.5's reject_remote_follows! sends it to
+  // inbox_url.
   it("#1425: the severing Reject's row is at the personal inbox", async () => {
     const w = await p1World(without("R2>L1", "R4>L1"));
     await steps(w, [{ k: "suspend", r: "R1" }, ROUND, ROUND]);
@@ -2323,12 +2218,6 @@ describe("instance moderation witnesses: federation with R1's server", () => {
     expect(w.stats["severing Reject at a personal inbox beside a shared one"]).toBe(1);
   }, 60_000);
 });
-
-// ---------------------------------------------------------------------------------------------------------------
-// Read-cap fixtures (F1-F7) and witnesses on stores seeded by SQL, as test/domain-job.test.ts seeds them: single
-// rounds through remoteModerationRound, each checked by the ledger and the frontier. Each expected count comes from
-// the fixture's own seed, never from the constant it binds.
-// ---------------------------------------------------------------------------------------------------------------
 
 async function bare() {
   const base = await adminWorld();
@@ -2345,7 +2234,6 @@ async function bare() {
 
 type Bare = Awaited<ReturnType<typeof bare>>;
 
-// `n` remote accounts on `domain` with ids from `base` + 1, each with its personal inbox; marked when asked.
 async function remotesOn(f: Bare, n: number, domain: string, base: bigint, marked = false): Promise<void> {
   await sql(
     f.store,
@@ -2362,7 +2250,6 @@ async function remotesOn(f: Bare, n: number, domain: string, base: bigint, marke
   );
 }
 
-// `n` local accounts with ids from 500000000000000000, each with its local_accounts row.
 async function localsOf(f: Bare, n: number): Promise<string[]> {
   await sql(
     f.store,
@@ -2382,7 +2269,6 @@ async function localsOf(f: Bare, n: number): Promise<string[]> {
   );
 }
 
-// Every local account in `locals` follows `target` (accepted), or `follower` asks to follow each (pending).
 async function followsOf(f: Bare, edges: { follower: string; target: string; state: string }[]): Promise<void> {
   await sql(
     f.store,
@@ -2405,7 +2291,6 @@ async function fixtureRead(f: Bare): Promise<State> {
   return f.last;
 }
 
-// One round through the ledger, with the rows it wrote.
 async function fixtureRound(f: Bare): Promise<{ id: string } | null> {
   const before = await fixtureRead(f);
   const { result, rows } = await writtenBy(f.store, (db) => remoteModerationRound(db, f.clock));
@@ -2430,7 +2315,6 @@ async function fixtureDrain(f: Bare): Promise<void> {
   expect(settlementFailures(f.last!.snap, f.fences)).toEqual([]);
 }
 
-// A decision through the admin API; the store's state is read again after it.
 async function decide(f: Bare, path: string, init: RequestInit): Promise<number> {
   const response = await f.h.request(path, bearer(f.admin, init));
   f.last = await read(f);
@@ -2471,7 +2355,6 @@ async function adminIds(f: Bare): Promise<string[] | 503> {
 const COVERED = 700_000_000_000_000_000n;
 
 describe("instance moderation read caps (F1-F7)", () => {
-  // F1, MARK_ACCOUNTS: 101 covered accounts and no follows (no other cap binds first).
   it("F1: the first mark round marks exactly 100 of 101 covered accounts; the admin list answers 503 meanwhile", async () => {
     const f = await bare();
     await remotesOn(f, 101, D, COVERED);
@@ -2484,8 +2367,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     expect(await adminIds(f)).toHaveLength(101);
   }, 120_000);
 
-  // F2, SEVER_ROUND: one covered account's 101 pending requests to 101 local accounts, with no uri and no
-  // notification, about one row each, so the row cap does not bind first.
   it("F2: a round severs exactly 100 of 101 follows", async () => {
     const f = await bare();
     await remotesOn(f, 1, D, COVERED);
@@ -2502,9 +2383,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     await fixtureDrain(f);
   }, 120_000);
 
-  // F2 in mode `account`: an individually suspended account's 101 pending requests, each kept (#1424) but read, so a
-  // round's reads stay at SEVER_ROUND when every follow it walks is a request: the second round (the first is its
-  // reports stage) passes exactly 100 and stops at the 100th target.
   it("F2 (individual): a round reads exactly 100 of 101 requests it keeps", async () => {
     const f = await bare();
     await remotesOn(f, 1, OTHER, COVERED);
@@ -2523,7 +2401,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     expect(await count(f, "SELECT 1 FROM follows WHERE account_id = ? AND state = 'pending'", r)).toBe(101);
   }, 120_000);
 
-  // F3, CLEAR_ROUND: 501 stale domain marks (no block covers their domain); a transition elsewhere resets the job.
   it("F3: the first clear round clears exactly 500 of 501 stale marks", async () => {
     const f = await bare();
     await remotesOn(f, 501, "stale.example", COVERED, true);
@@ -2533,7 +2410,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     await fixtureDrain(f);
   }, 120_000);
 
-  // F4, MARK_WINDOW: 2,000 accounts in all (the local and instance rows included) before one covered account.
   it("F4: the first mark round walks exactly 2,000 accounts and stops before the 2,001st", async () => {
     const f = await bare();
     const existing = await count(f, "SELECT 1 FROM accounts");
@@ -2550,7 +2426,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     await fixtureDrain(f);
   }, 120_000);
 
-  // F5, REPORT_ROUND: 101 reports of one account, all inside its suspension's fence.
   it("F5: the first reports round resolves exactly 100 of 101 reports", async () => {
     const f = await bare();
     await remotesOn(f, 1, OTHER, COVERED);
@@ -2570,7 +2445,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     await fixtureDrain(f);
   }, 120_000);
 
-  // F6, MODERATION_ROUNDS: five suspended accounts with a report each; one call of the opaque rounds.
   it("F6: one runModerationJobs call resolves the reports of exactly four of five accounts", async () => {
     const f = await bare();
     await remotesOn(f, 5, OTHER, COVERED);
@@ -2604,8 +2478,6 @@ describe("instance moderation read caps (F1-F7)", () => {
     await fixtureDrain(f);
   }, 120_000);
 
-  // F7, progress without change (threat-model.md: every batch moves a cursor, a phase or a row on): 201 covered
-  // accounts marked already and without follows, then one unmarked.
   it("F7: two mark rounds change nothing but their cut; the third marks the last account", async () => {
     const f = await bare();
     await remotesOn(f, 201, D, COVERED, true);
@@ -2629,8 +2501,6 @@ describe("instance moderation read caps (F1-F7)", () => {
 });
 
 describe("instance moderation witnesses: walks", () => {
-  // Witness 3 (visibility.md: "An individually suspended account is skipped"): a suspension while the domain job is
-  // inside R1's in side resumes nothing; R1's own job severs out only.
   it("a suspension during the domain job's severing of an account resumes nothing", async () => {
     const f = await bare();
     await remotesOn(f, 1, D, COVERED);
@@ -2652,8 +2522,6 @@ describe("instance moderation witnesses: walks", () => {
     expect(await count(f, "SELECT 1 FROM follows WHERE target_account_id = ?", r)).toBe(left);
   }, 120_000);
 
-  // Witness 14(a): a mark round crosses R1 only once it has marked and severed it, so a later unblock cannot hide
-  // a skip.
   it("a skipped account cannot hide behind a later unblock", async () => {
     const w = await p1World();
     await steps(w, [block(D), ROUND, ROUND, { k: "delete", i: 0 }]);
@@ -2680,8 +2548,6 @@ describe("instance moderation witnesses: walks", () => {
     await fixtureDrain(f);
   }, 120_000);
 
-  // Witness 14(c): the domain walk passes an individually suspended account; once converted, its own job severs it,
-  // and that is no failure of the walk.
   it("a passed individually suspended account is severed by its converted job", async () => {
     const f = await bare();
     await remotesOn(f, 1, D, COVERED);
@@ -2703,7 +2569,6 @@ describe("instance moderation witnesses: walks", () => {
     expect(await count(f, "SELECT 1 FROM follows WHERE target_account_id = ?", r)).toBe(0);
   }, 120_000);
 
-  // The account job's walk over more follows than a round reads (SEVER_ROUND): it ends only once all are severed.
   it("an account job severs its follows across rounds, and a suspension again restarts its walk", async () => {
     const f = await bare();
     await remotesOn(f, 1, OTHER, COVERED);
@@ -2720,7 +2585,6 @@ describe("instance moderation witnesses: walks", () => {
     expect(left).toBeGreaterThan(0);
     expect(f.last!.jobs[0]).toMatchObject({ phase: "follows" });
     expect(f.last!.jobs[0]!.cursor).not.toBe("");
-    // A report of the still suspended account, then a suspension again: its walk starts over, reports first.
     await sql(
       f.store,
       "INSERT INTO reports (account_id, target_account_id, uri, created_at) VALUES (?, ?, ?, ?)",
@@ -2736,8 +2600,7 @@ describe("instance moderation witnesses: walks", () => {
     expect(await count(f, "SELECT 1 FROM reports WHERE action_taken_at IS NULL")).toBe(0);
   }, 120_000);
 
-  // Witness 12 (threat-model.md RES-5): a round that fails after its writes is rolled back and backs off; an unchanged
-  // decision leaves its retry state, a new one makes it fresh.
+  // RES-5.
   it("a failed round is rolled back, backs off, and is made fresh by a new decision", async () => {
     const f = await bare();
     await remotesOn(f, 1, D, COVERED);
@@ -2763,7 +2626,6 @@ describe("instance moderation witnesses: walks", () => {
     }
     const [job] = f.last!.jobs;
     expect(job).toMatchObject({ phase: "mark", attempts: 1 });
-    // The batch is rolled back whole: the mark too.
     expect(await markedOn(f, D)).toBe(0);
     expect(await count(f, "SELECT 1 FROM follows WHERE target_account_id = ?", r)).toBe(1);
     const entity = await f.h.request(`/api/v1/accounts/${r}`, bearer(f.alice.token));
@@ -2781,8 +2643,6 @@ describe("instance moderation witnesses: walks", () => {
   }, 120_000);
 });
 
-// Witness 13: routing changes with activities outstanding, on R1's one origin (one lane). Outside the generated runs,
-// whose one-row lane model they leave (each intent's rows are asserted here).
 describe("instance moderation witnesses: routing with activities outstanding", () => {
   const rows = (w: World) =>
     w.last!.lanes.filter((row) => row.account === w.ids.L1).map((row) => [row.type, row.inbox, row.state]);
@@ -2808,7 +2668,6 @@ describe("instance moderation witnesses: routing with activities outstanding", (
     w.last = await read(w);
     return result.reason;
   };
-  // Rounds of the remote jobs, each within the row budget.
   const boundedRounds = async (w: World, n: number) => {
     for (let i = 0; i < n; i++) {
       const { rows } = await writtenBy(w.store, (db) => remoteModerationRound(db, w.clock));
@@ -2838,8 +2697,6 @@ describe("instance moderation witnesses: routing with activities outstanding", (
       ["Reject", SPEC.R1.shared, "queued"],
       ["Reject", SHARED_B, "queued"],
     ]);
-    // Both Reject rows are delivered, in lane order (the superseded Accept is dropped at its claim): the first one
-    // settling leaves the activity to the second.
     const sent: [string, string][] = [];
     for (let i = 0; i < 5 && (await sql(w.store, "SELECT 1 FROM deliveries")).length > 0; i++) {
       const token = `lease-a${i}`;
@@ -2892,11 +2749,6 @@ describe("instance moderation witnesses: routing with activities outstanding", (
   }, 60_000);
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// Opaque calls, retries, revisions, domains, Create and the inbox rule
-// ---------------------------------------------------------------------------------------------------------------
-
-// One runModerationJobs call through the ledger (rule 3 for a call; rule 6 for its `pending`); its `pending`.
 async function fixtureModeration(f: Bare): Promise<boolean> {
   const before = await fixtureRead(f);
   const { pending } = await f.h.store.runModerationJobs(BUILD, { now: f.clock });
@@ -2915,8 +2767,6 @@ async function fixtureModeration(f: Bare): Promise<boolean> {
   return pending;
 }
 
-// Runs `fn` while every update of a job row that leaves its attempts alone (its batch's save), or every delete of one
-// (its end), fails, as test/remote-suspension.test.ts fails a round after its writes.
 async function failing(f: Bare, writes: readonly ("update" | "delete")[], fn: () => Promise<void>): Promise<void> {
   const triggers = {
     update: `CREATE TRIGGER test_fails_update BEFORE UPDATE ON remote_moderation_jobs WHEN NEW.attempts = OLD.attempts
@@ -2982,7 +2832,6 @@ const rowOf = async (w: World, r: Remote) =>
 
 let statusSequence = 0;
 
-// A public Create by `r` mentioning L1, through the inbox's gate: stored and notified for an available author only.
 async function create(w: World, r: Remote): Promise<void> {
   const uri = w.policy.remotes[r].uri;
   const id = `${uri}/statuses/${++statusSequence}`;
@@ -3048,8 +2897,6 @@ describe("instance moderation witnesses: calls, retries and revisions", () => {
     await fixtureDrain(f);
   }, 60_000);
 
-  // Rule 6 (threat-model.md: a family's selection takes a due retry first, and its pending answer comes from the same
-  // seeks): five due retries, each finished by its next round; a call runs four, and the fifth keeps `pending` true.
   it("five due retries: one call finishes four, and pending answers true for the fifth", async () => {
     const f = await bare();
     await remotesOn(f, 5, OTHER, COVERED);
@@ -3068,8 +2915,7 @@ describe("instance moderation witnesses: calls, retries and revisions", () => {
     await fixtureDrain(f);
   }, 60_000);
 
-  // ID-1 (DocumentRevision): a store issues a new revision, so a document fetched under the one before stores
-  // nothing; a routing refresh issues one too.
+  // ID-1 (DocumentRevision).
   it("a document under a superseded revision stores nothing, routing refreshes included", async () => {
     const w = await p1World();
     const r4 = { name: "R4", keys: ["R4-key-0"], inbox: `${SPEC.R4.uri}/inbox`, sharedInbox: null };
@@ -3087,9 +2933,6 @@ describe("instance moderation witnesses: calls, retries and revisions", () => {
     expect(await rowOf(w, "R1")).toMatchObject({ name: "R1", shared: "https://d.example/inbox-a" });
   }, 60_000);
 
-  // C17 (visibility.md, "Writes"): no account moves into a covered domain. A handle WebFinger confirmed on another
-  // domain (federation/resolve.ts confirmedInput) is taken when no block covers it; into a covered domain the row stays
-  // as it was.
   it("a document never moves an account into a covered domain", async () => {
     const w = await p1World();
     await steps(w, [block(D)]);
@@ -3101,7 +2944,6 @@ describe("instance moderation witnesses: calls, retries and revisions", () => {
     expect(await rowOf(w, "R4")).toMatchObject({ domain: "moved.example", name: "R4 moved" });
   }, 60_000);
 
-  // visibility.md (the remote suspension paragraphs): storeRemoteStatus stores nothing of an unavailable author.
   it("a Create mentioning L1 is stored and notified for an available author only", async () => {
     const w = await p1World();
     await create(w, "R4");
@@ -3115,9 +2957,6 @@ describe("instance moderation witnesses: calls, retries and revisions", () => {
     expect(s.notifications.filter((n) => n.endsWith("mention"))).toEqual(["L1 R4 mention", "L1 R4 mention"]);
   }, 60_000);
 
-  // The ledger on a preparation spanning rounds (visibility.md: legacy lists past the round's room): a round that
-  // removes some of an eligible pair's list memberships, its cut unchanged, progresses; a failed round that kept such
-  // removals is not rolled back.
   it("the ledger counts a partial preparation as progress, and as kept writes of a failed round", () => {
     const a = "700000000000000001";
     const local = "500000000000000000";
@@ -3158,8 +2997,6 @@ describe("instance moderation witnesses: calls, retries and revisions", () => {
     expect(check(1_742, 1_484, 1)).toEqual([expect.stringContaining("kept writes")]);
   }, 60_000);
 
-  // visibility.md, "The send-time check": the inbox rule refuses a row whose inbox host a block covers, though its
-  // recipient stays available.
   it("a row to an available account whose inbox host alone is covered is dropped", async () => {
     const f = await bare();
     await remotesOn(f, 1, OTHER, COVERED);

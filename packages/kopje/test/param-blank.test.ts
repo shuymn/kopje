@@ -17,14 +17,10 @@ import { bytes, mediaForm, multipartForm, uploaded } from "./media-helpers";
 import { newClient, VAPID } from "./push-helpers";
 import { act, community, getJson, post, remoteAccount, seedStatus, type User } from "./status-helpers";
 
-// Rails' blank and presence decisions on Mastodon API parameters (#1734): each route decides with railsBlank (Rails'
-// String#blank?, White_Space: U+0085 is blank, U+FEFF is not) at the stage Mastodon 4.7.5 decides, after Ruby's strip
-// (rubyStrip) where Mastodon strips first, and keeps a value that is not blank as sent. Each case pairs U+0085 (blank,
-// which JavaScript's \s does not match) with U+FEFF (not blank, which \s and String#trim do match), and a value that is
-// not blank shows the decision's other branch ran.
+// Rails' blank and presence decisions on Mastodon API parameters: railsBlank (String#blank?: U+0085 is blank, U+FEFF is
+// not) at the stage Mastodon 4.7.5 decides.
 
 const NEL = "\u0085";
-// Written by its code point: the formatter would write the character itself, which no reader sees.
 const BOM = String.fromCodePoint(0xfeff);
 
 type Answer = { status: number; body: unknown };
@@ -69,15 +65,12 @@ describe("filters (PB1)", () => {
       body: { keyword: BOM },
     });
 
-    // The v1 layer: a blank phrase answers as an empty one does.
     const v1 = async (phrase: string) => answer(await act(h, alice, "/api/v1/filters", { phrase, context: ["home"] }));
     expect(await v1(NEL)).toEqual(await v1(""));
     expect((await v1(NEL)).status).toBe(422);
     expect(await v1(BOM)).toMatchObject({ status: 200, body: { phrase: BOM } });
   });
 
-  // CustomFilter normalizes context with `map(&:strip).filter_map(&:presence)`: Ruby's strip (NUL and ASCII
-  // whitespace, not U+FEFF), then Rails' blank.
   it("strips each context as Ruby does and drops the blank ones", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -100,8 +93,6 @@ describe("filters (PB1)", () => {
     });
   });
 
-  // accepts_nested_attributes_for: an entry whose id is blank adds a keyword, unless every attribute is blank
-  // (reject_if: :all_blank); any other id names a keyword of the filter, else Record not found.
   it("reads a nested keyword's id and its all-blank entry as Rails does", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -125,7 +116,6 @@ describe("filters (PB1)", () => {
     expect(await keywords()).toEqual([{ keyword: "added" }, { keyword: BOM }]);
   });
 
-  // CustomFilterStatus belongs to its status: a blank status_id names none, as an id that names no status.
   it("refuses a blank status_id as one that names no status", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -201,7 +191,6 @@ describe("lists, collections and markers (PB2)", () => {
 });
 
 describe("reports and private notes (PB3)", () => {
-  // ReportService: `comment.presence || ''` and `category.presence || 'other'`.
   it("reads a blank category and comment as none, and keeps one that is not blank", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -227,7 +216,6 @@ describe("reports and private notes (PB3)", () => {
     ]);
   });
 
-  // Accounts::NotesController: a blank comment deletes the note, any other is kept as sent.
   it("deletes the private note for a blank comment and keeps one that is not blank", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -245,10 +233,8 @@ describe("reports and private notes (PB3)", () => {
   });
 });
 
-// A query value of each kind, percent-encoded.
 const Q = { NEL: encodeURIComponent(NEL), BOM: encodeURIComponent(BOM) };
 
-// The Store calls the app makes, by name with their input (the second argument), across every request of a harness.
 function recording() {
   const calls: { name: string; input: Record<string, unknown> }[] = [];
   const wrapStore = (store: StoreStub): StoreStub =>
@@ -263,14 +249,11 @@ function recording() {
           : value;
       },
     });
-  // The request's own calls: the day's activity stamp is a session write made after the answer (mastodon/activity.ts).
   const names = () => calls.map((call) => call.name).filter((name) => name !== "noteActivity");
   return { calls, wrapStore, names };
 }
 
 describe("search and peers (PB4)", () => {
-  // Api::V2::SearchController: params.require(:q) refuses a blank q (400, after the token); SearchService then strips
-  // it as Ruby does and answers nothing for one that is blank, before any resolution; a blank type is every type.
   it("refuses a blank q on /api/v2/search and answers nothing for one blank once stripped", async () => {
     const recorder = recording();
     const h = await community(["alice"], "read write follow", { wrapStore: recorder.wrapStore });
@@ -287,7 +270,6 @@ describe("search and peers (PB4)", () => {
     recorder.calls.length = 0;
     expect((await search(`q=${Q.BOM}`)).status).toBe(200);
     expect(recorder.names()).toContain("search");
-    // A URL query only once Ruby's strip leaves it one: U+FEFF stays, so nothing is resolved.
     recorder.calls.length = 0;
     expect((await search(`q=${Q.BOM}https://remote.example/@bob&resolve=true`)).status).toBe(200);
     expect(recorder.names()).not.toContain("resolutionGate");
@@ -301,7 +283,6 @@ describe("search and peers (PB4)", () => {
     expect(await accounts(Q.BOM)).toEqual([]);
   });
 
-  // AccountSearchService strips q as Ruby does and drops one leading @; a query then blank, or none (nil), finds nothing.
   it("answers the account search nothing for a q absent or blank once stripped, without searching", async () => {
     const recorder = recording();
     const h = await community(["alice"], "read write follow", { wrapStore: recorder.wrapStore });
@@ -326,7 +307,6 @@ describe("search and peers (PB4)", () => {
     expect(await search("q=%20%40alice")).toMatchObject({ status: 200, body: [{ id: alice.id }] });
   });
 
-  // Both services search with q as Ruby's strip leaves it, NUL at either end removed.
   it("searches accounts with q as Ruby's strip leaves it, on both search APIs", async () => {
     const h = await community(["alice"], "read write follow");
     const { alice } = h.users;
@@ -357,9 +337,8 @@ describe("search and peers (PB4)", () => {
     expect(await hashtags(encodeURIComponent("\u{1F600}"))).toEqual([]);
   });
 
-  // Api::V1::Peers::SearchController: a blank q (Rails' blank?) is null; any other is then stripped as Ruby strips
-  // (TagManager#normalize_domain), so U+FEFF stays and is no host, finding no peer where Mastodon answers 500
-  // (docs/mastodon-deviations.md, "Instance and apps").
+  // Api::V1::Peers::SearchController: a blank q is null, any other is stripped as Ruby strips, so U+FEFF stays and
+  // finds no peer where Mastodon answers 500 (docs/mastodon-deviations.md).
   it("answers the peer search null for a blank q only", async () => {
     const h = await community(["alice"]);
     await remoteAccount(h.store, "bob", "mastodon.example");
@@ -388,8 +367,6 @@ describe("admin accounts and account actions (PB5)", () => {
     return { h, token, carol, dave, ids, filter };
   }
 
-  // AccountFilter: a parameter is applied when its raw value is present, then read as its attribute reads it, so
-  // by_domain=%00 (NUL is not blank; Ruby's strip removes it) is `where(domain: '')`, which no account matches.
   it("keeps a search attribute present as sent, whatever its normalization leaves", async () => {
     const { h, carol, dave, ids, filter } = await adminWorld();
     const remote = [carol, dave].toSorted();
@@ -404,7 +381,6 @@ describe("admin accounts and account actions (PB5)", () => {
     expect(await ids("/api/v1/admin/accounts?remote=1")).toEqual(remote);
     expect(await ids("/api/v1/admin/accounts?remote=1&by_domain=%00")).toEqual([]);
     expect(await ids(`/api/v1/admin/accounts?remote=${Q.NEL}`)).toEqual(await ids("/api/v1/admin/accounts"));
-    // username and display_name stripped as Ruby strips; ip as sent (AccountFilter does not strip it).
     expect(await ids("/api/v2/admin/accounts?username=%00%40owner%20")).toEqual([h.users.owner.id]);
     expect(filter()).toMatchObject({ username: "owner" });
     expect(await ids(`/api/v2/admin/accounts?display_name=${Q.NEL}&origin=remote`)).toEqual(remote);
@@ -413,7 +389,6 @@ describe("admin accounts and account actions (PB5)", () => {
     expect(filter()).toMatchObject({ ip: " 1.2.3.4 " });
   });
 
-  // An array parameter's scalar form is read when present (Rails' blank?), and each item of `name[]` as sent.
   it("reads role_ids sent as a scalar when it is not blank", async () => {
     const { h, carol, dave, ids } = await adminWorld();
     const every = [h.users.owner.id, h.users.alice.id, carol, dave].toSorted();
@@ -421,11 +396,9 @@ describe("admin accounts and account actions (PB5)", () => {
     expect(await ids(`/api/v2/admin/accounts?role_ids=${Q.NEL}`)).toEqual(every);
     expect(await ids("/api/v2/admin/accounts?role_ids=3")).toEqual([h.users.owner.id]);
     expect(await ids(`/api/v2/admin/accounts?role_ids=${Q.BOM}`)).toEqual([]);
-    // Each item of role_ids[] is kept as sent, a blank one included: no role has that id.
     expect(await ids(`/api/v2/admin/accounts?role_ids[]=${Q.NEL}`)).toEqual([]);
   });
 
-  // params.require(:keys) (Admin::MeasuresController): U+0085 is blank (400); U+FEFF is present, a key no measure has.
   it("requires measure keys not blank as Rails does", async () => {
     const { h, token } = await adminWorld();
     const measure = async (keys: string) =>
@@ -437,7 +410,6 @@ describe("admin accounts and account actions (PB5)", () => {
     expect(await measure(BOM)).toEqual({ status: 200, body: [] });
   });
 
-  // Admin::AccountAction: type, report_id and warning_preset_id are read with present?.
   it("reads an action's type, report and preset blank as Rails does", async () => {
     const { h, token } = await adminWorld();
     const action = async (body: Record<string, unknown>) =>
@@ -463,7 +435,6 @@ describe("admin accounts and account actions (PB5)", () => {
 });
 
 describe("domain blocks (PB6)", () => {
-  // AccountDomainBlock and DomainBlock validate the domain's presence (Rails' blank?) before Kopje's normalizer.
   it("refuses a blank domain as blank and any other that is no domain as invalid", async () => {
     const h = await community(["owner"], "read write follow");
     const { owner } = h.users;
@@ -490,8 +461,6 @@ describe("domain blocks (PB6)", () => {
     expect(await adminBlock(" Admin.Example ")).toMatchObject({ status: 200, body: { domain: "admin.example" } });
   });
 
-  // Api::V1::DomainBlocks::PreviewsController has no presence check: a domain blank to Rails that is no domain counts
-  // nothing. Kopje's existing 400 for an absent domain or one empty once trimmed (U+FEFF included) is kept.
   it("counts nothing on the preview for a domain blank to Rails", async () => {
     const h = await community(["owner"], "read write follow");
     const preview = async (query: string) =>
@@ -533,8 +502,6 @@ describe("app registration (PB7)", () => {
 });
 
 describe("statuses (PB8)", () => {
-  // StatusesController looks up in_reply_to_id and quoted_status_id only when present? (before validating the post),
-  // and Api::InteractionPoliciesConcern reads quote_approval_policy with presence.
   it("looks a reply or quote target up only for an id that is not blank", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -601,7 +568,6 @@ describe("notifications and account statuses (PB9)", () => {
     expect(await unread(`account_id=${Q.NEL}`)).toBe(2);
     expect(await unread(`account_id=${Q.BOM}`)).toBe(0);
     expect(await unread(`account_id=${bob.id}`)).toBe(1);
-    // v2 reads no account_id.
     const groups = await getJson<{ notification_groups: unknown[] }>(
       h,
       `/api/v2/notifications?account_id=${Q.BOM}`,
@@ -620,7 +586,6 @@ describe("notifications and account statuses (PB9)", () => {
 });
 
 describe("media (PB10)", () => {
-  // MediaAttachment#focus=: a blank point changes nothing; any other is read as numbers (to_f: 0 for none).
   it("keeps the focus for a blank one, and keeps a text thumbnail a thumbnail", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -636,7 +601,6 @@ describe("media (PB10)", () => {
       body: { meta: { focus: { x: 0.5, y: 0.25 } } },
     });
     expect(await update([["focus", BOM]])).toMatchObject({ status: 200, body: { meta: { focus: { x: 0, y: 0 } } } });
-    // The same rule on a post's edit (media_attributes[][focus]).
     const attached = await uploaded(h, alice, mediaForm(bytes(PNG_PLAIN), { focus: "0.5,0.25" }, "b.png", "image/png"));
     const status = await post(h, alice, { status: "m", media_ids: [attached.id] });
     const edit = async (focus: string) => {
@@ -649,16 +613,14 @@ describe("media (PB10)", () => {
     };
     expect(await edit(NEL)).toEqual([200, { x: 0.5, y: 0.25 }]);
     expect(await edit(BOM)).toEqual([200, { x: 0, y: 0 }]);
-    // Paperclip takes any text that is not empty as the thumbnail's input: not a blank decision.
     expect(await update([["thumbnail", NEL]])).toEqual({
       status: 422,
       body: { error: "Validation failed: Thumbnail must be blank" },
     });
   });
 
-  // Web::PushSubscription validates the endpoint's and each key's presence (Rails' blank?) before the keys themselves,
-  // and Kopje answers the first error; a blank endpoint fails its URL validation too, and Mastodon lists both. An empty
-  // endpoint or key stays missing (400; docs/mastodon-deviations.md, "Web Push").
+  // Web::PushSubscription validates the endpoint's and each key's presence first; Kopje answers the first error where
+  // Mastodon lists both.
   it("refuses an endpoint or key blank to Rails as blank, before the keys are read", async () => {
     const h = await community(["alice"], "read write follow push", {}, { VAPID_JWK: VAPID.env });
     const client = await newClient();
@@ -685,7 +647,6 @@ describe("media (PB10)", () => {
 });
 
 describe("OAuth scopes (PB12)", () => {
-  // Doorkeeper's presence of a request's scope: blank is the default (read); U+FEFF names no scope.
   it("reads a blank scope as the default on authorization and client credentials, not on registration", async () => {
     const h = await community(["alice"]);
     const oob = await registerApp(h, { scopes: "read", redirectUri: "urn:ietf:wg:oauth:2.0:oob" });
@@ -704,7 +665,6 @@ describe("OAuth scopes (PB12)", () => {
     expect(await token(NEL)).toMatchObject({ status: 200, body: { scope: "read" } });
     expect(await token(BOM)).toMatchObject({ status: 400, body: { error: "invalid_scope" } });
 
-    // A registration's scopes: absent or empty once trimmed is the default; anything else is split as sent.
     const register = async (scopes: string) =>
       answer(
         await h.request(
@@ -720,7 +680,6 @@ describe("OAuth scopes (PB12)", () => {
     expect(await register(NEL)).toEqual(await register("nonsense"));
   });
 
-  // The default a blank scope falls back to is still checked against the app's own scopes.
   it("refuses a blank scope's default outside a write-only app's scopes", async () => {
     const h = await community(["alice"]);
     const app = await registerApp(h, { scopes: "write", redirectUri: "urn:ietf:wg:oauth:2.0:oob" });
@@ -793,7 +752,6 @@ describe("attribution domains (PB13)", () => {
 });
 
 describe("featured hashtags and lookup (PB11)", () => {
-  // params.require(:name), then FeaturedTag's `name.strip.delete_prefix('#')`, its presence and its format.
   it("judges a featured hashtag's name as Mastodon does at each stage", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -810,7 +768,6 @@ describe("featured hashtags and lookup (PB11)", () => {
     expect(await feature(" \u0000#cats\t")).toMatchObject({ status: 200, body: { name: "cats" } });
   });
 
-  // ResolveAccountService strips acct as Ruby does (NUL, not U+FEFF) before dropping a leading @.
   it("strips the lookup's acct as Ruby does", async () => {
     const h = await community(["alice"]);
     expect((await getJson<{ id: string }>(h, "/api/v1/accounts/lookup?acct=%00%40alice%20")).body.id).toBe(
@@ -819,7 +776,6 @@ describe("featured hashtags and lookup (PB11)", () => {
     expect((await getJson(h, `/api/v1/accounts/lookup?acct=${Q.BOM}alice`)).status).toBe(404);
   });
 
-  // EmptyProfileFieldNamesValidator: a field whose name is blank (Rails' blank?) and whose value is not is refused.
   it("refuses a field value whose name is blank to Rails", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -836,7 +792,6 @@ describe("featured hashtags and lookup (PB11)", () => {
     expect(await fields(BOM)).toMatchObject({ status: 200, body: { fields: [{ name: BOM, value: "v" }] } });
   });
 
-  // Rails' Boolean cast reads only an empty string as none: U+0085 and U+FEFF are both true, not blank.
   it("reads a boolean parameter blank to Rails as true", async () => {
     const h = await community(["alice"]);
     const sensitive = async (value: string) =>

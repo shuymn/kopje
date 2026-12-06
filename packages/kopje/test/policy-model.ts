@@ -1,19 +1,16 @@
 import type { NotificationType } from "../src/domain/notifications";
 import { threadOf, type World, type WorldStatus } from "./policy-world";
 
-// The policy rules as docs/visibility.md states them, in plain TypeScript over a generated world
-// (test/policy-world.ts). Written from the documented rules, not from src/domain/audience.ts, so
-// test/policy-oracle.test.ts compares two independent statements of each rule. Accounts and statuses are indices; a
-// viewer of null is anonymous.
+// The policy rules as docs/visibility.md states them, in TypeScript over a generated world (test/policy-world.ts),
+// written from the documented rules, not from src/domain/audience.ts. Accounts and statuses are indices; a null viewer
+// is anonymous.
 
 export type Viewer = number | null;
 
-// What an outbound activity does to its audience (R23): content carries a status or a boost to it, a retraction
-// withdraws what was sent, and anything else is neither.
+// R23: what an outbound activity does to its audience.
 export type OutboundKind = "content" | "retraction" | "other";
 
-// Content is a Create, an Update of a status (not of an actor) or an Announce; a retraction is a Delete or an Undo of
-// anything (a Reject that ends an accepted follow too, which the write properties do not send).
+// Content: a Create, an Update of a status or an Announce; a retraction: a Delete or an Undo of anything.
 export function outboundKindOf(activity: { type?: unknown; object?: unknown }): OutboundKind {
   const objectType =
     typeof activity.object === "object" && activity.object !== null
@@ -35,7 +32,7 @@ export function outboundKindOf(activity: { type?: unknown; object?: unknown }): 
   }
 }
 
-// A Web Push subscription as R16 reads it: the alerts it has on, its policy, and its token's expiry.
+// R16's reading of a Web Push subscription.
 export type ModelSubscription = {
   recipient: number;
   alerts: readonly string[];
@@ -61,14 +58,12 @@ export const NOTIFICATION_TYPES = [
   "collection_update",
 ] as const satisfies readonly NotificationType[];
 
-// The collection a collection notification is about (an added_to_collection's item's, a collection_update's own), by
-// its owner; null for none.
+// The collection a collection notification is about, by its owner; null for none.
 export type ModelCollectionKey = { kind: "item" | "collection"; owner: number };
 const EVERY_TYPE: Exclude<NotificationType, (typeof NOTIFICATION_TYPES)[number]> extends never ? true : false = true;
 void EVERY_TYPE;
 
-// A conversation (Mastodon's AccountConversation): its owner, thread and participants (account indices in id order),
-// its statuses (oldest first), and whether it is unread.
+// Mastodon's AccountConversation.
 export type ModelConversation = {
   owner: number;
   thread: string;
@@ -77,11 +72,7 @@ export type ModelConversation = {
   unread: boolean;
 };
 
-// VIS-12, a hashtag's history (Mastodon's TagSerializer#history), from its uses in the order the instance received them
-// (oldest first): the seven UTC days from the day of `now` back, today first, each [uses, distinct authors]. The range
-// is the public uses (boosts included) received since the first of the seven days; `rows` 'full' (one hashtag) counts
-// all of it, a number (a list) only its newest that many uses, taken before the rule. The rule: an original (not a
-// boost) whose author is available. A use counts on the UTC day it was published, if that is one of the seven.
+// VIS-12, a hashtag's history (Mastodon's TagSerializer#history).
 export type HistoryUse = {
   received: number;
   published: number;
@@ -129,22 +120,18 @@ export class PolicyModel {
     return status;
   }
 
-  // R1: a suspended local account, a remote account the instance suspended (R38), a remote account whose deletion
-  // has started and a remote account an instance domain block covers (R38) are unavailable; every other account is
-  // available.
+  // R1, R38.
   available(x: number): boolean {
     const account = this.account(x);
     return !account.suspended && !(!account.local && (account.deleting || this.domainCovered(x)));
   }
 
-  // Whether x has moved (Account#moved?): its move names a stored account the presenter shows. A world's move always
-  // names one, on a domain within DOMAIN_BYTES.
+  // Account#moved?: a world's move always names a stored account within DOMAIN_BYTES.
   moved(x: number): boolean {
     return this.world.moves.some((m) => m.from === x);
   }
 
-  // R1's account reads: an account is found by id or address unless it is a remote account whose deletion has started;
-  // a suspended or covered account is found (and shown redacted).
+  // R1's account reads.
   accountFound(x: number): boolean {
     const account = this.account(x);
     return account.local || !account.deleting;
@@ -155,9 +142,7 @@ export class PolicyModel {
     return this.accountFound(x) && (withSuspended || this.available(x));
   }
 
-  // R38: an instance domain block covers `domain` (lowercase, no trailing dots) when the block that rules it is a
-  // suspend: the block of the domain itself or of its nearest parent, the longest match (Mastodon's
-  // DomainBlock.rule_for). A child noop exempts its subdomains from a parent's suspend.
+  // R38: the longest matching block rules (Mastodon's DomainBlock.rule_for); a child noop exempts its subdomains.
   covered(domain: string): boolean {
     const rule = this.world.instanceBlocks
       .filter((b) => domain === b.domain || domain.endsWith(`.${b.domain}`))
@@ -165,18 +150,14 @@ export class PolicyModel {
     return rule?.severity === "suspend";
   }
 
-  // R38: a remote account is covered by its stored domain or by its actor id's host, whichever an instance domain block
-  // covers.
+  // R38.
   domainCovered(x: number): boolean {
     const account = this.account(x);
     const host = new URL(account.uri).hostname.replace(/\.+$/, "");
     return !account.local && (this.covered((account.domain ?? "").replace(/\.+$/, "")) || this.covered(host));
   }
 
-  // VIS-30, the public block list (docs/visibility.md, "Instance domain blocks"): a suspended local viewer's token is
-  // refused whatever the settings; show_domain_blocks lists to anyone at `all`, to a signed-in viewer at `users`, and
-  // to no one otherwise (an absent setting included). The list is the suspend blocks, never a noop, in domain order;
-  // each carries its public comment when show_domain_blocks_rationale shows it to the viewer by the same rule.
+  // VIS-30, the public block list (docs/visibility.md, "Instance domain blocks").
   publicDomainBlocks(
     viewer: Viewer,
     list: string | null,
@@ -196,8 +177,7 @@ export class PolicyModel {
       .map((domain) => ({ domain, comment: shown(rationale) }));
   }
 
-  // The account lives on `domain`: its stored domain or the host of its actor id, exactly. Local accounts live nowhere
-  // a domain block can name.
+  // Local accounts live nowhere a domain block can name.
   inDomain(x: number, domain: string): boolean {
     const account = this.account(x);
     // The host of the actor id, lowercased, without a port or its trailing dots.
@@ -217,8 +197,7 @@ export class PolicyModel {
     return this.blocks(owner, x) || this.domainBlocks(owner, x);
   }
 
-  // A mute applies while it has no expiry or its expiry is later than now; `notifications` asks for a mute that also
-  // hides notifications.
+  // `notifications` asks for a mute that also hides notifications.
   mutes(owner: Viewer, x: number, notifications = false): boolean {
     return this.world.mutes.some(
       (m) =>
@@ -229,8 +208,7 @@ export class PolicyModel {
     );
   }
 
-  // R7: the viewer blocks, mutes (while the mute applies) or domain-blocks x. Nobody filters themselves; an anonymous
-  // viewer filters nothing.
+  // R7.
   filteredFor(x: number, viewer: Viewer): boolean {
     return (
       viewer !== null &&
@@ -239,20 +217,18 @@ export class PolicyModel {
     );
   }
 
-  // R12: x may be listed among others: available, not filtered, and not blocking the viewer.
+  // R12.
   listedFor(x: number, viewer: Viewer): boolean {
     return this.available(x) && !this.filteredFor(x, viewer) && !this.blocks(x, viewer);
   }
 
-  // R13: the owner's followers and following are shown to the viewer: the owner is available and, unless the viewer is
-  // the owner, neither hides its network nor blocks the viewer.
+  // R13.
   followListsShown(owner: number, viewer: Viewer): boolean {
     const account = this.account(owner);
     return this.available(owner) && (owner === viewer || (!account.hidesCollections && !this.blocks(owner, viewer)));
   }
 
-  // R13: x is listed among the owner's followers or following to the viewer: an anonymous viewer and the owner see
-  // every entry; anyone else does not see an account they block or mute, or one that blocks them.
+  // R13.
   followListed(x: number, owner: number, viewer: Viewer): boolean {
     return (
       viewer === null ||
@@ -261,14 +237,7 @@ export class PolicyModel {
     );
   }
 
-  // R39: the viewer's suggestions, friends of friends over the windows of the Store (docs/visibility.md,
-  // "Suggestions"). A follow's id follows its place in world.follows. The sources are the viewer's `sources` newest
-  // accepted follows, those whose following R13 shows the viewer (followListsShown) bringing each its `edgesPerSource`
-  // newest accepted follows, source after source, newest first, of which the first `edges` count. A candidate is
-  // someone else, discoverable (`discoverable`, accounts.discoverable by index), not moved and with no move being
-  // resolved, neither followed nor requested by the viewer, not dismissed by them, and listed to them (R12). The
-  // candidates are ranked by how many counted edges reach them, then by follower count (none is stored in a world: 0
-  // each), then newest first; the first `kept` are the answer.
+  // R39 (docs/visibility.md, "Suggestions"); no follower count is stored in a world, so each is 0.
   suggestions(
     viewer: number,
     discoverable: (x: number) => boolean,
@@ -304,42 +273,37 @@ export class PolicyModel {
       .map(([x]) => x);
   }
 
-  // R28: the accounts an owner endorses are listed to anyone, the owner included, while the owner is available; no
-  // block, mute or hidden network changes that.
+  // R28.
   endorsementsShown(owner: number): boolean {
     return this.available(owner);
   }
 
-  // R28: an endorsed account is listed while it is available, whoever endorses it and whoever asks.
+  // R28.
   endorsementListed(x: number): boolean {
     return this.available(x);
   }
 
-  // R14: the viewer finds x by account search or search resolution: available, and not on a domain the viewer blocks.
-  // Search resolution reads no move: it answers a moved account.
+  // R14: search resolution reads no move.
   findableBy(x: number, viewer: Viewer): boolean {
     return this.available(x) && !this.domainBlocks(viewer, x);
   }
 
-  // R14 for account search's own results (accountSearchListedSql): findable, and not moved unless the query is x's
-  // exact address (`exact`).
+  // R14 for account search's own results (accountSearchListedSql).
   searchListed(x: number, viewer: Viewer, exact: boolean): boolean {
     return this.findableBy(x, viewer) && (exact || !this.moved(x));
   }
 
-  // R12's directory entries (the partial indexes of 0126_directory_unmoved): discoverable (`discoverable`) and with no
-  // stored move, whatever its target. A world's move always names a target the presenter shows, so that is `moved`.
+  // R12's directory entries (the partial indexes of 0126_directory_unmoved).
   directoryEntry(x: number, discoverable: (x: number) => boolean): boolean {
     return discoverable(x) && !this.moved(x);
   }
 
-  // R17: the author may mention x: available, and the author blocks neither it nor its domain.
+  // R17.
   mentionableBy(x: number, author: number): boolean {
     return this.available(x) && !this.blocked(author, x);
   }
 
-  // R21: the viewer may follow x: available, someone else, not moved, no block either way, no domain block by the
-  // viewer.
+  // R21.
   followableBy(x: number, viewer: number): boolean {
     return this.available(x) && x !== viewer && !this.moved(x) && !this.blocks(x, viewer) && !this.blocked(viewer, x);
   }
@@ -352,10 +316,7 @@ export class PolicyModel {
     return this.status(s).mentions.some((m) => m.account === x);
   }
 
-  // R2: an available author; a withdrawn status is seen by nobody; the author sees all else of their own; an author
-  // who blocks the viewer hides everything from them; public and unlisted are seen by everyone else but a remote viewer
-  // on a domain the author blocks, private by accepted followers and the mentioned, direct and limited by the
-  // mentioned only (silent mentions included).
+  // R2.
   visible(s: number, viewer: Viewer): boolean {
     const { author, visibility, withdrawn } = this.status(s);
     if (!this.available(author) || withdrawn === true) {
@@ -379,7 +340,7 @@ export class PolicyModel {
     }
   }
 
-  // R3: visible, and so is a reblogged original.
+  // R3.
   viewable(s: number, viewer: Viewer): boolean {
     const { reblogOf } = this.status(s);
     return this.visible(s, viewer) && (reblogOf === null || this.visible(reblogOf, viewer));
@@ -391,7 +352,7 @@ export class PolicyModel {
     return visibility === "public" || visibility === "unlisted" || visibility === "private";
   }
 
-  // R8: viewable, and the viewer filters neither the author nor a reblogged original's author.
+  // R8.
   listable(s: number, viewer: Viewer): boolean {
     const { author, reblogOf } = this.status(s);
     return (
@@ -401,8 +362,7 @@ export class PolicyModel {
     );
   }
 
-  // R9: what the list rule hides, and a status or boosted original that mentions (not silently) an account the viewer
-  // blocks or mutes. The viewer's own statuses pass the mention part.
+  // R9.
   homeFilter(s: number, viewer: Viewer): boolean {
     const { author, reblogOf } = this.status(s);
     if (!this.listable(s, viewer)) {
@@ -415,10 +375,7 @@ export class PolicyModel {
     return !mentions.some((m) => !m.silent && (this.blocks(viewer, m.account) || this.mutes(viewer, m.account)));
   }
 
-  // R34, the remote reporter rule (remoteReportStatusIds): a status a reporter on `domain` may attach to a report of
-  // `target` is the target's own original, not withdrawn, of an available author, public or unlisted; private while an
-  // account stored on `domain` follows the target (accepted); and of any visibility when it mentions (silently too) an
-  // account stored on `domain`.
+  // R34 (remoteReportStatusIds).
   remoteReportable(s: number, target: number, domain: string): boolean {
     const { author, visibility, reblogOf, mentions, withdrawn } = this.status(s);
     if (author !== target || reblogOf !== null || withdrawn === true || !this.available(author)) {
@@ -433,11 +390,7 @@ export class PolicyModel {
     );
   }
 
-  // R41 (Trends::Statuses#eligible?, trendableStatusSql), over a world whose statuses carry no content warning, are
-  // not sensitive, are published before its time and are in a supported language (as policy-endpoints seeds them):
-  // a public original that is not a reply (an unresolved one included) by an available, discoverable author, quoting
-  // nothing or, through a quote that is accepted or not legacy, a present public status by an available,
-  // discoverable author.
+  // R41 (Trends::Statuses#eligible?), over a world with no content warning, sensitivity, future date or language.
   trendable(s: number, discoverable: (x: number) => boolean): boolean {
     const status = this.status(s);
     const plain = (x: number) => this.available(x) && discoverable(x);
@@ -461,9 +414,7 @@ export class PolicyModel {
     return quoted.visibility === "public" && plain(quoted.author);
   }
 
-  // R43: a status may hold a card, and have its link fetched, only when it is an original, public or unlisted,
-  // by an available author, with no shown attachment (a world holds none) and no quote row in any state (Mastodon's
-  // with_media? and quote.present?). Mastodon fetches every visibility (docs/mastodon-deviations.md, "Link previews").
+  // R43 (docs/mastodon-deviations.md, "Link previews").
   cardEligible(s: number): boolean {
     const status = this.status(s);
     return (
@@ -474,32 +425,28 @@ export class PolicyModel {
     );
   }
 
-  // R44: a status counts for its author's annual report when the owner wrote it and it is not withdrawn: of any
-  // visibility, boosts included (Mastodon's kept scope over the author's statuses).
+  // R44.
   reportCounted(s: number, owner: number): boolean {
     const { author, withdrawn } = this.status(s);
     return author === owner && withdrawn !== true;
   }
 
-  // R45: a collection is found while its owner is available.
+  // R45.
   collectionFound(owner: number): boolean {
     return this.available(owner);
   }
 
-  // R45: a found collection is shown to an anonymous viewer, and to an account its owner blocks neither by account nor
-  // by domain.
+  // R45.
   collectionShown(owner: number, viewer: Viewer): boolean {
     return this.collectionFound(owner) && (viewer === null || !this.blocked(owner, viewer));
   }
 
-  // R45: a shown collection is listed among its owner's when discoverable, and always to the owner.
+  // R45.
   collectionListed(owner: number, discoverable: boolean, viewer: Viewer): boolean {
     return this.collectionShown(owner, viewer) && (discoverable || viewer === owner);
   }
 
-  // R45: an item (state 0 pending, 1 accepted, 2 rejected, 3 revoked) of the owner's collection is shown to the viewer
-  // when its member is known and available, accepted (or pending, to the owner), and not blocked by the viewer; an item
-  // of a remote owner's collection only while the owner lists it (`listed`: its uri set) or to its own member.
+  // R45: item state 0 pending, 1 accepted, 2 rejected, 3 revoked.
   collectionItemShown(owner: number, member: number | null, state: number, viewer: Viewer, listed: boolean): boolean {
     return (
       member !== null &&
@@ -510,12 +457,7 @@ export class PolicyModel {
     );
   }
 
-  // R45 (feature_approval.current_user): the answer to `viewer` for featuring `x`. Mastodon's policy in its order (no
-  // viewer: denied; a local account: denied unless discoverable, then denied while locked unless the viewer follows it
-  // or is it, else automatic; a remote one by its stored canFeature bitmap, `policy`: missing while it is 0, then
-  // automatic when the automatic half (the high 16 bits) allows public, or followers and the viewer follows x
-  // (accepted), or following and x follows the viewer, manual when the manual half allows the same, unknown when either
-  // half sets unsupported_policy, else denied), then denied when either blocks the other or `x` is unavailable.
+  // R45 (feature_approval.current_user), in Mastodon's policy order; `policy` is the stored canFeature bitmap.
   featureApproval(
     x: number,
     viewer: Viewer,
@@ -550,7 +492,7 @@ export class PolicyModel {
     return locked(x) && x !== viewer && !this.follows(viewer, x) ? "denied" : "automatic";
   }
 
-  // R45: the owner may feature the member when the member's answer to it is automatic or manual.
+  // R45.
   mayFeature(
     owner: number,
     member: number,
@@ -561,16 +503,12 @@ export class PolicyModel {
     return ["automatic", "manual"].includes(this.featureApproval(member, owner, discoverable, locked, policy));
   }
 
-  // R45: an item lists its collection among those featuring the viewer when it is the viewer's, in any state, and the
-  // collection is found.
+  // R45.
   inCollections(owner: number, member: number | null, viewer: Viewer): boolean {
     return member !== null && member === viewer && this.collectionFound(owner);
   }
 
-  // R41's list (StatusTrend.allowed, trendingStatuses): of the stored trend rows, each author's top-scoring ones (the
-  // maximum over every stored row of the author, taken before allowance), allowed (the status's review, else the
-  // author's, else `byDefault`) and trendable, by score then id (newest first), the first 200; then for `viewer`,
-  // those the list rule passes (R8).
+  // R41's list (StatusTrend.allowed, trendingStatuses).
   trending(
     rows: readonly { status: number; score: number }[],
     reviews: { status: ReadonlyMap<number, boolean>; account: ReadonlyMap<number, boolean>; byDefault: boolean },
@@ -594,10 +532,7 @@ export class PolicyModel {
       .filter((s) => this.listable(s, viewer));
   }
 
-  // R41's link list (trendingLinks): of the stored links scored 1 or more and approved
-  // (`allowed`), by score then URL, the first 200, each with its qualifying copy: the first of its 8 newest public
-  // copies (`copies`: a status's card's final URL, held on public statuses only) whose status is a public original by
-  // an available author (every card of the world qualifies otherwise). The same for every viewer.
+  // R41's link list (trendingLinks).
   trendingLinks(
     links: readonly { url: string; score: number }[],
     copies: ReadonlyMap<number, string>,
@@ -615,9 +550,7 @@ export class PolicyModel {
       });
   }
 
-  // A link's history (linkHistory, VIS-12): by publication day `day`, the uses and distinct accounts of its newest 200
-  // public copies' statuses that are public originals by available authors, and of the newest 20 public boosts of
-  // each by available boosters, the newest 200 of those boosts in all.
+  // VIS-12: a link's history (linkHistory).
   linkHistory(
     url: string,
     copies: ReadonlyMap<number, string>,
@@ -651,9 +584,7 @@ export class PolicyModel {
     return days;
   }
 
-  // R8 on the link timeline (linkTimeline, Mastodon's LinkFeed): the statuses holding a public copy of `url` that are
-  // public originals by a discoverable author (`discoverable`) who has not moved, listable by the viewer, newest
-  // first. Only a link the list could show has a timeline (trendingLinks' rows and reviews).
+  // R8 on the link timeline (Mastodon's LinkFeed).
   linkTimeline(
     url: string,
     copies: ReadonlyMap<number, string>,
@@ -672,26 +603,21 @@ export class PolicyModel {
     });
   }
 
-  // The statuses holding a public copy of `url`, newest first.
   private publicCopies(url: string, copies: ReadonlyMap<number, string>): number[] {
     return [...copies.entries()].flatMap(([s, u]) => (u === url ? [s] : [])).toSorted((a, b) => b - a);
   }
 
-  // Whether a status counts for a link: a public original by an available author.
   private linkCounted(s: number): boolean {
     const status = this.status(s);
     return status.visibility === "public" && status.reblogOf === null && this.available(status.author);
   }
 
-  // Whether the status is a reply, to a stored status or to one never stored.
   isReply(s: number): boolean {
     const { replyTo, replyToUnknown } = this.status(s);
     return replyTo !== null || replyToUnknown;
   }
 
-  // The account a reply answers: the parent's author, except that an author continuing their own reply keeps
-  // talking to that reply's partner. Null when the status is not a reply or its partner is unknown (a reply to a
-  // status never stored, or one continuing such a reply).
+  // The parent's author, except that an author continuing their own reply keeps talking to that reply's partner.
   partner(s: number): number | null {
     const { author, replyTo } = this.status(s);
     if (replyTo === null) {
@@ -701,9 +627,7 @@ export class PolicyModel {
     return parent.author === author && this.isReply(replyTo) ? this.partner(replyTo) : parent.author;
   }
 
-  // A status page's thread as an anonymous viewer reads it (VIS-4): the ancestors of `s` the list rule
-  // passes among the `limit` nearest (the walk up goes on past those it hides), oldest first; and its direct replies
-  // that are public or unlisted and that the rule passes, oldest first.
+  // VIS-4: a status page's thread as an anonymous viewer reads it.
   threadAncestors(s: number, limit = 40): number[] {
     const up: number[] = [];
     for (let p = this.status(s).replyTo; p !== null && up.length < limit; p = this.status(p).replyTo) {
@@ -722,8 +646,7 @@ export class PolicyModel {
     );
   }
 
-  // A status page's Boosts tab as an anonymous viewer reads it (VIS-4, VIS-6): the authors of the boosts of `s` that
-  // are public or unlisted and not withdrawn, newest boost first, of the accounts the list rule passes (R12).
+  // VIS-4, VIS-6: a status page's Boosts tab.
   threadBoosters(s: number): number[] {
     return this.world.statuses
       .flatMap((b, x) =>
@@ -738,8 +661,7 @@ export class PolicyModel {
       .map((x) => this.status(x).author);
   }
 
-  // Its Quotes tab (VIS-27, VIS-28): the statuses that quote `s` in an accepted quote, public or unlisted, that the
-  // list rule passes for an anonymous viewer, newest first.
+  // VIS-27, VIS-28: its Quotes tab.
   threadQuotes(s: number): number[] {
     return this.world.quotes
       .flatMap((q) => {
@@ -759,15 +681,11 @@ export class PolicyModel {
     return x !== null && (this.world.lists[l]?.members.includes(x) ?? false);
   }
 
-  // Whether x is in one of the viewer's exclusive lists.
   exclusiveMember(viewer: number, x: number): boolean {
     return this.world.lists.some((list, l) => list.owner === viewer && list.exclusive && this.listMember(l, x));
   }
 
-  // R9, the statuses home shows by a hashtag the viewer follows (FanOutOnWriteService#deliver_to_hashtag_followers!
-  // when broadcastable?, then FeedManager#filter_from_tags?): public originals with the hashtag, by an available
-  // author, unless the viewer blocks, mutes or domain-blocks the author, the author blocks the viewer, or a mention
-  // (not silent) names an account the viewer blocks or mutes. None of the follow's options or exclusive lists apply.
+  // R9, by a followed hashtag (FanOutOnWriteService#deliver_to_hashtag_followers!, FeedManager#filter_from_tags?).
   byFollowedTag(s: number, viewer: number): boolean {
     const { author, visibility, reblogOf, tagged, mentions, withdrawn } = this.status(s);
     return (
@@ -786,8 +704,7 @@ export class PolicyModel {
     );
   }
 
-  // VIS-12, the history of the world's hashtag (historyModel): its uses are the tagged statuses, received in index
-  // order, at the times `times` gives each.
+  // VIS-12: the world's hashtag history (historyModel).
   tagHistory(
     times: (s: number) => { received: number; published: number },
     now: number,
@@ -810,12 +727,7 @@ export class PolicyModel {
     return historyModel(uses, now, rows);
   }
 
-  // R9, home as a whole: the viewer's own statuses; public, unlisted and private statuses of accounts the viewer
-  // follows (accepted); direct and limited statuses of followed accounts that mention the viewer (silently or not).
-  // Of others' statuses, none whose author is in one of the viewer's exclusive lists; a boost needs the follow's
-  // show_reblogs, and a reply passes only when its partner is known and is the author, the viewer or an account the
-  // viewer follows. Then homeFilter. (The world's statuses have no language, so a follow's languages filter nothing.)
-  // And the statuses of the viewer's followed hashtags (byFollowedTag).
+  // R9, home as a whole (the world's statuses have no language, so a follow's languages filter nothing).
   home(s: number, viewer: number): boolean {
     return this.homeByFollow(s, viewer) || this.byFollowedTag(s, viewer);
   }
@@ -846,12 +758,7 @@ export class PolicyModel {
     return this.homeFilter(s, viewer);
   }
 
-  // A list's timeline: the public, unlisted and private statuses (and boosts) of its active members, the owner (when a
-  // member) and the members the owner follows (accepted). Of others' statuses, a boost needs the follow's
-  // show_reblogs. A reply passes when its partner is known and is the author or the owner, or by the list's
-  // replies_policy: followed, any reply of the owner's own and one to an account the owner follows (accepted); list,
-  // one to a member of the list (pending included); none, nothing more. Then homeFilter for the owner. Exclusive
-  // changes nothing here.
+  // A list's timeline with its replies_policy; exclusive changes nothing here.
   listTimeline(l: number, s: number): boolean {
     const list = this.world.lists[l];
     if (list === undefined) {
@@ -884,25 +791,19 @@ export class PolicyModel {
     return this.homeFilter(s, owner);
   }
 
-  // The thread of a status (Mastodon's conversation_id, which a reply takes from its parent): the uri of the status its
-  // reply chain starts at, or, when that one replies to a status never stored, the uri it names.
+  // Mastodon's conversation_id, which a reply takes from its parent.
   thread(s: number): string {
     this.status(s);
     return threadOf(this.world.statuses, s);
   }
 
-  // R31: the recipient mutes the conversation (thread) of the status.
+  // R31.
   conversationMuted(r: number, s: number): boolean {
     const thread = this.thread(s);
     return this.world.conversationMutes.some((m) => m.account === r && m.thread === thread);
   }
 
-  // R35: what the viewer is shown of the quote by the status s, or null when s has no quote or has a legacy quote
-  // that is not accepted. A stored state other than accepted is shown as it is, with the quoted status only when its
-  // source is asked for and the viewer may see the quoted status (R2). An accepted quote is accepted for the quoted
-  // author; unauthorized when the viewer may not see the quoted status; then, for a signed-in viewer, blocked_domain
-  // when they block its author's domain, blocked_account when they block its author, muted_account when they mute it;
-  // accepted otherwise. The quoted status goes with every state but unauthorized. A withdrawn quoted status is gone.
+  // R35: what the viewer is shown of the quote by s, or null.
   quote(s: number, viewer: Viewer, source = false): { state: string; quoted: number | null } | null {
     this.status(s);
     const q = this.world.quotes.find((quote) => quote.status === s);
@@ -932,10 +833,7 @@ export class PolicyModel {
     return { state, quoted: state === "unauthorized" ? null : quoted };
   }
 
-  // R36, the policy part: what the quote policy of the status s answers the quoter (anonymous: denied), by its flags
-  // alone. automatic when the automatic half allows public, or followers and the quoter follows the author (accepted),
-  // or following and the author follows the quoter; manual when the manual half allows the same; unknown when either
-  // half sets unsupported_policy; denied otherwise.
+  // R36, the policy part, by the quote policy's flags alone.
   quotePolicy(s: number, quoter: Viewer): "automatic" | "manual" | "unknown" | "denied" {
     const { author, quotePolicy = 0 } = this.status(s);
     if (quoter === null) {
@@ -955,7 +853,7 @@ export class PolicyModel {
     return ((halves.automatic | halves.manual) & 1) !== 0 ? "unknown" : "denied";
   }
 
-  // R15 as notify writes a notification: shown, and its status (if any) not in a conversation the recipient mutes.
+  // R15 as notify writes a notification.
   notified(
     r: number,
     type: NotificationType,
@@ -967,16 +865,8 @@ export class PolicyModel {
     return (s === null || !this.conversationMuted(r, s)) && this.shown(r, type, from, s, warned, collection);
   }
 
-  // R15's policy part (NotifyService::FilterCondition) for a recipient with Mastodon's default policy and no
-  // permission, as every recipient of a generated world has (the worlds hold no notification_policies or
-  // notification_permissions rows; test/notification-policy.test.ts checks the other choices): a mention in a direct
-  // status from an account the recipient does not follow is filtered, unless it answers a private mention of the
-  // sender by the recipient. Walking up from the parent, the parent counts when it mentions the sender (not silently),
-  // an ancestor above it when the recipient wrote it and it mentions the sender; the first that counts answers when
-  // it is the recipient's direct status. The walk reads the parent and at most 100 statuses above it. A limited
-  // mention (a remote Create's tagged mention of a recipient it does not address) from such an account is filtered
-  // too, but the worlds' writes are local and never limited (test/inbox-statuses.test.ts checks the remote one). A bot
-  // sender (actor_type Application or Service) is accepted by default. Nothing is dropped by default.
+  // R15's policy part (NotifyService::FilterCondition) for Mastodon's default policy and no permission, as every
+  // recipient of a generated world has (test/notification-policy.test.ts checks the other choices).
   filtered(r: number, type: NotificationType, from: number, s: number | null): boolean {
     if (type !== "mention" || s === null || this.follows(r, from) || this.status(s).visibility !== "direct") {
       return false;
@@ -993,8 +883,7 @@ export class PolicyModel {
     return true;
   }
 
-  // The participants of a status for the owner of a conversation (AccountConversation.participants_from_status): its
-  // author and the accounts it mentions, not silently, less the owner, in id order.
+  // AccountConversation.participants_from_status.
   participants(s: number, owner: number): number[] {
     const { author, mentions } = this.status(s);
     const all = new Set([author, ...mentions.filter((m) => !m.silent).map((m) => m.account)]);
@@ -1002,9 +891,7 @@ export class PolicyModel {
     return [...all].toSorted((a, b) => a - b);
   }
 
-  // The conversations of the world's direct statuses (not boosts), as Mastodon's migration of them makes them: a local
-  // author's for the author, and one a local account was notified of (`notified`) for that account, each added in
-  // order. A conversation ends with its newest status, and is unread when that status is someone else's.
+  // The conversations of the world's direct statuses, as Mastodon's migration of them makes them.
   conversations(notified: (r: number, s: number) => boolean): ModelConversation[] {
     const found = new Map<string, ModelConversation>();
     this.world.statuses.forEach((status, s) => {
@@ -1027,23 +914,11 @@ export class PolicyModel {
     return [...found.values()];
   }
 
-  // Blocks the account, or mutes it with notifications.
   private silences(r: number, x: number): boolean {
     return this.blocks(r, x) || this.mutes(r, x, true);
   }
 
-  // R15: whether the recipient is shown a notification of `type` from `from` about `s` (null: none). The sender is not
-  // the recipient (but for the end of their own poll and a moderation_warning, whose sender is its recipient), is
-  // available, is neither blocked (either way), muted with notifications nor domain-blocked by the recipient, and the
-  // recipient may see the status. A reblog needs the sender's boost of it to be visible to the
-  // recipient. A mention is left out when its status mentions (not silently) or replies to an account the recipient
-  // blocks or mutes with notifications. A post notification is shown only for a status that is not a reply, or is one
-  // in the author's own conversation (a known partner that is the author), and that home's filter passes. A
-  // quoted_update is shown while its status's quote is accepted and the recipient may see the quoted status. An
-  // admin.report is shown to the OAuth admin alone (R37). A moderation_warning is shown only from the recipient itself,
-  // naming a warning of the recipient (`warned`: the target of the warning it names, null for none; R42). An
-  // added_to_collection names an item and a collection_update a collection (`collection`), shown while it is the
-  // sender's and R45 shows it to the recipient.
+  // R15 (R37 for admin.report, R42 for moderation_warning, R45 for collection notifications).
   shown(
     r: number,
     type: NotificationType,
@@ -1083,8 +958,6 @@ export class PolicyModel {
       }
       case "status":
         return s !== null && (!this.isReply(s) || this.partner(s) === this.status(s).author) && this.homeFilter(s, r);
-      // About the recipient's own quoting status: shown while its quote is accepted and the recipient may see the
-      // quoted status by itself.
       case "quoted_update": {
         const q = s === null ? undefined : this.world.quotes.find((quote) => quote.status === s);
         return q !== undefined && q.state === "accepted" && q.quoted !== null && this.viewable(q.quoted, r);
@@ -1106,10 +979,7 @@ export class PolicyModel {
     }
   }
 
-  // R16: a push of a notification of `type` from `from` about `s` is recorded for the subscription: the notification
-  // is shown (R15), and not filtered, to a local, available recipient, the subscription's token is still valid, its alert for the type
-  // is on, and its policy lets the sender through (followed: the recipient follows the sender; follower: the sender
-  // follows the recipient; none: nobody).
+  // R16.
   pushed(
     sub: ModelSubscription,
     type: NotificationType,
@@ -1133,11 +1003,7 @@ export class PolicyModel {
     );
   }
 
-  // The audience of an activity about the local status s (Create, Update, Delete): its followers unless only the
-  // mentioned may see it, and its mentions (silent included), with, for a public or unlisted status, the remote
-  // accounts that boosted it, the remote author of the status it replies to, and the remote authors of its accepted
-  // quotes, legacy or not (quoters' reach: Mastodon's StatusReachFinder#quotes_account_ids, which takes every quote
-  // of a distributable status; Kopje's reachQuoters in audience.ts takes the accepted ones).
+  // The audience of an activity about the local status s (Mastodon's StatusReachFinder; audience.ts reachQuoters).
   statusAudience(s: number): { followers: boolean; accounts: number[] } {
     const status = this.status(s);
     const distributable = status.visibility === "public" || status.visibility === "unlisted";
@@ -1155,27 +1021,18 @@ export class PolicyModel {
     };
   }
 
-  // R22: whether an activity of `kind` by `signer` names (and reaches, if available) the account x it is addressed
-  // to: content names no one the signer blocks or whose domain it blocks; anything else names its whole audience.
+  // R22.
   names(kind: OutboundKind, signer: number, x: number): boolean {
     return kind !== "content" || !this.blocked(signer, x);
   }
 
-  // VIS-3: the Delete of the local status s carries its author's proof and names no one but Public when s is public or
-  // unlisted (Mastodon's Status#sign?); any other visibility's Delete is unsigned. Its copies still go where its
-  // unsigned addressing would place them (VIS-2's exception: unchanged, naming nobody).
+  // VIS-3 (Mastodon's Status#sign?); its copies still go to its unsigned addressing (VIS-2's exception).
   signsDelete(s: number): boolean {
     const { visibility } = this.status(s);
     return visibility === "public" || visibility === "unlisted";
   }
 
-  // VIS-30, the send-time check (deliveries.ts sendRefused, at the claim and at confirmation): a delivery that is not
-  // a retraction is sent only while its signer is available (but for the suspension's own Update of the actor, R1)
-  // and, when the recipients behind it are known (`recipients`; 'many' above PROVENANCE_MAX, "not all unavailable"),
-  // while one of them exists and is available. An Announce is sent only while its original exists and its author
-  // (`boosted`; 'missing' when the original is not stored) is available. The host rule (`hosts`): nothing but a
-  // retraction is sent to an inbox whose host an instance domain block covers, nor through a shared inbox all of whose
-  // recipient hosts (`domains`, when known) are covered. The model does not know a purged account, which is missing.
+  // VIS-30, the send-time check (deliveries.ts sendRefused); the model does not know a purged account.
   sends(
     signer: number,
     retracts: boolean,
@@ -1204,10 +1061,7 @@ export class PolicyModel {
     return recipients === null || recipients === "many" || recipients.some((x) => this.available(x));
   }
 
-  // R23: the remote accounts an activity of `kind` by `signer` for `audience` reaches: the accepted remote followers
-  // when the audience has them, less, for content, unavailable ones and those on a domain the signer blocks; and the
-  // remote accounts of the audience it names (R22), less, for content, unavailable ones. A retraction also reaches
-  // every inbox that received what it withdraws (the caller's).
+  // R23; a retraction also reaches every inbox that received what it withdraws (the caller's).
   reaches(
     kind: OutboundKind,
     signer: number,

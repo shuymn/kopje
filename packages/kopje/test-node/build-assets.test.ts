@@ -9,9 +9,7 @@ import { gitFixture } from "./git-fixture.js";
 // The stylesheet that releases before versioned assets linked.
 const LEGACY_STYLESHEET = "/assets/kopje.css";
 
-// The asset files across development and releases (scripts/build-assets.mjs): public/assets
-// keeps, of the stylesheet and of the L1 script, the current file and the one the latest completed release linked, and
-// nothing else. Each case drives a real repository with kopje-v* tags, laid out as packages/kopje is.
+// Each case drives a real repository with kopje-v* tags, laid out as packages/kopje is.
 
 const gitRepository = gitFixture("assets");
 

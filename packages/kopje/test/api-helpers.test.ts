@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { accessTeam, kept } from "./api-helpers";
 
-// The kid of a JWK.
 const kidOf = (key: JsonWebKey) => (key as { kid?: string }).kid;
 
 describe("accessTeam", () => {

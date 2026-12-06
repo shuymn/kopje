@@ -6,8 +6,7 @@ import { type AlternateScan, REL_CHARS, RAW_VALUE_CHARS, SCAN_LIMITS, scanAltern
 import { LINK_HEADER_CHARS, LINK_HEADER_LINKS, parseLinkHeader } from "../src/platform/link-header";
 import { runs } from "./policy-world";
 
-// The alternate search resolution takes from a page (platform/html-scan.ts scanAlternate, D13 of #1585) and from a Link
-// header (platform/link-header.ts), against what Mastodon 4.7.5's FetchResourceService takes.
+// Against what Mastodon 4.7.5's FetchResourceService takes.
 
 const AP = "application/activity+json";
 const LD = 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"';
@@ -27,9 +26,8 @@ const link = (href: string, type = AP, rel = "alternate") =>
 
 type Node = DefaultTreeAdapterMap["node"];
 
-// The oracle: the href of the first <link> in document order that a spec parser with scripting off builds (as
-// Mastodon's Nokogiri::HTML5), HTML namespace only, whose rel holds "alternate" (NokogiriHandler.link_rel_include) and
-// whose type is one of TYPES; with or without template contents, which Kopje does not know whether //link reaches.
+// The oracle: a spec parser with scripting off (as Mastodon's Nokogiri::HTML5), HTML namespace only, rel holding
+// "alternate" (NokogiriHandler.link_rel_include); with or without template contents, which //link may or may not reach.
 function parse5Alternate(page: string, templates: boolean): string | null | undefined {
   let found: string | null | undefined;
   const walk = (node: Node) => {
@@ -69,7 +67,6 @@ function parse5Alternate(page: string, templates: boolean): string | null | unde
 }
 
 describe("scanAlternate contexts (T10.18)", () => {
-  // Each with a matching <link> after the context and none before: nothing, and the refusal named.
   it.each([
     ["inside <select>", "<body><select><link rel=alternate type=application/activity+json href=in></select>", "select"],
     ["after </select>", "<body><select></select>LINK", "select"],
@@ -103,7 +100,7 @@ describe("scanAlternate contexts (T10.18)", () => {
 
   it("refuses table foster parenting, where the tree's first <link> is not the stream's", async () => {
     const page = `<body><table><tr><td>${link("A")}</td></tr><b>${link("B")}</b></table>`;
-    // An HTML5 tree moves B before the table: its first alternate is B; lol-html streams A first.
+    // An HTML5 tree moves B before the table; lol-html streams A first.
     expect(parse5Alternate(page, true)).toBe("B");
     expect(await alternate(page)).toEqual({ link: null, refused: "table" });
   });
@@ -114,7 +111,6 @@ describe("scanAlternate contexts (T10.18)", () => {
       expect(parse5Alternate(page, true)).toBe("first");
       expect(await alternate(page), context).toEqual({ link: { href: "first" }, refused: null });
     }
-    // At exactly REL_CHARS decoded units the rel is read whole.
     const atCap = `${"x".repeat(REL_CHARS - "alternate".length - 1)} alternate`;
     expect(await alternate(link("cap", AP, atCap))).toEqual({ link: { href: "cap" }, refused: null });
   });
@@ -141,7 +137,7 @@ describe("scanAlternate attributes (T10.19)", () => {
     for (const type of [`${AP}; charset=utf-8`, "Application/Activity+JSON", ` ${AP}`, "application/ld+json"]) {
       expect(await alternate(link("x", type)), type).toEqual({ link: null, refused: null });
     }
-    // Entities decode to the ld+json string, a long run of leading zeros included (decoded whole).
+    // A long run of leading zeros is decoded whole.
     expect(await alternate(link("entities", LD))).toMatchObject({ link: { href: "entities" } });
     const padded = `application/activity&#x${"0".repeat(RAW_VALUE_CHARS)}2B;json`;
     expect(await alternate(`<link rel=alternate type="${padded}" href=zeros>`)).toMatchObject({
@@ -170,7 +166,7 @@ describe("scanAlternate attributes (T10.19)", () => {
   });
 
   it("fails whole on a parsing ambiguity, and rejects at an abort", async () => {
-    // A match before the ambiguity is not returned: the scan fails whole.
+    // The scan fails whole.
     const page = `${link("x")}<select><xmp>${link("y")}</xmp></select>`;
     expect(await scanAlternate(new TextEncoder().encode(page), UTF8, TYPES)).toEqual({ failed: "ambiguity" });
     const controller = new AbortController();
@@ -180,8 +176,7 @@ describe("scanAlternate attributes (T10.19)", () => {
     );
   });
 
-  // A token soup of the constructs the refusals cover and others; Kopje may take nothing where the tree has an
-  // alternate, never a different one, with or without template contents.
+  // Kopje may take nothing where the tree has an alternate, never a different one.
   const FRAGMENTS = [
     "LINK",
     '<link rel="ALTERNATE nofollow" type="application/activity+json" href=ID>',
@@ -248,7 +243,7 @@ describe("scanAlternate attributes (T10.19)", () => {
       }),
       runs(3000),
     );
-    // The comparison ran on pages where an alternate was taken.
+    // So the comparison is not vacuous.
     expect(taken).toBeGreaterThan(0);
   });
 });
@@ -296,7 +291,7 @@ describe("parseLinkHeader, as the link_header gem 0.0.8 reads a value", () => {
       [],
     );
     expect(parseLinkHeader(`<a>; c="${"d".repeat(LINK_HEADER_CHARS - 8)}`)).toEqual([{ href: "a", params: [] }]);
-    // The backtracking pattern takes seconds at a quarter of the cap; the scan, milliseconds at the cap.
+    // The backtracking pattern takes seconds at a quarter of the cap.
     expect(performance.now() - started).toBeLessThan(1000);
     expect(parseLinkHeader("<  >")).toEqual([{ href: "", params: [] }]);
   });

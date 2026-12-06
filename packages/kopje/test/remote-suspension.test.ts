@@ -27,10 +27,8 @@ import {
 import { byText } from "./sort";
 import { follow, remoteAccount, remoteFollows } from "./status-helpers";
 
-// The instance suspension of a remote account through the Mastodon admin API (R1, R38, VIS-30; Admin::AccountAction,
-// SuspendAccountService#reject_remote_follows! and UnsuspendAccountService of Mastodon 4.5.11): the action and its
-// errors, the entity and the lists, the account job's rounds and their generation, its budget, and follow requests.
-// Deliveries are in remote-suspension-deliveries.test.ts, the inbound paths in remote-suspension-inbound.test.ts.
+// The instance suspension of a remote account through the Mastodon admin API (R1, R38, VIS-30; Mastodon 4.5.11
+// Admin::AccountAction, SuspendAccountService#reject_remote_follows!, UnsuspendAccountService).
 
 describe("the remote suspension action (Admin::AccountAction, R38)", () => {
   it("suspends a remote account: 200, logged, a job, and the entity, list and profile show it suspended", async () => {
@@ -49,7 +47,6 @@ describe("the remote suspension action (Admin::AccountAction, R38)", () => {
     expect(await adminIds(w, "status=suspended")).toEqual([r]);
     expect(await adminIds(w, "origin=remote&status=active")).toEqual([]);
     expect(await adminIds(w, "status=active")).not.toContain(r);
-    // The ordinary and the bulk account reads present it redacted, reading availability live.
     const single = await w.h.request(`/api/v1/accounts/${r}`, bearer(w.alice.token));
     expect(await single.json()).toMatchObject({ id: r, suspended: true });
     const bulk = await w.h.request(`/api/v1/accounts?id[]=${r}`, bearer(w.alice.token));
@@ -103,11 +100,9 @@ describe("the remote suspension action (Admin::AccountAction, R38)", () => {
       body: { error: "This action is not allowed" },
     });
     expect(await act(w, r, { type: "suspend", report_id: "424242" })).toMatchObject({ status: 404 });
-    // Not suspended, or unavailable only because its deletion has started: not this instance's suspension.
     expect(await unsuspend(w, r)).toEqual({ status: 403, body: { error: "This action is not allowed" } });
     await sql(w.h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", new Date(NOW).toISOString(), gone);
     expect(await unsuspend(w, gone)).toEqual({ status: 403, body: { error: "This action is not allowed" } });
-    // A user token without the admin scopes is refused before anything is read.
     expect(await act(w, r, { type: "suspend" }, w.alice.token)).toMatchObject({ status: 403 });
     expect(await sql(w.h.store, "SELECT * FROM admin_actions")).toEqual([]);
     expect(await jobs(w.h.store)).toEqual([]);
@@ -138,7 +133,6 @@ describe("the remote suspension action (Admin::AccountAction, R38)", () => {
 });
 
 describe("the account job and its generation", () => {
-  // r follows alice, bob and carol, and bob files two reports of it.
   async function followed() {
     const w = await world();
     const r = await remoteAccount(w.h.store, "r");
@@ -156,11 +150,9 @@ describe("the account job and its generation", () => {
   it("suspend, unsuspend, a new follow, suspend again while gated: one job, one withdrawing Reject each", async () => {
     const { w, r, report } = await followed();
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
-    // Gated before the Reject phase: the reports are resolved, nothing is rejected yet.
     await toFollows(w.h.store);
     expect(await rejects(w.h.store)).toEqual([]);
     expect(await unsuspend(w, r)).toMatchObject({ status: 200 });
-    // While available, r follows dan (through the Store's inbox) and is reported again.
     const dan = await uriOf(w.h.store, w.dan.id);
     expect(await receive(w.h.store, await uriOf(w.h.store, r), { type: "Follow", object: dan })).toMatchObject({
       applied: true,
@@ -177,7 +169,6 @@ describe("the account job and its generation", () => {
       [w.alice.id, w.bob.id, w.carol.id, w.dan.id].map((id) => [id, uri, 1]).toSorted(byText),
     );
     expect(await sql(w.h.store, "SELECT * FROM follows WHERE account_id = ?", r)).toEqual([]);
-    // The report filed while r was available is frozen at the second suspension, and resolved too.
     expect(
       await sql(w.h.store, "SELECT action_taken_at IS NOT NULL AS resolved FROM reports WHERE id = ?", third),
     ).toEqual([{ resolved: 1 }]);
@@ -195,10 +186,7 @@ describe("the account job and its generation", () => {
     expect(await sql(w.h.store, "SELECT count(*) AS n FROM follows WHERE account_id = ?", r)).toEqual([{ n: 3 }]);
   });
 
-  // #1424: Mastodon v4.5.11's SuspendAccountService#reject_remote_follows! removes accepted follows only, so a
-  // FollowRequest survives the suspension and is answered after it. The job walks the request beside an accepted
-  // follow it ends (the guarded branch: without `|| follow.state === "accepted"` in remote-suspension.ts sever, the
-  // request is deleted and its id recorded as retracted).
+  // Mastodon's reject_remote_follows! removes accepted follows only, so a FollowRequest survives the suspension.
   it("keeps a pending request of the account, unanswerable while suspended and answerable after", async () => {
     const w = await world();
     const r = await remoteAccount(w.h.store, "r");
@@ -247,7 +235,6 @@ describe("the account job and its generation", () => {
   it("ends when a purge removed the account, and walks more follows than one round reads", async () => {
     const w = await world();
     const r = await remoteAccount(w.h.store, "r");
-    // More local accounts than SEVER_ROUND, each followed by r.
     await sql(
       w.h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -276,7 +263,6 @@ describe("the account job and its generation", () => {
     expect(rounds).toBeGreaterThan(2);
     expect(await rejects(w.h.store)).toHaveLength(SEVER_ROUND + 5);
 
-    // A second account, purged through its DeleteActor while its job waits: the next round ends it.
     const p = await remoteAccount(w.h.store, "p");
     await remoteFollows(w.h.store, p, w.alice.id);
     expect(await act(w, p, { type: "suspend" })).toMatchObject({ status: 200 });
@@ -284,11 +270,9 @@ describe("the account job and its generation", () => {
       applied: true,
     });
     expect(await jobs(w.h.store)).toHaveLength(1);
-    // The purge's batches, then the job's round in the same calls: it finds no account and ends.
     await settle(w.h.store);
     expect(await sql(w.h.store, "SELECT id FROM accounts WHERE id = ?", p)).toEqual([]);
     expect(await jobs(w.h.store)).toEqual([]);
-    // Row existence decides: the follow ends once, by the purge or by the job.
     const pUri = "https://remote.example/users/p";
     expect((await rejects(w.h.store)).filter((row) => row.follower === pUri).length).toBeLessThanOrEqual(1);
     expect(await sql(w.h.store, "SELECT * FROM follows WHERE account_id = ?", p)).toEqual([]);
@@ -298,17 +282,12 @@ describe("the account job and its generation", () => {
 describe("the severing round's budget and its preparatory steps", () => {
   const PAIR = "https://remote.example/follows/r/alice";
 
-  // r follows alice through the Store's inbox: with a Misskey pair-shaped Follow id when `generations` > 1, undone and
-  // made again that many times, so alice's Accept of each generation waits as an intent about that one id (pending or
-  // queued, or given up once the lane is full); the last generation stays.
   async function followed(w: World, generations = 1) {
     const r = await remoteAccount(w.h.store, "r");
     const uri = await uriOf(w.h.store, r);
     const alice = await uriOf(w.h.store, w.alice.id);
     const follow = { type: "Follow", id: PAIR, object: alice };
-    // Earlier generations' Accepts as a store upgraded through 0051_follow_answer_pairs holds those recorded before
-    // it: untagged while the next Follow arrives (a Follow of this version cancels its pair's unclaimed answers),
-    // then tagged and exposed as the migration's backfill leaves them.
+    // Earlier generations' Accepts as a store upgraded through 0051_follow_answer_pairs holds them.
     for (let generation = 1; generation < generations; generation++) {
       expect(await receive(w.h.store, uri, follow)).toMatchObject({ applied: true });
       await sql(w.h.store, "UPDATE outbound_activities SET follow_pair = NULL");
@@ -342,7 +321,6 @@ describe("the severing round's budget and its preparatory steps", () => {
     return { r, uri };
   }
 
-  // `pushes` push deliveries waiting on alice's follow notification, one subscription each.
   async function pushes(w: World, count: number) {
     const [notification] = await sql<{ id: number }>(
       w.h.store,
@@ -392,9 +370,7 @@ describe("the severing round's budget and its preparatory steps", () => {
     );
   }
 
-  // Rounds until the job ends; the rows each wrote.
-  // With `retry`, each round runs the job as a due retry (one failure behind it), so a round that runs through also
-  // writes the reset of its retry state, which the round's budget reserves (JOB_BOOKKEEPING_ROWS).
+  // With `retry`, each round also writes its retry state's reset, which the budget reserves (JOB_BOOKKEEPING_ROWS).
   async function rounds(store: StoreStub, retry = false): Promise<number[]> {
     const written: number[] = [];
     const due = () =>
@@ -411,7 +387,6 @@ describe("the severing round's budget and its preparatory steps", () => {
     return written;
   }
 
-  // The job ran to its end within the budget, and ended r's follow of alice once, with a withdrawing Reject.
   async function severedOnce(w: World, r: string, uri: string, written: number[]) {
     expect(written.filter((rows) => rows > MODERATION_ROUND_ROWS)).toEqual([]);
     expect(await sql(w.h.store, "SELECT * FROM remote_moderation_jobs")).toEqual([]);
@@ -426,7 +401,6 @@ describe("the severing round's budget and its preparatory steps", () => {
     await pushes(w, 1_300);
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
     const written = await rounds(w.h.store);
-    // The reports round, then at least five rounds of pushes and the follow's end.
     expect(written.length).toBeGreaterThanOrEqual(6);
     await severedOnce(w, r, uri, written);
   });
@@ -449,8 +423,6 @@ describe("the severing round's budget and its preparatory steps", () => {
     await pushes(w, MODERATION_ROUND_ROWS - SEVER_ROWS);
     await backlog(w);
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
-    // The reports round; then a round of the follows phase whose last write, its job's update or delete, fails: what
-    // it wrote before (the pushes it deleted) is rolled back, and still counted.
     await round(w.h.store);
     await sql(
       w.h.store,
@@ -488,14 +460,12 @@ describe("the severing round's budget and its preparatory steps", () => {
       const w = await world();
       const { r, uri } = await followed(w);
       if (!named) {
-        // A follow stored without its Follow's id: its Reject names none.
         await sql(w.h.store, "UPDATE follows SET uri = NULL WHERE account_id = ?", r);
       }
       await pushes(w, count);
       await backlog(w);
       expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
       await severedOnce(w, r, uri, await rounds(w.h.store));
-      // Recording the Reject expanded the backlog's first EXPANSION_STEP chunks.
       expect(await sql(w.h.store, "SELECT count(*) AS n FROM deliveries WHERE activity_id = 9000")).toEqual([
         { n: EXPANSION_STEP },
       ]);
@@ -527,13 +497,11 @@ describe("the severing round's budget and its preparatory steps", () => {
       const written = await rounds(w.h.store);
       await severedOnce(w, r, uri, written);
       expect(await accepts()).toEqual([{ n: 0 }]);
-      // The reports round, at least three rounds superseding (at most 130 activities each), and the end.
       expect(written.length).toBeGreaterThanOrEqual(loaded ? 7 : 5);
     },
     120_000,
   );
 
-  // The Reject's targets, expanded or not: each inbox and how many times it is named.
   const rejectInboxes = (store: StoreStub) =>
     sql<{ inbox: string; n: number }>(
       store,
@@ -575,8 +543,6 @@ describe("the severing round's budget and its preparatory steps", () => {
   it("rejects once at the current personal inbox though an earlier Accept waits for 65,000 inboxes", async () => {
     const w = await world();
     const { r, uri } = await followed(w, 2);
-    // The earlier Accept about the pair id waits with targets not yet expanded at RECEIVERS distinct inboxes (as many
-    // changes of its shared inbox would leave), in chunks of 100.
     const RECEIVERS = 65_000;
     const [accept] = await sql<{ id: number }>(
       w.h.store,
@@ -594,7 +560,7 @@ describe("the severing round's budget and its preparatory steps", () => {
     );
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
     await severedOnce(w, r, uri, await rounds(w.h.store));
-    // #1425: the personal inbox, as Mastodon's reject_remote_follows! sends it (inbox_url), though a shared one is known.
+    // The personal inbox, as Mastodon's reject_remote_follows! sends it (inbox_url), though a shared one is known.
     const [current] = await sql<{ inbox: string; shared: string | null }>(
       w.h.store,
       "SELECT inbox_url AS inbox, shared_inbox_url AS shared FROM accounts WHERE id = ?",
@@ -623,7 +589,6 @@ describe("follow requests of a suspended account", () => {
       );
     expect(await listed()).toEqual([r]);
     expect(await act(w, r, { type: "suspend" })).toMatchObject({ status: 200 });
-    // The job has not run: the request is still stored.
     expect(await listed()).toEqual([]);
     const authorize = await w.h.request(
       `/api/v1/follow_requests/${r}/authorize`,
@@ -643,8 +608,6 @@ describe("the supersession lookup (outbound_activities_unsuperseded)", () => {
     supersedeEarlier(db, SIGNER, OBJECT, limit),
   );
 
-  // `history` activities about the object superseded already (each with a delivery kept, as a given-up row is), and
-  // two not yet.
   async function store(history: number) {
     const s = await migratedStore();
     await runInDurableObject(s, (_instance, state) => {
@@ -680,7 +643,6 @@ describe("the supersession lookup (outbound_activities_unsuperseded)", () => {
       const s = await store(history);
       read.push(await rowsRead({ store: s }, supersede, { limit: 1 }));
       expect(await rowsRead({ store: s }, supersede, { limit: 10 })).toBeLessThanOrEqual(read.at(-1)! + 10);
-      // The plans of the lookups supersedeEarlier runs (SUPERSEDED in deliveries.ts), as it runs them.
       const plans = await runInDurableObject(s, (_instance, state) => {
         const real = state.storage.sql;
         const found: string[][] = [];

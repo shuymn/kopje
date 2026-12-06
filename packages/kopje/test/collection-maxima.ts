@@ -16,16 +16,7 @@ import { NOW } from "./app-helpers";
 let sequence = 840_000_000_000_000_000n;
 const nextId = () => String(sequence++);
 
-// `count` remote collections at their maxima as a sync stores them (#1589's D26), and their ids: their owner on
-// o.example with its actor id and username at their bounds in ASCII (ACTOR_URI_LIMIT bytes, which the reads take with
-// each collection, and REMOTE_USERNAME_LIMIT characters), each id and web address on its origin with the rest of its
-// bound in `"` (escaped to two bytes), its name and description at their bounds in `unit` (a character JSON escapes
-// to six bytes, or one of four UTF-8 bytes), the longest language, a hashtag at its bound, and the 25 accepted items of
-// 25 members a listing stores (each with its uri, so R45 shows it). Presented, each is COLLECTION_JSON_MAX less its
-// origin's bytes in its id and url. `restored`: as a restored dump may hold them, each text a tag reads that can be
-// malformed at the most the read takes of it, decoded at its widest (`malformed`): the owner's actor id at
-// ACTOR_URI_LIMIT bytes (actorUriSql), and the name, description and tag at their CHECKs' bytes; its username, which no
-// read takes, at USERNAME_LIMIT. The other columns the read takes are ASCII or digits by their CHECKs. None is shown.
+// `count` remote collections at their stored maxima (R45).
 export async function maximalCollectionRows(
   store: StoreStub,
   unit: string,
@@ -91,11 +82,8 @@ export async function maximalCollectionRows(
   return ids;
 }
 
-// `bytes` stored bytes of restored text decoded at their widest: 0xC0, which no well-formed sequence starts with, then
-// continuation bytes, `seed`'s digits among them so that two owners differ. Decoding gives one code point for each
-// well-formed sequence, of as many UTF-8 bytes, and one U+FFFD, three bytes, for each malformed sequence of at least
-// one byte, so no b bytes decode to more than 3b; here each byte is a malformed sequence of its own, 3b. SQLite counts
-// the whole as one character, so it is within each character bound the read or a CHECK applies (usernameSql's cut).
+// Each byte is a malformed sequence that decodes to U+FFFD (three bytes), the widest decoding, while SQLite counts the
+// whole as one character.
 export function malformed(bytes: number, seed = ""): ArrayBuffer {
   const out = new Uint8Array(bytes).fill(0x80);
   out[0] = 0xc0;
@@ -105,7 +93,6 @@ export function malformed(bytes: number, seed = ""): ArrayBuffer {
   return out.buffer;
 }
 
-// MAX_TAGGED_COLLECTIONS of maximalCollectionRows' collections tagged by each of `statuses`, each status its own.
 export async function maximalCollections(
   store: StoreStub,
   unit: string,

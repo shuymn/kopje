@@ -17,14 +17,11 @@ import {
 } from "./status-helpers";
 
 // Quotes as clients are shown them (R35, VIS-27; Mastodon 4.5's REST::StatusSerializer, BaseQuoteSerializer,
-// ShallowStatusSerializer and StatusFilter#filter_state_for_quote), and the quotes list
-// (Api::V1::Statuses::QuotesController#index). Quote rows are written as federation/quotes.ts leaves them.
+// ShallowStatusSerializer, StatusFilter#filter_state_for_quote) and the quotes list (QuotesController#index).
 
 type Quote = { state: string; quoted_status?: QuotedStatus | null; quoted_status_id?: string | null };
 type QuotedStatus = Status & { quote: Quote | null; quotes_count: number };
 
-// A stored quote of `quotedId` (null: the quoted status is gone) by the status `statusId`, in `state`; legacy: the Note
-// had no `quote` property.
 async function quote(
   store: StoreStub,
   statusId: string,
@@ -54,7 +51,6 @@ async function shown(
   return response.json<QuotedStatus>();
 }
 
-// alice and carol are local; rem and far are remote, on two domains. q quotes t (a public status of far's).
 async function world() {
   const h = await community(["alice", "carol"]);
   const rem = await remoteAccount(h.store, "rem", "remote.example");
@@ -86,7 +82,6 @@ describe("Status.quote (R35)", () => {
     expect(quoted?.quote).not.toHaveProperty("quoted_status");
     expect(status.quote).not.toHaveProperty("quoted_status_id");
     expect(status.quotes_count).toBe(0);
-    // Anonymous viewers are shown it too.
     expect((await shown(h, q)).quote?.state).toBe("accepted");
   });
 
@@ -127,7 +122,6 @@ describe("Status.quote (R35)", () => {
       state: "accepted",
       quoted_status: expect.objectContaining({ id: t, content: "<p>followers only</p>" }),
     });
-    // A follower may see it.
     await follow(h, alice, carol.id);
     expect((await shown(h, q, alice.token)).quote?.state).toBe("accepted");
   });
@@ -145,7 +139,6 @@ describe("Status.quote (R35)", () => {
     expect(await state(alice.token)).toEqual({ state: "blocked_account", id: t });
     await domainBlock(h.store, alice.id, "far.example");
     expect(await state(alice.token)).toEqual({ state: "blocked_domain", id: t });
-    // Only a signed-in viewer filters.
     expect(await state()).toEqual({ state: "accepted", id: t });
   });
 
@@ -162,7 +155,6 @@ describe("Status.quote (R35)", () => {
       state: "accepted",
       quoted_status_id: hidden,
     });
-    // The embedded status's own quote is never embedded.
     const outer = await seedStatus(h.store, { accountId: rem, visibility: "public" });
     await quote(h.store, outer, q, "accepted");
     expect((await shown(h, outer, carol.token)).quote?.quoted_status?.quote).toEqual({
@@ -211,12 +203,10 @@ describe("Status.quote (R35)", () => {
     const { h, alice, carol, t } = await world();
     const own = (await post(h, alice, { status: "quoting", visibility: "public" })).id;
     await quote(h.store, own, t, "rejected");
-    // Shown only for the source.
     expect((await shown(h, own, alice.token)).quote).toEqual({ state: "rejected", quoted_status: null });
     const deleted = await h.request(`/api/v1/statuses/${own}`, bearer(alice.token, { method: "DELETE" }));
     expect(deleted.status).toBe(200);
     expect((await deleted.json<QuotedStatus>()).quote).toMatchObject({ state: "rejected", quoted_status: { id: t } });
-    // Never a status the viewer may not see.
     const hidden = (await post(h, carol, { status: "private", visibility: "private" })).id;
     const other = (await post(h, alice, { status: "quoting again", visibility: "public" })).id;
     await quote(h.store, other, hidden, "revoked");
@@ -337,11 +327,9 @@ describe("GET /api/v1/statuses/:id/quotes", () => {
       far,
     );
     const app = await appToken(h);
-    // Anonymous: neither the followers-only quote nor a filter of alice's applies.
     expect(await list(h, `/api/v1/statuses/${t}/quotes`, app)).toMatchObject({ status: 200, ids: [blocked, open] });
     await block(h.store, alice.id, rem);
     expect((await list(h, `/api/v1/statuses/${t}/quotes`, alice.token)).ids).toEqual([blocked, followers]);
-    // A status an anonymous viewer may not see is not found.
     const hidden = (await post(h, carol, { status: "private", visibility: "private" })).id;
     expect((await list(h, `/api/v1/statuses/${hidden}/quotes`, app)).status).toBe(404);
   });

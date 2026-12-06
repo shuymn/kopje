@@ -8,7 +8,7 @@ import { fixtureKeyGen, LEGACY, seedLocalAccount, setDomain } from "./federation
 import { BUILD, migratedStore } from "./helpers";
 
 // ID-8: an ActivityPub-typed response whose body is a JSON string is a document URL to JSON-LD, which expansion would
-// fetch through the context loader. That loader takes plain JSON, so an uploaded file could become an actor or key.
+// fetch through the context loader.
 const ACTOR = "https://remote.example/users/bob";
 const KEY_ID = `${ACTOR}#main-key`;
 const UPLOAD = "https://remote.example/media/upload.json";
@@ -63,7 +63,6 @@ describe("document roots", () => {
     expect(await ctx.lookupObject(ACTOR)).toBeNull();
     expect(requests).not.toContain(UPLOAD);
 
-    // Control: the same actor served as an ActivityPub document is found.
     const honest = await context({ [ACTOR]: () => Response.json(uploadedActor, { headers: AP }) });
     expect(await honest.ctx.lookupObject(ACTOR)).toBeInstanceOf(Person);
   });

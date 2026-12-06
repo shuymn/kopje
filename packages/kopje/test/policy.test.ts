@@ -3,8 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../src/db/migrations";
 import { DISTRIBUTABLE_SQL, REACHES_FOLLOWERS_SQL, REQUIRES_MENTION_SQL } from "../src/domain/audience";
 
-// The visibility sets of the policy module (docs/visibility.md), against the schema the feeds' index uses. The policy
-// boundary in the sources is test-node/policy-boundary.test.ts.
+// docs/visibility.md. The policy boundary in the sources is test-node/policy-boundary.test.ts.
 
 describe("visibility sets", () => {
   it("are generated from isDistributable and requiresMention", () => {

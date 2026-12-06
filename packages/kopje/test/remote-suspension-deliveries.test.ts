@@ -15,9 +15,7 @@ import { deliveryDeps, gatedHost, recordingFetch } from "./quote-helpers";
 import { act, receive, unsuspend, uriOf, world, type World } from "./remote-suspension-helpers";
 import { follow, post, remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
-// VIS-30's send-time check for an account the instance suspended (R38): content to it is dropped at the claim or at
-// confirmation through the delivery's provenance, a retraction still goes in its lane's order, an operator's retry is
-// checked again, and pushes from it are dropped. The check is stricter than Mastodon's DeliveryWorker, which has none.
+// VIS-30, R38.
 
 type Row = { id: string; inbox: string; type: string; state: string };
 
@@ -30,7 +28,6 @@ const deliveries = (store: StoreStub) =>
 
 type SentBody = { type: string; actor: string; object: { id?: string } };
 
-// Claims until nothing is due; each row sent, in order: its body and inbox.
 function drainSent(store: StoreStub): Promise<{ body: SentBody; inbox: string }[]> {
   return drainDeliveries(store, ({ inbox, body }) => ({ body: JSON.parse(body) as SentBody, inbox }), {
     now: NOW,
@@ -39,7 +36,6 @@ function drainSent(store: StoreStub): Promise<{ body: SentBody; inbox: string }[
   });
 }
 
-// The activity type, signer and inbox of each row sent, in order.
 async function drain(store: StoreStub): Promise<[string, string, string][]> {
   return (await drainSent(store)).map(({ body, inbox }) => [body.type, body.actor, inbox]);
 }
@@ -53,7 +49,6 @@ describe("content to a suspended account is dropped", () => {
     const { alice } = w;
     const r = await remoteAccount(w.h.store, "r", "remote.example");
     await remoteFollows(w.h.store, r, alice.id);
-    // g lives on far.example behind a gateway's inboxes.
     const g = await remoteAccount(w.h.store, "g", "far.example");
     await sql(
       w.h.store,
@@ -92,7 +87,6 @@ describe("content to a suspended account is dropped", () => {
     await remoteFollows(w.h.store, s, w.alice.id);
     await suspend(w, r);
     await settle(w.h.store);
-    // Content leaves r out of its audience; s is still behind the shared inbox.
     await post(w.h, w.alice, { status: "to followers" });
     expect((await drain(w.h.store)).filter(([type]) => type === "Create")).toEqual([
       ["Create", await uriOf(w.h.store, w.alice.id), "https://remote.example/inbox"],
@@ -140,8 +134,7 @@ describe("a local follow of a suspended account", () => {
     // A follow made after the suspension is not found (R21).
     const again = await w.h.request(`/api/v1/accounts/${r}/follow`, bearer(w.bob.token, json({})));
     expect(again.status).toBe(404);
-    // The follow holds its Follow (VIS-30, handshake-replays.ts): once r is unsuspended, a jobs round records it
-    // again with its id.
+    // VIS-30.
     expect(await sql(w.h.store, "SELECT 1 FROM handshake_replays")).toHaveLength(1);
     expect(await unsuspend(w, r)).toMatchObject({ status: 200 });
     const later = NOW + HANDSHAKE_RECHECK_MS;
@@ -161,7 +154,6 @@ describe("lane order with the withdrawing Rejects", () => {
     const { alice, bob } = w;
     const r = await remoteAccount(w.h.store, "r", "remote.example");
     const uri = await uriOf(w.h.store, r);
-    // r follows alice (her Accept is queued), alice posts, boosts r's status and undoes the boost.
     expect(await receive(w.h.store, uri, { type: "Follow", object: await uriOf(w.h.store, alice.id) })).toMatchObject({
       applied: true,
     });
@@ -177,7 +169,6 @@ describe("lane order with the withdrawing Rejects", () => {
     expect(
       (await w.h.request(`/api/v1/statuses/${status}/unreblog`, bearer(alice.token, { method: "POST" }))).status,
     ).toBe(200);
-    // r asks locked bob, who rejects the request: a Reject that withdraws nothing.
     await sql(w.h.store, "UPDATE accounts SET locked = 1 WHERE id = ?", bob.id);
     expect(await receive(w.h.store, uri, { type: "Follow", object: await uriOf(w.h.store, bob.id) })).toMatchObject({
       applied: true,
@@ -207,10 +198,8 @@ describe("a re-formed follow after the severing", () => {
     await suspend(w, r);
     await settle(w.h.store);
     expect(await unsuspend(w, r)).toMatchObject({ status: 200 });
-    // The lane holds the first follow's Accept, queued before the suspension, and the Reject that withdraws it.
     expect((await deliveries(w.h.store)).map((d) => d.type)).toEqual(["Accept", "Reject"]);
-    // r follows alice again: the Accept is stale, and the Reject of the severed follow, which r's server may still
-    // hold, goes ahead of the new follow's Accept (NET-2).
+    // NET-2.
     const renewal = "https://remote.example/follows/renewed";
     expect(await receive(w.h.store, uri, { id: renewal, type: "Follow", object: alice })).toMatchObject({
       applied: true,
@@ -227,8 +216,6 @@ describe("a re-formed follow after the severing", () => {
 describe("the send boundary is confirmation", () => {
   const testEnv = { ...env, USER_KEK: LEGACY.kek } as unknown as Env;
 
-  // A delivery round over `store` held at its host check, after the claim and before confirmation: `reached` resolves
-  // when it gets there, and `release` lets it go on.
   function heldAtHostCheck(store: StoreStub, fetch: typeof globalThis.fetch) {
     const { resolveHost, reached, release } = gatedHost();
     const round = deliveryRound(testEnv, {
@@ -242,7 +229,6 @@ describe("the send boundary is confirmation", () => {
     return { reached, release, round };
   }
 
-  // alice signs with the legacy fixture key, so the round can load her signer; r follows her.
   async function signed() {
     const w = await world();
     await signAsLegacy(w.h.store, w.alice.id);
@@ -274,7 +260,6 @@ describe("the send boundary is confirmation", () => {
     "drops a queued boost when %s between the claim and confirmation; its Undo goes",
     async (_, suspended, deleted) => {
       const { w } = await signed();
-      // r follows alice (signed); s, on another server, does too. The original's author is o, whom alice boosts.
       const s2 = await remoteAccount(w.h.store, "s", "other.example");
       await remoteFollows(w.h.store, s2, w.alice.id);
       const o = await remoteAccount(w.h.store, "o", "origin.example");
@@ -296,7 +281,6 @@ describe("the send boundary is confirmation", () => {
         await suspend(w, o);
       }
       if (deleted) {
-        // The author's Delete applies (also while it is suspended): the original is gone before confirmation.
         expect(
           await receive(w.h.store, await uriOf(w.h.store, o), {
             type: "Delete",
@@ -309,8 +293,6 @@ describe("the send boundary is confirmation", () => {
       expect(settled.settled.length).toBeGreaterThan(0);
       expect(settled.settled.every((outcome) => outcome === "dropped")).toBe(true);
       expect(sent).toEqual([]);
-      // o deletes the original (a suspended actor's Delete applies): the local boost is withdrawn with an Undo, a
-      // retraction, which still goes.
       expect(
         await receive(w.h.store, await uriOf(w.h.store, o), {
           type: "Delete",
@@ -452,7 +434,6 @@ describe("pushes from a suspended account", () => {
       ),
     );
     expect(subscribed.status).toBe(200);
-    // r mentions alice (an inbound Create through the Store's inbox).
     const aliceUri = await uriOf(w.h.store, w.alice.id);
     const uri = await uriOf(w.h.store, r);
     expect(
@@ -470,7 +451,6 @@ describe("pushes from a suspended account", () => {
           published: new Date(NOW).toISOString(),
           updated: null,
           inReplyTo: null,
-          // Public, so no notification policy filters it.
           to: ["https://www.w3.org/ns/activitystreams#Public"],
           cc: [aliceUri],
           mentions: [aliceUri],

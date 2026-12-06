@@ -19,11 +19,7 @@ import { type PlannedStatement, plannedRun, plannedSql } from "./read-helpers";
 import { community, mute, remoteAccount, seedStatus, type User } from "./status-helpers";
 
 // GET /api/v1/timelines/home's exclude_direct, exclude_reblogs, exclude_quotes and exclude_replies (Mastodon 5.0's
-// Feed#from_redis): request conditions on the candidates of home's own window (timelines.ts homeRequestTerms), read
-// as Rails booleans, so a page they thin is short or empty and its Link continues from the window
-// (docs/mastodon-deviations.md, "Paged status lists with request conditions"; docs/visibility.md "Read bounds").
-// Each test asserts its rows' unfiltered membership first, so a filter cannot pass on a row home never showed. No
-// fixture holds a boost of the viewer's own.
+// Feed#from_redis), as request conditions (timelines.ts homeRequestTerms).
 
 const PRESENT = { origin: "https://kopje.test" };
 const BASE = 700000000000000000n;
@@ -39,8 +35,6 @@ type Seed = {
   mentions?: string[];
 };
 
-// Status rows written straight into the Store, in shapes ingestion leaves (a reply whose parent was deleted keeps its
-// uri and partner, one whose parent was never fetched has no partner), with their mentions and hashtag rows.
 async function seed(store: StoreStub, rows: readonly Seed[]): Promise<void> {
   await runInDurableObject(store, (_instance, state) => {
     const db = state.storage.sql;
@@ -90,7 +84,6 @@ function query(path: string | null): Record<string, string> | null {
   return path === null ? null : Object.fromEntries(new URLSearchParams(path.split("?")[1] ?? ""));
 }
 
-// A Link path's cursor parameters (max_id, min_id, since_id), so a comparison shows any beside its own.
 function cursorOf(path: string | null): Record<string, string> | null {
   const all = query(path);
   return all === null
@@ -98,8 +91,6 @@ function cursorOf(path: string | null): Record<string, string> | null {
     : Object.fromEntries(Object.entries(all).filter(([key]) => ["max_id", "min_id", "since_id"].includes(key)));
 }
 
-// The kinds world: alice follows bob, dan and eve (eve with show_reblogs off), follows #cats, and mutes mallory; carol
-// and tagger are not followed. Every kind each filter tests, by name.
 async function kindsWorld() {
   const h = await community(["alice"]);
   const { alice } = h.users;
@@ -161,12 +152,10 @@ async function kindsWorld() {
     { id: k.mentionsMuted, account: bob!, mentions: [mallory!] },
   ]);
   const hidden = [k.boostShowReblogsOff, k.mentionsMuted];
-  // Home, unfiltered, newest first.
   const shown = Object.values(k)
     .filter((status) => !hidden.includes(status))
     .toSorted()
     .toReversed();
-  // What home shows of each, by the seed: its id, content and boosted original.
   const body = shown.map((status) => ({
     id: status,
     content: status === k.boost ? "" : `<p>status ${status}</p>`,
@@ -223,7 +212,6 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
 
   it("narrows the home rule and never replaces it (H13)", async () => {
     const { h, alice, k, shown } = await kindsWorld();
-    // Neither is home's unfiltered, and the rule left them out, not their absence from the Store.
     expect(
       await sql(
         h.store,
@@ -239,7 +227,6 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
 
   it("answers with only inactive filters the pages and links of a request with none (H11)", async () => {
     const { h, alice, shown, body } = await kindsWorld();
-    // Every page of limit 3 by next: each body and its links' cursors.
     const pages = async (params: string) => {
       const walked: { body: unknown; next: Record<string, string> | null; prev: Record<string, string> | null }[] = [];
       const kept: Answer<{ id: string }[]>[] = [];
@@ -254,8 +241,6 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
       return { walked, kept };
     };
     const omitted = await pages("");
-    // With no filter: every status once, three a page, next at each page's last and prev at its first; the last page,
-    // short and its window not cut, prev alone. Each status has its id, content and reblog, null on an original.
     type Shown = { id: string; content: string; reblog?: { id: string } | null };
     const fields = (page: Answer<{ id: string }[]>) =>
       (page.body as Shown[]).map((status) => ({
@@ -278,12 +263,10 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
       "exclude_replies=",
       "exclude_quotes",
       "exclude_reblogs=off&exclude_direct=f&exclude_replies=FALSE&exclude_quotes=0",
-      // Active, but rejecting nothing of home (it holds no quote).
       "exclude_quotes=true",
     ]) {
       const { walked, kept } = await pages(`&${inactive}`);
       expect([inactive, walked]).toEqual([inactive, omitted.walked]);
-      // Its links keep the parameters as sent (a bare name as blank).
       for (const page of kept) {
         for (const link of [page.next, page.prev].filter((path) => path !== null)) {
           const names = [...new URLSearchParams(inactive).keys()];
@@ -294,9 +277,6 @@ describe("home's exclude_* leave out their kinds and nothing else", () => {
   });
 });
 
-// Ingestion, for exclude_quotes (H3): alice follows bob, who quotes carol on another server.
-
-// Job rounds until no quote's work is due (only rounds verify a quote an inbox request left due).
 async function rounds(t: Setup): Promise<void> {
   for (
     let n = 0;
@@ -334,7 +314,6 @@ describe("exclude_quotes", () => {
     await received(t, carol, remove(carol, revoked.stamp));
     const tombstone = mastodonNote(bob, { quote: { type: "Tombstone" } });
     await received(t, bob, create(bob, tombstone));
-    // A Tombstone naming the status itself is a deleted quote all the same (no self-reference rule for a Tombstone).
     const selfTombstone = mastodonNote(bob);
     selfTombstone.quote = { type: "Tombstone", id: selfTombstone.id };
     await received(t, bob, create(bob, selfTombstone));
@@ -342,8 +321,6 @@ describe("exclude_quotes", () => {
     await received(t, bob, create(bob, legacy));
     const boost = announce(bob, accepted.quote.id);
     await received(t, bob, boost);
-    // What Kopje stores no quote for (the recorded differences): a quote naming no http(s) URI, and one naming the
-    // status itself.
     const unusable = mastodonNote(bob, { quote: "ftp://x.example/1" });
     await received(t, bob, create(bob, unusable));
     const self = mastodonNote(bob);
@@ -393,8 +370,6 @@ describe("exclude_quotes", () => {
   });
 });
 
-// One followed author's statuses, s[0] the newest, each an original or a boost (of a public status of carol's, whom
-// the viewer does not follow): `kinds` gives each, o or b.
 async function authorWorld(kinds: string, deps: Parameters<typeof community>[2] = {}) {
   const h = await community(["alice"], undefined, deps);
   const { alice } = h.users;
@@ -414,25 +389,20 @@ async function authorWorld(kinds: string, deps: Parameters<typeof community>[2] 
 
 describe("a filtered page ends and continues from home's window (H5, RES-7)", () => {
   it("continues a short page from its window's end, an empty one from both ends, and walks every status once", async () => {
-    // limit 20: each stream reads streamWindow(20) = 40, so the window is the author's next 40 statuses.
     const { h, alice, s, originals } = await authorWorld(`o${"b".repeat(50)}${"o".repeat(30)}`);
     const path = "/api/v1/timelines/home?limit=20&exclude_reblogs=true";
     expect(ids(await answer(h, "/api/v1/timelines/home?limit=40", alice.token))).toEqual(s.slice(0, 40));
-    // Short and cut: the original alone, next at the window's end (the 40th status).
     const first = await answer(h, path, alice.token);
     expect(ids(first)).toEqual([s[0]]);
     expect(cursorOf(first.next)).toEqual({ max_id: s[39] });
     expect(cursorOf(first.prev)).toEqual({ min_id: s[0] });
-    // Full: next at its last row.
     const second = await answer(h, first.next!, alice.token);
     expect(ids(second)).toEqual(s.slice(51, 71));
     expect(cursorOf(second.next)).toEqual({ max_id: s[70] });
-    // The last: short, its window not cut, no next.
     const last = await answer(h, second.next!, alice.token);
     expect(ids(last)).toEqual(s.slice(71, 81));
     expect(last.next).toBeNull();
     expect([...ids(first), ...ids(second), ...ids(last)]).toEqual(originals);
-    // Empty and cut: a window of boosts only links next at its end and prev at its first candidate.
     const empty = await answer(h, `${path}&max_id=${s[0]}`, alice.token);
     expect(empty.body).toEqual([]);
     expect(cursorOf(empty.next)).toEqual({ max_id: s[40] });
@@ -441,8 +411,6 @@ describe("a filtered page ends and continues from home's window (H5, RES-7)", ()
 });
 
 describe("filtered pages by cursor (H6, H7, H12)", () => {
-  // s[0..99] alternate original and boost; then 45 boosts and 5 originals. limit 3: each window is the 40 statuses
-  // from the cursor (streamWindow, readWindow 40).
   const KINDS = `${"ob".repeat(50)}${"b".repeat(45)}${"o".repeat(5)}`;
 
   it("answers each cursor form's passing statuses, newest first, with the links of §2.A", async () => {
@@ -452,25 +420,16 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
     const cases: [string, string[], Record<string, string> | null, Record<string, string> | null][] = [
       ["", [at(0), at(2), at(4)], { max_id: at(4) }, { min_id: at(0) }],
       [`max_id=${at(10)}`, [at(12), at(14), at(16)], { max_id: at(16) }, { min_id: at(12) }],
-      // since_id: the newest above it.
       [`since_id=${at(20)}`, [at(0), at(2), at(4)], { max_id: at(4) }, { min_id: at(0) }],
-      // min_id: the nearest above it, newest first.
       [`min_id=${at(20)}`, [at(14), at(16), at(18)], { max_id: at(18) }, { min_id: at(14) }],
-      // Both bounds: next drops since_id, prev drops max_id.
       [`max_id=${at(2)}&since_id=${at(20)}`, [at(4), at(6), at(8)], { max_id: at(8) }, { min_id: at(4) }],
       [`max_id=${at(2)}&min_id=${at(20)}`, [at(14), at(16), at(18)], { max_id: at(18) }, { min_id: at(14) }],
-      // min_id wins over since_id.
       [`since_id=${at(20)}&min_id=${at(30)}`, [at(24), at(26), at(28)], { max_id: at(28) }, { min_id: at(24) }],
-      // All three: min_id wins over since_id, within max_id; the range holds one passing status and is not cut.
       [`max_id=${at(26)}&since_id=${at(20)}&min_id=${at(30)}`, [at(28)], null, { min_id: at(28) }],
-      // Empty and cut, each direction: both links, from the window's first candidate and its end.
       [`max_id=${at(99)}`, [], { max_id: at(139) }, { min_id: at(100) }],
       [`min_id=${at(145)}`, [], { max_id: at(144) }, { min_id: at(105) }],
-      // Short and cut ascending: next at its oldest row, prev at the window's end.
       [`min_id=${at(146)}`, [at(145)], { max_id: at(145) }, { min_id: at(106) }],
-      // Short and not cut ascending (terminal): prev at its newest row, no next.
       [`min_id=${at(3)}`, [at(0), at(2)], null, { min_id: at(0) }],
-      // Empty and not cut, the window holding only rejected candidates, each direction: none.
       [`max_id=${at(141)}&since_id=${at(144)}`, [], null, null],
       [`max_id=${at(141)}&min_id=${at(144)}`, [], null, null],
       [`since_id=${at(0)}`, [], null, null],
@@ -478,7 +437,6 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
     for (const [cursor, expected, next, prev] of cases) {
       const page = await answer(h, `/api/v1/timelines/home?limit=3&exclude_reblogs=true&${cursor}`, alice.token);
       expect([cursor, ids(page), cursorOf(page.next), cursorOf(page.prev)]).toEqual([cursor, expected, next, prev]);
-      // H7: each link keeps the filter and the limit, and no cursor but its own.
       for (const link of [page.next, page.prev]) {
         if (link !== null) {
           const { max_id: _max, min_id: _min, since_id: _since, ...rest } = query(link)!;
@@ -512,7 +470,6 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
     const size = Math.min(
       ...(await Promise.all(V.map(async (id) => (await answer(h, `/api/v1/statuses/${id}`, alice.token)).bytes))),
     );
-    // Unfiltered, the boosts are home's: the first page holds both kinds.
     const unfiltered = ids(await answer(h, "/api/v1/timelines/home?limit=40", alice.token));
     expect(unfiltered.some((id) => !V.includes(id)) && unfiltered.some((id) => V.includes(id))).toBe(true);
     const path = "/api/v1/timelines/home?limit=40&exclude_reblogs=true";
@@ -523,8 +480,6 @@ describe("filtered pages by cursor (H6, H7, H12)", () => {
 
 describe("no row the audience hides is a cursor under filters (H8)", () => {
   it("keeps a hidden boost at either end of the window out of the page and the links", async () => {
-    // The author's newest status and its 40th are public boosts of a private status of an account the viewer does not
-    // follow (stored directly); the rest boosts of public statuses. Every filter on, so the page is empty and cut.
     const h = await community(["alice"]);
     const { alice } = h.users;
     const author = await remoteAccount(h.store, "author");
@@ -547,7 +502,6 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
       "/api/v1/timelines/home?limit=20&exclude_reblogs=true&exclude_direct=true&exclude_quotes=true&exclude_replies=true";
     const first = await answer(h, path, alice.token);
     expect(first.body).toEqual([]);
-    // The window is the 40 visible statuses from the top: its first candidate and its end are visible ones.
     expect([cursorOf(first.prev), cursorOf(first.next)]).toEqual([{ min_id: visible[0] }, { max_id: visible[39] }]);
     const seen = [first.next, first.prev];
     for (let at = first.next; at !== null;) {
@@ -561,17 +515,7 @@ describe("no row the audience hides is a cursor under filters (H8)", () => {
   });
 });
 
-// H9 (RES-7): the filters add nothing to the candidate selection. A filtered request makes the Store calls an unfiltered
-// one makes, and its Store operation runs every statement the unfiltered one runs, with the same parameters, in the
-// same order, and no other, the candidate select's text differing only by the filter's terms: where the filters reject
-// nothing, against the unfiltered request itself; where they reject candidates (the selection world), against an
-// unfiltered request whose select passes what the filtered one does, so the page and its presentation are the same.
-// The select's plan adds only the quotes key. On the selection world the merged window is the same statement, plan and
-// rows as unfiltered, and the select reads at most one quotes key per candidate more. The selection world is the worst
-// the window meets: one author with most of the history, behind a long range of boosts the
-// audience hides; 1,100 eligible followed authors (over 2,000 streams); 300 followed accounts muted and 300 in an
-// exclusive list (rejected as authors); a followed hashtag whose newest 500 rows are stale (public boosts of private
-// originals); and statuses of each kind the filters test.
+// RES-7: the filters add nothing to the candidate selection.
 const SELECTION = /json_group_array\(id\) AS members|json_each\(\?3\) c CROSS JOIN/;
 const MERGED_WINDOW = "json_group_array(id) AS members";
 const CANDIDATE_SELECT = "json_each(?3) c CROSS JOIN";
@@ -592,7 +536,6 @@ async function selectionWorld() {
         count,
         ...params,
       );
-    // Accounts: 1,100 eligible (61…), 300 muted (62…), 300 exclusive members (63…), all followed.
     for (const [base, count] of [
       [610000000000000000n, 1_100],
       [620000000000000000n, 300],
@@ -624,7 +567,6 @@ async function selectionWorld() {
       300,
       "INSERT INTO list_accounts (list_id, account_id) SELECT '640000000000000000', CAST(630000000000000000 + i AS TEXT) FROM n",
     );
-    // Originals the boosts name: private (hidden from alice) and public.
     each(
       3_000,
       `INSERT INTO statuses (id, uri, account_id, visibility, published_at)
@@ -632,8 +574,6 @@ async function selectionWorld() {
       carol,
       at,
     );
-    // The dominant author: 5,000 statuses, the newest 1,000 boosts of private originals (a range the audience hides),
-    // below them a mix of the kinds the filters test (a reply to the author's own status, which home shows).
     each(
       5_000,
       `INSERT INTO statuses (id, uri, account_id, visibility, published_at, reblog_of_id, in_reply_to_uri,
@@ -661,7 +601,6 @@ async function selectionWorld() {
       dominant,
       at,
     );
-    // Two public statuses of each eligible author, below the dominant's newest.
     each(
       2_200,
       `INSERT INTO statuses (id, uri, account_id, visibility, published_at)
@@ -669,7 +608,6 @@ async function selectionWorld() {
 				'public', ?2 FROM n`,
       at,
     );
-    // #cats: 500 stale public rows (the dominant's newest, public boosts of private originals) above 100 good ones.
     db.exec(
       `INSERT INTO status_tags (status_id, name, public)
 			SELECT id, 'cats', 1 FROM statuses WHERE account_id = ?1 ORDER BY id DESC LIMIT 500`,
@@ -683,7 +621,6 @@ async function selectionWorld() {
   return { h, alice };
 }
 
-// Each filter's term in the candidate select (timelines.ts homeRequestTerms).
 const TERMS = {
   direct: "s.visibility <> 'direct'",
   reblogs: "s.reblog_of_id IS NULL",
@@ -702,9 +639,6 @@ type Statement = { query: string; params: SqlStorageValue[] };
 
 const isSelect = (query: string) => query.includes(CANDIDATE_SELECT);
 
-// The Store operation of a home page (homeTimeline.run, the credential's lookup included): its result and every
-// statement it runs, with its parameters, in order. With `select`, the candidate select runs that text in place of its
-// own (the transcript keeps its own), so the selection passes what that text passes.
 function transcript(
   h: Pick<Awaited<ReturnType<typeof community>>, "store">,
   credential: UserCredential,
@@ -725,8 +659,6 @@ function transcript(
   });
 }
 
-// `filtered` is `unfiltered` statement by statement, but for the candidate select's text: the unfiltered one with each
-// term of `exclude` added to its last conjunct (StatusSelect's `AND (<and>)`, the select's closing parenthesis).
 function expectSameTranscript(exclude: object, filtered: Statement[], unfiltered: Statement[]): void {
   const name = JSON.stringify(exclude);
   const added = Object.keys(exclude)
@@ -744,16 +676,8 @@ function expectSameTranscript(exclude: object, filtered: Statement[], unfiltered
   });
 }
 
-// What these tests cannot see: selection work keyed to the filters' result, how many candidates passed or which (a step
-// that reads more when a page comes out short, or when a given candidate is left out), as the replay in the second test
-// passes the same candidates as the filtered request. Home's selection is one window and one candidate select, and a
-// short or empty filtered page is answered and continued from the window with no further read (docs/visibility.md
-// "Read bounds"), so such a step would change that rule and be reviewed as such.
 describe("the filters add no read to home's candidate selection (H9, RES-7)", () => {
   it("runs every statement an unfiltered page runs and no other, the select with the filter's terms", async () => {
-    // Public originals without a reply or a quote, of a followed account and a followed hashtag, and a limited status
-    // mentioning the viewer: no filter rejects any of them. Each request makes the same Store calls, and its Store
-    // operation runs the same statements.
     let counting: ReturnType<typeof countingStore> | undefined;
     const { h, alice, s } = await authorWorld("o".repeat(60), {
       wrapStore: (store) => (counting ??= countingStore(store)).stub,
@@ -773,7 +697,6 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
       expect((await answer(h, `/api/v1/timelines/home?limit=20${params}`, alice.token)).status).toBe(200);
       return counting!.calls.slice(from);
     };
-    // The first request of the day also records the activity (noteActivity).
     await calls("");
     const unfilteredCalls = await calls("");
     expect(unfilteredCalls.filter((name) => name === "homeTimeline")).toHaveLength(1);
@@ -790,20 +713,16 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
         .join("");
       expect([name, await calls(query)]).toEqual([name, unfilteredCalls]);
       const filtered = await transcript(h, credential, 20, exclude);
-      // The same page, statuses and link ends.
       expect([name, filtered.result]).toEqual([name, unfiltered.result]);
       expectSameTranscript(exclude, filtered.statements, unfiltered.statements);
     }
   });
 
   it("runs, where the filters reject candidates, the statements unfiltered does, the select planned alike", async () => {
-    // Each filtered page against the unfiltered request whose select passes what the filtered one passes: the same
-    // page, so the same presentation, and the same statements but for the select's terms.
     const { h, alice } = await selectionWorld();
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read", now: NOW } as const;
     const limit = 40;
     const select = (statements: Statement[]) => statements.find(({ query }) => isSelect(query))!;
-    // A select's rows and plan, run on their own.
     const measured = (statement: Statement) =>
       runInDurableObject(h.store, (_instance, state) => {
         const plans: PlannedStatement[] = [];
@@ -817,13 +736,10 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
       const name = JSON.stringify(exclude);
       const filtered = await transcript(h, credential, limit, exclude);
       const after = await measured(select(filtered.statements));
-      // The filter rejects candidates the rule passes.
       expect([name, after.rows < before.rows]).toEqual([name, true]);
       const unfiltered = await transcript(h, credential, limit, {}, select(filtered.statements).query);
       expect([name, filtered.result]).toEqual([name, unfiltered.result]);
       expectSameTranscript(exclude, filtered.statements, unfiltered.statements);
-      // The plan's steps beyond the unfiltered plan's: with exclude_quotes, the quotes key alone (the subquery that
-      // holds it, and its search by key).
       const extraSteps = [...after.plan];
       for (const step of before.plan) {
         const at = extraSteps.indexOf(step);
@@ -867,7 +783,6 @@ describe("the filters add no read to home's candidate selection (H9, RES-7)", ()
       const filtered = await run(exclude);
       const name = JSON.stringify(exclude);
       expect([name, shape(filtered.window)]).toEqual([name, shape(unfiltered.window)]);
-      // The candidates the select tests, its ?3 (windowJson): at most readWindow(limit), the same set unfiltered.
       const candidates = JSON.parse(filtered.select.params[2] as string) as unknown[];
       expect([name, candidates]).toEqual([name, JSON.parse(unfiltered.select.params[2] as string)]);
       expect(candidates.length).toBeLessThanOrEqual(readWindow(limit));

@@ -12,14 +12,11 @@ import { appToken, appTokenWith, scopedToken } from "./read-helpers";
 import { block, community, domainBlock, follow, getJson, mute, type User } from "./status-helpers";
 import { remoteAccountsSql, suggestionAccount } from "./suggestion-fixtures";
 
-// Follow suggestions (Mastodon 4.5's friends-of-friends source; R39, docs/visibility.md "Suggestions"): the shapes,
-// the access rules, each exclusion, the sources R13 hides, the parameters, dismissals, and witnesses at each window's
-// real bound.
+// Follow suggestions (Mastodon 4.5's friends-of-friends source; R39, docs/visibility.md "Suggestions").
 
 const id = suggestionAccount;
 const newestFirst = (ids: readonly string[]) => [...ids].toSorted((a, b) => (BigInt(a) < BigInt(b) ? 1 : -1));
 
-// `count` remote accounts from index `from` (discoverable unless said otherwise) on `domain`; their ids.
 async function remotes(
   store: StoreStub,
   from: number,
@@ -30,7 +27,6 @@ async function remotes(
   return Array.from({ length: count }, (_, i) => id(from + i));
 }
 
-// Accepted follows, inserted in order, so their ids follow it.
 async function follows(store: StoreStub, pairs: readonly (readonly [string, string])[]): Promise<void> {
   await sql(
     store,
@@ -40,7 +36,6 @@ async function follows(store: StoreStub, pairs: readonly (readonly [string, stri
   );
 }
 
-// `source` follows each of `targets`, in order.
 const fan = (store: StoreStub, source: string, targets: readonly string[]) =>
   follows(
     store,
@@ -53,7 +48,6 @@ const unfollow = (store: StoreStub, from: string, to: string) =>
 type Listed = { id: string };
 type Wrapped = { source: string; sources: string[]; account: Listed };
 
-// The ids v1 suggests to `user`, after checking that v2 suggests the same, wrapped.
 async function suggested(h: ApiHarness, user: User, query = ""): Promise<string[]> {
   const v1 = await getJson<Listed[]>(h, `/api/v1/suggestions${query}`, user.token);
   const v2 = await getJson<Wrapped[]>(h, `/api/v2/suggestions${query}`, user.token);
@@ -190,7 +184,6 @@ describe("suggestions", () => {
     await sql(h.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", alice.id);
     await fan(h.store, bob.id, [alice.id]);
     expect(await suggested(h, alice)).toEqual(all);
-    // Dismissed: {} and nothing else, each time.
     const dismiss = async (target: string, user = alice) => {
       const response = await h.request(`/api/v1/suggestions/${target}`, bearer(user.token, { method: "DELETE" }));
       return { status: response.status, body: await response.json() };
@@ -198,7 +191,6 @@ describe("suggestions", () => {
     expect(await dismiss(r0)).toEqual({ status: 200, body: {} });
     expect(await suggested(h, alice)).toEqual(without);
     expect(await dismiss(r0)).toEqual({ status: 200, body: {} });
-    // Another viewer's dismissal is theirs only.
     expect(await dismiss(r1, bob)).toEqual({ status: 200, body: {} });
     expect(await suggested(h, alice)).toEqual(without);
     expect(
@@ -209,11 +201,8 @@ describe("suggestions", () => {
     ]);
   });
 
-  // R39 (FriendsOfFriendsSource: accounts.moved_to_account_id IS NULL): a move counts when it names a stored account
-  // the presenter shows, as R21 reads it, so an imported id naming none leaves the account listed. An account whose
-  // move is being resolved (accounts.move_pending) is left out until its collection sync settles it: once it settles
-  // with nothing (the bit cleared, no move written), it is listed again. The move is cleared before the bit is set, as
-  // the account holds one or the other (0125_account_move_pending).
+  // R39: a move counts when it names a stored account the presenter shows (as R21 reads it); an account whose move
+  // is being resolved is left out until its sync settles it (0125_account_move_pending).
   it("leaves out a moved account or one whose move is being resolved, and lists one whose move names none", async () => {
     const { h, alice, dave, r0, r1, r2 } = await world();
     const all = [r0, r2, r1, dave.id];
@@ -233,7 +222,6 @@ describe("suggestions", () => {
 
   it("takes nothing from a source R13 hides from the viewer, local or remote", async () => {
     const { h, alice, bob, dave, r0, r1, r2 } = await world();
-    // Without bob: r0 by carol alone.
     const withoutBob = [r2, r0];
     const changes: [string, string, string][] = [
       [
@@ -338,7 +326,6 @@ describe("suggestions", () => {
     const inbox = harness(h.store, {}, BUILD, { keygen: fixtureKeyGen, loader: web.loader });
     const AS = "https://www.w3.org/ns/activitystreams";
     const stored: string[] = [];
-    // Two Mastodon accounts follow bob, each publishing a large followers collection: 0 until a sync reads it.
     for (const [n, [name, total]] of (
       [
         ["erin", 50_000],
@@ -378,7 +365,6 @@ describe("suggestions", () => {
     // An imported account whose count is not an integer ranks as having none (presentedCountSql).
     const [imported = ""] = await remotes(h.store, 0, 1);
     await sql(h.store, "UPDATE accounts SET followers_count = 'x' WHERE id = ?", imported);
-    // bob follows all three and carol, who has a follower; alice follows bob. Fewest followers first.
     await sql(h.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", carol.id);
     await follow(h, bob, carol.id);
     await fan(h.store, bob.id, [...stored, imported]);
@@ -407,7 +393,6 @@ describe("suggestion windows at their bounds", () => {
     const [source = "", x = ""] = await remotes(h.store, 0, 2);
     const crowd = await remotes(h.store, 2, SUGGESTION_EDGES_PER_SOURCE - 1);
     const [y = ""] = await remotes(h.store, 2 + crowd.length, 1);
-    // alice follows half of the crowd and dismisses the rest; the source follows x, the crowd, then y.
     const half = Math.floor(crowd.length / 2);
     await follows(h.store, [[alice.id, source], ...crowd.slice(0, half).map((c) => [alice.id, c] as const)]);
     for (const c of crowd.slice(half)) {
@@ -422,7 +407,6 @@ describe("suggestion windows at their bounds", () => {
   it(`reads the viewer's ${SUGGESTION_SOURCES} newest follows, a hidden one taking its slot`, async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // The oldest source follows x; among the newer ones, hider follows z and hides its network.
     const sources = await remotes(h.store, 0, SUGGESTION_SOURCES + 1);
     const [x = "", z = ""] = await remotes(h.store, sources.length, 2);
     const [oldest = "", hider = "", other = ""] = [sources[0], sources[500], sources[700]];
@@ -461,13 +445,11 @@ describe("suggestion windows at their bounds", () => {
       }
       const [oldest = "", ...newer] = sources;
       await fan(h.store, alice.id, sources);
-      // The oldest source's newest edges are x, then y; each newer source's 100 edges fill the cutoff.
       await fan(h.store, oldest, [...hidden.slice(2), y, x]);
       for (const source of newer) {
         await fan(h.store, source, hidden);
       }
       expect(await suggested(h, alice)).toEqual([]);
-      // One edge less in the newest source: exactly the oldest source's newest edge comes in.
       await unfollow(h.store, newer.at(-1) ?? "", hidden[0] ?? "");
       expect(await suggested(h, alice)).toEqual([x]);
     }, 60_000);
@@ -496,7 +478,6 @@ describe("suggestion windows at their bounds", () => {
     for (const blocker of [h0, h1]) {
       await block(h.store, blocker, alice.id);
     }
-    // The discoverable targets of the four sources' windows, every one of their follows here.
     const groups = async () =>
       (
         await sql<{ n: number }>(
@@ -516,7 +497,6 @@ describe("suggestion windows at their bounds", () => {
     }
     expect(await groups()).toBe(200);
     expect(await suggested(h, alice)).toEqual([y]);
-    // The same edge to h1 instead: h1 ranks above y and is hidden; what alice is shown does not change.
     await sql(
       h.store,
       "UPDATE follows SET target_account_id = ? WHERE account_id = ? AND target_account_id = ?",

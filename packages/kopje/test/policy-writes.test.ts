@@ -40,41 +40,11 @@ import {
   writeWorld,
 } from "./policy-world";
 
-// The write-side oracle (docs/visibility.md, "The oracle and the bounds harness"): on generated worlds
-// (test/policy-world.ts), local authors post with every visibility and mentions, edit (a mention dropped by an edit
-// stays as a silent one), delete, boost and undo a boost, favourite and undo it, and change their profile, while
-// deliveries are made, remote followers leave, and authors block accounts and domains. After each action, every
-// outbound activity it recorded, its targets, the notifications and the Web Push rows it wrote are checked against
-// the model of the rules (test/policy-model.ts):
-//   - R23: the targets of an activity are inboxes of the accounts the model lets it reach (content leaves out the
-//     followers on a domain the author blocks and the addressed accounts the author blocks or whose domain it blocks;
-//     a retraction may also reach what was sent about its object before; a public or unlisted status also reaches
-//     the remote authors of its accepted quotes, the quoters' reach), and a personal copy goes only to an addressed
-//     account the activity does not name;
-//   - R22: to and cc never name a silent recipient, and content never names an account the author blocks or whose
-//     domain it blocks; a boost's Announce names the original's author exactly when the author does not block them or
-//     their domain, and its Undo names them always;
-//   - a retraction reaches every inbox that received what it withdraws or may still: delivered, still in a deliveries
-//     row, or in a chunk of targets not yet expanded; an Update of the actor reaches every follower;
-//   - VIS-30 provenance: a target that names its recipients names only accounts the activity reaches there, every
-//     follower it reaches at that inbox, their hosts, and its addressee alone for a personal copy; only a retraction's
-//     targets may leave them unknown;
-//   - VIS-30 send-time check: each due row a delivery round claims or drops is the model's (sends), and a confirmation
-//     right after the claim sends what was claimed;
-//   - R15 and R16: every notification written is shown to its recipient, and every push recorded is wanted, at the
-//     time of the action;
-//   - list members leave with the follow: after each action, a list holds what it held before, less each account its
-//     owner no longer follows in either state (migration 0007_list_members); its owner stays;
-//   - endorsements leave with the follow: every local account endorses each account it follows (accepted), and after
-//     each action holds what it held before, less each account it no longer follows (accepted) (migration
-//     0014_account_notes_and_pins);
-//   - conversations hold what Mastodon's AccountConversation.add_status and remove_status would make of the actions:
-//     a direct status joins its author's conversation and each local recipient's it notifies (R15), by thread and
-//     participants, and leaves each when it is deleted; the last status is the newest left, and a conversation with
-//     none goes.
+// docs/visibility.md, "The oracle and the bounds harness": R15, R16, R22, R23, VIS-3, VIS-30; list members (migration
+// 0007_list_members) and endorsements (0014_account_notes_and_pins) leave with the follow; conversations as Mastodon's
+// AccountConversation.add_status and remove_status make them.
 
-// Cases per property: each writes a world and runs a sequence of actions in it. The seed is fixed (FC_SEED replays
-// another), and witnesses (below) run each scenario the properties must see, so coverage never depends on chance.
+// The seed is fixed (FC_SEED replays another), and witnesses run each scenario the properties must see.
 const CASES = 500;
 const SEED = 20261015;
 const PRESENT = { origin: "https://kopje.test" };
@@ -100,24 +70,19 @@ const ACTION_KINDS = [
 ] as const;
 
 type Action = {
-  // A witness may also have every remote follower of the author leave at once, or start the deletion of a remote
-  // account (`account`), as an inbound Delete of the actor does.
   kind: (typeof ACTION_KINDS)[number] | "followers leave" | "deletion starts";
-  // Indices, taken modulo what the world offers when the action runs.
+  // Taken modulo what the world offers when the action runs.
   actor: number;
   target: number;
   visibility: ApiVisibility;
   mentions: number[];
   reply: boolean;
-  // A witness's choice of the account a block, domain block or unfollow names, instead of `target`.
   account?: number;
 };
 
 type Case = {
   world: World;
-  // Per remote account (by its index among the remotes): whether it has a shared inbox.
   shared: boolean[];
-  // Per local account: its Web Push subscription.
   subscriptions: { alerts: boolean[]; policy: (typeof POLICIES)[number]; expired: boolean }[];
   actions: Action[];
 };
@@ -145,7 +110,7 @@ const caseArb: fc.Arbitrary<Case> = fc.record({
   actions: fc.array(actionArb, { minLength: 10, maxLength: 24, size: "max" }),
 });
 
-// The scenarios the properties must see, so none passes by checking nothing.
+// So none passes by checking nothing.
 const SCENARIOS = [
   "actor Update to a domain-blocked follower",
   "content leaves out a domain-blocked follower",
@@ -177,9 +142,7 @@ const SCENARIOS = [
 
 type Scenario = (typeof SCENARIOS)[number];
 
-// A case written by hand: the four local accounts (L0 acts), remote accounts R0, R1, ... alternately on the two
-// remote domains with a personal inbox only, the given statuses, accepted follows of L0 and by L0, and lists, and
-// every local account subscribed to every alert.
+// L0 acts; R0, R1, ... alternate between the two remote domains with a personal inbox only.
 function witness(
   remotes: number,
   world: Partial<Pick<World, "statuses" | "lists" | "quotes">> & { followers?: number[]; following?: number[] },
@@ -248,7 +211,6 @@ const R0 = 4;
 const R1 = 5;
 const R2 = 6;
 
-// An original by `author` with nothing else to it.
 const original = (s: number, author: number, visibility: World["statuses"][number]["visibility"]) => ({
   name: `S${s}`,
   author,
@@ -262,8 +224,8 @@ const original = (s: number, author: number, visibility: World["statuses"][numbe
 
 const WITNESSES: { name: string; scenarios: Scenario[]; case: Case }[] = [
   {
-    // The counterexample seed 20261015 gave once the push alerts grew by one: quoters' reach (statusAudience) sends
-    // the edit, as a Create and an Update, to a remote quoter that neither follows L0 nor is mentioned.
+    // The counterexample seed 20261015 gave: quoters' reach (statusAudience) sends the edit to a remote quoter that
+    // neither follows L0 nor is mentioned.
     name: "an edit and a delete of a status a remote account quotes through an accepted legacy quote",
     scenarios: ["content reaches a quoter", "retraction reaches what was delivered"],
     case: witness(
@@ -348,9 +310,7 @@ const WITNESSES: { name: string; scenarios: Scenario[]; case: Case }[] = [
     ]),
   },
   {
-    // L1 follows L0, so the private mention is not filtered. The world's status holds L1's mention and no notification
-    // of it, as one R15 refused at the post would: the edit, which keeps the mention, notifies L1 and adds the status
-    // to L1's conversation (the update fan-out, notifyEdited).
+    // The world's status holds L1's mention and no notification of it, as one R15 refused at the post would.
     name: "an edit of a direct status whose mention has no notification",
     scenarios: ["conversation of a recipient an edit notifies again", "notification"],
     case: witness(
@@ -453,7 +413,6 @@ const WITNESSES: { name: string; scenarios: Scenario[]; case: Case }[] = [
   },
 ];
 
-// What the property and the witnesses saw.
 const seen = new Set<Scenario>();
 
 describe("the write paths agree with the model of the outbound and notification rules", () => {
@@ -501,7 +460,6 @@ describe("the write paths agree with the model of the outbound and notification 
 const actingToken = (x: number) => `policy-writes-${x}`;
 const pushToken = (x: number) => `policy-writes-push-${x}`;
 
-// The tables the actions write besides the world's, children first.
 const WRITTEN_TABLES = [
   "push_deliveries",
   "push_subscriptions",
@@ -516,8 +474,6 @@ const WRITTEN_TABLES = [
 
 type Inboxes = { personal: string; shared: string | null };
 
-// Writes the case: the world, the remote accounts' inboxes, and for each available local account a token to act with
-// and a Web Push subscription on a second token. Returns the inboxes by account and the model's subscriptions by id.
 function writeCase(
   sql: SqlStorage,
   c: Case,
@@ -526,7 +482,7 @@ function writeCase(
     sql.exec(`DELETE FROM ${table}`);
   }
   writeWorld(sql, c.world);
-  // Each local account endorses every account it follows (accepted), as the endorsement API allows.
+  // As the endorsement API allows.
   sql.exec(
     `INSERT INTO account_pins (account_id, target_account_id)
 		SELECT f.account_id, f.target_account_id FROM follows f JOIN local_accounts l ON l.account_id = f.account_id
@@ -581,8 +537,6 @@ function writeCase(
   return { inboxes, subscriptions };
 }
 
-// The Store as a world of the model: the case's accounts, and the statuses and edges as they are now. Status indices
-// follow the ids; `byId` and `byUri` find them.
 type Snapshot = { world: World; byId: Map<string, number>; byUri: Map<string, number> };
 
 function readWorld(sql: SqlStorage, base: World): Snapshot {
@@ -621,7 +575,6 @@ function readWorld(sql: SqlStorage, base: World): Snapshot {
     byId,
     byUri: new Map(rows.map((row, s) => [row.uri, s])),
     world: {
-      // Whether each remote account's deletion has started, as the Store has it now.
       accounts: base.accounts.map((account, x) => ({ ...account, deleting: deleting.has(accountId(x)) })),
       statuses: rows.map((row, s) => ({
         name: `S${s}`,
@@ -632,9 +585,8 @@ function readWorld(sql: SqlStorage, base: World): Snapshot {
           .map((m) => ({ account: account(m.account_id), silent: m.silent === 1 })),
         reblogOf: row.reblog_of_id === null ? null : (byId.get(row.reblog_of_id) ?? null),
         replyTo: row.in_reply_to_id === null ? null : (byId.get(row.in_reply_to_id) ?? null),
-        // The actions reply only to stored statuses. A reply whose parent was deleted since keeps its partner
-        // in the Store, which the model cannot state; read as no reply, the model allows at least what the
-        // Store shows of it, which is what this check needs.
+        // A reply whose parent was deleted keeps its partner in the Store, which the model cannot state; read as no
+        // reply, the model allows at least what the Store shows.
         replyToUnknown: false,
         tagged: false,
         withdrawn: row.withdrawn === 1,
@@ -679,7 +631,6 @@ function readWorld(sql: SqlStorage, base: World): Snapshot {
         )
         .toArray()
         .map((d) => ({ owner: account(d.account_id), target: account(d.target_account_id) })),
-      // The case's lists, with the members they hold now.
       lists: base.lists.map((list, l) => ({
         ...list,
         members: sql
@@ -687,11 +638,10 @@ function readWorld(sql: SqlStorage, base: World): Snapshot {
           .toArray()
           .map((row) => account(row.account_id)),
       })),
-      // The actions neither pin nor mute; the conversation mutes are read below.
       pins: [],
       conversationMutes: [],
       tagFollowers: base.tagFollowers,
-      // The quotes the Store holds now (a delete detaches the quotes of its status), for quoters' reach.
+      // A delete detaches the quotes of its status.
       quotes: sql
         .exec<{ status_id: string; quoted_status_id: string | null; state: WorldQuote["state"]; legacy: number }>(
           "SELECT status_id, quoted_status_id, state, legacy FROM quotes ORDER BY status_id",
@@ -703,14 +653,12 @@ function readWorld(sql: SqlStorage, base: World): Snapshot {
           state: q.state,
           legacy: q.legacy === 1,
         })),
-      // The actions move nobody.
       moves: base.moves,
       pending: base.pending,
       now: base.now,
     },
   };
-  // The conversation mutes the Store holds, each as the thread the model gives a status of the thread (the Store's
-  // threads name uris the model does not know).
+  // The Store's threads name uris the model does not know.
   snapshot.world.conversationMutes = sql
     .exec<{ account_id: string; status_id: string }>(
       "SELECT m.account_id, s.id AS status_id FROM conversation_mutes m JOIN statuses s ON s.thread = m.thread",
@@ -740,8 +688,6 @@ function idOf(value: unknown): string | null {
   return typeof id === "string" ? id : null;
 }
 
-// What an activity is about: the status of a Create, Update or Delete, the Announce or Like itself, or what an Undo
-// withdraws.
 function subjectOf(activity: Activity): string | null {
   switch (activity.type) {
     case "Create":
@@ -754,13 +700,11 @@ function subjectOf(activity: Activity): string | null {
   }
 }
 
-// Every account an activity and its object name in to and cc.
 function namedIn(activity: Activity): Set<string> {
   const object = typeof activity.object === "object" && activity.object !== null ? (activity.object as Activity) : {};
   return new Set([...uris(activity.to), ...uris(activity.cc), ...uris(object.to), ...uris(object.cc)]);
 }
 
-// A recorded target and its provenance: accounts null when unknown or many.
 type RecordedTarget = {
   inbox: string;
   addressee: string | null;
@@ -769,7 +713,6 @@ type RecordedTarget = {
   many: boolean;
 };
 
-// The targets recorded for an activity: its deliveries rows and its targets not yet expanded.
 function targetsOf(sql: SqlStorage, activityId: string): RecordedTarget[] {
   return sql
     .exec<{
@@ -806,12 +749,10 @@ type DueRow = {
   accounts: string | null;
   domains: string | null;
   many: number | null;
-  // An Announce's original's author (null when the original is not stored), and whether the row is an Announce.
   boosted: string | null;
   announce: number;
 };
 
-// The due lane heads a claim reads (claimDeliveries), with their provenance and whether they retract.
 const dueRows = (sql: SqlStorage, now: number): DueRow[] =>
   sql
     .exec<DueRow>(
@@ -862,7 +803,6 @@ function outstandingTargets(sql: SqlStorage): Map<string, { rows: Set<string>; u
 const maxId = (sql: SqlStorage, table: string): number =>
   sql.exec<{ n: number }>(`SELECT COALESCE(MAX(id), 0) AS n FROM ${table}`).one().n;
 
-// Runs the case's actions and returns what disagrees with the model; `saw` collects the scenarios it checked.
 // savepoint: the storage's nested transaction, as the kernel passes it (Db.savepoint).
 function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoint): string[] {
   const { inboxes, subscriptions } = writeCase(sql, c);
@@ -889,8 +829,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
   const authors = world.accounts.flatMap((account, x) => (account.local && !account.suspended ? [x] : []));
   const pick = <T>(items: readonly T[], n: number): T | undefined => items[n % Math.max(items.length, 1)];
 
-  // Every inbox an activity about each object (status uri, Announce or Like id) was recorded for, and those it was
-  // delivered to.
   const recorded = new Map<string, Set<string>>();
   const delivered = new Map<string, Set<string>>();
   const add = (map: Map<string, Set<string>>, key: string | null, inbox: string) => {
@@ -900,7 +838,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
   };
   let objects = 0;
 
-  // Every endorsement.
   const pinRows = () =>
     sql
       .exec<{ account_id: string; target_account_id: string }>(
@@ -908,7 +845,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       )
       .toArray();
 
-  // Every list row, with its list's owner.
   const listRows = () =>
     sql
       .exec<{ owner: string; list_id: string; member: string }>(
@@ -917,15 +853,12 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       )
       .toArray();
 
-  // The conversations of the world's direct statuses (the world has no notifications: its local authors' own), as
-  // migration 0009 makes them; then what each action's adds and removes make of them, by status id, with the thread
-  // each status in one was given.
+  // As migration 0009 makes them.
   backfillConversations({ exec: (query: string) => sql.exec(query) });
   const conversations = new Map<
     string,
     { owner: number; thread: string; participants: number[]; statuses: Set<string>; unread: boolean }
   >();
-  // The thread of each status (not a boost), as the model gives it to the world's and then to each status written.
   const threads = new Map<string, string>();
   const initial = new PolicyModel(world);
   world.statuses.forEach((status, s) => {
@@ -940,14 +873,12 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
     });
   }
 
-  // The Store as a world before each action: the world after the previous one.
   let before = readWorld(sql, world);
   for (const action of c.actions) {
-    // What earlier activities about each object may still send: their deliveries rows, in any state (a leased one may
-    // have been POSTed), and their targets not yet expanded.
+    // A leased delivery may have been POSTed.
     const outstanding = outstandingTargets(sql);
-    // outbound_activities reuses the id of a dropped row, and an edit replaces a waiting Create with one of the same
-    // id naming the current version, so a row is told apart by its id and its body.
+    // outbound_activities reuses the id of a dropped row, and an edit replaces a waiting Create under the same id, so a
+    // row is told apart by its id and its body.
     const recordedBefore = new Set(activityRows(sql).map(rowKey));
     const marks = {
       notifications: maxId(sql, "notifications"),
@@ -964,8 +895,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
     const statuses = before.world.statuses.map((status, s) => ({ ...status, s, id: ids[s]!, uri: uris[s]! }));
     const originals = statuses.filter((status) => status.reblogOf === null);
     const own = statuses.filter((status) => status.author === author);
-    // Whom a block names: as often a remote follower of the author, or an account something was delivered to, as any
-    // account. What a delete takes: as often a status something was delivered about as any of the author's own.
+    // Biased toward accounts and statuses something was delivered to or about.
     const received = new Set([...delivered.values()].flatMap((set) => [...set]));
     const receivers = world.accounts.flatMap((_, x) =>
       inboxesOf(x).some((inbox) => received.has(inbox ?? "")) ? [x] : [],
@@ -978,9 +908,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
     ];
     const text = action.mentions.map((n) => handleOf(n % world.accounts.length)).join(" ");
     const label = `${action.kind} by ${nameOf(author)}`;
-    // A removal's job (a status's DELETE, an unboost) stages its retraction and removes the row, as the job rounds
-    // would, and its targets are expanded, as the delivery round its doorbell rings would, so the next deliver
-    // judges each row.
+    // As the job rounds and the delivery round its doorbell rings would.
     const settleRemoval = () => {
       for (let round = 0; run<{ pending: boolean }>(runInboundJobs, { now }).pending; round++) {
         if (round > 100) {
@@ -989,10 +917,9 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       }
       expandPending(new Db(sql), now, Number.MAX_SAFE_INTEGER);
     };
-    // What the action must record: a retraction of what it withdraws, an Update of the actor.
     let withdrawn: string | null = null;
     let profiled = false;
-    // The status an accepted edit changed, whose update fan-out notifies every active mention (notifyEdited).
+    // notifyEdited.
     let edited: string | null = null;
     switch (action.kind) {
       case "post": {
@@ -1087,8 +1014,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       case "deliver":
         for (let round = 0; round < 64; round++) {
           const leaseToken = `lease-${objects++}`;
-          // The rows the claim reads, when it has nothing to expand first; each is claimed or dropped as the model
-          // says (VIS-30).
+          // VIS-30.
           const expanding = sql.exec("SELECT 1 FROM outbound_targets LIMIT 1").toArray().length > 0;
           const due = expanding ? [] : dueRows(sql, now);
           const m = new PolicyModel(readWorld(sql, world).world);
@@ -1152,7 +1078,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         }
         break;
       case "unfollow": {
-        // A remote follower leaves.
         const follow = pick(
           before.world.follows.filter(
             (f) =>
@@ -1183,7 +1108,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         );
         break;
       case "block": {
-        // A block, with the follows it ends either way; the activities it sends are not the subject here.
+        // The activities a block sends are not the subject here.
         const target = action.account ?? pick(related, action.target);
         if (target !== undefined && target !== author) {
           sql.exec(
@@ -1200,7 +1125,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         break;
       }
       case "domain block": {
-        // A domain block whose cleanup has not reached the follows there yet.
         const target = action.account ?? pick(related, action.target);
         const domain = target === undefined ? null : world.accounts[target]!.domain;
         if (domain !== null) {
@@ -1215,7 +1139,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
     }
     const after = readWorld(sql, world);
 
-    // The activities the action recorded.
     const retracted = new Set<string | null>();
     const contentInboxes = new Set<string>();
     let actorUpdated = false;
@@ -1234,17 +1157,15 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       }
       const named = namedIn(activity);
       const what = `${label}: ${String(activity.type)} ${String(activity.id)}`;
-      // The world the activity's object is judged in: before the action for a retraction (it may be gone).
+      // Before the action for a retraction: its object may be gone.
       const snapshot = kind === "retraction" ? before : after;
       const m = new PolicyModel(snapshot.world);
       const inner =
         typeof activity.object === "object" && activity.object !== null ? (activity.object as Activity) : {};
       let audience: { followers: boolean; accounts: number[] };
-      // The accounts it may name besides Public and the signer's followers, and those it must name.
       const mayName = new Set<number>();
       const mustName = new Set<number>();
-      // For an activity about a status: the remote authors of its accepted quotes that neither follow the signer nor
-      // are mentioned, whom only quoters' reach can bring it to; and whether the status is public or unlisted.
+      // Only quoters' reach can bring it to these.
       let quoters: number[] = [];
       let distributable = false;
       if (actorUpdate) {
@@ -1290,7 +1211,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
             mayName.add(mention.account);
           }
         }
-        // VIS-3: a public or unlisted status's Delete is signed and names Public alone; any other is unsigned.
+        // VIS-3.
         if (activity.type === "Delete") {
           const signed = typeof activity.signature === "object" && activity.signature !== null;
           if (signed !== m.signsDelete(s)) {
@@ -1302,9 +1223,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       }
       const reach = m.reaches(kind, signer, audience);
 
-      // VIS-30: the recipients each target names are reached there, the followers it reaches there are all named,
-      // and so are their hosts; a personal copy names its addressee alone. Only a retraction's targets, which may
-      // also go to earlier receivers, may leave them unknown.
+      // VIS-30: only a retraction's targets may leave their recipients unknown.
       const reachedAccounts = new Set([...reach.followers, ...reach.accounts]);
       for (const target of targets) {
         if (target.accounts === null && !target.many) {
@@ -1337,13 +1256,12 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
             saw.add("provenance lists every recipient at a shared inbox");
           }
         }
-        // A retraction staged in bounded steps (a status's Delete, a boost's Undo: deliveries.ts stageRetraction)
-        // carries its recipients' accounts alone: the send-time check exempts a retraction.
+        // deliveries.ts stageRetraction: the send-time check exempts a retraction.
         const staged = kind === "retraction" && (activity.type === "Delete" || inner.type === "Announce");
         if (staged && target.domains !== null) {
           problems.push(`${what}: hosts ${JSON.stringify(target.domains)} behind ${target.inbox}`);
         } else if (!staged && !target.many) {
-          // The host of each actor id as domain blocks read it: lowercased, without its trailing dots.
+          // As domain blocks read it: lowercased, without its trailing dots.
           const hosts = [...new Set(listed.map((x) => new URL(uriOf(x!)).hostname.replace(/\.+$/, "")))].toSorted();
           if (JSON.stringify(target.domains) !== JSON.stringify(hosts)) {
             problems.push(`${what}: hosts ${JSON.stringify(target.domains)} behind ${target.inbox}`);
@@ -1351,7 +1269,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         }
       }
 
-      // R22: to and cc name only Public, the signer's followers and the accounts the rule lets it name.
+      // R22.
       const allowedNames = new Set([PUBLIC, `${uriOf(signer)}/followers`, ...[...mayName].map(uriOf)]);
       for (const uri of named) {
         if (!allowedNames.has(uri)) {
@@ -1364,8 +1282,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         }
       }
 
-      // R23: every target is an inbox of an account it reaches (or, for a retraction, one that was sent something
-      // about its object); a personal copy goes to an addressed account it does not name.
+      // R23.
       const allowedInboxes = new Set<string | null>([
         ...reach.followers.map(inboxOf),
         ...reach.accounts.flatMap(inboxesOf),
@@ -1408,7 +1325,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         }
       }
 
-      // A retraction reaches every inbox that received what it withdraws, or may still, the blocked included.
       if (kind === "retraction") {
         const pending = outstanding.get(subject ?? "");
         for (const [inbox, scenario] of [
@@ -1438,7 +1354,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
           }
         }
       }
-      // An Update of the actor reaches every follower, on a blocked domain too.
       if (actorUpdate) {
         for (const f of reach.followers) {
           if (!sent.has(inboxOf(f) ?? "")) {
@@ -1455,7 +1370,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       }
     }
 
-    // List members leave with the follow: a list keeps its owner and the accounts its owner still follows.
     const following = (owner: string, member: string) =>
       after.world.follows.some((f) => accountId(f.from) === owner && accountId(f.to) === member);
     const membersKept = membersBefore.filter((row) => row.owner === row.member || following(row.owner, row.member));
@@ -1469,7 +1383,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       saw.add("list member leaves with the follow");
     }
 
-    // Endorsements leave with the follow: an account keeps those of the accounts it still follows (accepted).
     const accepted = (owner: string, target: string) =>
       after.world.follows.some((f) => f.accepted && accountId(f.from) === owner && accountId(f.to) === target);
     const pinsKept = pinsBefore.filter((row) => accepted(row.account_id, row.target_account_id));
@@ -1485,7 +1398,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
 
     const model = new PolicyModel(after.world);
     const followers = model.reaches("other", author, { followers: true, accounts: [] }).followers;
-    // A post leaves out the followers on a domain its author blocks (checked above as a bound on each target).
     if (action.kind === "post") {
       const kept = model.reaches("content", author, { followers: true, accounts: [] }).followers;
       const left = followers.filter((f) => !kept.includes(f) && !kept.some((k) => inboxOf(k) === inboxOf(f)));
@@ -1506,12 +1418,8 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       problems.push(`${label}: records no Update for the followers ${followers.map(nameOf).join(" ")}`);
     }
 
-    // Conversations: AccountConversation.remove_status for each status gone, add_status for each direct status
-    // written, for its author and each local account it mentions that the notification rule (R15) lets it notify, and
-    // for each direct status an edit changed, for each local account it mentions that held no kept mention
-    // notification of it before the edit (the update fan-out, notifyEdited) and that R15 lets it notify.
-    // A status written takes its thread once: its parent's, when the parent is stored, else the uri its
-    // in_reply_to_uri names, else its own; no status's thread changes after. The Store's are the model's.
+    // Mastodon's AccountConversation.remove_status and add_status (R15 decides who is notified). A status takes its
+    // thread once and never changes it.
     const stored = sql
       .exec<{ id: string; uri: string; in_reply_to_id: string | null; in_reply_to_uri: string | null; thread: string }>(
         "SELECT id, uri, in_reply_to_id, in_reply_to_uri, thread FROM statuses WHERE reblog_of_id IS NULL ORDER BY id",
@@ -1561,7 +1469,6 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       }
       return true;
     };
-    // Whether x held a mention notification of the status before the action, not hidden by a clear or a dismissal.
     const keptMention = (x: number, id: string) =>
       sql
         .exec(
@@ -1623,7 +1530,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       );
     }
 
-    // R15: every notification the action wrote is shown to its recipient, at the time of the action.
+    // R15.
     const notifications = sql
       .exec<{
         id: number;
@@ -1645,7 +1552,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
       if (!world.accounts[r]!.local || !model.notified(r, n.type, from, s)) {
         problems.push(`${label}: notifies ${nameOf(r)} of ${n.type} from ${nameOf(from)}`);
       }
-      // R15's policy part: filtered exactly when the recipient's (default) policy filters it.
+      // R15's policy part.
       if ((n.filtered === 1) !== model.filtered(r, n.type, from, s)) {
         problems.push(
           `${label}: ${n.filtered === 1 ? "filters" : "shows"} ${n.type} from ${nameOf(from)} to ${nameOf(r)}`,
@@ -1655,7 +1562,7 @@ function check(sql: SqlStorage, c: Case, saw: Set<Scenario>, savepoint: Savepoin
         saw.add("filtered mention");
       }
     }
-    // R16: every push recorded is wanted by its subscription, at the time of the action.
+    // R16.
     const pushes = sql
       .exec<{ subscription_id: number; type: NotificationType; from_account_id: string; status_id: string | null }>(
         `SELECT p.subscription_id, n.type, n.from_account_id, n.status_id

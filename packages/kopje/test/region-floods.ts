@@ -2,13 +2,11 @@ import { expect } from "vitest";
 
 import type { PageScan } from "../src/platform/html-scan";
 
-// 1 MiB pages for the scan's work bounds (test/html-scan.test.ts) and its benchmark (test/bench/web-page-scan.bench.ts),
-// and the region floods of #1559 with what each must have run: rel=me collection resumes after a plain <svg> or
-// <noscript>, so these time the per-descendant handler calls and the end tag handlers.
+// 1 MiB pages for the scan's work bounds (test/html-scan.test.ts) and its benchmark: rel=me collection resumes after
+// a plain <svg> or <noscript>, so these time the per-descendant handler calls and the end tag handlers.
 
 export const MiB = 1024 * 1024;
 
-// `unit` repeated between `prefix` and `suffix`, as many times as fit in 1 MiB of ASCII.
 export function fill(unit: string, prefix = "", suffix = ""): string {
   return prefix + unit.repeat(repeats(unit, prefix, suffix)) + suffix;
 }

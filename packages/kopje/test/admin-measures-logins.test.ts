@@ -12,17 +12,13 @@ import { world, type World } from "./remote-suspension-helpers";
 import { storeWith } from "./setup-helpers";
 import { community } from "./status-helpers";
 
-// The measure active_users (domain/admin-measures.ts activeUsers; Mastodon 4.7.5's active_users_measure.rb): the
-// distinct local accounts of the login rows (domain/instance-activity.ts activeLogins) of each window's days as
-// written, its series of one point per day, the days kept at the Store's clock (RES-4) across midnight and the
-// cron's prune, the cap on the rows read, and the two caps on the dates.
+// The measure active_users (Mastodon 4.7.5's active_users_measure.rb; RES-4).
 
 const D = "d.example";
 const LOGINS = /FROM activity_logins/;
 const DAY_NS = 86_400_000_000_000n;
 const FORBIDDEN = { status: 403, body: { error: "Forbidden" } };
 const TOO_LONG = { status: 422, body: { error: `date range too long (at most ${MEASURE_DAYS} days)` } };
-// world()'s local accounts: the owner, alice, bob, carol and dan.
 const LOCALS = 5;
 
 afterEach(() => {
@@ -38,8 +34,6 @@ async function logins(store: StoreStub, rows: [day: string, n: number][]): Promi
   }
 }
 
-// The logins an authenticated request records (noteActivity, on the Worker's day NOW) written first for every local
-// account, so the answers do not depend on when those writes land: they write nothing more.
 async function settled(w: World): Promise<void> {
   await sql(
     w.h.store,
@@ -57,11 +51,8 @@ const users = (start_at: string, end_at: string, extra: Record<string, unknown> 
 
 const point = (day: string, value: string) => ({ date: `${day}T00:00:00Z`, value });
 
-// The UTC dates as written and as instants.
 const at = (date: string) => ({ date: dayNumber(date), ns: BigInt(dayNumber(date)) * DAY_NS });
 
-// The login statements active_users runs directly at the Store's time `storeNow`, the rows they return, the rows they
-// read (a range that ends before its LIMIT also reads the entry past it, when there is one), and the result.
 async function loginRead(w: Pick<World, "h" | "admin">, start: string, end: string, storeNow: number) {
   const period = measurePeriod(at(start), at(end), { axis: false });
   if (period === "too_long") {
@@ -87,8 +78,6 @@ describe("the measure active_users", () => {
     const w = await world();
     await settled(w);
     storeClock(Date.parse("2026-10-12T05:00:00.000Z"));
-    // Accounts 1 (A) to 10: the ends of both windows of 2026-10-01 to 2026-10-07, A on two days, and a day outside
-    // each window.
     await logins(w.h.store, [
       ["2026-09-23", 9],
       ["2026-09-24", 1],
@@ -111,9 +100,7 @@ describe("the measure active_users", () => {
     const m = await only(w, users("2026-10-01", "2026-10-07"));
     expect(m).toEqual({ key: "active_users", unit: null, total: "6", previous_total: "3", data: week });
     expect(Object.keys(m)).toEqual(["key", "unit", "total", "previous_total", "data"]);
-    // The dates as written, not the instants' days (2026-09-30T15:00Z to 2026-10-07T14:59Z).
     expect(await only(w, users("2026-10-01T00:00:00+09:00", "2026-10-07T23:59:00+09:00"))).toEqual(m);
-    // 366 written days (368 axis steps), and a year of 365: each kept login counts once, the Worker's day included.
     const all = String(10 + LOCALS);
     const long = await only(w, users("2025-12-31T00:00:00+14:00", "2026-12-31T23:59:00-12:00"));
     expect(long).toMatchObject({ total: all, previous_total: "0" });
@@ -136,7 +123,6 @@ describe("the measure active_users", () => {
   it("count the kept days' rows only, at the Store's clock, both ends included", async () => {
     const w = await world();
     await settled(w);
-    // Kept at 2026-11-29T05:00Z: 2026-05-29 to 2026-11-30.
     storeClock(Date.parse("2026-11-29T05:00:00.000Z"));
     await logins(w.h.store, [
       ["2026-05-28", 1],
@@ -175,25 +161,21 @@ describe("the measure active_users", () => {
     const before = Date.parse("2026-11-29T23:59:59.999Z");
     h.now.mockReturnValue(before);
     storeClock(before);
-    // Kept at the 29th (2026-05-29 to 2026-11-30), not at the 30th (from 2026-05-30).
     await logins(h.store, [["2026-05-29", 1]]);
     const day = users("2026-05-29", "2026-05-29");
     const request = measure(w, day);
     let answer: Awaited<typeof request>;
     try {
       await vi.waitFor(() => expect(calls).toHaveLength(1));
-      // The handler took its credential on the 29th; the Store's clock passes midnight before the call reaches it.
       storeClock(Date.parse("2026-11-30T00:00:00.001Z"));
     } finally {
       held.resolve();
       answer = await request;
     }
-    // Released after midnight, before any prune: the row is stored and not counted.
     expect(await sql(h.store, "SELECT count(*) AS n FROM activity_logins WHERE day = '2026-05-29'")).toEqual([
       { n: 1 },
     ]);
     expect((answer.body as Measure[])[0]).toMatchObject({ total: "0", data: [point("2026-05-29", "0")] });
-    // The cron, its Worker clock still on the 29th: the Store's clock decides, and the row is deleted.
     await handleScheduled({ ...h.env, MAINTENANCE: "off" } as unknown as Env, {
       build: () => BUILD,
       now: () => before,
@@ -217,9 +199,6 @@ describe("the measure active_users", () => {
   it(`answer 422 above ${MEASURE_ROWS} candidate login rows, reading at most one past them`, async () => {
     const w = await world();
     await settled(w);
-    // Kept at 2026-12-11T05:00Z: from 2026-06-10. The windows of 2026-08-01 to 2026-09-30: 2026-05-31 to 2026-07-31
-    // and the request's, so the read is 2026-06-10 to 2026-09-30, 113 days. MEASURE_ROWS rows of 177 accounts: 176 on
-    // every day, the last on each but 2026-09-30, so 177 in each window.
     const storeNow = Date.parse("2026-12-11T05:00:00.000Z");
     storeClock(storeNow);
     await sql(
@@ -233,7 +212,6 @@ describe("the measure active_users", () => {
     const atCap = await read();
     expect(atCap.statements).toBe(1);
     expect(atCap.rows).toBe(MEASURE_ROWS);
-    // The candidates and the entry that ends the range (the local accounts' logins of 2026-10-12).
     expect(atCap.read).toBe(MEASURE_ROWS + 1);
     expect(atCap.result).toMatchObject({ value: { status: "ok" } });
     const totals = async () => {
@@ -242,7 +220,6 @@ describe("the measure active_users", () => {
     };
     const kept = await totals();
     expect(kept).toEqual(["177", "177"]);
-    // Rows in the requested days but before the kept ones are not read: the same answer and rows.
     await sql(
       w.h.store,
       `WITH RECURSIVE n(k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM n WHERE k < 999)
@@ -288,7 +265,6 @@ describe("the measure active_users", () => {
       previous_total: "0",
       data: [point("2025-01-01", "0"), point("2025-01-02", "0"), point("2025-01-03", "0")],
     });
-    // The kept part of a window is read.
     expect(await loginRead(w, "2026-10-03", "2026-10-03", storeNow)).toMatchObject({ statements: 1, rows: 1 });
   });
 
@@ -302,24 +278,20 @@ describe("the measure active_users", () => {
       ["2026-10-02", 2],
       ["2026-10-02", 3],
     ]);
-    // The instants reversed (2026-10-02T11:59Z, 2026-10-01T10:00Z), the written dates ascending: no axis, two days.
     expect(await only(w, users("2026-10-01T23:59:00-12:00", "2026-10-02T00:00:00+14:00"))).toMatchObject({
       total: "2",
       previous_total: "1",
       data: [point("2026-10-01", "1"), point("2026-10-02", "2")],
     });
-    // The instants ascending, the written dates reversed: an empty window.
     expect(await only(w, users("2026-10-02T00:00:00+14:00", "2026-10-01T23:59:00-12:00"))).toMatchObject({
       total: "0",
       previous_total: "0",
       data: [],
     });
-    // 366 written days and 368 axis steps: served alone, refused with a key that uses the axis.
     const long = users("2025-12-31T00:00:00+14:00", "2026-12-31T23:59:00-12:00");
     expect((await only(w, long)).data).toHaveLength(MEASURE_DAYS);
     expect(await measure(w, { ...long, keys: ["active_users", "new_users"] })).toEqual(TOO_LONG);
     expect(await measure(w, { ...long, keys: ["new_users"] })).toEqual(TOO_LONG);
-    // 367 written days and 364 axis steps: refused with active_users, alone or not; new_users alone is served.
     const written = users("2026-01-01T23:59:00-12:00", "2027-01-02T00:00:00+14:00");
     expect(await measure(w, written)).toEqual(TOO_LONG);
     expect(await measure(w, { ...written, keys: ["new_users", "active_users"] })).toEqual(TOO_LONG);
@@ -365,7 +337,6 @@ describe("the measure active_users", () => {
     await settled(w);
     storeClock(NOW);
     const body = { keys: ["active_users"] };
-    // The OAuth admin would be answered 422; everyone else is refused before the body is read.
     expect((await measure(w, body)).status).toBe(422);
     const alice = await userToken(w.h, "alice@example.com", ADMIN_SCOPES);
     for (const token of [alice, null, "not-a-token"]) {
@@ -378,7 +349,6 @@ describe("the measure active_users", () => {
     // The setting gates the public answer only (Mastodon's measure does not read it).
     await setSetting(w.h.store, "activity_api_enabled", "false");
     expect((await only(w, users("2026-10-12", "2026-10-12"))).total).toBe(String(LOCALS));
-    // A suspended owner's token is refused as suspended.
     const [owner] = await sql<{ id: string }>(
       w.h.store,
       "SELECT account_id AS id FROM local_accounts WHERE email = 'owner@example.com'",

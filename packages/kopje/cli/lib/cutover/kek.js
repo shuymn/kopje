@@ -1,8 +1,7 @@
 /* global atob, crypto */
-// Which KEK wraps each local user's private key. Keys are carried over wrapped, without re-wrapping (DATA-1), so the
-// Store needs one USER_KEK that unwraps every key. The candidates are the empty string (legacy instances that never
-// set one), and the values of the legacy secret names userKEK and USER_KEY when they are in the environment. Only
-// candidate names are reported, never values or key material; users are named by a digest of their actor URI.
+// Which KEK wraps each local user's private key. Keys are carried over wrapped (DATA-1), so the Store needs one
+// USER_KEK that unwraps every key. Candidates: the empty string, and the legacy secrets userKEK and USER_KEY when set.
+// Only candidate names are reported, never values or key material; users are named by a digest of their actor URI.
 
 const PBKDF2_ITERATIONS = 10000;
 const RSA = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
@@ -50,7 +49,6 @@ async function digest(text) {
  */
 
 /**
- * A legacy users row as `SELECT actor_id, privkey, privkey_salt, pubkey FROM users` reads it.
  * @typedef {{ actor_id: string | null, privkey: Uint8Array<ArrayBuffer>, privkey_salt: Uint8Array<ArrayBuffer>,
  *   pubkey: string | null }} LegacyUser
  */

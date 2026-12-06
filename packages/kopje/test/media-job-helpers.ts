@@ -13,29 +13,18 @@ import { pngOf } from "./local-emoji-helpers";
 import { pngChunk, TestCodec } from "./media-helpers";
 import { type AvWorld, clock, type Started } from "./media-processing-helpers";
 
-// The processor's side of an upload for jobs/media-jobs.ts runUpload, with a container answering as
-// container/server/main.go does and recording what was asked of it.
-
 export type ServerAnswer = {
   output?: Uint8Array;
   type?: "video/mp4" | "audio/mpeg";
   durationMs?: string | null;
   still?: Uint8Array | null;
-  // A status and code in place of the output (no code: no Kopje-Error, as a platform's reply has none).
   failure?: { status: number; code?: string; body?: string };
-  // GET /normalize/still answered with this status and code (no code: no Kopje-Error).
   stillFailure?: { status: number; code?: string };
-  // The still's Content-Length: none, or 100 bytes more than its body (a body cut short).
   stillLength?: "none" | "short";
-  // The response's body ends after this many bytes, whatever its Content-Length says.
   truncateAt?: number;
-  // The Content-Length declared this many bytes off the body's length.
   lengthOff?: number;
-  // The body ends with one empty chunk.
   emptyTail?: boolean;
-  // The body errors after its first chunk (a connection reset).
   reset?: boolean;
-  // The body stays open after its first chunk, never ending.
   holdTail?: boolean;
 };
 
@@ -44,12 +33,9 @@ export function fakeControl(
   options: {
     stop?: () => Promise<boolean>;
     ready?: Fetcher | "wrong" | null | undefined;
-    // Run as the still is asked for.
     onStill?: () => void;
-    // Run as /normalize answers (its headers), and the time its body takes after them on the faked clock.
     onReply?: () => void;
     transferMs?: number;
-    // The body stays open after the output (a container still sending), until it is cancelled.
     open?: boolean;
   } = {},
 ) {
@@ -165,7 +151,6 @@ export async function stillPng(): Promise<Uint8Array> {
   return pngOf(320, 180);
 }
 
-// runUpload's deps for `w`'s Store and the media bucket.
 export function uploadDeps(w: AvWorld, control: ContainerControl, overrides: Partial<UploadDeps> = {}): UploadDeps {
   return {
     ...control,
@@ -175,13 +160,11 @@ export function uploadDeps(w: AvWorld, control: ContainerControl, overrides: Par
     images: new TestCodec(),
     monthlyTransforms: { instance: 4000, account: 400 },
     now: () => Date.now(),
-    // No cut fires unless a test sets one.
     wait: () => new Promise<void>(() => {}),
     ...overrides,
   };
 }
 
-// The job S4 started for `up`, its deadline the Store's own (Date is the Store's clock in these tests).
 export async function jobOf(w: AvWorld, up: Started, endpoint: Endpoint = "v2"): Promise<UploadJob> {
   const [row] = await sql<{ deadline_at: number; input_bytes: number }>(
     w.store,
@@ -202,9 +185,6 @@ export async function putInput(id: string, bytes = new Uint8Array(1000).fill(1))
   await env.MEDIA.put(incomingKey(id), bytes);
 }
 
-// The activation probe's processor with the probe object's work (probeWork, the stop, probeFinish) run here on
-// `control`'s container,
-// the clip copied to the bucket as activationProbe copies it.
 export function probeProcessor(control: ContainerControl, images: ImageCodec, clip: Uint8Array): UploadProcessor {
   return {
     run: () => Promise.reject(new Error("no upload in a probe test")),
@@ -217,8 +197,6 @@ export function probeProcessor(control: ContainerControl, images: ImageCodec, cl
   };
 }
 
-// A 1x1 PNG whose IDAT holds a deflate stream cut before its end, its CRC recomputed: verifyStill walks its chunks
-// and passes it; a decoder cannot read its pixels.
 export async function truncatedStill(): Promise<Uint8Array> {
   const png = await pngOf(1, 1);
   const view = new DataView(png.buffer, png.byteOffset);
@@ -227,12 +205,10 @@ export async function truncatedStill(): Promise<Uint8Array> {
   return new Uint8Array([...png.subarray(0, idatAt), ...pngChunk("IDAT", data), ...png.subarray(png.length - 12)]);
 }
 
-// The media bucket, logging each multipart upload's creation, completion and abort by its kind ("original", "full").
 export function multipartLog(
   fault: {
     failAbort?: boolean;
     failPart?: boolean;
-    // The first multipart creation (original's) rejects.
     failCreate?: boolean;
     completeMs?: { original?: number; full?: number };
   } = {},

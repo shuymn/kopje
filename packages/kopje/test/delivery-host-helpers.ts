@@ -7,15 +7,13 @@ import { seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 
-// Fixtures of the unavailable-host tests (domain/delivery-hosts.ts, the drain in domain/deliveries.ts): a Store with a
-// local sender, outbound activities and lanes written as the Store writes them, and the host table read back.
+// Fixtures of the unavailable-host tests (domain/delivery-hosts.ts).
 
 export const HOST = "h.example";
 export const LANE = "https://h.example";
 export const INBOX = "https://h.example/inbox";
 export const DAY = 86_400_000;
 
-// Runs an operation in one Store transaction, as the kernel does, with its input as given (a Store time included).
 export function run<I, O>(store: StoreStub, operation: Pick<StoreOperation<I, O>, "run">, input: I): Promise<O> {
   return runInDurableObject(store, (_instance, state) =>
     state.storage.transactionSync(() =>
@@ -24,14 +22,12 @@ export function run<I, O>(store: StoreStub, operation: Pick<StoreOperation<I, O>
   );
 }
 
-// Runs `fn` over the Store's Db in one transaction.
 export function inDb<T>(store: StoreStub, fn: (db: Db) => T): Promise<T> {
   return runInDurableObject(store, (_instance, state) =>
     state.storage.transactionSync(() => fn(new Db(state.storage.sql))),
   );
 }
 
-// A Store with alice, a local account that sends.
 export async function sender(): Promise<{ store: StoreStub; alice: string }> {
   const store = await migratedStore();
   const alice = await seedAccount(store, { username: "alice", email: "alice@example.com" });
@@ -40,7 +36,7 @@ export async function sender(): Promise<{ store: StoreStub; alice: string }> {
 
 let activities = 0;
 
-// An outbound activity of `account` of `type` (a Follow is sent to an unavailable host; anything else is not); its id.
+// A Follow is sent to an unavailable host; anything else is not.
 export async function outbound(store: StoreStub, account: string, type = "Create"): Promise<string> {
   const n = ++activities;
   const [row] = await sql<{ id: string }>(
@@ -58,7 +54,6 @@ export async function outbound(store: StoreStub, account: string, type = "Create
   return row!.id;
 }
 
-// `count` rows of `activity` in the lane, ids ascending, each in `state` and due at `due`; their ids.
 export async function rows(
   store: StoreStub,
   input: {
@@ -94,7 +89,6 @@ export async function rows(
   return ids.map((r) => r.id);
 }
 
-// A lane as the Store keeps one: its head pending at `due`, the rest queued; their ids.
 export async function lane(
   store: StoreStub,
   input: { activity: string; account: string; lane?: string; inbox?: string; count: number; due?: number },
@@ -103,7 +97,7 @@ export async function lane(
   return input.count === 1 ? head : [...head, ...(await rows(store, { ...input, count: input.count - 1 }))];
 }
 
-// Marks `host` unavailable as an import or an earlier release left it: with its drain at its start, or without one.
+// As an import or an earlier release left it: with its drain at its start, or without one.
 export async function markUnavailable(store: StoreStub, host: string, drain: boolean, since = NOW): Promise<void> {
   await sql(
     store,
@@ -134,7 +128,6 @@ export function hostRows(store: StoreStub): Promise<HostRow[]> {
 
 export type DeliveryState = { id: string; state: string; last_error: string | null; attempts: number };
 
-// Each row's state, in id order (of `ids` only, when given).
 export async function states(store: StoreStub, ids?: readonly string[]): Promise<DeliveryState[]> {
   const all = await sql<DeliveryState>(
     store,
@@ -143,7 +136,6 @@ export async function states(store: StoreStub, ids?: readonly string[]): Promise
   return ids === undefined ? all : all.filter((r) => ids.includes(r.id));
 }
 
-// How many rows are in each state, as "state: n" sorted.
 export async function tally(store: StoreStub, ids?: readonly string[]): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   for (const r of await states(store, ids)) {

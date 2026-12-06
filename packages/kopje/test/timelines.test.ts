@@ -36,9 +36,8 @@ describe("timeline paging", () => {
     expect(await ids(h, "/api/v1/timelines/home?limit=1&max_id=9999999999999999999", alice.token)).toEqual([p4]);
   });
 
-  // limit as Api::BaseController#limit_param reads it: Rails' last value (the query's, else the body's), Ruby's to_i,
-  // its absolute value; 0 read as 1 on a list Mastodon answers with 500 for it (docs/mastodon-deviations.md, "Request
-  // parameters").
+  // Mastodon's Api::BaseController#limit_param; 0 read as 1 on a list Mastodon answers with 500 for it
+  // (docs/mastodon-deviations.md, "Request parameters").
   it("reads limit as limit_param: the last value, Ruby's to_i, its absolute value", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -67,8 +66,8 @@ describe("timeline paging", () => {
     expect(await page(`min_id=${newest[11]}&min_id=${newest[5]}&limit=2`)).toEqual(newest.slice(3, 5));
   });
 
-  // Timelines::BaseController (Mastodon 4.7.5) answers a limit of 0 with no statuses (Feed#get's Redis LIMIT 0 0,
-  // Paginable's LIMIT 0) and no Link (insert_pagination_headers skips an empty page), after its lookups.
+  // Mastodon 4.7.5's Timelines::BaseController: Feed#get's Redis LIMIT 0 0, Paginable's LIMIT 0, and
+  // insert_pagination_headers skips an empty page.
   it("answers a limit of 0 on home, list, public and hashtag timelines with no statuses and no Link", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -94,11 +93,10 @@ describe("timeline paging", () => {
         expect(await answer(query)).toEqual([path, query, 200, 0, false]);
       }
     }
-    // A list that is not the viewer's is still not found.
     const bobs = await (await act(h, bob, "/api/v1/lists", { title: "b" })).json<{ id: string }>();
     expect((await h.request(`/api/v1/timelines/list/${bobs.id}?limit=0`, bearer(alice.token))).status).toBe(404);
 
-    // The answer reads no status, where a window would read readWindow(0) or streamWindow(0) candidates (per stream).
+    // A window would read readWindow(0) or streamWindow(0) candidates per stream.
     const credential = { tokenHash: await sha256Hex(alice.token), scope: "read" as const, now: NOW };
     const present = { origin: "https://kopje.test" };
     const timeline = { credential, now: NOW, local: false, remote: false, onlyMedia: false, present };
@@ -138,8 +136,7 @@ describe("timeline paging", () => {
     expect(await ids(h, new URL(next ?? "").pathname + new URL(next ?? "").search, alice.token)).toEqual([newer.id]);
   });
 
-  // Home and a list read a window of candidates (at least 40) and filter it: an author whose newest statuses are left
-  // out, fewer than a window, still shows their older ones, in order, on every page.
+  // Home and a list read a window of at least 40 candidates and filter it.
   it("pages home and a list past an author's newest statuses that the follow leaves out", async () => {
     const h = await community(["alice", "bob", "carol", "dave"]);
     const { alice, bob, carol, dave } = h.users;
@@ -154,7 +151,6 @@ describe("timeline paging", () => {
     const unknown = await post(h, alice, { status: "?" });
     const bobs = await post(h, bob, { status: "bob" });
     const daves = await post(h, dave, { status: "dave" });
-    // alice's newest: replies to an account carol does not follow, a boost, and posts in another language.
     await post(h, alice, { status: "@dave one", in_reply_to_id: daves.id });
     await post(h, alice, { status: "@dave two", in_reply_to_id: daves.id });
     expect((await act(h, alice, `/api/v1/statuses/${daves.id}/reblog`)).status).toBe(200);
@@ -164,7 +160,6 @@ describe("timeline paging", () => {
     const expected = [newest.id, bobs.id, unknown.id, ja.id];
     for (const path of ["/api/v1/timelines/home", `/api/v1/timelines/list/${list}`]) {
       for (const limit of [1, 2, 3]) {
-        // Older pages by max_id, and newer pages by min_id from the oldest: each page full but the last.
         const chunks = (list: string[]) => list.flatMap((_, n) => (n % limit === 0 ? [list.slice(n, n + limit)] : []));
         const older: string[][] = [];
         let page = await ids(h, `${path}?limit=${limit}`, carol.token);
@@ -217,10 +212,10 @@ describe("home", () => {
       remote,
     );
     const rems = await seedStatus(h.store, { accountId: remote, visibility: "public" });
-    // bob replies to rem's status and continues his own reply (the partner stays rem).
+    // The partner stays rem.
     const toRem = await post(h, bob, { status: "to rem", in_reply_to_id: rems });
     const thread = await post(h, bob, { status: "more", in_reply_to_id: toRem.id });
-    // A reply to a status never stored: its parent and partner are unknown.
+    // Its parent and partner are unknown.
     const orphan = await seedStatus(h.store, { accountId: bob.id, visibility: "public" });
     await sql(
       h.store,
@@ -230,11 +225,9 @@ describe("home", () => {
     const own = await post(h, bob, { status: "own" });
     expect(await ids(h, "/api/v1/timelines/home", alice.token)).toEqual([own.id]);
     expect(await ids(h, "/api/v1/timelines/home", carol.token)).toEqual([own.id, thread.id, toRem.id, rems]);
-    // The author's own home shows them all.
     expect(await ids(h, "/api/v1/timelines/home", bob.token)).toEqual([own.id, orphan, thread.id, toRem.id]);
 
-    // rem's account is purged: its status, carol's follow of it and the partner of bob's replies go. alice's home is
-    // unchanged; carol's loses the replies with her follow of rem, as an unfollow would.
+    // carol's home loses the replies with her follow of rem, as an unfollow would.
     const [{ uri }] = (await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", remote)) as [
       { uri: string },
     ];
@@ -298,7 +291,7 @@ describe("home: the viewer’s own direct and limited statuses", () => {
 
 describe("public and tag timelines", () => {
   it("splits local and remote, skips boosts and replies to others, and filters by media and tags", async () => {
-    // Statuses are written in this order, so their ids are increasing.
+    // Written in this order, so their ids are increasing.
     const h = await community(["alice"]);
     const { alice } = h.users;
     const remote = await remoteAccount(h.store, "rem");
@@ -311,7 +304,7 @@ describe("public and tag timelines", () => {
     expect(await ids(h, "/api/v1/timelines/public")).toEqual([selfReply.id, far, local.id]);
     expect(await ids(h, "/api/v1/timelines/public?local=true")).toEqual([selfReply.id, local.id]);
     expect(await ids(h, "/api/v1/timelines/public?remote=true")).toEqual([far]);
-    // PublicFeed#local_only? and #remote_only?: both flags select both.
+    // Mastodon's PublicFeed#local_only? and #remote_only?: both flags select both.
     expect(await ids(h, "/api/v1/timelines/public?local=true&remote=true")).toEqual([selfReply.id, far, local.id]);
     expect(await ids(h, "/api/v1/timelines/public?local=false&remote=true")).toEqual([far]);
     expect(await ids(h, "/api/v1/timelines/tag/a?local=true&remote=true")).toEqual([
@@ -331,7 +324,7 @@ describe("public and tag timelines", () => {
     expect(await ids(h, "/api/v1/timelines/public?only_media=true")).toEqual([local.id]);
     expect(await ids(h, "/api/v1/timelines/public?only_media=true&local=true&remote=true")).toEqual([local.id]);
     expect(await ids(h, "/api/v1/timelines/tag/a?only_media=true&local=true&remote=true")).toEqual([local.id]);
-    // Unlike the public timeline, a hashtag timeline keeps replies (Mastodon's TagFeed).
+    // Mastodon's TagFeed keeps replies.
     expect(await ids(h, "/api/v1/timelines/tag/A")).toEqual([selfReply.id, reply.id, far, local.id]);
     expect(await ids(h, "/api/v1/timelines/tag/a?all[]=b")).toEqual([local.id]);
     expect(await ids(h, "/api/v1/timelines/tag/a?none[]=b")).toEqual([selfReply.id, reply.id, far]);
@@ -384,8 +377,7 @@ describe("account statuses", () => {
     expect((await h.request("/api/v1/accounts/999999999999999999/statuses")).status).toBe(404);
   });
 
-  // exclude_direct (AccountStatusesFilter, mastodon#37763): the public, unlisted and private statuses, alone, with each
-  // other filter and pinned (a remote account may feature a direct status); absent, false and 0 leave them all.
+  // Mastodon's AccountStatusesFilter (mastodon#37763); a remote account may feature a direct status.
   it("leaves direct statuses out with exclude_direct, with each filter and pinned, and links on with it", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -414,10 +406,9 @@ describe("account statuses", () => {
     expect(await without("&only_media=true")).toEqual([first.id]);
     expect(await without("&tagged=x")).toEqual([first.id]);
     expect(await ids(h, `${path}?only_media=true&tagged=x`, alice.token)).toEqual([direct.id, first.id]);
-    // The next page keeps it (Mastodon's Link drops it: docs/mastodon-deviations.md).
+    // Mastodon's Link drops it: docs/mastodon-deviations.md.
     const response = await h.request(`${path}?exclude_direct=true&limit=1`, bearer(alice.token));
     expect(response.headers.get("link")).toContain(`${path}?exclude_direct=true&limit=1&max_id=${boost.id}>`);
-    // A remote account's featured statuses: a direct one that mentions alice is pinned too.
     const far = await remoteAccount(h.store, "far");
     const featured = await seedStatus(h.store, { accountId: far, visibility: "public" });
     const featuredDirect = await seedStatus(h.store, {
@@ -463,7 +454,6 @@ describe("home: conversations, languages and posting notifications (FeedManager,
       `/api/v1/statuses/${continuation.id}`,
     );
     expect(body).toMatchObject({ in_reply_to_id: reply.id, in_reply_to_account_id: bob.id });
-    // carol does not follow bob: the conversation with bob stays out of her home, the own thread does not.
     expect(await ids(h, "/api/v1/timelines/home", carol.token)).toEqual([selfReply.id, thread.id]);
     expect(await ids(h, "/api/v1/timelines/public?local=true")).toEqual([selfReply.id, thread.id, bobs.id]);
     expect(await ids(h, `/api/v1/accounts/${alice.id}/statuses?exclude_replies=true`)).toEqual([

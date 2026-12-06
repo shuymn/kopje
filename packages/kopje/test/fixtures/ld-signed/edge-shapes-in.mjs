@@ -1,6 +1,4 @@
-// The input of readings.rb for edge-shapes.json: every edge shape's body and name, Fedify's preloaded copy of each
-// context the bodies name, the stage, expected-errors.json, and ABSENT (`absent`, read as a fetch that fails). Run as
-// edge-shapes.mjs says.
+// The input of readings.rb for edge-shapes.json. Run as edge-shapes.mjs says.
 
 import { preloadedContexts } from "@fedify/fedify";
 

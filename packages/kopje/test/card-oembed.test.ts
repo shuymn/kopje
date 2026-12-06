@@ -26,9 +26,8 @@ import { oembedIframe } from "../src/security/html";
 import { freshStore } from "./helpers";
 import { TEMPLATE_FIXTURES } from "./oembed-template-fixtures";
 
-// A card's oEmbed endpoint and twitter:player (federation/card-oembed.ts, link-details.ts): Mastodon's
-// FetchOEmbedService and FetchLinkCardService#attempt_oembed (v4.5.11), with the rows of the card round's conversion
-// table (federation/link-cards.ts).
+// A card's oEmbed endpoint and twitter:player (federation/card-oembed.ts, link-details.ts): Mastodon v4.5.11's
+// FetchOEmbedService and FetchLinkCardService#attempt_oembed.
 
 const PAGE = "https://site.example/post/1";
 const ENDPOINT = "https://provider.example/oembed?url=x";
@@ -65,7 +64,6 @@ describe("discovery", () => {
       [link("application/json+oembed", " "), null],
       ['<link type="application/json+oembed">', null],
       [link("application/json+oembed", `https://p.example/${"a".repeat(WEB_PAGE_URL_LIMIT)}`), null],
-      // Decoded once by the scan: an entity in the href.
       [link("application/json+oembed", "https://p.example/o?a=1&amp;url=2"), "https://p.example/o?a=1&url=2"],
     ];
     for (const [html, expected] of cases) {
@@ -97,7 +95,6 @@ describe("the endpoint template", () => {
       ],
       ["https://p.example/oembed?id=1", null],
       ["https://p.example/oembed?url=ftp://site.example", null],
-      // A brace the placeholder does not own, or a character the stored rule refuses.
       ["https://p.example/o{x}?url=https://a", null],
       ["https://p.example/o?url=https://a&b={", null],
       ["https://p.example/o?q=|&url=https://a", null],
@@ -105,7 +102,6 @@ describe("the endpoint template", () => {
     for (const [endpoint, expected] of cases) {
       expect(oembedTemplate(endpoint), endpoint).toBe(expected);
     }
-    // The reader's twin: the stored rule, then the URL with x for each placeholder, which the sink must accept.
     expect(acceptedTemplate("https://p.example/o?url={url}")).toBe("https://p.example/o?url={url}");
     for (const refused of [
       "https://127.0.0.1/o?url={url}",
@@ -129,11 +125,9 @@ describe("the endpoint template", () => {
         (t) => state.storage.sql.exec<{ past: number }>(`SELECT ${oembedTemplatePastSql("?1")} AS past`, t).one().past,
       ),
     );
-    // Each fixture as expected, by both sides.
     expect(fixtures.map((t, i) => [t, sqlRefused[i] === 0, isOembedTemplate(t)])).toEqual(
       TEMPLATE_FIXTURES.map(([t, accepted]) => [t, accepted, accepted]),
     );
-    // The Worker's twin adds the URL rules on top: the same stored rule, then the sink's.
     for (const t of fixtures.filter((f) => isOembedTemplate(f))) {
       const url = new URL(t.replaceAll("{url}", "x"));
       expect(acceptedTemplate(t), t).toBe(webPageAccepts(url) ? t : null);
@@ -153,7 +147,6 @@ describe("the endpoint template", () => {
     for (const [url, value] of cases) {
       expect(expandTemplate(t, url), url).toBe(`https://p.example/o?url=${value}`);
     }
-    // encodeURIComponent keeps !'()*, which simple expansion encodes.
     expect(encodeURIComponent("!'()*")).toBe("!'()*");
     expect(expandTemplate("https://p.example/o?a={url}&b={url}", "https://a.example/")).toBe(
       "https://p.example/o?a=https%3A%2F%2Fa.example%2F&b=https%3A%2F%2Fa.example%2F",
@@ -162,14 +155,12 @@ describe("the endpoint template", () => {
 
   it("computes the expansion length before building it: past OEMBED_TEMPLATE_BYTES is a miss", () => {
     const t = "https://p.example/o?a={url}&b={url}";
-    // Each placeholder (5 bytes) becomes the claim URL's encoding: 'https%3A%2F%2Fa.example%2F' and the padding.
     const encodedPrefix = "https%3A%2F%2Fa.example%2F".length;
     const padding = Math.floor((OEMBED_TEMPLATE_BYTES - (t.length - 10)) / 2) - encodedPrefix;
     const fits = `https://a.example/${"a".repeat(padding)}`;
     const expanded = expandTemplate(t, fits);
     expect(expanded?.length).toBe(OEMBED_TEMPLATE_BYTES - 1);
     expect(expandTemplate(t, `${fits}a`)).toBeNull();
-    // Within the raw bound, past the sink's once normalized: each ' of the query becomes %27.
     const quoted = `https://p.example/o?q=${"'".repeat(300)}&url={url}`;
     expect(acceptedTemplate(quoted)).toBe(quoted);
     const long = `https://a.example/${"a".repeat(1474)}`;
@@ -197,9 +188,7 @@ describe("the iframe of a video", () => {
     ]) {
       expect(oembedIframe(refused), refused).toBeNull();
     }
-    // Inside a script, an iframe is text (htmlparser2 reads script as raw text, as sanitize-html does).
     expect(oembedIframe(`<script>${iframe}</script>${iframe}`)).toEqual(oembedIframe(iframe));
-    // A src past the capture's bound is captured as refused.
     expect(oembedIframe(`<iframe src="https://v.example/${"a".repeat(600)}">`)).toEqual({ src: null });
   });
 
@@ -218,7 +207,6 @@ describe("the iframe of a video", () => {
       expect(presentedEmbedSrc(refused), String(refused)).toBeNull();
     }
     expect(presentedEmbedSrc("HTTPS://V.example/a?b='c'")).toBe("https://v.example/a?b=%27c%27");
-    // Its escaped form is bounded too: each & becomes &amp;.
     const ampersands = (n: number) => `https://v.example/?${"&".repeat(n)}`;
     const most = Math.floor((CARD_EMBED_SRC_BYTES - 19) / 5);
     expect(presentedEmbedSrc(ampersands(most))).toBe(ampersands(most));
@@ -227,7 +215,6 @@ describe("the iframe of a video", () => {
 
   it("reads a long run of ampersands around the iframe without building any output (the 30,000-& witness)", () => {
     const html = `<iframe src="https://v.example/"></iframe>${"&".repeat(30_000)}`;
-    // sanitize-html would write each & as &amp;: 150,000 code units of output. The capture keeps the src only.
     expect(oembedIframe(html)).toEqual({ src: "https://v.example/" });
   });
 });
@@ -337,7 +324,6 @@ describe("the conversion of a document", () => {
       iframeWidth: 560,
       iframeHeight: null,
     });
-    // A video without one accepted iframe is a link with the same fields (declared).
     for (const refused of [
       undefined,
       7,
@@ -442,13 +428,11 @@ describe("the image of an oEmbed card (0070_card_images)", () => {
     expect(image({ type: "photo", url: "https://cdn.example/p.webp", thumbnail_url: "/t.jpg" })).toBe(
       "https://cdn.example/p.webp",
     );
-    // A photo's thumbnail is not its image; a link's url is not either.
     expect(image({ url: "https://cdn.example/p.webp" })).toBe("");
     for (const refused of ["http://cdn.example/t.jpg", "javascript:x", " ", "", 7, null]) {
       expect(image({ thumbnail_url: refused }), String(refused)).toBe("");
     }
     expect(image({ type: "photo", url: "http://cdn.example/p.webp" })).toBe("");
-    // oEmbed gives no alt text.
     expect(card(oembedCard(doc({ thumbnail_url: "/t.jpg" }), ENDPOINT)).imageDescription).toBe("");
   });
 });

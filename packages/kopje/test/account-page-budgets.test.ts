@@ -5,9 +5,7 @@ import { login, registerApp, setSetting, sql } from "./api-helpers";
 import { answer, expectByteCutFirstPage, expectByteCutWalk, maximalAccounts, walk } from "./budget-helpers";
 import { community, seedStatus, type User } from "./status-helpers";
 
-// RES-3: the remaining pages of accounts are answers within ANSWER_BYTES. Edge-cursor pages (blocks, mutes) and the
-// admin's account list continue from their last admitted account; the directory, an offset endpoint, answers fewer
-// accounts, and a client that advances its offset by the number received continues after them.
+// RES-3: the remaining pages of accounts are answers within ANSWER_BYTES.
 
 // 80 accounts at their bounds (about 121 KB each): about 70 fit one answer.
 const COUNT = 80;
@@ -43,7 +41,6 @@ describe("pages of accounts within ANSWER_BYTES (RES-3)", () => {
       }
       await seedStatus(h.store, { accountId: id, visibility: "public", reblogOfId: status });
     }
-    // Each family's cursor of each account.
     const cursors = async (query: string, ...params: string[]) =>
       new Map(
         (await sql<{ id: string; cursor: string }>(h.store, query, ...params)).map((row) => [row.id, row.cursor]),
@@ -134,7 +131,6 @@ describe("pages of accounts within ANSWER_BYTES (RES-3)", () => {
         const up = await walk(h, `${page}&min_id=0`, "prev", owner.token);
         expectByteCutWalk(name, up, order.toReversed(), "prev", size, cursorOf);
       }
-      // since_id, and both bounds: a cut first page is a prefix of the uncut answer, its link in Mastodon's form.
       const [newest, oldest] = [cursorOf(order[0]!), cursorOf(order.at(-1)!)];
       const inner = order.slice(1, -1);
       const token = owner.token;

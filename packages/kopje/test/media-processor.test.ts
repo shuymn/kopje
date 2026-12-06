@@ -40,7 +40,6 @@ import { memoryIO } from "./ops-helpers";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
-// A container as ctx.container presents it, its port answering through `handler`. It records what the probe did.
 function fakeContainer(
   handler: Handler,
   options: {
@@ -107,7 +106,6 @@ function fakeContainer(
   };
 }
 
-// The probe route never makes a still.
 const unusedStills: StillMaker = {
   still: () => Promise.reject(new Error("unused")),
   remote: () => Promise.reject(new Error("unused")),
@@ -115,7 +113,6 @@ const unusedStills: StillMaker = {
   probeInput: new Uint8Array(),
 };
 
-// The probe route of still@standard-1 never runs an upload or the activation probe.
 const unusedUploads: UploadProcessor = {
   run: () => Promise.reject(new Error("unused")),
   probeNormalize: () => Promise.reject(new Error("unused")),
@@ -125,8 +122,6 @@ const unusedUploads: UploadProcessor = {
 const MP4 = new Uint8Array(1000).fill(7);
 const PNG = new Uint8Array(300).fill(9);
 
-// A genuine normalize answer (a verified MP4, its declared duration, a still verifyStill passes), which the activation
-// probe passes; and the key of its input's copy in the media bucket.
 const GENUINE: { mp4: Uint8Array; durationMs: string; still: Uint8Array } = {
   mp4: new Uint8Array(),
   durationMs: "",
@@ -173,9 +168,8 @@ function server(overrides: Partial<Record<string, Handler>> = {}): Handler {
   };
 }
 
-// A virtual clock: pending waits fire in the order of their due times, the earliest each time the test has been idle
-// for a few real milliseconds. So a call that settles at once wins its race against a deadline, one that never settles
-// loses it, and a short poll fires before a long deadline.
+// A virtual clock: pending waits fire by due time once the test has been idle for a few real milliseconds, so a call
+// that settles at once wins its race against a deadline.
 function clock() {
   let t = 1_000_000;
   const pending: { due: number; resolve: () => void }[] = [];
@@ -212,7 +206,7 @@ function fixtureBytes(): Uint8Array {
   return Uint8Array.from(atob(PROBE_FIXTURE_BASE64), (c) => c.charCodeAt(0));
 }
 
-// The normalize adapter (#1828 PR4 plan, section 3 "PR4-2"): the work deadline protocol and the answer's contract.
+// The normalize adapter: the work deadline protocol and the answer's contract.
 describe("normalize adapter", () => {
   const input = (bytes: Uint8Array) => ({
     body: new Response(bytes).body as ReadableStream<Uint8Array>,
@@ -265,7 +259,6 @@ describe("normalize adapter", () => {
     [422, "pixels", { outcome: "refused", code: "pixels" }],
     [422, "truncated", { outcome: "refused", code: "truncated" }],
     [413, "too_large", { outcome: "refused", code: "too_large" }],
-    // A5: a well-formed 500 with a code is the input's outcome.
     [500, "encode_failed", { outcome: "refused", code: "encode_failed" }],
     [500, "output_size", { outcome: "refused", code: "output_size" }],
     [504, "timeout", { outcome: "timeout", code: "timeout" }],
@@ -288,7 +281,7 @@ describe("normalize adapter", () => {
     const thrown = await normalize(fake.container.getTcpPort(8080), job()).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(TranscoderUnavailable);
     expect((thrown as TranscoderUnavailable).reason).not.toContain("error");
-    // Only a missing route is evidence of the build (r4); every other reply may be the moment's or the input's.
+    // Only a missing route is evidence of the build; every other reply may be the moment's or the input's.
     expect((thrown as TranscoderUnavailable).evidence).toBe(status === 404 ? "route" : null);
   });
 
@@ -323,9 +316,7 @@ describe("normalize adapter", () => {
   });
 });
 
-// A Durable Object state with the parts MediaProcessor uses. `setAlarm` fails on the calls numbered in `failAlarmOn`
-// (from 1); `sync` waits for `sync()` when given (a delayed commit). `fire` runs the alarm as the runtime does: the
-// alarm is consumed, and stays set only if the handler sets it again.
+// `fire` runs the alarm as the runtime does: consumed, and set again only if the handler sets it.
 function fakeState(
   container: Container | undefined,
   options: {
@@ -341,7 +332,6 @@ function fakeState(
 ) {
   let alarm: number | null = null;
   let alarms = 0;
-  // deleteAll() calls: the object's storage removed.
   let cleared = 0;
   const storage = {
     setAlarm: (at: number) => {
@@ -365,7 +355,6 @@ function fakeState(
       alarm = null;
       await options.deleteAllAnswers?.();
     },
-    // Not part of what the unit uses (UnitState): here for a test that would call it.
     deleteAlarm: () => Promise.resolve(void (alarm = null)),
     sync: () => options.sync?.() ?? Promise.resolve(),
   };
@@ -380,7 +369,6 @@ function fakeState(
   };
 }
 
-// The unit as MediaProcessor's constructor makes it, and what probe() reads of it.
 const units = new WeakMap<ProcessorUnit, { container: Container | undefined; now: () => number }>();
 function unit(state: UnitState, deps?: ProbeDeps): ProcessorUnit {
   const made = new ProcessorUnit(state, deps);
@@ -389,8 +377,6 @@ function unit(state: UnitState, deps?: ProbeDeps): ProcessorUnit {
   return made;
 }
 
-// The activation probe on the unit (probeNormalize) of the clip's copy at PROBE_KEY, as the single-owner rule's tests
-// read it: whether it passed, why not, whether its container no longer runs, and its wall time on the unit's clock.
 async function probe(object: ProcessorUnit) {
   const { container, now } = units.get(object)!;
   const begun = now();
@@ -403,7 +389,6 @@ async function probe(object: ProcessorUnit) {
   };
 }
 
-// A container whose destroy runs `destroy` (default: succeeds), counting its starts.
 function counted(destroy?: () => Promise<void>, overrides: Partial<Record<string, Handler>> = {}) {
   let starts = 0;
   const fake = fakeContainer(server(overrides), {
@@ -413,12 +398,10 @@ function counted(destroy?: () => Promise<void>, overrides: Partial<Record<string
   return { ...fake, starts: () => starts };
 }
 
-// A container whose destroy fails while `failing()` is true.
 function flaky(failing: () => boolean, overrides: Partial<Record<string, Handler>> = {}) {
   return counted(() => (failing() ? Promise.reject(new Error("destroy failed")) : Promise.resolve()), overrides);
 }
 
-// A clock whose timers never fire, at a time the test sets.
 function frozen(at: number): { t: number; deps: ProbeDeps } {
   const time: { t: number; deps: ProbeDeps } = {
     t: at,
@@ -434,8 +417,7 @@ describe("MediaProcessor", () => {
     expect(report).toMatchObject({ ok: false, failure: "no-container" });
   });
 
-  // r5: the image before the one work deadline (cd9292004) answers /healthz 200 without a protocol version and 400
-  // bad_request to work_ms: the probe fails on its /healthz and sends it nothing, rather than repeating no-verdict.
+  // The image before the work deadline (cd9292004) answers /healthz 200 without a protocol version.
   it("fails the probe of an image whose /healthz names no protocol version, sending it nothing", async () => {
     const fake = fakeContainer(
       server({
@@ -448,8 +430,6 @@ describe("MediaProcessor", () => {
     expect(fake.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  // r6: a readiness reply whose body fails to read is the connection's, not the image's: the poll repeats, and the
-  // next reply's protocol 2 makes it ready.
   it("polls again after a /healthz body that resets, and passes on the next reply", async () => {
     let polls = 0;
     const fake = fakeContainer(
@@ -472,14 +452,12 @@ describe("MediaProcessor", () => {
     expect(polls).toBe(2);
   });
 
-  // r6: a 405 on /healthz is an image that does not speak the protocol, as on the operation routes.
   it("fails the probe of an image answering /healthz 405, sending it nothing", async () => {
     const fake = fakeContainer(server({ "/healthz": () => new Response(null, { status: 405 }) }));
     expect(await probe(unit(fakeState(fake.container).ctx))).toMatchObject({ ok: false, failure: "healthz" });
     expect(fake.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  // r7 M4: the status is the evidence; a body the connection already broke changes nothing.
   it("fails the probe of an image answering /healthz 405 with a body that errors, sending it nothing", async () => {
     const errored = () =>
       new Response(
@@ -495,11 +473,7 @@ describe("MediaProcessor", () => {
     expect(fake.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  // r4 M3 (Codex's interleaving): probe A, given up at its deadline while its still is held, destroys its container
-  // and answers; probe B starts the next container and waits on its copy; A's still then arrives. A's late work stops
-  // nothing: the stop is the call's, after the work, so B's container runs on and B passes.
   it("a given-up probe whose still arrives late does not stop the next probe's container", async () => {
-    // Waits fire only when the test expires them: A's deadline once, B's never.
     let t = 1_000_000;
     const waits: { ms: number; resolve: () => void }[] = [];
     const time: ProbeDeps = {
@@ -553,8 +527,6 @@ describe("MediaProcessor", () => {
     expect(state.alarm()).toBeNull();
   });
 
-  // One deadline from before the start ends every stage; the alarm, set before the start, is past it and the
-  // destroy's bound.
   it("sets the alarm past the probe's deadline and destroy before the start, and ends the stages at the deadline", async () => {
     const time = clock();
     let atStart: number | null = null;
@@ -570,9 +542,6 @@ describe("MediaProcessor", () => {
     expect(state.alarm()).toBeNull();
   });
 
-  // Fix r6 (M1): the probe object's work does not depend on its caller. A probe whose caller is gone (its promise
-  // dropped, as a cancelled Worker request leaves the object's invocation running) still destroys its container by
-  // PROBE_MS + DESTROY_MS on the object's clock.
   it("destroys its container by PROBE_MS + DESTROY_MS with no caller waiting", async () => {
     const time = clock();
     let started = false;
@@ -586,7 +555,6 @@ describe("MediaProcessor", () => {
     expect(time.now() - begun).toBeLessThanOrEqual(PROBE_MS + DESTROY_MS);
   });
 
-  // A commit confirmed only later: the container starts after it, and not at all when it fails.
   it("starts the container only after the alarm's write is confirmed", async () => {
     let confirm: (ok: boolean) => void = () => {};
     const fake = counted();
@@ -613,8 +581,6 @@ describe("MediaProcessor", () => {
     expect((await retried).ok).toBe(true);
   });
 
-  // The review's schedule: an alarm arrives while probe B awaits its commit. It changes nothing of B's: B's container
-  // keeps its alarm, which comes after B's bound.
   it("leaves a probe in flight alone when an alarm arrives during its commit", async () => {
     const time = frozen(9_000_000);
     let confirm = () => {};
@@ -632,7 +598,6 @@ describe("MediaProcessor", () => {
     expect(atStart).toBe(9_000_000 + PROBE_MS + DESTROY_MS);
   });
 
-  // A commit held past the probe's deadline: the alarms meanwhile re-arm, and once it settles nothing is started.
   it("starts nothing when the alarm's commit settles past the deadline", async () => {
     const time = frozen(9_000_000);
     let confirm = () => {};
@@ -648,7 +613,6 @@ describe("MediaProcessor", () => {
     confirm();
     expect(await held).toMatchObject({ ok: false, failure: "storage-late", destroyed: true });
     expect(fake.starts()).toBe(0);
-    // The next probe runs as usual.
     const next = probe(object);
     await new Promise((resolve) => setTimeout(resolve, 20));
     confirm();
@@ -656,7 +620,6 @@ describe("MediaProcessor", () => {
     expect(fake.starts()).toBe(1);
   });
 
-  // An output that settles at the deadline, before the deadline's timer runs, is refused; one just before it is not.
   it("refuses an output that arrives at the deadline", async () => {
     for (const [late, atDeadline] of [
       [0, true],
@@ -672,13 +635,11 @@ describe("MediaProcessor", () => {
         }),
       );
       const report = await probe(unit(fakeState(fake.container).ctx, time.deps));
-      // Just before the deadline the output is taken, and Images, left 1 ms, runs out of time.
       expect(report.failure, `late by ${late}`).toBe(atDeadline ? "operation-deadline" : "timeout");
       expect(report.destroyed).toBe(true);
     }
   });
 
-  // Two calls in the same turn: the flag is set before any await, so the second is busy.
   it("answers busy to a second call made in the same turn", async () => {
     const fake = counted();
     const object = unit(fakeState(fake.container).ctx);
@@ -708,19 +669,16 @@ describe("MediaProcessor", () => {
     expect(fake.starts()).toBe(2);
   });
 
-  // However long the destroy keeps failing, the object's one container is the only one: every probe meanwhile is busy.
   it("starts no second container while an orphan runs, and probes again once the alarm destroyed it", async () => {
     let failing = true;
     const fake = flaky(() => failing);
     const state = fakeState(fake.container);
     const object = unit(state.ctx);
     const before = Date.now();
-    // The probe's own stop failed: no verdict, the container left to the alarm.
     expect(await probe(object)).toMatchObject({ failure: "destroy", destroyed: false });
     expect(state.alarm()).toBeGreaterThanOrEqual(before + CLEANUP_RETRY_MS);
     for (let i = 0; i < 10; i++) {
       await state.fire(object);
-      // The alarm that failed set itself again.
       expect(state.alarm()).not.toBeNull();
       expect(await probe(object)).toMatchObject({ failure: "busy", destroyed: false });
     }
@@ -732,14 +690,11 @@ describe("MediaProcessor", () => {
     failing = false;
     await state.fire(object);
     expect(fake.container.running).toBe(false);
-    // The orphan is gone: the object's storage goes with it.
     expect(state.cleared()).toBe(1);
     expect((await probe(object)).ok).toBe(true);
     expect(fake.starts()).toBe(2);
   });
 
-  // The alarm's destroy: the container stops at once and the reply comes later. A probe meanwhile is busy, so no
-  // container starts that the late reply could meet.
   it("answers busy while the alarm is still destroying an orphan", async () => {
     let failing = true;
     let reply = () => {};
@@ -770,7 +725,6 @@ describe("MediaProcessor", () => {
     expect((await probe(object)).ok).toBe(true);
   });
 
-  // A destroy that never settles counts as failed after DESTROY_MS: the probe answers, and the alarm owns the rest.
   it("bounds a stalled destroy, and the alarm destroys the orphan once it can", async () => {
     let stalled = true;
     const time = clock();
@@ -801,7 +755,6 @@ describe("MediaProcessor", () => {
     expect(state.alarm()).toBe(begun + PROBE_MS + DESTROY_MS);
   });
 
-  // A storage write that fails leaves no busy profile behind: an immediate retry starts cleanly.
   it("starts nothing when the alarm cannot be stored, and a retry right after starts cleanly", async () => {
     const fake = flaky(() => false);
     const state = fakeState(fake.container, { failAlarmOn: [1] });
@@ -812,7 +765,6 @@ describe("MediaProcessor", () => {
     expect(fake.starts()).toBe(1);
   });
 
-  // An alarm left after a confirmed teardown finds nothing to destroy; the next probe starts at once.
   it("starts the next probe at once when the storage cannot be removed after a teardown", async () => {
     const fake = flaky(() => false);
     const state = fakeState(fake.container, { failDeleteAll: true });
@@ -825,8 +777,6 @@ describe("MediaProcessor", () => {
     expect(fake.starts()).toBe(2);
   });
 
-  // The constructor holds no gate: it sets the alarm for now, and the alarm destroys the orphan, however long a
-  // destroy takes.
   it("leaves an orphan it finds at construction to the alarm, set for now", async () => {
     let stalled = true;
     const time = clock();
@@ -847,7 +797,6 @@ describe("MediaProcessor", () => {
 });
 
 describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
-  // The media bucket with its reads counted.
   function bucket() {
     const reads: string[] = [];
     return {
@@ -859,9 +808,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     };
   }
 
-  // r5: the status carries the evidence, through the still adapter as through normalize's: a bare 404 on /still and a
-  // 405 show an image that does not speak the protocol, a 500 naming not_found does not, and neither does a /healthz
-  // without this protocol's version pass as ready.
   it.each([
     ["a bare 404 on /still", () => new Response(null, { status: 404 }), "route"],
     [
@@ -885,8 +831,7 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     expect("evidence" in outcome ? outcome.evidence : undefined).toBe(evidence ?? undefined);
   });
 
-  // r6 (mixed rollout): the still's /still contract is the same in the image before protocol 2 (cd9292004), whose
-  // readiness names no version: stillNow takes it as ready and answers its PNG; only normalize needs protocol 2.
+  // The image before protocol 2 (cd9292004) has the same /still contract, its readiness naming no version.
   it("answers the still of an image whose /healthz names no protocol version (cd9292004's)", async () => {
     await env.MEDIA.put("originals/140000000000000042", new Uint8Array([1]));
     const fake = counted(undefined, { "/healthz": () => Response.json({ ok: true, bootId: "old" }) });
@@ -924,12 +869,10 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     expect(fake.calls).toEqual(["start", "GET /healthz", "POST /still", "destroy"]);
     expect(fake.container.running).toBe(false);
     expect(state.alarm()).toBeNull();
-    // Its storage goes too, so a fresh rb: object leaves nothing billed behind.
     expect(state.cleared()).toBe(1);
   });
 
-  // P-ISO (MEDIA-8): a remote still runs on a fresh object named for its token and attempt, reads its one input, the
-  // cached file, once, and answers only once its container is destroyed.
+  // MEDIA-8: a remote still runs on a fresh object named for its token and attempt.
   it("runs a remote still on s:<token>:<attempt>, reading remote/<token>/full once, destroyed before it answers", async () => {
     const token = `iso${"r".repeat(40)}`;
     const attempt = "0123456789abcdef0123456789abcdef";
@@ -957,9 +900,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     expect(state.cleared()).toBe(1);
   });
 
-  // The cut is labelled by whether the input drained into the request body, not by whether its read answered:
-  // a body that stalls after the read answered is the input's deadline, a drained input whose processor stalls the
-  // operation's.
   it("labels a cut input-deadline while the input's body stalls, and operation-deadline once it drained", async () => {
     const stalled = {
       get: () =>
@@ -1026,8 +966,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     expect(fake.calls.at(-1)).toBe("destroy");
   });
 
-  // r7 M2: as the probe's, the still's work does not depend on its caller: a still whose caller is gone (its promise
-  // dropped) still stops its container by its deadline on the object's clock.
   it("stops its container by its deadline with no caller waiting", async () => {
     await env.MEDIA.put("originals/140000000000000032", new Uint8Array([1]));
     const time = clock();
@@ -1045,8 +983,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     expect(time.now() - begun).toBeLessThanOrEqual(STILL_CALL_MS);
   });
 
-  // r7 M2: the deadline bounds the stop's attempt, not its success: a destroy that never answers leaves the call's
-  // answer at its deadline with the container running, and the alarm destroys it once it can.
   it("answers by its deadline when its destroy never answers, and the alarm stops the container later", async () => {
     await env.MEDIA.put("originals/140000000000000033", new Uint8Array([1]));
     let stalled = true;
@@ -1080,7 +1016,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     });
     expect(state.alarm()).not.toBeNull();
     expect(state.cleared()).toBe(0);
-    // The destroy finished after the answer: no container runs when the alarm comes.
     expect(fake.container.running).toBe(false);
     await state.fire(object);
     expect(state.cleared()).toBe(1);
@@ -1113,7 +1048,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     const object = unit({ ...state.ctx, bucket: bucket() }, time);
     const outcome = await object.stillNow("originals/140000000000000022", 60_000);
     expect(outcome).toMatchObject({ ok: false, failure: "late" });
-    // The alarm is kept: it is removed only after the storage.
     expect(state.alarm()).not.toBeNull();
     stalled = false;
     await state.fire(object);
@@ -1126,7 +1060,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     const fake = counted();
     const state = fakeState(fake.container, { holdAlarm: () => true });
     const object = unit({ ...state.ctx, bucket: bucket() }, time);
-    // A container left running by an earlier instance.
     fake.container.start({ image: "x", instance: "standard-1", enableInternet: false });
     expect(await object.stillNow("originals/140000000000000024", 60_000)).toMatchObject({
       ok: false,
@@ -1156,7 +1089,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
           : Promise.resolve(),
     });
     const object = unit({ ...state.ctx, bucket: bucket() }, time);
-    // The first still's removal took effect, but its reply comes after the call answered.
     expect(await object.stillNow("originals/140000000000000025", 60_000)).toMatchObject({ failure: "late" });
     const next = deferred();
     gate = next.promise;
@@ -1164,7 +1096,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     await vi.waitFor(() => expect(state.alarm()).not.toBeNull());
     answer();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    // The second call's alarm stands while it runs.
     expect(state.alarm()).not.toBeNull();
     next.resolve();
     await second;
@@ -1192,7 +1123,6 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
       "originals/140000000000000013",
       60_000,
     );
-    // Cut before the input drained into the request body: the input's deadline, not the operation's.
     expect(outcome).toMatchObject({ ok: false, failure: "input-deadline" });
     expect(cancelled).toBe(true);
     expect(fake.calls).not.toContain("POST /still");
@@ -1267,7 +1197,7 @@ describe("MediaProcessor stillNow (#1828 design 4.5, 4.6, 4.16)", () => {
     };
     const object = unit({ container: state.ctx.container, storage, bucket: bucket() }, time.deps);
     await object.stillNow("originals/140000000000000004", 10 * STILL_CALL_MS);
-    // The alarm set before the start is the call's bound, by which its stop is attempted (r7 M2: not past it).
+    // The alarm set before the start is the call's bound, by which its stop is attempted.
     expect(alarms[0]).toBe(1_000_000 + STILL_CALL_MS);
   });
 });
@@ -1324,13 +1254,9 @@ describe("processorClient", () => {
 });
 
 describe("POST /admin/media-processor/probe and kopje-admin media-processor probe", () => {
-  // The admin app with this processor (null: no binding), and the CLI's fetch through an Access edge that turns its
-  // service token into a JWT.
-  // `passes` answers whether the profile's container run passes (null: no binding).
   async function harness(
     passes: ((profile: ProbeProfile) => Promise<boolean>) | null,
     gated: keyof typeof GATES | null = null,
-    // The Worker's env MAINTENANCE, with the Store writable.
     mode: "off" | "full" | "readonly" = "off",
   ) {
     const team = await adminTeam();
@@ -1339,8 +1265,6 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
     if (gated !== null) {
       await gate(store, gated, true);
     }
-    // normalize@standard-4's activation probe, and still@standard-1's still: a PNG verifyStill passes, or one it
-    // refuses.
     const uploads: UploadProcessor = {
       ...unusedUploads,
       probeNormalize: async () =>
@@ -1418,8 +1342,6 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
     expect(run.code).toBe(1);
   });
 
-  // r7 M1 (Codex r6): the request's deadline starts before its credential is checked, and that check is a step of it:
-  // a Store that never answers adminGate ends the request at the step's bound, with nothing probed.
   it("answers 504 when the credential check does not answer by its step's bound", async () => {
     const team = await adminTeam();
     const store = await migratedStore();
@@ -1465,8 +1387,6 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
     expect(probed).not.toHaveBeenCalled();
   });
 
-  // r8 M1: a credential check that fails just past its step's bound, before the timer fires, ends the request as one
-  // that did not answer in time: the cut applies to a rejection as to an answer.
   it("answers 504 when the credential check rejects past its step's bound", async () => {
     const team = await adminTeam();
     const store = await migratedStore();
@@ -1523,8 +1443,6 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
     const before = await copies();
     const good = await bound.post("still@standard-1");
     expect(good.status).toBe(200);
-    // The still probe records its verdict for the build under the profile's claim (P-CLI), and its copy of the clip is
-    // gone.
     expect(await good.json()).toEqual({
       probe: { status: "recorded", verdict: { outcome: "pass", imagesVerified: true } },
     });
@@ -1549,7 +1467,6 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
     });
     const passed = await all.cli(["media-processor", "probe"]);
     expect(passed.code, passed.err).toBe(0);
-    // The CLI's list is the Worker's.
     expect(seen).toEqual([...PROBE_PROFILES]);
     expect(passed.out).not.toContain('"status": "checked"');
     expect(passed.out.match(/"status": "recorded"/g)).toHaveLength(2);
@@ -1557,11 +1474,9 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
     const one = await harness((profile) => Promise.resolve(profile !== "normalize@standard-4"));
     expect((await one.cli(["media-processor", "probe", "still@standard-1"])).code).toBe(0);
     expect((await one.cli(["media-processor", "probe", "normalize@standard-4"])).code).toBe(1);
-    // A second normalize probe within the hour is not run: no verdict, exit 1.
     const again = await all.cli(["media-processor", "probe", "normalize@standard-4"]);
     expect(again.code).toBe(1);
     expect(again.out).toContain('"status": "cooldown"');
-    // A second still probe within the hour is not run either: the profile's claim cools down as normalize's.
     const stillAgain = await all.cli(["media-processor", "probe", "still@standard-1"]);
     expect(stillAgain.code).toBe(1);
     expect(stillAgain.out).toContain('"status": "cooldown"');
@@ -1573,7 +1488,6 @@ describe("POST /admin/media-processor/probe and kopje-admin media-processor prob
       version: BUILD,
       ok: false,
     });
-    // A type P27 did not choose is no profile.
     expect((await one.cli(["media-processor", "probe", "normalize@standard-3"])).code).toBe(2);
     expect((await one.cli(["media-processor", "probe", "normalize@standard-2"])).code).toBe(2);
     expect((await one.cli(["media-processor"])).code).toBe(2);

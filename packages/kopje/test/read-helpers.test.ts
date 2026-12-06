@@ -7,8 +7,7 @@ import { migratedStore } from "./helpers";
 import { type GrownRead, grownReads, scansOf } from "./read-helpers";
 
 describe("scansOf", () => {
-  // A materialized CTE and a table share one name in two scopes: both scans count, so the table's is never hidden
-  // behind the CTE's.
+  // A materialized CTE and a table share one name in two scopes: both scans count.
   it("counts a table's scan that shares its name with a materialized subquery", async () => {
     const store = await migratedStore();
     const plan = await runInDurableObject(store, (_instance, state) =>
@@ -25,7 +24,6 @@ describe("scansOf", () => {
 });
 
 describe("grownReads", () => {
-  // A Store with `count` settings besides the migrated ones.
   async function settings(count: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -38,7 +36,6 @@ describe("grownReads", () => {
     return store;
   }
 
-  // A walk of every setting, and a lookup of one by key: the walk grows with the settings, the lookup does not.
   const walk: StoreOperation<null, number> = {
     kind: "read",
     run: (sql) => sql.exec<{ n: number }>("SELECT count(*) AS n FROM instance_settings").one().n,
@@ -63,7 +60,7 @@ describe("grownReads", () => {
     expect(grown[0]).toMatch(/^walk: \d+ -> \d+$/);
   });
 
-  // A read that answers nothing in either Store fails, so a refused or empty read cannot pass as flat.
+  // So a refused or empty read cannot pass as flat.
   it.each(["few", "many"] as const)(
     "fails a read whose output in the %s Store does not show what it must",
     async (at) => {
@@ -77,7 +74,6 @@ describe("grownReads", () => {
         shows: found,
       };
       await expect(grownReads(few, many, [read], { allowance: 10 })).rejects.toThrow(/lookup/);
-      // The guarded branch: the same read finding the setting in both Stores passes.
       expect(await grownReads(few, many, [{ ...read, input: present, manyInput: present }], { allowance: 10 })).toEqual(
         [],
       );

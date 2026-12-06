@@ -47,21 +47,8 @@ import { answer, bigStatus, expectStatusBudgetCut, statusBudgetEdge } from "./bu
 import { singletonStatistics } from "./plan-audit-store";
 import { explainPlan, measuredStatements, scansOf, scopedToken } from "./read-helpers";
 
-// The read ceiling of `state` and `generate` (RES-7), derived from the caps of src/domain/annual-reports.ts
-// (test/annual-report-statements.ts: each statement's reads at most and on its slowest path), and held by the all-caps
-// witness (test/annual-report-fixtures.ts buildWitness), in which every input the year's reads take is at its cap at
-// once and every statement is on its slowest path:
-//
-//   input                                         constant               the witness
-//   the owner's year rows (raw)                   REPORT_YEAR_STATUSES   = the cap, the only counted public one last
-//   their tag rows (raw)                          REPORT_HASHTAG_USES    = the cap, all on counted rows, all grouped
-//   those rows' name bytes                        REPORT_HASHTAG_BYTES   = the cap, over as many names as the uses
-//   the names G3 ranks before the stored one      REPORT_TAG_CANDIDATES  31 (stored 32nd), 32 (none), 33 (none)
-//   accepted followers (raw)                      REPORT_FOLLOWERS       = the cap, half in the year, a tenth malformed
-//
-// Each statement's reads are counted on their own (measuredStatements) and matched to its exported text; a statement
-// that matches none fails. The witness runs after ANALYZE taken before it was built, and again under the plan audit's
-// singleton statistics.
+// RES-7: the read ceiling of `state` and `generate`, from src/domain/annual-reports.ts's caps, held by the all-caps
+// witness (test/annual-report-fixtures.ts buildWitness): every input at its cap, every statement on its slowest path.
 
 const S = REPORT_YEAR_STATUSES;
 const T = REPORT_HASHTAG_USES;
@@ -89,7 +76,6 @@ async function world() {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// G3's ordered keys as JavaScript receives them: REPORT_TAG_CANDIDATES rows, each a hex key within 2 × TAG_NAME_BYTES.
 async function expectKeysWithin(w: World): Promise<void> {
   const keys = await sql<{ key: string; uses: number }>(
     w.h.store,
@@ -102,7 +88,6 @@ async function expectKeysWithin(w: World): Promise<void> {
   expect(Math.max(...keys.map((k) => k.key.length))).toBeLessThanOrEqual(2 * TAG_NAME_BYTES);
 }
 
-// Each statement's plan under the statistics in place: its pinned index, and no table scanned.
 async function expectPlans(w: World): Promise<void> {
   const range = [w.alice, idIn(YEAR, 0), yearEnd(YEAR)];
   const plans = await w.inStore((s) => ({
@@ -157,7 +142,6 @@ describe("the all-caps witness", () => {
     "%s: every statement reads within its derived bound and at least its slowest path, under both statistics",
     async (variant) => {
       const w = await world();
-      // Statistics of the small world, before the witness grew it.
       await sql(w.h.store, "ANALYZE");
       const witness = await w.inStore((s) => buildWitness(s, w.alice, w.bob, variant));
       expect([witness.statuses, witness.uses, witness.bytes, witness.followers]).toEqual([
@@ -170,8 +154,6 @@ describe("the all-caps witness", () => {
         if (statistics === "singleton") {
           await w.inStore((s) => singletonStatistics(s));
         }
-        // The admissible-32nd witness also carries G3's key sizes (under the stale statistics) and each statement's
-        // plan (under the singleton ones), read apart from the operations whose statements are recorded.
         if (variant === "admissible-32nd") {
           await (statistics === "stale" ? expectKeysWithin(w) : expectPlans(w));
         }
@@ -181,7 +163,6 @@ describe("the all-caps witness", () => {
         const generated = await w.generate();
         expect(generated.output).toEqual({ status: "ok", value: undefined });
         const g = expectStatements(generated.statements, GENERATE, true);
-        // G3 handed REPORT_TAG_CANDIDATES rows to JavaScript, and the stored name is the 32nd, or none.
         expect(g.G3?.returned).toBe(K);
         expect(await report(w.h), statistics).toEqual([expectedReport(witness)]);
         await sql(w.h.store, "DELETE FROM annual_reports");
@@ -197,8 +178,6 @@ describe("growth", () => {
     const witness = await w.inStore((s) => buildWitness(s, w.alice, w.bob, "admissible-32nd"));
     const baseline = expectStatements((await w.state()).statements, STATE, true);
     const carol = await seedAccount(w.h.store, { username: "carol", email: "carol@example.com" });
-    // Keys that are not the owner's year: the other account's rows in the range and their uses of the same names,
-    // the owner's rows outside the year, and pending requests.
     await w.inStore((s) => {
       s.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -230,8 +209,6 @@ describe("growth", () => {
     for (const name of STATE) {
       expect(grown[name]?.rows, name).toBe(baseline[name]?.rows);
     }
-    // Each cap passed alone, by as much again as the cap, stops the read there, within the ceiling, and the account is
-    // ineligible.
     const more = (s: SqlStorage, insert: string, count: number, ...params: SqlStorageValue[]) =>
       s.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1) ${insert}`,
@@ -284,7 +261,6 @@ describe("growth", () => {
 describe("the list", () => {
   it("reads at most REPORTS_LISTED of the owner's pending reports, however many reports grow around them", async () => {
     const w = await world();
-    // `count` reports of `account` from year `first` down, pending or viewed.
     const reports = (account: string, first: number, count: number, viewed: boolean) =>
       w.inStore((s) =>
         s.exec(
@@ -307,7 +283,6 @@ describe("the list", () => {
     await reports(w.alice, 9999, REPORTS_LISTED, false);
     const baseline = await a2();
     expect(baseline.rows).toBe(REPORTS_LISTED);
-    // The owner's older pending reports, their viewed ones, and another account's of every year.
     await reports(w.alice, 9999 - REPORTS_LISTED, 1_000, false);
     await reports(w.alice, 5000, 1_000, true);
     await reports(w.bob, 9999, 2_000, false);
@@ -322,7 +297,6 @@ describe("sizes", () => {
   it("presents a report at its bounds in REPORT_JSON_BYTES, and an answer of REPORTS_LISTED of them within STATUS_ANSWER_BYTES", async () => {
     const w = await world();
     const top = idIn(YEAR, 1);
-    // A name of MAX_TAG_LENGTH characters that each escape to six bytes: TAG_NAME_JSON_BYTES.
     const name = "\u0001".repeat(TAG_NAME_JSON_BYTES / 6);
     await w.inStore((s) => {
       insertPost(s, { id: top, account: w.alice, reblogs: 1 });
@@ -359,7 +333,6 @@ describe("sizes", () => {
   it("ends the top statuses where STATUS_ANSWER_BYTES ends", async () => {
     const w = await world();
     const author = await seedAccount(w.h.store, { username: "top", domain: "remote.example" });
-    // A pending report of each year whose top status is one of statusBudgetEdge's, newest first.
     const { big, edge } = await statusBudgetEdge(async (i, share) => {
       const top = await bigStatus(w.h, author, NOW - (20 - i) * 60_000, {}, share);
       await sql(

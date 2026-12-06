@@ -32,9 +32,8 @@ import { outbound } from "./status-helpers";
 import { csrfOf, ORIGIN, signIn } from "./web-helpers";
 import { decodeFixture, twoFrameWebp } from "./webp-fixtures";
 
-// PATCH /api/v1/accounts/update_credentials with avatar and header files (multipart): the body and file bounds, the
-// token checked before the body is read, Paperclip's validations, one transaction with one Update(Person), and the
-// ownership of the uploads until it commits (mastodon/accounts.ts, mastodon/media.ts storeProfileImage).
+// PATCH /api/v1/accounts/update_credentials with avatar and header files (mastodon/accounts.ts, mastodon/media.ts
+// storeProfileImage).
 
 async function setup(wrapStore?: (store: StoreStub) => StoreStub, codec = new TestCodec()) {
   const h = await aliceWithFollower({ images: () => codec, wrapStore });
@@ -74,7 +73,6 @@ async function media(store: StoreStub) {
   );
 }
 
-// The R2 keys a request left behind (the bucket is shared by the file's tests).
 async function keysAfter(request: () => Promise<Response>): Promise<{ response: Response; added: string[] }> {
   const before = new Set(await r2Keys());
   const response = await request();
@@ -85,8 +83,7 @@ async function updates(store: StoreStub) {
   return (await outbound(store)).filter((o) => o.activity.type === "Update");
 }
 
-// A raw multipart body of exactly `size` bytes whose only part is an undeclared file (ignored), so its size is all the
-// body bound sees.
+// Its only part is an undeclared file (ignored), so its size is all the body bound sees.
 function paddedMultipart(size: number): { body: Uint8Array; type: string } {
   const boundary = "b";
   const head = `--${boundary}\r\nContent-Disposition: form-data; name="thumbnail"; filename="t.bin"\r\n\r\n`;
@@ -98,7 +95,6 @@ function paddedMultipart(size: number): { body: Uint8Array; type: string } {
   return { body, type: `multipart/form-data; boundary=${boundary}` };
 }
 
-// A stream that fails the test if the handler pulls it.
 function untouchable(): ReadableStream<Uint8Array> {
   // highWaterMark 0: pull runs only when a reader asks for bytes, not when the stream is made.
   return new ReadableStream(
@@ -130,7 +126,6 @@ describe("update_credentials: bounds", () => {
     const note = "x".repeat(API_BODY_LIMIT);
     const json = JSON.stringify({ note });
     expect((await patch(h, h.users.alice.token, json, { "content-type": "application/json" })).status).toBe(413);
-    // The name's 4 bytes and the value's count: within the bound, the note's own validation answers.
     const text = await patch(h, h.users.alice.token, formOf([["note", note.slice(0, API_BODY_LIMIT - 4)]]));
     expect(text.status).toBe(422);
     const over = await patch(
@@ -212,7 +207,6 @@ describe("update_credentials: avatar and header", () => {
       icon: { type: "Image", url: row?.avatar_url },
       image: { type: "Image", url: row?.header_url },
     });
-    // Three outputs each (the full image, the preview and its RGBA), each image with its blurhash.
     expect(h.codec.encodeCalls.map((call) => call.format)).toEqual([
       "image/png",
       "image/png",
@@ -236,7 +230,6 @@ describe("update_credentials: avatar and header", () => {
       file.set(bytes(PNG_PLAIN));
       return new File([file], "big.png", { type: "image/png" });
     };
-    // The bytes past IEND are not read by the decoder.
     expect((await patch(h, h.users.alice.token, formOf([["avatar", padded(PROFILE_IMAGE_LIMIT - 1)]]))).status).toBe(
       200,
     );
@@ -289,7 +282,6 @@ describe("update_credentials: avatar and header", () => {
         body: { error: "Bad Request" },
       });
     }
-    // A query value with no body part is the effective value too; JSON's as well.
     expect((await patch(h, h.users.alice.token, formOf([["note", "n"]]), {}, "?header=x")).status).toBe(400);
     expect(
       (
@@ -299,7 +291,6 @@ describe("update_credentials: avatar and header", () => {
         )
       ).status,
     ).toBe(400);
-    // A string then a file is the file; an empty value is absent.
     const last = await patch(
       h,
       h.users.alice.token,
@@ -333,9 +324,7 @@ describe("update_credentials: avatar and header", () => {
   });
 });
 
-// `avatar` and `header` as base64 data URIs (mastodon/accounts.ts profileFiles, platform/data-uri.ts): read in every
-// body type and the query, decoded as Paperclip decodes them, judged by their bytes' signature before anything is
-// reserved, and bounded by the request's text (RES-1). The decoder's own cases: test/data-uri.test.ts.
+// `avatar` and `header` as base64 data URIs (platform/data-uri.ts), decoded as Paperclip decodes them (RES-1).
 describe("update_credentials: data URIs", () => {
   const uri = (payload: string, type = "image/png") => `data:${type};base64,${payload}`;
   // As Ruby's Base64.encode64 writes it, which Mastodon's own specs send: lines of 60 characters, each ending in LF.
@@ -347,12 +336,10 @@ describe("update_credentials: data URIs", () => {
     );
   const sendForm = (h: H, body: Record<string, string>) =>
     h.request("/api/v1/accounts/update_credentials", bearer(h.users.alice.token, form(body, { method: "PATCH" })));
-  // The served type of a set image: PNG for a PNG, WebP for the GIF fixture.
   const served = async (h: H, url: string | null | undefined) =>
     (await h.request(pathOf(url ?? null))).headers.get("content-type");
   const charges = (store: StoreStub) =>
     sql(store, "SELECT name, value FROM kopje_state WHERE name LIKE 'images_%transforms:%' ORDER BY name");
-  // A harness that counts the Store's reservations: one consumes an upload attempt even when it is discarded later.
   const counting = async () => {
     let calls: ReturnType<typeof countingStore> | undefined;
     const h = await setup((store) => (calls ??= countingStore(store)).stub);
@@ -361,7 +348,6 @@ describe("update_credentials: data URIs", () => {
 
   it("sets an avatar and a header from data URIs in JSON, urlencoded, multipart and the query", async () => {
     const h = await setup();
-    // JSON: Base64.encode64's lines, and a URI that declares no type.
     const fromJson = await sendJson(h, { avatar: uri(encode64(PNG_PLAIN)), header: `data:;base64,${GIF}` });
     expect(fromJson.status).toBe(200);
     const first = await profile(h.store);
@@ -369,24 +355,20 @@ describe("update_credentials: data URIs", () => {
       "image/png",
       "image/webp",
     ]);
-    // urlencoded, with spaces inside the payload.
     const spaced = `${PNG_PLAIN.slice(0, 20)} ${PNG_PLAIN.slice(20, 40)}  ${PNG_PLAIN.slice(40)}`;
     expect((await sendForm(h, { avatar: uri(spaced) })).status).toBe(200);
     const second = await profile(h.store);
     expect(second?.avatar_url).not.toBe(first?.avatar_url);
     expect(await served(h, second?.avatar_url)).toBe("image/png");
-    // A multipart text part.
     expect((await patch(h, h.users.alice.token, formOf([["header", uri(PNG_PLAIN)]]))).status).toBe(200);
     const third = await profile(h.store);
     expect(third?.header_url).not.toBe(first?.header_url);
     expect(await served(h, third?.header_url)).toBe("image/png");
-    // The query, when the body has no value of the name.
     const query = `?avatar=${encodeURIComponent(uri(GIF, "image/gif"))}`;
     expect((await patch(h, h.users.alice.token, formOf([["note", "n"]]), {}, query)).status).toBe(200);
     const fourth = await profile(h.store);
     expect(fourth?.avatar_url).not.toBe(second?.avatar_url);
     expect(await served(h, fourth?.avatar_url)).toBe("image/webp");
-    // The body's value when both carry one: its PNG, not the query's GIF.
     expect((await sendJson(h, { avatar: uri(PNG_PLAIN) }, query)).status).toBe(200);
     const fifth = await profile(h.store);
     expect(fifth?.avatar_url).not.toBe(fourth?.avatar_url);
@@ -464,12 +446,10 @@ describe("update_credentials: data URIs", () => {
     expect(await served(h, textLast?.avatar_url)).toBe("image/webp");
   });
 
-  // Of an otherwise parseable form: a form whose parameter shapes conflict answers 400 Malformed request body first.
   it("answers 413 for a data URI past the text bound, decoding nothing", async () => {
     const { h, reservations } = await counting();
     const decoded = vi.spyOn(dataUri, "decodeRubyBase64");
     try {
-      // A PNG's data URI of `bytes` UTF-8 bytes, padded with spaces the decoder skips.
       const padded = (bytes: number) => {
         const value = uri(PNG_PLAIN);
         return `${value}${" ".repeat(bytes - value.length)}`;
@@ -479,7 +459,6 @@ describe("update_credentials: data URIs", () => {
       const over = [
         await answer(await sendJson(h, { avatar: padded(API_BODY_LIMIT - 13 + 1) })),
         await answer(await patch(h, h.users.alice.token, formOf([["avatar", padded(API_BODY_LIMIT - 6 + 1)]]))),
-        // Two parts, each within the bound and together past it: the replaced one counts.
         await answer(
           await patch(
             h,
@@ -499,7 +478,6 @@ describe("update_credentials: data URIs", () => {
       expect(h.codec.calls).toBe(0);
       expect(await media(h.store)).toEqual([]);
       expect(await profile(h.store)).toEqual({ avatar_url: null, header_url: null, display_name: "" });
-      // At the bound, one part is decoded once and set.
       expect((await sendJson(h, { avatar: padded(API_BODY_LIMIT - 13) })).status).toBe(200);
       expect(decoded).toHaveBeenCalledTimes(1);
       expect(reservations()).toBe(1);
@@ -510,8 +488,7 @@ describe("update_credentials: data URIs", () => {
   }, 60_000);
 });
 
-// A local avatar is cropped to 400×400 around its centre (a smaller one enlarged), and a header scaled down to
-// Mastodon's 750,000-pixel box in its aspect ratio (platform/images.ts fullEdge), through the API and the settings page.
+// Mastodon's 400×400 avatar crop and 750,000-pixel header box (platform/images.ts fullEdge).
 describe("update_credentials: the avatar's and header's shape", () => {
   const LEFT = [0, 160, 0] as const;
   const CENTRE = [255, 0, 0] as const;
@@ -522,8 +499,6 @@ describe("update_credentials: the avatar's and header's shape", () => {
       type: "image/png",
     });
 
-  // The served file's size and its colours at the left edge, the centre and the right edge of its middle row, read
-  // back through a still WebP of it.
   async function look(h: H, url: string) {
     const file = new Uint8Array(await (await h.request(new URL(url).pathname)).arrayBuffer());
     const webp = await imagesCodec(env.IMAGES).encode(file, { format: "image/webp", still: true });
@@ -580,7 +555,6 @@ describe("update_credentials: the avatar's and header's shape", () => {
     const shown = await look(h, (await response.json<{ header: string }>()).header);
     expect(shown.size).toEqual([1732, 433]);
     expect(near(shown.colours, [LEFT, CENTRE, RIGHT]), JSON.stringify(shown.colours)).toBe(true);
-    // At 750,000 pixels it is served at its own size, with no resize asked for.
     const own = await setup();
     const header = new File([await columnsPng(1000, 750)], "h.png", { type: "image/png" });
     const kept = await patch(own, own.users.alice.token, formOf([["header", header]]));
@@ -637,7 +611,6 @@ describe("update_credentials: the avatar's and header's shape", () => {
     }
     expect((await look(h, account.avatar)).size).toEqual([400, 400]);
     expect(Math.max(...(await look(h, account.header)).size)).toBe(1225);
-    // One reservation each, each charged TRANSFORMS_PER_UPLOAD to the account and the instance, with both files.
     const rows = await media(h.store);
     expect(rows).toHaveLength(2);
     expect(
@@ -690,7 +663,6 @@ describe("update_credentials: upload ownership", () => {
     );
     expect(response.status).toBe(500);
     expect(await profile(h.store)).toEqual({ avatar_url: null, header_url: null, display_name: "" });
-    // Both uploads were discarded and swept with their objects, the completed avatar's included.
     expect(await media(h.store)).toEqual([]);
     expect(added).toEqual([]);
   });
@@ -728,7 +700,6 @@ describe("update_credentials: upload ownership", () => {
     );
     const { response, added } = await keysAfter(() => patch(h, h.users.alice.token, formOf([["avatar", png()]])));
     expect(response.status).toBe(500);
-    // The completion and its retry both committed (completion is idempotent); the upload was then doomed and swept.
     expect(completions).toBe(2);
     expect(await profile(h.store)).toEqual({ avatar_url: null, header_url: null, display_name: "" });
     expect(await media(h.store)).toEqual([]);
@@ -742,7 +713,6 @@ describe("profile image release", () => {
     const alice = h.users.alice.id;
     const raw = "CAST(X'68747470733a2f2f6b6f706a652e746573742f6d656469612f78ff2f66756c6c2e706e67' AS TEXT)";
     await runInDurableObject(h.store, (_instance, state) => {
-      // The account's other uploads: kept, unattached rows of their own URLs, as many as the plan must not scan.
       state.storage.sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 				INSERT INTO media_attachments (id, account_id, type, url)
@@ -755,8 +725,7 @@ describe("profile image release", () => {
       );
       state.storage.sql.exec(`UPDATE accounts SET avatar_url = ${raw} WHERE id = ?`, alice);
     });
-    // Planned under the plan audit's singleton statistics (a Store analyzed while small), where only the pin keeps the
-    // account index (RES-7).
+    // RES-7: under the plan audit's singleton statistics only the pin keeps the account index.
     const plan = await runInDurableObject(h.store, (_instance, state) => {
       singletonStatistics(state.storage.sql);
       return state.storage.sql
@@ -784,20 +753,16 @@ describe("profile image release", () => {
     const keys = [`files/${shared!.file_token}/full`, `files/${shared!.file_token}/small`, `originals/${shared!.id}`];
     const present = async () => (await r2Keys()).filter((key) => keys.includes(key)).toSorted();
     expect(await present()).toEqual([...keys].toSorted());
-    // Replacing the header leaves the avatar naming it: the row and its objects stay, after the sweep too.
     expect((await patch(h, h.users.alice.token, formOf([["header", png("h.png")]]))).status).toBe(200);
     expect((await media(h.store)).find((row) => row.id === shared!.id)?.gc_at).toBeNull();
     expect(await present()).toEqual([...keys].toSorted());
-    // Replacing the avatar, its last reference, releases it.
     expect((await patch(h, h.users.alice.token, formOf([["avatar", png("a2.png")]]))).status).toBe(200);
     expect((await media(h.store)).find((row) => row.id === shared!.id)).toBeUndefined();
     expect(await present()).toEqual([]);
   });
 });
 
-// What the upload pipeline refuses after Paperclip's checks pass, as an unsaved Account's errors: an image the service
-// does not read as its signature's type as the content type's problems, one past IMAGE_MATRIX_LIMIT pixels as the
-// image's invalid with Kopje's message (docs/mastodon-deviations.md, Profile credentials).
+// What the pipeline refuses after Paperclip's checks pass (docs/mastodon-deviations.md, Profile credentials).
 describe("update_credentials: the pipeline's refusals", () => {
   it("answers them as the image's problems", async () => {
     const h = await setup();
@@ -832,8 +797,6 @@ describe("update_credentials: the pipeline's refusals", () => {
       avatar_url: expect.stringMatching(/\/full\.png$/),
       header_url: expect.stringMatching(/\/full\.png$/),
     });
-    // The served sizes: the avatar's 400×400 crop, and the header within Mastodon's 750,000-pixel box (7680×4320 is
-    // 1155×650).
     const sizes = await sql<{ kind: string; original: string }>(
       h.store,
       `SELECT CASE WHEN m.url = a.avatar_url THEN 'avatar' ELSE 'header' END AS kind,
@@ -848,7 +811,6 @@ describe("update_credentials: the pipeline's refusals", () => {
 });
 
 describe("the settings page", () => {
-  // The page shows RecordInvalid's message of the API's problems: Paperclip's, and the pipeline's.
   it("shows an image's problems as the API words them", async () => {
     const h = await setup();
     const browser = await signIn(h);
@@ -868,13 +830,11 @@ describe("the settings page", () => {
     expect(await upload("header", bytes(PNG_PLAIN), "image/png")).toContain(
       "Validation failed: Header dimensions exceed 33177600 pixels",
     );
-    // Refused from info() alone: neither upload started an output.
     expect(h.codec.encodeCalls).toEqual([]);
     expect(await profile(h.store)).toEqual({ avatar_url: null, header_url: null, display_name: "" });
     expect(h.doorbell).not.toHaveBeenCalled();
   });
 
-  // As update_credentials, whose write app.ts rings for: the Update(Person) is delivered at once, not at the next cron.
   it("rings the delivery doorbell once for each avatar and header it sets", async () => {
     const h = await setup();
     const browser = await signIn(h);

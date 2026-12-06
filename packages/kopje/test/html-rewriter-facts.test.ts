@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-// Pins the facts about workerd's HTMLRewriter (lol-html) that src/platform/html-scan.ts rests on. Each one is a
-// property of the installed runtime, not of Kopje's code: if an upgrade changes one, this file fails first.
+// Pins the facts about workerd's HTMLRewriter (lol-html) that src/platform/html-scan.ts rests on: if a runtime upgrade
+// changes one, this file fails first.
 
 type Event =
   | { kind: "element"; tag: string; ns: string; attrs: Record<string, string | null> }
@@ -154,9 +154,8 @@ describe("HTMLRewriter facts", () => {
     expect(await rewrite("<span>".repeat(10_000), HTML, ["a"])).toEqual([]);
   });
 
-  // Observed on this runtime with short attributes: lol-html charges a start tag's attributes to the stream's shared
-  // 3 MiB budget, its list growing by doubling (lol-html 13d5fa750e, "Charge lexer attributes to the shared memory
-  // budget"), so 32,768 pass and the 32,769th fails. It is not a per-tag constant: other memory use moves it.
+  // lol-html charges a start tag's attributes to the stream's shared 3 MiB budget (lol-html 13d5fa750e). Not a per-tag
+  // constant: other memory use moves it.
   it("fails the transformed stream when a start tag's attributes pass the memory limit", async () => {
     const tag = (n: number) => `<a href=x${" a=b".repeat(n - 1)}>`;
     expect(elements(await rewrite(tag(32_768), HTML, ["a"], ["href"]))).toEqual([
@@ -180,7 +179,6 @@ describe("HTMLRewriter facts", () => {
     expect((await rewrite("<svg><title>t</svg>", HTML, ["title"])).filter((event) => event.kind === "end")).toEqual([
       { kind: "end", tag: "svg" },
     ]);
-    // The name is lowercased.
     expect((await rewrite("<svg></SVG>", HTML, ["svg"])).filter((event) => event.kind === "end")).toEqual([
       { kind: "end", tag: "svg" },
     ]);

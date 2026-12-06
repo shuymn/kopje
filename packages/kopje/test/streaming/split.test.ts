@@ -18,47 +18,28 @@ import { community, type User } from "../status-helpers";
 import { described, describedMedia, FILLS, fillProfile, writeFilled } from "./payload-fills";
 import { connect, drained, echo, type Inbox, liftInstanceCap, type StreamMessage, takeAll } from "./stream-helpers";
 
-// Every event kind the hub serves, split across turns by the turn budget (RES-6). Each kind's fixture has more units
-// than one turn's budget allows, read from the budget's constants: listeners on distinct tokens (a status or an edit is
-// presented once per viewer, and a turn presents at most TURN_BUDGET.presentations), or a viewer's many units (a
-// conversation event's changes, a delete's captured boosts). A notification is an event of one unit, its recipient's:
-// its kind splits a batch of them, one for each of more recipients than a turn presents; so does a merge's, by checks
-// (it presents nothing). Deletes are made by the API's operations (deleteStatus, unreblog), so their rows are gone
-// before the fan-out reads the capture. The cases are docs/threat-model.md's (RES-6). Writes go straight to the Store, which starts no turn: the cases run each turn themselves (turn) or through the
-// barrier. A new event kind joins KINDS.
+// Every event kind the hub serves, split across turns by the turn budget (RES-6).
 
-// The cases, each of which writes one event to split (Fixture.event).
 const CASES = 3;
 
-// The rounds of writes between turns, a turn after each: each round writes one event of the kind by the same author or
-// owner and one by another, and the split event must finish within them.
 const ROUNDS = 3;
 
-// The turns the cron may take to finish the event after a lost continuation.
 const CRON_TURNS = 3;
 
-// The turns, with continuations dropped, in which what is left must be sent and the position reach the journal's head:
-// far more than the cases' work needs, so a fan-out that keeps going without reaching the head fails here.
 const SETTLE_TURNS = 20;
 
-// Each listener's expected messages, as `key`s, by receiver index.
 type Expected = string[][];
 
 type Fixture = {
   h: ApiHarness;
-  // The sockets that receive the kind's events, and those that must receive nothing.
   receivers: Inbox[];
   others: Inbox[];
-  // Writes the event to split (straight to the Store, no turn).
   event: () => Promise<Expected>;
-  // Writes, between turns, events of the same kind by the same author or owner and by another.
   more: (round: number) => Promise<Expected>;
 };
 
 type Kind = { name: string; fixture: () => Promise<Fixture> };
 
-// A message as `<stream> <event> <id>`: the status id, a delete's id, a notification's id, or a conversation's last
-// status id; `notifications_merged` has none.
 function key(m: StreamMessage): string {
   const stream = (m.stream ?? []).join(" ");
   if (m.event === "delete") {
@@ -72,25 +53,20 @@ function key(m: StreamMessage): string {
   return `${stream} ${m.event} ${id}`;
 }
 
-// The events left on a socket (an echo's error is not one), as keys.
 const sent = (inbox: Inbox) => inbox.rest().flatMap((m) => (m.event === undefined ? [] : [key(m)]));
 
-// A turn, as the cron's or a continuation's request to the Store's own stub, awaited until it ends.
 async function turn(h: ApiHarness): Promise<void> {
   const response = await h.store.fetch("https://store.internal/stream/turn", { method: "POST" });
   await response.body?.cancel();
 }
 
-// Whether the fan-out's position is at the journal's head (what the drain barrier waits for).
 function caughtUp(h: ApiHarness): Promise<boolean> {
   return runInDurableObject(h.store, (_instance, state) => streamCaughtUp.run(state.storage.sql, undefined));
 }
 
-// Ids for rows written straight to the Store (each fixture has a Store of its own).
 let nextId = 300000000000000000n;
 const newId = () => String(nextId++);
 
-// `count` local accounts (ids `<prefix>` then 17 digits), each with the token `split-<id>` (`scopes`).
 async function accounts(h: ApiHarness, count: number, prefix: string, scopes = "read"): Promise<string[]> {
   await sql(
     h.store,
@@ -117,7 +93,6 @@ async function accounts(h: ApiHarness, count: number, prefix: string, scopes = "
   return ids;
 }
 
-// The listeners of a kind: `receivers` of them receive, and one in five, interleaved by account id, does not.
 function roles(receivers: number): boolean[] {
   let total = receivers;
   while (total - Math.floor(total / 5) < receivers) {
@@ -126,7 +101,6 @@ function roles(receivers: number): boolean[] {
   return Array.from({ length: total }, (_, i) => i % 5 !== 4);
 }
 
-// A socket of `id` with each subscription sent; in effect once echoed (opened).
 async function socket(h: ApiHarness, id: string, subscriptions: Record<string, string>[]): Promise<Inbox> {
   const inbox = await connect(h, `split-${id}`);
   for (const subscription of subscriptions) {
@@ -135,7 +109,6 @@ async function socket(h: ApiHarness, id: string, subscriptions: Record<string, s
   return inbox;
 }
 
-// Every socket's subscriptions in effect, and the fan-out caught up; what arrived so far is taken.
 async function opened(h: ApiHarness, inboxes: Inbox[]): Promise<void> {
   for (const inbox of inboxes) {
     await echo(inbox);
@@ -146,7 +119,6 @@ async function opened(h: ApiHarness, inboxes: Inbox[]): Promise<void> {
   }
 }
 
-// A public status written straight to the Store (no turn), arrived and published at NOW.
 async function status(
   h: ApiHarness,
   author: string,
@@ -188,7 +160,6 @@ async function follow(h: ApiHarness, viewers: readonly string[], targets: readon
   );
 }
 
-// Each of `viewers` lists `members` in a list of its own; returns the lists' ids, by viewer.
 async function lists(h: ApiHarness, viewers: readonly string[], members: readonly string[]): Promise<string[]> {
   const ids = viewers.map(() => newId());
   for (const [i, viewer] of viewers.entries()) {
@@ -203,7 +174,6 @@ async function lists(h: ApiHarness, viewers: readonly string[], members: readonl
   return ids;
 }
 
-// The sockets of `ids` on `user` and `user:notification`, opened, split by `who` into receivers and others.
 async function notificationListeners(
   h: ApiHarness,
   ids: readonly string[],
@@ -219,15 +189,11 @@ async function notificationListeners(
   return { receivers, others };
 }
 
-// Statuses and edits on `user`, statuses on a list, `public*` and `hashtag*`: one presentation per receiving viewer.
 type StatusKind = {
-  // Each listener's subscriptions, by its index among the receivers and whether it receives.
   subscriptions: (index: number, receives: boolean, list: string) => Record<string, string>[];
-  // The stream a receiver's messages name.
   stream: (index: number, list: string) => string;
   event: "update" | "status.update";
   status: { media?: boolean; tag?: string };
-  // Whether each listener has a list of its own (the list kind's subscription).
   lists?: boolean;
 };
 
@@ -240,8 +206,6 @@ function statusKind(name: string, kind: StatusKind): Kind {
       const who = roles(TURN_BUDGET.presentations + 1);
       const ids = await accounts(h, who.length, "5");
       const receiving = ids.filter((_, i) => who[i]);
-      // Receivers follow both authors (and, for a list kind, list them); the others follow nobody (and their lists are
-      // empty).
       await follow(h, receiving, [author.id, other.id]);
       const listIds = kind.lists === true ? await lists(h, ids, []) : ids.map(() => "");
       if (kind.lists === true) {
@@ -257,8 +221,6 @@ function statusKind(name: string, kind: StatusKind): Kind {
           }
         }
       }
-      // An edit's statuses, written before any socket opens (nothing is journaled for them): the author's one a case
-      // (edited again between turns), another's one a round.
       const pool = { author: [] as string[], other: [] as string[] };
       if (kind.event === "status.update") {
         for (let i = 0; i < CASES; i++) {
@@ -311,7 +273,6 @@ function statusKind(name: string, kind: StatusKind): Kind {
             const another = await status(h, other.id, kind.status);
             return merge(expected(own), expected(another));
           }
-          // The status being sent edited again, and another author's.
           const again = await edit(current);
           const another = await edit(pool.other[round]!);
           return merge(expected(again), expected(another));
@@ -345,7 +306,6 @@ const KINDS: Kind[] = [
     status: {},
     lists: true,
   }),
-  // A local status with media goes on `public` and `public:local:media`, not on `public:remote`.
   statusKind("update on public and public:local:media", {
     subscriptions: (i, receives) =>
       receives ? [{ stream: i % 2 === 0 ? "public" : "public:local:media" }] : [{ stream: "public:remote" }],
@@ -363,8 +323,6 @@ const KINDS: Kind[] = [
     status: { tag: "cats" },
   }),
   {
-    // One event per notification: the split is of the batch, one notification for each of more receivers than a
-    // turn presents, each sent on `user` and `user:notification`.
     name: "notification on user and user:notification",
     fixture: async () => {
       const h = await community(["author", "other"]);
@@ -372,8 +330,6 @@ const KINDS: Kind[] = [
       const who = roles(TURN_BUDGET.presentations + 1);
       const ids = await accounts(h, who.length, "5");
       const receiving = ids.filter((_, i) => who[i]);
-      // The statuses the mentions are of, written before any socket opens: the author's one a case and one a round,
-      // another's one a round.
       const pool = { author: [] as string[], other: [] as string[] };
       for (let i = 0; i < CASES + ROUNDS; i++) {
         pool.author.push(await status(h, author.id));
@@ -408,8 +364,6 @@ const KINDS: Kind[] = [
     },
   },
   {
-    // One event per transition, of one unit, its account's, sent on `user` and `user:notification`: no presentation,
-    // a token check each. A batch of `perAccount` transitions for each receiver is more units than a turn's checks.
     name: "notifications_merged on user and user:notification",
     fixture: async () => {
       const h = await community(["alice"]);
@@ -419,7 +373,6 @@ const KINDS: Kind[] = [
       const perAccount = Math.ceil(TURN_BUDGET.checks / receiving.length);
       const { receivers, others } = await notificationListeners(h, ids, who);
       const both = ["user notifications_merged", "user:notification notifications_merged"];
-      // `count` transitions of each receiver (by index), journaled as notification-requests.ts does (streamMerged).
       const transitions = async (counts: Map<number, number>): Promise<Expected> => {
         await runInDurableObject(h.store, (_instance, state) => {
           const db = new Db(state.storage.sql);
@@ -438,7 +391,6 @@ const KINDS: Kind[] = [
         receivers,
         others,
         event: () => transitions(new Map(receiving.map((_, i) => [i, perAccount]))),
-        // The last receiver's (whose transitions the split leaves unsent), and the first's.
         more: () =>
           transitions(
             new Map([
@@ -450,8 +402,6 @@ const KINDS: Kind[] = [
     },
   },
   {
-    // One event per owner with at most CONVERSATIONS_PER_TURN changes: owners enough that their changes are more than
-    // a turn presents, so the last owner's event is split.
     name: "conversation on direct",
     fixture: async () => {
       const h = await community(["alice"]);
@@ -461,10 +411,8 @@ const KINDS: Kind[] = [
       for (const id of ids.slice(0, owners)) {
         receivers.push(await socket(h, id, [{ stream: "direct" }]));
       }
-      // An account on `direct` with no conversation.
       const others = [await socket(h, ids[owners]!, [{ stream: "direct" }])];
       await opened(h, [...receivers, ...others]);
-      // `count` new conversations of each owner (by index), each from a direct status of its own.
       const changed = async (counts: Map<number, number>): Promise<Expected> => {
         const statuses = new Map<number, string[]>();
         for (const [owner, count] of counts) {
@@ -491,8 +439,6 @@ const KINDS: Kind[] = [
         });
         return receivers.map((_, i) => (statuses.get(i) ?? []).map((id) => `direct conversation ${id}`));
       };
-      // Per round, a share of an event's changes for the owner whose event is split (the last) and for the first:
-      // all the rounds' changes fit one event's, should they join one.
       const perRound = Math.floor(CONVERSATIONS_PER_TURN / ROUNDS);
       return {
         h,
@@ -510,8 +456,6 @@ const KINDS: Kind[] = [
     },
   },
   {
-    // A delete's units are the status and each captured boost for each viewer, on `user` and the viewer's list, two
-    // checks each and no presentation: viewers enough that their units' checks are more than a turn's.
     name: "delete of a status and of a boost on user and list",
     fixture: async () => {
       const h = await community(["author", "other"]);
@@ -523,7 +467,6 @@ const KINDS: Kind[] = [
       const boosters = await accounts(h, boosts, "6", "read write");
       await follow(h, receiving, [author.id, other.id, ...boosters]);
       const listIds = await lists(h, receiving, [author.id, other.id, ...boosters]);
-      // The others: every author and booster blocks them, so none is captured for them.
       await sql(
         h.store,
         `INSERT INTO blocks (account_id, target_account_id)
@@ -531,8 +474,6 @@ const KINDS: Kind[] = [
         JSON.stringify([author.id, other.id, ...boosters]),
         JSON.stringify(ids.filter((_, i) => !who[i])),
       );
-      // Written before any socket opens: a status boosted by every booster for each case, the author's statuses
-      // without boosts, and another's status boosted by every booster (one boost undone per round).
       const boosted: { status: string; boosts: string[] }[] = [];
       for (let i = 0; i < CASES; i++) {
         const id = await status(h, author.id);
@@ -564,9 +505,6 @@ const KINDS: Kind[] = [
         (who[i] ? receivers : others).push(inbox);
       }
       await opened(h, [...receivers, ...others]);
-      // A delete as the API makes it (deleteStatus, unreblog: the capture, then the rows go, a status's boosts
-      // with it in its job's rounds), in transactions of the Store's, which start no turn. The units are `deleted` (the
-      // status, then its boosts), and none of their rows is left when the fan-out starts.
       const remove = async (
         operation: typeof deleteStatus | typeof unreblog,
         token: string,
@@ -590,7 +528,6 @@ const KINDS: Kind[] = [
           ),
         );
         expect(result).toMatchObject({ status: "ok", value: { status: "ok" } });
-        // An original's job removes it and its boosts, each round a transaction of the Store's too.
         await runInDurableObject(h.store, (_instance, state) => {
           for (let round = 0; round < 100; round++) {
             const savepoint = <T>(fn: () => T): T => state.storage.transactionSync(fn);
@@ -620,7 +557,6 @@ const KINDS: Kind[] = [
           const next = boosted.shift()!;
           return remove(deleteStatus, author.token, next.status, [next.status, ...next.boosts]);
         },
-        // The author deletes another status; a booster undoes its boost of another's.
         more: async (round) =>
           merge(
             await remove(deleteStatus, author.token, plain[round]!, [plain[round]!]),
@@ -646,8 +582,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
 
   afterEach(async ({ task }) => {
     STREAM_FAULTS.dropContinuation = null;
-    // A failed case may leave a fan-out that never reaches the head, with the barrier asking for turns: the object is
-    // reset, which ends both, so the cases after it are not starved.
     if (task.result?.state === "fail") {
       await runInDurableObject(f.h.store, (_instance, state) => state.abort("the case failed")).catch(() => {});
     }
@@ -658,8 +592,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
 
   const all = () => [...f.receivers, ...f.others];
 
-  // Each receiver got exactly what it expects, in order, and the others nothing, after the drain barrier; then a
-  // further drain runs no turn and sends nothing.
   async function exactly(expected: Expected): Promise<void> {
     const { turns } = await barrier(expected);
     expect(f.receivers.map(sent)).toEqual(expected);
@@ -669,8 +601,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
     expect(f.others.map(sent)).toEqual(f.others.map(() => []));
   }
 
-  // The drain barrier, failed as soon as a socket is sent more than it expects: a re-send that goes on would keep
-  // the barrier from returning.
   async function barrier(expected: Expected): Promise<{ turns: number }> {
     let fail: (error: Error) => void = () => {};
     const overrun = new Promise<never>((_, reject) => {
@@ -688,7 +618,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
     });
     try {
       const drain = drained(f.h, ...all());
-      // Once the overrun failed the case, the barrier is ended by the object's reset (afterEach).
       drain.catch(() => {});
       return await Promise.race([drain, overrun]);
     } finally {
@@ -698,8 +627,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
     }
   }
 
-  // After a turn: what arrived is a prefix of what must arrive, on every socket; returns how many receivers have all
-  // of `event`.
   async function arrived(expected: Expected, event: Expected): Promise<number> {
     for (const inbox of all()) {
       await echo(inbox);
@@ -712,8 +639,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
     return f.receivers.filter((inbox, i) => sent(inbox).length >= event[i]!.length).length;
   }
 
-  // With continuations dropped, turns until the position is at the journal's head, what arrived a prefix of what must
-  // arrive after each; then continuations are restored.
   async function settle(expected: Expected): Promise<void> {
     let turns = 0;
     while (!(await caughtUp(f.h)) && turns < SETTLE_TURNS) {
@@ -746,7 +671,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
     const event = await f.event();
     let expected = event;
     await turn(f.h);
-    // The turn left work, and the event was split: some receivers have it, some not yet.
     expect(dropped).toBe(1);
     const first = await arrived(expected, event);
     expect(first).toBeGreaterThan(0);
@@ -770,7 +694,6 @@ describe.each(KINDS)("$name split across turns", (kind) => {
     const first = await arrived(event, event);
     expect(first).toBeGreaterThan(0);
     expect(first).toBeLessThan(f.receivers.length);
-    // No continuation runs: the object is evicted, and the cron's turns go on from the persisted position.
     await evictDurableObject(f.h.store);
     let done = false;
     for (let cron = 0; !done && cron < CRON_TURNS; cron++) {
@@ -783,15 +706,12 @@ describe.each(KINDS)("$name split across turns", (kind) => {
   });
 });
 
-// RES-6: a turn is charged each presented payload's UTF-8 bytes, the measure of STREAM_LIMITS.payloadBytes, and starts
-// a unit only while UNIT_WORST is left; a unit is charged whole after it is presented, sent or skipped. The payloads
-// are payload-fills.ts's plain fill (mostly characters past U+07FF, which UTF-16 counts at a half to a third).
+// RES-6.
 describe("the turn's payload budget", () => {
   afterEach(() => {
     STREAM_FAULTS.dropContinuation = null;
   });
 
-  // The units a turn starts for payloads of these bytes, in order: each while what is left covers UNIT_WORST.
   function started(payloads: readonly number[]): number {
     let left = TURN_BUDGET.bytes;
     let units = 0;
@@ -805,8 +725,6 @@ describe("the turn's payload budget", () => {
     return units;
   }
 
-  // alice with the plain fill's profile, her S1 with four ASCII descriptions at their length, sent to whoever listens;
-  // and the media of more such statuses, described, so that later writes start no turn.
   async function author(h: ApiHarness & { users: Record<"alice", User> }, statuses: number) {
     const { alice } = h.users;
     await fillProfile(h, alice, FILLS.plain);
@@ -833,7 +751,6 @@ describe("the turn's payload budget", () => {
     }
     const frames = inboxes.flatMap((inbox) => inbox.rest().filter((m) => m.event === "update"));
     const bytes = frames.map((m) => utf8Length(JSON.stringify(m.payload)));
-    // Every viewer is presented the same payload; counted in UTF-16 code units, the turn would start more units.
     const payload = bytes[0]!;
     expect(bytes).toEqual(frames.map(() => payload));
     expect(frames.map((m) => key(m))).toEqual(frames.map(() => `public:local update ${quote}`));
@@ -860,18 +777,12 @@ describe("the turn's payload budget", () => {
     ).toEqual(inboxes.map(() => [`public:local update ${quote}`]));
   }, 120_000);
 
-  // A turn nearly spent by plain events still starts a unit while UNIT_WORST.bytes is left; the event whose payload
-  // passes STREAM_LIMITS.payloadBytes (a quote whose eight descriptions are control characters) is presented, charged
-  // whole and skipped, which ends the turn; a small status written after it waits for the next turn. The turn's charge
-  // stays within its hard bound (18,727,856 bytes: test/status-bounds.test.ts, "the most a turn presents").
   it("charges a skipped unit whole and starts no unit after it, within the turn's hard bound", async () => {
     const h = await community(["alice"]);
     const [viewer] = await accounts(h, 1, "4");
     const inbox = await socket(h, viewer!, [{ stream: "public:local" }]);
     const { alice } = h.users;
     await fillProfile(h, alice, FILLS.plain);
-    // The statuses quoted, and one of each shape to measure: a quote and a single status of ASCII descriptions, and a
-    // small status (its text one word, the profile the most of it).
     const ordinary = await describedMedia(h, alice, Array.from({ length: 3 }, () => described("a")).flat());
     const controlled = await describedMedia(h, alice, described("\u0001"));
     const quoted = await writeFilled(h, alice, FILLS.plain, ordinary.slice(0, MAX_STATUS_MEDIA));
@@ -881,19 +792,13 @@ describe("the turn's payload budget", () => {
     const plain = await status(h, alice.id);
     await h.store.streamTick(BUILD);
     await opened(h, [inbox]);
-    // The stream presents a status as REST does ("sends a public status ... as REST presents it to the viewer").
     const presented = async (id: string) =>
       utf8Length(JSON.stringify(await (await h.request(`/api/v1/statuses/${id}`, bearer(`split-${viewer}`))).text()));
     const quotePayload = await presented(quoting);
     const singlePayload = await presented(single);
     const smallPayload = await presented(plain);
-    // The oversized event: a quote whose eight descriptions take 7 bytes a character, not 1.
     const oversized = quotePayload + 2 * MAX_STATUS_MEDIA * (7 - 1) * MAX_MEDIA_DESCRIPTION_LENGTH;
     expect(oversized).toBeGreaterThan(STREAM_LIMITS.payloadBytes);
-    // Quotes, then single statuses, then small ones, until what is left covers UNIT_WORST.bytes and not the oversized
-    // payload: a small status is narrower than that window, so the last shape always lands in it. The counts the writes
-    // add (alice's statuses, the quoted status's quotes) lengthen each payload by a few bytes, so the turn is checked
-    // below by what the payloads measure once everything is written.
     expect(smallPayload).toBeLessThan(oversized - UNIT_WORST.bytes);
     const plan: ("quote" | "single" | "small")[] = [];
     let left = TURN_BUDGET.bytes;
@@ -909,7 +814,6 @@ describe("the turn's payload budget", () => {
     }
     expect(left).toBeGreaterThanOrEqual(UNIT_WORST.bytes);
     expect(left).toBeLessThan(oversized);
-    // Media for the quotes and single statuses, which come first in the plan.
     const media = await describedMedia(
       h,
       alice,
@@ -929,7 +833,6 @@ describe("the turn's payload budget", () => {
     }
     const skipped = await writeFilled(h, alice, FILLS.plain, controls, quotedControls);
     const small = await status(h, alice.id);
-    // Measured once everything is written: no turn has run since (the writes go straight to the Store).
     const measuredWritten = await Promise.all(written.map((id) => presented(id)));
     const skippedPayload = await presented(skipped);
     expect(skippedPayload).toBeGreaterThan(STREAM_LIMITS.payloadBytes);
@@ -944,8 +847,6 @@ describe("the turn's payload budget", () => {
       expect(
         warn.mock.calls.filter(([entry]) => (entry as { event?: string })?.event === "kopje.stream.payload-skipped"),
       ).toHaveLength(1);
-      // What the sent units left covers UNIT_WORST.bytes, so the oversized unit starts, and not its payload, so it
-      // crosses the turn's bytes; charged whole, it ends the turn within the hard bound.
       const leftAfterSent = TURN_BUDGET.bytes - sent.reduce((sum, bytes) => sum + bytes, 0);
       expect(leftAfterSent).toBeGreaterThanOrEqual(UNIT_WORST.bytes);
       expect(leftAfterSent).toBeLessThan(skippedPayload);
@@ -963,17 +864,11 @@ describe("the turn's payload budget", () => {
   }, 120_000);
 });
 
-// RES-6: a unit's frames are grouped by the stream as each client named it. Each stream's envelope is made and sent to
-// every socket subscribed with that name before the next is made, so the sends of one envelope are one run and the
-// isolate holds one at a time; a hashtag stream echoes the tag as its socket sent it, so the 16 spellings of one tag
-// on 16 sockets of one account are 16 envelopes, one to each. The server sockets' sends are read through
-// WebSocket.prototype.send (the Store shares the test's isolate).
+// RES-6.
 describe("a unit's envelopes", () => {
   it("sends each stream's envelope in one run, echoing each socket's own spelling of its tag once", async () => {
     const h = await community(["alice"]);
     const [viewer] = await accounts(h, 1, "5");
-    // The 16 spellings of "cats" by letter case, one a socket; the first two sockets also take public:local, before
-    // their hashtag.
     const spellings = Array.from({ length: STREAM_LIMITS.socketsPerAccount }, (_, i) =>
       [..."cats"].map((c, bit) => ((i >> bit) & 1 ? c.toUpperCase() : c)).join(""),
     );
@@ -997,11 +892,9 @@ describe("a unit's envelopes", () => {
     } finally {
       send.mockRestore();
     }
-    // Each socket received its own spelling once, and public:local where it subscribed.
     expect(inboxes.map((inbox) => inbox.rest().map((m) => key(m)))).toEqual(
       spellings.map((tag, i) => [...(i < 2 ? [`public:local update ${id}`] : []), `hashtag ${tag} update ${id}`]),
     );
-    // 18 sends of 17 envelopes, each envelope's sends one run: public:local's two, and each spelling's.
     expect(frames).toHaveLength(STREAM_LIMITS.socketsPerAccount + 2);
     const runs = frames.filter((text, i) => i === 0 || text !== frames[i - 1]);
     expect(new Set(runs).size).toBe(runs.length);
@@ -1012,9 +905,6 @@ describe("a unit's envelopes", () => {
     );
   }, 120_000);
 
-  // A send that throws closes, with 1011, every socket of the unit left short of its frames, the one it was sent to
-  // included, and leaves open those sent all of theirs: X takes public:local, Y public:local and the hashtag, Z the
-  // hashtag, and the hashtag envelope's first send throws.
   it("closes the sockets a failed send leaves short of their frames, and only those", async () => {
     const h = await community(["alice"]);
     const [viewer] = await accounts(h, 1, "6");
@@ -1023,7 +913,6 @@ describe("a unit's envelopes", () => {
     const z = await socket(h, viewer!, [{ stream: "hashtag", tag: "cats" }]);
     await opened(h, [x, y, z]);
     const id = await status(h, h.users.alice.id, { tag: "cats" });
-    // The runtime's send, called with each server socket as its receiver.
     const original = Reflect.get(WebSocket.prototype, "send");
     let thrown = 0;
     const send = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, message) {
@@ -1045,7 +934,6 @@ describe("a unit's envelopes", () => {
       send.mockRestore();
       warn.mockRestore();
     }
-    // Each close code, or null if the socket is still open after 10 s (the timer cleared either way).
     const closed = async (inbox: Inbox) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

@@ -1,30 +1,17 @@
-// Quote requests, approvals and revocation between one local account L and one Mastodon account R, as two reference
-// models in plain TypeScript (test/quote-lifecycle.test.ts drives the Store and the API against them):
-//
-// - QuotePolicy: Kopje's documented rules (docs/visibility.md R35 and R36, docs/threat-model.md VIS-28, ID-6, ID-7,
-//   NET-2), written from the docs and never from src/ (only types are imported): the statuses and their quote
-//   policies, the quotes with their states, authorizations and stamps, the requests answered, the revocations and
-//   retractions, the quote notifications and silent mentions, and Kopje's outstanding intents for R in their lane.
-//   A rule the code follows that the docs do not state yet cites #1784 as G1-G8; a suspected defect is never
-//   policy.
-// - QuotePeer: R's server, Mastodon v4.7.5, written from its source (each rule cites the file and line it models),
-//   applying the bytes Kopje confirmed, each with the inbox it reached, and sending back what Mastodon would.
-// - The quiescence relation (live-accepted, stamps) and the exception predicates of the accepted risks X1, X2 and X3,
-//   each a pure function of the run's event log, so that a trace with one causal event deleted can be checked.
-//
+// Reference models for test/quote-lifecycle.test.ts, between one local account L and one Mastodon account R:
+// - QuotePolicy: Kopje's documented rules (R35, R36, VIS-28, ID-6, ID-7, NET-2), written from the docs and never from
+//   src/ (only types are imported). A rule the code follows that the docs do not state yet cites #1784 as G1-G8.
+// - QuotePeer: Mastodon v4.7.5, each rule citing the file and line it models.
+// - The quiescence relation and the accepted risks X1, X2 and X3, pure functions of the run's event log.
 // A change to a quote rule in docs/visibility.md or docs/threat-model.md changes this file with it.
 
 import type { QuoteState } from "../src/domain/quotes";
-
-// ---------------------------------------------------------------------------------------------------------------
-// Shared vocabulary
-// ---------------------------------------------------------------------------------------------------------------
 
 export const PUBLIC = "https://www.w3.org/ns/activitystreams#Public";
 
 // NET-2: "the POST timeout (30 s) is shorter than the lease (60 s)".
 export const LEASE_MS = 60_000;
-// The most attempts a delivery gets: a run that reaches it has failed its eventual-delivery assumption (AC-6).
+// A run that reaches it has failed its eventual-delivery assumption.
 export const ATTEMPTS_BOUND = 15;
 
 export type LocalPolicy = "public" | "followers" | "nobody";
@@ -35,7 +22,6 @@ export type QuoteApproval = "automatic" | "manual" | "unknown" | "denied";
 
 const NONE: Half = { public: false, followers: false, following: false, unsupported: false };
 
-// A Note as the peer writes it (and Kopje's Worker would parse it): its quote and its interactionPolicy.canQuote.
 export type PeerNote = {
   uri: string;
   author: string;
@@ -46,8 +32,7 @@ export type PeerNote = {
 
 export type AnswerRef = { id: string | null; type: string | null; object: string | null };
 
-// What R's server (or, in the policy-only property, another remote actor) sends Kopje, as the Worker hands it to the
-// Store. personal: delivered to L's personal inbox (the Store's recipient).
+// personal: delivered to L's personal inbox.
 export type Msg =
   | { type: "Create"; id: string; note: PeerNote }
   | { type: "Update"; id: string; note: PeerNote }
@@ -59,9 +44,7 @@ export type Msg =
 
 export type Sent = { seq: number; from: string; personal: boolean; msg: Msg };
 
-// docs/visibility.md R36, the policy part: `automatic` when the automatic half allows public, or followers and the
-// quoter follows the author, or following and the author follows the quoter; `manual` from the manual half likewise;
-// `unknown` when either half is unsupported; `denied` otherwise.
+// R36, the policy part.
 export function policyAnswer(policy: StoredPolicy, quoterFollows: boolean, authorFollows: boolean): QuoteApproval {
   const allows = (h: Half) => h.public || (h.followers && quoterFollows) || (h.following && authorFollows);
   if (allows(policy.automatic)) {
@@ -73,7 +56,7 @@ export function policyAnswer(policy: StoredPolicy, quoterFollows: boolean, autho
   return policy.automatic.unsupported || policy.manual.unsupported ? "unknown" : "denied";
 }
 
-// Api::InteractionPoliciesConcern: a local author's choice as stored (the automatic half only).
+// Mastodon's Api::InteractionPoliciesConcern: the automatic half only.
 export function localStored(name: LocalPolicy): StoredPolicy {
   return {
     automatic: { ...NONE, public: name === "public", followers: name === "followers" },
@@ -81,9 +64,7 @@ export function localStored(name: LocalPolicy): StoredPolicy {
   };
 }
 
-// StatusParser#quote_policy as docs/visibility.md R36 describes Kopje storing it: each listed URI sets the public,
-// followers or following flag (the collections the author's stored actor document names), the author itself adds
-// nothing, and anything else is unsupported.
+// R36: StatusParser#quote_policy as Kopje stores it.
 export function parsedStored(author: string, policy: { automatic: string[]; manual: string[] } | null): StoredPolicy {
   if (policy === null) {
     return { automatic: NONE, manual: NONE };
@@ -106,38 +87,26 @@ export function parsedStored(author: string, policy: { automatic: string[]; manu
   return { automatic: half(policy.automatic), manual: half(policy.manual) };
 }
 
-// NoteSerializer#interaction_policy (note_serializer.rb:234-248; the flags, interaction_policy.rb:4-38): the
-// collections its automatic choice names, or the author alone when it names none; Mastodon 4.7 sends no manual half.
+// Mastodon's NoteSerializer#interaction_policy (note_serializer.rb:234-248; interaction_policy.rb:4-38); 4.7 sends no
+// manual half.
 export function mastodonCanQuote(author: string, name: LocalPolicy): { automatic: string[]; manual: string[] } {
   const named = [...(name === "public" ? [PUBLIC] : []), ...(name === "followers" ? [`${author}/followers`] : [])];
   return { automatic: named.length > 0 ? named : [author], manual: [] };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The event log the exception predicates read
-// ---------------------------------------------------------------------------------------------------------------
-
 export type Event =
-  // Kopje's delivery steps, by lease token (the attempt), for the intent `seq`.
   | { k: "claim"; token: string; seq: number; type: string; subject: string }
   | { k: "confirm"; token: string }
   | { k: "transmit"; token: string; reached: boolean }
   | { k: "complete"; token: string; ok: boolean }
   | { k: "expired"; token: string }
-  // The peer: a copy of Kopje's QuoteRequest `request` processed, from attempt `token`; its answer; a revoke of L's
-  // quote (by its quoting uri) and the state it held then; a policy change of R's status.
   | { k: "peerCopy"; request: string; token: string }
   | { k: "peerAnswer"; request: string; answer: "Accept" | "Reject"; stamp: string | null; msg: number }
   | { k: "peerRevoke"; quoting: string; state: QuoteState; stamp: string; msg: number }
   | { k: "peerPolicy"; status: string }
-  // Kopje received the peer's message `msg` and answered `reason`.
   | { k: "kopje"; msg: number; type: Msg["type"]; reason: string };
 
 export type Logged = Event & { n: number };
-
-// ---------------------------------------------------------------------------------------------------------------
-// QuotePolicy
-// ---------------------------------------------------------------------------------------------------------------
 
 export type Who = "L" | "R" | "F" | "X";
 
@@ -147,11 +116,9 @@ export type KStatus = {
   author: Who;
   visibility: "public" | "unlisted" | "private" | "direct";
   policy: StoredPolicy;
-  // A local status's DELETE withdraws it at once and its job removes it; a remote status's Delete removes it within
-  // the Delete in this world (docs/threat-model.md RES-6: the first batch runs in the Delete).
+  // RES-6: a remote status's Delete runs its first batch within the Delete.
   withdrawn: boolean;
   boost: boolean;
-  // The status a boost boosts (by label).
   of?: string;
 };
 
@@ -169,23 +136,17 @@ export type IntentType = "Create" | "QuoteRequest" | "Update" | "Delete" | "Acce
 export type Intent = {
   seq: number;
   type: IntentType;
-  // What the activity is about (NET-2, G1): a status's uri for its Create, Update and Delete; a QuoteRequest's own id;
-  // an Accept's stamp; a Reject's request id; a stamp's Delete (L's revoke, or R's forwarded) the stamp. Kopje's own
-  // stamps are named by the authorization's label (`stamp:a1`).
+  // NET-2, G1. Kopje's own stamps are named by the authorization's label (`stamp:a1`).
   subject: string;
   retracts: boolean;
   superseded: boolean;
-  // Rows to R's lane still to deliver, bound to the Store's count when the intent is first seen (row counts belong to
-  // VIS-2 and VIS-3); null before. A local status's Delete has none until its job stages it.
+  // Row counts belong to VIS-2 and VIS-3; null before the intent is first seen.
   rows: number | null;
   staged: boolean;
-  // The order of its rows in the lane, as the policy recorded the intent: a staged Delete's rows come when its job
-  // writes them, the Deletes one job round stages together as one group (NET-2, VIS-3).
+  // NET-2, VIS-3: the Deletes one job round stages together are one group.
   rowOrder: number;
-  // Within such a group only, the order the Store wrote them in (the job's business, not the policy's).
+  // The job's business, not the policy's.
   tie?: number;
-  // A local quoting status's Create or Update: the stamp its Note carries (quoteAuthorization), null for none (C13,
-  // C14); undefined for any other activity.
   stamp?: string | null;
 };
 
@@ -196,21 +157,17 @@ type Removal = { label: string };
 export class QuotePolicy {
   readonly statuses = new Map<string, KStatus>();
   readonly quotes = new Map<string, KQuote>();
-  // quote_revocations: Kopje's retired authorizations (by label) and the remote stamps revoked, as `actor uri` (a
-  // revocation is the actor's alone, ID-6).
+  // ID-6: a revocation is the actor's alone.
   readonly revocations = new Set<string>();
-  // The remote uris recorded as retracted (ID-7), as `actor uri`: deleted statuses and stamps' Deletes.
+  // ID-7.
   readonly retracted = new Set<string>();
-  // quote_requests: each answered request id, with its instrument's uri, its quoted status and when.
   readonly answered = new Map<string, { actor: string; instrument: string; quoted: string; at: number; n: number }>();
-  // L's quote notifications, by the quoting status's label; silent mentions as `quoting>account`.
   readonly notifications = new Set<string>();
   readonly mentions = new Set<string>();
   readonly lane: Intent[] = [];
   head: Head | null = null;
-  // The attempts of the head row so far.
   attempts = 0;
-  // Statuses (by label) whose Create was delivered to R's server (outbound_receipts, by lane origin).
+  // outbound_receipts, by lane origin.
   readonly receipts = new Set<string>();
   readonly removals: Removal[] = [];
   private seq = 0;
@@ -222,7 +179,7 @@ export class QuotePolicy {
     readonly lUri: string,
     readonly rUri: string,
     readonly follows: { lr: boolean; rl: boolean },
-    // Other remote actors of the policy-only property, by uri, and whom each follows (`lr`: L follows it).
+    // Other remote actors of the policy-only property.
     readonly others: Map<string, { who: Who; lr: boolean; rl: boolean }> = new Map(),
   ) {}
 
@@ -240,7 +197,6 @@ export class QuotePolicy {
     return [...this.others].find(([, o]) => o.who === who)?.[0] ?? `unknown ${who}`;
   }
 
-  // L follows `who`, and `who` follows L.
   private lFollows(who: Who): boolean {
     return who === "R" ? this.follows.lr : [...this.others.values()].some((o) => o.who === who && o.lr);
   }
@@ -265,9 +221,7 @@ export class QuotePolicy {
     return [...this.quotes.values()].filter((q) => q.quoted === label && q.state === "accepted").length;
   }
 
-  // ---- The lane (NET-2) ----
-
-  // NET-2: a lane is (actor, inbox origin); everything L sends R's server is one lane, delivered in order of its rows.
+  // NET-2: a lane is (actor, inbox origin), delivered in order of its rows.
   private promote(now: number): void {
     if (this.head === null && this.headIntent() !== undefined) {
       this.head = { kind: "pending", dueAt: now };
@@ -275,22 +229,18 @@ export class QuotePolicy {
     }
   }
 
-  // The intent whose row is the lane's first: rows are ordered as they were written (a job writes a staged Delete's
-  // rows, VIS-3), which the Store shows when they are (bind).
+  // VIS-3: a job writes a staged Delete's rows.
   headIntent(): Intent | undefined {
     return this.lane
       .filter((i) => (i.rows === null ? !i.staged : i.rows > 0))
       .toSorted((a, b) => a.rowOrder - b.rowOrder || (a.tie ?? 0) - (b.tie ?? 0))[0];
   }
 
-  // AC-4: the intents recorded before `intent` (whatever their subject, superseded ones included: their rows are still
-  // sent) that still hold a row in the lane when a row of `intent` is claimed.
   overtaken(intent: Intent): Intent[] {
     return this.lane.filter((i) => i !== intent && i.rowOrder < intent.rowOrder && (i.rows ?? 0) > 0);
   }
 
-  // NET-2 and G1: a retraction marks every earlier activity about its subject superseded (an operator's retry of it
-  // is refused, its queued rows are still sent); an Update marks earlier Updates of its status only.
+  // NET-2, G1: an operator's retry of a superseded activity is refused, its queued rows are still sent.
   private record(
     now: number,
     input: {
@@ -323,12 +273,9 @@ export class QuotePolicy {
     return intent;
   }
 
-  // docs/threat-model.md NET-2 (an Update of a status goes alone to a server known to have it, by a delivered
-  // Create's receipt; any other server gets a Create of the current version and then the Update, which replace the
-  // Creates and Updates of the status still waiting for it there).
+  // NET-2.
   private recordUpdate(now: number, label: string): void {
     const subject = this.statuses.get(label)!.uri;
-    // The Note carries the stamp of its own accepted quote of a status still there, and no stamp otherwise.
     const q = this.quotes.get(label);
     const target = q?.quoted == null ? undefined : this.statuses.get(q.quoted);
     const stamp = !q?.local ? undefined : q.state === "accepted" && target?.withdrawn === false ? q.approvalUri : null;
@@ -361,19 +308,15 @@ export class QuotePolicy {
     this.promote(now);
   }
 
-  // A local status's Create to its followers (R, when R follows L).
   recordCreate(now: number, label: string): void {
     this.record(now, { type: "Create", subject: this.statuses.get(label)!.uri });
   }
 
-  // A local boost's Announce to L's followers (R, when R follows L), about the boost itself.
   recordAnnounce(now: number, subject: string): void {
     this.record(now, { type: "Announce", subject });
   }
 
-  // The intents the Store shows, bound in order: an intent whose rows are seen for the first time takes the Store's
-  // row count (row counts belong to VIS-2 and VIS-3, not to this policy), and its first row's place only to order the
-  // Deletes of one job round among themselves.
+  // Row counts belong to VIS-2 and VIS-3, not to this policy.
   bind(rows: readonly { rows: number; first: number | null }[], now: number): void {
     this.lane.forEach((intent, i) => {
       const seen = rows[i];
@@ -385,7 +328,6 @@ export class QuotePolicy {
     this.promote(now);
   }
 
-  // A claim leases the lane's head row once it is due (an expired lease is due again).
   claim(now: number, token: string): { leased: Intent | null; gaveUp: boolean } {
     const head = this.headIntent();
     if (this.head === null || head === undefined) {
@@ -407,8 +349,7 @@ export class QuotePolicy {
     return this.head?.kind === "leased" && this.head.token === token ? this.headIntent() : undefined;
   }
 
-  // Confirmation and completion require the current lease token (NET-2). A superseded intent is still sent (G1): only
-  // follow answers are dropped, and this world has none.
+  // NET-2, G1. Only follow answers are dropped, and this world has none.
   confirm(token: string): { status: "send"; intent: Intent } | { status: "stale" } {
     const intent = this.leased(token);
     return intent === undefined ? { status: "stale" } : { status: "send", intent };
@@ -441,10 +382,7 @@ export class QuotePolicy {
     return "retry";
   }
 
-  // ---- L's actions through the API ----
-
-  // R36 for L on Kopje's stored view (docs/visibility.md R36): the status is there, not a boost, public or unlisted,
-  // and its policy does not deny L.
+  // R36.
   approvalFor(label: string): QuoteApproval {
     const s = this.statuses.get(label);
     if (s === undefined || s.withdrawn || s.boost || (s.visibility !== "public" && s.visibility !== "unlisted")) {
@@ -456,8 +394,7 @@ export class QuotePolicy {
     return policyAnswer(s.policy, this.lFollows(s.author), this.followsL(s.author));
   }
 
-  // POST /api/v1/statuses {quoted_status_id} (docs/visibility.md R36, VIS-28, G1): 404 when R36 refuses; else a
-  // pending quote with a silent mention of the quoted author, and its Create then its QuoteRequest.
+  // R36, VIS-28, G1.
   postQuote(now: number, label: string, quotedLabel: string, uri: () => string): number {
     if (this.approvalFor(quotedLabel) === "denied") {
       return 404;
@@ -487,8 +424,7 @@ export class QuotePolicy {
     return 200;
   }
 
-  // Whether an activity about L's status `label` reaches R (docs/visibility.md audience: followers, mentions, and the
-  // remote authors of its accepted quotes, VIS-28).
+  // VIS-28.
   private reachesR(label: string): boolean {
     return (
       this.follows.rl ||
@@ -499,9 +435,7 @@ export class QuotePolicy {
     );
   }
 
-  // PUT /api/v1/statuses/:id/interaction_policy (docs/visibility.md R36; G6): 404 when L may not see the status (it
-  // is withdrawn); an unchanged policy records nothing; a change records the status's Update and leaves its accepted
-  // quotes as they are.
+  // R36, G6.
   setPolicy(now: number, label: string, name: LocalPolicy): number {
     const s = this.statuses.get(label);
     if (s === undefined || s.withdrawn) {
@@ -518,7 +452,7 @@ export class QuotePolicy {
     return 200;
   }
 
-  // The requests answered for R's quote `quoting` of `quoted`, oldest first (VIS-28: a revoke sends a Reject of each).
+  // VIS-28: a revoke sends a Reject of each.
   private answeredFor(quoting: string, quoted: string): string[] {
     const status = this.statuses.get(quoting);
     const author = status === undefined ? undefined : this.uriOf(status.author);
@@ -528,10 +462,7 @@ export class QuotePolicy {
       .map(([id]) => id);
   }
 
-  // POST /api/v1/statuses/:id/quotes/:quoting_id/revoke (VIS-28; G5): 404 unless L may see the quoted status and the
-  // quote is there; an accepted quote becomes revoked (its authorization retired) with the signed Delete of its stamp,
-  // a pending one rejected; then a Reject of each request answered for it, after the Delete; anything else records
-  // nothing.
+  // VIS-28, G5.
   revoke(now: number, quotedLabel: string, quoting: string): number {
     const s = this.statuses.get(quotedLabel);
     const q = this.quotes.get(quoting);
@@ -555,7 +486,7 @@ export class QuotePolicy {
     return 200;
   }
 
-  // docs/threat-model.md VIS-28: every way out of accepted retires the authorization (quote_revocations).
+  // VIS-28.
   private retire(q: KQuote): void {
     if (q.authorization !== null) {
       this.revocations.add(q.authorization);
@@ -563,10 +494,7 @@ export class QuotePolicy {
     }
   }
 
-  // DELETE /api/v1/statuses/:id: the status is withdrawn at once (direct, no stamp served, no revoke) and its job
-  // removes it (docs/threat-model.md RES-6). A quoting status's quote ends, pending included, and no answer applies
-  // after that (G4). Its Delete supersedes the status's earlier Create and Updates, not its QuoteRequest (G1), and is
-  // staged by the job.
+  // RES-6, G4, G1.
   deleteStatus(now: number, label: string): number {
     const s = this.statuses.get(label);
     if (s === undefined || s.withdrawn || s.author !== "L") {
@@ -584,10 +512,7 @@ export class QuotePolicy {
     return 200;
   }
 
-  // A job round: each withdrawn local status's Delete is staged to the inboxes that received the status or would
-  // receive it now (docs/threat-model.md VIS-3), then the status is removed; the quoted status's removal detaches its
-  // quotes (docs/visibility.md R35: accepted becomes deleted, its authorization retired; a pending quote stays pending
-  // without a target, G4).
+  // VIS-3, R35, G4.
   jobs(now: number): boolean {
     const removals = this.removals.splice(0);
     const group = ++this.order;
@@ -609,7 +534,7 @@ export class QuotePolicy {
           this.detach(q);
         }
       }
-      // L's boost of it is withdrawn, its Undo to the followers its Announce reached (VIS-3).
+      // VIS-3.
       for (const boost of [...this.statuses.values()].filter((b) => b.boost && b.of === label)) {
         if (this.follows.rl) {
           this.record(now, { type: "Undo", subject: boost.uri, retracts: true });
@@ -641,10 +566,7 @@ export class QuotePolicy {
     this.receipts.delete(label);
   }
 
-  // ---- Stamps and reads ----
-
-  // docs/threat-model.md VIS-28: a stamp is served only for the current authorization of an accepted quote of a local
-  // public or unlisted status not withdrawn, while the quoting status is there; a retired id never again.
+  // VIS-28.
   stampServed(authorization: string): boolean {
     if (this.revocations.has(authorization)) {
       return false;
@@ -664,7 +586,7 @@ export class QuotePolicy {
     return false;
   }
 
-  // ---- Inbound activities (VIS-28, ID-6, ID-7; the reasons are G7) ----
+  // VIS-28, ID-6, ID-7; the reasons are G7.
 
   receive(actor: string, msg: Msg, now: number, personal: boolean): Answer {
     switch (msg.type) {
@@ -674,7 +596,7 @@ export class QuotePolicy {
         return this.accept(actor, msg, now);
       case "Reject":
         return this.reject(actor, msg, now);
-      // ID-6: a Delete names only an object of its actor's origin.
+      // ID-6.
       case "StampDelete":
         return this.originOf(msg.object) === this.originOf(actor)
           ? this.stampDelete(actor, msg, now)
@@ -692,19 +614,17 @@ export class QuotePolicy {
 
   private readonly labels = new Map<string, number>();
 
-  // A label is never reused, removed status or not: the quiescence check keeps every one it allocated.
+  // The quiescence check keeps every label it allocated.
   private nextLabel(prefix: string): string {
     const n = (this.labels.get(prefix) ?? 0) + 1;
     this.labels.set(prefix, n);
     return `${prefix}${n}`;
   }
 
-  // Labels the test gives remote statuses it names (R's quoting statuses are labelled by the peer).
   readonly labelOf = new Map<string, string>();
 
-  // A remote Note stored (docs/visibility.md: a status concerns this instance when it addresses a local account, its
-  // author has local followers, or it was fetched; ID-7: never a retracted one; C17: its quote policy is taken at its
-  // first store). A Note quoting a status stores a pending quote of it (no verification work in this world).
+  // docs/visibility.md: a status concerns this instance when it addresses a local account, its author has local
+  // followers, or it was fetched; ID-7.
   private store(actor: string, note: PeerNote, personal: boolean, fetched: boolean, now: number): Answer {
     if (new URL(note.uri).origin !== new URL(actor).origin) {
       return { applied: false, reason: "foreign-object" };
@@ -715,7 +635,6 @@ export class QuotePolicy {
     if (this.retracted.has(`${actor} ${note.uri}`)) {
       return { applied: false, reason: "retracted" };
     }
-    // A status stored already only gains a silent mention of the personal inbox's owner it lacks.
     const existing = this.byUri(note.uri);
     if (existing !== undefined) {
       if (!personal || existing.boost || this.mentions.has(`${existing.label}>L`)) {
@@ -739,12 +658,12 @@ export class QuotePolicy {
       withdrawn: false,
       boost: false,
     });
-    // A Note delivered to L's personal inbox addresses L: a silent mention when its addressing names no one.
+    // A silent mention when its addressing names no one.
     if (personal) {
       this.mentions.add(`${label}>L`);
     }
     if (note.quote !== null) {
-      // A withdrawn target (its removal under way) is none (docs/visibility.md R35).
+      // R35.
       const target = this.byUri(note.quote.uri);
       this.quotes.set(label, {
         quoted: target === undefined || target.withdrawn || target.boost ? null : target.label,
@@ -759,13 +678,11 @@ export class QuotePolicy {
     return { applied: true, reason: "created" };
   }
 
-  // A remote author with a local follower (L follows it).
   private followsLocal(who: Who): boolean {
     return this.lFollows(who);
   }
 
-  // An Update: ID-7 refuses a retracted status; an implicit Update (no newer version) of a stored status changes only
-  // its quote policy (C17) and never the state of a quote of a local status (C20).
+  // ID-7.
   private update(actor: string, note: PeerNote, now: number, personal: boolean): Answer {
     if (this.retracted.has(`${actor} ${note.uri}`)) {
       return { applied: false, reason: "retracted" };
@@ -782,8 +699,7 @@ export class QuotePolicy {
     return { applied: false, reason: "stale" };
   }
 
-  // A remote author's Delete of its status (ID-7: recorded as retracted): its accepted quote is retired at once
-  // (VIS-28), and its removal finishes within the Delete here; the quotes of it are detached (R35).
+  // ID-7, VIS-28, R35.
   private deleteRemote(actor: string, uri: string, now: number): Answer {
     void now;
     const s = this.byUri(uri);
@@ -805,13 +721,7 @@ export class QuotePolicy {
     return { applied: true, reason: "status-deleted" };
   }
 
-  // docs/visibility.md R36 and docs/threat-model.md VIS-28: a QuoteRequest is answered only for a local, available
-  // author's public or unlisted original (else no answer); R36 decides, in the final Store round (a Reject when it
-  // refuses); the instrument is the actor's own status, stored from the request's inlined Note when it is not stored
-  // yet (ID-7: never one whose Delete was recorded), and its stored quote must name the object; one answer per request
-  // id. An acceptance draws a fresh authorization and records an Accept carrying its stamp, a silent mention of the
-  // quoted author and, with the count, a quote notification (G2); a new id for an accepted quote is answered with the
-  // same stamp (G3).
+  // R36, VIS-28, ID-7, G2, G3.
   private quoteRequest(actor: string, msg: Msg & { type: "QuoteRequest" }, now: number, personal: boolean): Answer {
     if (this.answered.has(msg.id)) {
       return { applied: false, reason: "duplicate" };
@@ -877,9 +787,7 @@ export class QuotePolicy {
     return { applied: true, reason: "quote-accepted" };
   }
 
-  // The answer an Accept or Reject names: our request by its id, as a string or an inlined QuoteRequest's (Mastodon
-  // 4.7's quote_request_from_object; an inlined one under another id names nothing); only of a quoting status not
-  // withdrawn (G4), and only from the quoted author (ID-6), whose quote a detach has not cleared (G4).
+  // Mastodon 4.7's quote_request_from_object; ID-6, G4.
   private answeredQuote(actor: string, ref: AnswerRef): string | undefined {
     const who = this.who(actor);
     return [...this.quotes].find(([label, q]) => {
@@ -900,9 +808,7 @@ export class QuotePolicy {
     return uri === null ? null : (URL.parse(uri)?.origin ?? null);
   }
 
-  // docs/threat-model.md VIS-28 (our Accept): a compare-and-set on a pending quote, from the quoted author, with a
-  // stamp on the author's origin that is neither revoked nor retracted and held by no other local quote; it records
-  // the quoting status's Update carrying the stamp (G2).
+  // VIS-28, G2.
   private accept(actor: string, msg: Msg & { type: "Accept" }, now: number): Answer {
     const label = this.answeredQuote(actor, msg.ref);
     const result = msg.result;
@@ -926,8 +832,7 @@ export class QuotePolicy {
     return { applied: true, reason: "quote-accepted" };
   }
 
-  // A Reject of our request: pending becomes rejected, accepted revoked with the Update without the stamp; the stamp
-  // is kept until its Delete (VIS-28).
+  // VIS-28.
   private reject(actor: string, msg: Msg & { type: "Reject" }, now: number): Answer {
     const label = this.answeredQuote(actor, msg.ref);
     const q = label === undefined ? undefined : this.quotes.get(label);
@@ -943,10 +848,7 @@ export class QuotePolicy {
     return { applied: true, reason: "quote-rejected" };
   }
 
-  // A stamp's Delete (ID-6, ID-7, VIS-28): recorded as retracted; when a local quote of the actor's status holds the
-  // stamp, an accepted one becomes revoked with the Update without the stamp, a proven Delete is forwarded once (the
-  // quote lets go of the stamp) and the stamp is revoked for good; another actor's Delete revokes nothing of this
-  // one's.
+  // ID-6, ID-7, VIS-28.
   private stampDelete(actor: string, msg: Msg & { type: "StampDelete" }, now: number): Answer {
     this.retracted.add(`${actor} ${msg.object}`);
     const who = this.who(actor);
@@ -977,8 +879,6 @@ export class QuotePolicy {
 // ---------------------------------------------------------------------------------------------------------------
 // QuotePeer: R's server, Mastodon v4.7.5
 // ---------------------------------------------------------------------------------------------------------------
-
-// A body Kopje confirmed, as the peer parses it.
 export type Body = {
   id: string;
   type: string;
@@ -994,14 +894,10 @@ type OwnQuote = { quoted: string | null; state: QuoteState; approvalUri: string 
 export type PeerStatus = { uri: string; policy: LocalPolicy; deleted: boolean };
 
 export class QuotePeer {
-  // R's own statuses that L may quote (SR*), with their policies.
   readonly srs = new Map<string, PeerStatus>();
-  // R's quoting statuses (by label) and their quotes of L's statuses.
   readonly rqs = new Map<string, { uri: string; deleted: boolean; quote: OwnQuote }>();
-  // Copies of L's statuses: an SL's parsed policy flags, an L quoting status's quote of R's status (Quote rows whose
-  // quoted account is R).
   readonly copies = new Map<string, { flags: Half; quote: MQuote | null }>();
-  // Tombstones (delete.rb:29-31) and the uris of Kopje's statuses whose Delete came first.
+  // delete.rb:29-31.
   readonly tombstones = new Set<string>();
   inbox: { seq: number; body: Body; inbox: string; token: string }[] = [];
   outbox: Sent[] = [];
@@ -1019,7 +915,7 @@ export class QuotePeer {
     readonly emit: (e: Event) => void,
   ) {}
 
-  // A copy of R's server as it stands, for trying each processing order of its inbox (its events are not logged).
+  // Its events are not logged.
   clone(): QuotePeer {
     const copy = new QuotePeer(this.origin, this.rUri, this.lUri, this.follows, () => {});
     const state = structuredClone({
@@ -1039,7 +935,7 @@ export class QuotePeer {
   }
 
   stamp(id: number): string {
-    // tag_manager.rb:74-79: the stamp of a quote is named by the quote's id.
+    // tag_manager.rb:74-79.
     return `${this.rUri}/quote_authorizations/${id}`;
   }
 
@@ -1054,9 +950,7 @@ export class QuotePeer {
     this.inbox.push({ seq: ++this.inSeq, body, inbox, token });
   }
 
-  // ---- R's actions ----
-
-  // R's status as Mastodon's NoteSerializer writes it (note_serializer.rb:234-248 for its policy).
+  // note_serializer.rb:234-248.
   noteOf(uri: string): PeerNote {
     const sr = this.srs.get(uri);
     if (sr !== undefined) {
@@ -1078,8 +972,7 @@ export class QuotePeer {
     };
   }
 
-  // StatusPolicy#quote? on R's own view of L's status (status_policy.rb:16-18; interaction_policy_concern.rb:20-61,
-  // interaction_policy.rb:4-38).
+  // status_policy.rb:16-18; interaction_policy_concern.rb:20-61, interaction_policy.rb:4-38.
   private mayQuote(sl: string): boolean {
     const copy = this.copies.get(sl);
     if (copy === undefined || this.tombstones.has(sl)) {
@@ -1089,9 +982,8 @@ export class QuotePeer {
     return f.public || (f.followers && this.follows.rl) || (f.following && this.follows.lr);
   }
 
-  // PostStatusService#attach_quote! (post_status_service.rb:122-129, :180): a pending quote with its activity_uri
-  // (quote.rb:112-114); the Create to its reach, which includes L (status_reach_finder.rb:51-53), and the QuoteRequest
-  // with the Note inlined to L's inbox (quote_request_worker.rb:15-21; quote_request_serializer.rb:20-38).
+  // post_status_service.rb:122-129, :180; quote.rb:112-114; status_reach_finder.rb:51-53;
+  // quote_request_worker.rb:15-21; quote_request_serializer.rb:20-38.
   postQuote(label: string, sl: string): boolean {
     if (this.rqs.has(label) || !this.mayQuote(sl)) {
       return false;
@@ -1113,9 +1005,8 @@ export class QuotePeer {
     return true;
   }
 
-  // QuotesController#revoke (quotes_controller.rb:17-23; quote_policy.rb:4-6): any state; reject! (quote.rb:58-64),
-  // then RevokeQuoteService's Delete of the stamp, its id forced, signed (revoke_quote_service.rb:6-13, :23-42), to
-  // the reach of both statuses, which includes L through quotes_account_ids in any state. No Reject is sent.
+  // quotes_controller.rb:17-23; quote_policy.rb:4-6; quote.rb:58-64; revoke_quote_service.rb:6-13, :23-42. No Reject is
+  // sent.
   revoke(quoting: string): boolean {
     const copy = this.copies.get(quoting);
     if (copy?.quote == null) {
@@ -1129,14 +1020,13 @@ export class QuotePeer {
     return true;
   }
 
-  // Whether R's status reaches L: L follows R, or L has a quote of it here in any state (status_reach_finder.rb:63-66,
-  // :83-86).
+  // status_reach_finder.rb:63-66, :83-86.
   private reachesL(sr: string): boolean {
     return this.follows.lr || [...this.copies.values()].some((c) => c.quote?.quoted === sr);
   }
 
-  // InteractionPoliciesController#update (interaction_policies_controller.rb:8-27): an implicit Update to followers
-  // and quoters (status_update_distribution_worker.rb:18-24; update_note_serializer.rb:8-36).
+  // interaction_policies_controller.rb:8-27; status_update_distribution_worker.rb:18-24;
+  // update_note_serializer.rb:8-36.
   setPolicy(sr: string, policy: LocalPolicy): boolean {
     const s = this.srs.get(sr);
     if (s === undefined || s.deleted || s.policy === policy) {
@@ -1150,8 +1040,7 @@ export class QuotePeer {
     return true;
   }
 
-  // RemoveStatusService (remove_status_service.rb:16-53): R's quoting status is not revoked by R (:51 requires a local
-  // quoted account); R's status SR leaves its quotes without a target (status.rb:98).
+  // remove_status_service.rb:16-53 (:51 requires a local quoted account); status.rb:98.
   deleteRq(label: string): boolean {
     const rq = this.rqs.get(label);
     if (rq === undefined || rq.deleted) {
@@ -1180,7 +1069,7 @@ export class QuotePeer {
     return true;
   }
 
-  // ---- Bodies from Kopje (each an independent job: processing_worker.rb:3-16) ----
+  // Each an independent job: processing_worker.rb:3-16.
 
   process(index: number): Body | null {
     const [item] = this.inbox.splice(index, 1);
@@ -1196,7 +1085,7 @@ export class QuotePeer {
   }
 
   private handle(body: Body, inbox: string, token: string): void {
-    // process_activity_service.rb:64: R's own activity forwarded back is ignored.
+    // process_activity_service.rb:64.
     if (body.actor !== this.lUri) {
       return;
     }
@@ -1227,7 +1116,7 @@ export class QuotePeer {
     }
   }
 
-  // StatusParser on L's Note: the flags of its automatic half (status_parser.rb:126-136, :179-196).
+  // status_parser.rb:126-136, :179-196.
   parseFlags(note: Record<string, unknown>): Half {
     const policy = note.interactionPolicy as { canQuote?: { automaticApproval?: unknown } } | undefined;
     const list = policy?.canQuote?.automaticApproval;
@@ -1240,9 +1129,7 @@ export class QuotePeer {
     };
   }
 
-  // ActivityPub::Activity::Create (create.rb:18, :28, :32, :34-45, :464-475): stored only when related (for L's public,
-  // unlisted and private statuses alike, R follows L or the body came to R's personal inbox), never over a Tombstone;
-  // a status R holds is left as it is. A quote of R's status stays pending (verify_quote_service.rb:17).
+  // create.rb:18, :28, :32, :34-45, :464-475; verify_quote_service.rb:17.
   ingest(note: Record<string, unknown>, related: boolean): void {
     const uri = note.id as string;
     if (this.copies.has(uri) || this.tombstones.has(uri) || !related) {
@@ -1267,8 +1154,7 @@ export class QuotePeer {
     this.ingest(note, this.follows.rl || personal);
   }
 
-  // ProcessStatusUpdateService: an implicit Update of L's status applies its policy (:73-80); an Update of L's quoting
-  // status changes no quote (:336-349, the return at :341).
+  // process_status_update_service.rb:73-80, :336-349 (the return at :341).
   private update(note: Record<string, unknown>): void {
     const copy = this.copies.get(note.id as string);
     if (copy !== undefined) {
@@ -1276,12 +1162,7 @@ export class QuotePeer {
     }
   }
 
-  // ActivityPub::Activity::Delete (delete.rb:19-43, :57-66): a stamp's Delete matches R's own quote by approval_uri,
-  // its quoted account the sender, pending or accepted, and rejects it; a Note's, after the Tombstone (:29-31), deletes
-  // the status.
-  // ActivityPub::Activity::Delete#delete_object (delete.rb:19-43): the Tombstone first, then by the object's type: a
-  // QuoteAuthorization only revokes a quote (revoke_quote), a Note or Question only deletes a status, and anything else
-  // (a Tombstone, an untyped id) deletes a status or, when none matches, revokes a quote.
+  // delete.rb:19-43, :57-66: the Tombstone first (:29-31), then by the object's type.
   private delete(object: string, type: string | null): void {
     this.tombstones.add(object);
     if (type === "QuoteAuthorization") {
@@ -1293,7 +1174,7 @@ export class QuotePeer {
     }
   }
 
-  // delete.rb:46-55: a copy of L's status is removed; R's quotes of it lose their target (status.rb:98).
+  // delete.rb:46-55; status.rb:98.
   private deleteStatus(object: string): boolean {
     if (!this.copies.has(object)) {
       return false;
@@ -1307,7 +1188,7 @@ export class QuotePeer {
     return true;
   }
 
-  // delete.rb:57-66: R's own quote whose approval_uri is the object, quoted account the sender, pending or accepted.
+  // delete.rb:57-66.
   private revokeQuote(object: string): void {
     const own = [...this.rqs.values()].find(
       (rq) =>
@@ -1320,38 +1201,37 @@ export class QuotePeer {
     }
   }
 
-  // ActivityPub::Activity::QuoteRequest (quote_request.rb), from sender L.
+  // quote_request.rb.
   private quoteRequest(body: Body, token: string): void {
     const request = body.id;
     this.emit({ k: "peerCopy", request, token });
     const object = typeof body.object === "string" ? body.object : (body.object as { id: string }).id;
-    // :7 the id on the sender's host; :9-10 R's local, distributable original.
+    // :7, :9-10.
     const sr = this.srs.get(object);
     if (new URL(request).origin !== new URL(this.lUri).origin || sr === undefined || sr.deleted) {
       return;
     }
-    // :12-16 R's policy decides for the sender (Mastodon 4.7.5 accepts manual approval automatically, :12).
+    // :12-16 (Mastodon 4.7.5 accepts manual approval automatically, :12).
     const allowed = sr.policy === "public" || (sr.policy === "followers" && this.follows.lr);
     const inline = body.instrument as Record<string, unknown> | string;
     const instrument = typeof inline === "string" ? inline : (inline.id as string);
     const ref: AnswerRef = { id: request, type: "QuoteRequest", object };
     if (!allowed) {
-      // :55-65 an unsaved Quote; reject_quote_request_serializer.rb:8-10 names it by an empty quote id.
+      // :55-65; reject_quote_request_serializer.rb:8-10 names an unsaved Quote by an empty id.
       const msg = this.send({ type: "Reject", id: `${this.rUri}#rejects/quote_requests/`, ref }, true);
       this.emit({ k: "peerAnswer", request, answer: "Reject", stamp: null, msg });
       return;
     }
-    // :21-24 the instrument stored, else imported (refused over a Tombstone, create.rb:18, :32); :28 nil raises.
+    // :21-24 (create.rb:18, :32); :28 nil raises.
     if (!this.copies.has(instrument) && typeof inline !== "string") {
       this.ingest(inline, true);
     }
     const copy = this.copies.get(instrument);
-    // :28 the quote must quote that object and belong to the sender.
+    // :28.
     if (copy?.quote == null || copy.quote.quoted !== object) {
       return;
     }
-    // :31-32 activity_uri set and accept! from any state (quote.rb:48-56); :34-35 the Accept to the sender's inbox
-    // (accept_quote_request_serializer.rb:8-22).
+    // :31-32 (quote.rb:48-56); :34-35 (accept_quote_request_serializer.rb:8-22).
     copy.quote.activityUri = request;
     copy.quote.state = "accepted";
     const stamp = this.stamp(copy.quote.id);
@@ -1362,10 +1242,7 @@ export class QuotePeer {
     this.emit({ k: "peerAnswer", request, answer: "Accept", stamp, msg });
   }
 
-  // ActivityPub::Activity::Accept#accept_quote! (accept.rb:4-14, :47-58): the quote found by quoted account and
-  // activity_uri (activity.rb:152-154) applies only when the result is on the sender's host, its quoted account is the
-  // sender, the quoting status is R's and the quote pending (:49); then an Update of R's status carries the stamp
-  // (:54-57).
+  // accept.rb:4-14, :47-58 (activity.rb:152-154); :49, :54-57.
   private accept(body: Body): void {
     const object = typeof body.object === "string" ? body.object : (body.object as { id: string }).id;
     const rq = [...this.rqs.entries()].find(([, q]) => q.quote.activityUri === object);
@@ -1388,8 +1265,7 @@ export class QuotePeer {
     this.send({ type: "Update", id: `${own.uri}#updates/${++this.n}`, note: this.noteOf(own.uri) }, false);
   }
 
-  // ActivityPub::Activity::Reject (reject.rb:4-15, :34-39): the quoted account is the sender and the quoting status
-  // R's; reject! from any state.
+  // reject.rb:4-15, :34-39.
   private reject(body: Body): void {
     const object = typeof body.object === "string" ? body.object : (body.object as { id: string }).id;
     const rq = [...this.rqs.values()].find((q) => q.quote.activityUri === object && !q.deleted);
@@ -1399,7 +1275,7 @@ export class QuotePeer {
   }
 }
 
-// Quote#reject! (quote.rb:58-64): accepted becomes revoked; anything else but revoked becomes rejected.
+// quote.rb:58-64.
 function reject(quote: { state: QuoteState }): void {
   if (quote.state === "accepted") {
     quote.state = "revoked";
@@ -1417,7 +1293,6 @@ export type Side = { live: boolean; stamp: string | null };
 
 const byToken = (log: readonly Logged[], token: string) => log.filter((e) => "token" in e && e.token === token);
 
-// The attempts that confirmed and transmitted a copy of the QuoteRequest that reached R's server, by token.
 function reachedAttempts(log: readonly Logged[], request: string): Logged[] {
   return log.filter(
     (e): e is Logged & { k: "claim" } =>
@@ -1429,19 +1304,15 @@ function reachedAttempts(log: readonly Logged[], request: string): Logged[] {
   );
 }
 
-// X1, accepted risk (docs/threat-model.md): `replayed-request(q, ρ)`. Two copies of L's QuoteRequest ρ were processed
-// at R's server, copy 1 from attempt a1 and copy 2 from a later attempt a2 that exists because a1's completion failed
-// or its lease expired; between them R's server revoked q, changed its status's policy, or answered copy 1 with a
-// Reject and copy 2 with an Accept; copy 2's answer reached Kopje and applied, or was refused only because an answer of
-// q R's server sent before it (its revoke's stamp Delete, copy 1's Reject) applied first; at quiescence R's server is
-// live-accepted on q and Kopje is not.
+// X1, accepted risk `replayed-request(q, ρ)`: a later attempt's copy of ρ, after R revoked q, changed its policy or
+// answered the first copy with a Reject, leaves R's server live-accepted on q and Kopje not.
 export function replayedRequest(
   log: readonly Logged[],
   q: { uri: string; request: string; status: string },
   kopje: Side & { state: string | null },
   peer: Side,
 ): boolean {
-  // Kopje still holds the quote, revoked or rejected: X1 never excuses a local quote that is gone.
+  // X1 never excuses a local quote that is gone.
   if (!peer.live || kopje.live || (kopje.state !== "revoked" && kopje.state !== "rejected")) {
     return false;
   }
@@ -1454,7 +1325,6 @@ export function replayedRequest(
       if (a1 === undefined || a2 === undefined || a2.n < a1.n) {
         continue;
       }
-      // a2 exists because a1 failed or its lease expired, before a2's claim.
       const cause = byToken(log, c1.token).some(
         (e) => ((e.k === "complete" && !e.ok) || e.k === "expired") && e.n < a2.n,
       );
@@ -1483,7 +1353,6 @@ export function replayedRequest(
         continue;
       }
       const applied = got.reason === "quote-accepted" || got.reason === "quote-rejected";
-      // An earlier answer of q that applied at Kopje before it: a linked revoke's stamp Delete, or copy 1's Reject.
       const earlier = [...revokes.map((r) => r.msg), ...(first?.answer === "Reject" ? [first.msg] : [])].some((msg) =>
         log.some(
           (e) =>
@@ -1501,8 +1370,6 @@ export function replayedRequest(
   return false;
 }
 
-// The chain X2 and X3 share: R's server revoked q while it was pending there, its Delete(s) linked to that revoke,
-// then processed exactly one copy of ρ, after the revoke, and answered Accept(s).
 function revokedPendingThenAccepted(log: readonly Logged[], q: { uri: string; request: string }) {
   const revoke = log.find(
     (e): e is Logged & { k: "peerRevoke" } => e.k === "peerRevoke" && e.quoting === q.uri && e.state === "pending",
@@ -1525,8 +1392,7 @@ function revokedPendingThenAccepted(log: readonly Logged[], q: { uri: string; re
   return { revoke, accept, deleted: got(revoke.msg), accepted: got(accept.msg) };
 }
 
-// X2, accepted risk (docs/threat-model.md): `revoked-pending-reaccepted(q, s)`. Kopje applied Accept(s) before it
-// received Delete(s), which then revoked it; at quiescence R's server is live-accepted with s and Kopje is revoked.
+// X2, accepted risk `revoked-pending-reaccepted(q, s)`: Kopje applied Accept(s) before Delete(s) revoked it.
 export function revokedPendingReaccepted(
   log: readonly Logged[],
   q: { uri: string; request: string },
@@ -1545,9 +1411,8 @@ export function revokedPendingReaccepted(
   );
 }
 
-// X3, accepted risk (docs/threat-model.md, docs/mastodon-deviations.md): `revoked-pending-accept-refused(q, s)`. The
-// chain of X2 with the opposite arrival order: Kopje received Delete(s) first (recorded as a retraction, VIS-28), then
-// refused Accept(s); at quiescence R's server is live-accepted with s while Kopje holds q pending.
+// X3, accepted risk `revoked-pending-accept-refused(q, s)` (docs/mastodon-deviations.md): Delete(s) first (VIS-28),
+// then Accept(s) refused; Kopje holds q pending.
 export function revokedPendingAcceptRefused(
   log: readonly Logged[],
   q: { uri: string; request: string },

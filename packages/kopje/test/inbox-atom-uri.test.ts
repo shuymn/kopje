@@ -36,17 +36,13 @@ import {
 import { storeReceive } from "./inbox-store-helpers";
 import { quoting } from "./quote-helpers";
 
-// atomUri (Mastodon's Create#find_existing_status, which Update#update_status also reaches, Delete#delete_status and
-// Undo#undo_announce, mastodon#39916): a status known under one id is matched by another object's atomUri, the
-// author's own only, and every caller that goes on from the stored status acts on the one matched (remote-statuses.ts
-// storeRemoteStatus and updateRemoteStatus, inbox.ts namedStatus, retractions.ts retractMatched; ID-3, ID-7). Only an http(s) atomUri is read (docs/mastodon-deviations.md,
-// "Retractions and edits of remote statuses").
+// ID-3, ID-7: Mastodon's Create#find_existing_status, Delete#delete_status and Undo#undo_announce (mastodon#39916).
+// Only an http(s) atomUri is read (docs/mastodon-deviations.md, "Retractions and edits of remote statuses").
 
 const RELAY = "https://relay.example";
 
 type Json = Record<string, unknown>;
 
-// alice follows bob and erin, both on mastodon.example, so their public statuses are stored.
 async function world() {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -60,15 +56,12 @@ async function idOf(t: Setup, uri: string): Promise<string | undefined> {
   return (await sql<{ id: string }>(t.store, "SELECT id FROM statuses WHERE uri = ?", uri))[0]?.id;
 }
 
-// `actor`'s Note, delivered and stored: the Note and its row's id.
 async function stored(t: Setup, actor: TestActor, extra: Json = {}): Promise<{ note: Note; id: string }> {
   const note = mastodonNote(actor, extra);
   expect(await t.post(actor, create(actor, note))).toBe(202);
   return { note, id: (await idOf(t, note.id))! };
 }
 
-// A Note of `actor` under a new id whose atomUri names `uri`, as an implementation whose atomUri differs from its id
-// writes one.
 function naming(actor: TestActor, uri: string, extra: Json = {}): Note {
   return mastodonNote(actor, { atomUri: uri, ...extra });
 }
@@ -92,7 +85,6 @@ const boostsOf = (t: Setup, original: string) =>
     original,
   );
 
-// The live retractions recorded for `actorUri` (an actor's, or '*' for a deleted stored object), other than fillers.
 const retracted = (t: Setup, actorUri: string) =>
   sql<{ target_uri: string }>(
     t.store,
@@ -100,13 +92,12 @@ const retracted = (t: Setup, actorUri: string) =>
     actorUri,
   ).then((rows) => rows.map((row) => row.target_uri));
 
-// A Tombstone's Delete as Mastodon's DeleteSerializer writes it, naming the unknown id `id` with the atomUri `atomUri`.
+// As Mastodon's DeleteSerializer writes it.
 function deletion(actor: TestActor, id: string, atomUri: unknown): Json {
   const body = mastodonDelete(actor, id, `${id}#delete-${nextId()}`);
   return { ...body, object: { ...(body.object as Json), atomUri } };
 }
 
-// An id of `actor`'s origin no status has.
 function unknownId(actor: TestActor): string {
   return `${actor.uri}/statuses/${nextId()}`;
 }
@@ -117,7 +108,6 @@ describe("a Create naming a stored status by atomUri (Create#find_existing_statu
     const a = await stored(t, bob);
     const b = naming(bob, a.note.id);
     expect(await t.post(bob, create(bob, b), { path: "/ap/users/alice/inbox" })).toBe(202);
-    // Without the match, B is a second row; with it, alice is added to A's audience as a silent mention.
     expect(await idOf(t, b.id)).toBeUndefined();
     expect(await mentionsOf(t, a.id)).toEqual([{ account_id: ALICE, silent: 1 }]);
   });
@@ -147,8 +137,6 @@ describe("a Create naming a stored status by atomUri (Create#find_existing_statu
       const before = await mentionsOf(t, targetId);
       const b = naming(erin, target);
       expect(await t.post(erin, create(erin, b), { path: `/ap/users/${inbox}/inbox` })).toBe(202);
-      // not-author: no row for B, and the matched status's audience unchanged (without the author comparison, the
-      // recipient would become its silent mention).
       expect(await idOf(t, b.id), target).toBeUndefined();
       expect(await mentionsOf(t, targetId), target).toEqual(before);
       const result = await storeReceive(t.store, erin.uri, {
@@ -173,7 +161,6 @@ describe("a Create naming a stored status by atomUri (Create#find_existing_statu
     }
     expect(await t.post(bob, create(bob, b))).toBe(202);
     expect(await t.post(bob, create(bob, c))).toBe(202);
-    // Without the link, the reply to B stays waiting on B's id, and A counts no reply.
     expect(await statusRow(t.store, replies[0]!.id)).toMatchObject({
       in_reply_to_id: a.id,
       in_reply_to_account_id: bobId,
@@ -190,7 +177,6 @@ describe("a Create naming a stored status by atomUri (Create#find_existing_statu
     expect(await idOf(t, a.note.id)).toBeUndefined();
     const c = naming(bob, a.note.id, { content: "<p>back again</p>" });
     expect(await t.post(bob, create(bob, c))).toBe(202);
-    // Without the tombstone check of the atomUri, C is created with A's content.
     expect(await idOf(t, c.id)).toBeUndefined();
     const result = await storeReceive(t.store, bob.uri, {
       type: "Create",
@@ -210,7 +196,6 @@ describe("an Update naming a stored status by atomUri (Update#update_status, Pro
     );
   const edit = { content: "<p>edited</p>", contentMap: { en: "<p>edited</p>" } };
 
-  // `actor`'s Update of `note` at `updated`, as the Store receives it.
   const updating = (t: Setup, actor: TestActor, note: Note, updated: string) =>
     storeReceive(t.store, actor.uri, {
       type: "UpdateStatus",
@@ -221,10 +206,9 @@ describe("an Update naming a stored status by atomUri (Update#update_status, Pro
   it("edits the author's own status as by its id, under its own uri, and stores no B", async () => {
     const { t, bob } = await world();
     const a = await stored(t, bob);
-    // B quotes A: under A's own uri that is A quoting itself, which records no quote (quotes.ts recordQuote).
+    // Under A's own uri, B is A quoting itself, which records no quote.
     const b = quoting(bob, a.note.id, null, { atomUri: a.note.id, ...edit });
     expect(await t.post(bob, update(bob, b, "2026-10-11T13:00:00Z"))).toBe(202);
-    // Without the match, the Update is a Create of a known status and changes nothing.
     expect(await idOf(t, b.id)).toBeUndefined();
     expect(await rowOf(t, a.id)).toEqual([{ uri: a.note.id, content: "<p>edited</p>", edited: 1 }]);
     expect(await sql(t.store, "SELECT quoted_uri FROM quotes WHERE status_id = ?", a.id)).toEqual([]);
@@ -270,7 +254,6 @@ describe("an Update naming a stored status by atomUri (Update#update_status, Pro
     expect((await t.api(`/api/v1/statuses/${a.id}`, "dave")).status).toBe(404);
     const b = naming(bob, a.note.id, { to: [ALICE_URI], cc: [], ...edit });
     expect(await t.post(bob, update(bob, b, "2026-10-11T13:00:00Z"), { path: "/ap/users/dave/inbox" })).toBe(202);
-    // Without it, A is edited and dave, whose inbox the Update reached, still cannot read it.
     expect(await rowOf(t, a.id)).toEqual([{ uri: a.note.id, content: "<p>edited</p>", edited: 1 }]);
     expect(await mentionsOf(t, a.id)).toContainEqual({ account_id: DAVE, silent: 1 });
     expect((await t.api(`/api/v1/statuses/${a.id}`, "dave")).status).toBe(200);
@@ -283,7 +266,6 @@ describe("an Update naming a stored status by atomUri (Update#update_status, Pro
     const reply = mastodonNote(erin, { inReplyTo: b.id });
     expect(await t.post(erin, create(erin, reply))).toBe(202);
     expect(await t.post(bob, update(bob, b, "2026-10-11T13:00:00Z"))).toBe(202);
-    // Without it, the reply stays waiting on B's id, and A counts no reply.
     expect(await statusRow(t.store, reply.id)).toMatchObject({ in_reply_to_id: a.id, in_reply_to_account_id: bobId });
     expect((await statusRow(t.store, a.note.id))?.replies_count).toBe(1);
     expect(await rowOf(t, a.id)).toEqual([{ uri: a.note.id, content: "<p>edited</p>", edited: 1 }]);
@@ -294,11 +276,9 @@ describe("callers that go on from a status matched by atomUri act on it", () => 
   it("boosts A for an Announce of B, embedded or fetched", async () => {
     const { t, bob, erin } = await world();
     const a = await stored(t, bob);
-    // bob's own B, embedded in his Announce.
     const embedded = naming(bob, a.note.id);
     const own = announce(bob, embedded.id, { object: embedded });
     expect(await t.post(bob, own)).toBe(202);
-    // erin's Announce of bob's B, fetched.
     const fetched = served(t, naming(bob, a.note.id));
     const theirs = announce(erin, fetched.id);
     expect(await t.post(erin, theirs)).toBe(202);
@@ -333,7 +313,7 @@ describe("callers that go on from a status matched by atomUri act on it", () => 
       },
       prefetched: { statuses: { [b.id]: parseRemoteStatus(b) }, actors: {} },
     });
-    // B is public; A is followers-only, which VIS-6 refuses to wrap.
+    // VIS-6 refuses to wrap a followers-only A.
     expect(result).toMatchObject({ applied: false, reason: "not-announceable" });
     expect(await boostsOf(t, a.id)).toEqual([]);
   });
@@ -403,7 +383,6 @@ describe("callers that go on from a status matched by atomUri act on it", () => 
     expect(await quoteOf(a.id)).toEqual({ state: "accepted", activity_uri: accepted.id });
     expect(await idOf(t, b.id)).toBeUndefined();
 
-    // A2 quotes alice's other status: the request for `mine` names no quote of it.
     const a2 = await stored(t, bob, { quote: elsewhere.uri, _misskey_quote: elsewhere.uri, quoteUri: elsewhere.uri });
     const b2 = quoting(bob, mine.uri, null, { atomUri: a2.note.id });
     const ignored = request(b2);
@@ -425,14 +404,13 @@ describe("callers that go on from a status matched by atomUri act on it", () => 
     const { t, bob, erin } = await world();
     const a = await stored(t, bob);
     const b = served(t, naming(bob, a.note.id));
-    // erin's Mastodon quote of B names it by its URI (NoteSerializer#quote), as Mastodon names any quoted status.
+    // Mastodon names any quoted status by its URI (NoteSerializer#quote).
     const quote = quoting(erin, b.id, null);
     expect(await t.post(erin, create(erin, quote))).toBe(202);
     const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW };
     for (let round = 0; round < 10 && (await verifyQuotes(t.env, deps)); round++) {
       // Until no quote's work is due.
     }
-    // The stage fetched B and stored it as A (nothing new); the quote stays pending, its work done.
     expect(t.web.fetched).toContain(b.id);
     expect(await idOf(t, b.id)).toBeUndefined();
     expect(
@@ -453,12 +431,9 @@ describe("a Delete or an Undo naming a status by atomUri (Delete#delete_status, 
     const x = unknownId(bob);
     expect(await t.post(bob, deletion(bob, x, a.note.id))).toBe(202);
     await settle(t.store);
-    // Without the fallback, A stays and only x is recorded.
     expect(await idOf(t, a.note.id)).toBeUndefined();
     expect(await retracted(t, bob.uri)).toEqual([a.note.id, x].toSorted());
-    // Only the stored status's own uri is deleted for every actor; x was never shown to be bob's.
     expect(await retracted(t, "*")).toEqual([a.note.id]);
-    // Neither id brings it back.
     expect(await t.post(bob, create(bob, a.note))).toBe(202);
     expect(await t.post(bob, create(bob, mastodonNote(bob, { id: x, atomUri: x })))).toBe(202);
     expect(await idOf(t, a.note.id)).toBeUndefined();
@@ -468,12 +443,10 @@ describe("a Delete or an Undo naming a status by atomUri (Delete#delete_status, 
   it("keeps the object id of a Delete matched by atomUri the deleting actor's: another actor's later status stays", async () => {
     const { t, bob, erin } = await world();
     const a = await stored(t, bob);
-    // bob names erin's future status (one origin) as the object and his own A by atomUri.
     const future = mastodonNote(erin);
     expect(await t.post(bob, deletion(bob, future.id, a.note.id))).toBe(202);
     await settle(t.store);
     expect(await idOf(t, a.note.id)).toBeUndefined();
-    // Recorded as deleted for every actor, erin's Create of it would be refused as retracted.
     expect(await t.post(erin, create(erin, future))).toBe(202);
     expect(await idOf(t, future.id)).toBeDefined();
   });
@@ -482,8 +455,7 @@ describe("a Delete or an Undo naming a status by atomUri (Delete#delete_status, 
     const { t, bob, erin } = await world();
     const a = await stored(t, bob);
     const e = await stored(t, erin);
-    // The object id is erin's stored status (one origin); the atomUri names bob's own A, as delete.rb scopes both
-    // lookups to the deleting account.
+    // delete.rb scopes both lookups to the deleting account.
     expect(await t.post(bob, deletion(bob, e.note.id, a.note.id))).toBe(202);
     await settle(t.store);
     expect(await idOf(t, a.note.id)).toBeUndefined();
@@ -498,8 +470,7 @@ describe("a Delete or an Undo naming a status by atomUri (Delete#delete_status, 
     expect(await t.post(bob, deletion(bob, x, e.note.id))).toBe(202);
     await settle(t.store);
     expect(await idOf(t, e.note.id)).toBe(e.id);
-    // Recorded as bob's retraction of x (an unknown object), as Mastodon's Tombstone of the object id; matched to
-    // erin's status, it would have been refused as not-author with nothing recorded.
+    // As Mastodon's Tombstone of the object id.
     expect(await retracted(t, bob.uri)).toEqual([x]);
     expect(await retracted(t, "*")).toEqual([]);
   });
@@ -530,14 +501,12 @@ describe("a Delete or an Undo naming a status by atomUri (Delete#delete_status, 
     const b = `${bob.uri}/statuses/${nextId()}/activity`;
     const ref = (id: string, atomUri: string) => ({ id, type: "Announce", actor: bob.uri, object: mine.uri, atomUri });
 
-    // bob's Undo naming erin's boost by atomUri (one origin) leaves it.
     expect(await t.post(bob, undo(bob, ref(`${bob.uri}/statuses/${nextId()}/activity`, erins.id)))).toBe(202);
     expect((await boostsOf(t, mine.id)).map((row) => row.uri)).toEqual([boost.id, erins.id]);
 
     expect(await t.post(bob, undo(bob, ref(b, boost.id)))).toBe(202);
     expect((await boostsOf(t, mine.id)).map((row) => row.uri)).toEqual([erins.id]);
     expect(await retracted(t, bob.uri)).toEqual(expect.arrayContaining([b, boost.id]));
-    // A replay of the boost's Announce, and one under the Undo's object id, both retracted.
     expect(await t.post(bob, boost)).toBe(202);
     expect(await t.post(bob, { ...boost, id: b })).toBe(202);
     expect((await boostsOf(t, mine.id)).map((row) => row.uri)).toEqual([erins.id]);
@@ -588,7 +557,7 @@ describe("a Delete or an Undo naming a status by atomUri (Delete#delete_status, 
 describe("reading atomUri (parseRemoteStatus, the inbound parser): an http(s) URI within STATUS_URI_LIMIT", () => {
   const bob = { uri: `${MASTODON}/users/bob` } as TestActor;
   const prefix = `${MASTODON}/users/bob/statuses/`;
-  // JSON-escaped UTF-8 bytes, the bound's unit (identity-bounds.ts).
+  // The bound's unit (identity-bounds.ts).
   const bytes = (value: string) => new TextEncoder().encode(JSON.stringify(value)).length - 2;
   const fill = (head: string, total: number) => head + "a".repeat(total - bytes(head));
   const atLimit = fill(prefix, STATUS_URI_LIMIT);

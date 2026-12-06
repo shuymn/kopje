@@ -24,14 +24,10 @@ import {
 } from "../status-helpers";
 import { connect, drained, echo, type Inbox, type StreamMessage, subscribed } from "./stream-helpers";
 
-// The `user` stream's statuses: `update` when a status enters home (R33: home
-// positioned at it, within the real-time window), `status.update` when one is edited (home, or the viewer's mention of
-// it with a notification scope; on `user:notification` the mention alone), and `delete` as its capture allowed (R32).
-// Absence is proved with the drain barrier.
+// R32, R33.
 
 const HOUR = 3_600_000;
 
-// The messages left on a socket, as [stream, event, the payload's status id (or the deleted id)].
 function events(inbox: Inbox): [string | undefined, string | undefined, string][] {
   return inbox.rest().map((m) => [m.stream?.[0], m.event, idOf(m)]);
 }
@@ -58,7 +54,6 @@ describe("update on user", () => {
     const inbox = await subscribed(h, h.users.alice.token, "user");
     const notificationsOnly = await subscribed(h, h.users.alice.token, "user:notification");
 
-    // Not in alice's home: an account she does not follow, and bob's direct status to carol.
     await post(h, h.users.carol, { status: "not followed", visibility: "public" });
     await post(h, h.users.bob, { status: "@carol not for alice", visibility: "direct" });
     await drained(h, inbox, notificationsOnly);
@@ -72,7 +67,6 @@ describe("update on user", () => {
       ["user", "update", own.id],
     ]);
     expect(notificationsOnly.rest()).toEqual([]);
-    // The payload is the status as REST presents it to alice, encoded as a JSON string.
     const rest = await getJson(h, `/api/v1/statuses/${shown.id}`, h.users.alice.token);
     expect(JSON.parse((await inbox.next()).payload!)).toEqual(rest.body);
   });
@@ -90,7 +84,6 @@ describe("update on user", () => {
       h.users.carol.id,
     );
     await post(h, h.users.bob, { status: "hello @carol", visibility: "public" });
-    // carol is in an exclusive list of alice's: her posts go to the list, not home.
     await sql(h.store, "DELETE FROM blocks");
     await sql(
       h.store,
@@ -137,7 +130,6 @@ describe("update on user", () => {
       );
     await insert("900000000000000001", 6 * HOUR + 1000);
     await insert("900000000000000002", 6 * HOUR - 1000);
-    // Rows written straight to the Store start no turn; the cron's does.
     await h.store.streamTick(BUILD);
     await drained(h, inbox);
     expect(events(inbox)).toEqual([["user", "update", "900000000000000002"]]);
@@ -163,7 +155,6 @@ describe("update on user", () => {
     const sent = events(inbox).map(([, , id]) => id);
     const stored = await sql<{ id: string }>(h.store, "SELECT id FROM statuses WHERE id GLOB '9*' ORDER BY id");
     expect(sent).toEqual(stored.map((row) => row.id));
-    // At most 64 presentations a turn.
     expect(turns - before).toBeGreaterThanOrEqual(Math.ceil(count / 64));
   });
 });
@@ -181,8 +172,6 @@ describe("status.update", () => {
     expect(JSON.parse((await inbox.next()).payload!)).toEqual(rest.body);
   });
 
-  // The streamed status is presented without a viewer of its own (inline_renderer.rb:27, :47-49): its application as
-  // its author's setting shows it, which REST shows too.
   it("carries the status's application in update and status.update", async () => {
     const h = await community(["alice", "bob"]);
     await follow(h, h.users.alice, h.users.bob.id);
@@ -204,7 +193,6 @@ describe("status.update", () => {
 
   it("sends an edit of a direct mention from an unfollowed account through the mention alone", async () => {
     const h = await community(["alice", "carol"]);
-    // Private mentions from accounts alice does not follow are accepted, so the mention is not filtered.
     await sql(
       h.store,
       "INSERT INTO notification_policies (account_id, for_private_mentions) VALUES (?, 'accept')",
@@ -216,7 +204,6 @@ describe("status.update", () => {
     const notificationsOnly = await subscribed(h, await scopedToken(h, "read:notifications"), "user:notification");
     await edit(h, h.users.carol.token, status.id, "@alice secret, edited");
     await drained(h, both, statusesOnly, notificationsOnly);
-    // Not in home (carol is not followed): only with a notification scope, on both streams.
     expect(events(both)).toEqual([
       ["user", "status.update", status.id],
       ["user:notification", "status.update", status.id],
@@ -227,7 +214,6 @@ describe("status.update", () => {
 
   it("sends nothing for an edit whose mention the policy filtered, or of a status the viewer neither sees nor is told of", async () => {
     const h = await community(["alice", "carol"]);
-    // The default policy filters a private mention from an account alice does not follow.
     const filtered = await post(h, h.users.carol, { status: "@alice filtered", visibility: "direct" });
     const unrelated = await post(h, h.users.carol, { status: "public", visibility: "public" });
     const inbox = await subscribed(h, h.users.alice.token, "user", "user:notification");
@@ -254,8 +240,6 @@ describe("delete on user", () => {
     await drained(h, inbox, notificationsOnly);
     expect(events(inbox)).toEqual([]);
 
-    // The capture is taken before the delete changes the audience: the private status of a followed account, and a
-    // direct status whose mention authorized alice.
     await remove(h, h.users.bob.token, followed.id);
     await remove(h, h.users.carol.token, mention.id);
     await drained(h, inbox, notificationsOnly);
@@ -264,7 +248,6 @@ describe("delete on user", () => {
       { stream: ["user"], event: "delete", payload: mention.id },
     ]);
     expect(notificationsOnly.rest().filter((m) => m.event === "delete")).toEqual([]);
-    // The capture rows went with their journal rows once sent, but the newest's, which is never pruned.
     expect(await sql(h.store, "SELECT count(*) AS n FROM stream_events")).toEqual([{ n: 1 }]);
     expect(
       await sql(
@@ -309,8 +292,6 @@ describe("delete on user", () => {
   });
 });
 
-// StatusCacheHydrator#hydrate_reblog_payload: a streamed boost carries its original's favourited, reblogged and
-// filtered, muted and bookmarked false, and pinned false when it is the viewer's own; its reblog, the original's own.
 describe("a boost on user", () => {
   // alice's own boost is streamed, as /api/v1/preferences' displaying:own:boosts says (docs/mastodon-deviations.md,
   // "Home and lists").
@@ -355,8 +336,6 @@ describe("a boost on user", () => {
     expect(second).not.toHaveProperty("pinned");
   });
 
-  // NotifyService#push_to_streaming_api! renders without relationships, so the status's flags read status.proper. The
-  // notification naming a boost is import-shaped.
   it("sends a notification naming a boost with the original's flags, where REST lists the boost's own", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
@@ -427,8 +406,6 @@ describe("a delete across turns", () => {
   const VIEWERS = 16;
   const BOOSTS = 40;
 
-  // The author's public status, boosted by 40 remote accounts that each of 16 listening viewers follows: 16 × 41
-  // units, more than a turn's checks (512).
   async function boostedForMany(): Promise<{
     h: ApiHarness & { users: Record<"author", { id: string; token: string }> };
     status: string;
@@ -467,7 +444,6 @@ describe("a delete across turns", () => {
       }
     }
     const boosts = Array.from({ length: BOOSTS }, (_, i) => String(800000000000000000n + BigInt(i)));
-    // The boosts' own inserts were journaled (sent as `update`); send them first.
     await h.store.streamTick(BUILD);
     await drained(h, ...inboxes);
     return { h, status, boosts, inboxes };
@@ -488,7 +464,6 @@ describe("a delete across turns", () => {
 
   it("resumes mid-event after the Store restarts, from the persisted position", async () => {
     const { h, status, boosts, inboxes } = await boostedForMany();
-    // The capture, with no turn yet; then the position as a turn that sent units up to viewer 2's sixth subject left it.
     await runInDurableObject(h.store, (_instance, state) => {
       state.storage.transactionSync(() => streamDelete(new Db(state.storage.sql), status, NOW));
     });
@@ -503,11 +478,9 @@ describe("a delete across turns", () => {
 				account_id = ?`,
       viewers[2]!.account_id,
     );
-    // A new instance: its first turn (which the drain barrier asks for) starts from the persisted position.
     await evictDurableObject(h.store);
     const { turns } = await drained(h, ...inboxes);
     const sent = inboxes.map(deletes);
-    // The sockets were opened in account id order (seedAccount allocates ascending ids).
     expect(sent.slice(0, 2)).toEqual([[], []]);
     expect(sent[2]).toEqual(boosts.slice(5));
     for (const rest of sent.slice(3)) {
@@ -518,7 +491,6 @@ describe("a delete across turns", () => {
 });
 
 describe("turns over captures nobody can be sent", () => {
-  // `events` finished-or-pending delete events, each capturing `viewers` accounts that have no socket.
   async function captures(h: ApiHarness, events: number, viewers: number): Promise<number> {
     await sql(
       h.store,
@@ -540,7 +512,6 @@ describe("turns over captures nobody can be sent", () => {
   it("moves past dense captures whose viewers all left, though no page has anything to send", async () => {
     const h = await community(["alice"]);
     const inbox = await subscribed(h, h.users.alice.token, "user");
-    // 64 events of 256 viewers: 2,000 pages and more, several turns' checks.
     const head = await captures(h, 64, 256);
     await h.store.streamTick(BUILD);
     const { turns } = await drained(h, inbox);
@@ -548,7 +519,6 @@ describe("turns over captures nobody can be sent", () => {
       { event_id: head, account_id: null },
     ]);
     expect(inbox.rest()).toEqual([]);
-    // The pages, then the pruning of 16,384 capture rows, 500 a turn.
     expect(turns).toBeLessThanOrEqual(64);
   });
 
@@ -556,7 +526,6 @@ describe("turns over captures nobody can be sent", () => {
     const h = await community(["alice"]);
     const inbox = await subscribed(h, h.users.alice.token, "user");
     const head = await captures(h, 600, 8);
-    // Already sent: the position is at the head.
     await sql(h.store, "UPDATE stream_cursor SET event_id = ?, subject = 0, account_id = NULL", head);
     await h.store.streamTick(BUILD);
     const { turns } = await drained(h, inbox);
@@ -564,7 +533,6 @@ describe("turns over captures nobody can be sent", () => {
     expect(await sql(h.store, "SELECT count(*) AS n FROM stream_delete_viewers WHERE event_id <> ?", head)).toEqual([
       { n: 0 },
     ]);
-    // 599 journal rows and 4,792 capture rows, 500 a turn.
     expect(turns).toBeLessThanOrEqual(Math.ceil((599 + 599 * 8) / 500) + 2);
   });
 });
@@ -572,8 +540,6 @@ describe("turns over captures nobody can be sent", () => {
 describe("a status event across turns", () => {
   const VIEWERS = 100;
 
-  // 100 local accounts following the author, each with a socket on `user` of its own token: one turn presents at most
-  // 64 statuses, so the event's units span two turns, the second resuming from the persisted account.
   it("sends each listener the status once when the event resumes in a later turn, and the turns end", async () => {
     const h = await community(["author"]);
     await sql(
@@ -610,13 +576,11 @@ describe("a status event across turns", () => {
     }
     const before = (await drained(h)).turns;
     const status = await post(h, h.users.author, { status: "for every follower", visibility: "public" });
-    // Quiescent: the barrier resolves only once no turn runs or is asked for and the position is at the head.
     const { turns } = await drained(h, ...inboxes);
     for (const inbox of inboxes) {
       expect(events(inbox)).toEqual([["user", "update", status.id]]);
     }
     expect(turns - before).toBeGreaterThanOrEqual(2);
-    // Asking again runs no further turn and sends nothing.
     expect((await drained(h, ...inboxes)).turns).toBe(turns);
     expect(inboxes.every((inbox) => inbox.rest().length === 1)).toBe(true);
   }, 60_000);

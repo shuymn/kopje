@@ -17,9 +17,7 @@ import { added, localSnapshotAtCap, seedEmojiRow } from "./local-emoji-helpers";
 import { ACCESS, setAccess } from "./ops-helpers";
 import { community, getJson, outbound, post, remoteAccount, remoteFollows } from "./status-helpers";
 
-// Local custom emoji as clients and peers see them: GET /api/v1/custom_emojis (REST::CustomEmojiSerializer), the
-// snapshots a post, a scheduled post, an edit and a profile save take (custom-emojis.ts localEmojiSnapshot), the Emoji
-// tags of Notes, actors and Update(Person), and GET /emojis/:id (HTML-3, RES-3).
+// HTML-3, RES-3; Mastodon's REST::CustomEmojiSerializer.
 
 const AP = { headers: { accept: "application/activity+json" } };
 const HOUR = 60 * 60 * 1000;
@@ -55,7 +53,7 @@ describe("GET /api/v1/custom_emojis", () => {
       entity("alpha", alpha.url),
       { ...entity("zeta", zeta.url), category: "Greek", featured: false },
     ]);
-    // featured right after category, as Mastodon's serializer adds them; neither without a category.
+    // As Mastodon's serializer adds them.
     expect(list.map((item) => Object.keys(item))).toEqual([
       ["shortcode", "url", "static_url", "visible_in_picker"],
       ["shortcode", "url", "static_url", "visible_in_picker", "category", "featured"],
@@ -83,7 +81,6 @@ describe("GET /api/v1/custom_emojis", () => {
     }
     const admin = await h.store.adminEmojis(BUILD, {});
     expect(admin.emojis.map((e) => e.category)).toEqual([null, "�".repeat(3)]);
-    // A change of the picker flag alone keeps the stored category as it is, in SQL.
     const raw = () =>
       sql<{ hex: string }>(
         h.store,
@@ -99,7 +96,6 @@ describe("GET /api/v1/custom_emojis", () => {
   it("answers 1,000 entries at their bounds within 1,506,001 UTF-8 bytes, 1,506 each with its separator", async () => {
     const h = await emojiHarness();
     const [admin] = await sql<{ id: string }>(h.store, "SELECT id FROM accounts WHERE username = 'admin'");
-    // Imported rows: shortcodes of 128, urls of 512 (EMOJI_URL_LIMIT) and categories of 64 four-byte code points.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -138,7 +134,6 @@ describe("local emoji snapshots", () => {
       spoiler_text: ":quiet:",
       poll: { options: [":blob:", "plain"], expires_in: 3600 },
     });
-    // In order of first occurrence: the content warning, then the text.
     expect(status.emojis).toEqual([entity("quiet", quiet.url), entity("blob", blob.url)]);
     expect((status.poll as { emojis: unknown }).emojis).toEqual([entity("blob", blob.url)]);
     const boost = await h.request(
@@ -205,7 +200,7 @@ describe("local emoji snapshots", () => {
   });
 });
 
-// Misskey's isEmoji (packages/backend/src/core/activitypub/type.ts:254-255): an Emoji with one icon that has a url.
+// Misskey's isEmoji (packages/backend/src/core/activitypub/type.ts:254-255).
 function misskeyEmoji(object: Record<string, unknown>): boolean {
   const icon = object.icon as { url?: unknown } | unknown[] | undefined;
   return object.type === "Emoji" && icon !== undefined && !Array.isArray(icon) && icon.url != null;
@@ -243,7 +238,7 @@ describe("outbound Emoji tags", () => {
       expect(tags.filter((t) => misskeyEmoji(t))).toHaveLength(1);
       expect(emojiCandidates(tags)).toEqual([{ shortcode: "blob", url: blob.url }]);
     }
-    // The served Note, through Fedify 2.4.4's Note.fromJsonLd, keeps the tag.
+    // Fedify 2.4.4's Note.fromJsonLd.
     const served = await (await h.request(path(tagged.uri as string), AP)).json<Record<string, unknown>>();
     const servedTags = served.tag as Record<string, unknown>[];
     expect(servedTags.filter((t) => t.type === "Emoji")).toEqual([
@@ -362,14 +357,11 @@ describe("local Emoji tag resolution", () => {
     const pairs: [string, string][] = [
       ["on", on.url],
       ["off", off.url],
-      // The url of `on` under another name.
       ["renamed", on.url],
-      // Another origin, a token too short for FILE_TOKEN, the preview path, another extension.
       await seeded("elsewhere", valid("a"), `https://other.example/media/${valid("a")}/full.png`),
       await seeded("short", "s".repeat(31), `https://kopje.test/media/${"s".repeat(31)}/full.png`),
       await seeded("preview", valid("p"), `https://kopje.test/media/${valid("p")}/small.png`),
       await seeded("jpeg", valid("j"), `https://kopje.test/media/${valid("j")}/full.jpg`),
-      // No row at all.
       ["unknown", `https://kopje.test/media/${"u".repeat(43)}/full.png`],
     ];
     const resolve = (stored: string) =>
@@ -380,7 +372,6 @@ describe("local Emoji tag resolution", () => {
       [":on:", on.url],
       [":off:", off.url],
     ]);
-    // Positive controls of the seeded rows: on their own origin and form they resolve.
     expect(
       await runInDurableObject(t.store, (_instance, state) =>
         localEmojiTags(
@@ -404,7 +395,7 @@ describe("local Emoji tag resolution", () => {
       ["good", good.url],
       ["bad", bad.url],
     ]);
-    // The 0055 CHECK refuses such a time, so the reads are given one: created_at of `bad` as hour 24.
+    // The 0055 CHECK refuses such a time, so the reads are given one.
     const malformed = (real: SqlStorage) =>
       ({
         exec: (query: string, ...params: SqlStorageValue[]) => {

@@ -6,9 +6,7 @@ import { community, post } from "./status-helpers";
 import { attr, one, parseHtml, query, text } from "./web-dom";
 import { countedHarness } from "./web-helpers";
 
-// A local collection's page (/collections/:id, src/domain/web-pages/collection.ts, src/web/pages/collection.tsx): its
-// name, owner, description, hashtag and the accepted members R45 shows an anonymous reader (VIS-4), with a sensitive
-// collection's description and members behind a disclosure (design §6, PR W).
+// R45, VIS-4.
 
 const T = "2026-10-11T00:00:00.000Z";
 const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
@@ -37,7 +35,6 @@ async function seedCollection(h: ApiHarness, owner: string, n: number, fields: R
   return row.id;
 }
 
-// An item of `member` at `position`, accepted unless `state` says otherwise.
 async function seedItem(h: ApiHarness, collection: string, n: number, member: string, position: number, state = 1) {
   await sql(
     h.store,
@@ -62,7 +59,6 @@ async function page(h: ApiHarness, id: string) {
   return { status: response.status, html, doc: parseHtml(html) };
 }
 
-// The page's named metas (its description and Open Graph tags), by name.
 function metas(doc: ReturnType<typeof parseHtml>): Record<string, string | null> {
   const named: Record<string, string | null> = {};
   for (const meta of query(doc, "meta")) {
@@ -74,7 +70,6 @@ function metas(doc: ReturnType<typeof parseHtml>): Record<string, string | null>
   return named;
 }
 
-// The members' rows: each row's name link.
 const rows = (doc: ReturnType<typeof parseHtml>) =>
   query(doc, "ul", "accounts").flatMap((list) =>
     query(list, "li").map((li) => attr(query(li, "a", "name")[0]!, "href")),
@@ -87,7 +82,6 @@ async function world() {
 }
 
 describe("a local collection's page", () => {
-  // W-T1. Fails if the read adds collectionListedSql (the non-discoverable collection answers 404).
   it("serves a local collection to an anonymous reader, discoverable or not", async () => {
     const { h, alice, bob, carol } = await world();
     const id = await seedCollection(h, alice, 1, {
@@ -102,7 +96,6 @@ describe("a local collection's page", () => {
     expect(status).toBe(200);
     expect(text(one(doc, "title"))).toBe("Walkers");
     expect(text(one(doc, "h1"))).toBe("Walkers");
-    // The owner's row is the first, above the members' card.
     const owner = query(one(doc, "main"), "div", "who")[0]!;
     expect([text(one(owner, "span", "handle")), attr(one(owner, "a", "name"), "href")]).toEqual([
       "@alice@kopje.test",
@@ -115,15 +108,12 @@ describe("a local collection's page", () => {
     expect(text(query(doc, "h2").find((h2) => text(h2) === "Accounts")!)).toBe("Accounts");
     expect(query(doc, "details")).toEqual([]);
     expect(query(doc, "script")).toEqual([]);
-    // Its FeaturedCollection, as Mastodon's page links it (PR 3).
     const alternates = query(doc, "link")
       .filter((link) => attr(link, "rel") === "alternate")
       .map((link) => [attr(link, "type"), attr(link, "href")]);
     expect(alternates).toEqual([["application/activity+json", `https://kopje.test/ap/users/alice/collections/${id}`]]);
   });
 
-  // C7 (#1888). The page links its hashtag exactly when the hashtag page serves it (tag-page-name.ts): a stored `_́_`
-  // (which the owner API refuses; a restored row) presents `__`, no hashtag name, served while a public post carries it.
   it("links its hashtag exactly when the hashtag page serves it", async () => {
     const { h, alice } = await world();
     const id = await seedCollection(h, alice, 1, { tag: "_\u0301_" });
@@ -142,8 +132,6 @@ describe("a local collection's page", () => {
     expect((await h.request("/tags/__")).status).toBe(200);
   });
 
-  // W-T2. Fails if the item arm's state test is dropped (the pending member shown), or its availability test (the
-  // suspended one).
   it("leaves out what R45 hides from an anonymous reader", async () => {
     const { h, alice, bob, carol, dave } = await world();
     const id = await seedCollection(h, alice, 1);
@@ -154,15 +142,12 @@ describe("a local collection's page", () => {
     const { status, doc } = await page(h, id);
     expect(status).toBe(200);
     expect(rows(doc)).toEqual(["/@bob"]);
-    // A collection with no member it shows has the empty line.
     const empty = await seedCollection(h, alice, 2);
     await seedItem(h, empty, 4, carol, 1, 0);
     const none = await page(h, empty);
     expect([rows(none.doc), query(none.doc, "p").some((p) => text(p) === "No accounts yet.")]).toEqual([[], true]);
   });
 
-  // W-T3. Fails if the read skips `local = 1` (the remote collection's id answers 200). A local account is hidden from
-  // the pages only by suspension, which answers 410 as its profile does.
   it("answers 404 for an unknown id or a remote collection, and 410 for a suspended owner's", async () => {
     const { h, alice, carol } = await world();
     const remote = await seedAccount(h.store, { username: "erin", domain: "remote.example" });
@@ -186,7 +171,6 @@ describe("a local collection's page", () => {
     expect((await page(h, served)).status).toBe(200);
   });
 
-  // W-T4. Fails if the meta test ignores `sensitive` (the description in the head of a sensitive collection).
   it("keeps a sensitive collection's description and members behind a disclosure, and out of the head", async () => {
     const { h, alice, bob } = await world();
     const open = await seedCollection(h, alice, 1, { name: "Open", description: "Seen", language: "de" });
@@ -225,7 +209,6 @@ describe("a local collection's page", () => {
     ).toEqual([`https://kopje.test/collections/${closed}`]);
   });
 
-  // W-T5.
   it("marks the name and description with the collection's language, and the page with the UI's", async () => {
     const { h, alice } = await world();
     const known = await seedCollection(h, alice, 1, { description: "d", language: "ja" });
@@ -244,7 +227,6 @@ describe("a local collection's page", () => {
     }
   });
 
-  // W-T9. Fails if the meta is dropped or made conditional (on sensitivity, a description or a language).
   it("asks every collection page not to be indexed or archived, as Mastodon's", async () => {
     const { h, alice } = await world();
     const variants = [{ description: "d", language: "de" }, { description: "d", sensitive: 1 }, {}];
@@ -257,8 +239,6 @@ describe("a local collection's page", () => {
     }
   });
 
-  // W-T8 (PR 3). Fails if the page route serves HTML to an ActivityPub client, or the document route the JSON to a
-  // browser.
   it("serves the FeaturedCollection to an ActivityPub client, and moves a browser from the document to the page", async () => {
     const { h, alice, bob, carol } = await world();
     const id = await seedCollection(h, alice, 1);
@@ -275,7 +255,6 @@ describe("a local collection's page", () => {
     const body = await negotiated.text();
     expect(body).toBe(await direct.text());
     expect(JSON.parse(body)).toMatchObject({ type: "FeaturedCollection", id: `https://kopje.test${document}` });
-    // A browser asking for the document moves to the page; an unknown, remote or hidden one is not found either way.
     const html = await h.request(document, { headers: { accept: "text/html,application/xhtml+xml" } });
     expect([html.status, html.headers.get("location")]).toEqual([302, `/collections/${id}`]);
     const remote = await seedCollection(
@@ -295,12 +274,8 @@ describe("a local collection's page", () => {
     expect(unknown.status).toBe(404);
   });
 
-  // Each form is what Mastodon 4.7.5's Rails (8.1.3.1, Ruby 4.0) makes of it at CollectionsController: 302 where it
-  // redirects or renders the page, 200 where it serves the document, 406 where it serves neither. Each fails if its
-  // rule is dropped: q before order, order between equal q, no Accept read as HTML, a list naming */* read as a
-  // browser's, */* taken as HTML, `text/*` and `application/*` led by HTML, a type Rails cannot read refusing the
-  // request, types looked up by their exact case, the text/xml shuffle, and String#to_f's q truncated to hundredths.
-  // The forms Mastodon 4.7.5 (Rails 8.1.3.1 behind Puma) tells apart, and their answers there.
+  // Each form as Mastodon 4.7.5's Rails (8.1.3.1, Ruby 4.0) makes of it at CollectionsController: 302 where it
+  // redirects or renders the page, 200 for the document, 406 for neither.
   it("reads a collection document's Accept as Mastodon's Rails does", async () => {
     const { h, alice } = await world();
     const id = await seedCollection(h, alice, 1);
@@ -324,8 +299,6 @@ describe("a local collection's page", () => {
       [{ accept: "text/html;q=.3, application/json;q=0.2" }, 302],
       [{ accept: "text/html;q=1.e-1, application/json;q=0.2" }, 200],
       [{ accept: "application/json;q=0.285, text/html;q=0.29" }, 200],
-      // An XHR's Accept is read even when it names */* among others; without one, its Content-Type's type, else
-      // Mime[:js], which neither representation is.
       [{ accept: "application/json, */*;q=0.1", ...XHR }, 200],
       [{ accept: "application/json, */*;q=0.1", "x-requested-with": "xmlhttprequest, fetch" }, 200],
       [{ accept: "*/*", ...XHR }, 302],
@@ -345,12 +318,8 @@ describe("a local collection's page", () => {
     }
   });
 
-  // Mastodon's route is `/ap/users/:account_id/collections/:id(.:format)`, and Rails reads parameters[:format] before
-  // the Accept: the extension (percent-decoded, exact case) over the query's `format` (the last plain one; nil without
-  // `=`, so the Accept decides). Rack (in a middleware) and then Rails (in the controller) parse the query first: a bad
-  // `%`, a key nested as two kinds, a key or value that is not UTF-8, is 400 (a Rack limit is Mastodon's 500, 400
-  // here), and these and an Accept Rails cannot read answer before the collection is found. Each form's answer is
-  // Mastodon 4.7.5's for an existing collection, then for a missing one.
+  // Mastodon's route is `/ap/users/:account_id/collections/:id(.:format)`; Rails reads parameters[:format] before the
+  // Accept.
   it("reads a collection document's format parameter as Mastodon's route does", async () => {
     const { h, alice } = await world();
     const id = await seedCollection(h, alice, 1);
@@ -405,10 +374,8 @@ describe("a local collection's page", () => {
     }
   });
 
-  // Every Mastodon controller runs ParamsWrapper#_wrapper_enabled? before its callbacks and action, and it reads the
-  // Content-Type, a GET's with no body included: one Rails cannot read is 406, whatever the extension, format or
-  // Accept, and before the collection is found. Only Rack's refusals and the router's come before it; Rails' own reading
-  // of the query comes after it. Each form's answer is Mastodon 4.7.5's for an existing collection, then a missing one.
+  // Every Mastodon controller runs ParamsWrapper#_wrapper_enabled? first, which reads the Content-Type, a GET's
+  // included: one Rails cannot read is 406.
   it("refuses a Content-Type Rails cannot read before the format and the collection, as Mastodon does", async () => {
     const { h, alice } = await world();
     const id = await seedCollection(h, alice, 1);

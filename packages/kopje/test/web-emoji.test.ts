@@ -20,14 +20,12 @@ import {
 import { attr, elements, one, parseHtml, query, text } from "./web-dom";
 import { account, customEmoji, poll, render, SITE, status } from "./web-fixtures";
 
-// Custom emoji on the pages (HTML-1, HTML-3): the sanitizer's text filter, the image markup, the checks at the sink
-// and the allowance.
+// Custom emoji on the pages (HTML-1, HTML-3).
 
 const URL_A = "https://emoji.example/a.png?size=20&v=1";
 
 describe("the sanitizer text filter", () => {
   it("gets each run of text escaped and writes what it returns unescaped", () => {
-    // sanitize-html itself, as the dependency is pinned.
     const runs: string[] = [];
     const plain = sanitizeHtml('<p>1 &lt; 2 &amp; "3" <i>x</i></p>', {
       allowedTags: ["p", "i"],
@@ -36,11 +34,9 @@ describe("the sanitizer text filter", () => {
         return text === "x" ? "<b>!</b>" : text;
       },
     });
-    // A text node comes in runs split at its character references, each run escaped.
     expect(runs).toEqual(["1 ", "&lt;", " 2 ", "&amp;", ' "3" ', "x"]);
     expect(plain).toBe('<p>1 &lt; 2 &amp; "3" <i><b>!</b></i></p>');
 
-    // Kopje's allowlist: attribute values and text dropped with its element never reach the filter.
     const seen: string[] = [];
     const out = sanitizeStoredHtmlFiltered(
       '<p>a &lt;b&gt; <a href="https://x.example/:a:">:a:</a></p><script>:a:</script><style>:a:</style>',
@@ -89,7 +85,6 @@ describe("emoji images (HTML-3)", () => {
   });
 
   it("are refused at the sink for a shortcode or url the stored bounds would refuse", async () => {
-    // Each is offered as the status's, its author's and its quoted status's emoji; none passes the checks at the sink.
     const hostile = [
       customEmoji('"><script>alert(1)</script>', URL_A),
       customEmoji('x"onerror="alert(1)', URL_A),
@@ -123,9 +118,7 @@ describe("emoji images (HTML-3)", () => {
     for (const absent of ["javascript:", "data:image", "<script>", "xxxxxxxxxx", "EMOJI.example"]) {
       expect(page).not.toContain(absent);
     }
-    // The quote in a shortcode stays text: no element gains an attribute from it.
     expect(elements(doc).filter((e) => e.attrs.some((a) => a.name.startsWith("on")))).toEqual([]);
-    // Each reference stays as escaped text, so the checks ran on it.
     expect(text(one(doc, "h1"))).toBe(`Alice ${refs}`);
     expect(text(one(doc, "span", "spoiler"))).toBe(`Warning ${refs}`);
     expect(text(one(doc, "div", "body"))).toBe(`Content ${refs} :"><script>alert(1)</script>:`);
@@ -151,13 +144,11 @@ describe("the emoji allowance", () => {
     }
     expect(shown).toBe(EMOJI_PAGE_IMAGES);
     expect(allowance.images).toBe(0);
-    // Past it, a reference is text in either form.
     expect(emojiField([customEmoji("a", URL_A)], allowance).text(":a:")).toEqual([":a:"]);
     expect(emojiField([customEmoji("a", URL_A)], allowance).html(":a:")).toBe(":a:");
   });
 
   it("charges each image its escaped markup and stops within EMOJI_PAGE_BYTES", () => {
-    // The longest url the stored bounds keep, ampersands throughout: each escapes to five bytes.
     const url = `https://emoji.example/?${"&".repeat(512 - 23)}`;
     expect(url).toHaveLength(512);
     const shortcode = "e".repeat(128);
@@ -174,7 +165,6 @@ describe("the emoji allowance", () => {
       images += shown;
       markup += shown * each;
     }
-    // Fewer than EMOJI_PAGE_IMAGES: the bytes ran out first, within the bound.
     expect(images).toBe(Math.floor(EMOJI_PAGE_BYTES / each));
     expect(images).toBeLessThan(EMOJI_PAGE_IMAGES);
     expect(markup).toBeLessThanOrEqual(EMOJI_PAGE_BYTES);
@@ -235,7 +225,6 @@ describe("the emoji allowance", () => {
       }),
     );
     const doc = parseHtml(page);
-    // The card took all 512 (name, bio and six field names, 64 each); the label's reference stays text.
     expect(query(one(doc, "section", "profile"), "img").filter((img) => attr(img, "class") === "emoji")).toHaveLength(
       EMOJI_PAGE_IMAGES,
     );
@@ -305,7 +294,6 @@ describe("the emoji allowance", () => {
     const doc = parseHtml(page);
     const images = query(doc, "img").filter((img) => attr(img, "class") === "emoji");
     expect(images).toHaveLength(EMOJI_PAGE_IMAGES);
-    // The card's name, bio and six fields' names took them all (8 × 64); the post shows its references as text.
     const card = one(doc, "section", "profile");
     expect(query(card, "img").filter((img) => attr(img, "class") === "emoji")).toHaveLength(EMOJI_PAGE_IMAGES);
     expect(text(one(one(doc, "article"), "div", "body"))).toBe(many);

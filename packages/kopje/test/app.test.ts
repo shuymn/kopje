@@ -74,8 +74,6 @@ describe("app skeleton", () => {
     const store = await migratedStore();
     const { request } = harness(store);
 
-    // The self-gated routes (federation/routes.ts SELF_GATED_ROUTES) answer it from their own read, invalid ids
-    // included; /nodeinfo/3.0 matches no route, so the gate answers it.
     const stamp = `/ap/users/alice/quote_authorizations/${"0".repeat(32)}`;
     const selfGated = [
       "/.well-known/nodeinfo",
@@ -102,8 +100,6 @@ describe("app skeleton", () => {
         }
       }
     }
-    // The inboxes read the domain in their own gate, and answer as the setup gate does; x exists, so its inbox is
-    // not refused as unknown first.
     await seedLocalAccount(store, "kopje.test", { id: "111111111111111111", username: "x", key: LEGACY_EMPTY_KEK });
     const inbox = { method: "POST", headers: { "content-type": "application/activity+json" }, body: "{}" };
     for (const path of ["/inbox", "/ap/users/x/inbox"]) {
@@ -136,7 +132,6 @@ describe("app skeleton", () => {
     });
     const token = { kind: "import-token" } as const;
 
-    // Served once with the domain, so a cache of it would answer the next request.
     expect((await request("/inbox", await signedInit(bob, "/inbox", followOf("first")))).status).toBe(202);
 
     expect(await store.setConfig(BUILD, token, { domain: null })).toMatchObject({ ok: true });
@@ -147,7 +142,6 @@ describe("app skeleton", () => {
     expect(await store.setConfig(BUILD, token, { domain: "kopje.test" })).toMatchObject({ ok: true });
     expect((await request("/inbox", await signedInit(bob, "/inbox", followOf("b")))).status).toBe(202);
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "spool" }), expect.anything());
-    // The first Follow, then the same follow again as #b (the refused #a changed nothing).
     const follows = await sql<{ uri: string }>(store, "SELECT uri FROM follows");
     expect(follows).toEqual([{ uri: `${bob.uri}#b` }]);
   });

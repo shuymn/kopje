@@ -26,10 +26,6 @@ import { accessAdminStore, copyConfig, dumpViaRpc, importViaRpc } from "./ops-he
 import { CONSERVATIVE_JSON } from "./presented-maxima";
 import { community, remoteAccount, type User } from "./status-helpers";
 
-// The collection notifications (#1589 PR 2, design §6 2-T4 to 2-T6 and 2-T9): added_to_collection and
-// collection_update as collections.ts writes them through notify (notifications.ts), keyed by their item or collection
-// (migration 0107_collection_notifications), and the bounded deletions of what holds them.
-
 const T = "2026-10-11T00:00:00.000Z";
 
 type Answer = { status: number; body: Record<string, unknown> & { id?: string }; text: string };
@@ -52,7 +48,6 @@ async function world() {
   return { h, ...h.users };
 }
 
-// alice's collection of `members`, created through the API: its id.
 async function created(h: ApiHarness, owner: User, members: User[], fields: Record<string, unknown> = {}) {
   const answer = await call(h, "POST", "/api/v1/collections", owner, {
     name: "c",
@@ -120,7 +115,6 @@ describe("added_to_collection (2-T4)", () => {
     );
   });
 
-  // Fails if added_to_collection leaves FILTERABLE_TYPES (audience.ts): bob's is not filtered.
   it("is filtered by the recipient's policy, as the other filterable types", async () => {
     const { h, alice, bob, carol } = await world();
     await sql(
@@ -139,7 +133,6 @@ describe("added_to_collection (2-T4)", () => {
     );
   });
 
-  // Fails if notifications.collection_item_id loses ON DELETE CASCADE (the removal answers 500, the row stays).
   it("goes with its item", async () => {
     const { h, alice, bob, carol } = await world();
     const collection = await created(h, alice, [bob, carol]);
@@ -151,8 +144,6 @@ describe("added_to_collection (2-T4)", () => {
 });
 
 describe("collection_update (2-T5)", () => {
-  // Fails if the changed-field set (collections.ts NOTIFIED_CHANGES) includes discoverable or language: those
-  // updates replace the notifications with newer ids.
   it("notifies each accepted local member once per change of a listed field, replacing the earlier", async () => {
     const { h, alice, bob, carol, dave } = await world();
     const collection = await created(h, alice, [alice, bob, carol]);
@@ -195,9 +186,7 @@ describe("collection_update (2-T5)", () => {
     expect(await updates()).toEqual(settled);
   });
 
-  // As an edit's update (notify's replacement): a collection_update a mute drops leaves the earlier one, where Mastodon
-  // deletes it first (docs/mastodon-deviations.md, "Collections"). Fails if notify deletes the earlier before knowing
-  // the new one is written.
+  // Mastodon deletes the earlier collection_update first; Kopje leaves it (docs/mastodon-deviations.md, "Collections").
   it("keeps the collection_update written before the mute when a later update is not notified", async () => {
     const { h, alice, bob } = await world();
     const collection = await created(h, alice, [bob]);
@@ -210,7 +199,6 @@ describe("collection_update (2-T5)", () => {
     expect((await call(h, "POST", `/api/v1/accounts/${alice.id}/mute`, bob, { notifications: true })).status).toBe(200);
     await patch("muted");
     expect(await ids()).toEqual(before);
-    // Unmuted, the next update replaces it.
     expect((await call(h, "POST", `/api/v1/accounts/${alice.id}/unmute`, bob)).status).toBe(200);
     await patch("again");
     const after = await ids();
@@ -231,7 +219,6 @@ describe("collection_update (2-T5)", () => {
 type Presented = { type: string; account: { id: string }; collection?: { id: string; items: { id: string }[] } };
 type Fallback = { title: string; summary: string; description: null };
 
-// carol's collection notifications as v1 and v2 present them, the v2 groups' collections beside their types.
 async function presented(h: ApiHarness, carol: User, query = "") {
   const v1 = await call(h, "GET", `/api/v1/notifications${query}`, carol);
   const v2 = await call(h, "GET", `/api/v2/notifications${query}`, carol);
@@ -243,8 +230,6 @@ async function presented(h: ApiHarness, carol: User, query = "") {
 }
 
 describe("presentation, fallback and push titles (2-T7)", () => {
-  // Fails if a notification leaves out its collection, or presents it for no viewer (dave's item, which carol blocks,
-  // would show).
   it("presents the collection to its recipient, with the items R45 shows the recipient, on v1 and v2", async () => {
     const { h, alice, bob, carol, dave } = await world();
     expect((await call(h, "POST", `/api/v1/accounts/${dave.id}/block`, carol)).status).toBe(200);
@@ -291,9 +276,7 @@ describe("presentation, fallback and push titles (2-T7)", () => {
     expect(await presented()).toBeNull();
   });
 
-  // RES-3: a collection notification adds no shape to "Maxima of presented units" (docs/threat-model.md): its account,
-  // its collection (COLLECTION_JSON_MAX, a remote one's) and its fallback at their bounds, with its own keys, stay under
-  // a warning notification's conservative JSON, and as a group under a warning group's.
+  // RES-3: a collection notification adds no shape to "Maxima of presented units" (docs/threat-model.md).
   it("presents within a warning notification's maximum, so it adds no shape", () => {
     const id = "9".repeat(20);
     const parts = CONSERVATIVE_JSON.account + COLLECTION_JSON_MAX + FALLBACK_JSON_MAX;
@@ -316,7 +299,6 @@ describe("presentation, fallback and push titles (2-T7)", () => {
     expect(group).toBeLessThan(CONSERVATIVE_JSON.warningGroup);
   });
 
-  // Fails if either type leaves FALLBACK_TYPES, or its title names the owner otherwise than by its mention link.
   it("gives each type its fallback, the owner by its mention link, to a client that does not support it", async () => {
     const { h, alice, bob } = await world();
     const collection = await created(h, alice, [bob]);
@@ -347,8 +329,6 @@ describe("presentation, fallback and push titles (2-T7)", () => {
   });
 });
 
-// Fails if notifications_natural leaves out collection_item_id (migration 0107): bob's second notification conflicts
-// with the first and is not written.
 it("keys a member's notifications by item and by collection (2-T6)", async () => {
   const { h, alice, bob } = await world();
   const first = await created(h, alice, [bob]);
@@ -363,12 +343,9 @@ it("keys a member's notifications by item and by collection (2-T6)", async () =>
   expect((await rows(h, "collection_update")).map((row) => row.collection_id)).toEqual([first, second]);
 });
 
-// ---- 2-T9: deletions with pushes waiting (D14).
-
 const collectionId = (n: number) => String(500000000000000000n + BigInt(n));
 const itemId = (n: number) => String(600000000000000000n + BigInt(n));
 
-// `count` subscriptions of `owner`'s tokens (one token each), so one notification may hold that many pushes.
 async function subscriptions(h: ApiHarness, owner: string, count: number): Promise<void> {
   await sql(
     h.store,
@@ -387,7 +364,6 @@ async function subscriptions(h: ApiHarness, owner: string, count: number): Promi
   );
 }
 
-// `count` pushes of the notification `notification`, one per subscription of its recipient; every third leased.
 async function pushes(h: ApiHarness, notification: number, count: number): Promise<void> {
   await sql(
     h.store,
@@ -418,7 +394,6 @@ async function seedCollection(h: ApiHarness, owner: string, n: number): Promise<
   return collectionId(n);
 }
 
-// An item of the collection, of `member` (or unresolved, an imported pending or retired row), with `state`.
 async function seedItem(
   h: ApiHarness,
   collection: string,
@@ -443,7 +418,6 @@ async function seedItem(
   return itemId(n);
 }
 
-// A notification of `recipient` from `from` about the item or the collection: its id.
 async function seedNotification(
   h: ApiHarness,
   recipient: string,
@@ -464,7 +438,6 @@ async function seedNotification(
   return row!.id;
 }
 
-// `op` run as a Store write in its own transaction: its answer and the rows it wrote (total_changes()).
 function measured<T>(h: ApiHarness, op: (sql: SqlStorage) => T): Promise<{ answer: T; wrote: number }> {
   return runInDurableObject(h.store, (_instance, state) => {
     const db = new Db(state.storage.sql);
@@ -483,16 +456,12 @@ const backlog = async (h: ApiHarness) =>
   (await sql<{ n: number }>(h.store, "SELECT count(*) AS n FROM push_deliveries"))[0]!.n;
 
 describe("deletions with pushes waiting (2-T9)", () => {
-  // §5.1, a collection's deletion: 1 + its MAX_STORED_ITEMS items + their notifications (one each) + its
-  // collection_update notifications (one per local recipient) + MAX_PUSH_BACKLOG pushes, all by the foreign keys, and
-  // its Remove's id (allocateLocalId's kopje_state row; no remote recipient here, so no intent).
   it("deletes a collection with its items, notifications and pushes in one bounded request", async () => {
     const { h, alice, bob, carol } = await world();
     await subscriptions(h, bob.id, MAX_PUSH_BACKLOG);
     const collection = await seedCollection(h, alice.id, 1);
     const items = [];
     for (let n = 0; n < MAX_STORED_ITEMS; n++) {
-      // 25 pending unresolved rows, then 25 retired ones: the stored maximum.
       items.push(await seedItem(h, collection, n, null, n < 25 ? 0 : 3));
     }
     const notifications = [];
@@ -516,7 +485,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
     expect(await sql(h.store, "SELECT count(*) AS n FROM notifications")).toEqual([{ n: 0 }]);
   });
 
-  // §5.1, an item's removal: 1 + its notification + MAX_PUSH_BACKLOG pushes, and its Remove's id.
   it("removes an item with its notification and pushes", async () => {
     const { h, alice, bob } = await world();
     await subscriptions(h, bob.id, MAX_PUSH_BACKLOG);
@@ -530,9 +498,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
     expect(await backlog(h)).toBe(0);
   });
 
-  // §5.1, an eviction at the stored cap: the oldest retired row, its notification and its MAX_PUSH_BACKLOG pushes;
-  // then the add's own rows: its id (allocateLocalId's kopje_state row), its item and its notification (dave has no
-  // subscription, so no push), and its Add's id.
   it("evicts the oldest retired item with its notification and pushes", async () => {
     const { h, alice, bob, dave } = await world();
     await subscriptions(h, bob.id, MAX_PUSH_BACKLOG);
@@ -551,9 +516,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
     expect(await backlog(h)).toBe(0);
   });
 
-  // §5.1, the block step: per side at most MAX_STORED_COLLECTIONS items (one per collection), the deleted ones'
-  // notifications and their pushes; and each severed item's Remove staged for its owner's collection job (its id, its
-  // intent and its job link: both members are local, so no member target) with one job per owner.
   it("severs at most one item a collection each way, with the deleted items' notifications and pushes", async () => {
     const { h, alice, bob } = await world();
     await subscriptions(h, bob.id, MAX_PUSH_BACKLOG / MAX_STORED_COLLECTIONS);
@@ -572,8 +534,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
     expect(await backlog(h)).toBe(0);
   });
 
-  // Fails if the cleanup deletes the items and lets their rows cascade (prune's first two writes removed): its first
-  // round passes RETIRED_ROWS_PER_ROUND.
   it(
     "cleans up retired items child-first, RETIRED_ROWS_PER_ROUND rows a round, continuing where it stopped",
     { timeout: 120_000 },
@@ -628,7 +588,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
         expect(wrote).toBeLessThanOrEqual(RETIRED_ROWS_PER_ROUND);
         seen.push(await counts());
       }
-      // The window of the 500 oldest: their pushes, then their notifications, then them; then the 100 left.
       expect(seen).toEqual([
         { push_deliveries: 100, notifications: 600, collection_items: 600 },
         { push_deliveries: 100, notifications: 100, collection_items: 600 },
@@ -639,7 +598,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
     },
   );
 
-  // A push leased before its notification went: its confirmation and completion find no row and change nothing.
   it("completes a leased push whose row was deleted as nothing", async () => {
     const { h, alice, bob } = await world();
     await subscriptions(h, bob.id, 1);
@@ -665,11 +623,6 @@ describe("deletions with pushes waiting (2-T9)", () => {
   });
 });
 
-// D25 with D14: a remote account's purge deletes its collection rows child-first within PURGE_BATCH, the pushes of the
-// notifications naming them first. The notifications here are not from the purged account (an imported Store's), so
-// the purge's sender window does not take them first. Fails if the purge's item step takes items that still hold a
-// notification (purgeCollectionRows' `NOT ${notified}` dropped, with its first two writes): the item's delete
-// cascades to a notification of 600 pushes, and its batch passes PURGE_BATCH.
 it(
   "purges a remote account's collection rows child-first, within PURGE_BATCH a batch",
   { timeout: 60_000 },
@@ -680,7 +633,6 @@ it(
       { uri: string },
     ];
     await subscriptions(h, bob.id, 600);
-    // carol's membership of alice's collection, and carol's own collection with an unresolved item.
     const own = await seedCollection(h, alice.id, 1);
     const membership = await seedItem(h, own, 0, carol, 1);
     await sql(
@@ -709,15 +661,11 @@ it(
     expect(await sql(h.store, "SELECT count(*) AS n FROM accounts WHERE id = ?", carol)).toEqual([{ n: 0 }]);
     expect(await sql(h.store, "SELECT type, count(*) AS n FROM notifications GROUP BY type")).toEqual([]);
     expect(await backlog(h)).toBe(0);
-    // alice's collection stays, without carol.
     expect(await sql(h.store, "SELECT id FROM collections")).toEqual([{ id: own }]);
   },
 );
 
-// RES-4/RES-7: what a deletion of an item or a collection finds by key is bounded where it is stored, imports included:
-// one notification an item and one collection_update a collection and recipient (0107's unique partial indexes). A
-// dump past either, from a Store whose index was dropped, is refused, so no restore holds the 600 or 6,000
-// notifications a later cleanup, removal or purge would read and rewrite. Fails if either index is not UNIQUE.
+// RES-4, RES-7.
 describe("the stored bound of collection notifications (2-T9)", () => {
   const [COLLECTION, ITEM] = ["200000000000000001", "300000000000000001"];
   const CASES = [
@@ -767,12 +715,10 @@ describe("the stored bound of collection notifications (2-T9)", () => {
             collection,
             T,
           );
-        // Within the bound: the owner's one notification restores.
         await notified(owner);
         const within = await migratedStore();
         await copyConfig(store, within);
         expect((await importViaRpc(within, (await dumpViaRpc(store)).text)).report).toMatchObject({ ok: true });
-        // Past it: n senders of the same item's, or the same collection and recipient's, notification.
         await sql(store, `DROP INDEX ${index}`);
         await sql(
           store,

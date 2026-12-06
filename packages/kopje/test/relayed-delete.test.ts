@@ -49,10 +49,8 @@ import {
 import { ML_DSA_44_MULTIBASE } from "./key-forms-helpers";
 import { contexts } from "./quote-helpers";
 
-// ID-1, VIS-3: a status's Delete that another server relays (its HTTP signer is not its actor), carrying the author's
-// own proof, is applied as the author's Delete of a public or unlisted original whose stored author is the proof's
-// author and whose uri has the author's origin (federation/inbound.ts relayed, domain/inbox.ts relayedDelete); any
-// other relayed status Delete changes nothing.
+// ID-1, VIS-3: a relayed status Delete carrying the author's own proof applies as the author's Delete of a public or
+// unlisted original of the author's origin (federation/inbound.ts relayed); any other relayed status Delete does not.
 
 const RELAY = "https://relay.example";
 const FANS = "https://fans.example";
@@ -61,8 +59,6 @@ const AP = { headers: { accept: "application/activity+json" } };
 
 type Json = Record<string, unknown>;
 
-// alice follows bob and erin (mastodon.example), so their statuses are stored; carol (fans.example) follows alice;
-// dan (relay.example) relays.
 async function world() {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -79,7 +75,6 @@ async function world() {
 const FOLLOWERS_ONLY = (actor: TestActor) => ({ to: [`${actor.uri}/followers`], cc: [] });
 const UNLISTED = (actor: TestActor) => ({ to: [`${actor.uri}/followers`], cc: [PUBLIC] });
 
-// `actor`'s Note (public unless `extra` says otherwise), delivered and stored.
 async function note(t: Setup, actor: TestActor, extra: Json = {}): Promise<{ uri: string; id: string }> {
   const n = mastodonNote(actor, extra);
   expect(await t.post(actor, create(actor, n))).toBe(202);
@@ -90,7 +85,6 @@ async function statusId(store: StoreStub, uri: string): Promise<string> {
   return (await sql<{ id: string }>(store, "SELECT id FROM statuses WHERE uri = ?", uri))[0]!.id;
 }
 
-// The stored status of `uri` as a reader sees it: absent, or its visibility and whether its removal has begun.
 async function stored(store: StoreStub, uri: string) {
   const [row] = await sql<{ visibility: string; withdrawn: number }>(
     store,
@@ -108,8 +102,7 @@ function deletion(actor: TestActor, uri: string): Json {
 // An RsaSignature2017 as Mastodon's always_sign writes it (LinkedDataSignature#sign!), by `signer`'s key.
 const ldSigned = mastodonSigned;
 
-// A Delete naming `object` by its uri alone, in the form Kopje signs a stamp's (activities.ts stampDeleteActivity, by
-// Fedify's signJsonLd as federation/ld-sign.ts signs it), by `signer`'s key.
+// The form Kopje signs a stamp's Delete in (activities.ts stampDeleteActivity).
 async function idOnly(signer: TestActor, object: string): Promise<Json> {
   const body = {
     "@context": [AS, SECURITY],
@@ -122,9 +115,6 @@ async function idOnly(signer: TestActor, object: string): Promise<Json> {
   return signJsonLd(body, signer.privateKey, new URL(signer.keyId), { contextLoader: contexts });
 }
 
-// What a status Delete leaves once its jobs settle: the status, the streaming deletes, the retractions of it (its
-// author's and recordDeletedObject's), the Deletes and Undos recorded (each by its owner, immutable or not), and alice's
-// boosts.
 async function effects(t: Setup, uri: string) {
   await settle(t.store);
   const [counts] = await sql<{ statuses: number; streamed: number; retractions: number; boosts: number }>(
@@ -144,9 +134,6 @@ async function effects(t: Setup, uri: string) {
   return { ...counts, outbound };
 }
 
-// `body`, relayed by dan while bob's document has changed since it was stored (a new name), is dropped: 202, `reason`
-// logged once (none where the body is ignored before any check), the status as it was, no retraction of it recorded,
-// and bob's stored document unchanged.
 async function dropped(t: Setup, bob: TestActor, dan: TestActor, body: Json, uri: string, reason: string | undefined) {
   const author = "SELECT display_name, raw, fetched_at, document_revision FROM accounts WHERE uri = ?";
   const before = await sql(t.store, author, bob.uri);
@@ -161,15 +148,14 @@ async function dropped(t: Setup, bob: TestActor, dan: TestActor, body: Json, uri
   expect(await sql(t.store, author, bob.uri)).toEqual(before);
 }
 
-// alice's boost of `id` through the API, and a listener on her user stream (so a status's removal streams, R32).
+// A listener on alice's user stream, so a status's removal streams (R32).
 async function boostAndListen(t: Setup, id: string): Promise<void> {
   const boosted = await t.request(`/api/v1/statuses/${id}/reblog`, bearer(t.tokens.alice, { method: "POST" }));
   expect(boosted.status).toBe(200);
   await sql(t.store, "INSERT INTO stream_subscriptions (account_id, stream_key, sockets) VALUES (?, 'user', 1)", ALICE);
 }
 
-// RES-2, §7.2 (c): the proof's actor document, fetched in the request, is read by its projection
-// (remote-actor.ts actorProjection): its first MAX_PUBLIC_KEYS legacy keys, no context it names applied.
+// RES-2: the proof's actor document is read by its projection.
 describe("a relayed Delete whose author's document is read at the bounds (RES-2, ID-1)", () => {
   const GENEROUS_MS = 1_000;
 
@@ -209,7 +195,6 @@ describe("a relayed Delete whose author's document is read at the bounds (RES-2,
       status: 202,
       refused: applied ? [] : [[{ event: "kopje.inbox.refused", status: 202, reason: "proof-invalid" }]],
     });
-    // The proof's key was looked up in the projection of the document fetched in the request.
     expect(handed.seen.filter((h) => h.path === "authorProof")).toEqual([
       { path: "authorProof", url: signer.keyId, document: await actorProjection(document), contextUrl: null },
     ]);
@@ -219,8 +204,6 @@ describe("a relayed Delete whose author's document is read at the bounds (RES-2,
 });
 
 describe("a relayed status Delete with the author's proof (ID-1)", () => {
-  // fiona (mastodon.example), a Fedify-based author whose document lists an ML-DSA-44 Multikey beside her Ed25519 one,
-  // followed by alice, and her stored status.
   async function fepAuthor() {
     const w = await world();
     const fiona = await fepActor(w.t.web, "fiona");
@@ -262,7 +245,6 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
 
   it("applies a Mastodon-signed Delete of a public or unlisted status as the author's own, with its effects", async () => {
     for (const visibility of ["public", "unlisted"] as const) {
-      // The same status, deleted by its author directly, and relayed by dan: the same effects.
       const results = [];
       for (const route of ["author", "relayed"] as const) {
         const { t, bob, dan } = await world();
@@ -274,7 +256,6 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
       }
       const [own, relayed] = results;
       expect(relayed, visibility).toEqual(own);
-      // Gone, streamed once, retracted, alice's boost withdrawn with its Undo, and the Delete forwarded through it.
       expect(own).toMatchObject({ statuses: 0, streamed: 1, retractions: 2, boosts: 0 });
       expect(own!.outbound).toEqual([
         { account_id: ALICE, type: "Delete", immutable: 1 },
@@ -301,7 +282,6 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
     ] as const;
     for (const [name, sign, forward, author47] of cases) {
       const { t, bob, dan } = await world();
-      // A 4.7 author, followed by alice; its documents and HTTP signatures name its #rsa- key.
       const author = author47 ? await mastodon47Actor(t.web, "ann", { key: 4 }) : bob;
       if (author47) {
         await followed(t, author);
@@ -328,7 +308,6 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
   });
 
   it("applies a Kopje author's signed Delete, made on the real path, relayed by another server", async () => {
-    // The author's Kopje: ann on author.example, followed by alice of kopje.test.
     const ANN = "300000000000000001";
     const ANN_URI = "https://author.example/ap/users/ann";
     const authorStore = await migratedStore();
@@ -360,7 +339,6 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
       document,
     };
     await followed(t, ann);
-    // Every activity ann's Kopje sends kopje.test, as sent: what its deliveries POST.
     const sent = async () => {
       await settle(authorStore);
       const bodies: { inbox: string; body: string }[] = [];
@@ -391,19 +369,15 @@ describe("a relayed status Delete with the author's proof (ID-1)", () => {
     expect(deleting.status).toBe(200);
     const [delivered, ...more] = (await sent()).filter((s) => (JSON.parse(s.body) as Json).type === "Delete");
     expect(more).toEqual([]);
-    // dan relays it, as received: kopje.test applies it as ann's.
     expect(await t.post(dan, delivered!.body)).toBe(202);
     await settle(t.store);
     expect(await stored(t.store, status.uri)).toBeNull();
   }, 60_000);
 });
 
-// S4, P10 (§2.J of #1969): a Delete Fedify signs with both a proof and an LD signature, relayed as received (a
-// Mastodon 5.0 forwards an author's own so) or without `signature` (as a 5.0 forwards a relay whose proof alone
-// verifies), in each Fedify cohort: applied as the author's own, and forwarded through alice's boost without
-// `signature`, which the verified proof does not cover.
+// A Delete Fedify signs with both a proof and an LD signature, relayed as received or without `signature`: applied
+// as the author's own, and forwarded without the `signature` the verified proof does not cover.
 describe("a relayed Delete Fedify signs with both a proof and an LD signature (ID-1)", () => {
-  // fiona (mastodon.example), a Fedify author with an RSA and an Ed25519 key, followed by alice, who boosts her status.
   async function boostedFedify() {
     const w = await world();
     const fiona = await fepActor(w.t.web, "fiona");
@@ -415,8 +389,6 @@ describe("a relayed Delete Fedify signs with both a proof and an LD signature (I
 
   const withoutSignature = ({ signature: _signature, ...rest }: Json): Json => rest;
 
-  // The forms a relay carries: dual-signed with its LD signature altered (its value changed, its creator another
-  // actor's), and the proof alone, each cohort's.
   async function relayedForm(fiona: Awaited<ReturnType<typeof fepActor>>, uri: string, form: string) {
     const both = await fiona.both(`${uri}#delete`, uri, { before246: form.startsWith("2.4.5") });
     if (form.endsWith("proof only")) {
@@ -434,7 +406,6 @@ describe("a relayed Delete Fedify signs with both a proof and an LD signature (I
     };
   }
 
-  // The onward body of the forward recorded through alice's boost of `uri`.
   async function onward(t: Setup, uri: string): Promise<unknown[]> {
     return (await forwards(t.store, uri)).map((row) => (JSON.parse(row.body) as { activity: unknown }).activity);
   }
@@ -546,9 +517,7 @@ describe("a relayed status Delete that does not meet every condition changes not
     expect(await sql(t.store, author, bob.uri)).toEqual(before);
   });
 
-  // A relayed LD-signed Delete whose embedded object has the Delete's own id is not proven, as in Mastodon 4.7.7
-  // (author-proof.ts describesItsIdTwice), before the author's document is fetched; the same Delete with distinct ids
-  // proves.
+  // As in Mastodon 4.7.7 (author-proof.ts describesItsIdTwice), before the author's document is fetched.
   it("drops a relayed Delete whose embedded object has the Delete's own id, and applies it with distinct ids", async () => {
     const { t, bob, dan } = await world();
     const status = await note(t, bob);
@@ -567,9 +536,7 @@ describe("a relayed status Delete that does not meet every condition changes not
     expect(await stored(t.store, status.uri)).toBeNull();
   });
 
-  // A forwarded LD-signed Delete whose @context leaves one of its keys undefined is not proven, as in Mastodon 4.7.7
-  // (author-proof.ts leavesKeyUndefined), before the author's document is fetched: alone, and with the object reusing
-  // the Delete's id, while bob's document cannot be loaded (which, fetched, would answer 503).
+  // As in Mastodon 4.7.7 (author-proof.ts leavesKeyUndefined), before the author's document is fetched.
   it.each([
     ["atomUri undefined", false],
     ["atomUri undefined and the object reusing the Delete's id", true],
@@ -631,7 +598,6 @@ describe("a relayed status Delete that does not meet every condition changes not
     const remote = "https://relay.example/context.jsonld";
     const document = { "@context": { ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" } };
     t.web.serve(remote, document);
-    // Signed by a loader that serves the remote context, so the signature verifies over it.
     const unsigned = { ...deletion(bob, status.uri), "@context": [AS, remote, SECURITY] };
     const signed = await signJsonLd(unsigned, bob.privateKey, new URL(bob.keyId), {
       contextLoader: (url) =>
@@ -645,8 +611,7 @@ describe("a relayed status Delete that does not meet every condition changes not
   it("refuses a relay whose HTTP signer does not own its key", async () => {
     const { t, bob, dan } = await world();
     const status = await note(t, bob);
-    // A key that names dan as its owner, served with mallory's material, while dan's document lists that key id with
-    // dan's own material: the id matches (as Fedify's ownership check reads it), the key material does not (ID-1).
+    // The key id matches as Fedify's ownership check reads it, the key material does not (ID-1).
     const keyUrl = `${RELAY}/keys/dan`;
     const mallory = await mastodonActor(t.web, "mallory", { origin: RELAY, key: 7 });
     t.web.serve(dan.uri, { ...dan.document, publicKey: { id: keyUrl, owner: dan.uri, publicKeyPem: dan.pem } });
@@ -664,7 +629,6 @@ describe("a relayed status Delete that does not meet every condition changes not
 
   it("refuses a proven Delete of a status stored as another author's", async () => {
     const { t, bob, erin, dan } = await world();
-    // erin's status, of bob's origin: bob's proof of its Delete does not make him its author.
     const status = await note(t, erin);
     expect(await t.post(dan, await ldSigned(deletion(bob, status.uri), bob))).toBe(202);
     expect(await stored(t.store, status.uri)).toEqual({ visibility: "public", withdrawn: 0 });
@@ -685,7 +649,6 @@ describe("a relayed status Delete that does not meet every condition changes not
   it("refuses a proven Delete of a private, direct or limited status", async () => {
     const { t, bob, dan } = await world();
     const priv = await note(t, bob, FOLLOWERS_ONLY(bob));
-    // Addressed to alice and mentioning her: direct; addressed to her without the mention: limited.
     const mention = { type: "Mention", href: ALICE_URI, name: "@alice@kopje.test" };
     const direct = await note(t, bob, { to: [ALICE_URI], cc: [], tag: [mention] });
     const limited = await note(t, bob, { to: [ALICE_URI], cc: [], tag: [] });
@@ -713,7 +676,6 @@ describe("a relayed status Delete that does not meet every condition changes not
 
   it("drops a relayed Delete of an actor, proven or not", async () => {
     const { t, bob, erin, dan } = await world();
-    // Of the actor itself (a DeleteActor: no relay of it is applied), and of another actor of its origin.
     expect(await loggedRefusals(async () => t.post(dan, await idOnly(bob, bob.uri)))).toEqual({
       status: 202,
       refused: [[{ event: "kopje.inbox.refused", status: 202, reason: "relay-not-applied" }]],
@@ -733,8 +695,6 @@ describe("a relayed status Delete that does not meet every condition changes not
 });
 
 describe("a relayed status Delete is decided again by the Store (ID-1)", () => {
-  // While the Worker fetches bob's document to verify his proof, `change` alters the status: the Store, which reads it
-  // again in its own transaction, applies nothing.
   async function raced(change: (t: Setup, status: { uri: string; id: string }, bob: TestActor) => Promise<void>) {
     const { t, bob, dan } = await world();
     const status = await note(t, bob);
@@ -774,7 +734,6 @@ describe("a relayed status Delete replayed (ID-1, ID-7)", () => {
       await boostAndListen(t, status.id);
       const signed = await ldSigned(deletion(bob, status.uri), bob);
       expect(await t.post(first === "relayed" ? dan : bob, signed)).toBe(202);
-      // Again while the removal runs, and again once it is done.
       expect(await t.post(dan, signed)).toBe(202);
       const after = await effects(t, status.uri);
       expect(await t.post(dan, signed)).toBe(202);
@@ -799,13 +758,9 @@ describe("a relayed status Delete replayed (ID-1, ID-7)", () => {
   });
 });
 
-// A relay Kopje does not apply (a forwarded reply or edit, or an actor's Delete) whose HTTP signer owns its key is
-// dropped with 202 before any Store write, as Mastodon's inbox answers it; a signer whose ownership is not established
-// answers as any other request does. The bodies are what Mastodon 4.7 forwards (mastodonForwardedActivity): frank's
-// reply to dan's status (Activity::Create#forward_for_reply, signed by dan) and bob's edit of a status dan boosted
-// (ProcessStatusUpdateService#forward_activity!), each with its author's LD signature.
+// A relay Kopje does not apply whose HTTP signer owns its key is dropped with 202 before any Store write, as
+// Mastodon's inbox answers it (bodies as Mastodon 4.7 forwards them: mastodonForwardedActivity).
 describe("a relay of another type is dropped once its signer owns its key (ID-1)", () => {
-  // The world, with its inbox requests through a counting Store; `post` answers the status and the refusals logged.
   async function relayWorld() {
     const w = await world();
     const counting = countingStore(w.t.store);
@@ -818,7 +773,6 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
     return { ...w, counting, post };
   }
 
-  // frank's reply to dan's status, and bob's edit of `uri`, as dan's Mastodon forwards them.
   async function reply(t: Setup, dan: TestActor) {
     const frank = await mastodonActor(t.web, "frank", { key: 8 });
     const parent = `${dan.uri}/statuses/1`;
@@ -833,7 +787,6 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
   }
 
   const ACCOUNT = "SELECT display_name, raw, fetched_at, document_revision FROM accounts WHERE uri = ?";
-  // What a relay could change: statuses, accounts, retractions, outbound activities and quotes.
   async function snapshot(t: Setup) {
     const [counts] = await sql(
       t.store,
@@ -846,7 +799,6 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
 
   it("drops a forwarded reply from a signer whose key the Store holds, fetching nothing", async () => {
     const { t, dan, counting, post } = await relayWorld();
-    // dan follows alice: his key and document are stored, fresh.
     expect(
       await t.post(dan, {
         "@context": AS,
@@ -885,8 +837,6 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
     expect(await sql(t.store, "SELECT 1 FROM accounts WHERE uri = ?", dan.uri)).toEqual([]);
   });
 
-  // A key that names dan as its owner, served with mallory's material, while dan's document lists that key id with
-  // dan's own material (as "refuses a relay whose HTTP signer does not own its key").
   it("refuses a forwarded edit from a signer whose document does not list its key", async () => {
     const { t, bob, dan, counting, post } = await relayWorld();
     const status = await note(t, bob);
@@ -909,9 +859,7 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
     expect(await snapshot(t)).toEqual(before);
   });
 
-  // Fedify's key-owner check fetches the signer's document through the request's memoized loader while it verifies the
-  // HTTP signature (a separate key names it as its owner), before any relay is considered: a transient failure there
-  // fails the verification, so the sender retries.
+  // Fedify's key-owner check fetches the signer's document while verifying; a transient failure there fails it.
   it("refuses a forwarded edit while its signer's document is unavailable, as any signature it cannot verify", async () => {
     const { t, bob, dan, post } = await relayWorld();
     const status = await note(t, bob);
@@ -936,8 +884,6 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
   it("refuses a relay whose signer is a local account", async () => {
     const { t, bob, post } = await relayWorld();
     const status = await note(t, bob);
-    // A document at alice's uri (served by the test web, as a forged answer would be) listing a key of mallory's
-    // material in alice's name: the key's owner, and so the signer, is a local account, and no other check refuses it.
     const keyUrl = `${ALICE_URI}#forged-key`;
     const mallory = await mastodonActor(t.web, "mallory", { origin: RELAY, key: 7 });
     t.web.serve(ALICE_URI, {
@@ -967,14 +913,9 @@ describe("a relay of another type is dropped once its signer owns its key (ID-1)
   });
 });
 
-// LR-g (#1717): the forms in which Kopje reads an LD-signed retraction as Mastodon's compaction writes it (ld-signed-body.ts
-// RETRACTIONS) apply nothing more when another server relays it. A relay is decided on the body as received
-// (inbound.ts relayed, author-proof.ts profileOf), which none of the forms is in: a status Delete in one of them is
-// dropped though its author's proof verifies (the id-only one as Kopje signs it applies, above), one whose object is
-// an array ignored before (Mastodon's inbox raises on it, ld-signed-body.ts inboxRaises), and any other retraction is
-// not applied.
+// The forms in which Kopje reads an LD-signed retraction as Mastodon's compaction writes it (ld-signed-body.ts
+// RETRACTIONS) apply nothing more when relayed: a relay is decided on the body as received.
 describe("a relayed retraction in the forms #1717 reads applies nothing (ID-1)", () => {
-  // bob's Delete of `uri` in Kopje's id-only form (idOnly), changed to `form` and then signed by bob's key.
   async function signedInForm(bob: TestActor, uri: string, form: Form): Promise<Json> {
     const body = FORMS[form]({
       "@context": [AS, SECURITY],
@@ -1013,8 +954,6 @@ describe("a relayed retraction in the forms #1717 reads applies nothing (ID-1)",
     },
   );
 
-  // #1717, form 4: bob's Undo of his block typed as absolute IRIs, with an array in an array and a blank node as an id,
-  // which his own delivery lifts, is not applied when dan relays it, and the block stays.
   it("does not apply bob's Undo(Block) typed as absolute IRIs in a body of form 4", async () => {
     const { t, bob, dan } = await world();
     const block = { "@context": AS, id: BOB_BLOCK, type: "Block", actor: bob.uri, object: ALICE_URI };

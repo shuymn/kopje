@@ -1,6 +1,5 @@
 /**
- * Writes every byte through a handle whose write() may write fewer bytes than asked (a short write), and fails
- * rather than loop forever when a write makes no progress.
+ * Fails rather than loops when a short write makes no progress.
  * @param {{ write(buffer: Uint8Array, offset: number, length: number): Promise<{ bytesWritten: number }> }} handle
  * @param {Uint8Array} bytes
  */

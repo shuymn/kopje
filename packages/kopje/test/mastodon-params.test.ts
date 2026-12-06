@@ -20,16 +20,12 @@ import {
 import { bytes, mediaForm } from "./media-helpers";
 import { newClient } from "./push-helpers";
 
-// Every request parameter Mastodon's same route reads (the fixture's params, read from Mastodon's source by
-// scripts/mastodon-scopes.mjs) is read by Kopje's route: one request per parameter, observed through call-through spies
-// on the accessors handlers read parameters with (test/mastodon-params-harness.ts). A name not read is a failure unless
-// PARAM_EXCEPTIONS lists it (test/mastodon-params-exceptions.ts); an exception that no longer applies fails until it is
-// removed. Out of reach: a parameter read and then dropped or misapplied (left to audits, see the script's header).
+// Every request parameter Mastodon's same route reads (scripts/mastodon-scopes.mjs) is read by Kopje's route unless
+// PARAM_EXCEPTIONS lists it. Out of reach: a parameter read and then dropped or misapplied.
 
 let unique = 0;
 const fresh = (prefix: string) => `${prefix}${++unique}`;
 
-// A new public status of the owner, for routes that consume theirs.
 async function newStatus(w: World): Promise<string> {
   return (await w.ok<{ id: string }>("POST", "/api/v1/statuses", { status: fresh("status ") })).id;
 }
@@ -40,8 +36,6 @@ const NOT_SERVED = {
 };
 const NO_RECORD = { code: 404, reason: "not served (MD-2): no record exists (mastodon/admin.ts recordNotFound)" };
 
-// Baselines beyond the default (the route with its ids filled, no parameters): the parameters a route needs to answer
-// 2xx, fresh targets for routes that consume theirs, and the answer of routes that do not serve the feature.
 const RECIPES: Record<string, Recipe> = {
   "POST /api/v1/apps": {
     baseline: () => ({
@@ -112,7 +106,6 @@ const RECIPES: Record<string, Recipe> = {
     }),
   },
   "POST /api/v1/polls/:id/votes": {
-    // A poll is voted once: a new poll of Bob's for each request.
     baseline: async (w) => {
       const status = await w.ok<{ poll: { id: string } }>(
         "POST",
@@ -139,7 +132,6 @@ const RECIPES: Record<string, Recipe> = {
       };
     },
   },
-  // A trending link, listed and approved, so its timeline answers.
   "GET /api/v1/timelines/link": {
     baseline: async (w) => {
       const url = "https://news.example/a";
@@ -157,8 +149,6 @@ const RECIPES: Record<string, Recipe> = {
       return { path: "/api/v1/timelines/link", params: { url } };
     },
   },
-  // Collections: a fresh slot for each create (the owner keeps only the world's collection), the owner's own
-  // memberships, and bob featured afresh by each add.
   "POST /api/v1/collections": {
     baseline: async (w) => {
       await sql(w.h.store, "DELETE FROM collections WHERE account_id = ? AND id <> ?", w.owner.id, w.ids.collection!);
@@ -174,7 +164,6 @@ const RECIPES: Record<string, Recipe> = {
       return { path: `/api/v1/collections/${w.ids.collection}/items`, params: { account_id: w.bob.id } };
     },
   },
-  // Placeholders and features Kopje does not serve: the answer they give.
   "POST /api/v1/emails/confirmations": {
     status: { code: 403, reason: "no sign-ups (MD-1): no user was signed up through an app" },
   },
@@ -216,7 +205,6 @@ afterEach(() => {
   observer.restore();
 });
 
-// The routes Kopje serves that the fixture has.
 const served = ROUTES.flatMap((route) => {
   const theirs = fixtureRoute(route.method, route.path);
   return theirs === undefined ? [] : [[routeName(route), route, theirs] as const];
@@ -234,7 +222,6 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
     const form = mediaForm(bytes(PNG_PLAIN), {}, "a.png", "image/png");
     await (await w.h.request("/api/v2/media", bearer(w.owner.token, { method: "POST", body: form }))).body?.cancel();
     expect(observer.reads()).toContainEqual({ method: "file", name: "file" });
-    // A read the coverage rule takes for the name it returns.
     expect(observer.reads().some((read) => covers(read, "description"))).toBe(true);
   });
 
@@ -253,7 +240,6 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
   it.each(served)(
     "%s",
     async (name, route, theirs) => {
-      // Every compared route has extraction metadata: a fixture without it is not read as "no parameters".
       if (theirs.params === undefined) {
         expect.fail(`${name}: the fixture has no params for ${theirs.controller}#${theirs.action}`);
       }

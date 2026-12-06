@@ -1,12 +1,7 @@
 // `kopje-admin maintenance-worker`: writes the Pages `_worker.js` that replaces every route of the legacy instance
 // during the cutover (docs/cutover-runbook.md, step 3; src/maintenance-worker.ts).
-//
-// Offline, like convert (DATA-11): the legacy export is loaded and converted in memory exactly as `convert` does it,
-// the snapshot is rendered from the converted Store database by Kopje's own code (dist/maintenance-render.js, built
-// from src/maintenance-render.ts), and the result is checked before anything is written (OPS-7): one KEK unwraps every
-// local key and verifies against its public key (DATA-14), and every rendered actor document publishes exactly the
-// public key the legacy instance published for that actor, under `<actor>#main-key`. The file holds only what the
-// actor documents and WebFinger publish anyway; what the command prints is counts and digests (DATA-13).
+// Offline (DATA-11), from a conversion run in memory as `convert` does; the snapshot is checked before anything is
+// written (OPS-7, DATA-14), and what the command prints is counts and digests (DATA-13).
 
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -46,7 +41,6 @@ function pemBody(pem) {
 }
 
 /**
- * Checks the rendered snapshot against the legacy keys: the same actors, each publishing its legacy public key.
  * @param {{ domain: string, inboxes: string[], documents: Record<string, { contentType: string, body: string }> }} snapshot
  * @param {{ uri: string, pubkey: string }[]} users
  */
@@ -88,7 +82,6 @@ export function checkSnapshotKeys(snapshot, users) {
 /** @typedef {import('./worker-file.js').Snapshot} Snapshot */
 
 /**
- * Renders the snapshot from an export, with the checks of OPS-7, and records what it captured in the report.
  * @param {{ exportPath: string, domain: string, env: Record<string, string | undefined>, bundleDir: string,
  *   report: Record<string, unknown> }} options
  * @returns {Promise<{ snapshot: Snapshot, bundle: string }>}
@@ -147,8 +140,7 @@ async function renderSnapshot({ exportPath, domain, env, bundleDir, report }) {
         kopje.prepare(query).all(...params),
     });
     checkSnapshotKeys(snapshot, users);
-    // What was captured, as digests: the actors, their keys and profiles (the documents), for the check before the
-    // window and the one against the final export.
+    // What was captured, as digests, for the check before the window and the one against the final export.
     report.actors = snapshot.inboxes.length;
     report.documents = Object.keys(snapshot.documents).length;
     report.snapshotSha256 = snapshotDigest(snapshot);
@@ -203,8 +195,6 @@ export async function maintenanceWorker({ exportPath, domain, outDir, env, bundl
 }
 
 /**
- * Checks that a written `_worker.js` still serves what the given (newer) export holds: the same local actors, keys and
- * profiles. Run before deploying it, and against the final export before Kopje takes the routes.
  * @param {{ exportPath: string, domain: string, workerDir: string, env: Record<string, string | undefined>,
  *   bundleDir?: string }} options
  * @returns {Promise<{ ok: boolean, report: Record<string, unknown> }>}

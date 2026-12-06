@@ -43,10 +43,8 @@ import promoteStates from "../test/fixtures/bench-cpu-promote-states.json" with 
 import { type Entry, FakeCloud, type FakeState, fixtureRepo } from "./bench-cpu-fake.js";
 
 // The release screen's driver (bench/migration-cpu/run.mjs) against a fake of its Workers (test-node/bench-cpu-fake.ts)
-// and a fixture repository with release tags: the chain's poll and the marker path's barrier (C5), `verify` (C7), the
-// ledger a measure starts from (C8), the restore after every measure (C9), the deployed cap (C15), the record's verdict
-// (C17), the journal and the lock (C18, A3), the promote and its recovery on the kernel's own states (C19, A1), and the
-// spending rule (A6). No test reaches the network: every Cloudflare operation goes through the fake.
+// and a fixture repository with release tags. No test reaches the network: every Cloudflare operation goes through the
+// fake.
 
 const RUN_MJS = fileURLToPath(new URL("../bench/migration-cpu/run.mjs", import.meta.url));
 const TABLES = { p: { rows: 10, indexes: 1 }, c1: { rows: 5, indexes: 1 }, empty_t: { rows: 0, indexes: 0 } };

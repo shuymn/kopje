@@ -16,13 +16,9 @@ import {
 } from "./budget-helpers";
 import { community, mute, remoteAccount, seedStatus } from "./status-helpers";
 
-// RES-3: the notification lists and the notification requests are id-cursor answers within STATUS_ANSWER_BYTES:
-// each notification or request is admitted whole, with its account and status, in traversal order, and a page cut by
-// bytes continues from its last admitted item in both directions, before a candidate window's continuation too.
+// RES-3.
 
 const run = (kind: "V" | "M", n: number) => Array.from({ length: n }, () => kind);
-// A page of 10 reads a window of 40 candidates: from either end, 10 shown and 30 hidden, so the window is cut
-// after the ten shown, which the budget cuts first (nine statuses of about 0.97 MB pass it).
 const KINDS = [...run("V", 10), ...run("M", 35), ...run("V", 10), ...run("M", 10)].toReversed();
 
 async function notification(h: ApiHarness, recipient: string, type: string, from: string, status: string | null) {
@@ -63,8 +59,6 @@ describe("notification lists within STATUS_ANSWER_BYTES (RES-3)", () => {
     expectByteCutWalk("notifications", older, V, "next", size);
     const newer = await walk(h, `${path}&min_id=0`, "prev", alice.token);
     expectByteCutWalk("notifications", newer, V.toReversed(), "prev", size);
-    // The first pages from either end: shown notifications in a window cut at hidden ones, cut by bytes before
-    // them, so the link continues from the last one shown.
     for (const [walked, rel] of [
       [older, "next"],
       [newer, "prev"],
@@ -73,9 +67,7 @@ describe("notification lists within STATUS_ANSWER_BYTES (RES-3)", () => {
       expect(first.shown.length).toBeLessThan(10);
       expect(first.cursor).toBe(rel === "next" ? first.shown.at(-1) : first.shown[0]);
     }
-    // since_id: a cut first page is a prefix of the uncut answer, its link in Mastodon's form.
     await expectByteCutFirstPage(h, "since", `${path}&since_id=${V[19]!}`, "next", alice.token, V.slice(0, 19), size);
-    // The unread count and the marker do not change with admission.
     const unread = await answer<{ count: number }>(h, "/api/v1/notifications/unread_count", alice.token);
     expect(unread.body.count).toBe(20);
   }, 300_000);
@@ -97,7 +89,6 @@ describe("notification fallbacks within STATUS_ANSWER_BYTES (RES-3)", () => {
     ).body;
     const plain = await bytes(`/api/v1/notifications/${report!.id}`);
     const shown = await bytes(`/api/v1/notifications/${report!.id}?supported_types[]=mention`);
-    // A page of `k` mentions above the reports, as an array (the oldest ids are shorter by a digit or more).
     const page = (k: number, item: number) => 1 + k * (big + 1) + reports * (item + 1);
     const k = Array.from({ length: 80 - reports }, (_, i) => i + 1).find(
       (n) => page(n, plain) <= STATUS_ANSWER_BYTES && page(n, shown) > STATUS_ANSWER_BYTES,
@@ -133,7 +124,6 @@ describe("notification requests within STATUS_ANSWER_BYTES (RES-3)", () => {
       const status =
         kind === "V" ? await bigStatus(h, sender, NOW - (KINDS.length - i) * 60_000, {}, STATUS_PAGE_SHARE) : null;
       if (kind === "M") {
-        // An unavailable sender's request is not listed.
         await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", new Date(NOW).toISOString(), sender);
       }
       const [row] = await sql<{ id: string }>(
@@ -171,7 +161,6 @@ describe("notification answers at STATUS_ANSWER_BYTES (RES-3)", () => {
   it("ends the notifications, the grouped notifications and the requests where STATUS_ANSWER_BYTES ends", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
-    // Each status mentions alice from its own sender, who also has a request with it as its last status.
     const notified = new Map<string, string>();
     const requested = new Map<string, string>();
     const { big, edge } = await statusBudgetEdge(async (i, share) => {

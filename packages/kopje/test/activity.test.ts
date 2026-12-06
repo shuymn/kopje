@@ -14,13 +14,10 @@ import { storeWith } from "./setup-helpers";
 import { community } from "./status-helpers";
 import { signIn } from "./web-helpers";
 
-// RES-6: activity recording (domain/instance-activity.ts noteActivity, mastodon/activity.ts). At most one Store call
-// per isolate, token and UTC day after the response, at most one row write per account and UTC day, by key only; what
-// it may not write, and how a failure leaves the day to a later request.
+// RES-6: activity recording (domain/instance-activity.ts, mastodon/activity.ts).
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
-// The Store with noteActivity counted, and failing while `fail` returns an error to throw.
 function counted(fail: () => Error | null = () => null) {
   const calls: unknown[] = [];
   const wrap = (store: StoreStub): StoreStub =>
@@ -122,7 +119,6 @@ describe("activity recording", () => {
     await run(token, NOW + DAY_MS);
     await run(token, NOW);
     expect(await activeOn(h, id)).toBe(day(NOW + DAY_MS));
-    // Another token of the account, the same day: no row written.
     await run(other, NOW + DAY_MS);
     expect(writes.map((n) => n > 0)).toEqual([true, false, false]);
   });
@@ -157,7 +153,6 @@ describe("activity recording", () => {
 
   it("records a signed-in settings page", async () => {
     const h = await community(["alice"]);
-    // The web session is an access token of the web client, read from its cookie.
     const browser = await signIn(h);
     expect(await activeOn(h, h.users.alice.id)).toBeNull();
     expect((await h.request("/settings", { headers: { cookie: browser.cookie } })).status).toBe(200);
@@ -165,7 +160,6 @@ describe("activity recording", () => {
   });
 });
 
-// A promise settled by hand: the gate a test holds a call at.
 function gate() {
   let resolve!: () => void;
   let reject!: (error: Error) => void;

@@ -10,11 +10,7 @@ import { mediaForm } from "./media-helpers";
 import { ACTIVE, avWorld, clock, gate, HOUR, passProbe, SECOND, staged, T0, TEXT } from "./media-processing-helpers";
 import { community } from "./status-helpers";
 
-// The probe records and activation, the Store's side (#1828 design 4.15, plan P4): one record per profile and build,
-// one claim shared by the CLI and the probe round, its result recorded only under it, a pass kept over a probe that
-// reached no verdict, a pass Images did not verify claimable again after PROBE_RETRY_MS, and an infrastructure failure
-// that makes the profile due without revoking admission. The rebuild's own still probe keeps its cases in
-// test/media-rebuild-av.test.ts.
+// The probe records and activation, the Store's side; the rebuild's still probe is test/media-rebuild-av.test.ts's.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -55,19 +51,16 @@ describe("admission per profile and build", () => {
   it("is active only with a passed normalize probe for the running build", async () => {
     const w = await avWorld();
     expect(await activation(w.store)).toMatchObject({ active: true });
-    // Another build has no verdict: inactive until it is probed.
     expect(await activation(w.store, "build-2")).toMatchObject({ active: false });
     clock(T0 + SECOND);
     await probe(w.store, NORMALIZE, "build-2", "pass");
     expect(await activation(w.store, "build-2")).toMatchObject({ active: true });
-    // The record is now build-2's: the old build is no longer admitted.
     expect(await activation(w.store)).toMatchObject({ active: false });
   });
 
   it("the still profile's record admits no upload", async () => {
     const w = await avWorld();
     clock(T0 + SECOND);
-    // The normalize record moves to another build; the still profile passes for this one (as the rebuild records it).
     await probe(w.store, NORMALIZE, "build-2", "fail");
     await sql(
       w.store,
@@ -92,7 +85,6 @@ describe("admission per profile and build", () => {
       attempt: { version: BUILD, result: "pass" },
       failure: { version: BUILD, at: T0 + HOUR + SECOND },
     });
-    // The normalize profile's records are untouched.
     expect(await w.store.mediaProbeRecords(BUILD, { profile: NORMALIZE })).toEqual({
       ...normalize,
       now: T0 + HOUR + SECOND,
@@ -102,7 +94,6 @@ describe("admission per profile and build", () => {
   it("a failed probe revokes admission: S3 refuses a staged upload inactive, with its input (M5)", async () => {
     const w = await avWorld();
     const c = await staged(w);
-    // A probe of the next build (claimable at once, the build changed) fails: the verdict no longer passes this one.
     clock(T0 + 2 * SECOND);
     await probe(w.store, NORMALIZE, "build-2", "fail");
     expect(await w.store.queueNormalize(BUILD, { ...c, bytes: 1000, text: TEXT, activation: ACTIVE })).toEqual({
@@ -128,7 +119,6 @@ describe("admission per profile and build", () => {
 });
 
 describe("one claim", () => {
-  // A claim's result, no-verdict, recorded under it.
   const settle = async (store: StoreStub, claimed: Awaited<ReturnType<typeof claim>>) => {
     if (claimed.status !== "claimed") {
       throw new Error(claimed.status);
@@ -147,7 +137,7 @@ describe("one claim", () => {
     clock(T0 + HOUR);
     const cli = await claim(w.store, NORMALIZE, BUILD, false);
     expect(cli).toMatchObject({ status: "claimed" });
-    // r7: a claim with no result holds the profile for PROBE_CLAIM_MS; once it records one, for PROBE_RETRY_MS.
+    // A claim with no result holds the profile for PROBE_CLAIM_MS; once it records one, for PROBE_RETRY_MS.
     expect(await claim(w.store, NORMALIZE, BUILD, false)).toEqual({
       status: "cooldown",
       retryAt: T0 + HOUR + PROBE_CLAIM_MS,
@@ -251,7 +241,6 @@ describe("the verdict", () => {
     const w = await avWorld();
     clock(T0 + 5 * HOUR);
     expect(await claim(w.store, NORMALIZE, BUILD, true)).toEqual({ status: "not_due" });
-    // The CLI probes on request.
     expect(await claim(w.store, NORMALIZE, BUILD, false)).toMatchObject({ status: "claimed" });
   });
 
@@ -267,7 +256,6 @@ describe("the verdict", () => {
     if (due.status !== "claimed") {
       throw new Error(due.status);
     }
-    // A pass answers the failure: the profile is no longer due.
     await w.store.recordMediaProbeResult(BUILD, {
       profile: NORMALIZE,
       claim: due.claim,
@@ -280,8 +268,7 @@ describe("the verdict", () => {
   });
 });
 
-// G1: in this release a passed activation probe enables nothing; video and audio still take the image path's answer on
-// both upload routes, and no upload reaches the processor.
+// In this release a passed activation probe enables nothing; no upload reaches the processor.
 describe("uploads after a passing activation probe (G1)", () => {
   it("answers an MP4 and an MP3 on /api/v1/media and /api/v2/media as the image path does, with no media_processing row", async () => {
     const h = await community(["alice"], "read write", {}, { MEDIA_UPLOAD_MONTHLY_JOBS: "10", MEDIA_PROCESSOR: {} });

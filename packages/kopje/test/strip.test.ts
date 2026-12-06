@@ -2,9 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { rubyStrip, stripEnds } from "../src/platform/strip";
 
-// The strips' time is witnessed where each strips request or remote text (accounts, polls, error-pages and link-details
-// tests).
-
 describe("rubyStrip", () => {
   // Ruby 4.0's String#strip (Mastodon 4.7.5's image), over every code point at both ends: these and no others.
   it("strips exactly Ruby's set: NUL, tab, LF, VT, FF, CR and space", () => {

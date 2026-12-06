@@ -50,10 +50,8 @@ import {
   takeAll,
 } from "./stream-helpers";
 
-// The `public*` and `hashtag*` streams: `update` and `status.update` when the public
-// or the hashtag's timeline positioned at the status returns it (R33), less a status that mentions an account the
-// viewer blocks or mutes (Mastodon's per-connection filter), and `delete` of the status, never a boost, on the feeds
-// its tombstone matches (R32). Absence is proved with the drain barrier.
+// The `public*` and `hashtag*` streams (R33, R32), less a status that mentions an account the viewer blocks or mutes
+// (Mastodon's per-connection filter). Absence is proved with the drain barrier.
 
 const HOUR = 3_600_000;
 const PUBLIC = ["public", "public:local", "public:remote", "public:media", "public:local:media", "public:remote:media"];
@@ -71,7 +69,6 @@ function idOf(m: StreamMessage): string {
   return typeof payload === "string" ? payload : ((payload as { id?: string } | null)?.id ?? "");
 }
 
-// A socket subscribed to every `public*` stream and to the hashtags `tags` on `hashtag` and `hashtag:local`.
 async function feeds(h: ApiHarness, token: string, tags: string[] = ["#Cats"]): Promise<Inbox> {
   const inbox = await subscribed(h, token, ...PUBLIC);
   for (const tag of tags) {
@@ -82,8 +79,6 @@ async function feeds(h: ApiHarness, token: string, tags: string[] = ["#Cats"]): 
   return inbox;
 }
 
-// A remote public status written straight to the Store (no turn), arrived at NOW and published
-// `publishedAgo` before it arrived, with #cats, and with a shown media attachment when `media`.
 let nextRemote = 900000000000000000n;
 async function remoteStatus(
   h: ApiHarness,
@@ -156,7 +151,6 @@ describe("subscribing to public and hashtag streams", () => {
     await drained(h, inbox);
     expect(inbox.rest().map((m) => m.stream)).toEqual([["hashtag", "#Cats"]]);
     await inbox.next();
-    // Unsubscribing by another spelling ends it.
     inbox.send({ type: "unsubscribe", stream: "hashtag", tag: "CATS" });
     await settled(h, inbox);
     await post(h, h.users.alice, { status: "again #cats", visibility: "public" });
@@ -239,7 +233,6 @@ describe("update on public and hashtag streams", () => {
       ["hashtag:local #Cats", "update", reply.id],
     ]);
     await takeAll(inbox);
-    // A reply in the author's own thread is in the public timeline.
     const own = await post(h, h.users.bob, { status: "own", visibility: "public" });
     const thread = await post(h, h.users.bob, { status: "thread", visibility: "public", in_reply_to_id: own.id });
     await drained(h, inbox);
@@ -275,7 +268,6 @@ describe("update on public and hashtag streams", () => {
     await post(h, h.users.carol, { status: "muted #cats", visibility: "public" });
     await post(h, h.users.dave, { status: "blocks alice #cats", visibility: "public" });
     await remoteStatus(h, far);
-    // Mentions of an account alice blocks, and of one she mutes.
     await post(h, h.users.frank, { status: "hi @erin #cats", visibility: "public" });
     await post(h, h.users.frank, { status: "hi @carol #cats", visibility: "public" });
     await h.store.streamTick(BUILD);
@@ -416,8 +408,7 @@ describe("update on public and hashtag streams", () => {
   });
 });
 
-// missing_attribution follows the subscriber's relationship fields here (favourited, reblogged, bookmarked), which
-// Kopje presents for the subscriber where Mastodon's anonymous payload leaves them out (#1625).
+// Kopje presents the subscriber's relationship fields where Mastodon's anonymous payload leaves them out.
 describe("missing_attribution on public and hashtag streams", () => {
   it("is present exactly when the payload's favourited is, true for the card's unverified author only", async () => {
     const h = await community(["alice", "bob"]);
@@ -525,7 +516,6 @@ describe("delete on public and hashtag streams", () => {
       { stream: ["public:remote:media"], event: "delete", payload: status },
       { stream: ["hashtag", "cats"], event: "delete", payload: status },
       { stream: ["user"], event: "delete", payload: status },
-      // Without media or hashtags; its boost goes on user alone.
       { stream: ["public"], event: "delete", payload: plain },
       { stream: ["public:remote"], event: "delete", payload: plain },
       { stream: ["user"], event: "delete", payload: plain },
@@ -546,7 +536,6 @@ describe("delete on public and hashtag streams", () => {
   });
 });
 
-// `count` local accounts (ids 5 then 17 digits), each with a token of its own `feed-<id>` (read).
 async function viewers(h: ApiHarness, count: number): Promise<string[]> {
   await sql(
     h.store,
@@ -572,9 +561,7 @@ async function viewers(h: ApiHarness, count: number): Promise<string[]> {
 }
 
 describe("feeds at the caps", () => {
-  // 256 sockets (the instance's cap), each of its own account and token, on `public` and `hashtag` #cats: a turn's
-  // token sweep takes 256 checks of its 512 and each unit at most 64 presentations, so one status takes several turns,
-  // each within its budget, each socket sent each message once.
+  // A turn's token sweep takes 256 checks of its 512 and each unit at most 64 presentations: several turns a status.
   it("sends a status and its delete to 256 sockets on distinct tokens, once each, over several turns", async () => {
     onTestFinished(liftInstanceCap()); // rounds at 256 sockets, not the output cap (RES-6)
     const h = await community(["author"]);
@@ -600,7 +587,6 @@ describe("feeds at the caps", () => {
       await inbox.next();
       await inbox.next();
     }
-    // 256 presentations, at most 64 a turn.
     expect(sent.turns - before).toBeGreaterThanOrEqual(4);
     await remove(h, h.users.author.token, status.id);
     await drained(h, ...inboxes);
@@ -613,17 +599,13 @@ describe("feeds at the caps", () => {
   }, 120_000);
 });
 
-// docs/mastodon-deviations.md, "Streaming." (D8 of #1584): local statuses with descriptions at
-// MAX_MEDIA_DESCRIPTION_LENGTH (payload-fills.ts) beside text, a poll and profiles at their limits. An event is sent
-// while its payload (the presented subject encoded twice) is within STREAM_LIMITS.payloadBytes, and skipped and logged
-// past it; REST shows the status whole either way. R is a payload less its descriptions' bytes. A description of
-// MAX_MEDIA_DESCRIPTION_LENGTH code points takes 10,000 bytes of ASCII, 40,000 of emoji and 70,000 of U+0001.
+// docs/mastodon-deviations.md, "Streaming.": an event is sent while its payload is within STREAM_LIMITS.payloadBytes,
+// skipped and logged past it. R is a payload less its descriptions' bytes; a description is 10,000 bytes of ASCII,
+// 40,000 of emoji or 70,000 of U+0001.
 describe("payloads with descriptions at their length (D8)", () => {
   // R of the plain fill's S2 update and of carol's boost of S2 (pinned by "sends ... beside plain text").
   const PLAIN_R = { quote: 141_229, boost: 179_467 };
 
-  // A world: alice and carol with the fill's profile, bob following carol, on public:local and user; console.warn
-  // spied for the hub's skips.
   async function world(fill: Fill) {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
@@ -639,16 +621,12 @@ describe("payloads with descriptions at their length (D8)", () => {
   const skips = (warn: { mock: { calls: unknown[][] } }) =>
     warn.mock.calls.filter(([entry]) => (entry as { event?: string })?.event === "kopje.stream.payload-skipped");
 
-  // The status `id` as REST presents it to bob, as sent.
   async function shownJson(w: World, id: string): Promise<string> {
     const response = await w.h.request(`/api/v1/statuses/${id}`, bearer(w.bob.token));
     expect(response.status).toBe(200);
     return response.text();
   }
 
-  // alice's S1 with the first four descriptions and S2 quoting it with the last four, both of the fill, written
-  // straight to the Store; then carol's boost of S2 through the API. Each is streamed by its own turn, and read through
-  // REST once streamed (S2 before it is boosted, as its frame shows it).
   async function scene(w: World, fill: Fill, descriptions: readonly string[]) {
     const media = await describedMedia(w.h, w.alice, descriptions);
     await drained(w.h, w.inbox);
@@ -664,7 +642,6 @@ describe("payloads with descriptions at their length (D8)", () => {
     return { quoted, quote, boost, json: { quote: quoteJson, boost: await shownJson(w, boost) } };
   }
 
-  // A status's JSON as REST presents it to bob: the payload the hub makes of it, R, and its descriptions.
   function measured(json: string, descriptions: readonly string[]) {
     const payload = payloadBytes(json);
     const parsed = JSON.parse(json) as Status & { reblog: Status | null };
@@ -680,7 +657,6 @@ describe("payloads with descriptions at their length (D8)", () => {
     };
   }
 
-  // The update frames bob received, by status id.
   const frames = (inbox: Inbox) =>
     new Map(
       inbox
@@ -715,9 +691,7 @@ describe("payloads with descriptions at their length (D8)", () => {
     }
   }, 120_000);
 
-  // Past the limit, the frame is missing and the skip logged; S1 alone still fits. Expanding text: three long links in
-  // each status (links), then also each profile field and poll choice (every). R past 260,096 less the descriptions'
-  // 80,000 bytes.
+  // Expanding text: three long links in each status (links), then also each profile field and poll choice (every).
   it.each([
     ["links", FILLS.links, { quote: 281_399, boost: 319_637 }],
     ["every", FILLS.every, { quote: 327_437, boost: 388_498 }],
@@ -743,8 +717,6 @@ describe("payloads with descriptions at their length (D8)", () => {
     120_000,
   );
 
-  // Beside plain text, a poll and profiles, S1 with four emoji descriptions (160,000 bytes) fits, and S2 with eight
-  // (320,000) and its boost do not.
   it("skips a status and its quote, and its boost, whose descriptions are emoji", async () => {
     const w = await world(FILLS.plain);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -761,9 +733,7 @@ describe("payloads with descriptions at their length (D8)", () => {
     }
   }, 120_000);
 
-  // RES-6: a unit past the limit is measured from its presented object and skipped with no string made. JSON.stringify
-  // is spied while the turn runs (the Store shares the test's isolate): the hub encodes the presented status it sends
-  // (S1, within the limit) and never the one it skips (S2, its descriptions emoji).
+  // RES-6: JSON.stringify is spied while the turn runs (the Store shares the test's isolate).
   it("skips a unit past the limit without encoding its payload", async () => {
     const w = await world(FILLS.plain);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -787,7 +757,6 @@ describe("payloads with descriptions at their length (D8)", () => {
       expect(encoded).toEqual([quoted]);
       expect([...frames(w.inbox).keys()]).toEqual([quoted]);
       expect(skips(warn)).toHaveLength(1);
-      // The quote is the unit skipped: its payload, as REST shows it, passes the limit.
       expect(payloadBytes(await shownJson(w, quote))).toBeGreaterThan(STREAM_LIMITS.payloadBytes);
     } finally {
       warn.mockRestore();
@@ -841,8 +810,6 @@ describe("payloads with descriptions at their length (D8)", () => {
     120_000,
   );
 
-  // A notification is skipped the same way: one whose status has four descriptions of control characters passes the
-  // limit, is logged with its kind, and the notifications list shows it.
   it("skips a notification past the limit, which the notifications list shows", async () => {
     const w = await world(FILLS.plain);
     const notified = await subscribed(w.h, w.alice.token, "user:notification");
@@ -907,13 +874,9 @@ describe("payloads with descriptions at their length (D8)", () => {
   }, 120_000);
 });
 
-// #1589's D26 (7-T10): a status's tagged_collections stream with it. Four remote collections at their maxima add
-// about 119 KB to an original's JSON and twice that once encoded again: an original with them and 500 characters is
-// sent, and a quote whose two originals carry them passes STREAM_LIMITS.payloadBytes and is skipped and logged; the
-// same quote untagged is sent, so the skip is the tags'.
+// A status's tagged_collections stream with it: four remote collections at their maxima add about 119 KB to an
+// original's JSON, so a quote whose two originals carry them is skipped.
 describe("payloads with tagged collections at their maxima (D26)", () => {
-  // alice's public status of 500 characters, quoting `quoted` when given, tagging `collections`, posted by the Store's
-  // own operation with its references written in the same call, so its turn presents them.
   async function postTagged(h: ApiHarness, token: string, collections: readonly string[], quoted?: string) {
     const tokenHash = await sha256Hex(token);
     return runInDurableObject(h.store, (_instance, state) => {
@@ -959,13 +922,11 @@ describe("payloads with tagged collections at their maxima (D26)", () => {
       expect(
         (JSON.parse(payload) as { tagged_collections: { id: string }[] }).tagged_collections.map((c) => c.id),
       ).toEqual(collections.slice(0, 4));
-      // Its payload as measured: within the limit with all four.
       expect(payloadBytes(payload)).toBe(163_550);
       const skipped = warn.mock.calls.filter(
         ([entry]) => (entry as { event?: string })?.event === "kopje.stream.payload-skipped",
       );
       expect(skipped).toHaveLength(1);
-      // The quote is the unit skipped: as REST shows it, with its own four and its original's, it passes the limit.
       const { body: shown } = await getJson<Status>(h, `/api/v1/statuses/${quote}`, bob.token);
       expect(shown.tagged_collections).toHaveLength(4);
       expect(payloadBytes(JSON.stringify(shown))).toBeGreaterThan(STREAM_LIMITS.payloadBytes);

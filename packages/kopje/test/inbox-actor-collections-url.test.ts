@@ -24,11 +24,7 @@ import { ALICE, ALICE_URI, AS, nextId, type Setup, setup } from "./inbox-status-
 import { jsonValues } from "./ld-compaction";
 
 // The collections URL an LD-signed Update(Person) leaves undefined in its context (docs/mastodon-deviations.md,
-// "Reading inbound activities"): Mastodon before 4.6.12 and 4.7.6 writes featuredCollections in an actor's document
-// with no definition, so Mastodon 4.7.7 reads it, compacted, as a blank node's name and clears the account's
-// collections URL. Kopje reads the body so too, and keeps the URL it has: the stored one, or the one in the actor's
-// document the same request fetched (federation/inbound.ts keepingCollections, domain/remote-actors.ts
-// upsertEmbeddedActor). Every other value clears or replaces it as the body gives it.
+// "Reading inbound activities"): Kopje keeps the URL it has, where Mastodon 4.7.7 clears it.
 
 type Json = Record<string, unknown>;
 type Owner = TestActor & { featuredCollections: string };
@@ -46,13 +42,10 @@ const SIGNATURE = {
   signatureValue: "placeholder-signature-value",
 };
 
-// The members of `json` not given undefined.
 const withoutUndefined = (json: Json): Json =>
   Object.fromEntries(Object.entries(json).filter(([, value]) => value !== undefined));
 
-// The owner's Update(Person) of its served document changed by `change` (a member given undefined left out), under
-// `context`, LD-signed unless `signed` is false. The embedded document carries no context of its own, as Mastodon
-// sends it.
+// The embedded document carries no context of its own, as Mastodon sends it.
 function updateOf(owner: Pick<TestActor, "uri" | "document">, context: unknown, change: Json, signed = true): Json {
   const { "@context": _, ...document } = owner.document;
   const object = withoutUndefined({ ...document, ...change });
@@ -67,7 +60,6 @@ function updateOf(owner: Pick<TestActor, "uri" | "document">, context: unknown, 
   };
 }
 
-// An actor only the reader sees: its uri and a bare Person document.
 const readerOwner = (uri: string) => ({ uri, document: { id: uri, type: "Person" } });
 
 const stored = async (t: Setup, owner: TestActor) =>
@@ -78,7 +70,6 @@ const displayName = async (t: Setup, owner: TestActor) =>
   (await sql<{ display_name: string }>(t.store, "SELECT display_name FROM accounts WHERE uri = ?", owner.uri))[0]!
     .display_name;
 
-// An owner stored from its fetched document, which names `R` (its featuredCollections), with no collection.
 async function ownerWorld(username: string): Promise<{ t: Setup; owner: Owner; R: string }> {
   const t = await setup();
   const owner = await featuredOwner(t.web, username, COLLECTIONS_ONLY);
@@ -88,7 +79,6 @@ async function ownerWorld(username: string): Promise<{ t: Setup; owner: Owner; R
   return { t, owner, R: owner.featuredCollections };
 }
 
-// The owner's keys stored a day ago: its next activity fetches its document for its key.
 const expire = (t: Setup, owner: TestActor) =>
   sql(
     t.store,
@@ -107,11 +97,9 @@ describe("the reading's report of a featuredCollections left undefined (Q4)", ()
     const old = await ldSignedReading(updateOf(owner, OLD_CONTEXT, { featuredCollections: E }));
     expect(old?.undefinedCollections).toEqual({ received: E });
     expect(object(old!.body)).toEqual({ id: uri, type: "Person", "_:featuredCollections": E });
-    // Defined: kept under its name, nothing reported.
     const defined = await ldSignedReading(updateOf(owner, NEW_CONTEXT, { featuredCollections: E }));
     expect(object(defined!.body).featuredCollections).toBe(E);
     expect(defined).not.toHaveProperty("undefinedCollections");
-    // Defined otherwise (untyped, under the rules but the senders' shapes): renamed by that definition, not reported.
     const otherwise = [
       ...(OLD_CONTEXT as unknown[]),
       { featuredCollections: { "@id": "https://w3id.org/fep/7aa9#featuredCollections" } },
@@ -135,7 +123,6 @@ describe("an LD-signed Update(Person) whose context leaves featuredCollections u
     expect(raw).not.toHaveProperty("_:featuredCollections");
     expect(JSON.stringify(raw)).not.toContain(E);
     expect(await displayName(t, owner)).toBe("renamed");
-    // Nothing was fetched: the key was fresh.
     expect(t.web.fetched).toEqual([]);
   });
 
@@ -175,8 +162,6 @@ describe("an LD-signed Update(Person) whose context leaves featuredCollections u
     expect(await displayName(t, owner)).toBe("renamed");
   });
 
-  // Only a received value that names a collection is kept over: null, an omission and a value that names none clear
-  // the URL, as Mastodon's reading does and as every other Update does.
   it.each([
     ["null", null],
     ["omitted", undefined],
@@ -197,13 +182,10 @@ describe("an LD-signed Update(Person) whose context leaves featuredCollections u
     const R2 = `${owner.uri}/featured_collections_2`;
     expect(await t.post(owner, updateOf(owner, NEW_CONTEXT, { featuredCollections: R2 }))).toBe(202);
     expect((await stored(t, owner)).featuredCollections).toBe(R2);
-    // And a defined one removed clears it.
     expect(await t.post(owner, updateOf(owner, NEW_CONTEXT, { featuredCollections: undefined }))).toBe(202);
     expect(await stored(t, owner)).not.toHaveProperty("featuredCollections");
   });
 
-  // Only the LD-signed reading marks the rename: an unsigned body is read as received, and its literal
-  // `_:featuredCollections` names no collections URL.
   it("clears the URL for an unsigned body with a literal _:featuredCollections", async () => {
     const { t, owner } = await ownerWorld("q4unsigned");
     const E = `${owner.uri}/featured_collections_embedded`;
@@ -226,7 +208,6 @@ describe("an LD-signed Update(Person) whose context leaves featuredCollections u
     expect(await t.post(owner, updateOf(owner, OLD_CONTEXT, { featuredCollections: E }))).toBe(202);
     const F = `${owner.uri}/featured_collections_fetched`;
     t.web.serve(owner.uri, { ...(owner.document as Json), featuredCollections: F, name: "fetched" });
-    // An Update that embeds no actor: its document is fetched and stored.
     const byReference = { "@context": AS, id: `${owner.uri}#updates/${nextId()}`, type: "Update", actor: owner.uri };
     expect(await t.post(owner, { ...byReference, object: owner.uri })).toBe(202);
     expect((await stored(t, owner)).featuredCollections).toBe(F);
@@ -234,8 +215,6 @@ describe("an LD-signed Update(Person) whose context leaves featuredCollections u
   });
 });
 
-// A stale key: the same request fetched and validated the actor's document, whose featuredCollections (or its
-// absence) the profile takes over the stored one; the embedded profile's other members are stored.
 describe("an LD-signed Update(Person) of that form signed with a key that needs a fetch (Q4)", () => {
   it.each([
     ["names another URL", "fetched", (owner: Owner) => `${owner.uri}/featured_collections_fetched`],
@@ -262,8 +241,7 @@ describe("an LD-signed Update(Person) of that form signed with a key that needs 
 });
 
 // Mastodon 4.7.7 ignores an owner's root-targeted Add or Remove of a collection until it stores the URL again; Kopje,
-// which kept it, applies them, so a removed collection holding a local member's row does not stay on her account
-// (deleteUnlisted keeps such a collection on a later read).
+// which kept it, applies them.
 describe("an owner's Add and Remove of a collection after an Update(Person) of that form (Q4)", () => {
   it("applies both to the featuredCollections root, a collection holding a local member included", async () => {
     const t = await setup();
@@ -296,11 +274,8 @@ describe("an owner's Add and Remove of a collection after an Update(Person) of t
   });
 });
 
-// Mastodon checks its JSON-LD limits again on the compaction, which writes full_context for the body's context: an
-// Update(Person) of that form within 1,000 values as received may pass them once compacted, and Mastodon then reads it
-// as received, its featuredCollections included (compactedPastLimits). Mastodon 4.7.5's Update(Person) of the corpus
-// with 829 more recipients compacts, under Mastodon 4.7.7's own code, to 1,000 values, and with 830 to 1,001 (measured
-// with compact-offline.rb, json_ld_helper.rb's check_jsonld_limits!).
+// Mastodon checks its JSON-LD limits again on the compaction: 829 more recipients compact to 1,000 values and 830 to
+// 1,001 (measured with compact-offline.rb, json_ld_helper.rb's check_jsonld_limits!).
 describe("an Update(Person) of that form at Mastodon's limit once compacted (Q4)", () => {
   const sent = corpus.find((entry) => entry.sender === "mastodon-4.7.5" && entry.name === "Update(Person)")!
     .received as Json;
@@ -332,10 +307,7 @@ describe("an Update(Person) of that form at Mastodon's limit once compacted (Q4)
   });
 });
 
-// The compaction compactedPastLimits runs (jsonld.compact) before any signature is verified: only for an actor's
-// Update of itself that names a collection under a context leaving featuredCollections undefined, and only within
-// PROOF_CONTEXT_LIMIT's 32 contexts (each URL or object of a @context, each type, each value under a key whose
-// definition carries a context), as a proof's expansion.
+// The compaction runs before any signature is verified, within PROOF_CONTEXT_LIMIT's 32 contexts.
 describe("the compaction of an Update(Person) of that form before its signature is verified (Q4)", () => {
   const uri = "https://mastodon.example/users/bounded";
   const owner = readerOwner(uri);
@@ -360,12 +332,9 @@ describe("the compaction of an Update(Person) of that form before its signature 
       updateOf(owner, OLD_CONTEXT, { featuredCollections: E, attachment: fields(count) }),
     );
     expect(spy).toHaveBeenCalledTimes(compacted);
-    // Within the limits or not compacted, the body is read as named and the received URL reported, never adopted.
     expect(read?.undefinedCollections).toEqual({ received: E });
   });
 
-  // Ten chains of fourteen nodes under `service`, each typed with the three types the data-integrity, Multikey and
-  // CID contexts give a context of their own, under those contexts: within 1,000 values, past the 32 contexts.
   it("does not compact a body of nested scoped types and contexts, and keeps the stored URL", async () => {
     const types = ["DataIntegrityProof", "Multikey", "JsonWebKey"];
     const chain = (depth: number): Json => (depth === 1 ? { type: types } : { service: chain(depth - 1), type: types });
@@ -392,9 +361,6 @@ describe("the compaction of an Update(Person) of that form before its signature 
   const object = (body: Json) => body.object as Json;
   const recipients = Array.from({ length: 850 }, (_, n) => `https://mastodon.example/users/r${n}`);
 
-  // Activities whose embedded object names featuredCollections under that context, with 850 recipients (past 1,000
-  // values once compacted), that are no actor's Update of itself naming a collection: read as named, as they were
-  // before the collections URL was kept, with nothing reported and no compaction.
   it.each([
     ["a Create(Note)", { type: "Create", object: { id: `${uri}/statuses/1`, type: "Note", featuredCollections: E } }],
     [

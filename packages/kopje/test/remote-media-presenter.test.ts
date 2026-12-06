@@ -15,8 +15,7 @@ import { sql } from "./api-helpers";
 import { plannedSql, scansOf, staleStatistics, type PlannedStatement } from "./read-helpers";
 import { mediaWorld, type MediaWorld } from "./remote-media-helpers";
 
-// The account presenters over the cache (domain/accounts.ts, remote-media.ts cachedImagesOf): avatar, avatar_static,
-// header and header_static from the cached files of a remote account's current URLs, read once a presentation chunk.
+// The account presenters over the cache (domain/accounts.ts, remote-media.ts cachedImagesOf), read once a chunk.
 
 const ORIGIN = "https://kopje.test";
 let tokens = 0;
@@ -65,7 +64,6 @@ describe("the account presenters", () => {
       avatar: "https://files.example/new.gif",
       header: `${ORIGIN}/media/r/${header}/full.gif`,
     });
-    // An unavailable account shows the defaults, cached or not.
     await sql(
       w.t.store,
       "UPDATE accounts SET suspended_at = '2026-10-01T00:00:00.000Z', suspension_source = 'account' WHERE id = ?",
@@ -142,7 +140,6 @@ describe("the per-chunk lookup (cachedImagesOf)", () => {
         {
           capture,
           grow: async () => {
-            // 20,000 slots of other accounts, stored and pending.
             await sql(
               w.t.store,
               `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
@@ -161,8 +158,6 @@ describe("the per-chunk lookup (cachedImagesOf)", () => {
         expect(scansOf(plans[0]!.plan, ["cm", "remote_media", "eac", "accounts"]), plans[0]!.plan.join("\n")).toEqual(
           [],
         );
-        // Each id and kind: the ids and kinds read, one seek of remote_media_owner and one of accounts by its key;
-        // a constant a chunk id, whatever the table holds.
         expect(plans[0]!.rows).toBeLessThanOrEqual(chunk.length * (1 + CACHED_IMAGE_KINDS.length * 5));
       }
     },
@@ -197,7 +192,6 @@ describe("the status row bound (status-rows.ts statusRowBoundSql)", () => {
     const avatarOnly = await bound();
     const header = "https://files.example/h.gif";
     await sql(w.t.store, "UPDATE accounts SET header_url = ? WHERE id = ?", header, author.id);
-    // The header's own column, and one cached row at its caps.
     expect((await bound()) - avatarOnly).toBe(2 * header.length + CACHED_IMAGE_COLUMNS.rowHeap);
     const both = await bound();
     await sql(w.t.store, "UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", target.id, author.id);

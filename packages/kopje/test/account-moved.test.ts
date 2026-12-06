@@ -39,12 +39,8 @@ import {
 import { community, getJson } from "./status-helpers";
 import { recordingSql } from "./status-row-fixtures";
 
-// Account#moved as REST::AccountSerializer shows it (Mastodon v4.5.11, account_serializer.rb:13, 119-121, 157-159):
-// present only when the account has a stored move, null while the account is unavailable, else the moved-to account one
-// level deep, which never shows a `moved` of its own. The nested account is Kopje's bounded projection
-// (account-columns.ts MOVED_ACCOUNT_COLUMNS, docs/mastodon-deviations.md): its texts cut by raw bytes in SQL and by
-// decoded limits in the presenter, its URLs within MOVED_URL_LIMIT, no note or fields, and only the emojis its display
-// name references within MOVED_EMOJIS_BYTES.
+// Mastodon v4.5.11 account_serializer.rb:13, 119-121, 157-159. The nested account's bounds:
+// docs/mastodon-deviations.md.
 
 const ORIGIN = "https://kopje.test";
 const OWNER = [{ id: "3", name: "Owner", color: "" }];
@@ -56,7 +52,6 @@ type Columns = Record<string, SqlStorageValue>;
 async function fixture() {
   const h = await community(["alice", "bob"]);
   await setSetting(h.store, "admin_email", "alice@example.com");
-  // Ids of this fixture's accounts, in turn.
   let next = 870_000_000_000_000_000n;
   const account = async (columns: Columns = {}): Promise<string> => {
     const id = String(next++);
@@ -94,7 +89,6 @@ describe("moved", () => {
     expect(first.moved).toMatchObject({ id: b, acct: `u${b}@remote.example`, note: "", fields: [] });
     expect("moved" in first.moved!).toBe(false);
     expect((await shown(b)).moved).toMatchObject({ id: c });
-    // A ↔ B: each shows the other, one level deep.
     await move(b, a);
     const [ab, ba] = [await shown(a), await shown(b)];
     expect([ab.moved!.id, ba.moved!.id]).toEqual([b, a]);
@@ -103,7 +97,6 @@ describe("moved", () => {
 
   it("shows the identity and display settings of the target as the full account shows them, but its note, fields and image descriptions", async () => {
     const { account, move, shown } = await fixture();
-    // Each setting off in one target and on in the other.
     for (const [show_featured, show_media, show_media_replies] of [
       [0, 1, 0],
       [1, 0, 1],
@@ -176,7 +169,6 @@ describe("moved", () => {
       avatar: `${ORIGIN}/assets/avatar.jpg`,
       uri: `https://remote.example/users/u${target}`,
     });
-    // A target whose deletion has started is unavailable too.
     await sql(h.store, "UPDATE accounts SET suspended_at = NULL, suspension_source = NULL WHERE id = ?", target);
     await sql(h.store, "UPDATE accounts SET deleted_at = '2026-01-01' WHERE id = ?", target);
     expect((await shown(source)).moved).toMatchObject({ id: target, suspended: true });
@@ -210,9 +202,8 @@ describe("moved", () => {
   });
 });
 
-// R21 (FollowService#following_not_allowed?, Mastodon v4.7.5 follow_service.rb:24,57): a moved account cannot be
-// followed, judged before an existing follow is read (:26-30), so its options cannot be changed either; an
-// unavailable one is not found first (:23). Unfollowing is not judged.
+// R21 (Mastodon v4.7.5 follow_service.rb:24, 57): judged before an existing follow is read (:26-30); an unavailable
+// account is not found first (:23).
 describe("following a moved account", () => {
   type Edge = { state: string; show_reblogs: number; notify: number; languages: string | null };
   const followOf = async (h: Awaited<ReturnType<typeof fixture>>["h"], target: string) =>
@@ -300,15 +291,13 @@ describe("following a moved account", () => {
     expect((await post(h, `/api/v1/accounts/${b}/follow`)).status).toBe(404);
   });
 
-  // The presenter, R21 and R39 read a move alike (movedTargetShownSql): a target whose domain passes DOMAIN_BYTES is
-  // shown as no `moved`, so it is no move, and its source is followed and suggested; one within it is a move.
+  // R21 and R39: a target whose domain passes DOMAIN_BYTES is shown as no `moved`, so it is no move.
   it("follows and suggests an account whose move names a target it does not show, and not one it shows", async () => {
     const { h, account, move, shown } = await fixture();
     const { alice, bob } = h.users;
     const fits = await account({ domain: `${"d".repeat(DOMAIN_BYTES - 5)}.test` });
     const long = await account({ domain: `${"d".repeat(DOMAIN_BYTES - 4)}.test` });
     const b = await account({ ...INBOX, discoverable: 1 });
-    // bob follows alice, who follows b: b is a candidate for bob's suggestions.
     await sql(
       h.store,
       "INSERT INTO follows (account_id, target_account_id, state) VALUES (?1, ?2, 'accepted'), (?2, ?3, 'accepted')",
@@ -337,8 +326,7 @@ describe("following a moved account", () => {
     expect(await followOf(h, b)).toMatchObject({ state: "pending" });
   });
 
-  // RES-7: the move is two key lookups of accounts, with statistics taken while no account had moved and after half
-  // of them have.
+  // RES-7: statistics taken while no account had moved, and after half of them have.
   it("reads the move by key with statistics older than the moves", async () => {
     const { h, account, move } = await fixture();
     const [b, c] = [await account(INBOX), await account()];
@@ -366,17 +354,12 @@ describe("following a moved account", () => {
   });
 });
 
-// D10 of the follow paths: while an account's move is being resolved (accounts.move_pending, set by the store of a
-// document naming a destination Kopje does not hold), the follow API answers 503 with Mastodon's body for a failed
-// remote fetch, writes and records nothing and rings the jobs round whose collection sync resolves it. Unavailable
-// (404) and R21 (403) come first. Once the move is resolved R21 refuses it; once it settles with nothing it is judged as
-// any account.
+// While accounts.move_pending is set, the follow API answers 503 with Mastodon's body for a failed remote fetch;
+// 404 and R21 (403) come first.
 describe("following an account while its move is being resolved", () => {
   const OPTIONS = { reblogs: false, notify: true, languages: ["en"] };
   type Edge = { state: string; show_reblogs: number; notify: number; languages: string | null };
 
-  // Bob, stored with a document whose movedTo names DEST, which is served but not yet fetched (move-helpers.ts
-  // pendingBob), and the follow API's request and reads around him.
   async function heldBob() {
     const t = await setup();
     const { bobId } = await pendingBob(t);
@@ -435,7 +418,6 @@ describe("following an account while its move is being resolved", () => {
       expect([state, (await follow(OPTIONS)).status]).toEqual([state, 503]);
       expect(await edge()).toEqual({ state, show_reblogs: 1, notify: 0, languages: null });
       expect([state, rang()]).toEqual([state, true]);
-      // The control: with the move settled with nothing, the same request changes them.
       await sql(t.store, "UPDATE accounts SET move_pending = 0 WHERE id = ?", bobId);
       expect([state, (await follow(OPTIONS)).status]).toEqual([state, 200]);
       expect(await edge()).toEqual({ state, show_reblogs: 0, notify: 1, languages: JSON.stringify(["en"]) });
@@ -468,7 +450,6 @@ describe("following an account while its move is being resolved", () => {
       await sql(h.store, "UPDATE accounts SET move_pending = 1 WHERE id = ?", id);
       return id;
     };
-    // The control: pending alone is held.
     expect((await post(await pending())).status).toBe(503);
     const suspended = await pending();
     await sql(
@@ -492,7 +473,6 @@ describe("the nested account at its caps (RES-2)", () => {
       const nested = (await shown(source)).moved!;
       expect(nested.display_name).toBe([...name].slice(0, MOVED_DISPLAY_NAME_LIMIT).join(""));
       expect(points(nested.display_name)).toBe(MOVED_DISPLAY_NAME_LIMIT);
-      // The full account shows it whole.
       expect((await shown(target)).display_name).toBe(name);
     }
   });
@@ -526,17 +506,15 @@ describe("the nested account at its caps (RES-2)", () => {
     expect(nestedUri.uri).toBe("");
     await move(source, past);
     const nested = (await shown(source)).moved!;
-    // Its URL past the bound, it shows its actor id (#1734: Mastodon stores `url || @uri`).
+    // Mastodon stores `url || @uri`.
     expect(nested).toMatchObject({
       url: `https://remote.example/users/u${past}`,
       avatar: `${ORIGIN}/assets/avatar.jpg`,
       header: `${ORIGIN}/assets/header.jpg`,
     });
-    // Its actor id past the bound too (read as ''), this instance's page of the account.
     const both = await account({ uri: `${fitting.uri}uu`, url: `${fitting.url}u` });
     await move(source, both);
     expect((await shown(source)).moved).toMatchObject({ uri: "", url: `${ORIGIN}/@u${both}@remote.example` });
-    // The full account shows each, within PROFILE_URL_LIMIT.
     expect(await shown(past)).toMatchObject({ url: `${fitting.url}u`, avatar: `${fitting.avatar_url}u` });
     for (const value of [nested.uri, nested.url, nested.avatar, nested.header, nestedUri.uri]) {
       expect(utf8(JSON.stringify(value)) - 2).toBeLessThanOrEqual(MOVED_URL_LIMIT);
@@ -545,9 +523,7 @@ describe("the nested account at its caps (RES-2)", () => {
 
   it("shows only the emojis its cut display name references, in order, within MOVED_EMOJIS_BYTES", async () => {
     const { account, move, shown } = await fixture();
-    // Entries of 67 + 2 + 2 × 300 bytes presented: three fit 2,048, four do not; e0 is not referenced, e5 only past
-    // the cut. Each name, and each URL's scheme, is written in \u escapes (within the stored 6,144 bytes), which the
-    // snapshot decodes. The first `n` characters of `text` as \u escapes.
+    // Entries of 67 + 2 + 2 × 300 bytes: three fit 2,048, four do not; e0 is not referenced, e5 only past the cut.
     const escaped = (text: string, n: number) =>
       [...text].map((c, i) => (i < n ? `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}` : c)).join("");
     const url = (i: number) => `https://remote.example/${String(i).repeat(300 - "https://remote.example/".length)}`;
@@ -562,12 +538,11 @@ describe("the nested account at its caps (RES-2)", () => {
     expect(nested.emojis[0]).toEqual(customEmoji("e1", url(1)));
     expect(jsonBytes(nested.emojis)).toBeLessThanOrEqual(MOVED_EMOJIS_BYTES);
     expect(jsonBytes([...nested.emojis, nested.emojis[0]])).toBeGreaterThan(MOVED_EMOJIS_BYTES);
-    // The full account shows its whole snapshot.
     expect((await shown(target)).emojis).toHaveLength(6);
   });
 
-  // An accepted imported snapshot: eight unreferenced entries whose URLs hold 150 '{' each (allowed as stored, and
-  // percent-encoded, three bytes each, when normalized), then the one the display name references.
+  // Eight unreferenced entries whose URLs hold 150 '{' each (three bytes each when normalized), then the referenced
+  // one.
   it("keeps a referenced emoji behind unreferenced ones that grow past the snapshot bound when normalized", async () => {
     const { account, move, shown } = await fixture();
     const braces = (i: number) => `https://remote.example/${i}/${"{".repeat(150)}`;
@@ -577,13 +552,10 @@ describe("the nested account at its caps (RES-2)", () => {
     const source = await account();
     await move(source, target);
     expect((await shown(source)).moved!.emojis).toEqual([customEmoji("keep", keep)]);
-    // The full account's own admission stops before it, past ACCOUNT_EMOJIS_BYTES.
     expect((await shown(target)).emojis.map((emoji) => emoji.shortcode)).not.toContain("keep");
   });
 
-  // Every entry referenced, each url normalized to 512 bytes ('{' percent-encoded): one entry fits MOVED_EMOJIS_BYTES,
-  // and the rest are never presented (the heap model counts one entry past the admitted ones,
-  // test/status-bounds.test.ts).
+  // Each url normalized to 512 bytes: one entry fits MOVED_EMOJIS_BYTES.
   it("presents a snapshot of fourteen referenced 512-byte entries as the one that fits", async () => {
     const { account, move, shown } = await fixture();
     const names = Array.from({ length: 14 }, (_, i) => String.fromCharCode(97 + i));
@@ -602,11 +574,10 @@ describe("the nested account at its caps (RES-2)", () => {
     const nested = (await shown(source)).moved!;
     expect(nested.emojis).toEqual([customEmoji("a", href)]);
     expect(jsonBytes(nested.emojis)).toBeLessThanOrEqual(MOVED_EMOJIS_BYTES);
-    // Presented whole, the snapshot would be 15,289 bytes.
     expect(jsonBytes(names.map((name) => customEmoji(name, href)))).toBe(15_289);
   });
 
-  // Imported TEXT may be malformed UTF-8: F0 followed by continuation bytes is one character to SQLite's substr.
+  // SQLite's substr reads F0 followed by continuation bytes as one character.
   it("reads malformed imported text within its byte caps and presents it within its decoded limits", async () => {
     const { h, account, move, shown } = await fixture();
     const target = await account();
@@ -625,7 +596,6 @@ describe("the nested account at its caps (RES-2)", () => {
 			VALUES ('870000000000009999', 'https://remote.example/s/1', ?, 'public', '', CAST(${malformed} AS TEXT))`,
       target,
     );
-    // Each row's text values in UTF-16 code units, as RowMeter counts them (a malformed byte decodes to one U+FFFD).
     const read = await runInDurableObject(h.store, (_instance, state) => {
       const rows: Record<string, number>[] = [];
       const observing = observedSql(state.storage.sql, (seen, query) => {
@@ -646,8 +616,6 @@ describe("the nested account at its caps (RES-2)", () => {
     for (const [column, units] of Object.entries(read[0]!)) {
       expect(units, column).toBeLessThanOrEqual(MOVED_ACCOUNT_CAPS[column as keyof typeof MOVED_ACCOUNT_CAPS]);
     }
-    // Cut at the byte caps, past the decoded limits, which the presenter applies; the status time is read as a stored
-    // time (statusPublishedSql), here its arrival, of which the date is shown.
     expect(read[0]).toMatchObject({
       display_name: MOVED_ACCOUNT_CAPS.display_name,
       created_at: MOVED_ACCOUNT_CAPS.created_at,
@@ -691,7 +659,7 @@ describe("the nested account where accounts are presented", () => {
       expect(shown.moved, shown.id).toMatchObject({ id: target });
     }
     expect(byId.map((shown) => shown.id)).toEqual([source, other]);
-    // 51 sources, each moved to its own target: two chunks of ANSWER_CHUNK, one read of targets each.
+    // 51 sources: two chunks of ANSWER_CHUNK.
     const sources: string[] = [];
     const targets: string[] = [];
     for (let i = 0; i < 51; i++) {
@@ -719,9 +687,7 @@ describe("the nested account where accounts are presented", () => {
   });
 });
 
-// An account list presents its accounts lazily, one at a time, so nothing past the first account the budget
-// refuses is presented: its moved-to account is read with the chunk, but not presented, so its Owner role is never
-// looked up (the OAuth admin's two reads, oauthAdmin).
+// Nothing past the first refused account is presented, so its Owner role is never looked up.
 describe("a list cut by its budget", () => {
   it("presents nothing past the account it refuses, the nested local account included", async () => {
     const { h, account, move } = await fixture();
@@ -737,7 +703,6 @@ describe("a list cut by its budget", () => {
     const ids = [...shown, refused, last];
     const lookup = (query: string) =>
       query.includes(selectSql(ADMIN_EMAIL_COLUMNS)) || query.includes(selectSql(LOCAL_EMAIL_COLUMNS));
-    // Each run is its own operation (a fresh root Db), so the admin memo starts empty.
     const run = (budget: number) =>
       runInDurableObject(h.store, (_instance, state) => {
         const recording = recordingSql(state.storage.sql);
@@ -767,9 +732,6 @@ describe("a list cut by its budget", () => {
   });
 });
 
-// RES-7: each read and write of a move seeks by key once accounts and moves outgrow the statistics: the chunk's
-// moved-to accounts (movedOf), the document's movedTo resolved by actor id, the Move's own write, and the purge's
-// clearing step and completion check through accounts_moved_to.
 describe("query plans of moves (RES-7)", () => {
   it("seek by key after the Store grows past its statistics", async () => {
     const { h, account, move } = await fixture();
@@ -784,7 +746,6 @@ describe("query plans of moves (RES-7)", () => {
       raw: JSON.stringify({ movedTo }),
     });
     const targetUri = `https://remote.example/users/u${target}`;
-    // One purging account referenced by others per phase.
     const purged = { before: await account(), after: await account() };
     for (const id of Object.values(purged)) {
       for (let i = 0; i < 3; i++) {
@@ -823,7 +784,6 @@ describe("query plans of moves (RES-7)", () => {
       capture,
       grow: async () => {
         await remoteAccounts(h, 100, 200);
-        // Moves among them, so accounts_moved_to holds many rows.
         await sql(
           h.store,
           `UPDATE accounts SET moved_to_account_id = CAST(CAST(id AS INTEGER) + 1 AS TEXT)
@@ -850,8 +810,6 @@ describe("query plans of moves (RES-7)", () => {
       /^SEARCH m USING INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/,
       /^SEARCH ml USING INDEX sqlite_autoindex_local_accounts_1 \(account_id=\?\)( LEFT-JOIN)?$/,
     ]);
-    // An actor document resolves the movedTo by actor id (remote-actors.ts moveTarget) and writes the source's move and
-    // pending bit by its key; a Move writes it by its key.
     expectSeeks(/SELECT m\.id FROM accounts m INDEXED BY/, [
       /^SEARCH m USING (COVERING )?INDEX sqlite_autoindex_accounts_2 \(uri=\?\)$/,
     ]);
@@ -861,7 +819,6 @@ describe("query plans of moves (RES-7)", () => {
     expectSeeks(/SET moved_to_account_id = \?2/, [
       /^SEARCH accounts USING INDEX sqlite_autoindex_accounts_1 \(id=\?\)$/,
     ]);
-    // The purge's clearing step and its completion check.
     expectSeeks(/SELECT id FROM accounts INDEXED BY accounts_moved_to/, [
       /^SEARCH accounts USING (COVERING )?INDEX accounts_moved_to \(moved_to_account_id=\?\)$/,
     ]);
@@ -874,15 +831,13 @@ describe("query plans of moves (RES-7)", () => {
   }, 60_000);
 });
 
-// ID-4: the account a profile's movedTo names is read from the literal member, as Mastodon 4.7.5 reads
-// `@json['movedTo']` (collection-requests.ts namedMove; docs/mastodon-deviations.md lists where the two differ).
+// ID-4: Mastodon 4.7.5 reads the literal `@json['movedTo']`.
 describe("the literal reading of movedTo (ID-4)", () => {
   const SELF = "https://a.example/users/a";
   const B = "https://other.example/users/b";
   const C = "https://other.example/users/c";
   const read = (movedTo: unknown, document: Record<string, unknown> = {}) =>
     namedMove(JSON.stringify({ id: SELF, ...document, movedTo }), SELF);
-  // Exactly ACTOR_URI_LIMIT bytes, and one past it.
   const atLimit = `${B}/${"x".repeat(ACTOR_URI_LIMIT - B.length - 1)}`;
 
   it("reads an absolute http(s) URI, alone, first in an array or as an object's id", () => {
@@ -902,7 +857,6 @@ describe("the literal reading of movedTo (ID-4)", () => {
     for (const [label, value, expected] of cases) {
       expect(read(value), label).toBe(expected);
     }
-    // The literal member, whatever the context maps `movedTo` to, and the last of a duplicate key.
     expect(read(B, { "@context": [{ movedTo: "https://elsewhere.example/ns#moved" }] })).toBe(B);
     expect(namedMove(`{"movedTo": "${C}", "movedTo": "${B}"}`, SELF)).toBe(B);
   });

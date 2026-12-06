@@ -55,7 +55,6 @@ describe("GET /api/oembed", () => {
           `<script data-allowed-prefixes="${ORIGIN}/" async src="${ORIGIN}/assets/embed.js"></script>$`,
       ),
     );
-    // The name is not in the HTML: nothing of the author's choosing reaches it.
     expect(html).not.toContain("Alice");
   });
 
@@ -135,7 +134,6 @@ describe("GET /api/oembed", () => {
       `${ORIGIN}/@alice/${remote}`,
       `${ORIGIN}/@carol@carol.example/${remote}`,
       "https://carol.example/statuses/1",
-      // Another author's path, nothing, and URLs that are not a status page.
       `${ORIGIN}/@bob/${shown.id}`,
       `${ORIGIN}/@alice/100000000000000001`,
       `${ORIGIN}/@alice/not-an-id`,
@@ -192,7 +190,6 @@ describe("the embed page (WEB-2)", () => {
     );
     const html = await response.text();
     expect(html).toContain("the &lt;reply&gt; &amp; more");
-    // The warning, escaped, is the summary's text besides the catalogue's "Show".
     expect(text(one(parseHtml(html), "span", "spoiler"))).toBe('careful "now"');
     expect(html).toContain("careful &quot;now&quot;");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
@@ -201,7 +198,6 @@ describe("the embed page (WEB-2)", () => {
     expect(html).toContain('<base target="_blank"/>');
     expect(html).toContain('<meta name="robots" content="noindex"/>');
     expect(html).toContain(`<a class="quiet-link" href="${pathOf(status)}">View on kopje.test</a>`);
-    // The status alone: no header, footer or link to /about.
     const doc = parseHtml(html);
     expect(query(doc, "header")).toEqual([]);
     expect(query(doc, "footer")).toEqual([]);
@@ -223,8 +219,6 @@ describe("the embed page (WEB-2)", () => {
       const response = await h.request(path);
       expect(response.headers.get("x-frame-options"), path).toBe("DENY");
       expect(response.headers.get("content-security-policy"), path).toContain("frame-ancestors 'none'");
-      // The embed's script runs only in the embed (the status page and profile name the L1 bundle instead, pinned
-      // in web-pages.test.ts).
       expect(response.headers.get("content-security-policy"), path).not.toContain("embed-status.js");
     }
   });

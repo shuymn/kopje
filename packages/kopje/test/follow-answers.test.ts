@@ -33,10 +33,8 @@ import { plannedRun, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { act, receive, toFollows, unsuspend, uriOf, world } from "./remote-suspension-helpers";
 import { post, remoteAccount, remoteFollows } from "./status-helpers";
 
-// Stale follow answers (cancelFollowAnswers in deliveries.ts; NET-2, RES-4, RES-5, RES-6, ID-7 and the accepted risks
-// in docs/threat-model.md). Kopje's own send sequence is the oracle: a peer's application of what it receives is not
-// observable. Each case is driven deterministically through the Store's production operations (expand, claim,
-// confirm, complete), with no Queue.
+// Stale follow answers (cancelFollowAnswers in deliveries.ts; NET-2, RES-4, RES-5, RES-6, ID-7). Kopje's own send
+// sequence is the oracle: a peer's application of what it receives is not observable.
 
 const REMOTE = "https://remote.example";
 const LATER = NOW + 24 * 60 * 60 * 1000;
@@ -59,7 +57,6 @@ const STALE_EVENT = "kopje.delivery.stale_follow_answer";
 
 type T = Awaited<ReturnType<typeof setup>>;
 
-// alice, and r on remote.example, which s (alice's follower there) shares a lane with.
 async function setup(options: { locked?: boolean } = {}) {
   const w = await world();
   const r = await remoteAccount(w.h.store, "r");
@@ -89,14 +86,12 @@ async function api(t: T, path: string) {
 
 let lease = 0;
 
-// One claim at `now`, every sent row completed with `outcome` (null: left leased); the sent rows' types.
 async function claimOnce(t: T, outcome: DeliveryOutcome | null, now = NOW): Promise<string[]> {
   const { sent } = await claimAndSettle(t.store, { now, leaseToken: `once-${++lease}`, outcome });
   return sent.map(({ body }) => (JSON.parse(body) as { type: string }).type);
 }
 
-// The outage shape the cancellation covers: a claim took alice's lane head to remote.example and it failed, so every
-// row behind it waits queued and is never claimed.
+// A claim took alice's lane head to remote.example and it failed, so every row behind it waits queued.
 async function outage(t: T): Promise<void> {
   await post(t.w.h, t.w.alice, { status: "head" });
   expect(await claimOnce(t, FAIL)).toEqual(["Create"]);
@@ -104,8 +99,6 @@ async function outage(t: T): Promise<void> {
 
 type LaneRow = { id: string; type: string; object: string | null; state: string; exposed: number; superseded: number };
 
-// alice's rows to remote.example in lane order: the activity type, what it answers (a Follow's id) or is about, its
-// state and whether it was ever claimed.
 async function lane(t: T): Promise<LaneRow[]> {
   return sql<LaneRow>(
     t.store,
@@ -119,7 +112,6 @@ async function lane(t: T): Promise<LaneRow[]> {
   );
 }
 
-// Delivers everything due by LATER, in lane order; each POST as [type, the Follow it answers or the object].
 function drain(t: T): Promise<[string, string | null][]> {
   return drainDeliveries(
     t.store,
@@ -132,10 +124,8 @@ function drain(t: T): Promise<[string, string | null][]> {
   );
 }
 
-// The answers among what was sent.
 const answers = (sent: [string, string | null][]) => sent.filter(([type]) => type === "Accept" || type === "Reject");
 
-// Every table a Follow writes, whole: a refusal must leave each as it was.
 async function snapshot(store: StoreStub) {
   const tables = [
     "accounts",
@@ -203,7 +193,6 @@ describe("each renewal path sends only its own answer and the Rejects of earlier
     );
     const second = await followFrom(t);
     expect(second.result).toMatchObject({ applied: true });
-    // The severing Reject of the suspended generation is kept; the unsent Accept of it goes.
     expect(answers(await drain(t))).toEqual([...(completed ? [["Reject", first.id]] : []), ["Accept", second.id]]);
   });
 
@@ -268,8 +257,6 @@ describe("each renewal path sends only its own answer and the Rejects of earlier
     expect(answers(await drain(t))).toEqual([["Accept", second.id]]);
   });
 
-  // A request stored before this version (a converted or older row) with an answer of an earlier generation queued:
-  // a renewal of the pending request cancels it too.
   it("a pending request renewed: the earlier generation’s Accept goes, and the request keeps waiting", async () => {
     const t = await setup();
     await outage(t);
@@ -292,14 +279,10 @@ describe("each renewal path sends only its own answer and the Rejects of earlier
   });
 });
 
-// #1415: a Follow Kopje receives after it ended or refused the generation g that the follower's server may still hold.
 // Mastodon's FollowService sends no new Follow while the follower follows or has requested, so one arriving then
-// without an Undo of g was sent before g and delivered late (h, whose Undo follows). Mastodon delivers its own Reject
-// of g as an independent job (remove_from_followers_service.rb, follow.rb), so the Reject of g is kept and sent.
+// was sent before g; Mastodon delivers its own Reject of g as an independent job (remove_from_followers_service.rb).
 describe("a Follow keeps the Reject of a generation Kopje no longer holds", () => {
   const blockId = () => `${REMOTE}/blocks/${++sequence}`;
-  // Each way Kopje ends or refuses r's generation g with a Reject that a Follow arriving later does not take over. The
-  // lane is held behind a failed head, so the Reject is queued, never claimed.
   const ENDINGS: [string, (t: T) => Promise<{ g: string; others: string[] }>][] = [
     [
       "a removal from the followers",
@@ -348,7 +331,6 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     ],
   ];
 
-  // g followed and its Accept delivered, then the lane held behind a failed head.
   async function accepted(t: T): Promise<string> {
     const { id } = await followFrom(t);
     expect(await claimOnce(t, OK)).toEqual(["Accept"]);
@@ -370,15 +352,12 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
       ["Accept", h.id],
     ]);
     expect(sent.map(([type]) => type)).toEqual(["Create", "Reject", ...others, "Accept"]);
-    // h's Undo, delivered last, leaves no follow on either side.
     expect(await undoFrom(t, h.id)).toMatchObject({ applied: true, reason: "undone" });
     expect(await sql(t.store, "SELECT 1 FROM follows WHERE account_id = ?", t.r)).toEqual([]);
     expect(await drain(t)).toEqual([]);
   });
 
-  // A Follow id too long for the pair-shape test (over ACTIVITY_ID_LIMIT bytes) is still compared in SQL, which shows
-  // that g names neither h nor the edge, so the Reject of g is kept. The inbox ignores such a Follow (#1781), so g is
-  // the id an earlier release stored: the accepted follow's id is rewritten to it.
+  // The inbox ignores such a Follow, so the accepted follow's id is rewritten to it, as an earlier release stored.
   it("keeps the Reject of a g whose id is longer than 4,096 bytes", async () => {
     const t = await setup();
     await accepted(t);
@@ -404,8 +383,7 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     expect(await sql(t.store, "SELECT 1 FROM follows WHERE account_id = ?", t.r)).toEqual([]);
   });
 
-  // The follower's own Undo of g, which Kopje had already ended, says its server no longer holds g: the Reject of g is
-  // cancelled, so it cannot reach the newer request k through Mastodon's pair fallback (reject.rb).
+  // Else the Reject could reach the newer request k through Mastodon's pair fallback (reject.rb).
   it("an Undo of g before a newer Follow k cancels the Reject of g; only k's Accept is sent", async () => {
     const t = await setup();
     const g = await accepted(t);
@@ -425,8 +403,7 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     expect(answers(await drain(t))).toEqual([["Accept", k.id]]);
   });
 
-  // Mastodon's Undo#handle_reference undoes a Follow named by its id alone, or embedded without a type (each as the
-  // inbound parser hands it to the Store, inbound.ts refOf). g is still recorded as retracted, or its record expired.
+  // Mastodon's Undo#handle_reference undoes a Follow named by its id alone, or embedded without a type.
   const untyped: [string, (t: T, g: string) => Record<string, unknown>][] = [
     ["embedded without a type", (t, g) => ({ id: g, type: null, actor: t.rUri, object: t.aliceUri })],
     ["named by its id alone", (_, g) => ({ id: g, type: null, actor: null, object: null })],
@@ -449,7 +426,6 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     expect(answers(await drain(t))).toEqual([["Accept", k.id]]);
   });
 
-  // An Undo of g that k overtook still cancels the Reject of g while it waits.
   it("an Undo of g after a newer Follow k, before any delivery, cancels the Reject of g", async () => {
     const t = await setup();
     const g = await accepted(t);
@@ -459,9 +435,7 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     expect(answers(await drain(t))).toEqual([["Accept", k.id]]);
   });
 
-  // The accepted risk (docs/threat-model.md): k overtaking the follower's Undo of g cannot be told from an older
-  // Follow, so the Reject of g is sent before k's Accept, as Mastodon sends it, and the Undo of g arriving after it
-  // changes nothing: Kopje holds k, which the Reject may have ended at the follower's server through the pair.
+  // The accepted risk (docs/threat-model.md): k overtaking the Undo of g cannot be told from an older Follow.
   it("a newer Follow k and the Reject of g sent before the Undo of g arrives: Kopje keeps k", async () => {
     const t = await setup();
     const g = await accepted(t);
@@ -478,8 +452,7 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     ]);
   });
 
-  // DATA-6: the Reject's Follow is compared by its stored bytes. An imported one ending in the byte FF decodes to the
-  // same string as a Follow id ending in U+FFFD, but names another Follow, so the Follow keeps it.
+  // DATA-6: an imported id ending in the byte FF decodes as one ending in U+FFFD, but names another Follow.
   it("compares the Reject's Follow id byte for byte", async () => {
     const t = await setup();
     await outage(t);
@@ -505,8 +478,6 @@ describe("a Follow keeps the Reject of a generation Kopje no longer holds", () =
     expect(await sql(t.store, "SELECT superseded FROM outbound_activities WHERE id = 77")).toEqual([{ superseded: 0 }]);
   });
 
-  // A Reject that names no Follow id (an edge stored without one) or a Misskey pair id cannot be told from one of the
-  // generation a Follow takes over, whatever its id, so it goes as before.
   it.each([
     ["a Misskey pair id", `${REMOTE}/follows/r/alice`],
     ["no Follow id", null],
@@ -581,7 +552,6 @@ describe("lanes after a cancellation", () => {
   it("removes an answer still in an unexpanded chunk; later expansion sends nothing older for the pair", async () => {
     const t = await setup();
     await wideFollow(t);
-    // The Create's second chunk was expanded with the Accept's recording; the Accept's own chunk waits.
     const chunked = await sql<{ type: string }>(
       t.store,
       `SELECT json_extract(o.body, '$.activity.type') AS type FROM outbound_targets c
@@ -598,7 +568,6 @@ describe("lanes after a cancellation", () => {
   });
 });
 
-// `count` remote followers of alice, each on a server of its own (a lane each), whose names sort before remote.example.
 async function manyFollowers(t: T, count: number): Promise<void> {
   await sql(
     t.store,
@@ -618,9 +587,7 @@ async function manyFollowers(t: T, count: number): Promise<void> {
   );
 }
 
-// 199 followers on lanes of their own and s: alice's Create has 200 targets, two chunks, the first expanded as it is
-// recorded. r's Follow then records an Accept whose expansion budget the Create's second chunk uses up, so the Accept
-// waits unexpanded, behind a Create to remote.example that no claim has taken.
+// The Create's second chunk uses up the Accept's expansion budget, so the Accept waits unexpanded.
 async function wideFollow(t: T) {
   await manyFollowers(t, 199);
   await post(t.w.h, t.w.alice, { status: "wide" });
@@ -657,7 +624,6 @@ describe("a renewal cancels every answer of the pair that is not leased, claimed
     const warn = vi.spyOn(console, "warn");
     const second = await followFrom(t);
     expect(second.result).toMatchObject({ applied: true, reason: "follow-reaccepted" });
-    // Before any drain: the old row and its intent are gone, and the renewal's Accept is the lane's only row.
     expect((await lane(t)).map((row) => [row.object, row.exposed, row.superseded])).toEqual([[second.id, 0, 0]]);
     expect(await sql(t.store, "SELECT 1 FROM deliveries WHERE id = ?", old!.id)).toEqual([]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM outbound_activities WHERE follow_pair IS NOT NULL")).toEqual([
@@ -709,15 +675,12 @@ describe("a renewal cancels every answer of the pair that is not leased, claimed
     await sql(t.store, "UPDATE accounts SET locked = 1 WHERE id = ?", t.w.alice.id);
     const second = await followFrom(t);
     expect(second.result).toMatchObject({ reason: "follow-requested" });
-    // The exposed Accept, pending its retry, goes with the renewal; Kopje's edge waits for the owner.
     expect(answers(await drain(t))).toEqual([]);
     expect(await sql(t.store, "SELECT state FROM follows WHERE account_id = ?", t.r)).toEqual([{ state: "pending" }]);
     await api(t, `/api/v1/follow_requests/${t.r}/authorize`);
     expect(answers(await drain(t))).toEqual([["Accept", second.id]]);
   });
 
-  // Neither the exposed Accept nor the withdrawing Reject that would have countered it reaches the new request: the
-  // follower's Undo of the old generation, which Kopje had already ended, cancels both.
   it("an Undo of the ended generation cancels its exposed Accept and unexposed withdrawing Reject", async () => {
     const t = await setup();
     const first = await followFrom(t);
@@ -808,8 +771,6 @@ describe("an inbound Block by an accepted follower sends one withdrawing Reject 
 });
 
 describe("bounds and refusals (RES-6)", () => {
-  // A pair history an imported or upgraded store may hold (a Follow within the bounds cancels every given-up answer
-  // before it records its own): `intents` superseded answers of alice's to r, each with a given-up row a claim took.
   async function history(t: T, intents: number) {
     await sql(
       t.store,
@@ -848,8 +809,6 @@ describe("bounds and refusals (RES-6)", () => {
       const refused = await followFrom(t);
       expect(refused.result).toMatchObject({ applied: false, reason: "follow-answer-backlog", retry: true });
       expect(await snapshot(t.store)).toEqual(before);
-      // The 30-day retention does not hold a history over the cap: the next sweep deletes it, and the redelivered
-      // Follow applies.
       expect(await t.store.sweepDeliveries(BUILD, { now: NOW })).toEqual({ swept: FOLLOW_ANSWER_INTENTS + 1 });
       expect(await sql(t.store, "SELECT * FROM outbound_activities WHERE follow_pair IS NOT NULL")).toEqual([]);
       const again = await receive(t.store, t.rUri, { id: refused.id, type: "Follow", object: t.aliceUri });
@@ -863,7 +822,6 @@ describe("bounds and refusals (RES-6)", () => {
     await history(t, FOLLOW_ANSWER_INTENTS);
     const second = await followFrom(t);
     expect(second.result).toMatchObject({ applied: true, reason: "followed" });
-    // What is left is the renewal's Accept alone.
     expect((await lane(t)).map((row) => [row.object, row.state, row.superseded])).toEqual([[second.id, "pending", 0]]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM deliveries")).toEqual([{ n: 1 }]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM outbound_activities")).toEqual([{ n: 1 }]);
@@ -871,8 +829,6 @@ describe("bounds and refusals (RES-6)", () => {
     expect(await t.store.sweepDeliveries(BUILD, { now: NOW })).toEqual({ swept: 0 });
   });
 
-  // More candidates than one round's 500 rows: 300 given-up rows of superseded answers (an imported history) and 300
-  // ordinary given-up rows past the retention. The answers go first, and the retention takes only what is left.
   it("shares the sweep budget with the 30-day retention, answers first", async () => {
     const t = await setup();
     const old = NOW - 31 * 24 * 60 * 60 * 1000;
@@ -908,8 +864,6 @@ describe("bounds and refusals (RES-6)", () => {
     expect(await sql(t.store, "SELECT * FROM outbound_activities")).toEqual([]);
   });
 
-  // Stored state no Follow of this version leaves (each answer has one target): an imported store's answer with more
-  // rows (each exposed, pending a retry, its own lane's head) or chunks than the bounds.
   it.each([
     ["rows", FOLLOW_ANSWER_ROWS + 1, 0],
     ["unexpanded chunks", 0, FOLLOW_ANSWER_CHUNKS + 1],
@@ -940,18 +894,14 @@ describe("bounds and refusals (RES-6)", () => {
     const before = await snapshot(t.store);
     expect((await followFrom(t)).result).toMatchObject({ reason: "follow-answer-backlog", retry: true });
     expect(await snapshot(t.store)).toEqual(before);
-    // One fewer fits.
     await sql(t.store, "DELETE FROM deliveries WHERE id = (SELECT max(id) FROM deliveries)");
     await sql(t.store, "DELETE FROM outbound_targets WHERE id = (SELECT max(id) FROM outbound_targets)");
     expect((await followFrom(t)).result).toMatchObject({ applied: true });
-    // At the bound, every row (FOLLOW_ANSWER_ROWS exposed pending ones) and chunk is cancelled, and the intent goes.
     expect(await sql(t.store, "SELECT count(*) AS n FROM deliveries WHERE activity_id = 77")).toEqual([{ n: 0 }]);
     expect(await sql(t.store, "SELECT * FROM outbound_targets WHERE activity_id = 77")).toEqual([]);
     expect(await sql(t.store, "SELECT * FROM outbound_activities WHERE id = 77")).toEqual([]);
   });
 
-  // `count` Rejects of alice's to r that a Follow keeps (unsuperseded, each naming an earlier Follow of its own), each
-  // with a queued row; `superseded` marks them superseded instead.
   async function rejects(t: T, count: number, superseded = 0) {
     await sql(
       t.store,
@@ -974,7 +924,6 @@ describe("bounds and refusals (RES-6)", () => {
     );
   }
 
-  // Kept Rejects count toward the bound as any other answer: the bound is applied before the selection.
   it("answers 503 with nothing written over the intent bound of kept Rejects", async () => {
     const t = await setup();
     await rejects(t, FOLLOW_ANSWER_INTENTS + 1);
@@ -991,8 +940,6 @@ describe("bounds and refusals (RES-6)", () => {
     expect(await sql(t.store, "SELECT 1 FROM deliveries WHERE activity_id = 1001")).toEqual([]);
   });
 
-  // Over the bound, an Undo of a Follow answers 503 and writes nothing, on either path: its id already recorded as
-  // retracted, or not.
   it.each([
     ["recorded as retracted", true],
     ["not recorded", false],
@@ -1014,8 +961,6 @@ describe("bounds and refusals (RES-6)", () => {
     expect(await snapshot(t.store)).toEqual(before);
   });
 
-  // An Undo naming the Follow by its id alone finds the pairs through the local accounts: one over the bound refuses
-  // it, wherever the undone answer sits, and within the bound the answer is found wherever it sits.
   const idOnly = (id: string) => ({
     type: "Undo",
     object: { id, type: null, actor: null, object: null },
@@ -1099,7 +1044,6 @@ describe("bounds and refusals (RES-6)", () => {
     expect(await plan(FOLLOW_ANSWER_INTENTS_SQL, "1", "2", 33)).toEqual([
       "SEARCH o USING COVERING INDEX outbound_activities_follow_pair (account_id=? AND follow_pair=?)",
     ]);
-    // The classes of at most 32 answers, by primary key, and the edge's uri by its id.
     expect(await plan(FOLLOW_ANSWER_CLASSES_SQL, "[1]", "x", "1", 4096, "y")).toEqual([
       "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)",
       "LIST SUBQUERY 2",
@@ -1107,7 +1051,6 @@ describe("bounds and refusals (RES-6)", () => {
       "SCALAR SUBQUERY 1",
       "SEARCH f USING INTEGER PRIMARY KEY (rowid=?)",
     ]);
-    // The signers an Undo naming its Follow by id alone looks through: the local accounts, each a bounded seek.
     expect(await plan(UNDONE_ANSWER_SIGNERS_SQL, "2", "x", 33)).toEqual([
       "SCAN l USING COVERING INDEX sqlite_autoindex_local_accounts_1",
       "CORRELATED SCALAR SUBQUERY 2",
@@ -1138,7 +1081,6 @@ describe("bounds and refusals (RES-6)", () => {
     const { before, after } = await staleStatistics(t.w.h, {
       capture: () => run(),
       grow: async () => {
-        // Other activities of alice's, each with rows and unexpanded targets.
         await sql(
           t.store,
           `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
@@ -1175,12 +1117,10 @@ describe("bounds and refusals (RES-6)", () => {
     ]);
     for (const [i, { plan, rows }] of after.plans.entries()) {
       expect(scansOf(plan, ["deliveries", "outbound_targets"])).toEqual([]);
-      // One entry past the activities' own in each index at most.
       expect(rows - before.plans[i]!.rows).toBeLessThanOrEqual(1);
     }
   }, 60_000);
 
-  // An imported pair history far past the bound: the discovery reads the same rows as at the bound, then refuses.
   it("reads a bounded number of rows however long the pair’s history is, before its 503", async () => {
     const discovery = readOperation<{ signer: string; follower: string }, unknown>((db, { signer, follower }) =>
       followAnswersOf(db, signer, follower),
@@ -1210,7 +1150,6 @@ describe("a refused Follow rolls back the whole request", () => {
       object: DAVE_URI,
     });
     const [stored] = await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri);
-    // FOLLOW_ANSWER_INTENTS + 1 unsettled answers of alice's to bob (an imported history).
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?3)
@@ -1221,7 +1160,6 @@ describe("a refused Follow rolls back the whole request", () => {
       stored!.id,
       FOLLOW_ANSWER_INTENTS + 1,
     );
-    // The stored key is stale, so the Follow fetches the actor anew, whose document has changed.
     await sql(t.store, "UPDATE remote_keys SET fetched_at = 0");
     const accountsBefore = await sql(t.store, "SELECT * FROM accounts WHERE uri = ?", bob.uri);
     const keysBefore = await sql(t.store, "SELECT * FROM remote_keys");
@@ -1246,15 +1184,12 @@ describe("a refused Follow rolls back the whole request", () => {
 describe("cancellation against claims and expansion, in both serialized orders", () => {
   const testEnv = { ...env, USER_KEK: LEGACY.kek } as unknown as Env;
 
-  // alice signs with the legacy fixture key, so a delivery round can load her signer.
   async function signed(): Promise<T> {
     const t = await setup();
     await signAsLegacy(t.store, t.w.alice.id);
     return t;
   }
 
-  // A fetch that records each body sent to remote.example, then answers it with `answer`'s status (given how many
-  // were sent there, this one included; 202 by default). Any other POST answers 202.
   function recording(answer: (count: number) => Promise<number> | number = () => 202) {
     const sent: { type: string; object: { id?: string } }[] = [];
     const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1268,7 +1203,6 @@ describe("cancellation against claims and expansion, in both serialized orders",
     return { fetch, sent };
   }
 
-  // A round held at a gate: before its claim (`claim`), or after it, at the host check before confirmation ('host').
   function heldRound(store: StoreStub, fetch: typeof globalThis.fetch, at: "claim" | "host") {
     const { resolveHost: hold, reached, release } = gatedHost();
     const gated = new Proxy(store, {
@@ -1304,7 +1238,6 @@ describe("cancellation against claims and expansion, in both serialized orders",
     return { reached, release, round };
   }
 
-  // A round for `t` after the held one, with its own recording fetch: what it POSTs to remote.example.
   async function nextRound(t: T): Promise<(string | undefined)[][]> {
     const { fetch, sent } = recording();
     await deliveryRound(
@@ -1319,8 +1252,7 @@ describe("cancellation against claims and expansion, in both serialized orders",
     return sent.map((body) => [body.type, body.object.id]);
   }
 
-  // Runs `body` while `held` waits at its gate, then releases it and awaits its round even when `body` throws, so a
-  // failed assertion never leaves a round pending into a later test: what `body` returned, and the round's result.
+  // Releases the held round even when `body` throws, so a failed assertion never leaves it pending.
   async function whileHeld<R, B>(
     held: { release: () => void; round: Promise<R> },
     body: () => Promise<B>,
@@ -1352,13 +1284,10 @@ describe("cancellation against claims and expansion, in both serialized orders",
     expect(round.settled).toEqual(["dropped"]);
     expect(sent).toEqual([]);
     expect(warn).toHaveBeenCalledWith({ event: STALE_EVENT, type: "Accept", at: "confirm" });
-    // The confirmation deleted the old row and promoted the renewal's Accept, which the next round sends.
     expect((await lane(t)).map((row) => [row.object, row.state])).toEqual([[second.id, "pending"]]);
     expect(await nextRound(t)).toEqual([["Accept", second.id]]);
   });
 
-  // A recording fetch that holds the first POST to remote.example, once recorded, until released, then answers it
-  // `status`; every later POST answers 202.
   function heldPost(status: number) {
     const reached = deferred();
     const release = deferred();
@@ -1395,7 +1324,6 @@ describe("cancellation against claims and expansion, in both serialized orders",
         await post.reached;
         const renewal = await followFrom(t);
         expect(renewal.result).toMatchObject({ applied: true });
-        // While the POST is held, the old row keeps its lane and the renewal's Accept waits queued behind it.
         expect((await lane(t)).map((row) => [row.object, row.state, row.superseded])).toEqual([
           [first.id, "leased", 1],
           [renewal.id, "queued", 0],
@@ -1403,8 +1331,6 @@ describe("cancellation against claims and expansion, in both serialized orders",
         return renewal;
       });
       expect(result.settled).toEqual([settled]);
-      // Before another claim could settle it: the old row is gone (no retry, nothing given up), and the renewal's
-      // Accept is the lane's head.
       expect((await lane(t)).map((row) => [row.object, row.state])).toEqual([[second.id, "pending"]]);
       expect(warn).toHaveBeenCalledWith({ event: STALE_EVENT, type: "Accept", at });
       await deliveryRound(
@@ -1446,7 +1372,6 @@ describe("cancellation against claims and expansion, in both serialized orders",
     const held = heldRound(t.store, fetch, "host");
     const { value: second } = await whileHeld(held, async () => {
       await held.reached;
-      // The claim expanded the Accept behind the lane's Create, which it did not lease (16 earlier lanes were due).
       expect((await lane(t)).map((row) => [row.type, row.state, row.exposed])).toEqual([
         ["Create", "pending", 0],
         ["Accept", "queued", 0],
@@ -1479,11 +1404,7 @@ describe("cancellation against claims and expansion, in both serialized orders",
   });
 });
 
-// The Store's own steps for a lease the renewal superseded (STALE_ANSWER in deliveries.ts), each before any later
-// confirmation could mask it: the claim after the lease expired, and a completion after a confirmation granted before
-// the renewal committed.
 describe("a superseded answer under lease gets no further attempt", () => {
-  // alice's Accept of r's first Follow, leased by a claim under a token of its own.
   async function leased(t: T) {
     const first = await followFrom(t);
     const token = `held-${++lease}`;
@@ -1507,7 +1428,6 @@ describe("a superseded answer under lease gets no further attempt", () => {
     const claim = await t.store.claimDeliveries(BUILD, { now: later, leaseToken: `held-${++lease}` });
     expect(claim.deliveries).toEqual([]);
     expect(warn).toHaveBeenCalledWith({ event: STALE_EVENT, type: "Accept", at: "claim" });
-    // Neither leased again (no attempt counted) nor given up: deleted, and the renewal's Accept promoted.
     expect(await sql(t.store, "SELECT 1 FROM deliveries WHERE id = ?", id)).toEqual([]);
     expect((await lane(t)).map((row) => [row.object, row.state])).toEqual([[second.id, "pending"]]);
     expect(await t.store.confirmDelivery(BUILD, { id, leaseToken: token, now: later })).toEqual({ status: "stale" });
@@ -1542,7 +1462,6 @@ describe("a superseded answer under lease gets no further attempt", () => {
       nextDueAt: NOW,
     });
     expect(warn).toHaveBeenCalledWith({ event: STALE_EVENT, type: "Accept", at: "failure" });
-    // Not retried, moved to the personal inbox or given up: deleted with its intent, the renewal's Accept promoted.
     expect(await sql(t.store, "SELECT 1 FROM deliveries WHERE id = ?", id)).toEqual([]);
     expect((await lane(t)).map((row) => [row.object, row.state])).toEqual([[second.id, "pending"]]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM outbound_activities WHERE follow_pair IS NOT NULL")).toEqual([
@@ -1554,7 +1473,6 @@ describe("a superseded answer under lease gets no further attempt", () => {
     const t = await setup();
     const { first, token, id } = await leased(t);
     await api(t, `/api/v1/accounts/${t.r}/block`);
-    // supersede() marked the Accept before any confirmation (no newer Follow is involved).
     expect((await lane(t)).map((row) => [row.type, row.object, row.state, row.superseded])).toEqual([
       ["Accept", first.id, "leased", 1],
       ["Reject", first.id, "queued", 0],
@@ -1606,8 +1524,6 @@ describe("a superseded answer under lease gets no further attempt", () => {
   });
 });
 
-// A row leased under `token` at `now`, and one raw Store step on it: the claim once the lease has expired (it leases
-// the row again, or drops it), the confirmation, or a failed completion (each answers its status).
 type Leased = { store: StoreStub; id: string; token: string; now: number };
 const STEPS = ["claim", "confirm", "failure"] as const;
 
@@ -1624,15 +1540,12 @@ async function step(name: (typeof STEPS)[number], { store, id, token, now }: Lea
   }
 }
 
-// An imported follow answer whose stored body has no activity type (missing, or null): the check rests on follow_pair
-// and superseded alone, and the event names the type 'other'.
 describe("a superseded imported answer without an activity type gets no further attempt", () => {
   const BODIES = {
     missing: { activity: { id: "https://kopje.test/answers/1", object: { type: "Follow" } } },
     null: { activity: { id: "https://kopje.test/answers/1", type: null, object: { type: "Follow" } } },
   };
 
-  // The answer, leased at NOW, and a Create of alice's queued behind it in the lane.
   async function imported(body: unknown) {
     const t = await setup();
     await sql(
@@ -1675,11 +1588,8 @@ describe("a superseded imported answer without an activity type gets no further 
   );
 });
 
-// A superseded activity that is not a follow answer (follow_pair NULL) is not refused by STALE_ANSWER. Each case
-// runs a step on a real superseded row, leased and otherwise sendable; the control gives the same row a follow_pair,
-// and the same step then drops it, so the step evaluated the predicate on that row.
+// The control gives the same row a follow_pair, and the same step then drops it.
 describe("the follow-answer check leaves other superseded activities alone", () => {
-  // alice's edit of a status s holds (its first Update), leased, then superseded by a second edit.
   async function supersededUpdate(): Promise<Leased> {
     const t = await setup();
     const status = await post(t.w.h, t.w.alice, { status: "v1" });
@@ -1708,7 +1618,6 @@ describe("the follow-answer check leaves other superseded activities alone", () 
     return { store: t.store, id, token, now: LATER };
   }
 
-  // alice's Accept of bob's QuoteRequest, leased, then superseded by her revoking the quote.
   async function supersededQuoteAccept(): Promise<Leased> {
     const t = await inboxSetup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1780,12 +1689,9 @@ describe("the follow-answer check leaves other superseded activities alone", () 
   );
 });
 
-// Authorizing a request through the API writes the follow notification Mastodon's controller queues
-// (follow_requests_controller.rb:16), with its stream event and its push (VIS-10, PUSH-3), unless the requester blocks
-// alice (the notification rule; docs/mastodon-deviations.md). The unlock job writes none (unlock-accepts.test.ts).
+// The follow notification Mastodon's controller queues (follow_requests_controller.rb:16; VIS-10, PUSH-3).
 describe("authorizing a request through the API notifies the new follower", () => {
-  // alice locked, with a user:notification stream and two push subscriptions: one wants follow alerts from a follower,
-  // one wants none. Registered after the request, so only the authorization's rows are counted.
+  // Registered after the request, so only the authorization's rows are counted.
   async function subscribed(t: T) {
     const second = await userToken(t.w.h, "alice@example.com", "read write follow push");
     await sql(
@@ -1804,7 +1710,6 @@ describe("authorizing a request through the API notifies the new follower", () =
     expect(await sql(t.store, "SELECT count(*) AS n FROM push_subscriptions")).toEqual([{ n: 2 }]);
   }
 
-  // alice's notifications from `from`, filtered ones included.
   const rowsFrom = (t: T, from: string) =>
     sql<{ id: string; type: string; filtered: number }>(
       t.store,
@@ -1861,7 +1766,6 @@ describe("authorizing a request through the API notifies the new follower", () =
       const id = after.rows[0]!.id;
       expect(after.listed).toEqual([{ id, type: "follow", from }]);
       expect(after.events).toEqual([id]);
-      // The follower policy admits the requester only once it follows: the notification was written after the answer.
       expect(after.pushes).toEqual([{ notification: id, alerts: '{"follow":true}' }]);
     },
   );
@@ -1885,7 +1789,6 @@ describe("authorizing a request through the API notifies the new follower", () =
       t.w.alice.id,
     );
 
-  // A request to alice, whose for_not_followers condition is `choice`.
   async function requestedUnder(choice: "filter" | "drop", remote: boolean) {
     const request = await requested(remote);
     await sql(
@@ -1897,9 +1800,8 @@ describe("authorizing a request through the API notifies the new follower", () =
     return request;
   }
 
-  // A regression guard: for_not_followers judges the follow's age from the authorization, as Mastodon's new Follow is
-  // created then (follow_request.rb:33-45, notify_service.rb:45-48), so a request older than three days is no older
-  // follow, and the authorization's own follow notification is a new follower's (audience.ts notFollowerSql).
+  // Mastodon's new Follow is created at the authorization (follow_request.rb:33-45, notify_service.rb:45-48), so a
+  // request older than three days is no older follow.
   it.each([
     ["filter", "a fresh", false],
     ["filter", "a four-day-old", true],
@@ -1947,8 +1849,6 @@ describe("authorizing a request through the API notifies the new follower", () =
     );
   }
 
-  // C1: a follow takes the authorization's time (follow_request.rb:33-45, the new Follow), so under for_not_followers a
-  // favourite less than three days after it is a non-follower's however old the request (notify_service.rb:45-48).
   it.each([
     ["a remote", "filter", true],
     ["a local", "filter", false],
@@ -1963,13 +1863,12 @@ describe("authorizing a request through the API notifies the new follower", () =
       expect(await followOf(t, from)).toEqual([{ state: "accepted", created_at: new Date(NOW).toISOString() }]);
       const judged = choice === "filter" ? [{ filtered: 1 }] : [];
       expect(await favouritedAt(t, from, NOW + 60 * 60 * 1000)).toEqual(judged);
-      // The rule ran: a follow four days old admits the next one.
       await ageFollow(t, from, NOW - 4 * DAY);
       expect(await favouritedAt(t, from, NOW + 2 * 60 * 60 * 1000)).toEqual([{ filtered: 0 }]);
     },
   );
 
-  // C3: the follow is a follower's from exactly NEW_FOLLOWER_DAYS after the authorization (`>`, notify_service.rb:45-48).
+  // The follow is a follower's from exactly NEW_FOLLOWER_DAYS after (`>`, notify_service.rb:45-48).
   it("counts the requester a follower exactly three days after the authorization, not a millisecond sooner", async () => {
     const { t, from } = await requestedUnder("filter", false);
     await ageFollow(t, from, NOW - 4 * DAY);

@@ -7,12 +7,8 @@ import { seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { migratedStore } from "./helpers";
 
-// Migration 0118_feature_grant_guard (#1589's D21 and D24, threat-model.md ID-9): no delete of a local
-// member's accepted row in a remote collection, by any path, unless the Store holds evidence that the grant ended:
-// the row retired (the member's revoke or block), the owner being deleted (its purge), the owner's Remove deleting the
-// collection (its mark), the reset of an unpublished import (its mark), or the member's or the owner's account row
-// gone (a cascade). The real paths that delete such rows run in the replay of the oracle's fixtures and in the tests
-// of each path; this file holds the trigger's own rule, row by row, and its cost.
+// Migration 0118_feature_grant_guard (ID-9): no delete of a local member's accepted row in a remote collection without
+// evidence the grant ended.
 
 const NAMES = MIGRATIONS.map((m) => m.name);
 const OWNER = "https://mastodon.example/users/owner";
@@ -23,8 +19,6 @@ const REFUSED_COLLECTION = "collections: a local member's grant ends only with e
 
 type World = { store: Awaited<ReturnType<typeof migratedStore>>; member: string; owner: string; other: string };
 
-// A remote owner's collection (created at NOW) holding the local member's row in `state` (1 accepted, 3 revoked), and
-// a remote member's accepted item.
 async function world(state = 1, local = 0): Promise<World> {
   const store = await migratedStore();
   const member = await seedAccount(store, { username: "alice" });
@@ -52,7 +46,6 @@ async function world(state = 1, local = 0): Promise<World> {
   return { store, member, owner, other };
 }
 
-// The error a statement fails with, or null when it commits.
 async function refusal(store: World["store"], statement: string, ...params: (string | number)[]) {
   try {
     await sql(store, statement, ...params);
@@ -73,28 +66,22 @@ describe("0118_feature_grant_guard", () => {
     expect(MIGRATIONS[at]?.foreignKeys).toBe("unchanged");
   });
 
-  // Fails with the migration's item trigger dropped: the accepted row is deleted.
   it("refuses a delete of a local member's accepted row in a remote collection with no evidence", async () => {
     const w = await world();
     expect(await refusal(w.store, deleteMemberRow)).toContain(REFUSED_ITEM);
-    // A delete of the collection's every row, as a listing's replacement would write it, is refused whole.
     expect(await refusal(w.store, "DELETE FROM collection_items WHERE collection_id = '100000000000000001'")).toContain(
       REFUSED_ITEM,
     );
     expect(await rows(w)).toEqual([{ id: "200000000000000001" }, { id: "200000000000000002" }]);
-    // The remote member's item is not guarded.
     expect(await refusal(w.store, "DELETE FROM collection_items WHERE id = '200000000000000002'")).toBeNull();
   });
 
-  // Fails with the collection trigger dropped: the collection and the row go by the cascade, which the item trigger
-  // passes (its parent is gone when it runs).
   it("refuses a delete of the collection holding it, whose cascade the item trigger cannot see", async () => {
     const w = await world();
     expect(await refusal(w.store, deleteCollection)).toContain(REFUSED_COLLECTION);
     expect(await rows(w)).toHaveLength(2);
   });
 
-  // The retired row: the member's revoke or block is the evidence, written before the cleanup deletes it.
   it("lets a retired row go, and the collection that holds only retired local rows", async () => {
     const w = await world(3);
     expect(await refusal(w.store, deleteMemberRow)).toBeNull();
@@ -102,8 +89,6 @@ describe("0118_feature_grant_guard", () => {
     expect(await refusal(v.store, deleteCollection)).toBeNull();
   });
 
-  // Fails if the item trigger does not read the owner's deletion: the purge's batches delete the owned collections'
-  // rows before the collections (inbox.ts purgeBatch).
   it("lets the rows and the collection go once the owner's deletion has begun", async () => {
     const w = await world();
     await sql(w.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", CREATED, w.owner);
@@ -114,14 +99,10 @@ describe("0118_feature_grant_guard", () => {
     expect(await rows(v)).toEqual([]);
   });
 
-  // Fails if the collection trigger admits a delete on a retraction rather than on its Remove's mark: a Delete of any
-  // object records one (inbox.ts), with no Remove processed, and a Remove is refused when the stored creation time does
-  // not precede the retraction's expiry.
   it("lets the collection go under its Remove's mark for its uri, and no retraction or other mark", async () => {
     const w = await world();
     const mark = (value: string) =>
       sql(w.store, "INSERT OR REPLACE INTO kopje_state (name, value) VALUES ('collection_removal', ?)", value);
-    // The owner's retraction of the collection's uri, live, is no evidence.
     await sql(
       w.store,
       "INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) VALUES (?, ?, ?)",
@@ -130,18 +111,14 @@ describe("0118_feature_grant_guard", () => {
       NOW + RETRACTION_TTL_MS,
     );
     expect(await refusal(w.store, deleteCollection)).toContain(REFUSED_COLLECTION);
-    // Another collection's mark is not either.
     await mark(`${OWNER}/collections/2`);
     expect(await refusal(w.store, deleteCollection)).toContain(REFUSED_COLLECTION);
-    // The mark admits the collection's delete, never a row of it alone: a Remove of a row's item hides it.
     await mark(COLLECTION);
     expect(await refusal(w.store, deleteMemberRow)).toContain(REFUSED_ITEM);
     expect(await refusal(w.store, deleteCollection)).toBeNull();
     expect(await rows(w)).toEqual([]);
   });
 
-  // Fails if either trigger ignores the reset's mark: an interrupted import's accepted row would wedge its reset
-  // (store-admin.ts #resetStep, test/ops-reset-bound.test.ts).
   it("lets the rows and the collection go under an import reset's mark", async () => {
     const w = await world();
     await sql(w.store, "INSERT INTO kopje_state (name, value) VALUES ('import_reset_step', 'i')");
@@ -151,7 +128,6 @@ describe("0118_feature_grant_guard", () => {
     expect(await refusal(v.store, deleteCollection)).toBeNull();
   });
 
-  // An account's row deleted cascades: the member's (Kopje deletes none today), or the owner's at its purge's end.
   it("lets the cascade of the member's or the owner's account row through", async () => {
     const w = await world();
     expect(await refusal(w.store, "DELETE FROM local_accounts WHERE account_id = ?", w.member)).toBeNull();
@@ -168,8 +144,6 @@ describe("0118_feature_grant_guard", () => {
     expect(await refusal(w.store, deleteMemberRow)).toBeNull();
   });
 
-  // Each subquery of the triggers, as the migration writes it, searches by the index it names: a scan, or a range of
-  // the local accounts, would read rows that have nothing to do with the deleted one.
   it("plans each of the triggers' subqueries as a search by the index it names", async () => {
     const text = MIGRATIONS.find((m) => m.name === "0118_feature_grant_guard")!.sql;
     const subqueries = [...text.matchAll(/EXISTS \((SELECT [^;]*?)\)\n *(?:AND|BEGIN)/g)].map((m) =>
@@ -191,10 +165,7 @@ describe("0118_feature_grant_guard", () => {
     });
   });
 
-  // RES-7 under stale statistics: taken with the world's three accounts, then `members` local accounts are added, each
-  // an accepted member of one of another owner's collections (25 each). Fails if a probe or the walk follows the
-  // statistics into a range of local accounts or a scan of the rows: a delete would read more with 1,000 of them than
-  // with 25.
+  // RES-7 under stale statistics.
   it("reads as many rows at each delete with 1,000 unrelated local members joined after the statistics as with 25", async () => {
     const grow = (store: World["store"], members: number) =>
       runInDurableObject(store, (_instance, state) => {
@@ -226,8 +197,6 @@ describe("0118_feature_grant_guard", () => {
           CREATED,
         );
       });
-    // The rows read by `statement` in a world prepared by `prepare` and grown after ANALYZE, with the triggers or
-    // without them: the guard's share is the difference (the cascades' own plans are not the migration's).
     const reads = async (
       members: number,
       guarded: boolean,

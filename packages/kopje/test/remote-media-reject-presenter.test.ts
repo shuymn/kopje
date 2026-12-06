@@ -15,10 +15,8 @@ import { measuredStatements, staleStatistics } from "./read-helpers";
 import { mediaWorld, type MediaWorld, snapshot } from "./remote-media-helpers";
 import { seedStatus } from "./status-helpers";
 
-// #1560, VIS-30: while a domain block with reject_media rules a remote account's stored domain (the nearest block, read
-// live in the row's own query: audience.ts presentedMediaRejectedSql), the presenters show nothing that makes a client
-// load its media: the default profile images and no emoji. Each case reads a control account on a domain no such rule
-// names in the same answer, and compares a withheld value with the same entity read before the block.
+// VIS-30: while a reject_media block rules a remote account's stored domain (audience.ts presentedMediaRejectedSql),
+// the presenters show the default profile images and no emoji.
 
 const ORIGIN = "https://kopje.test";
 const REJECTED = "rejected.example";
@@ -43,8 +41,6 @@ const images = ({ avatar, avatar_static, header, header_static }: Images): Image
 
 let tokens = 0;
 
-// A remote account of `domain` (its actor id on `uriHost`) with an avatar, a header and one emoji its display name
-// references, both images' slots enqueued; with `cached`, both stored, so the account presents its cached copies.
 async function account(
   w: MediaWorld,
   domain: string,
@@ -89,7 +85,6 @@ describe("reject_media in the presented accounts (#1560)", () => {
     const cached = await account(w, REJECTED, { cached: true });
     const plain = await account(w, REJECTED);
     const control = await account(w, CONTROL, { cached: true });
-    // `moved` both ways: a rejected account moved to the control, and a control moved to a rejected account.
     const movedOut = await account(w, REJECTED);
     const movedIn = await account(w, CONTROL);
     await sql(w.t.store, "UPDATE accounts SET moved_to_account_id = ?2 WHERE id = ?1", movedOut, control);
@@ -99,7 +94,6 @@ describe("reject_media in the presented accounts (#1560)", () => {
     for (const id of ids) {
       before.set(id, await shown(w, id));
     }
-    // Before the block: the cached copies, and the remote images uncached.
     expect(before.get(cached)!.avatar).toMatch(/^https:\/\/kopje\.test\/media\/r\//);
     expect(before.get(plain)!.avatar).toBe(`https://${REJECTED}/a.png`);
     expect(before.get(movedIn)!.moved!.avatar).toBe(before.get(cached)!.avatar);
@@ -118,7 +112,6 @@ describe("reject_media in the presented accounts (#1560)", () => {
     expect(images(after.get(movedOut)!.moved!)).toEqual(images(before.get(control)!));
     expect(images(after.get(movedIn)!)).toEqual(images(before.get(movedIn)!));
     expect(images(after.get(movedIn)!.moved!)).toEqual(DEFAULTS);
-    // The text stays.
     expect(after.get(cached)!.display_name).toBe(before.get(cached)!.display_name);
   });
 
@@ -157,7 +150,6 @@ describe("reject_media in the presented accounts (#1560)", () => {
       avatar_static: DEFAULTS.avatar,
     });
     expect(after.accounts.find((a) => a.id === ids.control)).toEqual(before.accounts.find((a) => a.id === ids.control));
-    // The rejected account presented whole (expand_accounts=full) is withheld too.
     const { body: full } = await w.t.api<{ accounts: Shown[] }>("/api/v2/notifications?expand_accounts=full");
     expect(images(full.accounts.find((a) => a.id === ids.rejected)!)).toEqual(DEFAULTS);
   });
@@ -210,7 +202,6 @@ describe("reject_media in the presented accounts (#1560)", () => {
 
   it("judges by the stored domain alone, not the actor host", async () => {
     const w = await mediaWorld();
-    // The actor id on the rejected host, the stored domain elsewhere; and the reverse.
     const byHost = await account(w, CONTROL, { uriHost: REJECTED });
     const byDomain = await account(w, REJECTED, { uriHost: CONTROL });
     const before = await shown(w, byHost);
@@ -230,13 +221,10 @@ describe("reject_media in the presented accounts (#1560)", () => {
     await rejectMedia(w, REJECTED);
     await rejectMedia(w, "kopje.test");
     expect(await shown(w, alice!.id)).toEqual(before);
-    // The guarded branch ran: the rejected account is withheld in the same Store.
     expect(images(await shown(w, rejected))).toEqual(DEFAULTS);
   });
 
-  // The over-long decision: a stored domain past DNS_NAME_UTF8_BYTES (1,012) bytes after rtrim is unruled in the
-  // presenters, as before the rule was read, whether or not a block has reject_media; one of 1,012 bytes under the same
-  // flagged suffix is withheld. The cache's half (it rejects the longer one) is test/domain-suffix-walk.test.ts's.
+  // A stored domain past DNS_NAME_UTF8_BYTES after rtrim is unruled here (the cache: domain-suffix-walk).
   it("shows an over-long domain's images, independent of unrelated blocks", async () => {
     const w = await mediaWorld();
     const suffix = `big.${REJECTED}`;
@@ -278,8 +266,6 @@ type ShownStatus = {
 };
 type Version = { media_attachments: Media[]; emojis: unknown[]; content: string };
 
-// A remote status of `account` with one image attachment at `file` (its icon `file` with `s`), its text and emoji
-// snapshot referencing one emoji, a description, meta and a stored blurhash.
 async function statusOf(w: MediaWorld, account: string, file: string) {
   const { status, media } = await w.attach(account, file, { preview: `${file}s` });
   await sql(
@@ -327,7 +313,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
     const r = await statusOf(w, rejected, `https://${REJECTED}/m/1.png`);
     const c = await statusOf(w, control, `https://${CONTROL}/m/1.png`);
     const boost = await seedStatus(w.t.store, { accountId: control, visibility: "public", reblogOfId: r.status });
-    // A control's status quoting the rejected one, and the reverse.
     const quoting = await statusOf(w, control, `https://${CONTROL}/m/2.png`);
     await acceptQuote(w.t, quoting.status, r.status);
     const quoted = await statusOf(w, rejected, `https://${REJECTED}/m/2.png`);
@@ -357,7 +342,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
     expect(after.quoted.media_attachments).toEqual(before.quoted.media_attachments.map(withheld));
     expect(after.quoted.quote!.quoted_status!.media_attachments).toEqual(before.c.media_attachments);
     expect(after.history.map((v) => v.media_attachments)).toEqual([[withheld(own!)]]);
-    // No API answer carries the pages' flag.
     expect(JSON.stringify(after)).not.toContain('"withheld"');
   });
 
@@ -419,7 +403,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
       remote_url: `https://${REJECTED}/m/1.png`,
     });
     expect(images(after.account)).toEqual(DEFAULTS);
-    // The slots are still stored: the validity walk has not run.
     expect(
       await sql(
         w.t.store,
@@ -448,7 +431,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
     const w = await mediaWorld();
     const rejected = await account(w, REJECTED);
     const control = await account(w, CONTROL);
-    // A control's status whose attachment row is the rejected account's, and the reverse.
     const foreign = await statusOf(w, control, `https://${CONTROL}/m/1.png`);
     await sql(w.t.store, "UPDATE media_attachments SET account_id = ? WHERE id = ?", rejected, foreign.media);
     const own = await statusOf(w, rejected, `https://${REJECTED}/m/1.png`);
@@ -481,8 +463,7 @@ describe("reject_media in the presented statuses (#1560)", () => {
     expect([after.description, after.meta, after.blurhash]).toEqual([before.description, before.meta, before.blurhash]);
   });
 
-  // A converted history (cli/lib/cutover/convert.js) may record the origin's file as `url` with no remote_url, and even
-  // an instance URL: a withheld entry names the origin's file as its remote_url, never an instance URL in any spelling.
+  // A converted history (cli/lib/cutover/convert.js) may record the origin's file as `url` with no remote_url.
   it("keeps a converted version's file as its remote_url when withheld, never an instance URL", async () => {
     const w = await mediaWorld();
     const rejected = await account(w, REJECTED);
@@ -518,8 +499,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
     expect(await remotes()).toEqual([urls[0], null, null, null]);
   });
 
-  // An entry's id whose cut names a current attachment (a NUL, then more than SNAPSHOT_KEY_LIMIT bytes in all) is not
-  // that attachment: it takes no URL from it, and no owner's verdict, so the author's withholds it.
   it("does not match a NUL-truncated snapshot id to a live attachment", async () => {
     const w = await mediaWorld();
     const rejected = await account(w, REJECTED);
@@ -538,7 +517,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
     await rejectMedia(w, REJECTED);
     const [sameOwner] = (await history(w, r.status))[0]!.media_attachments;
     expect([sameOwner!.type, sameOwner!.url, sameOwner!.preview_url]).toEqual(["unknown", null, null]);
-    // The current attachment of an unruled owner (an imported row) lends the entry no verdict either.
     await sql(w.t.store, "UPDATE media_attachments SET account_id = ? WHERE id = ?", control, r.media);
     const [foreignOwner] = (await history(w, r.status))[0]!.media_attachments;
     expect([foreignOwner!.type, foreignOwner!.url, foreignOwner!.preview_url]).toEqual(["unknown", null, null]);
@@ -562,7 +540,6 @@ describe("reject_media in the presented statuses (#1560)", () => {
       7,
     ];
     const all = [...ids, digits, "Ab_9-"];
-    // One version per entry (a version presents at most MAX_STATUS_MEDIA), its file naming its place.
     for (const [i, id] of all.entries()) {
       const file = `https://${REJECTED}/m/e${String(i).padStart(2, "0")}.png`;
       const entry = {
@@ -599,15 +576,13 @@ describe("reject_media in the presented statuses (#1560)", () => {
   });
 });
 
-// RES-7, RES-3: the verdict's cost on a public timeline page (timelines.ts publicTimeline, the heap estimate
-// statusRowBoundSql included), measured by the rows its statements read.
+// RES-7, RES-3: the verdict's cost on a public timeline page, by the rows its statements read.
 describe("the cost of the presented verdict (#1560)", () => {
   // The deepest walk: a stored domain past MAX_BLOCK_LABELS labels whose suffix far.example a noop block without
   // reject_media names, so every suffix is sought.
   const DEEP = [...Array.from({ length: MAX_BLOCK_LABELS + 2 }, (_, i) => `l${i}`), "far", "example"].join(".");
   const PAGE = { limit: 20 };
 
-  // 10 statuses of 10 accounts of DEEP, each with one attachment of its author (`media`).
   async function page(media = true) {
     const w = await mediaWorld();
     for (let i = 0; i < 10; i++) {
@@ -647,25 +622,19 @@ describe("the cost of the presented verdict (#1560)", () => {
     const suffix = await blockDomain(w.t.store, "far.example", "noop");
     const { before, after } = await staleStatistics(w.t, { capture: rows, grow: () => grow(0) });
     await unblockDomain(w.t.store, suffix.id);
-    // The matching noop block, which every presented row's walk would read, adds no row read.
     expect([before, after]).toEqual([await rows(), await rows()]);
   });
 
   it("bounds the reject_media walk per row", async () => {
-    // Structurally: the walk seeks suffixes of at most MAX_BLOCK_LABELS labels, two keyed seeks each, and the heap
-    // estimate runs none.
     const walk = presentedMediaRejectedSql("a");
     expect(walk).toContain(`BETWEEN 1 AND ${MAX_BLOCK_LABELS - 1}`);
     expect(walk.split(`INDEXED BY ${INSTANCE_DOMAIN_BLOCKS_DOMAIN_INDEX}`)).toHaveLength(3);
     expect(statusRowBoundSql()).not.toContain("instance_domain_blocks_reject_media");
-    // At runtime: with a reject_media block, the rows read grow with the walking rows, not with 3,000 blocks.
     const { w, rows, grow } = await page();
     await blockDomain(w.t.store, "far.example", "noop");
     await rejectMedia(w, "unrelated.example");
     const { before, after } = await staleStatistics(w.t, { capture: rows, grow: () => grow(1) });
     expect(after).toBe(before);
-    // A page whose attachments are their authors' walks no attachment: it reads as many rows more with the flag as a
-    // page of the same statuses without attachments.
     const bare = await page(false);
     await blockDomain(bare.w.t.store, "far.example", "noop");
     const [withMedia, withoutMedia] = [await rows(), await bare.rows()];

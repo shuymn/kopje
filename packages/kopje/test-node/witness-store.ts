@@ -2,8 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import { createKopjeDatabase } from "../cli/lib/cutover/kopje-db.js";
 
-// The worlds and flows of test/main-runtime/witness-world.ts on Node's SQLite, for the suites that run them here
-// (witness-recording.test.ts, shown-walk-work.test.ts).
+// The worlds and flows of test/main-runtime/witness-world.ts on Node's SQLite.
 
 export type World = { blocks: string; shape: string };
 export type Transact = <T>(fn: () => T) => T;

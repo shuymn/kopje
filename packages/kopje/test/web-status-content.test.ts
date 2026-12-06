@@ -20,7 +20,6 @@ import { account, media, ORIGIN, poll, render, SITE, status } from "./web-fixtur
 
 // A status's content on the public pages: media by type, polls and quotes (POLL-2; R35 for the anonymous viewer).
 
-// The status and hashtag pages render inside L1Context, as their routes do (l1Page in src/app/public-pages.tsx).
 const l1 = (page: unknown) => jsx(L1Context.Provider, { value: true }, page as JSXNode);
 
 const statusPage = (focal: Status, bundle = true) => {
@@ -84,7 +83,6 @@ describe("media by type", () => {
       status("1", {
         media_attachments: [
           media("11", { type: "video", url: `${ORIGIN}/media/11/full.mp4` }),
-          // No preview (the presenter stands the url in) and no small size: no poster, the 16/9 box.
           noPreview("12", "video", { meta: null, description: null }),
           media("13", { type: "gifv", url: `${ORIGIN}/media/13/full.mp4` }),
           noPreview("14", "gifv"),
@@ -93,7 +91,6 @@ describe("media by type", () => {
       status("2", { media_attachments: [noPreview("21", "audio"), media("22", { type: "audio" })] }),
     ]);
     const doc = parseHtml(page);
-    // A player is named by its ALT badge's popover (aria-labelledby): its description is on the page once.
     const named = (player: Parameters<typeof attr>[0]) => {
       const id = attr(player, "aria-labelledby");
       return id === null ? null : text(byId(doc, id)!);
@@ -164,18 +161,14 @@ describe("media by type", () => {
       expect(attr(player, "autoplay")).toBeNull();
       expect(attr(player, "loading")).toBeNull();
     }
-    // A player takes the whole row of the grid (kopje.css .wide); images stay tiles.
     const items = query(doc, "div", "media-item");
     expect(items.length).toBe(videos.length + audios.length);
     expect(items.every((item) => classes(item).includes("wide"))).toBe(true);
     expect(videos.every((video) => attr(video, "playsinline") !== null)).toBe(true);
-    // A file without its own preview is named once, as the player's source, never as an image or a poster.
     for (const id of ["12", "14", "21"]) {
       expect(occurrences(page, `${ORIGIN}/media/${id}/full.bin`), id).toBe(1);
     }
-    // A video without a description shows no marker.
     expect(text(query(doc, "div", "media-item")[1]!)).toBe("");
-    // No image is the page's high-priority request on a feed.
     expect(page).not.toContain("fetchpriority");
   });
 
@@ -229,7 +222,6 @@ describe("media by type", () => {
       high: ["link"],
       lazyPlayers: 0,
     });
-    // Without a real thumbnail nothing is preloaded, and nothing else takes its place.
     const bare = media("43", { type: "video", preview_url: `${ORIGIN}/media/43/full.png` });
     expect(priority(await statusPage(status("1", { media_attachments: [bare] })))).toEqual({
       preloads: [],
@@ -241,7 +233,6 @@ describe("media by type", () => {
       high: ["img"],
       lazyPlayers: 0,
     });
-    // Covered by a warning or marked sensitive, or not first: nothing is loaded first.
     for (const covered of [
       status("1", { spoiler_text: "careful", media_attachments: [media("45", { type: "video" })] }),
       status("1", { sensitive: true, media_attachments: [media("46", { type: "video" })] }),
@@ -249,7 +240,6 @@ describe("media by type", () => {
     ]) {
       expect(priority(await statusPage(covered))).toEqual({ preloads: [], high: [], lazyPlayers: 0 });
     }
-    // The embed and the feeds load nothing first.
     const embed = await render(
       jsx(EmbedPage, { status: status("1", { media_attachments: [media("49")] }), domain: "kopje.test" }),
     );
@@ -263,7 +253,6 @@ describe("polls (POLL-2)", () => {
       text: text(li),
       bar: query(li, "rect").map((rect) => [attr(rect, "width"), classes(rect).includes("leading")])[0] ?? null,
     }));
-  // The footer's items, joined by the separator the stylesheet draws between them.
   const footer = (html: string) => {
     const line = one(one(parseHtml(html), "div", "poll"), "p", "meta");
     return elements(line)
@@ -281,7 +270,6 @@ describe("polls (POLL-2)", () => {
     expect(footer(open)).toBe("10 people · Ends Oct 30, 2026, 00:00 UTC");
     const time = one(one(parseHtml(open), "div", "poll"), "time");
     expect([attr(time, "datetime"), attr(time, "data-local")]).toEqual(["2026-10-30T00:00:00.000Z", "deadline"]);
-    // The fills are decorative SVG, sized by their attributes (no inline style).
     for (const svg of query(one(parseHtml(open), "ul", "opts"), "svg")) {
       expect([attr(svg, "aria-hidden"), attr(svg, "focusable"), attr(svg, "style")]).toEqual(["true", "false", null]);
     }
@@ -289,8 +277,6 @@ describe("polls (POLL-2)", () => {
     expect(footer(closed)).toBe("1 vote · Closed");
   });
 
-  // The shape the L1 bundle shows each instant in (src/client/local-time.ts): the poll's end keeps its time, the
-  // status page's own date is full, and a feed's post date is compact. The server's text is the same full UTC form.
   it("marks the poll’s end a deadline, the focal post’s date full and a feed post’s date compact", async () => {
     const marks = (html: string) =>
       query(parseHtml(html), "time").map((time) => [attr(time, "data-local"), text(time)]);
@@ -298,7 +284,6 @@ describe("polls (POLL-2)", () => {
     const posted = instant(status("1").created_at);
     expect(marks(await statusPage(status("1", { poll: poll() })))).toEqual([ends, ["full", posted]]);
     expect(marks(await feedPage([status("1", { poll: poll() })]))).toEqual([["", posted], ends]);
-    // Without the bundle nothing rewrites them: the same instants stay the server's full UTC text, unmarked.
     const unmarked = [
       [null, posted],
       [null, ends[1]],
@@ -336,7 +321,6 @@ describe("polls (POLL-2)", () => {
       { text: "A", bar: null },
       { text: "B", bar: null },
     ]);
-    // Without shares, the choices are the same rows without a fill or a share: one class in every state.
     expect(attr(one(parseHtml(hidden), "ul", "opts"), "class")).toBe("opts");
     expect(query(one(parseHtml(hidden), "ul", "opts"), "svg")).toHaveLength(0);
     const none = poll({ votes_count: 0, voters_count: 0, options: [{ title: "A", votes_count: 0 }] });
@@ -363,9 +347,6 @@ describe("polls (POLL-2)", () => {
       profile: await (await h.request("/@alice")).text(),
       embed: await (await h.request(`${path}/embed`)).text(),
     });
-    // What of a choice's count or share a page holds anywhere in its markup (attributes, hidden and dropped subtrees
-    // included), once the values the fixture names elsewhere are taken out: the post's id, its object URI and the
-    // fingerprinted assets, which may hold any digits.
     const leaks = (html: string) => {
       let markup = html;
       for (const known of [polled.id, String(polled.uri), STYLESHEET, L1_SCRIPT]) {
@@ -374,14 +355,11 @@ describe("polls (POLL-2)", () => {
       return ["777", "223", "78%", "22%", "<rect"].filter((token) => markup.includes(token));
     };
     for (const [name, html] of Object.entries(await pages())) {
-      // The choices are shown (so the poll was rendered), but no count or share of any of them.
       expect(text(one(parseHtml(html), "ul", "opts")), name).toBe("leftright");
-      // Open with its counts hidden: one line says when they appear.
       expect(query(one(parseHtml(html), "div", "poll"), "p", "hint").map(text), name).toEqual([
         "Results appear when the poll ends.",
       ]);
       expect(leaks(html), name).toEqual([]);
-      // The check finds a count in an attribute and in hidden markup.
       const choice = /<span lang="[^"]*">left<\/span>/;
       expect(choice.test(html), name).toBe(true);
       expect(leaks(html.replace(choice, '<span data-votes="777">left</span>')), name).toEqual(["777"]);
@@ -420,7 +398,6 @@ describe("quotes (R35)", () => {
     );
     const doc = parseHtml(page);
     const nested = one(doc, "div", "quote");
-    // A remote author's links name the server in hidden text, not with an icon: the address beside them shows it.
     const name = one(nested, "a", "name");
     expect(text(name)).toBe("Bob Open on remote.example");
     expect(query(name, "svg")).toEqual([]);
@@ -428,11 +405,9 @@ describe("quotes (R35)", () => {
     expect(text(one(nested, "div", "body"))).toBe("The quoted words.");
     expect(query(nested, "ul", "opts")).toHaveLength(1);
     expect(query(nested, "img").map((img) => attr(img, "loading"))).toContain("lazy");
-    // The quoted post links to its origin, and shows no quote of its own.
     expect(attr(query(query(nested, "p", "meta")[0]!, "a")[0]!, "href")).toBe("https://remote.example/@bob/9");
     expect(query(nested, "div", "quote")).toHaveLength(0);
     expect(query(nested, "p", "gone")).toHaveLength(0);
-    // The quoting post's fallback line is kept in its content, for the stylesheet to hide.
     expect(classes(query(doc, "div", "body")[0]!)).toEqual(["body", "quoting"]);
 
     const states: [Status["quote"], string][] = [
@@ -489,7 +464,6 @@ describe("quotes (R35)", () => {
         }
       }
     }
-    // The profile lists the five quoting posts with the same states, and none of the hidden words.
     const profile = await (await h.request("/@alice")).text();
     expect(query(parseHtml(profile), "div", "quote")).toHaveLength(1);
     expect(query(parseHtml(profile), "p", "gone")).toHaveLength(4);
@@ -547,7 +521,6 @@ describe("a post’s counts", () => {
     const doc = parseHtml(
       await feedPage([
         status("1"),
-        // Another server's post that names a URL on this server's host: still another server's, no tabs here.
         status("2", { account: remote, url: `${ORIGIN}/@alice/2`, uri: "https://remote.example/objects/2" }),
       ]),
     );
@@ -557,7 +530,6 @@ describe("a post’s counts", () => {
 });
 
 describe("the language of user-written text", () => {
-  // What carries an unknown language must not take the page's lang="en": lang="" says it is unknown.
   const langs = (doc: ReturnType<typeof parseHtml>) => {
     const article = one(doc, "article");
     return {
@@ -586,9 +558,7 @@ describe("the language of user-written text", () => {
       warning: "",
       choices: ["", ""],
     });
-    // An account records no language, so its name is unknown either way.
     expect(langs(parseHtml(await statusPage(focal("ja")))).name).toBe("");
-    // An attachment's description is in the post's language: the image's alt and its popover alike.
     for (const language of ["ja", null]) {
       const doc = parseHtml(
         await statusPage(status("1", { language, media_attachments: [media("11", { description: "A cat" })] })),
@@ -598,7 +568,6 @@ describe("the language of user-written text", () => {
         attr(one(doc, "p", "alt-text"), "lang"),
       ]).toEqual([language ?? "", language ?? ""]);
     }
-    // Not a language tag: unknown too.
     expect(langs(parseHtml(await statusPage(focal("not a tag"))))).toMatchObject({ body: "" });
   });
 
@@ -640,7 +609,6 @@ describe("the page description", () => {
     expect([...shortText(astral.repeat(201))]).toHaveLength(200);
     expect(shortText(astral.repeat(201))).toBe(`${astral.repeat(199)}…`);
     expect(shortText(`  a \n\t b  ${"c".repeat(300)}`)).toBe(`a b ${"c".repeat(195)}…`);
-    // On the status page, each copy of the warning in the head is cut; the summary keeps it whole.
     const warning = astral.repeat(5_000);
     const doc = parseHtml(await statusPage(status("1", { spoiler_text: warning })));
     const metas = query(doc, "meta").filter((meta) =>

@@ -28,8 +28,7 @@ import {
 } from "./setup-helpers";
 import { setCookies, signIn } from "./web-helpers";
 
-// Steps 2 and 3 of /setup against a strict fake of the Cloudflare API: the organization check, managed ids and
-// adoption, pagination, the Store's coordination of runs (SETUP-2, SETUP-3) and SETUP-4.
+// SETUP-2, SETUP-3, SETUP-4.
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -262,7 +261,6 @@ describe("/setup Access: objects found by name", () => {
     expect(h.cf.apps).toHaveLength(4);
     const managed = (await accessRecord(h))?.managed;
     expect([managed?.signInAppId, managed?.adminAppId]).toEqual([h.cf.apps[2]?.id, h.cf.apps[3]?.id]);
-    // The run after uses the managed ids, so the duplicates no longer matter.
     expect((await accessPost(h, browser.cookie)).status).toBe(200);
     expect(h.cf.apps).toHaveLength(4);
   });
@@ -485,7 +483,6 @@ describe("/setup Access: SETUP-4", () => {
         .join("\n"),
     );
     expect(fragmentsOf(API_TOKEN, [...texts, JSON.stringify(logs), stored].join("\n"))).toEqual([]);
-    // Sent only to the API, as a bearer token, never in a URL.
     for (const [input, init] of h.cf.fetch.mock.calls) {
       const request = new Request(input, init);
       expect(request.url).not.toContain(API_TOKEN);
@@ -537,7 +534,6 @@ describe("/setup Access: SETUP-4", () => {
 });
 
 describe("/setup Access after bootstrap: the admin’s runs", () => {
-  // A bootstrapped instance and its admin, signed in to the web UI.
   async function adminRun(wrapStore?: (store: StoreStub) => StoreStub) {
     const h = await setupHarness({ wrapStore });
     await completeWizard(h, await setupLogin(h));
@@ -588,7 +584,7 @@ describe("/setup Access after bootstrap: the admin’s runs", () => {
       },
     ],
     [
-      // The OAuth admin's fail-closed match (adminAccountId): a second account whose email differs only in case.
+      // adminAccountId fails closed: a second account whose email differs only in case.
       "stops being the only match for admin_email",
       async (h: SetupHarness) => {
         await seedAccount(h.store, { username: "twin", email: ADMIN.toUpperCase() });
@@ -656,8 +652,7 @@ describe("/setup Access after bootstrap: the admin’s runs", () => {
     expect((await run()).status).toBe(200);
   });
 
-  // AUTH-9's rule (platform/login-email.ts sameLoginEmail): the admin's run is for the configured admin_email, and its
-  // outcome for the reservation's.
+  // AUTH-9 (platform/login-email.ts sameLoginEmail).
   it("reserves and completes a run only for the admin’s email by the sign-in’s rule: ASCII case only, no trim", async () => {
     const { h, admin } = await adminRun();
     await sql(h.store, "UPDATE instance_settings SET value = ? WHERE name = 'admin_email'", FOLDED_EMAIL);
@@ -677,7 +672,6 @@ describe("/setup Access after bootstrap: the admin’s runs", () => {
     const access = (await accessRecord(h))!.completed!.access as AccessDraft;
     const complete = (adminEmail: string) =>
       h.store.completeAccess(BUILD, { authority, revision, access: { ...access, adminEmail }, managed: {}, now: NOW });
-    // Each is a JavaScript case variant of the reservation's email too.
     for (const email of UNICODE_EMAIL_VARIANTS) {
       expect(await complete(email), email).toBe("stop");
     }
@@ -709,7 +703,6 @@ describe("/setup Access after bootstrap: the admin’s runs", () => {
 });
 
 describe("/setup Access: listing metadata", () => {
-  // A listing of pages as the given answers, recording the pages asked for.
   function pages(answers: Record<string, unknown>[]) {
     const asked: string[] = [];
     const fetcher = vi.fn<typeof fetch>((input) => {

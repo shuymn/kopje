@@ -8,17 +8,13 @@ import { MASTODON, mastodonActor, type RemoteWeb, serveOwnHandle, type TestActor
 import { AS, PUBLIC } from "./inbox-status-helpers";
 import { contexts } from "./quote-helpers";
 
-// Signed Deletes as Mastodon 4.4 to 4.7 send them (federation/author-proof.ts PROFILES), for the tests that relay or
-// forward them.
+// Signed Deletes as Mastodon 4.4 to 4.7 send them (federation/author-proof.ts PROFILES).
 
 type Json = Record<string, unknown>;
 
 const SECURITY = "https://w3id.org/security/v1";
 const IDENTITY = "https://w3id.org/identity/v1";
 
-// ActivityPub::DeleteSerializer's status Delete: the TombstoneSerializer's atom_uri extension
-// (app/helpers/context_helper.rb), and security/v1 that LinkedDataSignature#sign! appends. `id` defaults to the
-// serializer's `<status>#delete`.
 export function mastodonDelete(actor: TestActor, uri: string, id = `${uri}#delete`): Json {
   return {
     "@context": [AS, { ostatus: "http://ostatus.org#", atomUri: "ostatus:atomUri" }, SECURITY],
@@ -30,8 +26,6 @@ export function mastodonDelete(actor: TestActor, uri: string, id = `${uri}#delet
   };
 }
 
-// ActivityPub::DeleteQuoteAuthorizationSerializer's stamp Delete, its object the QuoteAuthorizationSerializer's
-// (context_helper.rb quote_authorizations), with security/v1 that sign! appends.
 export function mastodonStampDelete(actor: TestActor, stamp: { uri: string; quoting: string; quoted: string }): Json {
   return {
     "@context": [
@@ -95,16 +89,12 @@ export async function mastodonSigned(json: Json, signer: TestActor): Promise<Jso
   return { ...signed, signature };
 }
 
-// The time sign! writes: Time#iso8601 of a UTC time, whole seconds.
 export function signTime(epochMs: number): string {
   return `${new Date(epochMs).toISOString().slice(0, 19)}Z`;
 }
 
-// The RsaSignature2017 LinkedDataSignature#sign! writes from 4.7.0 (Mastodon v4.7.3 linked_data_signature.rb:39-58),
-// by `signer`'s key: the options type, creator, created and expires (by default the test's NOW and two days later); the
-// message the hex SHA-256 of the options but type under identity/v1, then that of the body without its signature, each
-// canonicalized with RDFC-1.0 (as Fedify's verification hashes them); the body's @context as sign! leaves it (it
-// appends security/v1 once, which these bodies already end with).
+// The RsaSignature2017 that LinkedDataSignature#sign! writes from Mastodon 4.7.0 (v4.7.3
+// linked_data_signature.rb:39-58), by `signer`'s key.
 export async function mastodon47Signed(
   json: Json,
   signer: TestActor,
@@ -133,9 +123,7 @@ export async function mastodon47Signed(
   return { ...body, signature: { type: "RsaSignature2017", creator: signer.keyId, created, expires, signatureValue } };
 }
 
-// A Mastodon 4.7 Person (ActivityPub::ActorSerializer of v4.7.5: `context :security, :webfinger` and its extensions,
-// webfinger, showFeatured, showMedia and showRepliesInMedia), its key one created on 4.7 (Account#generate_keys:
-// `#rsa-` and 16 hex digits), served on `web` in place of mastodonActor's.
+// A Mastodon 4.7 Person (ActivityPub::ActorSerializer of v4.7.5), its key one created on 4.7.
 export async function mastodon47Actor(
   web: RemoteWeb,
   username: string,
@@ -186,9 +174,7 @@ export async function mastodon47Actor(
   return { ...actor, keyId, document };
 }
 
-// The @context of a Delete Mastodon 4.5.21 forwarded, as received from it: its full_context
-// (app/helpers/context_helper.rb), which ActivityPub::ProcessCollectionService compacts a signed body under before
-// ActivityPub::Forwarder sends it.
+// The @context of a Delete Mastodon 4.5.21 forwarded, as received: its full_context (app/helpers/context_helper.rb).
 export const MASTODON_45_FORWARDED_CONTEXT = [
   "https://www.w3.org/ns/activitystreams",
   "https://w3id.org/security/v1",
@@ -334,31 +320,24 @@ export function forwardedContextWithout(term: string, context: readonly unknown[
   return [...context.slice(0, -1), inline];
 }
 
-// `signed` with its @context replaced by `context` and its signature kept: what a Mastodon holding a boost or quote of a
-// status forwards of its signed Delete (JsonLdHelper#compact under full_context, then patch_for_forwarding! putting back
-// every value but the @context). Every key of Mastodon's and Kopje's status Deletes is a full_context term, so the
-// compaction changes nothing else (checked once with jsonld.js, not with Mastodon's Ruby). Mastodon's stamp Delete
-// (4.5.10 on) and Kopje's are forwarded this way too (checked with jsonld.js, not with Mastodon's Ruby).
+// What a Mastodon holding a boost or quote forwards of a signed Delete: compacted under full_context, then
+// patch_for_forwarding! restores every value but the @context; the signature is kept. Checked with jsonld.js, not
+// Mastodon's Ruby.
 export function mastodonForwarded(signed: Json, context: unknown = MASTODON_45_FORWARDED_CONTEXT): Json {
   return { ...signed, "@context": context };
 }
 
-// What a Mastodon 5.0 forwards of a signed Delete it received from another server than its author's, the LD signature
-// verified (ActivityPub::ProcessActivityService at v5.0.0, :42-62, mastodon#41856): the body as JsonLdHelper#compact
-// left it under full_context, the signature kept, with no patch_for_forwarding!, so a one-element `to` is its item and
-// the public collection as:Public. Compacted here by jsonld.js, not by Mastodon's Ruby.
+// What Mastodon 5.0 forwards of a signed Delete from a server other than its author's (ProcessActivityService at
+// v5.0.0, :42-62, mastodon#41856): compacted under full_context with no patch_for_forwarding!, so a one-element `to` is
+// its item and Public is as:Public.
 export async function mastodon50Reforwarded(received: Json): Promise<Json> {
   const { signature, ...body } = received;
   const compacted = await jsonld.compact(body, MASTODON_477_FORWARDED_CONTEXT, { documentLoader: contexts });
   return { ...(compacted as Json), "@context": MASTODON_477_FORWARDED_CONTEXT, signature };
 }
 
-// What a Mastodon 4.7 forwards of a signed activity it did not author, as received: a reply to a local status
-// (Activity::Create#forward_for_reply, signed by the replied-to account) or an edit of a status a local account shared
-// (ProcessStatusUpdateService#forward_activity!, signed by a sharer). ProcessActivityService compacts the body under
-// full_context, which drops null values, and patch_for_forwarding! puts back every other value of these bodies (Public,
-// single-item arrays); the signature is kept. Checked once with jsonld.js and a port of patch_for_forwarding! (equal,
-// member order aside), not with Mastodon's Ruby.
+// What Mastodon 4.7 forwards of a signed reply or shared-status edit it did not author: compacted under full_context
+// (which drops nulls), then patch_for_forwarding!; the signature is kept. Checked with jsonld.js, not Mastodon's Ruby.
 export function mastodonForwardedActivity(signed: Json, context: unknown = MASTODON_47_FORWARDED_CONTEXT): Json {
   const compacted = (value: unknown): unknown =>
     Array.isArray(value)
@@ -374,14 +353,8 @@ export function mastodonForwardedActivity(signed: Json, context: unknown = MASTO
   return { ...(compacted(body) as Json), "@context": context, signature };
 }
 
-// An actor of `origin` (mastodon.example by default) with an RSA key (its HTTP signatures) and an Ed25519 assertion
-// method (Multikey, its FEP-8b32 proofs), served on `web`, with signers by those keys:
-//   - fedify: the Delete Fedify's signObject writes (its default Delete context, copied into the proof), as a sender
-//     built on Fedify sends it;
-//   - sign: an eddsa-jcs-2022 proof over any document (vc-di-eddsa §3.3: the SHA-256 of the JCS of the proof
-//     configuration, its @context `proofContext`, by default the document's, then of the document), its proof carrying
-//     that @context unless `omitContext`, and the proof options `extra` in its configuration and proof;
-//   - both: the Delete Fedify signs with both keys (fedifyDualSigned).
+// An actor of `origin` with an RSA key (HTTP signatures) and an Ed25519 Multikey (FEP-8b32 proofs), served on `web`;
+// `sign` makes an eddsa-jcs-2022 proof (vc-di-eddsa §3.3).
 export async function fepActor(web: RemoteWeb, username: string, options: { origin?: string } = {}) {
   const rsa = (await crypto.subtle.generateKey(
     { ...RSA_ALGORITHM, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
@@ -423,11 +396,8 @@ export async function fepActor(web: RemoteWeb, username: string, options: { orig
   return { actor, fedify, sign, both };
 }
 
-// The Delete of the status `object` that Fedify's sendActivity writes for a sender with an Ed25519 and an RSA key
-// (test/fixtures/ld-signed/fedify.mjs, corpus.json "Delete(Note), RSA and Ed25519"): its compact form with its Tombstone
-// embedded and `to` the public collection's full IRI (normalizeOutgoingActivityJsonLd), an eddsa-jcs-2022 proof over it,
-// then an RsaSignature2017 over the body and the proof by signJsonLd (its own @context security/v1). `before246`: as
-// Fedify 2.4.5 writes it, identity/v1 leading the body's context (and the proof's) and naming the signature's own.
+// The Delete Fedify's sendActivity writes for a sender with Ed25519 and RSA keys (fixtures/ld-signed/fedify.mjs): an
+// eddsa-jcs-2022 proof, then an RsaSignature2017 by signJsonLd. `before246`: as Fedify 2.4.5 writes it.
 async function fedifyDualSigned(options: {
   actor: string;
   id: string;

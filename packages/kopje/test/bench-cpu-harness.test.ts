@@ -15,10 +15,8 @@ import promoteStates from "./fixtures/bench-cpu-promote-states.json";
 import { freshStore } from "./helpers";
 import { alarmRecorder } from "./upgrade-observe";
 
-// The release screen's harness (bench/migration-cpu/harness.ts) over the real StoreKernel, driven one alarm invocation
-// at a time as the platform would deliver them: its traces against the oracle (bench/migration-cpu/evaluate.mjs), its
-// fencing of stale deliveries and platform retries, and the states a promote's recovery decides on
-// (test/fixtures/bench-cpu-promote-states.json, which test-node/bench-cpu-run.test.ts drives its fake Store with).
+// The release screen's harness (bench/migration-cpu/harness.ts) over the real StoreKernel, one alarm invocation at a
+// time as the platform delivers them.
 
 const BUILD = "kopje-bench-cpu@test";
 const RUN = "0123456789abcdef0123456789abcdef";
@@ -54,8 +52,6 @@ const RANGES: Record<string, { base: Migration[]; range: Migration[] }> = {
 
 type Driven = { harness: Harness; logs: Record<string, unknown>[]; state: DurableObjectState };
 
-// A harness over the Store object's storage, its alarms an hour later than asked (alarmRecorder), so that the object's
-// own alarm never runs beside it; the harness's slot keeps the time asked for, which is what a delivery is given here.
 function harnessOver(state: DurableObjectState, migrations: Migration[], inject?: (at: UpgradeInjection) => void) {
   const logs: Record<string, unknown>[] = [];
   const shifted = alarmRecorder(state).state;
@@ -68,11 +64,9 @@ function harnessOver(state: DurableObjectState, migrations: Migration[], inject?
   return { harness, logs, state };
 }
 
-// The operation the tests run as (A8): fenced in before the first write.
 const OP = `${"1".padStart(15, "0")}-${"a".repeat(32)}`;
 const LATER_OP = `${"2".padStart(15, "0")}-${"b".repeat(32)}`;
 
-// Arms a path as the driver does, under the current operation.
 function arm(harness: Harness, run: string, path: "normal" | "marker", count: number) {
   return harness.start(OP, run, path, count);
 }
@@ -83,8 +77,6 @@ async function checksums(migrations: Migration[]) {
 
 const slotOf = (state: DurableObjectState) => state.storage.kv.get<{ at: number; setAt: number }>("slot");
 
-// Delivers the run's alarms one at a time until the chain ends (no marker and no alarm left) or the Store holds, each
-// delivery a trace of the entries it logged.
 async function deliverAll({ harness, logs, state }: Driven, run: string): Promise<TraceRow[]> {
   const rows: TraceRow[] = [];
   for (let i = 0; i < 100; i += 1) {
@@ -138,7 +130,6 @@ describe("the oracle", () => {
           let driven = await prepared(state, base, range);
           const all = [...base, ...range];
           if (path === "marker") {
-            // The marker path runs on the Store at the candidate's catalog, as a measure arms it after the normal path.
             await arm(driven.harness, OTHER_RUN, "normal", all.length);
             await deliverAll(driven, OTHER_RUN);
             await driven.harness.disarm(OP);
@@ -208,17 +199,14 @@ describe("the harness's alarm", () => {
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       const { armedAt } = await arm(driven.harness, RUN, "normal", 3);
       const first = slotOf(state)!;
-      // A delivery comes at its slot's time or later: the clock moves past it first.
       await new Promise((done) => setTimeout(done, 5));
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: first.at });
       const successor = slotOf(state)!;
       const marker = (await driven.harness.state(RUN)).marker;
-      // A late delivery of the arm's own slot, after the kernel set its successor.
       const from = driven.logs.length;
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: armedAt });
       const stale = driven.logs.slice(from);
       const after = await driven.harness.state(RUN);
-      // The successor itself runs.
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: successor.at });
       const ran = await driven.harness.state(RUN);
       await state.storage.deleteAlarm();
@@ -238,7 +226,6 @@ describe("the harness's alarm", () => {
     expect(seen.stale).toEqual([
       expect.objectContaining({ event: "bench.stale", run: RUN, scheduledTime: seen.first.at }),
     ]);
-    // Rejected before the counter and the kernel: one invocation counted, no file applied, the alarm still set.
     expect(seen.after.n).toBe(1);
     expect(seen.ledgerAfterStale).toBe(1);
     expect(seen.after.alarm).not.toBeNull();
@@ -252,7 +239,6 @@ describe("the harness's alarm", () => {
       { isRetry: true, retryCount: 0 },
       { isRetry: false, retryCount: 1 },
     ].entries()) {
-      // A run of its own each: the prefault fires once per run.
       const run = `${i}`.padStart(32, "a");
       const seen = await runInDurableObject(store, async (_instance, state) => {
         await state.storage.deleteAll();
@@ -267,7 +253,6 @@ describe("the harness's alarm", () => {
         });
         await harness.start(OP, run, "normal", 3);
         const at = slotOf(state)!.at;
-        // The first delivery is admitted, then fails before its ordinal (the qualification's fault).
         const failed = await harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at }).then(
           () => null,
           (error: unknown) => String(error),
@@ -281,7 +266,6 @@ describe("the harness's alarm", () => {
       expect(seen.failed).toMatch(/the qualification fault/);
       expect(seen.logs).toEqual([expect.objectContaining({ event: "bench.alarm", run, n: 1, ...info })]);
       expect(seen.after).toMatchObject({ n: 1, rejected: 1, marker: null, ledgerCount: 1, stale: 0 });
-      // The run's alarm went with the rejection.
       expect(seen.slot).toBeNull();
     }
   });
@@ -297,10 +281,8 @@ describe("the harness's alarm", () => {
       await driven.harness.disarm(OP);
       await state.storage.deleteAlarm();
       state.storage.kv.delete("slot");
-      // As the earlier run's restore leaves it: no marker.
       state.storage.sql.exec("DELETE FROM kopje_state WHERE name = 'upgrade'");
       await arm(driven.harness, RUN, "normal", 3);
-      // The earlier run's retry, delayed until this run is armed.
       await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: earlier });
       const after = await driven.harness.state(RUN);
       await driven.harness.disarm(OP);
@@ -318,15 +300,12 @@ describe("the harness's alarm", () => {
       await arm(driven.harness, RUN, "normal", 3);
       const first = slotOf(state)!.at;
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: first });
-      // The kernel set its next alarm (as it reserves a recovery one before each step's work, #1761 Q3).
       const moved = slotOf(state)!.at;
       const from = driven.logs.length;
       await driven.harness.alarm({ isRetry: true, retryCount: 1, scheduledTime: first });
       const after = await driven.harness.state(RUN);
       const slot = slotOf(state) ?? null;
       const logs = driven.logs.slice(from);
-      // The recovery alarm, queued before the rejection deleted it, and its slot as it stood: it never reaches the
-      // kernel.
       state.storage.kv.put("slot", { at: moved, setAt: 0 });
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: moved });
       const later = await driven.harness.state(RUN);
@@ -341,7 +320,6 @@ describe("the harness's alarm", () => {
     expect(seen.after).toMatchObject({ n: 2, rejected: 2, stale: 0 });
     expect(seen.slot).toBeNull();
     expect(seen.later).toMatchObject({ n: 2, rejected: 2, stale: 1, ledgerCount: seen.after.ledgerCount });
-    // The driver's wait ends at once: the retry's trace witnesses the chain's end, and the Store reports the rejection.
     const row: TraceRow = {
       eventTimestamp: 1,
       scheduledTime: seen.first,
@@ -389,7 +367,6 @@ describe("the harness's alarm", () => {
       ["kopje.store.upgrade.start"],
       ["kopje.store.upgrade.step"],
     ]);
-    // Each kernel entry names its invocation, even if the platform puts it in another event's trace.
     expect(seen.map((row) => row.logs.slice(1).map((entry) => entry["invocation"]))).toEqual([
       [{ run: RUN, n: 1 }],
       [{ run: RUN, n: 2 }],
@@ -419,7 +396,6 @@ describe("the harness's alarm", () => {
       await state.storage.deleteAlarm();
       return set;
     });
-    // A while after `start`, so that `start` has answered before the first alarm and stays out of the window.
     expect(slot.at - slot.setAt).toBeGreaterThanOrEqual(ARM_DELAY_MS);
   });
 
@@ -464,12 +440,9 @@ describe("the harness's alarm", () => {
         await state.storage.deleteAll();
         const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
         driven.harness.noteRequest("state");
-        // The start that opens the window runs before the latch exists.
         driven.harness.noteRequest("start");
         await arm(driven.harness, RUN, "normal", 3);
-        // A late start (a dead operation's) whose handler runs in the window.
         driven.harness.noteRequest("start");
-        // Delivered with the first alarm, run before its first line.
         driven.harness.noteRequest("state");
         await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(state)!.at });
         driven.harness.noteRequest("probe");
@@ -507,7 +480,6 @@ describe("the harness's alarm", () => {
           build: BUILD,
           migrations: [...base, ...range],
           log: () => {},
-          // A call the platform delivers while the last invocation's trace is being sent.
           localTrace: () => {
             harness.noteRequest("state");
             return Promise.resolve();
@@ -530,7 +502,6 @@ describe("the harness's alarm", () => {
         return { ended, overlaps: (await harness.state(RUN)).overlaps };
       });
       expect(seen.ended).toMatchObject({ marker: null, alarm: null });
-      // Each invocation's send but the last fell inside the window; the last one's, after the kernel's end, none.
       expect(seen.overlaps).toEqual({
         count: seen.ended.invocations - 1,
         methods: Array.from({ length: seen.ended.invocations - 1 }, () => "state"),
@@ -564,7 +535,6 @@ describe("the harness's alarm", () => {
       const driven = await prepared(state, RANGES.undeclared!.base, RANGES.undeclared!.range);
       await arm(driven.harness, RUN, "normal", 3);
       const at = slotOf(state)!.at;
-      // A platform retry is rejected as one only of a time the run admitted (above); these are first deliveries.
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at - 2 });
       await driven.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: at + 1 });
       await driven.harness.alarm(undefined);
@@ -646,7 +616,6 @@ describe("the harness's alarm", () => {
   });
 });
 
-// The four states of a promote's recovery (A1), as the real kernel leaves them, in the fixture's terms.
 describe("the states a promote's recovery decides on", () => {
   const summarize = (probe: Awaited<ReturnType<Harness["probe"]>>, previous: number, target: number) => ({
     ledger: probe.ledger.length === previous ? "previous" : probe.ledger.length === target ? "target" : "between",
@@ -659,21 +628,17 @@ describe("the states a promote's recovery decides on", () => {
   const total = base.length + range.length;
 
   const cases: Record<string, (d: Driven) => Promise<void>> = {
-    // The runner died once the bookmark's step had run: the marker is written, the chain goes on.
     afterBookmark: async (d) => {
       await arm(d.harness, RUN, "normal", total);
       await d.harness.alarm({ isRetry: false, retryCount: 0, scheduledTime: slotOf(d.state)!.at });
     },
-    // The chain finished before the runner disarmed.
     finished: async (d) => {
       await arm(d.harness, RUN, "normal", total);
       await deliverAll(d, RUN);
     },
   };
   const injected: Record<string, UpgradeInjection> = {
-    // The bookmark's step failed before it wrote the marker: a hold alone.
     holdBeforeMarker: "bookmark",
-    // The last (unscoped) apply ran, then a check failed: the target ledger with a hold.
     heldVerify: "verify",
   };
 

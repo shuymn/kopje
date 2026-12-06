@@ -19,17 +19,12 @@ import {
   imageCompletion,
 } from "./media-processing-helpers";
 
-// One clock for the processing's fences (#1828 plan section 1, rules 2 and 5, "Identities"): a reservation that may
-// go down the AV path is stamped at the Store's time, so K3, S1's write window, S3's cap and the AV tombstone compare
-// Store times only, and Q1 admits by the probe at the Store's time; the Worker's clock may run ahead or behind.
-
 afterEach(() => {
   vi.useRealTimers();
 });
 
 const SKEWS = [-3 * SECOND, 0, 3 * SECOND];
 
-// A reservation on the active path made at the Store's `storeAt`, the Worker's clock `skew` from it.
 async function reserveAv(
   w: AvWorld,
   storeAt: number,
@@ -90,14 +85,11 @@ describe("the reservation's time is the Store's (H1)", () => {
 
   it.each(SKEWS)("Q1 admits by the probe at the Store's time, the Worker %i ms off the Store", async (skew) => {
     const w = await avWorld();
-    // The probe passed at T0 (avWorld); the Images budgets: none left for the instance, the account's share left.
     const { reserved } = await reserveAv(w, T0, skew, { instance: 0, account: 100 });
     expect(reserved).toMatchObject({ status: "ok", imagesRefusal: "instance" });
   });
 });
 
-// One media clock (#1828 plan section 3, "PR4-1"): every comparison with a time stored on media_attachments is made at
-// the Store's time, whatever time the Worker's request carries.
 describe("one media clock: the Store's", () => {
   it.each(SKEWS)(
     "a candidate that resolves to an image is open up to the Worker's deadline, the Worker %i ms off the Store",
@@ -107,7 +99,6 @@ describe("one media clock: the Store's", () => {
       if (reserved.status !== "ok") {
         throw new Error(reserved.status);
       }
-      // The Worker's own deadline, read on its clock; the Store's clock is `skew` behind it.
       const workerAt = reserved.deadline - SECOND;
       clock(workerAt - skew);
       expect(
@@ -120,7 +111,6 @@ describe("one media clock: the Store's", () => {
       ).toEqual({ status: "ok", value: { status: "ok" } });
       const done = await w.store.completeMedia(BUILD, imageCompletion(w, reserved.id));
       expect(done).toMatchObject({ status: "ok", value: { id: reserved.id, type: "image" } });
-      // At the Worker's deadline, on the Store's clock too, a reservation is closed.
       const late = await reserveAv(w, T0, skew);
       if (late.reserved.status !== "ok") {
         throw new Error(late.reserved.status);
@@ -153,7 +143,6 @@ describe("one media clock: the Store's", () => {
 
   it("reconciliation takes a tombstone when it falls due on the Store's clock, not before", async () => {
     const w = await avWorld();
-    // An unfinished AV upload purged: its tombstone keeps the authority to the AV write deadline + ORPHAN_GRACE_MS.
     const c = await queued(w);
     clock(T0 + 3 * SECOND);
     await w.store.deleteAvUpload(BUILD, { credential: w.alice, id: c.id });

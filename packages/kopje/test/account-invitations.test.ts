@@ -26,8 +26,7 @@ import { ACCESS, accessAdminStore } from "./ops-helpers";
 import { appTokenWith, plannedRun, remoteAccounts, scansOf, staleStatistics } from "./read-helpers";
 import { storeWith } from "./setup-helpers";
 
-// MD-1 and AUTH-9: the Access admin invites an email with a username (domain/account-invitations.ts), and that
-// identity's first sign-in through Access makes its account; nothing else does.
+// MD-1, AUTH-9: an account is made only by an invited identity's first sign-in through Access.
 
 const add = (store: StoreStub, email: string, username: string, authority: object = ACCESS) =>
   store.addInvitation(BUILD, { authority: authority as typeof ACCESS, email, username, now: NOW });
@@ -76,7 +75,6 @@ describe("the Access admin’s invitations", () => {
       });
     }
     expect(await sql(store, "SELECT 1 FROM account_invitations")).toEqual([]);
-    // The same write by the admin passes: the refusal was the authority's.
     expect(await add(store, "bob@example.com", "bob")).toMatchObject({ ok: true });
   });
 
@@ -140,7 +138,6 @@ describe("the Access admin’s invitations", () => {
   });
 });
 
-// An identity the sign-in application's Access admits, on an instance whose admin may invite.
 async function instance(
   options: { keygen?: KeyGen; wrapStore?: (store: StoreStub) => StoreStub; env?: Record<string, unknown> } = {},
 ) {
@@ -167,12 +164,10 @@ type Instance = Awaited<ReturnType<typeof instance>>;
 const credentials = async (h: Instance, token: string) =>
   (await h.request("/api/v1/accounts/verify_credentials", bearer(token))).json<{ id: string; username: string }>();
 
-// The account an identity signs in to, through consent, code and token.
 async function signIn(h: Instance, email: string) {
   return credentials(h, (await login(h, { app: h.app, email })).token);
 }
 
-// The account an approval already answered signs in to: its code exchanged, then the token's account.
 async function approvedAccount(h: Instance, response: Response) {
   expect(response.status).toBe(302);
   const code = new URL(response.headers.get("location")!).searchParams.get("code")!;
@@ -197,16 +192,13 @@ describe("the first sign-in of an invited identity", () => {
     expect(first.username).toBe("bob");
     expect(await accounts(h)).toEqual([{ username: "bob", email: "bob@example.com" }]);
     expect(await sql(h.store, "SELECT 1 FROM account_invitations")).toEqual([]);
-    // Its actor is served under the domain, with the key made for it.
     const actor = await h.request("/ap/users/bob", { headers: { accept: "application/activity+json" } });
     expect(actor.status).toBe(200);
     expect(await sql(h.store, "SELECT value FROM activity_counts WHERE kind = 'registrations'")).toEqual([
       { value: 1 },
     ]);
-    // A later sign-in, in another case, is the same account; no invitation is needed any more.
     expect(await signIn(h, "Bob@Example.com")).toMatchObject({ id: first.id, username: "bob" });
     expect(await accounts(h)).toHaveLength(1);
-    // Removing the invitation now finds none, and leaves the account.
     const removed = await h.store.removeInvitation(BUILD, {
       authority: { ...ACCESS, teamDomain: h.team.teamDomain },
       email: "bob@example.com",
@@ -222,18 +214,16 @@ describe("the first sign-in of an invited identity", () => {
     await h.invite("kim@example.com", "kim");
     await h.invite("straße@example.com", "strasse");
     await h.invite("iris@example.com", "iris");
-    // Unicode case variants are other emails (login-email.ts loginEmailMatchSql): the Kelvin sign U+212A, the capital
-    // sharp s U+1E9E and the dotted capital I U+0130. Each is refused on the page and at approval, making nothing.
+    // Unicode case variants are other emails (login-email.ts): the Kelvin sign U+212A, the capital sharp s U+1E9E and
+    // the dotted capital I U+0130.
     for (const email of ["\u212Aim@example.com", "STRA\u1E9EE@example.com", "\u0130ris@example.com"]) {
       for (const response of [await consentPage(h, h.app, { email }), await decide(h, h.app, "approve", { email })]) {
         expect(new URL(response.headers.get("location")!).searchParams.get("error"), email).toBe("access_denied");
       }
     }
     expect(await accounts(h)).toEqual([]);
-    // An ASCII case variant is the same email; the account keeps the spelling the admin invited.
     expect((await signIn(h, "bob@EXAMPLE.com")).username).toBe("bob");
     expect(await accounts(h)).toEqual([{ username: "bob", email: "Bob@Example.com" }]);
-    // The same rule decides what the add refuses: an ASCII variant is taken, a Unicode one is another email.
     expect(await h.invite("BOB@example.com", "bob2")).toMatchObject({ ok: false, code: "email-taken" });
     expect(await h.invite("KIM@example.com", "kim2")).toMatchObject({ ok: false, code: "email-taken" });
     expect(await h.invite("\u212Aim@example.com", "kelvin")).toMatchObject({ ok: true });
@@ -259,7 +249,6 @@ describe("the first sign-in of an invited identity", () => {
     );
     expect(registration.status).toBe(403);
     expect(await registration.json()).toEqual({ error: "Forbidden" });
-    // The Store refuses it too, where it writes, whatever the Worker read before.
     const key = { privkey: new Uint8Array(1), salt: new Uint8Array(1), pubkey: "k" };
     expect(await h.store.createInvitedAccount(BUILD, { email: "carol@example.com", key, now: NOW })).toEqual({
       status: "no_account",
@@ -280,7 +269,6 @@ describe("the first sign-in of an invited identity", () => {
       expect((await decide(h, h.app, "approve", { email: "bob@example.com", assertion })).status, label).toBe(403);
     }
     expect(await accounts(h)).toEqual([]);
-    // The same request with a valid assertion makes it: each refusal was the assertion's.
     expect((await signIn(h, "bob@example.com")).username).toBe("bob");
   });
 
@@ -302,7 +290,6 @@ describe("the first sign-in of an invited identity", () => {
   it("refuses, writing nothing, when a local account took the username after the invitation", async () => {
     const h = await instance();
     await h.invite("bob@example.com", "bob");
-    // Only an import or a restore can bring it: the invitation refused the username while it was free.
     await seedAccount(h.store, { username: "BOB", email: "other@example.com" });
     const response = await decide(h, h.app, "approve", { email: "bob@example.com" });
     expect(new URL(response.headers.get("location")!).searchParams.get("error")).toBe("access_denied");
@@ -310,7 +297,6 @@ describe("the first sign-in of an invited identity", () => {
     expect(await sql(h.store, "SELECT username FROM account_invitations")).toEqual([{ username: "bob" }]);
   });
 
-  // A gate one request waits at, opened in `finally` so a failed assertion never leaves it waiting.
   function gate() {
     let reached!: () => void;
     const atGate = new Promise<void>((resolve) => (reached = resolve));
@@ -322,7 +308,6 @@ describe("the first sign-in of an invited identity", () => {
   it("makes one account when two first sign-ins of the same identity overlap", async () => {
     const g = gate();
     let calls = 0;
-    // The first sign-in stops after reading the invitation, while it makes its key; the second runs to the end.
     const keygen: KeyGen = async () => {
       if (++calls === 1) {
         g.reached();
@@ -353,8 +338,6 @@ describe("the first sign-in of an invited identity", () => {
   it("signs in to the account another first sign-in made after its code found none", async () => {
     const g = gate();
     let reads = 0;
-    // The first approval's code finds no account; it then waits before reading what the identity signs in to, while
-    // the second approval makes the account and removes the invitation.
     const wrapStore = (store: StoreStub): StoreStub =>
       storeWith(store, {
         signInState: async (build, input) => {
@@ -448,8 +431,6 @@ describe("the first sign-in of an invited identity", () => {
     });
     const before = await rows();
     expect(before).toMatchObject({ accounts: [], local: [], invitations: [{ username: "bob" }] });
-    // A test-only trigger fails the invitation's removal, the transaction's last write: the account, its email,
-    // the registration and the login are all written before it.
     await sql(
       h.store,
       "CREATE TRIGGER test_fail_remove BEFORE DELETE ON account_invitations BEGIN SELECT RAISE(ABORT, 'injected'); END",
@@ -481,11 +462,9 @@ describe("the first sign-in of an invited identity", () => {
       expect(refused.status, mode).toBe(503);
       expect(await accounts(h), mode).toEqual([{ username: "alice", email: "alice@example.com" }]);
       expect(await sql(h.store, "SELECT username FROM account_invitations"), mode).toEqual([{ username: "bob" }]);
-      // The env's refusal comes before the key is made; the Store's where it writes.
       expect(keys, mode).toBe(mode === "env" ? 0 : 1);
       expect((await signIn(h, "alice@example.com")).username, mode).toBe("alice");
     }
-    // Out of maintenance the same approval makes the account.
     const h = await instance();
     await h.invite("bob@example.com", "bob");
     expect((await signIn(h, "bob@example.com")).username).toBe("bob");
@@ -495,14 +474,10 @@ describe("the first sign-in of an invited identity", () => {
 describe("invitation reads with stale statistics (RES-7)", () => {
   it("seeks the invitation and the username by their indexes, remote namesakes grown after ANALYZE", async () => {
     const h = await instance();
-    // Every input at its worst: MAX_ACCOUNT_INVITATIONS invitations, the newest sought, and remote accounts of every
-    // invited username (u0 to u9) in 100 domains, grown after ANALYZE.
     for (let i = 0; i < MAX_ACCOUNT_INVITATIONS; i++) {
       expect((await h.invite(`u${i}@example.com`, `u${i}`)).ok).toBe(true);
     }
     const key = { privkey: new Uint8Array(1), salt: new Uint8Array(1), pubkey: "k" };
-    // Before the growth an identity without an invitation (it reads and writes nothing); after it, the newest
-    // invitation's, which goes on to seek its username, copy its email and remove it.
     const run = (email: string) =>
       plannedRun(
         h,
@@ -542,7 +517,6 @@ describe("invitation reads with stale statistics (RES-7)", () => {
 
   it("reads at most the cap of invitations, twice, when one is added", async () => {
     const h = await instance();
-    // The table at its cap: the add reads every row (for the usernames and the count), then refuses.
     for (let i = 0; i < MAX_ACCOUNT_INVITATIONS; i++) {
       await h.invite(`u${i}@example.com`, `u${i}`);
     }
@@ -557,7 +531,6 @@ describe("invitation reads with stale statistics (RES-7)", () => {
     expect(result).toMatchObject({ ok: false, code: "too-many-invitations" });
     expect(plans).toHaveLength(1);
     expect(plans[0]?.plan).toEqual(["SCAN account_invitations", "USE TEMP B-TREE FOR ORDER BY"]);
-    // Each row read once by the scan and once by the sort.
     expect(plans[0]?.rows).toBe(2 * MAX_ACCOUNT_INVITATIONS);
   });
 });

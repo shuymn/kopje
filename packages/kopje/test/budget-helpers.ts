@@ -19,10 +19,8 @@ export const DAY = 86_400_000;
 let sequence = 700_000_000_000_000_000n;
 export const nextId = () => String(sequence++);
 
-// A public remote status of about 0.97 MB of JSON: content of 19,200 escaping characters (and "needle", which search
-// finds), a poll of 100 choices of 1,000, 4 attachments with descriptions of 10,000 and emojis at their presented
-// bound, each at its bound (RES-2). Nine such pass ANSWER_BYTES, so a page of them is cut. `share` divides the
-// content, the choices and the descriptions (pageStatus).
+// A public remote status of about 0.97 MB of JSON, each part at its bound (RES-2): nine pass ANSWER_BYTES. `share`
+// divides the content, the choices and the descriptions.
 export async function bigStatus(
   h: ApiHarness,
   author: string,
@@ -62,8 +60,7 @@ export async function bigStatus(
   return id;
 }
 
-// A status of about 0.13 MB of JSON, an eighth of bigStatus's parts with its emojis at their bound: nine pass a public
-// page's WEB_PAGE_BYTES, so a page of them is cut.
+// About 0.13 MB of JSON: nine pass a public page's WEB_PAGE_BYTES.
 export function pageStatus(
   h: ApiHarness,
   author: string,
@@ -73,15 +70,12 @@ export function pageStatus(
   return bigStatus(h, author, published, extra, 8);
 }
 
-// The share of bigStatus of which eight items of any status answer fit STATUS_ANSWER_BYTES (7.63-7.66 MB) and one more
-// passes ANSWER_BYTES: statusBudgetEdge's big statuses, midway between the budget less an `edge` item (7.49 MB) and
-// the budget, and the walks and passes that take eight a page.
+// Eight items of any status answer at this share fit STATUS_ANSWER_BYTES (7.63-7.66 MB) and one more passes
+// ANSWER_BYTES.
 export const STATUS_PAGE_SHARE = 1.02;
 
-// Nine statuses made by `make` (its `share` that of bigStatus): one of about a third of bigStatus's size (`edge`),
-// then eight big ones (STATUS_PAGE_SHARE), which `big` lists in the reverse order, as an answer that shows them before
-// `edge` does. An answer of the eight leaves less than `edge` within STATUS_ANSWER_BYTES and more than it within
-// ANSWER_BYTES (expectStatusBudgetCut), so it ends after them only where its budget is STATUS_ANSWER_BYTES.
+// One status of about a third of bigStatus's size (`edge`), then eight big ones, which `big` lists in reverse: eight
+// leave less than `edge` within STATUS_ANSWER_BYTES and more within ANSWER_BYTES.
 export async function statusBudgetEdge(
   make: (i: number, share: number) => Promise<string>,
 ): Promise<{ big: string[]; edge: string }> {
@@ -93,16 +87,12 @@ export async function statusBudgetEdge(
   return { big: big.toReversed(), edge };
 }
 
-// An answer of `bytes` cut before an item of `next` bytes by STATUS_ANSWER_BYTES, which ANSWER_BYTES would have
-// admitted, even in an array (ARRAY_ANSWER_BYTES).
 export function expectStatusBudgetCut(name: string, bytes: number, next: number): void {
   const cut = [bytes <= STATUS_ANSWER_BYTES, bytes + next + 1 > STATUS_ANSWER_BYTES, bytes + next + 1 < ANSWER_BYTES];
   expect([name, cut]).toEqual([name, [true, true, true]]);
 }
 
-// `count` admin.report notifications of `admin`, made the OAuth admin, oldest first: each of a report by the local
-// `reporter` of one remote target whose stored url fills PROFILE_URL_LIMIT with quotes in its host, which a fallback
-// writes as `&quot;` (notification-fallback.ts), so each fallback is about 12 KB.
+// Each target's url fills PROFILE_URL_LIMIT with quotes a fallback writes as `&quot;`, so each fallback is about 12 KB.
 export async function fallbackReports(
   h: ApiHarness,
   admin: { id: string; email: string },
@@ -143,7 +133,6 @@ export async function fallbackReports(
   return ids;
 }
 
-// An accepted quote of `target` by `status`.
 export async function acceptQuote(h: Pick<ApiHarness, "store">, status: string, target: string) {
   return sql(
     h.store,
@@ -164,7 +153,6 @@ export type Answer<T> = {
   link: string | null;
 };
 
-// The answer of a GET as the client receives it: its body's bytes and its Link header's next and prev paths.
 export async function answer<T = { id: string }[]>(h: ApiHarness, path: string, token?: string): Promise<Answer<T>> {
   const response = await h.request(path, token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } });
   const text = await response.text();
@@ -184,15 +172,11 @@ export async function answer<T = { id: string }[]>(h: ApiHarness, path: string, 
 
 export type Walked = { ids: string[]; pages: { shown: string[]; bytes: number; cursor: string | null }[] };
 
-// Walks a list by its Link header from `path`: `next` (older, newest first) or `prev` (newer, each page shown newest
-// first, collected oldest first), following each link as the server returns it. Each page keeps the cursor its link
-// carries.
+// `next` is older, newest first; `prev` newer, each page newest first, collected oldest first.
 export async function walk(h: ApiHarness, path: string, rel: "next" | "prev", token?: string): Promise<Walked> {
   return walkPages<{ id: string }[]>(h, path, rel, token, (body) => body.map((item) => item.id), 40);
 }
 
-// The walk of `walk` over answers of any shape: `shown` gives a page's item ids, in the order the page shows them;
-// `each` sees each page's body; at most `pages` pages.
 export async function walkPages<T>(
   h: ApiHarness,
   path: string,
@@ -223,10 +207,7 @@ export async function walkPages<T>(
   return walked;
 }
 
-// The first page of a bounded request (since_id, or both bounds) cut by the answer budget: a prefix of the uncut
-// answer (`expected`, in traversal order), one more item of `size` past ANSWER_BYTES, and its link in Mastodon's
-// form: the cursor of its last item in traversal order alone (max_id for next, min_id for prev), the request's other
-// bound dropped as Mastodon's pagination_params drops it.
+// Its link carries its last item's cursor alone, the other bound dropped as Mastodon's pagination_params drops it.
 export async function expectByteCutFirstPage(
   h: ApiHarness,
   name: string,
@@ -250,9 +231,6 @@ export async function expectByteCutFirstPage(
   expect([name, cursor]).toEqual([name, cursorOf(traversal.at(-1)!)]);
 }
 
-// A walk cut by the answer budget: every status once, in order, at least one page cut by bytes (one more status of
-// `size` would pass ANSWER_BYTES), and each such page continuing from its last status in traversal order (`cursorOf`
-// gives its cursor: the status id, or a bookmark's or favourite's id).
 export function expectByteCutWalk(
   name: string,
   walked: Walked,
@@ -270,9 +248,7 @@ export function expectByteCutWalk(
   }
 }
 
-// `count` remote accounts named `prefix` and a number, in id order, each at its bounds (RES-2): a bio of 64 KiB,
-// a display name of 2,048 escaping characters, two image descriptions of 150 and 16 fields at theirs, about 123 KB of
-// JSON each.
+// Each at its bounds (RES-2), about 123 KB of JSON.
 export async function maximalAccounts(h: ApiHarness, prefix: string, count: number): Promise<string[]> {
   const ids: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -295,8 +271,7 @@ export async function maximalAccounts(h: ApiHarness, prefix: string, count: numb
 
 let mentioned = 650_000_000_000_000_000n;
 
-// A public status of about 2.4 MB of JSON, past a report's status allowance (REPORT_STATUS_BYTES): a big status that
-// quotes another and mentions 200 accounts whose url is near its bound.
+// About 2.4 MB of JSON, past REPORT_STATUS_BYTES.
 export async function hugeStatus(h: ApiHarness, author: string, published: number): Promise<string> {
   const quoted = await bigStatus(h, author, published - 1000);
   const id = await bigStatus(h, author, published);

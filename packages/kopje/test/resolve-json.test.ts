@@ -3,11 +3,8 @@ import { describe, expect, it } from "vitest";
 import { AP, MASTODON, mastodonActor } from "./inbox-helpers";
 import { type Setup, setup } from "./inbox-status-helpers";
 
-// #1718: a WebFinger answer whose text holds a string token, a key or a value, with an unpaired surrogate is a JRD that
-// does not parse (loader.ts readDocument, json-bounds.ts jsonTextMalformed), one a later duplicate key replaces
-// included: search resolution finds no account by it. Mastodon's Webfinger raises on a lone high one (webfinger.rb:15,
-// `Invalid JSON`) and reads a lone low one, so it resolves the address whose answer holds one in `aliases`, which it
-// does not read (docs/mastodon-deviations.md, "Reading inbound activities").
+// Mastodon's Webfinger raises on a lone high surrogate (webfinger.rb:15) and reads a lone low one, which `aliases` may
+// hold since it is not read (docs/mastodon-deviations.md, "Reading inbound activities").
 
 type Found = { accounts: { acct: string }[] };
 
@@ -56,8 +53,7 @@ describe("a WebFinger answer with an unpaired surrogate (#1718)", () => {
   );
 });
 
-// Bytes that are not UTF-8 in a WebFinger answer are read as U+FFFD, where Mastodon keeps the bytes; both resolve an
-// address whose answer holds them in `aliases`, which neither reads (docs/mastodon-deviations.md).
+// Mastodon keeps the bytes; both resolve, since neither reads `aliases` (docs/mastodon-deviations.md).
 describe("a WebFinger answer with bytes that are not UTF-8", () => {
   it("resolves an address whose answer holds them in a member it does not read", async () => {
     const t = await setup();

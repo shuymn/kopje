@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { MultipartRefused, MultipartStream, multipartBoundary } from "../src/platform/multipart-stream";
 
-// The AV upload's multipart reader (#1828 PR4-4) frames a body as workerd's form parser does (the image path's parser,
-// Request#formData): a delimiter is LF then `--` and the boundary, a CR before it belonging to the delimiter; after
-// it `--` closes, CRLF or LF starts a part, anything else is refused; a part's head ends at an empty line of LF or
-// CRLF. Checked against formData() on the same small bodies, split at every position (code review r1 M6).
+// Frames a body as workerd's form parser (Request#formData) does; checked against formData() on the same small bodies,
+// split at every position.
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -27,7 +25,6 @@ async function viaFormData(body: string): Promise<Entry[] | "refused"> {
   }
 }
 
-// The body in two chunks, split at `at`.
 function split(body: Uint8Array, at: number): ReadableStream<Uint8Array> {
   const chunks = [body.slice(0, at), body.slice(at)].filter((c) => c.byteLength > 0);
   return new ReadableStream({
@@ -80,7 +77,7 @@ const AGREED: Record<string, string> = {
   "a head ended by lf lf": `--B\r\n${HEAD_A}\n\nx\r\n--B--\r\n`,
   "a cr lf inside data": `--B\r\n${FILE_F}\r\n\r\nx\r\n\r\n-B\r\n--\r\n--B--\r\n`,
   "an empty body": `--B\r\n${HEAD_A}\r\n\r\n\r\n--B--\r\n`,
-  // workerd takes the first `--B` anywhere as the first delimiter, mid-line included (code review r2 M4).
+  // workerd takes the first `--B` anywhere as the first delimiter, mid-line included.
   "a first delimiter mid-line": `preamble --B\r\n${HEAD_A}\r\n\r\nfrom-preamble\r\n--B\r\n${FILE_F}\r\n\r\nvideo\r\n--B--\r\n`,
 };
 
@@ -108,8 +105,7 @@ describe("MultipartStream frames as workerd's formData() (code review r1 M6)", (
     }
   });
 
-  // formData() ignores what follows `--B--`; the AV reader takes the closing line only as RFC 2046 writes it
-  // (transport padding, then CRLF, LF or the end), so a malformed close never reaches the queue.
+  // formData() ignores what follows `--B--`; the AV reader takes the closing line only as RFC 2046 writes it.
   it("refuses a closing delimiter followed by anything but padding and a line end, at every split", async () => {
     const body = `--B\r\n${HEAD_A}\r\n\r\nx\r\n--B--junk`;
     expect(await viaFormData(body)).toEqual([["a", false, "x"]]);
@@ -121,7 +117,6 @@ describe("MultipartStream frames as workerd's formData() (code review r1 M6)", (
 });
 
 describe("the closing line's padding", () => {
-  // Padding after `--B--` is dropped as it is read: the buffer never holds it (commit security review).
   it("reads a megabyte of padding after the close in chunks, holding none of it", async () => {
     const head = enc.encode(`--B\r\n${HEAD_A}\r\n\r\nx\r\n--B--`);
     const chunk = new Uint8Array(64 * 1024).fill(0x20);
@@ -147,10 +142,8 @@ describe("the closing line's padding", () => {
   });
 });
 
-// The AV path streams a body only when its Content-Type is in a strict canonical form that workerd's MIME parser and
-// multipartBoundary read alike; any other header takes the whole-body path.
+// Only a canonical form that workerd's MIME parser and multipartBoundary read alike.
 describe("the Content-Type the AV path streams", () => {
-  // Browsers' and common clients' headers, and the quoted forms: accepted, and workerd reads the same boundary.
   it.each([
     [
       "Chrome and Safari",
@@ -206,7 +199,6 @@ describe("the Content-Type the AV path streams", () => {
     expect(multipartBoundary(contentType)).toEqual({ boundary, quoted });
   });
 
-  // Every header earlier parity checks found read differently, and the other forms outside the rule: null.
   it.each([
     ["a repeated boundary", "multipart/form-data; boundary=B; boundary=B"],
     ["two boundaries", "multipart/form-data; boundary=B; boundary=C"],

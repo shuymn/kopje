@@ -2,10 +2,6 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-// The Mastodon release Kopje claims to follow (docs/mastodon-deviations.md, "What Kopje follows") is the one its
-// conformance checks read: every Mastodon fixture carries that release in its name and its `mastodon` field, so moving
-// the reference release moves the claim and the evidence together.
-
 const FIXTURES = new URL("../test/fixtures/", import.meta.url);
 
 function claimedRelease(): string {

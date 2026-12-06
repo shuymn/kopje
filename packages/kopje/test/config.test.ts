@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { readConfig } from "../src/platform/config";
 
 describe("readConfig", () => {
-  // The admin health report and the kopje.config.invalid log show these issues.
   it("names each invalid variable and its problem, never its value", () => {
     const { STORE: _store, ...withoutStore } = env;
     const config = readConfig({
@@ -45,8 +44,7 @@ describe("readConfig", () => {
     });
   });
 
-  // The video and audio upload budget (#1828 design 4.4, P4): a whole number of jobs a UTC month, 0 by default; a
-  // budget without the MediaProcessor binding is a valid configuration that activates nothing (health says so).
+  // A budget without the MediaProcessor binding is valid and activates nothing (health says so).
   it("reads MEDIA_UPLOAD_MONTHLY_JOBS as 0 by default, a budget without the binding as valid, and names a bad one", () => {
     const { MEDIA_PROCESSOR: _processor, ...unbound } = env as Env & { MEDIA_PROCESSOR?: unknown };
     const unset = readConfig(unbound);
@@ -61,7 +59,6 @@ describe("readConfig", () => {
     }
   });
 
-  // The remote stills budget (#1828 PR5): the same shape, its own variable.
   it("reads MEDIA_STILL_MONTHLY_JOBS as 0 by default, a budget without the binding as valid, and names a bad one", () => {
     const { MEDIA_PROCESSOR: _processor, ...unbound } = env as Env & { MEDIA_PROCESSOR?: unknown };
     const unset = readConfig(unbound);

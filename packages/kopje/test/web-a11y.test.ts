@@ -25,10 +25,8 @@ import {
 } from "./web-dom";
 import { signIn, startSignIn } from "./web-helpers";
 
-// The structural accessibility contracts, checked with parse5 over every page the web UI serves: the public pages,
-// the embed, settings, a sign-in message, the OAuth pages, the error pages and /setup, each in standards mode.
-// Contrast is the stylesheet test's (test-node/stylesheet.test.ts); the rendered checks are the browser job's. The
-// inline-style ban is checked on the same pages.
+// The structural accessibility contracts, checked with parse5 over every page the web UI serves; contrast is
+// test-node/stylesheet.test.ts's and the rendered checks the browser job's.
 
 type Page = { name: string; html: string; embed?: boolean };
 
@@ -61,7 +59,6 @@ function a11yProblems(html: string, { embed = false }: { embed?: boolean | undef
   ) {
     problems.push("html has no lang");
   }
-  // Landmarks, the skip link and headings; the embed has no landmarks and no h1.
   const headings = inBody.filter((e) => /^h[1-6]$/.test(e.tagName)).map((e) => Number(e.tagName[1]));
   if (embed) {
     for (const tag of ["header", "main", "footer", "nav", "h1"]) {
@@ -106,7 +103,6 @@ function a11yProblems(html: string, { embed = false }: { embed?: boolean | undef
     }
   }
 
-  // The inline-style ban covers the whole document: the head, html and body included.
   for (const e of all) {
     if (attr(e, "style") !== null) {
       problems.push(`${describe(e)} has a style attribute`);
@@ -245,11 +241,9 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
   });
   await h.request("/api/v1/featured_tags", bearer(alice.token, json({ name: "cats" })));
   const tagged = await post(h, alice, { status: "#cats here" });
-  // A pin and a boost, so the profile shows both labels.
   await h.request(`/api/v1/statuses/${tagged.id}/pin`, bearer(alice.token, { method: "POST" }));
   await h.request(`/api/v1/statuses/${parent.id}/reblog`, bearer(alice.token, { method: "POST" }));
   await post(h, bob, { status: "bob speaks" });
-  // A post with an emoji, a poll, a quote of the parent and media of every other type.
   const rich = await post(h, alice, {
     status: "which :blob: one?",
     poll: { options: ["the first :blob:", "the second"], expires_in: 600 },
@@ -276,12 +270,10 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
       i === 2 ? "" : `a ${type}`,
     );
   }
-  // A post edited twice, the first version behind a warning: its page holds the history dialog.
   const edited = await post(h, alice, { status: "first words", spoiler_text: "a warning" });
   for (const status of ["second words", "last words"]) {
     await h.request(`/api/v1/statuses/${edited.id}`, bearer(alice.token, json({ status }, { method: "PUT" })));
   }
-  // Followers of alice: a remote account, carol, and bob (suspended below, so left out); carol hides her network.
   const dan = await remoteAccount(h.store, "dan");
   for (const follower of [dan, carol.id, bob.id]) {
     await sql(
@@ -292,7 +284,6 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
     );
   }
   await sql(h.store, "UPDATE local_accounts SET hide_collections = 1 WHERE account_id = ?", carol.id);
-  // alice endorses dan, whom she follows: the Featured tab lists him beside her featured hashtag.
   await sql(
     h.store,
     "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')",
@@ -300,9 +291,7 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
     dan,
   );
   await sql(h.store, "INSERT INTO account_pins (account_id, target_account_id) VALUES (?, ?)", alice.id, dan);
-  // dan favourites the parent, which alice boosted and rich quotes: its tabs list each.
   await sql(h.store, "INSERT INTO favourites (account_id, status_id) VALUES (?, ?)", dan, parent.id);
-  // alice's collections: one listing carol, the same behind its sensitive warning, and one with no member.
   const at = new Date(NOW).toISOString();
   for (const [n, sensitive, member] of [
     [1, 0, carol.id],
@@ -382,7 +371,6 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
   await add("404", 404, "/@nobody");
   await add("410", 410, "/@bob");
   await add("embed", 200, `${pathOf(String(reply.url))}/embed`, undefined, true);
-  // The handoff pages: the form, the form refusing a server, and the link to one.
   await add("follow handoff form", 200, "/@alice/interact");
   await add("follow handoff refused", 400, "/@alice/interact?server=192.0.2.1");
   await add("status handoff", 200, `${pathOf(String(parent.url))}/interact?server=social.example`);
@@ -391,7 +379,6 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
   await add("interaction", 200, `/authorize_interaction?uri=${encodeURIComponent(String(parent.uri))}`, {
     headers: { cookie: browser.cookie },
   });
-  // What a look-up of a stored status finds (nothing is fetched for a local URI), with the follow form.
   const csrf = /name="csrf" value="([^"]+)"/.exec(pages.at(-1)!.html)?.[1] ?? "";
   await add("interaction result", 200, "/authorize_interaction", {
     method: "POST",
@@ -403,8 +390,6 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
     body: new URLSearchParams({ uri: String(parent.uri), csrf }).toString(),
   });
   await add("sign-in message", 400, "/auth/callback");
-  // The OAuth pages (app/authorize.tsx): a third-party app's consent, the web UI's own, the out-of-band code and a
-  // refusal.
   const respond = async (name: string, status: number, response: Response) => {
     expect(response.status, name).toBe(status);
     pages.push({ name, html: await response.text() });
@@ -414,7 +399,6 @@ async function publicPages(): Promise<{ pages: Page[]; h: Awaited<ReturnType<typ
   const oob = await registerApp(h, { redirectUri: "urn:ietf:wg:oauth:2.0:oob" });
   await respond("authorization code", 200, await decide(h, oob, "approve"));
   await respond("unknown application", 400, await consentPage(h, { ...oob, client_id: "nope" }));
-  // The error pages of app.ts: a page request for no route, and one the Store refuses or fails.
   await add("error 404", 404, "/nope", { headers: { accept: "text/html" } });
   for (const [name, status, error] of [
     ["error 503", 503, new StoreUnavailableError("transient")],
@@ -441,7 +425,6 @@ describe("accessibility contracts", () => {
       pages.push({ name, html: await response.text() });
     }
     expect(pages).toHaveLength(45);
-    // The pages hold what the contracts are about: forms, media, a content warning, a pager-free feed.
     const controls = (name: string) =>
       ["input", "select", "textarea"].flatMap((tag) => query(parseHtml(pages.find((p) => p.name === name)!.html), tag));
     expect(controls("settings").length).toBeGreaterThan(10);
@@ -450,14 +433,11 @@ describe("accessibility contracts", () => {
     expect(controls("follow handoff refused")).toHaveLength(1);
     expect(controls("setup sign-in").length).toBeGreaterThan(0);
     expect(controls("setup wizard").length).toBeGreaterThan(5);
-    // The profile holds the tabs, a pinned post and a boost, each under its label.
     const profile = parseHtml(pages.find((p) => p.name === "profile")!.html);
     expect(query(profile, "p", "label").map(text)).toEqual(["Pinned", "Alice boosted"]);
     expect(query(profile, "nav", "tabs")).toHaveLength(1);
-    // The followers page lists its two available members, each row an account's name linked.
     const followers = parseHtml(pages.find((p) => p.name === "followers")!.html);
     expect(query(followers, "ul", "accounts").flatMap((list) => query(list, "li"))).toHaveLength(2);
-    // The post with an emoji, a poll, a quote and players: each of them, so the contracts cover them.
     const rich = parseHtml(pages.find((p) => p.name === "status with a poll, a quote and media")!.html);
     expect(query(rich, "img").filter((img) => attr(img, "class") === "emoji")).toHaveLength(2);
     expect(query(rich, "ul", "opts")).toHaveLength(1);
@@ -465,8 +445,6 @@ describe("accessibility contracts", () => {
     expect([query(rich, "video").length, query(rich, "audio").length, query(rich, "a", "media-file").length]).toEqual([
       2, 1, 1,
     ]);
-    // A reply's page holds its thread (its parent above it), and its parent's page its tab, its reply and, at a
-    // cursor past them, only its pager.
     const reply = parseHtml(pages.find((p) => p.name === "reply with a warning and sensitive media")!.html);
     expect(query(one(reply, "ol", "thread"), "article")).toHaveLength(1);
     const thread = parseHtml(pages.find((p) => p.name === "status with media")!.html);
@@ -474,33 +452,27 @@ describe("accessibility contracts", () => {
     expect(query(one(thread, "ul", "feed"), "article").length).toBeGreaterThan(0);
     const later = parseHtml(pages.find((p) => p.name === "status, a page of its replies")!.html);
     expect([query(later, "ul", "feed").length, query(later, "nav", "pager").length]).toEqual([0, 1]);
-    // The parent's other tabs list the account that boosted it, the one that favourited it, and its quote.
     for (const name of ["status, its boosts", "status, its favourites"]) {
       const tab = parseHtml(pages.find((p) => p.name === name)!.html);
       expect([name, query(one(tab, "ul", "accounts"), "li").length]).toEqual([name, 1]);
     }
     const quoted = parseHtml(pages.find((p) => p.name === "status, its quotes")!.html);
     expect(query(one(quoted, "ul", "feed"), "article")).toHaveLength(1);
-    // The Featured tab lists its hashtag and its endorsed account; the empty one only its headings and empty lines.
     const featured = parseHtml(pages.find((p) => p.name === "featured")!.html);
     expect(query(featured, "ul", "hashtags").flatMap((list) => query(list, "li"))).toHaveLength(1);
     expect(query(featured, "ul", "accounts").flatMap((list) => query(list, "li"))).toHaveLength(1);
     expect(query(parseHtml(pages.find((p) => p.name === "featured, empty")!.html), "p", "muted")).toHaveLength(2);
-    // A collection's page lists its member, the sensitive one behind its disclosure, the empty one its empty line.
     const collection = parseHtml(pages.find((p) => p.name === "collection")!.html);
     expect(query(collection, "ul", "accounts").flatMap((list) => query(list, "li"))).toHaveLength(1);
     const sensitive = parseHtml(pages.find((p) => p.name === "collection, sensitive")!.html);
     expect(query(one(sensitive, "details", "cw"), "ul", "accounts")).toHaveLength(1);
     const empty = parseHtml(pages.find((p) => p.name === "collection, empty")!.html);
     expect(query(empty, "p", "muted").map(text)).toEqual(["#cats", "No accounts yet."]);
-    // The edited post's page holds its history dialog, its opener and its three versions, the oldest behind its
-    // warning, beside the dialogs to open it on another server and to embed it, each with its opener.
     const history = parseHtml(pages.find((p) => p.name === "edited status with its history")!.html);
     expect(query(history, "dialog").map((d) => attr(d, "id"))).toEqual(["history", "interact", "embed"]);
     expect(query(history, "button").filter((b) => attr(b, "command") === "show-modal")).toHaveLength(3);
     expect(query(history, "ol", "versions").flatMap((list) => query(list, "li"))).toHaveLength(3);
     expect(query(history, "dialog").flatMap((dialog) => query(dialog, "details", "cw"))).toHaveLength(1);
-    // The hashtag page holds its post, and its older page only its pager.
     expect(query(parseHtml(pages.find((p) => p.name === "hashtag")!.html), "article")).toHaveLength(1);
     expect(query(parseHtml(pages.find((p) => p.name === "hashtag, older posts")!.html), "nav", "pager")).toHaveLength(
       1,
@@ -531,10 +503,7 @@ describe("accessibility contracts", () => {
         .flatMap((item) => query(item, "a"))
         .map((a) => ({ alt: attr(query(a, "img")[0]!, "alt"), name: accessibleName(a, parseHtml("")) }));
     expect(images("status with media")).toEqual([{ alt: "a square", name: "a square" }]);
-    // An image without one has an empty alt, and its link the attachment's name, in hidden text.
     expect(images("reply with a warning and sensitive media")).toEqual([{ alt: "", name: "Attachment" }]);
-    // Video and audio are named by their descriptions: by their ALT badge's popover, which holds the
-    // description as text, so it is on the page once; one without has no name and no badge.
     const rich = parseHtml(pages.find((page) => page.name === "status with a poll, a quote and media")!.html);
     expect(
       query(rich, "div", "media-item")
@@ -601,7 +570,6 @@ describe("accessibility contracts", () => {
     ).toContain("the embed has a h1");
     expect(a11yProblems('<html><body><a href="/">x</a></body></html>')).toContain("html has no lang");
     expect(a11yProblems(page("").replace("<!doctype html>", ""))).toContain("the page renders in quirks mode");
-    // The style ban reaches the head and the html and body elements themselves.
     expect(a11yProblems(page("").replace("<title>t</title>", "<title>t</title><style>p{}</style>"))).toContain(
       "a style element",
     );

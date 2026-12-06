@@ -5,10 +5,8 @@ import type { PlanRow, PlanSchema } from "./plan-audit";
 
 // The Store the plan audit plans on (test/plan-audit.ts): migrated as every test's Store, with singleton statistics.
 
-// Replaces the statistics of the Store of `sql` by singleton statistics, each table and each index (automatic and
-// partial ones included) estimated at one row, one row per key, built from the live schema so a new migration's index
-// is covered; then reloads them (ANALYZE sqlite_schema), as the planner of a Store analyzed while small would hold.
-// Prepared statements re-plan on the reload (test/plan-audit.test.ts).
+// Singleton statistics (each table and index estimated at one row, one per key), built from the live schema so a new
+// migration's index is covered, then reloaded (ANALYZE sqlite_schema); prepared statements re-plan on the reload.
 export function singletonStatistics(sql: SqlStorage): void {
   // ANALYZE creates sqlite_stat1 if missing; its figures for the rows already present are replaced below.
   sql.exec("ANALYZE");
@@ -29,7 +27,6 @@ export function singletonStatistics(sql: SqlStorage): void {
   sql.exec("ANALYZE sqlite_schema");
 }
 
-// The schema of the Store of `sql`, as the classifier reads it.
 export function planSchema(sql: SqlStorage): PlanSchema {
   const objects = sql
     .exec<{ type: string; name: string; tbl_name: string }>(
@@ -42,7 +39,6 @@ export function planSchema(sql: SqlStorage): PlanSchema {
   };
 }
 
-// The plan of `query` with `params` on the Store of `sql`.
 export function queryPlan(sql: SqlStorage, query: string, params: readonly SqlStorageValue[]): PlanRow[] {
   return sql
     .exec<PlanRow>(`EXPLAIN QUERY PLAN ${query}`, ...params)
@@ -52,7 +48,6 @@ export function queryPlan(sql: SqlStorage, query: string, params: readonly SqlSt
 
 export type PlannedOrRefused = { plan: PlanRow[]; error?: string };
 
-// A new audit Store and its schema, and `plan`, which plans statements on it in one call.
 export async function auditStore(): Promise<{
   schema: PlanSchema;
   plan: (statements: readonly { sql: string; params: readonly SqlStorageValue[] }[]) => Promise<PlannedOrRefused[]>;

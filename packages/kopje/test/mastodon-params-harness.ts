@@ -22,17 +22,12 @@ import { bytes, mediaForm, TestCodec } from "./media-helpers";
 import { newClient, VAPID } from "./push-helpers";
 import type { User } from "./status-helpers";
 
-// The harness of the request-parameter check (test/mastodon-params*.test.ts): a world with one of each resource the
-// routes look up, call-through spies on every accessor a handler reads parameters with, and one request per parameter.
-
-// ---- Observation ----
+// The harness of the request-parameter check (test/mastodon-params*.test.ts).
 
 const PARAMS_METHODS = ["get", "integer", "has", "getAll", "getAllIntegers", "list", "objects", "hasObject"] as const;
 
 type Spy = MockInstance<(...args: never[]) => unknown>;
 
-// Call-through spies on Params' accessors (its file accessor included) and Hono's c.req.query/queries. Cleared
-// before each request (requests run one at a time), restored by restore().
 export function observeReads() {
   const spies: [ReadMethod, Spy, number][] = [
     ...PARAMS_METHODS.map((m): [ReadMethod, Spy, number] => [m, vi.spyOn(Params.prototype, m) as unknown as Spy, 0]),
@@ -56,7 +51,6 @@ export function observeReads() {
           if (method !== "objects") {
             return [{ method, name }];
           }
-          // The members of the records objects() returned.
           const records = spy.mock.results[i]?.value as Record<string, string>[] | undefined;
           return [{ method, name, fields: [...new Set((records ?? []).flatMap((r) => Object.keys(r)))] }];
         }),
@@ -72,9 +66,6 @@ export function observeReads() {
 
 export type Observer = ReturnType<typeof observeReads>;
 
-// ---- The world ----
-
-// Every scope a token can hold, so no route refuses the token for its scope.
 const ALL_SCOPES = "read write follow push profile admin:read admin:write";
 
 const OWNER_EMAIL = "owner@example.com";
@@ -83,11 +74,9 @@ export type World = {
   h: ApiHarness;
   owner: User;
   bob: User;
-  // A remote account (carol@remote.example).
   remote: string;
   app: Awaited<ReturnType<typeof registerApp>>;
   ids: Record<string, string>;
-  // Sends one API request as `token` (the owner's by default), failing unless it answers 200; its JSON body.
   ok: <T = Record<string, unknown>>(
     method: string,
     path: string,
@@ -96,8 +85,6 @@ export type World = {
   ) => Promise<T>;
 };
 
-// The owner (the instance's admin, locked so follows of it are requests), a second local user, remote accounts, and
-// one of each resource the routes look up, made through the API where it can make them.
 export async function world(): Promise<World> {
   const codec = new TestCodec();
   const h = await apiHarness({ VAPID_JWK: VAPID.env }, { images: () => codec });
@@ -126,11 +113,9 @@ export async function world(): Promise<World> {
   ids.status = (
     await ok<{ id: string }>("POST", "/api/v1/statuses", { status: "hello #kopje", visibility: "public" })
   ).id;
-  // A status with a poll and one with media, for the reads that show them.
   await ok("POST", "/api/v1/statuses", { status: "a poll", poll: { options: ["a", "b"], expires_in: 3600 } });
   await ok("POST", "/api/v1/statuses", { status: "media", media_ids: [await uploadMedia(h, owner)] });
   ids.unattached = await uploadMedia(h, owner);
-  // Bob's poll, for the owner's votes.
   ids.bobPoll = (
     await ok<{ poll: { id: string } }>(
       "POST",
@@ -139,7 +124,6 @@ export async function world(): Promise<World> {
       bob.token,
     )
   ).poll.id;
-  // Bob follows the owner (a request: the owner is locked), mentions the owner, and writes them directly.
   await ok("POST", `/api/v1/accounts/${owner.id}/follow`, {}, bob.token);
   ids.bobStatus = (await ok<{ id: string }>("POST", "/api/v1/statuses", { status: "@owner hi" }, bob.token)).id;
   await ok("POST", "/api/v1/statuses", { status: "@owner psst", visibility: "direct" }, bob.token);
@@ -166,7 +150,6 @@ export async function world(): Promise<World> {
   ).id;
   ids.report = (await ok<{ id: string }>("POST", "/api/v1/reports", { account_id: remote, comment: "spam" })).id;
   ids.featuredTag = (await ok<{ id: string }>("POST", "/api/v1/featured_tags", { name: "kopje" })).id;
-  // The owner's collection, and bob discoverable, so the owner may feature him.
   ids.collection = (
     await ok<{ collection: { id: string } }>("POST", "/api/v1/collections", {
       name: "kopje",
@@ -208,7 +191,6 @@ async function subscribePush(ok: World["ok"]): Promise<void> {
   });
 }
 
-// A token of the world's app without a user (client_credentials).
 export async function appToken(w: World): Promise<string> {
   const response = await w.h.request(
     "/oauth/token",
@@ -222,17 +204,12 @@ export async function appToken(w: World): Promise<string> {
   return (await response.json<{ access_token: string }>()).access_token;
 }
 
-// ---- Requests ----
-
 // Parameters sent as a file part (multipart): the image fields of Mastodon's media and profile endpoints.
 const FILE_PARAMS = new Set(["avatar", "header", "file", "thumbnail"]);
 
 type Baseline = {
-  // The path with its ids filled.
   path: string;
-  // Parameters every request of the route sends (the route's own minimum), by name.
   params?: Record<string, string>;
-  // The bearer token (the owner's by default).
   token?: string;
 };
 
@@ -255,7 +232,6 @@ function shape(name: string): [key: string, kind: "scalar" | "array" | "hash"] {
   return [name.slice(0, at), name.startsWith("[]", at) ? "array" : "hash"];
 }
 
-// One request: `params` in the query for GET and DELETE, else in a form body (multipart when a file name is sent).
 async function send(
   w: World,
   method: string,
@@ -294,15 +270,12 @@ async function send(
   });
 }
 
-// The fixture route Kopje's route matches (parameters matched whatever their names).
 export function fixtureRoute(method: string, path: string) {
   return sameRoute(mastodon.routes, method, path);
 }
 
 export const routeName = (route: Pick<Route, "method" | "path">) => `${route.method} ${route.path}`;
 
-// The baseline, then one request per fixture name with that name added (`1`; a file for FILE_PARAMS), each preceded by
-// the recipe's baseline (by default the route with its ids filled); the reads each request made.
 export async function observeRoute(
   w: World,
   route: Pick<Route, "method" | "path">,
@@ -311,7 +284,6 @@ export async function observeRoute(
   observer: Observer,
 ): Promise<RouteObservation> {
   if (names.length === 0) {
-    // Nothing to observe: the route's unresolved extraction is still checked.
     return { baseline: { ok: true }, reads: new Map() };
   }
   const baselineOf = async (): Promise<Baseline> =>
@@ -337,10 +309,6 @@ export async function observeRoute(
   return { baseline: { ok: true }, reads };
 }
 
-// ---- Path ids ----
-
-// The seeded resource each path parameter names, by the route's path: the first rule whose pattern matches the path
-// before the parameter.
 const PATH_IDS: [RegExp, (w: World) => string][] = [
   [/^\/api\/v1\/statuses$/, (w) => w.ids.status ?? ""],
   [/^\/api\/v1\/accounts$/, (w) => w.remote],

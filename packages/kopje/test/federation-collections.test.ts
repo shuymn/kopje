@@ -11,9 +11,7 @@ import { BUILD, migratedStore } from "./helpers";
 import { contexts } from "./quote-helpers";
 import { act, block, community, remoteAccount, remoteFollows, type User } from "./status-helpers";
 
-// Local collections over ActivityPub (FEP-7aa9, src/domain/collection-documents.ts, src/federation/routes.ts): the
-// actor's featuredCollections and canFeature, the four documents, who is refused them, and the activities a change
-// sends (design §6, PR 3; VIS-33).
+// Local collections over ActivityPub (FEP-7aa9, src/domain/collection-documents.ts; VIS-33).
 
 const AP = { accept: "application/activity+json" };
 const T = "2026-10-11T00:00:00.000Z";
@@ -61,7 +59,6 @@ async function seedItem(h: ApiHarness, collection: string, n: number, member: st
 const suspend = (h: ApiHarness, id: string) =>
   sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", new Date(NOW).toISOString(), id);
 
-// A remote account whose key the Store lists (remote_keys), so a request signed with its keyId names it.
 async function fetcher(h: ApiHarness, username: string, domain: string) {
   const id = await remoteAccount(h.store, username, domain);
   const keyId = `https://${domain}/users/${username}#main-key`;
@@ -89,7 +86,6 @@ async function get(h: ApiHarness, path: string, headers: Record<string, string> 
   };
 }
 
-// alice's collection with bob accepted at 1, carol pending at 2, dave revoked at 3, erin accepted at 4.
 async function world() {
   const h = await community(["alice", "bob", "carol", "dave", "erin"]);
   const { alice, bob, carol, dave, erin } = h.users;
@@ -107,7 +103,6 @@ const ORIGIN = "https://kopje.test";
 const actor = (username: string) => `${ORIGIN}/ap/users/${username}`;
 
 describe("collections over ActivityPub: the actor (D19)", () => {
-  // 3-T1. Fails if withMastodonTerms leaves the collection terms out, or the policy reads discoverable NULL as true.
   it("advertises featuredCollections and who may feature the account, as Mastodon computes them", async () => {
     const store = await migratedStore();
     await setDomain(store, "social.example");
@@ -132,7 +127,6 @@ describe("collections over ActivityPub: the actor (D19)", () => {
       const policy = expanded?.["https://gotosocial.org/ns#interactionPolicy"] as Record<string, unknown>[] | undefined;
       const feature = policy?.[0]?.["https://w3id.org/fep/7aa9#canFeature"] as Record<string, unknown>[] | undefined;
       const approval = feature?.[0]?.["https://gotosocial.org/ns#automaticApproval"] as { "@id": string }[] | undefined;
-      // The Update a profile change sends carries the same (actor-update.ts).
       const update = await runInDurableObject(store, (_instance, state) =>
         actorDocument(new Db(state.storage.sql), "111111111111111111"),
       );
@@ -167,22 +161,19 @@ describe("collections over ActivityPub: the actor (D19)", () => {
         update: { featuredCollections: `${id}/featured_collections`, interactionPolicy: policy },
       });
     }
-    // A suspended account's too, from its stored settings.
     await set(1, 0);
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("UPDATE local_accounts SET suspended_at = '2026-01-01T00:00:00.000Z'");
     });
     expect((await read()).expanded).toEqual([PUBLIC]);
-    // The instance actor has neither.
     const instance = await (await h.request("/actor", { headers: AP })).json<Record<string, unknown>>();
     expect(instance).not.toHaveProperty("featuredCollections");
     expect(instance).not.toHaveProperty("interactionPolicy");
   });
 });
 
-// Each form of `page` as Mastodon 4.7.5 reads it (FeaturedCollectionsController with Kaminari 1.2.2): the last `page`
-// of the query, Ruby's String#to_i of it, the first page below 1, the root for a blank one, the page's id the value as
-// given, CGI-escaped, and no `prev` or `next` past the last page. Each case names the one-line change that fails it.
+// Each form of `page` as Mastodon 4.7.5 reads it (FeaturedCollectionsController with Kaminari 1.2.2: the last `page`,
+// Ruby's String#to_i).
 describe("collections over ActivityPub: featured_collections reads `page` as Mastodon does (D18)", () => {
   const root = `${actor("alice")}/featured_collections`;
   const PAGE_1 = [6, 5, 4, 3, 2].map((n) => `${actor("alice")}/collections/${collectionId(n)}`);
@@ -194,29 +185,18 @@ describe("collections over ActivityPub: featured_collections reads `page` as Mas
     items,
   });
   it.each([
-    // Math.max(n, 1) dropped.
     ["below 1", "0", page("0", PAGE_1, { next: 2 })],
-    // The minus read as a plus.
     ["negative", "-2", page("-2", PAGE_1, { next: 2 })],
-    // The same clamp: no digits is 0.
     ["not a number", "x", page("x", PAGE_1, { next: 2 })],
-    // Trailing characters refuse the number instead of ending it.
     ["digits then others", "2x", page("2x", PAGE_2, { prev: 1 })],
-    // The `0d` prefix not skipped.
     ["a 0d prefix", "0d2", page("0d2", PAGE_2, { prev: 1 })],
-    // The plus not skipped.
     ["a plus", "%2B2", page("%2B2", PAGE_2, { prev: 1 })],
-    // Leading white space not skipped.
     ["leading white space", "%202", page("+2", PAGE_2, { prev: 1 })],
-    // An underscore between digits not skipped.
     ["an underscore between digits", "0_2", page("0_2", PAGE_2, { prev: 1 })],
-    // `prev` given past the last page.
     ["past the last page", "3", page("3", [])],
     // The same: any number past every page is that empty page (Mastodon answers 500 past PostgreSQL's bigint).
     ["past bigint", "99999999999999999999999", page("99999999999999999999999", [])],
-    // The first `page` read instead of the last.
     ["repeated", "9&page=2", page("2", PAGE_2, { prev: 1 })],
-    // The value echoed unescaped.
     ["escaped in its id", "x%20y*", page("x+y%2A", PAGE_1, { next: 2 })],
     // Not UTF-8: read with U+FFFD, where Mastodon answers 400 (docs/mastodon-deviations.md).
     ["not UTF-8", "2%FF", page("2%EF%BF%BD", PAGE_2, { prev: 1 })],
@@ -254,7 +234,6 @@ describe("collections over ActivityPub: featured_collections reads `page` as Mas
 });
 
 describe("collections over ActivityPub: the documents (D18)", () => {
-  // 3-T2.
   it("serves featured_collections and its pages of five, newest first", async () => {
     const { h, alice } = await world();
     for (let n = 2; n <= 6; n++) {
@@ -288,14 +267,11 @@ describe("collections over ActivityPub: the documents (D18)", () => {
       partOf: root,
       items: [`${actor("alice")}/collections/${collectionId(1)}`],
     });
-    // A page past the last is empty (the forms of `page`: below).
     expect((await get(h, "/ap/users/alice/featured_collections?page=3")).body.items).toEqual([]);
-    // Only the stored spelling of the username, and a local account.
     expect((await get(h, "/ap/users/Alice/featured_collections")).status).toBe(404);
     expect((await get(h, "/ap/users/nobody/featured_collections")).status).toBe(404);
   });
 
-  // 3-T2. Fails if the projection reads every state (carol's pending and dave's revoked items shown).
   it("serves a FeaturedCollection of its accepted items, with summaryMap when a language is set", async () => {
     const { h, id, items } = await world();
     const path = `/ap/users/alice/collections/${id}`;
@@ -357,7 +333,7 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     expect((await get(h, path)).body).not.toHaveProperty("summaryMap");
   });
 
-  // 3-T2. Mastodon serves an item in any state (CollectionItemsController#show).
+  // Mastodon serves an item in any state (CollectionItemsController#show).
   it("serves a FeaturedItem in any state, and the authorization of an accepted local member only, never cached", async () => {
     const { h, items } = await world();
     for (const [member, item] of Object.entries(items)) {
@@ -390,7 +366,6 @@ describe("collections over ActivityPub: the documents (D18)", () => {
         interactionTarget: actor("bob"),
       },
     });
-    // Under another member's path, the owner's, or another spelling: none.
     for (const path of [
       `/ap/users/erin/feature_authorizations/${items.bob}`,
       `/ap/users/alice/feature_authorizations/${items.bob}`,
@@ -405,12 +380,9 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     }
   });
 
-  // 3-T3 (refusal). Fails if the reads pass NULL for the fetcher (the block arms never run), the authorization drops
-  // its state test (the pending item answers 200), or it drops the owner's block arm or the member's.
   it("refuses a fetcher the owner blocks or domain-blocks, and an authorization to one its member blocks", async () => {
     const { h, alice, bob, erin, id, items } = await world();
     const eve = await fetcher(h, "eve", "fetch.example");
-    // eve's server's instance actor, whose key the Store lists too, and a key on that server the Store does not list.
     const server = await fetcher(h, "fetch.example", "fetch.example");
     const stranger = {
       signature:
@@ -430,26 +402,20 @@ describe("collections over ActivityPub: the documents (D18)", () => {
       }
       return all;
     };
-    // Unsigned, and signed by eve, before any block.
     expect(await statuses({})).toEqual([200, 200, 200, 200, 200]);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 200]);
-    // The owner blocks eve: its documents and bob's authorization of its collection refuse her (CollectionPolicy#show?),
-    // and no one else is refused, her server's instance actor included.
     await block(h.store, alice.id, eve.id);
     expect(await statuses(eve.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses({})).toEqual([200, 200, 200, 200, 200]);
     expect(await statuses(server.signature)).toEqual([200, 200, 200, 200, 200]);
     await sql(h.store, "DELETE FROM blocks");
-    // The owner blocks her domain: every listed key of it is refused, and a key the Store does not list names no one.
     await sql(h.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, 'fetch.example')", alice.id);
     expect(await statuses(eve.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses(server.signature)).toEqual([404, 404, 404, 404, 404]);
     expect(await statuses(stranger)).toEqual([200, 200, 200, 200, 200]);
     await sql(h.store, "DELETE FROM domain_blocks");
-    // An account confirmed on another domain than its actor's host (canonical.example; actor and key on actor.example,
-    // the key on its actor's origin as remote-actors.ts stores keys) is covered by a block of either (inDomainSql), where
-    // Mastodon 4.7.7 reads the stored domain alone (docs/mastodon-deviations.md, Collections): the owner's refuses it
-    // every document, the member's its authorization.
+    // An account confirmed on another domain than its actor's host is covered by a block of either; Mastodon 4.7.7
+    // reads the stored domain alone (docs/mastodon-deviations.md, Collections).
     const frank = await remoteAccount(h.store, "frank", "canonical.example");
     await sql(h.store, "UPDATE accounts SET uri = 'https://actor.example/users/frank' WHERE id = ?", frank);
     await sql(
@@ -472,24 +438,19 @@ describe("collections over ActivityPub: the documents (D18)", () => {
       expect(await statuses(moved.signature), domain).toEqual([200, 200, 200, 200, 404]);
       await sql(h.store, "DELETE FROM domain_blocks");
     }
-    // The member blocks her: only its authorization refuses her.
     await block(h.store, bob.id, eve.id);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 404]);
     await sql(h.store, "DELETE FROM blocks");
-    // Another member's block of her refuses her nothing here.
     await block(h.store, erin.id, eve.id);
     expect(await statuses(eve.signature)).toEqual([200, 200, 200, 200, 200]);
-    // A key the Store does not list names no one: served as unsigned.
     await block(h.store, alice.id, eve.id);
     expect(await statuses(stranger)).toEqual([200, 200, 200, 200, 200]);
-    // A pending, revoked or rejected item has no authorization.
     for (const state of [0, 2, 3]) {
       await sql(h.store, "UPDATE collection_items SET state = ? WHERE id = ?", state, items.bob);
       expect((await get(h, authorization)).status, String(state)).toBe(404);
     }
   });
 
-  // 3-T6 (absence). Fails if the projection reads accepted items without the availability arm.
   it("leaves a suspended member out of every document, and its FeaturedItem 404, as REST and the page do", async () => {
     const { h, alice, bob, id, items } = await world();
     await suspend(h, bob.id);
@@ -505,12 +466,10 @@ describe("collections over ActivityPub: the documents (D18)", () => {
     expect((page.items as Record<string, unknown>[])[0]).toEqual({ ...document, "@context": undefined });
     expect((await get(h, `/ap/users/alice/collection_items/${items.bob}`)).status).toBe(404);
     expect((await get(h, `/ap/users/bob/feature_authorizations/${items.bob}`)).status).toBe(404);
-    // REST and the page show the same members.
     const rest = await (await h.request(`/api/v1/collections/${id}`)).json<{ collection: { item_count: number } }>();
     expect(rest.collection.item_count).toBe(1);
     const html = await (await h.request(`/collections/${id}`)).text();
     expect([html.includes("/@bob"), html.includes("/@erin")]).toEqual([false, true]);
-    // An Update sent after the suspension embeds the same projection.
     await remoteFollows(h.store, await remoteAccount(h.store, "fan", "f.example"), alice.id);
     expect((await change(h, alice, "PATCH", `/api/v1/collections/${id}`, { name: "Renamed" })).status).toBe(200);
     const update = (await sent(h)).at(-1)!.activity;
@@ -519,7 +478,6 @@ describe("collections over ActivityPub: the documents (D18)", () => {
       "@context": undefined,
     });
     expect((update.object as { orderedItems: { featuredObject: string }[] }).orderedItems).toHaveLength(1);
-    // An unavailable owner's documents are gone for everyone.
     await suspend(h, alice.id);
     for (const path of [
       "/ap/users/alice/featured_collections",
@@ -534,13 +492,10 @@ describe("collections over ActivityPub: the documents (D18)", () => {
   });
 });
 
-// A write through the API with `method`.
 function change(h: ApiHarness, user: User, method: string, path: string, body: Record<string, unknown> = {}) {
   return h.request(path, bearer(user.token, json(body, { method })));
 }
 
-// Each outbound activity in record order, whether it is superseded, and the inboxes its deliveries were expanded to
-// (sorted: a lane's order is lane's).
 async function sent(h: ApiHarness) {
   await settleDeliveries(h.store);
   const rows = await sql<{ id: number; body: string; superseded: number }>(
@@ -561,7 +516,6 @@ async function sent(h: ApiHarness) {
   }));
 }
 
-// The types and objects of the activities delivered to `inbox`, in its lane's order.
 async function lane(h: ApiHarness, inbox: string) {
   const rows = await sql<{ body: string }>(
     h.store,
@@ -580,8 +534,6 @@ const FAN_INBOX = "https://f.example/inbox";
 const B_INBOX = "https://b.example/inbox";
 const MEMBER_INBOX = "https://m.example/users/mem/inbox";
 
-// alice with a remote follower (fan) and bob and carol discoverable; mem, a remote account, accepted into the
-// collection by a row (a remote member is not featured through the API yet).
 async function audience() {
   const h = await community(["alice", "bob", "carol"]);
   await sql(h.store, "UPDATE accounts SET discoverable = 1");
@@ -591,9 +543,6 @@ async function audience() {
   return { h, ...h.users, member };
 }
 
-// #1815: a request's URL reaches the Worker as URL parsing serializes it, so a GET of a collection's page or
-// FeaturedCollection spelled without `//` (`https:kopje.test/…`) is the GET of its canonical URL. Only raw text and ids
-// keep that spelling, and only they are read by it (collections.ts lookedUpUrl).
 describe("collections over ActivityPub: a route spelled without //", () => {
   it("is answered as its canonical spelling: the page and the FeaturedCollection, 200 and the same body", async () => {
     const { h, id } = await world();
@@ -626,8 +575,6 @@ describe("collections over ActivityPub: a route spelled without //", () => {
 });
 
 describe("collections over ActivityPub: the activities (D17)", () => {
-  // 3-T4. Fails if the changed-field test is dropped (an Update of nothing), if an Update is paired with a Create, if
-  // the collection's Remove reads its members after the delete, or if an item's Add is superseded by its Remove.
   it("sends a collection's Add, Update and Remove and its items' Add and Remove to followers and members", async () => {
     const { h, alice, bob, carol, member } = await audience();
     const created = await change(h, alice, "POST", "/api/v1/collections", {
@@ -655,8 +602,6 @@ describe("collections over ActivityPub: the activities (D17)", () => {
     });
     expect((add!.activity.object as { orderedItems: unknown[] }).orderedItems).toHaveLength(1);
 
-    // mem joins; a change of a federated field goes to the follower and to mem's own inbox, alone; another of the same
-    // value sends nothing; two Updates waiting leave the later.
     await seedItem(h, id, 90, member, 2);
     const renamed = await change(h, alice, "PATCH", `/api/v1/collections/${id}`, { name: "Ours" });
     expect(renamed.status).toBe(200);
@@ -674,8 +619,6 @@ describe("collections over ActivityPub: the activities (D17)", () => {
       [true, 0],
     ]);
 
-    // carol is added and removed before either is delivered: both go, the Add first, in mem's lane as in the
-    // follower's.
     const added = await change(h, alice, "POST", `/api/v1/collections/${id}/items`, { account_id: carol.id });
     const item = (await added.json<{ collection_item: { id: string } }>()).collection_item.id;
     const featured = (await get(h, `/ap/users/alice/collection_items/${item}`)).body;
@@ -713,7 +656,6 @@ describe("collections over ActivityPub: the activities (D17)", () => {
       `Remove ${actor("alice")}/collection_items/${item}`,
     ]);
 
-    // The collection's Remove reaches mem, read before the delete.
     expect((await change(h, alice, "DELETE", `/api/v1/collections/${id}`)).status).toBe(200);
     const remove = (await sent(h)).at(-1)!;
     expect(remove).toEqual({
@@ -731,7 +673,6 @@ describe("collections over ActivityPub: the activities (D17)", () => {
     });
   });
 
-  // 3-T5, and a member's revoke. Fails if the block step or the revoke records no Remove.
   it("sends the owner's Remove of an item a block or its member's revoke takes out", async () => {
     const { h, alice, bob, carol, member } = await audience();
     const fanOfBob = await remoteAccount(h.store, "fob", "b.example");
@@ -745,11 +686,8 @@ describe("collections over ActivityPub: the activities (D17)", () => {
     const aliceInBob = await seedItem(h, ofBob, 3, alice.id, 1);
     const aliceInCarol = await seedItem(h, ofCarol, 4, alice.id, 1);
 
-    // alice blocks mem: mem's item in her collection is deleted, and its Remove reaches her follower and mem.
     expect((await act(h, alice, `/api/v1/accounts/${member}/block`)).status).toBe(200);
-    // alice blocks bob: her item in bob's collection is revoked, and bob's Remove reaches his follower.
     expect((await act(h, alice, `/api/v1/accounts/${bob.id}/block`)).status).toBe(200);
-    // alice revokes her item in carol's collection, once.
     expect((await act(h, alice, `/api/v1/collections/${ofCarol}/items/${aliceInCarol}/revoke`)).status).toBe(200);
     expect((await act(h, alice, `/api/v1/collections/${ofCarol}/items/${aliceInCarol}/revoke`)).status).toBe(200);
     const removes = (await sent(h)).filter((s) => s.activity.type === "Remove");
@@ -781,10 +719,6 @@ describe("collections over ActivityPub: the activities (D17)", () => {
     ]);
   });
 
-  // 3-T7. A block around the owner's own changes of the same item, before any job round: alice adds bob and blocks him
-  // in the next request, and carol, added to another collection, blocks alice, who then deletes carol's revoked item.
-  // Each item's Add goes before its Removes in every lane: mem's (a member's copy, written in the block) as the
-  // follower's (written by the job, after it). Fails if a Remove a block stages supersedes the item's Add.
   it("keeps an item's Add before the Removes a block and its owner record around it", async () => {
     const { h, alice, bob, carol, member } = await audience();
     const create = async (name: string) => {

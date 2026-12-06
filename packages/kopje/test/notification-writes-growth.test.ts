@@ -10,9 +10,7 @@ import { migratedStore } from "./helpers";
 import { singletonStatistics } from "./plan-audit-store";
 import { type PlannedStatement, plannedSql, rowsRead } from "./read-helpers";
 
-// RES-7 witnesses of notification writes, under the plan audit's singleton statistics and under statistics taken on the
-// grown Store: queuePushes (notifications.ts) as an account's unsubscribed tokens grow, and an answered request's
-// batches (notification-requests.ts jobBatch) as other senders' notifications grow.
+// RES-7.
 
 const VIEWER = "600000000000000001";
 const SENDER = "600000000000000002";
@@ -25,7 +23,6 @@ async function analyze(store: StoreStub, statistics: (typeof STATISTICS)[number]
   );
 }
 
-// The viewer (local) and the sender (local), and `others` accounts besides.
 function people(sql: SqlStorage, others: number) {
   for (const [id, name] of [
     [VIEWER, "viewer"],
@@ -56,9 +53,6 @@ function people(sql: SqlStorage, others: number) {
 }
 
 describe("notification writes with grown neighbours (RES-7)", () => {
-  // queuePushes: the viewer's three subscriptions, among `tokens` access tokens of the viewer without one. The join is
-  // the statistics' (no index reaches an account's subscriptions, #1481); its rows read stay flat as the viewer's
-  // unsubscribed tokens grow, under either statistics.
   it.each(STATISTICS)(
     "queues a notification's pushes as the recipient's tokens grow (%s)",
     async (statistics) => {
@@ -96,9 +90,6 @@ describe("notification writes with grown neighbours (RES-7)", () => {
     120_000,
   );
 
-  // jobBatch: the viewer answers the sender's request of a filtered notification while `others` accounts' follow
-  // notifications to the viewer grow. Each batch reads the sender's window through notifications_from and writes the
-  // viewer's rows by key, so the rows read stay flat, under either statistics, accepted or dismissed.
   it.each(STATISTICS.flatMap((s) => [`${s} accept`, `${s} dismiss`] as const))(
     "answers a request as other senders' notifications grow (%s)",
     async (name) => {

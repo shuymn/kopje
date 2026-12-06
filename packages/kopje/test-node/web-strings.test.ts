@@ -3,7 +3,6 @@ import { describe, it } from "vitest";
 
 import { webStrings } from "../lint/web-strings.js";
 
-// The kopje/web-strings rule (lint/web-strings.js): a page or component writes no words outside the catalogue.
 RuleTester.describe = describe;
 RuleTester.it = it;
 

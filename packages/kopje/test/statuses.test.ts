@@ -51,9 +51,8 @@ import { startSignIn } from "./web-helpers";
 
 const HOUR = 60 * 60 * 1000;
 
-// Puts the pending Creates in flight and records their servers as having the object (the receipt a delivered Create
-// leaves): an edit then goes to them as an Update (a server without a receipt gets a Create of the current version
-// first, a leased Create included: it may still give up).
+// A server without a receipt gets a Create of the current version first, a leased Create included: it may still give
+// up.
 async function createsInFlight(store: StoreStub): Promise<void> {
   await store.claimDeliveries(BUILD, { now: NOW, leaseToken: "in-flight" });
   await sql(
@@ -65,8 +64,7 @@ async function createsInFlight(store: StoreStub): Promise<void> {
   );
 }
 
-// The Store's clock starts at the harness's NOW: media seeded or uploaded here is judged live at the Store's time
-// (media.ts liveMediaSql).
+// Media is judged live at the Store's time (media.ts liveMediaSql).
 beforeEach(() => {
   storeClock(NOW);
 });
@@ -174,7 +172,7 @@ describe("POST /api/v1/statuses", () => {
     expect(second.id).toBe(first.id);
     expect(second.content).toBe("<p>one</p>");
     expect(await sql(h.store, "SELECT id FROM statuses")).toHaveLength(1);
-    // For an hour after the status (PostStatusService's setex 3_600); then the key posts anew and moves to it.
+    // Mastodon's PostStatusService keeps the key for an hour (setex 3_600).
     h.now.mockReturnValue(NOW + HOUR - 1);
     expect((await (await send("three")).json<Status>()).id).toBe(first.id);
     h.now.mockReturnValue(NOW + HOUR);
@@ -233,7 +231,6 @@ describe("POST /api/v1/statuses", () => {
     const accepted = await posting(h, token, { status: "\ufeff" });
     expect(accepted.status).toBe(200);
     expect(await sql(h.store, "SELECT source_text FROM statuses")).toEqual([{ source_text: "\ufeff" }]);
-    // An edit to U+0085 alone is blank too.
     const id = (accepted.body as { id: string }).id;
     expect(await posting(h, token, { status: "\u0085" }, { method: "PUT", path: `/api/v1/statuses/${id}` })).toEqual({
       status: 422,
@@ -241,12 +238,10 @@ describe("POST /api/v1/statuses", () => {
     });
   });
 
-  // StatusesController#set_thread and #set_quoted_status run before the create action: a status replied to or quoted
-  // that is missing, or hidden from the poster, answers 404 before any 422 and before the Idempotency-Key is looked up.
+  // Mastodon's StatusesController#set_thread and #set_quoted_status run before the create action.
   describe("the status replied to or quoted comes first (StatusesController before_actions)", () => {
     const REPLY_404 = { status: 404, body: { error: "The post you are trying to reply to does not appear to exist." } };
     const QUOTE_404 = { status: 404, body: { error: "The post you are trying to quote does not appear to exist." } };
-    // One body for each 422 the Worker answers before calling the Store.
     const REFUSED: Record<string, unknown>[] = [
       { status: "x".repeat(501) },
       { status: "x", visibility: "everyone" },
@@ -320,9 +315,7 @@ describe("POST /api/v1/statuses", () => {
       expect(await calls({ status: "x".repeat(501) })).toEqual({ status: 422, calls: [] });
     });
 
-    // The Store's readonly maintenance refuses a write operation (503) and serves a read: a post the Worker refuses
-    // still answers its 404 or 422, as Mastodon would; a post it would accept is refused, whatever its targets. (The
-    // env's MAINTENANCE=readonly answers every POST 503 in the Worker's gate, app/gate.ts.)
+    // As Mastodon would; the env's MAINTENANCE=readonly answers every POST 503 in the Worker's gate (app/gate.ts).
     it("answers the targets of a refused post in the Store's readonly maintenance", async () => {
       const h = await community(["alice"]);
       const { alice } = h.users;
@@ -340,7 +333,7 @@ describe("POST /api/v1/statuses", () => {
     });
   });
 
-  // Stored text has U+0000 removed (src/platform/stored-bounds.ts storedText), so text of only U+0000 is blank.
+  // src/platform/stored-bounds.ts storedText.
   it("refuses a post or an edit whose text is only U+0000 as blank", async () => {
     const h = await community(["alice"]);
     const { token } = h.users.alice;
@@ -373,7 +366,6 @@ describe("POST /api/v1/statuses", () => {
       bearer(h.users.alice.token, json({ status: "x".repeat(MAX_RAW_LENGTH - 5), spoiler_text: "y".repeat(6) })),
     );
     expect(spoiler.status).toBe(422);
-    // Exactly at the bound: 10 URLs filling 10,000 code units.
     const joined = Array.from({ length: 10 }, () => url(979)).join(" ");
     const atCap = joined + "x".repeat(MAX_RAW_LENGTH - joined.length);
     expect(atCap.length).toBe(MAX_RAW_LENGTH);
@@ -388,20 +380,18 @@ describe("POST /api/v1/statuses", () => {
   it("handles the worst case at the bound within a generous time", async () => {
     const h = await community(["alice"]);
     await remoteAccount(h.store, "u", `${"d".repeat(40)}.example`);
-    // Many long-domain mentions, hashtags and URLs, mixed, up to the bound.
     const unit = `@u@${"d".repeat(40)}.example #t${"a".repeat(20)} https://example.com/${"q".repeat(40)} `;
     const worst = unit.repeat(Math.floor(MAX_RAW_LENGTH / unit.length));
     const longUrls = Array.from({ length: 20 }, () => `https://example.com/${"r".repeat(470)}`).join(" ");
     const started = Date.now();
-    // The first is refused by its counted length after parsing; the second is accepted. Each request awaits Store
-    // I/O, so the clock has advanced by the time it returns.
+    // Each request awaits Store I/O, so the clock has advanced by the time it returns.
     expect((await h.request("/api/v1/statuses", bearer(h.users.alice.token, json({ status: worst })))).status).toBe(
       422,
     );
     expect((await h.request("/api/v1/statuses", bearer(h.users.alice.token, json({ status: longUrls })))).status).toBe(
       200,
     );
-    // The same as a blank text's warning, which the Store counts as the text it becomes, on a post and an edit.
+    // The Store counts a blank text's warning as the text it becomes.
     const edited = await post(h, h.users.alice, { status: "edited" });
     for (const [warning, status] of [
       [worst, 422],
@@ -426,7 +416,6 @@ describe("POST /api/v1/statuses", () => {
       status: 422,
       body: { error: "Validation failed: Text character limit of 500 exceeded" },
     });
-    // A blank text counts nothing beside the warning of a quote, which keeps both as sent.
     const quoted = await post(h, alice, { status: "quote me" });
     const quote = await posting(h, alice.token, {
       status: " ".repeat(10),
@@ -478,7 +467,7 @@ describe("POST /api/v1/statuses", () => {
       status: "",
       media_ids: ["100000000000000002", "100000000000000001"],
     });
-    // A local account's media, here without a file token (as the cutover may keep it): no remote URLs, no blurhash.
+    // The cutover may keep a local account's media without a file token.
     expect(status.media_attachments).toEqual([
       {
         id: "100000000000000002",
@@ -494,7 +483,6 @@ describe("POST /api/v1/statuses", () => {
       },
       expect.objectContaining({ id: "100000000000000001" }),
     ]);
-    // Attached media cannot be attached again.
     expect(await posting(h, h.users.alice.token, { status: "", media_ids: ["100000000000000001"] })).toEqual(
       mediaNotFound("100000000000000001"),
     );
@@ -513,8 +501,7 @@ describe("POST /api/v1/statuses", () => {
     expect(explicit).toMatchObject({ visibility: "private", language: "en", sensitive: false });
   });
 
-  // Rails' params[name]: the last value of a repeated name (Rack assigns each in turn), the query's for a name the
-  // query sends, else the body's.
+  // Rails' params[name]: the last value of a repeated name, the query's for a name the query sends, else the body's.
   it("reads a repeated or query-sent text, warning, visibility and sensitive as Rails' params[name]", async () => {
     const h = await community(["alice"]);
     const send = async (pairs: [string, string][], query = "") => {
@@ -568,8 +555,7 @@ describe("POST /api/v1/statuses", () => {
     expect([warned.spoiler_text, notSensitive.sensitive]).toEqual(["query", false]);
   });
 
-  // Status#prepare_contents strips a local status's text and warning (Ruby's String#strip: NUL, tab, LF, VT, FF, CR
-  // and space) before it is validated and stored.
+  // Mastodon's Status#prepare_contents strips with Ruby's String#strip: NUL, tab, LF, VT, FF, CR and space.
   it("strips a post's text and warning as Ruby", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -577,13 +563,12 @@ describe("POST /api/v1/statuses", () => {
     expect(status).toMatchObject({ content: "<p>hi</p>", spoiler_text: "cw", sensitive: true });
     const source = async (id: string) => (await getJson(h, `/api/v1/statuses/${id}/source`, alice.token)).body;
     expect(await source(status.id)).toMatchObject({ text: "hi", spoiler_text: "cw" });
-    // Other whitespace at the ends stays.
     const wide = await post(h, alice, { status: "\u3000hi\u00a0", spoiler_text: "\u00a0cw\u2028" });
     expect(await source(wide.id)).toMatchObject({ text: "\u3000hi\u00a0", spoiler_text: "\u00a0cw\u2028" });
   });
 
-  // PostStatusService#preprocess_attributes!: the warning as sent marks the post sensitive when present? (Rails' blank?
-  // over Unicode White_Space); Status#prepare_contents then strips it.
+  // Mastodon's PostStatusService#preprocess_attributes!: present? over Unicode White_Space, then
+  // Status#prepare_contents strips it.
   it("a blank warning neither marks the post sensitive nor stays", async () => {
     const h = await community(["alice"]);
     const cases: [string, string, boolean][] = [
@@ -598,8 +583,7 @@ describe("POST /api/v1/statuses", () => {
     }
   });
 
-  // StatusLengthValidator counts the stripped pair, on every path that counts: the Worker's check of a post or an
-  // edit, a blank text's warning taken as its text (convertedPost), and an edit's (editStatus).
+  // Mastodon's StatusLengthValidator counts the stripped pair on every path that counts.
   it("counts the length after stripping", async () => {
     const h = await community(["alice"]);
     const { token } = h.users.alice;
@@ -617,7 +601,6 @@ describe("POST /api/v1/statuses", () => {
     await accepted({ status: padded("z".repeat(500)) }, { method: "PUT", path });
     const edited = await accepted({ status: "", spoiler_text: padded("w".repeat(500)) }, { method: "PUT", path });
     expect(edited).toMatchObject({ content: `<p>${"w".repeat(500)}</p>`, spoiler_text: "" });
-    // One more character is too long.
     expect(await posting(h, token, { status: padded("x".repeat(501)) })).toEqual({
       status: 422,
       body: { error: "Validation failed: Text character limit of 500 exceeded" },
@@ -635,7 +618,6 @@ describe("POST /api/v1/statuses", () => {
   });
 });
 
-// An app of `name` and `website` registered as a client registers one, and alice's token through it.
 async function appToken(h: ApiHarness, name: string, website = ""): Promise<{ app: App; token: string }> {
   const response = await h.request(
     "/api/v1/apps",
@@ -646,14 +628,12 @@ async function appToken(h: ApiHarness, name: string, website = ""): Promise<{ ap
   return login(h, { app, email: "alice@example.com", scope: "read write follow" });
 }
 
-// The application each status of `statuses` shows, by id: absent when the key is.
 function applications(statuses: readonly Status[]): Record<string, unknown> {
   return Object.fromEntries(statuses.map((s) => [s.id, "application" in s ? s.application : "absent"]));
 }
 
-// REST::StatusSerializer's application (status_serializer.rb:24, :59-61, :183-189, Mastodon 4.5.11): a local status
-// shows the app it was posted through (its author's show_application, true by default, which Kopje has no setting
-// for), null when it names none; a remote status has no key.
+// Mastodon 4.5.11's REST::StatusSerializer (status_serializer.rb:24, :59-61, :183-189); Kopje has no show_application
+// setting.
 describe("application", () => {
   const SHOWN = { name: "Test Client", website: "https://client.test" };
 
@@ -676,7 +656,7 @@ describe("application", () => {
     const remoteBoost = await getJson<Status>(h, `/api/v1/statuses/${theirBoost}`, alice.token);
     expect(remoteBoost.body).not.toHaveProperty("application");
     expect(remoteBoost.body.reblog).toHaveProperty("application", SHOWN);
-    // A local status written before 0064_status_applications, or by a path that records no app, names none.
+    // Written before 0064_status_applications, or by a path that records no app.
     await sql(h.store, "UPDATE statuses SET application_id = NULL WHERE id = ?", status.id);
     expect((await getJson<Status>(h, `/api/v1/statuses/${status.id}`)).body).toHaveProperty("application", null);
   });
@@ -700,7 +680,6 @@ describe("application", () => {
     for (const entry of history.body) {
       expect(entry).not.toHaveProperty("application");
     }
-    // A post through the second app shows it, its website as stored.
     expect(await post(h, { id: alice.id, token: second.token }, { status: "other" })).toHaveProperty("application", {
       name: "Second",
       website: "https://second.test/home",
@@ -720,7 +699,7 @@ describe("application", () => {
 
   it("writes no app, and posts, through a client whose stored id the bound refuses", async () => {
     const h = await community(["alice"]);
-    // A converted or imported client whose id is past APP_ID_BYTES, or holds a character outside base64url.
+    // A converted or imported client.
     for (const id of ["c".repeat(65), "client*one"]) {
       await sql(
         h.store,
@@ -746,7 +725,7 @@ describe("application", () => {
   it("shows the web UI's client, which has no website", async () => {
     const h = await community(["alice"]);
     const status = await post(h, h.users.alice, { status: "hi" });
-    // The web UI's client, as signing in registers it; its sessions cannot post (WEB_SCOPES), so the status names it.
+    // WEB_SCOPES: web sessions cannot post.
     const webClient = (await startSignIn(h)).authorize.searchParams.get("client_id");
     expect(webClient).not.toBeNull();
     await sql(h.store, "UPDATE statuses SET application_id = ? WHERE id = ?", webClient, status.id);
@@ -799,23 +778,21 @@ describe("application", () => {
     const at = (limit: number) => site.padEnd(limit, "a");
     const C = "\u0001";
     const W = "𠀀";
-    // The name: APP_NAME_LIMIT code points of any width (60 escaped to six bytes each, 60 of four bytes), and no more.
+    // APP_NAME_LIMIT code points of any width.
     expect(await shown(C.repeat(APP_NAME_LIMIT), site)).toEqual({ name: C.repeat(APP_NAME_LIMIT), website: site });
     expect(await shown(W.repeat(APP_NAME_LIMIT), site)).toEqual({ name: W.repeat(APP_NAME_LIMIT), website: site });
     for (const name of [C.repeat(APP_NAME_LIMIT + 1), W.repeat(APP_NAME_LIMIT + 1), `a\u0000b`, ""]) {
       expect(await shown(name, site), JSON.stringify(name)).toBeNull();
     }
-    // Malformed bytes decode to U+FFFD: 60 of them are shown, 61 are past the code points.
+    // Malformed bytes decode to U+FFFD.
     expect(await shown(bytes(...Array.from({ length: APP_NAME_LIMIT }, () => 0xff)), site, true)).toMatchObject({
       name: "\ufffd".repeat(APP_NAME_LIMIT),
     });
     expect(await shown(bytes(...Array.from({ length: APP_NAME_LIMIT + 1 }, () => 0xff)), site, true)).toBeNull();
-    // A BLOB, which no JSON function reads, is no name; and a BLOB website is no website.
+    // A BLOB, which no JSON function reads, is no name.
     expect(await shown(bytes(0x61), site)).toBeNull();
     expect(await shown("App", bytes(0x61))).toEqual({ name: "App", website: null });
-    // The website, judged as decoded and shown as stored (isAppWebsite): blank, with a NUL, whitespace, a control,
-    // DEL or a character outside a URL's code points, not http(s), or past APP_WEBSITE_LIMIT bytes is none; exactly
-    // at the bound it is shown.
+    // isAppWebsite judges as decoded and shows as stored.
     expect(await shown("App", at(APP_WEBSITE_LIMIT))).toEqual({ name: "App", website: at(APP_WEBSITE_LIMIT) });
     const refused: [string, SqlStorageValue][] = [
       ...WEBSITE_REFUSED,
@@ -827,8 +804,7 @@ describe("application", () => {
     for (const [name, website] of refused) {
       expect(await shown("App", website), name).toEqual({ name: "App", website: null });
     }
-    // 1,026 imported bytes, 1,000 of them malformed, that decode to 3,026: past the bound as decoded, though the URL
-    // parser's serialization drops the malformed segment with the `/../` after it.
+    // The URL parser's serialization drops the malformed segment with the `/../` after it.
     const malformed = bytes(
       ...new TextEncoder().encode(site),
       ...Array.from({ length: 1000 }, () => 0xff),
@@ -836,8 +812,7 @@ describe("application", () => {
     );
     expect(malformed.byteLength).toBe(1026);
     expect(await shown("App", malformed, true)).toEqual({ name: "App", website: null });
-    // Shown as stored, unnormalized: 980 two-byte characters (1,980 bytes, which serialization would percent-encode
-    // past the bound), and a host's case.
+    // Serialization would percent-encode the two-byte characters past the bound.
     for (const website of [`${site}${"é".repeat(APP_WEBSITE_LIMIT / 2 - site.length)}`, "https://Client.TEST"]) {
       expect(await shown("App", website), website.slice(0, 40)).toEqual({ name: "App", website });
     }
@@ -892,11 +867,9 @@ describe("status reads", () => {
     const status = await post(h, h.users.alice, { status: "a <b> @nobody", spoiler_text: "cw" });
     const author = await getJson(h, `/api/v1/statuses/${status.id}/source`, h.users.alice.token);
     expect(author).toEqual({ status: 200, body: { id: status.id, text: "a <b> @nobody", spoiler_text: "cw" } });
-    // bob may see the public status, but not its source.
     expect((await getJson(h, `/api/v1/statuses/${status.id}`, h.users.bob.token)).status).toBe(200);
     expect((await getJson(h, `/api/v1/statuses/${status.id}/source`, h.users.bob.token)).status).toBe(404);
     expect((await getJson(h, `/api/v1/statuses/${status.id}/source`)).status).toBe(401);
-    // A boost has no source of its own.
     const boost = await (await act(h, h.users.bob, `/api/v1/statuses/${status.id}/reblog`)).json<Status>();
     expect((await getJson(h, `/api/v1/statuses/${boost.id}/source`, h.users.bob.token)).status).toBe(404);
   });
@@ -947,8 +920,7 @@ describe("editing", () => {
     expect(await sql(h.store, "SELECT id FROM status_edits")).toEqual([]);
   });
 
-  // UpdateStatusService and Status#prepare_contents: an edit's text and warning are stripped, and the warning as sent
-  // marks the status sensitive when present?, as a post's.
+  // Mastodon's UpdateStatusService and Status#prepare_contents.
   it("an edit strips and judges the warning the same", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -985,8 +957,8 @@ describe("editing", () => {
     expect((await getJson(h, `${path}/source`, alice.token)).body).toMatchObject({ text: "fourth", spoiler_text: "" });
   });
 
-  // UpdateStatusService: significant_changes? judges the text as sent, before Status#prepare_contents strips it on
-  // save, so surrounding whitespace alone makes an edit.
+  // Mastodon's UpdateStatusService: significant_changes? judges the text as sent, before Status#prepare_contents strips
+  // it.
   it("records an edit that differs only by surrounding whitespace, as Mastodon judges it", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1003,9 +975,7 @@ describe("editing", () => {
     expect((await getJson(h, `${path}/source`, alice.token)).body).toMatchObject({ text: "same" });
   });
 
-  // A warning a blank-text edit keeps is the stored one, compared, counted and written as stored: a warning stored
-  // with surrounding whitespace (an imported row, or one written before posts were stripped) stays, and the same
-  // request sent again changes nothing.
+  // A warning stored with surrounding whitespace: an imported row, or one written before posts were stripped.
   it("keeps a stored warning a blank-text edit keeps, and records a repeated edit once", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1023,7 +993,6 @@ describe("editing", () => {
       );
       return row;
     };
-    // The text the warning sent becomes is the stored text, and the kept warning is the stored one: no change.
     expect(await edit("same")).toEqual({ spoiler_text: " cw ", edited_at: null, edits: 0 });
     expect(await edit("same")).toEqual({ spoiler_text: " cw ", edited_at: null, edits: 0 });
     h.now.mockReturnValue(NOW + 60_000);
@@ -1041,7 +1010,6 @@ describe("editing", () => {
       `/api/v1/statuses/${status.id}`,
       bearer(alice.token, json({ status: "no mention" }, { method: "PUT" })),
     );
-    // bob was addressed: he still sees the status, but is no longer listed as mentioned.
     const seen = await getJson<Status>(h, `/api/v1/statuses/${status.id}`, bob.token);
     expect(seen.status).toBe(200);
     expect(seen.body.mentions).toEqual([]);
@@ -1063,8 +1031,8 @@ describe("editing", () => {
     expect(body.map((n) => [n.type, n.status.content])).toEqual([["update", "<p>v3</p>"]]);
   });
 
-  // UpdateStatusService#broadcast_updates!: the update fan-out notifies every active mention without a kept
-  // notification (notifyEdited; fan_out_on_write_service.rb:68-75, local_notification_worker.rb:15-16 in v4.7.5).
+  // Mastodon v4.7.5's UpdateStatusService#broadcast_updates! (fan_out_on_write_service.rb:68-75,
+  // local_notification_worker.rb:15-16).
   describe("an edit's mention notifications", () => {
     const mentionsOf = (h: ApiHarness, user: User) =>
       sql<{ id: string }>(
@@ -1117,11 +1085,10 @@ describe("editing", () => {
     });
   });
 
-  // Api::V1::StatusesController#update finds the status among the caller's own before UpdateStatusService validates
-  // anything: a status that is missing or not the caller's own answers 404 before any 422.
+  // Mastodon's Api::V1::StatusesController#update finds the status among the caller's own before UpdateStatusService
+  // validates anything.
   describe("the edited status comes first (StatusesController#update)", () => {
     const NOT_FOUND = { status: 404, body: { error: "Record not found" } };
-    // One body for each 422 the Worker answers before calling the Store.
     const REFUSED: Record<string, unknown>[] = [
       { status: "x".repeat(501) },
       { status: "x", media_ids: ["1", "2", "3", "4", "5"] },
@@ -1149,8 +1116,7 @@ describe("editing", () => {
       expect(await sql(h.store, "SELECT id FROM status_edits")).toEqual([]);
     });
 
-    // StatusPolicy#update? lets the owner of a boost through, so the Worker's 422 stands; an edit that passes them is
-    // refused by editStatus, which edits no boost (404).
+    // Mastodon's StatusPolicy#update? lets the owner of a boost through.
     it("answers the caller's own boost the Worker's 422, and a valid edit of it 404", async () => {
       const h = await community(["alice", "bob"]);
       const { alice, bob } = h.users;
@@ -1182,8 +1148,7 @@ describe("editing", () => {
       expect(await calls("123", { status: "x".repeat(501) })).toEqual({ status: 404, calls: ["editTarget"] });
     });
 
-    // The Store's readonly maintenance refuses a write operation (503) and serves a read: an edit the Worker refuses
-    // still answers its 404 or 422, as Mastodon would; an edit it would accept is refused.
+    // As Mastodon would.
     it("answers the status of a refused edit in the Store's readonly maintenance", async () => {
       const h = await community(["alice"]);
       const { alice } = h.users;
@@ -1220,15 +1185,12 @@ describe("deleting", () => {
     expect(deleted).not.toHaveProperty("content");
     expect((await getJson(h, `/api/v1/statuses/${status.id}`)).status).toBe(404);
     expect(await sql(h.store, "SELECT status_id FROM media_attachments")).toEqual([{ status_id: null }]);
-    // Its author's count drops at once; its job removes the rest.
     expect((await getJson<{ statuses_count: number }>(h, `/api/v1/accounts/${alice.id}`)).body.statuses_count).toBe(0);
     await settle(h.store);
-    // The boost, the favourite and the notifications went with it; the counters follow.
     expect(await sql(h.store, "SELECT id FROM statuses")).toEqual([]);
     expect(await sql(h.store, "SELECT id FROM notifications")).toEqual([]);
     const account = await getJson<{ statuses_count: number }>(h, `/api/v1/accounts/${bob.id}`);
     expect(account.body.statuses_count).toBe(0);
-    // Only the author can delete.
     const again = await post(h, alice, { status: "mine" });
     expect((await h.request(`/api/v1/statuses/${again.id}`, bearer(bob.token, { method: "DELETE" }))).status).toBe(404);
   });
@@ -1264,7 +1226,6 @@ describe("favourite, reblog, bookmark", () => {
     });
     const second = await (await act(h, bob, `/api/v1/statuses/${status.id}/reblog`)).json<Status>();
     expect(second.id).toBe(first.id);
-    // Acting on the boost acts on the original.
     const viaBoost = await (await act(h, bob, `/api/v1/statuses/${first.id}/favourite`)).json<Status>();
     expect(viaBoost).toMatchObject({ id: status.id, favourited: true });
     const who = await getJson<{ id: string }[]>(h, `/api/v1/statuses/${status.id}/reblogged_by`);
@@ -1275,7 +1236,7 @@ describe("favourite, reblog, bookmark", () => {
   });
 
   // Mastodon renders these without a relationships presenter, so Account::Interactions reads status.proper; with one
-  // (timelines, notifications) its maps are keyed by the boost's id.
+  // its maps are keyed by the boost's id.
   it("shows a boost answered on its own with its original's flags, and its own elsewhere", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -1300,8 +1261,7 @@ describe("favourite, reblog, bookmark", () => {
       bearer(bob.token, json({ quote_approval_policy: "nobody" }, { method: "PUT" })),
     );
     expect(await policy.json()).toMatchObject({ id: created.id, ...boosted });
-    // Presented with relationships: the boost's own flags, its original's under `reblog`. The notification is
-    // import-shaped, so the notifications' presentation of a boost is reached.
+    // Import-shaped, so the notifications' presentation of a boost is reached.
     await importedNotification(h.store, bob.id, alice.id, created.id);
     const elsewhere = { ...own, reblog: { id: status.id, ...original } };
     for (const path of ["/api/v1/timelines/home", `/api/v1/accounts/${bob.id}/statuses`]) {
@@ -1316,20 +1276,19 @@ describe("favourite, reblog, bookmark", () => {
     type Grouped = { statuses: Status[]; notification_groups: { group_key: string }[] };
     const grouped = await getJson<Grouped>(h, "/api/v2/notifications", bob.token);
     expect(grouped.body.statuses).toMatchObject([{ id: created.id, ...elsewhere }]);
-    // A notification shown alone (v1 and v2 show) is rendered without relationships: its original's flags.
+    // Rendered without relationships.
     const notificationId = notifications.body[0]!.id;
     const shown = await getJson<{ status: Status }>(h, `/api/v1/notifications/${notificationId}`, bob.token);
     expect(shown.body.status).toMatchObject(boosted);
     const groupKey = grouped.body.notification_groups[0]!.group_key;
     const group = await getJson<Grouped>(h, `/api/v2/notifications/${groupKey}`, bob.token);
     expect(group.body.statuses).toMatchObject([{ id: created.id, ...boosted }]);
-    // Deleting the boost answers with it as it was, before the withdrawal.
+    // As it was, before the withdrawal.
     const deleted = await h.request(`/api/v1/statuses/${created.id}`, bearer(bob.token, { method: "DELETE" }));
     expect(await deleted.json()).toMatchObject({ id: created.id, ...boosted });
   });
 
-  // NotificationRequestsController#show renders without relationships (index passes them). The request is
-  // import-shaped: Kopje's requests name the mention that filtered them.
+  // Mastodon's NotificationRequestsController#show renders without relationships (index passes them).
   it("shows a request's last status, a boost, with its original's flags, and its own in the list", async () => {
     const h = await community(["alice", "bob", "carol"]);
     const { alice, bob, carol } = h.users;
@@ -1408,8 +1367,7 @@ describe("outbound intents", () => {
     expect(activities.map((a) => a.activity.type)).toEqual(["Create", "Update", "Delete"]);
     for (const { signer, activity, audience } of activities) {
       expect(signer).toBe(alice.id);
-      // Never the followers, never Public: only carol, who stays addressed after the edit removed her mention. The
-      // Delete names the status instead, whose mentions it reaches when its job stages it.
+      // The Delete names the status, whose mentions it reaches when its job stages it.
       expect(audience).toEqual(
         activity.type === "Delete"
           ? { followers: false, accounts: [], status: direct.id }
@@ -1418,8 +1376,6 @@ describe("outbound intents", () => {
       expect(JSON.stringify(activity)).not.toContain("#Public");
       expect(JSON.stringify(activity)).not.toContain("/followers");
     }
-    // Its job stages carol's copy of her own (she is mentioned silently now), and the inboxes the Create and the Update
-    // went to.
     await settle(h.store);
     expect(
       await sql(
@@ -1484,10 +1440,7 @@ describe("outbound intents", () => {
     expect(activities[2]?.activity).toMatchObject({ type: "Announce", object: "https://remote.example/n/1" });
   });
 
-  // Content and activities are stored and federated, so their links are on the author's origin whatever host the
-  // request reached (ID-5); only the API answer is built on the request's. The API answers only on the stored domain
-  // (WEB-6), so the domain is changed by hand here (/admin/config) to put the request on another origin than the
-  // author's.
+  // ID-5, WEB-6: the API answers only on the stored domain, so the domain is changed by hand here.
   it("stores and federates links on the author's origin when the request reaches another host (ID-5)", async () => {
     const h = await community(["alice", "bob"]);
     const { alice } = h.users;
@@ -1557,7 +1510,6 @@ describe("review regressions", () => {
     expect(await sql(h.store, "SELECT id FROM notifications WHERE type = 'mention'")).toHaveLength(1);
     expect((await outbound(h.store)).filter((o) => o.activity.type === "Create")).toHaveLength(2);
     expect((await getJson<{ statuses_count: number }>(h, `/api/v1/accounts/${alice.id}`)).body.statuses_count).toBe(2);
-    // Expired, the same key posts anew for each account, and each account's key moves to its new status.
     h.now.mockReturnValue(NOW + HOUR);
     const later = await (await send(alice.token, `${prefix}a`, "later")).json<Status>();
     const bobLater = await (await send(bob.token, `${prefix}a`, "bob later")).json<Status>();
@@ -1616,7 +1568,6 @@ describe("review regressions", () => {
     expect(await sql(h.store, "SELECT description FROM media_attachments WHERE id = '100000000000000002'")).toEqual([
       { description: "old" },
     ]);
-    // Form encoding works too, and a too-long description is refused, whatever its plane.
     for (const description of OVERLONG_DESCRIPTIONS) {
       const tooLong = await h.request(
         `/api/v1/statuses/${status.id}`,
@@ -1644,10 +1595,8 @@ describe("review regressions", () => {
     ]);
   });
 
-  // C4.5 (#1565): a later edit that changes only a focus is an edit, and its Update carries the new focalPoint (read
-  // after the edit's write) with its later updated, which Mastodon applies as an explicit update
-  // (process_status_update_service.rb:30). Two edits in one millisecond carry the same updated (edited_at is a
-  // millisecond time), a limit this test does not cover.
+  // Mastodon applies it as an explicit update (process_status_update_service.rb:30). Two edits in one millisecond carry
+  // the same updated, a limit this test does not cover.
   it("sends an Update with the new focalPoint when a later edit changes only a focus", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1679,9 +1628,8 @@ describe("review regressions", () => {
     ]);
   });
 
-  // MediaAttachment::MAX_DESCRIPTION_LENGTH in code points on an edit's media_attributes: four descriptions of that
-  // many four-byte code points fit API_BODY_LIMIT even sent with every character `\u`-escaped (a surrogate pair, 12
-  // bytes), beside the text at its raw bound escaped the same; one code point more is refused and changes nothing.
+  // Mastodon's MediaAttachment::MAX_DESCRIPTION_LENGTH: four such descriptions, every character `\u`-escaped, fit
+  // API_BODY_LIMIT beside the text at its raw bound.
   it("takes four of the longest descriptions in one edit, every character escaped, and refuses a longer one", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1696,7 +1644,7 @@ describe("review regressions", () => {
     }
     const status = await post(h, alice, { status: "pic", media_ids: ids });
     const longest = "\u{1F600}".repeat(MAX_MEDIA_DESCRIPTION_LENGTH);
-    // Three URLs padded with '&': MAX_RAW_LENGTH code units, 71 counted characters.
+    // MAX_RAW_LENGTH code units, 71 counted characters.
     const url = (length: number) => "https://example.com/".padEnd(length, "&");
     const text = [url(3332), url(3333), url(3333)].join(" ");
     expect(text.length).toBe(MAX_RAW_LENGTH);
@@ -1789,7 +1737,6 @@ describe("review regressions", () => {
     const status = await post(h, alice, { status: "@bob secret", visibility: "direct" });
     const edited = await put(h, alice.token, status.id, { status: "@bob @carol @dave@remote.example harmless" });
     const body = await edited.json<Status>();
-    // The new mentions are links, but not mentions of the status.
     expect(body.content).toContain("@<span>carol</span>");
     expect(body.mentions.map((m) => m.id)).toEqual([bob.id]);
     for (const path of ["", "/history", "/context"]) {
@@ -1828,7 +1775,6 @@ describe("review regressions", () => {
     const gone = await response.json<Status>();
     expect(gone).toMatchObject({ id: second.id, reblog: null });
     expect(JSON.stringify(gone)).not.toContain("hidden");
-    // Withdrawn at once, and deleted by its job.
     expect(await sql(h.store, "SELECT withdrawn FROM statuses WHERE id = ?", second.id)).toEqual([{ withdrawn: 1 }]);
     await settle(h.store);
     expect(await sql(h.store, "SELECT id FROM statuses WHERE id = ?", second.id)).toEqual([]);
@@ -1879,7 +1825,7 @@ describe("edits never widen a non-public audience", () => {
         id = (await post(h, alice, { status: "@carol@remote.example @bob secret", visibility: "private" })).id;
         await createsInFlight(h.store);
       } else {
-        // A limited status (silent recipient) is not something the API posts; write it as an inbound one would be.
+        // The API posts no limited status.
         id = await seedStatus(h.store, {
           accountId: alice.id,
           visibility: "limited",
@@ -1887,7 +1833,7 @@ describe("edits never widen a non-public audience", () => {
           mentions: [{ accountId: carol }, { accountId: bob.id, silent: true }],
         });
         await remoteFollows(h.store, carol, alice.id);
-        // remote.example has it already, as if its Create had been delivered.
+        // As if its Create had been delivered.
         await sql(
           h.store,
           "INSERT INTO outbound_receipts (status_id, inbox_url, account_id, delivered_at) VALUES (?, 'https://remote.example/inbox', ?, 0)",
@@ -1902,7 +1848,6 @@ describe("edits never widen a non-public audience", () => {
       expect(edited.status).toBe(200);
       const updates = (await outbound(h.store)).filter((o) => o.activity.type === "Update");
       expect(updates).toHaveLength(1);
-      // Followers only for private; the addressed accounts as before, never dave or erin.
       const expected = {
         followers: visibility === "private",
         accounts: [carol, bob.id].toSorted(),
@@ -1910,7 +1855,6 @@ describe("edits never widen a non-public audience", () => {
       expect({ ...updates[0]?.audience, accounts: [...(updates[0]?.audience.accounts ?? [])].toSorted() }).toEqual(
         expected,
       );
-      // The new mentions are only linked in the content: they are not addressed or tagged.
       const activity = updates[0]?.activity as { to: string[]; cc: string[]; object: { tag: { href: string }[] } };
       const addressed = [...activity.to, ...activity.cc, ...activity.object.tag.map((t) => t.href)];
       expect(addressed.filter((uri) => uri.includes("erin") || uri.includes("/dave"))).toEqual([]);
@@ -1943,8 +1887,8 @@ describe("reblogged_by pages after filtering", () => {
   });
 });
 
-// PostStatusService#preprocess_attributes!: a blank text with a content warning, quoting nothing, takes the warning
-// as its text (the quote case: test/quote-authoring.test.ts; scheduling: test/scheduled-statuses.test.ts).
+// Mastodon's PostStatusService#preprocess_attributes! (the quote case: test/quote-authoring.test.ts; scheduling:
+// test/scheduled-statuses.test.ts).
 describe("a blank text with a content warning", () => {
   type Source = { text: string; spoiler_text: string };
   const source = async (h: ApiHarness, token: string, id: string) =>
@@ -2015,14 +1959,12 @@ describe("a blank text with a content warning", () => {
     }
     expect(await sql(h.store, "SELECT count(*) AS n FROM statuses")).toEqual([{ n: 0 }]);
     expect(await sql(h.store, "SELECT count(*) AS n FROM scheduled_statuses")).toEqual([{ n: 0 }]);
-    // Within the bound, the same pair converts and posts.
     const { result } = await postPlans(h, alice.token, { ...blank, text: " ".repeat(MAX_RAW_LENGTH - 1) }, /^$/);
     expect(result).toMatchObject({ value: { status: "ok", value: { content: "<p>w</p>", spoiler_text: "" } } });
   });
 });
 
-// UpdateStatusService#update_immediate_attributes!: a blank text, on a status that quotes nothing, takes the warning
-// sent as its text and the status keeps its own (the quote case: test/quote-authoring.test.ts).
+// Mastodon's UpdateStatusService#update_immediate_attributes! (the quote case: test/quote-authoring.test.ts).
 describe("an edit to a blank text", () => {
   type Shown = { text: string; spoiler_text: string; sensitive: boolean };
   const MEDIA = "100000000000000001";
@@ -2054,13 +1996,11 @@ describe("an edit to a blank text", () => {
     const a = await post(h, alice, { status: "a", spoiler_text: "old" });
     expect((await put(a.id, { status: "", spoiler_text: "new" })).status).toBe(200);
     expect(await shown(a.id)).toEqual({ text: "new", spoiler_text: "old", sensitive: false });
-    // The written pair is the stored one: nothing changes and no version is recorded.
     const recorded = await versions(a.id);
     expect((await put(a.id, { status: "", spoiler_text: "new" })).status).toBe(200);
     expect(await versions(a.id)).toBe(recorded);
     expect((await put(a.id, { status: "", spoiler_text: "new", sensitive: true })).status).toBe(200);
     expect(await shown(a.id)).toEqual({ text: "new", spoiler_text: "old", sensitive: true });
-    // No warning sent: the text is blank, and needs media.
     expect(await put(a.id, { status: "" })).toEqual({
       status: 422,
       body: { error: "Validation failed: Text can't be blank" },
@@ -2074,7 +2014,6 @@ describe("an edit to a blank text", () => {
     const earlier = await post(h, alice, { status: "x", spoiler_text: "nsfw", media_ids: [MEDIA] });
     await sql(h.store, "UPDATE statuses SET source_text = '', content = '' WHERE id = ?", earlier.id);
     expect(await shown(earlier.id)).toEqual({ text: "", spoiler_text: "nsfw", sensitive: true });
-    // An alt-text edit that sends the text and warning back as they are shown.
     const alt = await put(earlier.id, {
       status: "",
       spoiler_text: "nsfw",
@@ -2104,7 +2043,7 @@ describe("an edit to a blank text", () => {
     expect((await put(joined.id, { status: "", spoiler_text: "\u0301x" })).status).toBe(200);
     expect(await shown(joined.id)).toMatchObject({ text: "\u0301x", spoiler_text: "x".repeat(499) });
     expect(await put(joined.id, { status: "", spoiler_text: "\u0301xy" })).toEqual(TOO_LONG);
-    // A warning sent becomes the text, its URLs counted as 23 characters.
+    // A URL counts as 23 characters.
     const plain = await post(h, alice, { status: "b" });
     const urls = Array.from({ length: 20 }, () => `https://example.com/${"r".repeat(470)}`).join(" ");
     expect((await put(plain.id, { status: "", spoiler_text: urls })).status).toBe(200);
@@ -2113,8 +2052,7 @@ describe("an edit to a blank text", () => {
       TOO_LONG,
     );
     expect(await shown(plain.id)).toMatchObject({ text: urls, spoiler_text: "" });
-    // The raw bound holds on the pair written, though its counted length passes: a kept warning of 80 graphemes in
-    // 8,080 code units beside a text of four long URLs (1,923 code units, 95 counted).
+    // A kept warning of 80 graphemes in 8,080 code units beside four long URLs (1,923 code units, 95 counted).
     const warning = `a${"\u0301".repeat(100)}`.repeat(80);
     const wide = await post(h, alice, { status: "c", spoiler_text: warning });
     const links = Array.from({ length: 4 }, () => `https://example.com/${"r".repeat(460)}`).join(" ");
@@ -2252,7 +2190,7 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
     const { token } = h.users.alice;
     await insertMedia(h, h.users.alice.id);
     await insertMedia(h, h.users.alice.id, "100000000000000002");
-    // The empty entry is no id (mastodon/statuses.ts composition), so each request has at most four.
+    // mastodon/statuses.ts composition.
     expect(await posting(h, token, { status: "x", media_ids: ["", "abc", " 12", "1_0"] })).toEqual(
       mediaNotFound("0", "12", "10"),
     );
@@ -2289,7 +2227,6 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
       status: 200,
       body: { media_attachments: [{ id: "000000000000000124" }, { id: imported }] },
     });
-    // An id of more than 18 digits names no stored row.
     expect(await posting(h, alice.token, { status: "z", media_ids: [`0${"1".repeat(19)}`] })).toEqual(
       mediaNotFound("1".repeat(19)),
     );
@@ -2318,7 +2255,6 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
       present: { origin: "https://kopje.test" },
     });
     expect(edited.result).toMatchObject({ value: { status: "ok" } });
-    // The media the edit removed stays with the status for its history, no longer shown.
     expect(await sql(h.store, "SELECT id, status_id, shown FROM media_attachments ORDER BY id")).toEqual([
       { id: ID, status_id: posted, shown: 0 },
       { id: "100000000000000002", status_id: posted, shown: 1 },
@@ -2326,7 +2262,6 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
     expect(await sql(h.store, "SELECT status_id, options FROM polls")).toEqual([
       { status_id: posted, options: JSON.stringify(["c", "d"]) },
     ]);
-    // The original version kept its media and its poll.
     const history = (
       await getJson<{ media_attachments: { id: string }[]; poll: unknown }[]>(h, `/api/v1/statuses/${posted}/history`)
     ).body;
@@ -2374,7 +2309,7 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
     await insertMedia(h, alice.id);
     const status = await post(h, alice, { status: "same", media_ids: [ID] });
     const path = `/api/v1/statuses/${status.id}`;
-    // UpdateStatusService validates the media before NoChangesSubmittedError: an edit that changes nothing else.
+    // Mastodon's UpdateStatusService validates the media before NoChangesSubmittedError.
     expect(await posting(h, alice.token, { status: "same", media_ids: [ID, "7"] }, { method: "PUT", path })).toEqual(
       mediaNotFound("7"),
     );
@@ -2383,7 +2318,7 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
     expect(removed).toMatchObject({ status: 200, body: { media_attachments: [] } });
     const again = await posting(h, alice.token, { status: "same", media_ids: [ID] }, { method: "PUT", path });
     expect(again).toMatchObject({ status: 200, body: { media_attachments: [{ id: ID }] } });
-    // A form's media_ids[]= is no id either (Mastodon answers 422 "Media 0 not found"; docs/mastodon-deviations.md).
+    // Mastodon answers 422 "Media 0 not found" (docs/mastodon-deviations.md).
     const formEdit = await h.request(
       path,
       bearer(alice.token, form({ status: "same", "media_ids[]": "" }, { method: "PUT" })),
@@ -2406,7 +2341,6 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
       return { status: response.status, body: await response.json<Status>() };
     };
     const blank = { status: 422, body: { error: "Validation failed: Text can't be blank" } };
-    // A status whose media an edit starts from, attached through a JSON list.
     let held = 0;
     const withMedia = async (text: string) => {
       const id = `2${String(++held).padStart(17, "0")}`;
@@ -2435,14 +2369,13 @@ describe("media_ids (PostStatusService#validate_media!, MEDIA-1)", () => {
         status: 200,
         body: { media_attachments: [] },
       });
-      // UpdateStatusService replaces the media, then the status has no text and no media to keep it.
+      // Mastodon's UpdateStatusService replaces the media, then the status has nothing to keep it.
       const mediaOnly = await withMedia("");
       expect(await send(init("", "PUT"), mediaOnly.path), kind).toEqual(blank);
       const kept = await getJson<Status>(h, `/api/v1/statuses${mediaOnly.path}`, alice.token);
       expect(kept.body, kind).toMatchObject({ media_attachments: [{ id: mediaOnly.id }] });
       expect(await rows(), kind).toEqual([U, V, W].map((id) => ({ id, status_id: null })));
     }
-    // The same uploads attach when sent as a form list, on a post and on an edit.
     const attached = await send(
       form([
         ["status", "list"],
@@ -2480,12 +2413,11 @@ describe("allowed_mentions (PostStatusService#safeguard_mentions!)", () => {
     expect(await posting(h, alice.token, { status: "@bob @carol hi", allowed_mentions: [bob.id] })).toEqual(
       await unexpected(h, carol.id),
     );
-    // In the order of the text, each once.
     expect(await posting(h, alice.token, { status: "@carol @bob @carol", allowed_mentions: [] })).toEqual(
       await unexpected(h, carol.id, bob.id),
     );
     expect((await posting(h, alice.token, { status: "nobody", allowed_mentions: [] })).status).toBe(200);
-    // A form's empty value lists no account either; a scalar is not the parameter (strong params drop it).
+    // Strong params drop a scalar.
     const formPost = await h.request(
       "/api/v1/statuses",
       bearer(alice.token, form({ status: "@bob form", "allowed_mentions[]": "" })),
@@ -2505,7 +2437,7 @@ describe("allowed_mentions (PostStatusService#safeguard_mentions!)", () => {
     expect((await posting(h, alice.token, { status: "@carol", allowed_mentions: [`0d${carol.id}_`] })).status).toBe(
       200,
     );
-    // Ids above 2^53: a neighbour that a JS number would confuse with carol's id is another id.
+    // A JS number would confuse these neighbours with carol's id.
     const near = [1n, -1n, 2n, -2n, 3n, -3n, 4n, -4n, 5n, -5n, 6n, -6n, 7n, -7n, 8n, -8n];
     const neighbour = near.map((d) => String(BigInt(carol.id) + d)).find((id) => Number(id) === Number(carol.id));
     if (neighbour === undefined) {
@@ -2546,11 +2478,9 @@ describe("allowed_mentions (PostStatusService#safeguard_mentions!)", () => {
       new Date(NOW).toISOString(),
       carol.id,
     );
-    // Not counted: an unknown account (the mention stays text), a blocked and a suspended account.
     expect(
       (await posting(h, alice.token, { status: "@x@unknown.example @bob @carol", allowed_mentions: [] })).status,
     ).toBe(200);
-    // Counted: oneself and a known remote account.
     expect(await posting(h, alice.token, { status: "@alice @rem@far.example", allowed_mentions: [] })).toEqual(
       await unexpected(h, alice.id, remote),
     );
@@ -2594,15 +2524,12 @@ describe("allowed_mentions (PostStatusService#safeguard_mentions!)", () => {
     }).toEqual(before);
     expect(await sql(h.store, "SELECT id FROM notifications WHERE type = 'mention'")).toEqual([]);
     expect(await sql(h.store, "SELECT status_id FROM media_attachments")).toEqual([{ status_id: null }]);
-    // A repeated Idempotency-Key is answered first.
     const headers = { "idempotency-key": "mentions-key" };
     const first = await posting(h, alice.token, { status: "keyed" }, { headers });
     expect(await posting(h, alice.token, { status: "@bob", allowed_mentions: [] }, { headers })).toEqual(first);
   });
 });
 
-// The plans and rows read of the statements a postStatus run makes whose SQL matches `pattern`, each as EXPLAIN QUERY
-// PLAN shows the production statement with its parameters.
 async function postPlans(
   h: Pick<ApiHarness, "store">,
   token: string,
@@ -2628,7 +2555,6 @@ describe("Idempotency-Key reads and releases through the unique indexes (RES-7)"
     const h = await community(["alice"]);
     const { alice } = h.users;
     await sql(h.store, "ANALYZE");
-    // Many expired keyed statuses and scheduled statuses of the account, and one of each with the key.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 5000 - 1)
@@ -2734,7 +2660,6 @@ describe("posting and batch reads with stale statistics (RES-7)", () => {
     const { before, after } = await staleStatistics(h, {
       capture: (phase) => (phase === "before" ? run(0) : run(4)),
       grow: async () => {
-        // Other accounts, and many uploads of the author's not in the post.
         await remoteAccounts(h, 100, 200);
         await uploads(20_000);
       },
@@ -2745,8 +2670,7 @@ describe("posting and batch reads with stale statistics (RES-7)", () => {
     expect(after.scheduled.result).toMatchObject({ status: "ok", value: { status: "scheduled" } });
     for (const name of ["now", "scheduled"] as const) {
       const plans = after[name].plans;
-      // The mentions, resolved for each text that names them, then the given media attached or held; a schedule's
-      // trial attaches them first, rolled back (statuses.ts trialPost).
+      // A schedule's trial attaches them first, rolled back (statuses.ts trialPost).
       const writes = name === "scheduled" ? 2 : 1;
       for (const { query, plan } of plans.slice(-writes)) {
         expect(query, name).toMatch(/^UPDATE/);
@@ -2839,7 +2763,6 @@ describe("video and audio in a new post (#1828 P10, decision C9)", () => {
       status: 422,
       body: IMAGES_AND_VIDEO,
     });
-    // One file sent twice is one file.
     expect(await postAs(w2, { status: "x", media_ids: [audio.id, audio.id] })).toMatchObject({
       status: 200,
       body: { media_attachments: [{ id: audio.id, type: "audio" }] },
@@ -2867,7 +2790,6 @@ describe("video and audio in a new post (#1828 P10, decision C9)", () => {
     for (const id of [staging.id, reservation, bobs.id]) {
       expect(await postAs(w, { status: "x", media_ids: [id] })).toEqual(mediaNotFound(id));
     }
-    // bob's own post finds his upload still processing.
     expect(await postAs(w, { status: "x", media_ids: [bobs.id] }, "bob")).toEqual({ status: 422, body: NOT_READY });
   });
 });

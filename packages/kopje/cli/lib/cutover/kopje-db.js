@@ -37,7 +37,6 @@ export function migrationRecords() {
 }
 
 /**
- * An empty database with the Store's schema and bookkeeping tables (as the Store kernel creates them).
  * @param {string} [path]
  */
 export function createKopjeDatabase(path = ":memory:") {
@@ -59,7 +58,6 @@ export function createKopjeDatabase(path = ":memory:") {
 export { MAX_PROFILE_UPDATES };
 
 /**
- * The dump catalog of a database, by the Store's readCatalog over a SqlStorage-shaped view of node:sqlite.
  * @param {DatabaseSync} db
  * @returns {TableSpec[]}
  */
@@ -72,7 +70,6 @@ export function readCatalog(db) {
 }
 
 /**
- * Rows of a table in its dump order, as canonical literals of the selected columns.
  * @param {DatabaseSync} db
  * @param {TableSpec} spec
  * @param {string[]} selected
@@ -109,7 +106,6 @@ function* scan(db, spec, selected, filter) {
 const encoder = new TextEncoder();
 
 /**
- * Writes the database as a Kopje dump to `path` and returns the trailer.
  * @param {DatabaseSync} db
  * @param {{ path: string, catalog: TableSpec[], migrations: { name: string, checksum: string }[], createdAt: string,
  *   source: { build: string, version: string } }} options
@@ -178,8 +174,6 @@ export function writeDump(db, { path, catalog, migrations, createdAt, source }) 
 }
 
 /**
- * Executes a dump's statements against a database with the Kopje schema (a dump is a valid SQLite script for one).
- * Used to inspect a converted dump locally and, in tests, to change one and dump it again.
  * @param {DatabaseSync} db
  * @param {string} text
  */

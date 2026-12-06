@@ -1,8 +1,6 @@
 import { vi } from "vitest";
 
-// max_retries of the kopje consumer in wrangler.jsonc.
 export const MAX_RETRIES = 100;
-// Queues reject a message over 128 KB. Counted in decimal kilobytes to stay on the safe side.
 export const MESSAGE_LIMIT = 128_000;
 
 type Stored = { id: string; body: unknown; timestamp: Date; attempts: number; retries: number; delaySeconds: number };
@@ -30,9 +28,6 @@ export function v8SizeEstimate(value: unknown): number {
   return header;
 }
 
-// An in-memory Queue with the platform's limits: messages must be structured-cloneable and fit MESSAGE_LIMIT, a
-// retry counts against MAX_RETRIES and a message past it is dropped, and a batch whose handler returns acks every
-// message it did not retry.
 export class QueueSim {
   pending: Stored[] = [];
   dropped: Stored[] = [];
@@ -56,8 +51,6 @@ export class QueueSim {
     return Promise.resolve();
   });
 
-  // The backlog as Queues reports it: every message not yet acknowledged counts in the bytes, but a delayed one is
-  // left out of the count.
   metrics(): Promise<QueueMetrics> {
     const backlogBytes = this.pending.reduce((sum, m) => sum + v8SizeEstimate(m.body), 0);
     const backlogCount = this.pending.filter((m) => m.delaySeconds === 0).length;
@@ -68,14 +61,11 @@ export class QueueSim {
     return { send: this.send, metrics: () => this.metrics() } as unknown as Queue;
   }
 
-  // Delivers everything pending as one batch, ignoring delays; with `ready`, only the messages sent without a delay
-  // (the delayed ones stay pending, as they would until their delay passes).
   async deliver(handler: (batch: MessageBatch) => Promise<void> | void, { ready = false } = {}): Promise<void> {
     const stored = ready ? this.pending.filter((m) => m.delaySeconds === 0) : this.pending.splice(0);
     if (ready) {
       this.pending = this.pending.filter((m) => m.delaySeconds !== 0);
     }
-    // A retry keeps the delay it was given (the consumer has no default retry delay, so none means immediate).
     const outcome = new Map<string, "ack" | { delaySeconds: number }>();
     const settle = (id: string, value: "ack" | { delaySeconds: number }) => {
       if (!outcome.has(id)) {

@@ -55,10 +55,7 @@ import {
 import { quoting, serveStamp } from "./quote-helpers";
 import { seedReceipts } from "./status-helpers";
 
-// Inbound statuses' boundaries and orderings: the Update watermark, retractions at the cap, Undo of a Like
-// stored under another id, the deletion job's per-batch budget and its interplay with an actor's purge, the wrapper
-// audience of boosts, bounds at their limits, contexts past the JSON bounds, the Store's request rounds, search
-// without a valid token, and the canonical WebFinger domain. Test names cite the invariants.
+// Test names cite the invariants.
 
 const at = (minutes: number) => new Date(Date.parse("2026-10-11T12:00:00Z") + minutes * 60_000).toISOString();
 
@@ -103,17 +100,14 @@ describe("ID-7: the Update watermark", () => {
     const ahead = new Date(NOW + 10 * 60_000).toISOString();
     const edit = update(bob, { ...note, content: "<p>ahead</p>" }, ahead);
     const version = () => sql(t.store, "SELECT remote_version AS v FROM statuses WHERE id = ?", id);
-    // More than five minutes ahead: nothing changes, no history.
     expect(await t.post(bob, edit)).toBe(202);
     expect((await statusRow(t.store, note.id))?.content).toBe(note.content);
     expect(await sql(t.store, "SELECT * FROM status_edits")).toEqual([]);
     expect(await version()).toEqual([{ v: "2026-10-11T12:00:00.000Z" }]);
-    // Once the clock is within the skew, it applies, stored as written.
     clock.now = NOW + 6 * 60_000;
     expect(await t.post(bob, edit)).toBe(202);
     expect((await statusRow(t.store, note.id))?.content).toBe("<p>ahead</p>");
     expect(await version()).toEqual([{ v: ahead }]);
-    // An older version, and the same one replayed as the clock moves on, change nothing.
     clock.now = NOW + 7 * 60_000;
     await t.post(bob, update(bob, { ...note, content: "<p>older</p>" }, new Date(NOW + 9 * 60_000).toISOString()));
     clock.now = NOW + 60 * 60_000;
@@ -157,8 +151,6 @@ describe("ID-7: an Update that names no version, of an edited status", () => {
     { type: "Note", name: "dogs", replies: { type: "Collection", totalItems: 0 } },
   ];
 
-  // bob's poll quoting carol's status with an accepted stamp, tagging alice; dave follows bob. With `edited`, bob's
-  // significant edit (version at(60)) is applied, which sets edited_at. Then dave boosts it.
   async function world(edited: boolean) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -204,8 +196,6 @@ describe("ID-7: an Update that names no version, of an edited status", () => {
     return { t, bob, note, stamp, state };
   }
 
-  // bob's Update of `note` with new counts, a quote policy and a new stamp, naming no `updated`: a delivered poll
-  // Update of a status never edited, or a peer's cached copy of `note` from before its edit.
   const unversioned = (bob: TestActor, note: Note, stamp: string) => {
     const activity = update(bob, note, at(0));
     return {
@@ -228,7 +218,6 @@ describe("ID-7: an Update that names no version, of an edited status", () => {
     expect(await state()).toEqual(before);
   });
 
-  // The branch ran: the same Update of a status never edited is the implicit update.
   it("refreshes a status never edited: the counts, the policy and the stamp, which notifies the booster", async () => {
     const { t, bob, note, stamp, state } = await world(false);
     const before = (await state())[0]!;
@@ -285,7 +274,6 @@ describe("RES-2: remote times outside the stored form", () => {
     const note = mastodonNote(bob, { published: "-000001-06-01T00:00:00Z" });
     expect(await t.post(bob, create(bob, note))).toBe(202);
     expect(await statusRow(t.store, note.id)).toMatchObject({ published_at: arrival, edited_at: null });
-    // A newer version that is still before year 0: the edit applies, at its arrival.
     const edit = update(bob, { ...note, content: "<p>edited</p>" }, "-000001-07-01T00:00:00Z");
     expect(await t.post(bob, edit)).toBe(202);
     expect(await statusRow(t.store, note.id)).toMatchObject({ content: "<p>edited</p>", edited_at: arrival });
@@ -297,8 +285,7 @@ describe("RES-2: remote times outside the stored form", () => {
     ]);
   });
 
-  // ID-7: the Update watermark reads the stored versions as stored, not the times a read presents (which fall back on
-  // the arrival): a stored time before year 0 is older than any version, as it always was.
+  // ID-7: the watermark reads the stored versions as stored, not the times a read presents.
   it("applies an Update over a stored time outside the form, which presents as its later arrival", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -335,8 +322,7 @@ describe("ID-7: retractions at the per-actor cap", () => {
     expect((await statuses(t.store)).map((s) => s.uri)).toContain(note.id);
     expect(await t.post(bob, undo(bob, { id: liked.id, type: "Like", actor: bob.uri, object: local.uri }))).toBe(503);
     expect(await sql(t.store, "SELECT uri FROM favourite_likes")).toEqual([{ uri: liked.id }]);
-    // A stored boost's Delete and an Announce's Undo at the cap: 503, the boost stays.
-    // (Storing a boost records no retraction, so it is taken at the cap.)
+    // Storing a boost records no retraction, so it is taken at the cap.
     const boost = announce(bob, local.uri);
     expect(await t.post(bob, boost)).toBe(202);
     expect(await t.post(bob, remove(bob, boost.id))).toBe(503);
@@ -344,7 +330,7 @@ describe("ID-7: retractions at the per-actor cap", () => {
       503,
     );
     expect((await statuses(t.store)).map((s) => s.uri)).toContain(boost.id);
-    // A Delete of an unknown object at the cap is answered 202 and not recorded (as documented).
+    // Not recorded, as documented.
     expect(await t.post(bob, remove(bob, `${bob.uri}/statuses/unknown`))).toBe(202);
     expect(
       await sql(t.store, "SELECT * FROM inbound_retractions WHERE target_uri = ?", `${bob.uri}/statuses/unknown`),
@@ -411,7 +397,6 @@ describe("RES-6: the deletion job", () => {
       });
       written.push(result.changes);
       if (batch === 0) {
-        // Hidden by the first batch: no content, no audience.
         expect(await statusRow(t.store, note.id)).toMatchObject({ visibility: "direct", content: "" });
         expect(await sql(t.store, "SELECT count(*) AS n FROM status_mentions WHERE status_id = ?", row.id)).toEqual([
           { n: 0 },
@@ -453,7 +438,6 @@ describe("RES-6: the deletion job", () => {
     expect(await intents()).toEqual([{ n: 1 }]);
     expect(await sql(t.store, "SELECT count(*) AS n FROM statuses WHERE id = ?", boost.id)).toEqual([{ n: 1 }]);
 
-    // The author deletes itself while the Undo is still staging.
     t.web.fail(bob.uri, 410);
     const deletion = { "@context": AS, id: `${bob.uri}#delete`, type: "Delete", actor: bob.uri, object: bob.uri };
     expect(await t.post(bob, deletion)).toBe(202);
@@ -466,7 +450,6 @@ describe("RES-6: the deletion job", () => {
       ),
     ).toEqual([{ n: 0 }]);
 
-    // The receipts go a batch at a time once the Undo is staged (as cron or the Queue would run the jobs).
     for (let round = 0; round < 100; round++) {
       if (!(await runStoreJobs(t.store, BUILD, { now: NOW })).pending) {
         break;
@@ -485,9 +468,7 @@ describe("VIS-6: the audience of a boost", () => {
     await followed(t, bob, DAVE);
     await followed(t, carol, DAVE);
     const local = await localStatus(t, { status: "public post", visibility: "public" });
-    // bob boosts it for his followers (dave): alice neither follows bob nor is addressed.
     await t.post(bob, announce(bob, local.uri, { to: [`${bob.uri}/followers`], cc: [] }));
-    // carol boosts it for her followers and addresses alice.
     await t.post(carol, announce(carol, local.uri, { to: [`${carol.uri}/followers`], cc: [ALICE_URI] }));
     const carolId = (await accountId(t.store, carol.uri))!;
     expect(await sql(t.store, "SELECT account_id, type, from_account_id FROM notifications")).toEqual([
@@ -499,7 +480,6 @@ describe("VIS-6: the audience of a boost", () => {
     ]);
     const listed = await t.api<{ type: string; account: { id: string } }[]>("/api/v1/notifications");
     expect(listed.body.map((n) => n.account.id)).toEqual([carolId]);
-    // alice follows bob now: his boost is visible to her, but no notification was written for it.
     const bobId = (await accountId(t.store, bob.uri))!;
     await sql(
       t.store,
@@ -568,9 +548,7 @@ describe("VIS-2: edits never add recipients to a direct or limited status", () =
         at(60),
       ),
     );
-    // A significant edit (its text names them) broadcasts: alice is addressed and mentioned; dave, only tagged and not
-    // following bob, is notified all the same, never limited (ProcessStatusUpdateService#update_mentions! and
-    // broadcast_updates!).
+    // Mastodon's ProcessStatusUpdateService#update_mentions! and broadcast_updates!: never limited.
     expect(await sql(t.store, "SELECT account_id, type, filtered FROM notifications ORDER BY account_id")).toEqual([
       { account_id: ALICE, type: "mention", filtered: 0 },
       { account_id: DAVE, type: "mention", filtered: 0 },
@@ -586,7 +564,6 @@ describe("RES-4: bounds at their limits", () => {
     const note = mastodonNote(bob);
     await t.post(bob, create(bob, note));
     const id = (await statusRow(t.store, note.id))!.id;
-    // One edit through the inbox (the original and v1), then history seeded up to one short of the cap.
     await t.post(bob, update(bob, { ...note, content: "<p>v1</p>" }, at(1)));
     await sql(
       t.store,
@@ -599,10 +576,8 @@ describe("RES-4: bounds at their limits", () => {
     await sql(t.store, "UPDATE statuses SET remote_version = ? WHERE id = ?", at(MAX_STATUS_EDITS - 2), id);
     const count = () => sql(t.store, "SELECT count(*) AS n FROM status_edits WHERE status_id = ?", id);
     expect(await count()).toEqual([{ n: MAX_STATUS_EDITS - 1 }]);
-    // The 100th version is kept like any other.
     await t.post(bob, update(bob, { ...note, content: `<p>v${MAX_STATUS_EDITS - 1}</p>` }, at(MAX_STATUS_EDITS - 1)));
     expect(await count()).toEqual([{ n: MAX_STATUS_EDITS }]);
-    // The 101st replaces the newest.
     await t.post(bob, update(bob, { ...note, content: "<p>latest</p>" }, at(MAX_STATUS_EDITS)));
     const history = await sql<{ content: string }>(
       t.store,
@@ -680,9 +655,7 @@ describe("RES-2: JSON-LD contexts past the JSON bounds", () => {
     "@context": Object.fromEntries(Array.from({ length: 12_000 }, (_, i) => [`t${i}`, `https://ex.example/${i}`])),
   };
 
-  // An actor's document is read by its projection, which loads no context it names (remote-actor.ts actorProjection):
-  // neither a cached one past the bounds nor a fresh one is read, and nothing is cached. The context loader's own
-  // refusal of both is test/loader-json.test.ts's.
+  // The context loader's own refusal is test/loader-json.test.ts's.
   it("reads an actor naming contexts past the bounds without loading them", async () => {
     const t = await setup();
     const cachedUrl = "https://ctx.example/cached";
@@ -803,8 +776,7 @@ describe("NET-4: search resolution fetches nothing without a valid token", () =>
         const { stub, calls, records } = countingStore(t.store);
         const h = harness(stub, {}, BUILD, { keygen: fixtureKeyGen, loader });
         const response = await h.request(path, { headers: { authorization: `Bearer ${value}` } });
-        // After the host check's domain read (WEB-6), the resolution gate ran, answered the failure and prepared
-        // nothing; no signer read, no other call.
+        // WEB-6: the host check's domain read comes first.
         expect([path, calls]).toEqual([path, ["instanceDomain", "resolutionGate"]]);
         answers.push([response.status, records[1]!.answer]);
       }
@@ -832,7 +804,6 @@ describe("ID-7: a retryable refusal commits nothing", () => {
     const note = mastodonNote(bob);
     await t.post(bob, create(bob, note));
     await retractionsAtCap(t, bob);
-    // The stored key is stale, so the Delete fetches the actor anew, whose document has changed.
     await sql(t.store, "UPDATE remote_keys SET fetched_at = 0");
     const accountsBefore = await sql(t.store, "SELECT * FROM accounts WHERE uri = ?", bob.uri);
     const keysBefore = await sql(t.store, "SELECT * FROM remote_keys");
@@ -888,14 +859,12 @@ describe("ID-6, ID-7: a deleted status is not created again by anyone", () => {
     await t.post(carol, { ...create(carol, taken), id: `${carol.uri}#create-taken` });
     await t.post(carol, update(carol, { ...taken, content: "<p>mine now</p>" }, at(60)));
     expect(await statuses(t.store)).toEqual([]);
-    // Nor as the id of a boost: carol's Announce under the deleted uri stores nothing.
     const local = await localStatus(t, { status: "boost target", visibility: "public" });
     const before = await notifications(t.store);
     await t.post(carol, { ...announce(carol, local.uri), id: note.id });
     expect((await statuses(t.store)).map((s) => s.uri)).toEqual([local.uri]);
     expect((await statusRow(t.store, local.uri))?.reblogs_count).toBe(0);
     expect(await notifications(t.store)).toEqual(before);
-    // bob's Delete of an object never seen here does not keep carol's from appearing.
     const unseen = mastodonNote(carol);
     await t.post(bob, remove(bob, unseen.id));
     await t.post(carol, create(carol, unseen));
@@ -954,7 +923,6 @@ describe("ID-7: a local boost is withdrawn once, after its deliveries are done",
     const undos = () =>
       sql(t.store, "SELECT count(*) AS n FROM outbound_activities WHERE object_uri = ? AND retracts = 1", boost.uri);
     expect(await t.post(bob, remove(bob, note.id))).toBe(202);
-    // Batches of the job finish staging the Undo; the boost stays while its receipts go.
     const staged = () =>
       sql(t.store, "SELECT staged FROM outbound_activities WHERE object_uri = ? AND retracts = 1", boost.uri);
     for (let batch = 0; batch < 20 && (await staged())[0]?.staged !== null; batch++) {
@@ -964,7 +932,7 @@ describe("ID-7: a local boost is withdrawn once, after its deliveries are done",
     }
     expect(await staged()).toEqual([{ staged: null }]);
     expect(await sql(t.store, "SELECT withdrawn FROM statuses WHERE id = ?", boost.id)).toEqual([{ withdrawn: 1 }]);
-    // Its deliveries settle and the intent goes, as dropSettledActivity removes it.
+    // As dropSettledActivity removes it.
     await sql(t.store, "DELETE FROM outbound_activities WHERE object_uri = ? AND retracts = 1", boost.uri);
     t.web.fail(bob.uri, 410);
     const deletion = { "@context": AS, id: `${bob.uri}#delete`, type: "Delete", actor: bob.uri, object: bob.uri };
@@ -991,7 +959,6 @@ describe("VIS-6: a reblog notification follows the boost’s audience when read"
     expect(listed.body).toHaveLength(1);
     const id = listed.body[0]!.id;
     expect((await t.api(`/api/v1/notifications/${id}`)).status).toBe(200);
-    // alice is no longer addressed by the boost.
     await sql(
       t.store,
       "DELETE FROM status_mentions WHERE account_id = ? AND status_id = (SELECT id FROM statuses WHERE uri = ?)",
@@ -1029,7 +996,6 @@ describe("ID-7: no boost of an author whose deletion has started", () => {
     const removed = `${bob.uri}/statuses/1`;
     expect(await sql(t.store, "SELECT uri FROM statuses WHERE uri IN (?, ?)", kept, removed)).toEqual([{ uri: kept }]);
 
-    // carol boosts the original still stored, then the one the first batch removed, which bob's server still serves.
     expect(await t.post(carol, announce(carol, kept))).toBe(202);
     t.web.serve(removed, mastodonNote(bob, { id: removed, atomUri: removed }));
     expect(await t.post(carol, announce(carol, removed))).toBe(202);

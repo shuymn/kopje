@@ -42,10 +42,7 @@ import { aliceWithFollower } from "./profile-fixtures";
 import { appToken, measuredStatements, observedSql, scopedToken } from "./read-helpers";
 import { community, follow, outbound } from "./status-helpers";
 
-// GET, PATCH and PUT /api/v1/profile (Api::V1::ProfilesController and REST::ProfileSerializer, Mastodon 4.6): the
-// token's own account as its owner edits it, read with profile, read or read:accounts and written with write or
-// write:accounts. The update takes the names update_credentials takes but source[...], and the display settings,
-// through the same path (mastodon/accounts.ts credentialsUpdate, domain/account-actions.ts applyAccountChanges).
+// Mastodon 4.6's Api::V1::ProfilesController and REST::ProfileSerializer.
 
 const ORIGIN = "https://kopje.test";
 const C = "\u0001";
@@ -71,15 +68,13 @@ async function setup(deps: Parameters<typeof aliceWithFollower>[0] = {}) {
     return { status: response.status, body: await response.json<Answer>() };
   };
   const updates = async () => (await outbound(h.store)).filter((o) => o.activity.type === "Update");
-  // The profile operation run directly, as the Store runs it for alice's token.
   const credential = async () => ({ tokenHash: await sha256Hex(alice.token), scope: "read" as const, now: NOW });
   return { h, alice, get, send, updates, credential };
 }
 
 type H = Awaited<ReturnType<typeof setup>>["h"];
 
-// 0xFF (a lead byte, unless `lead` is false) and `continuation` bytes of 0x80: one character to SQLite's length and
-// substr with the lead, and a U+FFFD for each byte once decoded.
+// One character to SQLite's length and substr with the lead, and a U+FFFD for each byte once decoded.
 function malformed(continuation: number, lead = true): ArrayBuffer {
   const value = new Uint8Array(continuation + (lead ? 1 : 0)).fill(0x80);
   if (lead) {
@@ -88,7 +83,7 @@ function malformed(continuation: number, lead = true): ArrayBuffer {
   return value.buffer;
 }
 
-// `count` featured hashtags of `account` from the `from`th, as an import holds them: ids in creation order.
+// Ids in creation order, as an import holds them.
 async function featureTags(
   h: H,
   account: string,
@@ -132,7 +127,7 @@ describe("GET /api/v1/profile", () => {
       expect(Object.keys(answer.body).toSorted(), scope).toEqual(keys);
       expect(answer.body.id).toBe(h.users.alice.id);
     }
-    // write alone is refused, and an app token as verify_credentials refuses it.
+    // As verify_credentials refuses them.
     expect((await get(await scopedToken(h, "write"))).status).toBe(403);
     const app = await appToken(h);
     const credentials = await h.request("/api/v1/accounts/verify_credentials", bearer(app));
@@ -195,7 +190,7 @@ describe("GET /api/v1/profile", () => {
       status: 200,
       body: { avatar: null, avatar_static: null, header: null, header_static: null },
     });
-    // An animated upload's still (0061_account_static_images), and an image without one.
+    // 0061_account_static_images.
     await sql(
       h.store,
       "UPDATE accounts SET avatar_url = ?, avatar_static_url = ?, header_url = ? WHERE id = ?",
@@ -226,7 +221,6 @@ describe("GET /api/v1/profile", () => {
       statuses_count: "1",
       last_status_at: "2026-10-01",
     });
-    // The featured read returns MAX_FEATURED_TAGS rows, and reads as many rows with 12 featured as with 40.
     const featuredRead = async () => {
       const { output, statements } = await measuredStatements(h, profile, {
         credential: await credential(),
@@ -244,7 +238,7 @@ describe("GET /api/v1/profile", () => {
 
   it("presents an oversized attribution import as [], reading only its projection", async () => {
     const { h, alice, get, credential } = await setup();
-    // One element of 1 MiB, which 0024's CHECK passes.
+    // 0024's CHECK passes it.
     await sql(
       h.store,
       "UPDATE local_accounts SET attribution_domains = json_array(hex(zeroblob(524288))) WHERE account_id = ?",
@@ -269,7 +263,7 @@ describe("GET /api/v1/profile", () => {
 
   it("presents an imported display name, note and descriptions of malformed bytes within their bounds", async () => {
     const { h, alice, get } = await setup();
-    // As a dump holds them: 0048's and 0097's triggers pass each value.
+    // 0048's and 0097's triggers pass each value.
     await sql(
       h.store,
       `UPDATE accounts SET display_name = CAST(?1 AS TEXT), note = CAST(?2 AS TEXT), avatar_description = CAST(?3 AS TEXT),
@@ -332,7 +326,6 @@ describe("PATCH and PUT /api/v1/profile", () => {
       fields: [{ name: "Site", value: "https://alice.example/", verified_at: null }],
     });
     expect((await get()).body).toEqual(patched.body);
-    // The Account shows the same settings.
     const account = await h.request(`/api/v1/accounts/${alice.id}`, bearer(alice.token));
     expect(await account.json()).toMatchObject({ show_media: false, show_media_replies: false, show_featured: false });
     const put = await send("PUT", {
@@ -369,7 +362,6 @@ describe("PATCH and PUT /api/v1/profile", () => {
       fields: [],
     });
     expect((await get()).body).toEqual(put.body);
-    // Absent names are kept, with a token of write alone.
     const kept = await send("PUT", { show_media: "0" }, await scopedToken(h, "write"));
     expect(kept.body).toMatchObject({ show_media: false, show_featured: true, locked: false });
   });
@@ -390,7 +382,7 @@ describe("PATCH and PUT /api/v1/profile", () => {
     expect(sent.body).toMatchObject({ avatar_static: sent.body.avatar, avatar_description: "A cat", header: null });
   });
 
-  // The data URI cases of every body type: test/profile-images.test.ts, "update_credentials: data URIs".
+  // The other body types: test/profile-images.test.ts, "update_credentials: data URIs".
   it("takes a data URI avatar in a JSON body", async () => {
     const codec = new TestCodec();
     const { send } = await setup({ images: () => codec });
@@ -402,7 +394,6 @@ describe("PATCH and PUT /api/v1/profile", () => {
 
   it("answers an invalid or under-scoped token without reading a multipart body", async () => {
     const { h } = await setup();
-    // A stream that fails the test if the handler pulls it.
     const untouchable = () =>
       new ReadableStream<Uint8Array>(
         {
@@ -428,8 +419,7 @@ describe("PATCH and PUT /api/v1/profile", () => {
   it("refuses what update_credentials refuses, with the same messages, changing nothing", async () => {
     const { alice, get, send } = await setup();
     const before = (await get()).body;
-    // Compliant hosts padded with U+00AD (two bytes, which IDNA ignores) in labels of 63 characters as written: one byte
-    // past ATTRIBUTION_DOMAIN_BYTES, and at it.
+    // U+00AD is two bytes, which IDNA ignores.
     const labels = `${Array.from({ length: 8 }, () => `a${"\u00ad".repeat(62)}`).join(".")}.example`;
     const padded = `bcdef.${labels}`;
     const within = `bcde.${labels}`;
@@ -446,7 +436,6 @@ describe("PATCH and PUT /api/v1/profile", () => {
       );
     }
     expect((await get()).body).toEqual(before);
-    // One step inside each bound is taken.
     const taken = await send("PATCH", {
       avatar_description: W.repeat(PROFILE_DESCRIPTION_LIMIT),
       attribution_domains: [within],
@@ -507,15 +496,13 @@ describe("PATCH and PUT /api/v1/profile", () => {
 
   it("sends an Update(Person) when the published document changes", async () => {
     const { h, alice, send, updates } = await setup();
-    // The settings alone change the document.
     expect((await send("PATCH", { show_media: false, show_featured: false })).status).toBe(200);
     expect((await updates()).at(-1)?.activity.object).toMatchObject({
       showMedia: false,
       showRepliesInMedia: true,
       showFeatured: false,
     });
-    // A description alone changes it only while its image exists (an Update supersedes the pending one: the last
-    // recorded is compared).
+    // An Update supersedes the pending one: the last recorded is compared.
     const last = async () => (await updates()).at(-1)?.activity;
     const settings = await last();
     expect((await send("PUT", { avatar_description: "A cat" })).status).toBe(200);
@@ -530,14 +517,10 @@ describe("PATCH and PUT /api/v1/profile", () => {
   });
 });
 
-// docs/threat-model.md "Maxima of presented units", "Profile, derived from its caps" (RES-3). The request's origin: an
-// https host of at most 253 octets with a port.
+// RES-3; docs/threat-model.md "Maxima of presented units", "Profile, derived from its caps".
 const ORIGIN_MAX = `https://${"a".repeat(253)}:65535`;
 
-// The most one featured hashtag presents (featured-tags.ts presentFeatured): an 18-digit id (the CHECK of
-// 0016_tags); a name within the list's bound (TAG_NAME_JSON_BYTES as JSON); its tagged URL on the origin, a username
-// of USERNAME_LIMIT escaping characters and the name percent-encoded (TAG_NAME_BYTES, three bytes each); a count of
-// MAX_ACCOUNT_COUNT; a date cut to 10 UTF-16 code units, each escaped to six bytes.
+// featured-tags.ts presentFeatured at every bound.
 const FEATURED_TAG_JSON_MAX =
   jsonBytes({
     id: "9".repeat(18),
@@ -547,12 +530,7 @@ const FEATURED_TAG_JSON_MAX =
     last_status_at: C.repeat(10),
   }) + TAG_NAME_JSON_BYTES;
 
-// The most a Profile presents, each part at its bound after decoding: the display name at DISPLAY_NAME_LIMIT code
-// points of six bytes (presentedDisplayName); formatted_note at BIO_JSON_BYTES (presentedNote) and note at no more
-// (htmlToPlainText never grows its JSON, below); MAX_FIELDS fields as written (code points of six bytes, verified) and
-// as formatted (LOCAL_FIELDS_JSON_MAX); four image URLs at PROFILE_URL_LIMIT as JSON (jsonHref); both descriptions at
-// PROFILE_DESCRIPTION_LIMIT code points of six bytes; every boolean false; the attribution domains at
-// ATTRIBUTION_DOMAINS_JSON_MAX; MAX_FEATURED_TAGS featured hashtags at FEATURED_TAG_JSON_MAX.
+// Each part at its bound after decoding; htmlToPlainText never grows its JSON.
 const PROFILE_JSON_MAX =
   jsonBytes({
     id: "9".repeat(18),
@@ -589,7 +567,7 @@ const PROFILE_JSON_MAX =
   MAX_FEATURED_TAGS * FEATURED_TAG_JSON_MAX +
   (MAX_FEATURED_TAGS - 1);
 
-// An image URL whose JSON is exactly PROFILE_URL_LIMIT bytes: backslashes in its query, which JSON doubles.
+// Backslashes in its query, which JSON doubles.
 const imageUrlAtBound = (path: string) => {
   const prefix = `${ORIGIN}/${path}?`;
   return prefix + "\\".repeat((PROFILE_URL_LIMIT - prefix.length) / 2);
@@ -604,7 +582,6 @@ describe("the Profile at its caps (RES-3)", () => {
 
   it("derives the Profile's maximum from its caps, above a witness at them and one of malformed bytes", async () => {
     const { h, alice, get } = await setup();
-    // Every part at its cap at once.
     const note = `<p>${C.repeat(10_000)}${"x".repeat(5_527)}</p>`;
     expect(jsonBytes(note)).toBe(BIO_JSON_BYTES);
     await sql(
@@ -634,7 +611,6 @@ describe("the Profile at its caps (RES-3)", () => {
       ),
       alice.id,
     );
-    // Names of TAG_NAME_BYTES four-byte characters and shown names of six-byte escapes, at the list's bound.
     await featureTags(h, alice.id, MAX_FEATURED_TAGS + 2, {
       name: (i) => W.repeat(255) + String.fromCodePoint(0x20001 + i),
       display: () => C.repeat(TAG_NAME_JSON_BYTES / 6),
@@ -663,7 +639,6 @@ describe("the Profile at its caps (RES-3)", () => {
       featured: MAX_FEATURED_TAGS,
       featuredName: TAG_NAME_JSON_BYTES,
     });
-    // The same with the display name, note and descriptions imported as malformed bytes past their decoded bounds.
     await sql(
       h.store,
       `UPDATE accounts SET display_name = CAST(?1 AS TEXT), note = CAST(?2 AS TEXT), avatar_description = CAST(?3 AS TEXT),

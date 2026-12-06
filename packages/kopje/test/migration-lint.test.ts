@@ -107,8 +107,7 @@ describe("migration lint", () => {
     `CREATE TRIGGER x BEFORE INSERT ON t BEGIN SELECT CASE WHEN NEW.end THEN 1 END; END;`,
     "CREATE TRIGGER x BEFORE INSERT ON t BEGIN SELECT 1;",
     "CREATE TRIGGER x BEFORE INSERT ON t;",
-    // Outside a trigger a CASE holds no ';', BEGIN is refused, and END only closes a CASE: an identifier named end
-    // closes it early, which leaves the CASE's own END refused.
+    // Outside a trigger a CASE holds no ';', BEGIN is refused, and END only closes a CASE.
     `UPDATE t SET a = CASE WHEN a THEN 1; ${HIDDEN} END;`,
     "UPDATE t SET a = CASE WHEN a THEN t.end END;",
     "UPDATE t SET a = CASE WHEN a THEN t.begin END;",
@@ -139,7 +138,6 @@ describe("migration lint", () => {
     expect(unchangedProblem(sql)).toBeNull();
   });
 
-  // Work tables and dropped indexes, refused before anything runs.
   it.each([
     ["a work table with a REFERENCES", "CREATE TABLE w (a REFERENCES t (a)); DROP TABLE w;"],
     ["a work table with a FOREIGN KEY", "CREATE TABLE w (a, FOREIGN KEY (a) REFERENCES t); DROP TABLE w;"],
@@ -192,10 +190,7 @@ describe("migration lint", () => {
   });
 });
 
-// What only the schema tells, checked by running a declared file (`apply`) on a Store: no reference names one of its
-// work tables before it, none of them is left after it, and every index there before it is there after it with the
-// same definition (sqlite_schema's statement, pragma_index_list's unique, origin and partial, and pragma_index_xinfo's
-// columns), so an index it dropped was created again exactly as it was. The problem found, or null.
+// What only the schema tells, checked by running a declared file on a Store.
 async function schemaProblem(sql: SqlStorage, file: string, apply: () => Promise<void> | void): Promise<string | null> {
   const objects = declaredObjects(file);
   if (typeof objects === "string") {
@@ -318,19 +313,16 @@ describe("declared files run on a schema", () => {
   });
 });
 
-// Each declared file applied to a populated Store: the tables keep their pages, no unique index goes, and every
-// reference still holds. It catches a realistic mistake the lint might miss.
 describe.each(DECLARED.map((m) => [m.name]))("%s applied to a populated Store", (name) => {
   const at = MIGRATIONS.findIndex((m) => m.name === name);
 
   const shape = (sql: SqlStorage) => {
     const tables = sql
       .exec<{ name: string; rootpage: number }>(
-        // workerd's own tables (_cf_*) are not the schema's and refuse the pragmas.
+        // workerd's own tables (_cf_*) refuse the pragmas.
         "SELECT name, rootpage FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_cf_' ORDER BY name",
       )
       .toArray();
-    // Each unique index (a primary key's and UNIQUE constraints' included) with its table and columns.
     const unique = tables.flatMap(({ name }) =>
       sql
         .exec<{ name: string }>('SELECT name FROM pragma_index_list(?) WHERE "unique" = 1 ORDER BY name', name)
@@ -359,7 +351,7 @@ describe.each(DECLARED.map((m) => [m.name]))("%s applied to a populated Store", 
         "200000000000000001",
         "200000000000000002",
       ];
-      // The ids are constants: workerd binds parameters only to the last of several statements.
+      // workerd binds parameters only to the last of several statements.
       sql.exec(
         `INSERT INTO accounts (id, uri, username, domain) VALUES
 					('${local}', 'https://kopje.test/ap/users/a', 'a', NULL), ('${remote}', 'https://remote.test/users/b', 'b', 'remote.test');
@@ -375,7 +367,6 @@ describe.each(DECLARED.map((m) => [m.name]))("%s applied to a populated Store", 
 				INSERT INTO oauth_clients (id, secret, name, redirect_uris, scopes) VALUES ('c', 's', 'n', 'urn:x', 'read');
 				INSERT INTO oauth_tokens (token_hash, kind, client_id, scopes, account_id) VALUES ('h', 'access', 'c', 'read', '${local}');`,
       );
-      // Every child table seeded above holds a row whose reference is checked.
       const children = [
         "local_accounts",
         "follows",
@@ -408,11 +399,8 @@ describe.each(DECLARED.map((m) => [m.name]))("%s applied to a populated Store", 
   });
 });
 
-// The premise the declaration's argument rests on (Migration in src/platform/store-kernel.ts): every reference's
-// column has its parent key's declared type, so the immediate check, which compares by the parent's affinity, and the
-// whole-Store check agree on which parent a child matches (with different types, an INSERT OR REPLACE can delete a
-// parent a child still matches, and only the whole-Store check finds the orphan). Each reference of the schema each
-// declared file runs on, and of the latest.
+// The declaration's premise (Migration in src/platform/store-kernel.ts): every reference's column has its parent key's
+// declared type, so the immediate check (by the parent's affinity) and the whole-Store check agree.
 describe("the references of the schema a declared file runs on", () => {
   const mismatches = (sql: SqlStorage): { pairs: number; wrong: string[] } => {
     const tables = sql

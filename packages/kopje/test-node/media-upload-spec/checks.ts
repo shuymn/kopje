@@ -1,4 +1,4 @@
-// Checks spec/media-upload/, the TLA+ specification of a video or audio upload's lifecycle (#1828 PR4), with tla-ts:
+// Checks spec/media-upload/, the TLA+ specification of a video or audio upload's lifecycle, with tla-ts:
 // every check of checks.json gives its expected outcome (scripts/media-upload-plan.mjs lists the kinds). A scenario's
 // distinct-state count and depth are fixed: a change means the state space changed, which the commit that changes
 // checks.json explains. A liveness mutation is compared by its status and property only, and its trace must be
@@ -8,7 +8,7 @@
 // The checks are split over the parts PARTS numbers, part n in checks-<n>.test.ts beside this module, so that CI's test
 // shards share them: `vitest --shard` deals out whole files, and each of CI's four shards holds two parts' files
 // (test-node/media-upload-spec-parts.test.ts; the numbers are ones whose paths hash two into each quarter), which run
-// at once there, as a shard runs its files on a hosted runner's vCPUs less one (Vitest's default maxWorkers, D43). A
+// at once there, as a shard runs its files on a hosted runner's vCPUs less one (Vitest's default maxWorkers). A
 // check runs in the part PLACED gives it, or else in the part the SHA-256 of its title picks, so a new check moves no
 // other. PLACED holds the checks that took 5 s or more in a run of the parts on a laptop: those, the longest first,
 // each went to the part with the least time so far, the other checks counted in the part their hash picks. Before a
@@ -95,7 +95,7 @@ const titlesOf = (part: number): string[] =>
     .filter((title) => partOf(title) === part);
 
 // Registered in every file that imports this module: a part's file must have collected exactly its share of the
-// checks (Codex r3 CM5, D22).
+// checks.
 // oxlint-disable-next-line eslint/no-empty-pattern -- vitest wants the context destructured; the file is the second
 beforeAll(({}, file) => {
   const part = "filepath" in file ? partOfFile(file.filepath) : undefined;

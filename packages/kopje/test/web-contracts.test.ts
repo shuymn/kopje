@@ -8,9 +8,6 @@ import { bytes, mediaForm, pathOf, TestCodec, uploaded } from "./media-helpers";
 import { community, post, remoteAccount, seedStatus } from "./status-helpers";
 import { attr, classes, closest, one, parseHtml, query, text } from "./web-dom";
 
-// Page contracts besides accessibility: links through linkTo, no visibility marker and no application name, and how
-// images load.
-
 type Harness = Awaited<ReturnType<typeof community>>;
 
 async function html(h: Harness, path: string): Promise<string> {
@@ -120,8 +117,6 @@ describe("images", () => {
           box || (attr(img, "width") !== null && attr(img, "height") !== null),
           `${name} ${attr(img, "src")}`,
         ).toBe(true);
-        // The only eager images: the likely LCP image, the header's mark, the profile's avatar and the focal
-        // post's author avatar, the 46px one in the focal card.
         const eager =
           first.includes(img) ||
           closest(img, (e) => classes(e).includes("bar")) !== null ||
@@ -133,10 +128,8 @@ describe("images", () => {
         expect(attr(img, "loading"), `${name} ${attr(img, "src")}`).toBe(eager ? null : "lazy");
       }
     }
-    // On the status page, the focal post's first visible preview is the one loaded first.
     const priority = query(pages.status, "img").find((img) => attr(img, "fetchpriority") === "high");
     expect(priority && attr(priority, "alt")).toBe("one");
-    // On the profile, the banner.
     const banner = query(pages.profile, "img").find((img) => attr(img, "fetchpriority") === "high");
     expect(banner && classes(banner)).toContain("banner");
   });
@@ -156,7 +149,6 @@ describe("the reply-to line", () => {
     const [link] = query(line, "a");
     expect(link && attr(link, "href")).toBe("https://remote.example/statuses/1");
     expect(link && attr(link, "rel")).toBe("nofollow noopener");
-    // The server is named in hidden text, with no icon (LinkTo).
     expect(link && text(link)).toBe("@carol@remote.example Open on remote.example");
     expect(link && text(one(link, "span", "vh"))).toBe("Open on remote.example");
     expect(link && query(link, "svg")).toEqual([]);
@@ -193,8 +185,6 @@ describe("rich content", () => {
     await setSetting(h.store, "terms_of_service_effective_date", "2026-11-01");
     const doc = parseHtml(await html(h, "/terms-of-service"));
     const body = one(doc, "div", "body");
-    // One paragraph holding the text, the link and the text after it; the stylesheet spaces block children only
-    // (a visual check of the line is the browser job's).
     const paragraphs = query(body, "p");
     expect(paragraphs.map(text)).toEqual(["Read these terms carefully."]);
     expect(query(paragraphs[0]!, "a").map(text)).toEqual(["these terms"]);

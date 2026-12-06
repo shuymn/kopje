@@ -6,16 +6,11 @@ import { NOW } from "./app-helpers";
 import { mastodonActor } from "./inbox-helpers";
 import { announce, AS, followed, mastodonNote, OTHER, setup } from "./inbox-status-helpers";
 
-// Fixtures of the stale-author refetch (domain/remote-actors.ts staleAccount), shared by
-// test/inbox-stale-authors.test.ts and test/inbox-regressions.test.ts.
-
-// Sets a stored account's fetched_at (the clock and the account's keys stay as they are).
+// The clock and the account's keys stay as they are.
 export function ageAccount(t: { store: Parameters<typeof sql>[0] }, uri: string, fetchedAt: string | null) {
   return sql(t.store, "UPDATE accounts SET fetched_at = ? WHERE uri = ?", fetchedAt, uri);
 }
 
-// bob, followed by alice, and erin on another server, stored by a first boost of hers and aged a day; nothing fetched
-// yet. clock: the app's clock, which a test may move.
 export async function staleAuthorWorld(clock = { now: NOW }) {
   const t = await setup(clock);
   const bob = await mastodonActor(t.web, "bob");

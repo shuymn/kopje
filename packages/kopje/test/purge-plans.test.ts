@@ -10,16 +10,12 @@ import { writtenBy } from "./inbox-store-helpers";
 import { plannedRun, type PlannedStatement, scansOf, staleStatistics } from "./read-helpers";
 import { community } from "./status-helpers";
 
-// RES-6 and RES-7: a remote account's purge (purgeBatch) seeks what it deletes by key, with statistics taken before
-// the Store grew, so each batch reads what it writes and not the tables it writes to.
+// RES-6, RES-7: a remote account's purge seeks what it deletes by key, with statistics taken before the Store grew.
 
 const AT = new Date(NOW).toISOString();
 const id18 = (n: number, k: number) => String(700000000000000000n + BigInt(n) * 100n + BigInt(k));
 const uriOf = (n: number) => `https://far${n}.example/users/v`;
 
-// Victim n's world: its statuses, a reply and a boost of them, its favourites and those of its statuses (each with a
-// tracked Like id), follows, blocks and a mute both ways, notifications, reports of it and by it with their
-// admin.report, a mention, a bookmark, quotes both ways and its cached profile images.
 function victim(sql: SqlStorage, alice: string, n: number): void {
   const v = id18(n, 0);
   const o = id18(n, 1);
@@ -118,7 +114,6 @@ function victim(sql: SqlStorage, alice: string, n: number): void {
     s1,
   );
   sql.exec("INSERT INTO status_tags (status_id, name, public) VALUES (?, 'cats', 1)", s1);
-  // Its cached avatar, stored, and its header, pending (remote-media.ts).
   const token = `V${String(n).padStart(42, "0")}`;
   sql.exec(
     `INSERT INTO remote_media (kind, owner_id, account_id, url, host, category, lane, generation, due_at, enqueued_at,
@@ -133,8 +128,6 @@ function victim(sql: SqlStorage, alice: string, n: number): void {
 		SELECT ?1, id, 'stored', 1000, 'avatar', 'image/gif', 1, 1 FROM remote_media WHERE token = ?1`,
     token,
   );
-  // An unattached attachment, and the cached files of both attachments: the attached one's pending, the other's icon
-  // failed.
   sql.exec(
     "INSERT INTO media_attachments (id, account_id, type, url) VALUES (?1, ?2, 'image', 'https://m.example/' || ?1)",
     id18(n, 21),
@@ -158,7 +151,6 @@ function victim(sql: SqlStorage, alice: string, n: number): void {
     v,
     s1,
   );
-  // A poll of its own with votes, and its votes in a poll of the local account's.
   for (const [poll, voter] of [
     [s1, alice],
     [a, v],
@@ -191,7 +183,6 @@ function victims(store: StoreStub, alice: string, from: number, count: number): 
   );
 }
 
-// The tables (and aliases) a purge reads and writes: none is scanned. A materialized window (w) or subquery may be.
 const TABLES = [
   "accounts",
   "blocks",
@@ -225,7 +216,6 @@ const TABLES = [
   "s",
 ];
 
-// Each table's rows that name no victim below 10 (the grown ones only, once both purges are done).
 async function counts(store: StoreStub): Promise<Record<string, number>> {
   return runInDurableObject(store, (_instance, state) => {
     const of = (table: string, where: string) =>
@@ -265,7 +255,6 @@ async function counts(store: StoreStub): Promise<Record<string, number>> {
 
 const batch = writeOperation<{ uri: string }, boolean>((db, { uri }) => purgeBatch(db, uri, NOW));
 
-// The purge of victim n, batch by batch to its end: each batch's statements with their plans and rows read.
 async function purge(store: StoreStub, n: number): Promise<PlannedStatement[][]> {
   const batches: PlannedStatement[][] = [];
   for (let more = true; more;) {
@@ -297,11 +286,8 @@ describe("a remote account's purge with stale statistics (RES-6, RES-7)", () => 
     for (const [i, { query, plan, rows }] of plans.entries()) {
       const name = query.replace(/\s+/g, " ").slice(0, 100);
       expect(scansOf(plan, TABLES), name).toEqual([]);
-      // The same rows as before the growth (the local account's recount reads fewer: the first victim's follow of it
-      // is gone), one index entry past a range at most.
       expect(rows - was[i]!.rows, name).toBeLessThanOrEqual(1);
     }
-    // Both victims are gone, with every row naming them; the grown ones are whole.
     expect(await counts(h.store)).toEqual(grown);
   }, 120_000);
 });
@@ -312,8 +298,6 @@ describe("a remote account's purge by key, batch by batch (RES-6)", () => {
     const alice = h.users.alice.id;
     await victims(h.store, alice, 0, 1);
     const v = id18(0, 0);
-    // 300 accounts following the victim and followed by it, the two sides' ids interleaved; 300 favourites of its
-    // status, each with a tracked Like id, notifications from it and blocks of it.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 300 - 1)
@@ -349,7 +333,6 @@ describe("a remote account's purge by key, batch by batch (RES-6)", () => {
       v,
       AT,
     );
-    // The counters the purge recounts, stale until it does: the local account's follows and its status's favourites.
     await sql(h.store, "UPDATE accounts SET followers_count = 7, following_count = 7 WHERE id = ?", alice);
     await sql(h.store, "UPDATE statuses SET favourites_count = 7 WHERE id = ?", id18(0, 12));
     const followIds = await sql<{ id: number; out: number }>(
@@ -383,24 +366,16 @@ describe("a remote account's purge by key, batch by batch (RES-6)", () => {
         ).map((r) => r.id);
       }
     }
-    // Each batch within PURGE_BATCH, the whole purge over several.
     expect(batches.length).toBeGreaterThan(1);
     for (const { changes } of batches) {
       expect(changes).toBeLessThanOrEqual(PURGE_BATCH);
     }
-    // Every batch but the last fills its budget, but for what its follows' reservation did not spend: each follow
-    // reserves PURGED_FOLLOW_ROWS (its delete, its hold and its local side's recount), and these, of remote accounts
-    // and holding nothing, write their delete alone. The follow window is the batch's last read of any size, so its
-    // slack is at most one more follow's reservation.
     for (const b of batches.slice(0, -1)) {
       expect(PURGE_BATCH - b.changes, JSON.stringify(batches)).toBeLessThanOrEqual(
         (PURGED_FOLLOW_ROWS - 1) * b.follows + PURGED_FOLLOW_ROWS - 1,
       );
     }
     expect(batches.some((b) => b.follows > 0 && b.more)).toBe(true);
-    // Every row it deletes, recounts and finishes, as one statement over each bounded selection would write them:
-    // eight of them its four cached files' (each slot deleted, the usage row changed for the stored and the pending
-    // ones, and the stored one's object doomed), and one its unattached attachment.
     expect(batches.reduce((sum, b) => sum + b.changes, 0)).toBe(1555);
     expect(await sql(h.store, "SELECT followers_count, following_count FROM accounts WHERE id = ?", alice)).toEqual([
       { followers_count: 0, following_count: 0 },
@@ -408,7 +383,6 @@ describe("a remote account's purge by key, batch by batch (RES-6)", () => {
     expect(await sql(h.store, "SELECT favourites_count FROM statuses WHERE id = ?", id18(0, 12))).toEqual([
       { favourites_count: 0 },
     ]);
-    // The first batch's follows: the first of both sides by their ids as text, as one read of both in that order takes.
     const gone = followIds.map((f) => String(f.id)).filter((id) => !firstLeft.includes(Number(id)));
     expect(gone.length).toBeGreaterThan(0);
     expect(gone.toSorted()).toEqual(

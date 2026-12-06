@@ -4,11 +4,8 @@ import { describe, expect, it } from "vitest";
 import { migratedStore } from "./helpers";
 import { flatCteAfter, recursiveCteAfter } from "./sql-cursor-pads";
 
-// The cursor rule on the Store's own runtime (docs/engineering.md "Queries"), its success side only: at the runtime's
-// limit of 100, a flat CTE resolved after 98 numbered cursors and a recursive one after 97 prepare (every candidate
-// window statement in its largest variant prepares here too: test/sql-depth.test.ts). The refusal side is enforced on
-// Node alone (test-node/sql-depth.ts: SQLite 3.54.1 refuses past these counts; workerd from 1.20261111.1 backs the
-// rule out), so a workerd that carries the backout passes here.
+// The cursor rule's success side on the Store's runtime (docs/engineering.md "Queries"); the refusal side is enforced
+// on Node alone (test-node/sql-depth.ts), since workerd from 1.20261111.1 backs the rule out.
 describe("the runtime's cursor rule", () => {
   it("prepares a CTE resolved at its count", async () => {
     const store = await migratedStore();

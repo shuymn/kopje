@@ -7,20 +7,14 @@ import { byteRange, noneMatchHolds } from "../src/web/media";
 import { harness } from "./app-helpers";
 import { migratedStore } from "./helpers";
 
-// GET and HEAD /media/r/<token>/<file> (web/media.ts serveRemoteMedia): only remote/ keys, the stored type checked
-// against the extension, exact headers, ranges, conditional answers, and no Store read.
-
 const TOKEN = "R".repeat(43);
 const BODY = Uint8Array.from({ length: 100 }, (_, i) => i);
 
-// One instance a test, readonly (the route needs no Store), over `media`: its requests by path, the stored file's by
-// default.
 async function site(media: R2Bucket = env.MEDIA) {
   const h = harness(await migratedStore(), { MAINTENANCE: "readonly", MEDIA: media });
   return (path = `/media/r/${TOKEN}/full.png`, init: RequestInit = {}) => h.request(path, init);
 }
 
-// The media bucket with its gets failing as a bucket outage does.
 const failingGets = new Proxy(env.MEDIA, {
   get: (target, key) => {
     const real = Reflect.get(target, key) as unknown;
@@ -69,7 +63,6 @@ describe("remote media keys", () => {
       expect(() => remoteFileKey(TOKEN, variant as `s${string}`), variant).toThrow("not a server token");
       expect(keyOfRemotePath(TOKEN, `${variant}.webp`), variant).toBeNull();
     }
-    // The legacy variants keep their grammar.
     expect(keyOfRemotePath(TOKEN, "still.png")).toEqual({ key: `remote/${TOKEN}/still`, extension: "png" });
     expect(keyOfRemotePath(TOKEN, "full.mp4")).toEqual({ key: `remote/${TOKEN}/full`, extension: "mp4" });
   });

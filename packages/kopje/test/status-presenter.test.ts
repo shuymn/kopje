@@ -8,10 +8,7 @@ import { postAs } from "./av-posting-helpers";
 import avMeta from "./fixtures/mastodon-5.0.0-av-meta.json";
 import { avWorld, clock, completed, SECOND, T0, VIDEO_NO_STILL } from "./media-processing-helpers";
 
-// A playable attachment's meta as REST::MediaAttachmentSerializer shows it (#1828 P16, status-presenter.ts
-// presentedOriginal): a video's original with its frame rate as Mastodon's string, duration and bitrate, its small only with
-// a still, an audio file's original with its duration and bitrate; an image's as before. And one attachment without a
-// still shown alike wherever its owner sees it.
+// A playable attachment's meta as REST::MediaAttachmentSerializer shows it (status-presenter.ts presentedOriginal).
 
 afterEach(() => {
   vi.useRealTimers();
@@ -80,7 +77,6 @@ describe("a playable file's meta (P16)", () => {
     expect(presentMedia(row("video", { original: { width: 65_535, height: 1 } }), ORIGIN).meta).toEqual({
       original: { width: 65_535, height: 1, size: "65535x1", aspect: 65_535 },
     });
-    // One sample at 48 kHz up to the audio limit; shorter or longer is not the verifier's.
     const duration = (d: number) => presentMedia(row("audio", { original: { duration: d } }), ORIGIN).meta;
     expect([duration(1 / 48_000), duration(1200), duration(1 / 48_001), duration(1200.5)]).toEqual([
       { original: { duration: 1 / 48_000 } },
@@ -88,7 +84,6 @@ describe("a playable file's meta (P16)", () => {
       null,
       null,
     ]);
-    // An image's dimensions as before: any positive finite numbers.
     expect(presentMedia(row("image", { original: { width: tiny, height: 2 } }), ORIGIN).meta).toEqual({
       original: { width: tiny, height: 2, size: `${tiny}x2`, aspect: tiny / 2 },
     });
@@ -117,7 +112,6 @@ describe("a playable file's meta (P16)", () => {
       { original: { duration: 8 } },
       { original: { duration: 8 } },
     ]);
-    // A duration on any type, from 0 to DOCUMENT_DURATION_MAX; the local row's within the verifier's range.
     expect(both("video", { duration: 0 })).toEqual([{ original: { duration: 0 } }, null]);
     expect(both("audio", { duration: 1200.5 })).toEqual([{ original: { duration: 1200.5 } }, null]);
     expect(both("audio", { duration: DOCUMENT_DURATION_MAX })).toEqual([
@@ -132,7 +126,6 @@ describe("a playable file's meta (P16)", () => {
       { original: size(640, 480) },
     ]);
     expect(both("unknown", { duration: 8 })).toEqual([{ original: { duration: 8 } }, null]);
-    // An image's or unknown file's pair isSize accepts stays shown (a converted row's); one edge alone shows none.
     expect(both("image", { width: 0.5, height: 2 })).toEqual([{ original: size(0.5, 2) }, { original: size(0.5, 2) }]);
     expect(both("unknown", { width: 200_000, height: 2 })).toEqual([
       { original: size(200_000, 2) },
@@ -140,7 +133,6 @@ describe("a playable file's meta (P16)", () => {
     ]);
     expect(both("image", { width: 640 })).toEqual([null, null]);
     expect(both("unknown", { height: 480, duration: 8 })).toEqual([{ original: { duration: 8 } }, null]);
-    // A playable file's frame rate and bitrate as before; none on an image. Its small as before.
     expect(both("video", { width: 640, height: 480, frame_rate: "30/1", bitrate: 1000, duration: 8 })).toEqual([
       { original: { ...size(640, 480), frame_rate: "30/1", duration: 8, bitrate: 1000 } },
       { original: { ...size(640, 480), frame_rate: "30/1", duration: 8, bitrate: 1000 } },
@@ -155,7 +147,6 @@ describe("a playable file's meta (P16)", () => {
       { small: size(640, 360) },
       { small: size(640, 360) },
     ]);
-    // A remote row with a file of its own (an import's) is shown as a local one.
     const imported = { remote: 1, has_file: 1 };
     expect(shown("video", { width: 70_000, height: 1080 }, imported)).toBeNull();
     expect(shown("image", { width: 640, height: 480, duration: 8 }, imported)).toEqual({ original: size(640, 480) });

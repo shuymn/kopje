@@ -63,7 +63,6 @@ const COVERED: [table: string, column: string, projection: (column: string) => s
   ["status_edits", "poll_options", pollOptionsSql],
 ];
 
-// Every covered column of every row is a fixed point of its projection.
 function expectFixedPoints(db: Awaited<ReturnType<typeof opened>>): void {
   for (const [table, column, projection] of COVERED) {
     const off = db

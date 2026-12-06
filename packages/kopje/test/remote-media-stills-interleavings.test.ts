@@ -20,11 +20,6 @@ import { stillPng } from "./media-job-helpers";
 import { gate } from "./media-processing-helpers";
 import { bucketWith, claimWith, fence, mediaWorld, type MediaWorld } from "./remote-media-helpers";
 
-// The remote stills' windows (#1828 PR5 plan, section 4) through the production round and Store, each actor held at an
-// explicit gate while the other commits, the safety checks asserted after every step: the ledger, usage and audit
-// agree (w.exact), a live object's charge is its file's plus its row's still_charge, and a slot names a still only when
-// its key holds a WebP the round put.
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.UTC(2026, 10, 1));
@@ -72,7 +67,6 @@ async function video(w: MediaWorld) {
   return { media, token: claim.token, slot: claim.slot };
 }
 
-// A still maker whose remote() waits for `gate` (when given) before answering a PNG, or answers `answer`.
 function maker(options: { gate?: Promise<void>; answer?: StillOutcome; entered?: () => void } = {}) {
   const calls: string[] = [];
   const stills: RemoteStillMaker = {
@@ -100,7 +94,6 @@ const round = (w: MediaWorld, stills: RemoteStillMaker, extra: Partial<RemoteSti
     ...extra,
   });
 
-// The safety checks after a step.
 async function safe(w: MediaWorld): Promise<void> {
   await w.exact();
   const live = await sql<{ token: string; charge: number; still_charge: number | null }>(
@@ -155,7 +148,6 @@ describe("the remote stills' windows (PR5 plan, section 4)", () => {
     const w = await mediaWorld();
     const v = await video(w);
     const died = maker({ answer: { ok: false, failure: "unavailable", image: null } });
-    // The claim alone, as a round that died right after it leaves it.
     const claimed = await w.t.store.claimRemoteStill(BUILD, { ...STILLS, cap: CAP });
     expect(claimed).toMatchObject({ status: "claimed", claims: 1 });
     await safe(w);
@@ -187,13 +179,10 @@ describe("the remote stills' windows (PR5 plan, section 4)", () => {
     });
     await putEntered.promise;
     const start = Date.now();
-    // k's round is held past its lease and its row's retry time: attempt k+1 claims and records.
     at(w, start + LATE_PUT_MS);
     const next = await round(w, maker().stills);
     expect(next).toMatchObject({ status: "recorded" });
     await safe(w);
-    // k's put lands now; its round gave the put up and, past its own end, settles nothing (a failure of k would be
-    // stale: k+1 is the row's attempt).
     putHeld.resolve();
     expect(await k).toMatchObject({ status: "failed", disposition: { reason: "put" }, settled: null });
     expect(await stillOf(w, v.token)).toMatchObject({

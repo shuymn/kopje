@@ -1,10 +1,8 @@
 import type { PlanAuditEntry } from "./plan-audit.js";
 
-// The reviewed scans of the plan audit (test/plan-audit.ts): one entry per statement identity, by site. Each lists the
-// scans singleton statistics give it and what is known of them (Disposition); a pending or write entry names the
-// #1468 group whose sweep removes it (test/plan-audit-1468.ts maps the issue's rows; group 9 holds the other request
-// reads and writes). A scan a fragment allowance stands for (test/plan-audit-allowances.ts) is listed only for a
-// statement the allowance refuses (FragmentAllowance, test/plan-audit.ts).
+// The reviewed scans of the plan audit (test/plan-audit.ts): one entry per statement identity, by site; a pending or
+// write entry names the group whose sweep removes it (test/plan-audit-1468.ts). A scan a fragment allowance stands for
+// (test/plan-audit-allowances.ts) is listed only for a statement the allowance refuses.
 export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
   {
     id: "33f13a83681454ff",
@@ -340,7 +338,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "3032ecc41f5fff63",
@@ -348,7 +346,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "2281846e0b5850c3",
@@ -356,7 +354,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "a583bb991edab369",
@@ -364,7 +362,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "de7f94b3a2f67fa0",
@@ -372,7 +370,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "41519ee0347ed116",
@@ -380,7 +378,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.select in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "e21b31de2144a91d",
@@ -388,7 +386,7 @@ export const PLAN_AUDIT_ENTRIES: readonly PlanAuditEntry[] = [
     site: "src/domain/audience.ts#run < src/domain/audience.ts#Object.union in statusReads",
     disposition: "deliberate",
     reason:
-      "a shape only the reader's own contract test writes (test/audience.test.ts:333-409: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
+      "a shape only the reader's own contract test writes (test/audience.test.ts:323-392: conditions around the rule, a WITH table, a union); no src caller passes it, and each src reader is audited under its own identity",
   },
   {
     id: "0e03606dc769b23f",

@@ -33,7 +33,7 @@ const TOKEN = { kind: "import-token" } as const;
 
 let team: AccessTeam;
 
-// The Access authority of this test's team (the Store checks the team it was verified with).
+// The Store checks the team it was verified with.
 const teamAccess = () => ({ ...ACCESS, teamDomain: team.teamDomain });
 
 beforeEach(async () => {
@@ -77,7 +77,6 @@ describe("imported data never changes admin authority", () => {
     const before = await authorityRows(target);
 
     expect((await importViaRpc(target, text, undefined, teamAccess())).report).toMatchObject({ ok: true });
-    // The target's rows exactly: the dump's values are gone, and the key the target lacked stays absent.
     expect(await authorityRows(target)).toEqual(before);
     const { as } = adminHarness(target, team);
     expect((await as(adminClaims(), "/admin/version")).status).toBe(200);
@@ -148,7 +147,6 @@ describe("config", () => {
       body: JSON.stringify({ values }),
     });
     expect(first.status).toBe(200);
-    // Admin access is usable now: the token no longer configures anything, even when called on the Store directly.
     const second = await request("/admin/config", {
       method: "POST",
       headers: tokenHeaders({ "content-type": "application/json" }),
@@ -244,7 +242,6 @@ describe("upgrades during an import", () => {
       expect(state.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'probe'").one().n).toBe(0);
       await state.storage.deleteAlarm();
 
-      // Verifying the import ends it and schedules the deferred upgrade right away.
       const admin = new StoreAdmin(state, kernel, { source: { build: BUILD, version: "t" }, log: () => {} });
       const id = begun.progress.id;
       for (const [i, chunk] of (await importChunks(text, 1 << 20)).entries()) {
@@ -275,9 +272,8 @@ describe("import completion receipt", () => {
 describe("service tokens", () => {
   const USER_ID = "7335d417-61da-459d-899c-0a01c76a2f94";
   const NOT_THE_TOKEN = "this service token is not the admin CLI token";
-  // The claim sets Access issues (AUTH-5): a service token as documented (empty sub) and as issued since 2026-11 (no
-  // sub, a policy_id); a person, with or without an email; an mTLS certificate, its common name as common_name and (as
-  // reported) sub. A matching common_name admits only a token without email and with an empty or absent sub.
+  // AUTH-5: Cloudflare Access issues a service token with an empty sub, and since 2026-11 with none and a policy_id; an
+  // mTLS certificate's common name comes as common_name and (as reported) sub.
   it.each<[string, Claims, string | null]>([
     ["a service token with an empty sub", { ...serviceClaims(), type: "app" }, null],
     ["a service token without sub", { ...serviceClaims(), sub: undefined, type: "app", policy_id: "policy-1" }, null],
@@ -314,7 +310,6 @@ describe("configuration is everything config accepts", () => {
     );
     const target = await migratedStore();
     await ensureAdmin(target);
-    // Configuration does not make the Store non-empty: it can be set before the import.
     expect(await target.setConfig(BUILD, ACCESS, { domain: "kopje.test" })).toMatchObject({ ok: true });
     const before = await target.config(BUILD);
     expect(before.values).toMatchObject({ domain: "kopje.test" });
@@ -347,7 +342,6 @@ describe("abandoning a stranded token import", () => {
       if (!begun.ok || begun.session === undefined) throw new Error("no session");
       const session = { kind: "import-session", secret: begun.session } as const;
       const chunk = (await importChunks(text, 1 << 20))[0]!;
-      // A successful step at T0 + 5 min restarts the idle clock.
       expect(await at(T0 + 5 * 60 * 1000).importChunk(BUILD, session, begun.progress.id, 1, chunk)).toMatchObject({
         ok: true,
       });
@@ -355,7 +349,6 @@ describe("abandoning a stranded token import", () => {
       const early = await at(T0 + 5 * 60 * 1000 + IDLE - 1000).importReset(BUILD, TOKEN, begun.progress.id, true);
       expect(early).toMatchObject({ ok: false, code: "import-not-idle" });
       expect(early.ok ? "" : early.message).toContain(new Date(T0 + 5 * 60 * 1000 + IDLE).toISOString());
-      // Without the explicit abandon request the token never resets an import.
       expect(await at(T0 + 60 * IDLE).importReset(BUILD, TOKEN, begun.progress.id)).toMatchObject({
         ok: false,
         code: "wrong-authority",

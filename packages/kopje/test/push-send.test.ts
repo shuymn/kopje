@@ -19,9 +19,7 @@ import { like, localStatus, setup } from "./inbox-status-helpers";
 import { type Client, newClient, readPush, VAPID } from "./push-helpers";
 import { act, community, follow, post, remoteAccount, type User } from "./status-helpers";
 
-// Sending Web Push (domain/push.ts, jobs/push.ts): a push per new notification and matching subscription (VIS-10),
-// re-checked before sending (PUSH-3), through the delivery sink (PUSH-2, NET-3), encrypted and signed with VAPID, and
-// settled as Mastodon does (404 and 410 unsubscribe). Every fetch is mocked; nothing leaves the test.
+// VIS-10, PUSH-2, PUSH-3, NET-3. Every fetch is mocked.
 
 const ENDPOINT = "https://push.example/send/abc";
 const SCOPES = "read write follow push";
@@ -101,7 +99,6 @@ type Row = { attempts: number; state: string; next_attempt_at: number; last_stat
 const rows = (store: StoreStub) =>
   sql<Row>(store, "SELECT attempts, state, next_attempt_at, last_status FROM push_deliveries ORDER BY id");
 
-// A host check that waits until released, so a test can change the Store between the claim and the POST.
 function pausedHost() {
   let entered: () => void = () => {};
   let release: () => void = () => {};
@@ -210,8 +207,7 @@ describe("sending a push", () => {
     expect((await readPush(client, sent[0]?.request as Request)).icon).toBe(still);
   });
 
-  // #1560: the icon is the sender's Account entity's avatar_static, so a domain block's reject_media gives the default.
-  // A push has no same-answer control: the same sender's push before the block shows its avatar.
+  // The icon is the sender's avatar_static, which a domain block's reject_media replaces with the default.
   it("uses the default avatar for an account whose domain rejects media", async () => {
     const { h, client } = await pushing();
     const remote = await remoteAccount(h.store, "far", "rejected.example");
@@ -219,7 +215,6 @@ describe("sending a push", () => {
     await sql(h.store, "UPDATE accounts SET avatar_url = ?2 WHERE id = ?1", remote, avatar);
     const icon = async () => {
       await post(h, h.users.bob, { status: "@alice look" });
-      // The newest notification, as if the remote account had sent it.
       await sql(
         h.store,
         "UPDATE notifications SET from_account_id = ?1 WHERE id = (SELECT max(id) FROM notifications)",
@@ -258,7 +253,6 @@ describe("sending a push", () => {
     await act(h, bob, `/api/v1/statuses/${own.id}/favourite`);
     await act(h, bob, `/api/v1/statuses/${own.id}/reblog`);
     await post(h, bob, { status: "@alice look" });
-    // A favourite repeated is no new notification, so no second push.
     await act(h, bob, `/api/v1/statuses/${own.id}/unfavourite`);
     await act(h, bob, `/api/v1/statuses/${own.id}/favourite`);
     await act(h, alice, `/api/v1/accounts/${bob.id}/follow`, { notify: true });
@@ -291,7 +285,6 @@ describe("sending a push", () => {
     expect(await pushedTypes(h, client)).toEqual(["mention"]);
   });
 
-  // Fails if a collection type has no title: its push's title would be the owner's name alone.
   it("titles a collection notification's push with its fallback sentence, the owner by name", async () => {
     const { h, client } = await pushing(["alice", "bob"], {
       alerts: { added_to_collection: true, collection_update: true },
@@ -381,7 +374,7 @@ describe("PUSH-3: a push reveals no more than the notification", () => {
     const status = await post(h, h.users.bob, { status: "@alice soon gone" });
     expect(await rows(h.store)).toHaveLength(1);
     await h.request(`/api/v1/statuses/${status.id}`, bearer(h.users.bob.token, { method: "DELETE" }));
-    // Hidden at once (VIS-1), so the push its notification still holds sends nothing; its job deletes both.
+    // VIS-1.
     const { fetch, sent } = recordingFetch();
     await round(h, fetch);
     expect(sent).toEqual([]);
@@ -469,7 +462,6 @@ describe("PUSH-3: a push reveals no more than the notification", () => {
       (h) => sql(h.store, "UPDATE push_subscriptions SET policy = 'none'"),
     ],
     ["the notification is dismissed", (h) => sql(h.store, "DELETE FROM notifications")],
-    // Recorded as a clear and a group's dismissal record them, the notification still stored for the rounds.
     [
       "the notifications are cleared",
       (h) =>
@@ -546,7 +538,7 @@ describe("PUSH-3: a push reveals no more than the notification", () => {
     await post(h, bob, { status: "news" });
     expect(await rows(h.store)).toEqual([]);
 
-    // Muted after the push was recorded: not sent, as the rule is judged again at sending.
+    // The rule is judged again at sending.
     await act(h, alice, `/api/v1/accounts/${bob.id}/unmute`);
     await post(h, bob, { status: "more news" });
     expect(await rows(h.store)).toHaveLength(1);
@@ -575,8 +567,7 @@ describe("PUSH-3: a push reveals no more than the notification", () => {
     expect(await listed()).toEqual([news.id]);
     expect(await rows(h.store)).toHaveLength(1);
 
-    // The status turns out to be a reply to a status never stored: its partner is unknown, so home leaves it out,
-    // and so do the notification's listing and its push.
+    // A reply whose partner is unknown is left out of home, the notification's listing and its push.
     await sql(
       h.store,
       "UPDATE statuses SET in_reply_to_uri = 'https://elsewhere.example/objects/1' WHERE id = ?",
@@ -624,7 +615,6 @@ describe("settling a push", () => {
     const first = await h.store.claimPushes(build, { now: NOW, leaseToken: "a" });
     expect(first.pushes).toHaveLength(1);
     const id = first.pushes[0]?.id ?? "";
-    // Within the lease nothing is due; after it, the push is claimed again under a new lease.
     expect((await h.store.claimPushes(build, { now: NOW + 1000, leaseToken: "b" })).pushes).toEqual([]);
     expect(first.nextDueAt).toBe(NOW + LEASE_MS);
     const second = await h.store.claimPushes(build, { now: NOW + LEASE_MS, leaseToken: "c" });
@@ -642,8 +632,7 @@ describe("settling a push", () => {
     expect(await rows(h.store)).toEqual([]);
   });
 
-  // Mastodon 4.5's Web::PushNotificationWorker: a 4xx other than 408 and 429 ends the subscription. A push answered 400
-  // or 401 is sent once: it is not HTTP-signed, so sendPush gives the sink no RFC 9421 retry.
+  // Mastodon 4.5's Web::PushNotificationWorker. A push is not HTTP-signed, so the sink gives it no RFC 9421 retry.
   it.each([400, 401, 403, 404, 410, 413])(
     "deletes the subscription and its pending pushes when the push service answers %i",
     async (status) => {
@@ -654,7 +643,6 @@ describe("settling a push", () => {
       expect(sent).toHaveLength(1);
       expect(await sql(h.store, "SELECT id FROM push_subscriptions")).toEqual([]);
       expect(await rows(h.store)).toEqual([]);
-      // Nothing more is recorded for it.
       await post(h, h.users.bob, { status: "@alice again" });
       expect(await rows(h.store)).toEqual([]);
     },
@@ -682,7 +670,6 @@ describe("settling a push", () => {
     expect(await rows(h.store)).toEqual([
       { attempts: 1, state: "pending", next_attempt_at: NOW + retryDelay(1), last_status: 503 },
     ]);
-    // Not due yet: nothing is sent.
     await round(h, fetch);
     expect(sent).toHaveLength(1);
     await sql(h.store, "UPDATE push_deliveries SET attempts = ?", MAX_ATTEMPTS - 1);
@@ -771,7 +758,6 @@ describe("the doorbell", () => {
     const local = await localStatus(t, { status: "like me", visibility: "public" });
     t.queue.pending.splice(0);
     expect(await t.post(bob, like(bob, local.uri))).toBe(202);
-    // The doorbell, and a round of jobs for bob's collections (his document was stored now).
     expect(t.queue.pending.map((m) => m.body)).toEqual([{ kind: "deliver" }, { kind: "inbound-jobs" }]);
     const { fetch, sent } = recordingFetch();
     const deps = inboxDeps(() => t.store);
@@ -784,7 +770,7 @@ describe("the doorbell", () => {
     expect(await readPush(client, sent[0]?.request as Request)).toMatchObject({
       access_token: token,
       notification_type: "favourite",
-      // The display name as the actor gives it, as Mastodon composes the title.
+      // As Mastodon composes the title.
       title: "bob <b>display</b> favorited your post",
       body: "like me",
     });
@@ -796,7 +782,6 @@ describe("the doorbell", () => {
     await subscribe(h, { id: h.users.alice.id, token }, { endpoint: "https://push.example/second" });
     const { token: third } = await login(h, { email: "alice@example.com", scope: SCOPES });
     await subscribe(h, { id: h.users.alice.id, token: third }, { endpoint: "https://push.example/third" });
-    // One below the cap.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?3)
@@ -817,7 +802,6 @@ describe("the doorbell", () => {
 
   it("records no push beyond the backlog cap, but still the notification (RES-4)", async () => {
     const { h } = await pushing();
-    // MAX_PUSH_BACKLOG pushes waiting, each for a notification of its own.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?3)

@@ -70,9 +70,7 @@ import { quoting, serveFeatured, serveStamp } from "./quote-helpers";
 import { generationRequests, NETWORK_READ } from "./sync-generation-helpers";
 
 // A remote account's pinned statuses, featured hashtags and hide_collections (Mastodon 4.5's ActivityPub::Activity::Add
-// and Remove, FetchFeaturedCollectionService, FetchFeaturedTagsCollectionService and
-// ProcessAccountService#set_fetchable_attributes!): learned from Add and Remove and from its collections, and shown by
-// the profile endpoints through the same rules as a local account's.
+// and Remove, FetchFeaturedCollectionService, FetchFeaturedTagsCollectionService).
 
 type Status = { id: string; uri: string };
 type FeaturedTag = { name: string; statuses_count: string; last_status_at: string | null };
@@ -111,17 +109,11 @@ async function featuredTags(t: Setup, accountId: string): Promise<FeaturedTag[]>
 
 const rows = (t: Setup, table: string) => sql<{ n: number }>(t.store, `SELECT count(*) AS n FROM ${table}`);
 
-// The author's Create of `note`, delivered, with `note` served at its id as the author's server serves every status it
-// posted (a sync fetches every listed status again, those Kopje stores included).
 async function posted(t: Setup, author: TestActor, note: Note): Promise<void> {
   t.web.serve(note.id, { "@context": AS, ...note });
   expect(await t.post(author, create(author, note))).toBe(202);
 }
 
-// A jobs round whose collection syncs' `committed` call (a 410 settlement or a pin completion) starts a purge or a
-// removal, after which the round's `next` call throws an ordinary error: the family keeps the started work at its error
-// boundary (queue.ts FamilyProgress.pending), and the round asks for the round that runs its batches, once. Fails if
-// the started work waits for cron.
 async function keptOnThrow(
   t: Setup,
   committed: "actorGone" | "completePinFetches",
@@ -167,7 +159,6 @@ async function keptOnThrow(
   expect(t.queue.pending.map((m) => m.body)).toEqual([{ kind: "inbound-jobs" }]);
 }
 
-// A round of jobs' syncs, as the Queue's and cron's rounds run them, until none waits.
 function deps(t: Setup, loader: Parameters<typeof inboxDeps>[1] = t.web.loader, store: StoreStub = t.store) {
   return inboxDeps(() => store, loader);
 }
@@ -180,7 +171,6 @@ async function sync(t: Setup, loader: Parameters<typeof inboxDeps>[1] = t.web.lo
   expect(await rows(t, "collection_syncs")).toEqual([{ n: 0 }]);
 }
 
-// The Store, with `after` run once a call of `method` has returned (a point between two steps of a round).
 function storeWithHook(t: Setup, method: string, after: () => Promise<void>) {
   const stub = t.store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
   return new Proxy(t.store, {
@@ -215,17 +205,14 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     // Mastodon sends a featured hashtag's Add to the featured collection; Kopje also takes it to featuredTags.
     expect(await t.post(bob, addOrRemove("Add", bob, hashtag("Dogs"), `${bob.uri}/collections/tags`))).toBe(202);
 
-    // Newest pin first. The followers-only pin is shown to alice, who follows bob, and to nobody else.
     expect(await pinned(t, bobId, "alice")).toEqual([followersOnly.id, open.id]);
     expect(await pinned(t, bobId, "dave")).toEqual([open.id]);
     expect(await pinned(t, bobId, null)).toEqual([open.id]);
-    // Counted from the statuses Kopje has, as FeaturedTag#reset_data counts them.
     expect(await featuredTags(t, bobId)).toEqual([
       expect.objectContaining({ name: "Cats", statuses_count: "1", last_status_at: "2026-10-11" }),
       expect.objectContaining({ name: "Dogs", statuses_count: "0", last_status_at: null }),
     ]);
 
-    // A later status with a featured hashtag counts, and its deletion uncounts it (RemoveStatusService).
     const later = mastodonNote(bob, { tag: [hashtag("cats")], published: "2026-10-11T13:00:00Z" });
     expect(await t.post(bob, create(bob, later))).toBe(202);
     expect((await featuredTags(t, bobId))[0]).toMatchObject({ statuses_count: "2" });
@@ -242,7 +229,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob);
-    // Alice, bob's one local follower, is suspended; the Add arrives at dave's personal inbox.
     await sql(
       t.store,
       "UPDATE local_accounts SET suspended_at = '2026-01-01T00:00:00.000Z' WHERE account_id = ?",
@@ -263,7 +249,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     const featured = featuredOf(bob);
     t.web.serve(featured, { "@context": AS, id: featured, type: "OrderedCollection", orderedItems: [note.id] });
     await followed(t, bob);
-    // Alice unfollows bob after the round claimed the sync (naming her), before her key is loaded.
     const store = storeWithHook(t, "claimCollectionSync", async () => {
       await sql(t.store, "DELETE FROM follows WHERE account_id = ?", ALICE);
     });
@@ -278,7 +263,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
 
   it("links a featured hashtag to the remote account, never to a local one of the same username", async () => {
     const t = await setup();
-    // A remote alice, and the local alice, each featuring #cats.
     const remoteAlice = await mastodonActor(t.web, "alice");
     const remoteId = await followed(t, remoteAlice, DAVE);
     expect(await t.post(remoteAlice, addOrRemove("Add", remoteAlice, hashtag("cats")))).toBe(202);
@@ -292,7 +276,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     const [localUrl] = (await featuredTags(t, ALICE)).map((tag) => (tag as FeaturedTag & { url: string }).url);
     expect(remoteUrl).toBe("https://kopje.test/@alice@mastodon.example/tagged/cats");
     expect(localUrl).toBe("https://kopje.test/@alice/tagged/cats");
-    // The remote one leads to the remote profile; the local one is the local page.
     const remote = await t.request(new URL(remoteUrl!).pathname);
     expect([remote.status, remote.headers.get("location")]).toEqual([302, `${MASTODON}/@alice`]);
     expect((await t.request(new URL(localUrl!).pathname)).status).toBe(200);
@@ -303,7 +286,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob);
-    // Followers-only, served only to a fetch signed by alice, who follows bob.
     const note = mastodonNote(bob, { to: [`${bob.uri}/followers`], cc: [] });
     t.web.serve(note.id, { "@context": AS, ...note });
     t.web.signedOnly.set(note.id, `${ALICE_URI}#main-key`);
@@ -313,8 +295,7 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     expect(await pinned(t, bobId, "dave")).toEqual([]);
   });
 
-  // The Add's need designates a follower's key or the instance's (DATA-7), and carries that signer chosen in the
-  // round that asked (domain/inbox.ts fetchPreparation): no signer read follows, whichever signs.
+  // DATA-7.
   it.each([
     ["a local follower", true, `${ALICE_URI}#main-key`],
     ["the instance actor, its one follower suspended, at dave’s inbox", false, "https://kopje.test/actor#main-key"],
@@ -355,15 +336,12 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     expect(await t.post(bob, create(bob, bobs))).toBe(202);
     expect(await t.post(mallory, create(mallory, mallorys))).toBe(202);
 
-    // Mallory adds bob's status to bob's collection, or to her own.
     expect(await t.post(mallory, addOrRemove("Add", mallory, bobs.id, featuredOf(bob)))).toBe(202);
     expect(await t.post(mallory, addOrRemove("Add", mallory, bobs.id))).toBe(202);
     expect(await t.post(mallory, addOrRemove("Add", mallory, hashtag("Cats"), featuredOf(bob)))).toBe(202);
-    // Bob adds to a collection on another host, or one his document does not name.
     expect(await t.post(bob, addOrRemove("Add", bob, bobs.id, `${OTHER}/users/bob/collections/featured`))).toBe(202);
     expect(await t.post(bob, addOrRemove("Add", bob, bobs.id, `${bob.uri}/collections/other`))).toBe(202);
     expect(await t.post(bob, addOrRemove("Add", bob, hashtag("Cats"), `${OTHER}/tags`))).toBe(202);
-    // Bob adds mallory's status (on his own host) to his own collection, and a hashtag that is not a valid name.
     expect(await t.post(bob, addOrRemove("Add", bob, mallorys.id))).toBe(202);
     expect(await t.post(bob, addOrRemove("Add", bob, { type: "Hashtag", name: "#not a tag" }))).toBe(202);
 
@@ -372,7 +350,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     expect(await pinned(t, bobId, "alice")).toEqual([]);
     expect(await pinned(t, malloryId, "alice")).toEqual([]);
 
-    // Mallory removes bob's pin: it stays.
     expect(await t.post(bob, addOrRemove("Add", bob, bobs.id))).toBe(202);
     expect(await t.post(mallory, addOrRemove("Remove", mallory, bobs.id, featuredOf(bob)))).toBe(202);
     expect(await t.post(mallory, addOrRemove("Remove", mallory, bobs.id))).toBe(202);
@@ -384,8 +361,6 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     const t = await setup(clock);
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob);
-    // The count computed apart: bob's newest FEATURED_COUNT_WINDOW statuses that are public or unlisted originals with
-    // #cats, and the date of the newest of them.
     const expected = async () => {
       const rows = await sql<{ id: string; visibility: string; reblog: number; at: string; cats: number }>(
         t.store,
@@ -424,15 +399,12 @@ describe("learning a remote account’s collections from Add and Remove", () => 
     }
     expect(await t.post(bob, addOrRemove("Add", bob, hashtag("cats")))).toBe(202);
     expect(await shown()).toEqual({ ...(await expected()), statuses_count: "2", last_status_at: "2026-10-03" });
-    // The newest counted status deleted.
     expect(await t.post(bob, remove(bob, notes[2]!.id))).toBe(202);
     expect(await shown()).toEqual(await expected());
-    // An edit takes #cats off the oldest, another gives it to the second.
     clock.now += 60_000;
     expect(await t.post(bob, update(bob, { ...notes[0]!, tag: [] }, "2026-10-11T00:01:00Z"))).toBe(202);
     expect(await t.post(bob, update(bob, { ...notes[1]!, tag: [hashtag("cats")] }, "2026-10-11T00:02:00Z"))).toBe(202);
     expect(await shown()).toEqual({ ...(await expected()), statuses_count: "1", last_status_at: "2026-10-02" });
-    // FEATURED_COUNT_WINDOW newer statuses without it push the tagged one out of the window.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -443,17 +415,14 @@ describe("learning a remote account’s collections from Add and Remove", () => 
       bobId,
     );
     expect(await shown()).toEqual({ ...(await expected()), statuses_count: "0", last_status_at: null });
-    // Learned again, it reads the same.
     expect(await t.post(bob, addOrRemove("Remove", bob, hashtag("cats")))).toBe(202);
     expect(await t.post(bob, addOrRemove("Add", bob, hashtag("cats")))).toBe(202);
     expect(await shown()).toEqual(await expected());
-    // Nothing is kept in the row: the read counts.
     expect(await sql(t.store, "SELECT statuses_count, last_status_at FROM featured_tags")).toEqual([
       { statuses_count: 0, last_status_at: null },
     ]);
   });
 
-  // An Add without an id (#1693) is held to the same caps.
   it.each([
     ["with an id", addOrRemove],
     ["without an id", idless],
@@ -474,13 +443,12 @@ describe("learning a remote account’s collections from Add and Remove", () => 
   });
 });
 
-// Mastodon 4.7.5's Add and Remove carry no id (AddHashtagSerializer, AddNoteSerializer and their Remove pairs list
-// type, actor, target and object): applied as one with an id is, under the same rules (ID-6, #1693).
+// Mastodon 4.7.5's Add and Remove carry no id (AddHashtagSerializer, AddNoteSerializer): applied as one with an id is
+// (ID-6).
 function idless(type: "Add" | "Remove", actor: TestActor, object: unknown) {
   return { "@context": AS, type, actor: actor.uri, target: featuredOf(actor), object };
 }
 
-// The inbox's outcome for `activity` in `actor`'s name, signed by `actor` or by `signer`, through `store`.
 async function received(
   t: Setup,
   actor: TestActor,
@@ -505,13 +473,12 @@ async function received(
   return { status: outcome.status, reason: outcome.reason };
 }
 
-// An Add or Remove of `uri` given to the Store as the Worker hands it on, with `id`.
 function stored(t: Setup, type: "Add" | "Remove", actor: TestActor, uri: string, id: string | null) {
   return storeReceive(t.store, actor.uri, { type, id, target: featuredOf(actor), object: { status: uri } });
 }
 
 describe("Mastodon's Add and Remove without an id (#1693)", () => {
-  // AR-T1: Mastodon's own shape; the Worker's origin check of the id skips a null one (inbound.ts receiveInbound).
+  // Mastodon's own shape; the Worker's origin check of the id skips a null one (inbound.ts receiveInbound).
   it("features and unfeatures a hashtag, and pins and unpins a post", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -550,9 +517,6 @@ describe("Mastodon's Add and Remove without an id (#1693)", () => {
     expect([await rows(t, "status_pins"), await rows(t, "featured_tags")]).toEqual([[{ n: 0 }], [{ n: 0 }]]);
   });
 
-  // AR-T4: the exception is Add's and Remove's alone. Every other type Kopje reads (inbound.ts activityOf, each
-  // spelling of LIKE_TYPES) parses with an id, so its refusal without one is the id's; an exempted type would read as
-  // unsupported instead.
   it("refuses every other type it reads without an id as incomplete", async () => {
     const bob = `${MASTODON}/users/bob`;
     const local = `${LOCAL}/ap/o/1`;
@@ -584,8 +548,7 @@ describe("Mastodon's Add and Remove without an id (#1693)", () => {
     }
   });
 
-  // AR-T5 (ID-6): a string id still needs the actor's origin, at the Worker before any Store call, and at the Store.
-  // A Remove's pin is set up by an Add with an id.
+  // ID-6: a string id still needs the actor's origin, at the Worker and at the Store.
   it.each([
     ["Add", false, "pinned"],
     ["Remove", true, "unpinned"],
@@ -611,7 +574,6 @@ describe("Mastodon's Add and Remove without an id (#1693)", () => {
         reason: "foreign-id",
       });
       expect(await pinned(t, bobId, null)).toEqual(before);
-      // With an id of the actor's origin, the same activity applies.
       expect(await received(t, bob, { ...foreign, id: `${bob.uri}#${type}/1` })).toEqual({
         status: 202,
         reason: applied,
@@ -619,8 +581,7 @@ describe("Mastodon's Add and Remove without an id (#1693)", () => {
     },
   );
 
-  // AR-T6: Mastodon never reads the id; one of another origin inside an object is not read either. A Remove's pin and
-  // hashtag are set up by Adds with an id.
+  // Mastodon never reads the id; one of another origin inside an object is not read either.
   it.each([
     ["Add", false, ["pinned", "featured"]],
     ["Remove", true, ["unpinned", "unfeatured"]],
@@ -645,7 +606,6 @@ describe("Mastodon's Add and Remove without an id (#1693)", () => {
     },
   );
 
-  // AR-T8: the Store's own origin check of the id (inbox.ts receive) skips a null one.
   it("pins from an Add without an id given to the Store directly", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -710,7 +670,6 @@ describe("a remote account’s purge", () => {
     for (const table of ["status_pins", "featured_tags", "collection_syncs"]) {
       expect([table, await rows(t, table)]).toEqual([table, [{ n: 0 }]]);
     }
-    // Nothing is left for a round to read.
     expect(await syncCollections(t.env, deps)).toBe(false);
   });
 });
@@ -752,28 +711,23 @@ describe("reading a remote account’s collections", () => {
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 1, false));
     t.web.serve(`${bob.uri}/following`, counted(bob, "following", 1, true));
 
-    // Storing bob's document (his Follow of dave) asks for a sync, and the inbox asks the Queue for a round.
     const bobId = await followed(t, bob);
     expect(await rows(t, "collection_syncs")).toEqual([{ n: 1 }]);
     expect(t.queue.pending.map((m) => m.body)).toContainEqual({ kind: "inbound-jobs" });
     await posted(t, bob, stored);
     await sync(t);
 
-    // The collection's order is the profile's; mallory's status and one on another host are not bob's pins.
     expect(await pinned(t, bobId, "alice")).toEqual([stored.id, fetched.id]);
     expect(await pinned(t, bobId, "dave")).toEqual([stored.id]);
     expect((await featuredTags(t, bobId)).map((tag) => tag.name)).toEqual(["Cats", "Dogs"]);
-    // Fetched as alice, bob's local follower (FetchFeaturedCollectionService#local_follower).
     expect(t.web.signers[t.web.fetched.indexOf(fetched.id)]).toBe(`${ALICE_URI}#main-key`);
 
-    // His followers collection shows no items: he hides his network, from everyone but himself.
     const account = await t.api<Account>(`/api/v1/accounts/${bobId}`, "dave");
     expect(account.body.hide_collections).toBe(true);
     expect((await t.api<Account[]>(`/api/v1/accounts/${bobId}/following`, "dave")).body).toEqual([]);
     expect((await t.api<Account[]>(`/api/v1/accounts/${bobId}/followers`, "dave")).body).toEqual([]);
     expect((await t.api<Account[]>(`/api/v1/accounts/${bobId}/followers`, null)).body).toEqual([]);
 
-    // He shows it again, unpins, and features other hashtags: the next sync follows.
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 1, true));
     servedCollections(t, bob, [fetched.id], [hashtag("dogs"), hashtag("Birds")]);
     const updated = { "@context": AS, id: `${bob.uri}#updates/${nextId()}`, type: "Update", actor: bob.uri };
@@ -799,7 +753,6 @@ describe("reading a remote account’s collections", () => {
     const bobId = await followed(t, bob);
     await posted(t, bob, old);
     await posted(t, bob, fresh);
-    // When the round asks for the old featured collection, bob's Update naming featured2 arrives first.
     let updated = false;
     const intercepted = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new Request(input, init).url;
@@ -819,7 +772,6 @@ describe("reading a remote account’s collections", () => {
   it("continues a sync the fetch budget cut short in later rounds, until every pin is fetched", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // Four collections, then more pinned statuses Kopje does not have than the budgets of one call's rounds fetch.
     const notes = Array.from({ length: MAX_REMOTE_PINS }, () => mastodonNote(bob));
     expect(notes.length).toBeGreaterThan(COLLECTION_SYNCS_PER_ROUND * (REQUEST_MAX_FETCHES - 4));
     for (const note of notes) {
@@ -834,7 +786,6 @@ describe("reading a remote account’s collections", () => {
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 1, true));
     t.web.serve(`${bob.uri}/following`, counted(bob, "following", 1, true));
     const bobId = await followed(t, bob);
-    // A call's rounds fetch what their budgets allow and say another is due.
     expect(await syncCollections(t.env, deps(t))).toBe(true);
     expect((await pinned(t, bobId, null)).length).toBeLessThan(notes.length);
     await sync(t);
@@ -851,7 +802,6 @@ describe("reading a remote account’s collections", () => {
     await posted(t, bob, stored);
     expect(await t.post(bob, addOrRemove("Add", bob, old.id))).toBe(202);
     t.web.serve(unknown.id, { "@context": AS, ...unknown });
-    // An hour later the collection lists the old pin first, then one Kopje fetches later, then a stored one.
     clock.now += 3_600_000;
     servedCollections(t, bob, [old.id, unknown.id, stored.id], []);
     await sql(t.store, "INSERT INTO collection_syncs (account_id, due_at) VALUES (?, 0) ON CONFLICT DO NOTHING", bobId);
@@ -870,7 +820,6 @@ describe("reading a remote account’s collections", () => {
     }
     t.web.serve(unknown.id, { "@context": AS, ...unknown });
     t.web.serve(added.id, { "@context": AS, ...added });
-    // 18 stored and 2 pending: every slot is taken once the read ends (the 18 refresh rows hold none).
     servedCollections(t, bob, [...stored.map((note) => note.id), unknown.id, added.id], []);
     const kinds = () =>
       sql(t.store, "SELECT refresh, count(*) AS n FROM collection_pins_pending GROUP BY refresh ORDER BY refresh");
@@ -879,7 +828,6 @@ describe("reading a remote account’s collections", () => {
         { refresh: 0, n: 2 },
         { refresh: 1, n: MAX_REMOTE_PINS - 2 },
       ]);
-      // Another stored status finds no slot; the Add of a pending one converts its slot (and is fetched for it).
       expect(await t.post(bob, addOrRemove("Add", bob, extra.id))).toBe(202);
       expect(await t.post(bob, addOrRemove("Add", bob, added.id))).toBe(202);
       expect(await kinds()).toEqual([
@@ -904,7 +852,6 @@ describe("reading a remote account’s collections", () => {
     const [before, during] = [mastodonNote(bob), mastodonNote(bob)];
     servedCollections(t, bob, [before.id, during.id], []);
     const bobId = await followed(t, bob);
-    // Bob removes `before` once the read left both pending, and `during` while its fetch is answered.
     t.web.serve(before.id, { "@context": AS, ...before });
     t.web.serve(during.id, { "@context": AS, ...during });
     const removing = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -929,7 +876,6 @@ describe("reading a remote account’s collections", () => {
   it("drops pending statuses that cannot be used, and reaches those after them", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // More statuses that answer 404 than a round's budget, then ones that can be fetched.
     const gone = Array.from({ length: REQUEST_MAX_FETCHES }, (_, i) => `${bob.uri}/statuses/gone${i}`);
     const notes = Array.from({ length: 3 }, () => mastodonNote(bob));
     for (const note of notes) {
@@ -940,13 +886,9 @@ describe("reading a remote account’s collections", () => {
     await sync(t);
     expect(await pinned(t, bobId, null)).toEqual(notes.map((note) => note.id));
     expect(await rows(t, "collection_pins_pending")).toEqual([{ n: 0 }]);
-    // Each one that answered 404 was asked for once.
     expect(gone.map((uri) => t.web.fetched.filter((u) => u === uri).length)).toEqual(gone.map(() => 1));
   });
 
-  // The largest read: public network collections, a featured root with a first page, and a featuredTags root with
-  // MAX_FEATURED_TAG_PAGES pages, each naming a next one; and one pinned status Kopje does not have. The documents
-  // `redirected` names answer with a same-origin redirect to where they are served.
   function largestRead(t: Setup, bob: TestActor, redirected: (url: string) => boolean) {
     const serve = (url: string, body: Record<string, unknown>) => {
       if (redirected(url)) {
@@ -986,7 +928,6 @@ describe("reading a remote account’s collections", () => {
   it("reads the largest healthy collections through, a part at a time, and reaches the pinned statuses after", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // One redirect makes the whole read cost more than a round's budget (2 + 2 + 1 + the pages, and the hop).
     const { note } = largestRead(t, bob, (url) => url === `${bob.uri}/collections/tags`);
     expect(2 + 2 + 1 + MAX_FEATURED_TAG_PAGES + 1).toBeGreaterThan(REQUEST_MAX_FETCHES);
     const bobId = await followed(t, bob);
@@ -994,8 +935,6 @@ describe("reading a remote account’s collections", () => {
     expect(await pinned(t, bobId, null)).toEqual([note.id]);
     expect((await featuredTags(t, bobId)).length).toBe(MAX_FEATURED_TAG_PAGES);
     expect((await t.api<Account>(`/api/v1/accounts/${bobId}`, null)).body.hide_collections).toBe(false);
-    // A part read through is not read again: the featured and network collections were asked for once (the
-    // featuredTags collection, cut short by the budget in the first round, again in the next).
     for (const url of [featuredOf(bob), `${bob.uri}/followers`, `${bob.uri}/following`]) {
       expect([url, t.web.fetched.filter((fetched) => fetched === url).length]).toEqual([url, 1]);
     }
@@ -1020,8 +959,6 @@ describe("reading a remote account’s collections", () => {
   it("starts a round with another unread part after one without progress, so a failing part starves none", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // The network collections redirect once each, and the following one then fails (four fetches each round, read
-    // never); the featuredTags collection is the largest, each document redirected once (the whole budget).
     largestRead(
       t,
       bob,
@@ -1079,7 +1016,6 @@ describe("reading a remote account’s collections", () => {
     const bobId = await followed(t, bob);
     await sync(t);
     expect(await names()).toEqual(["Cats", plain]);
-    // An Add past the bound is skipped (no error: ingestion answers 202 and features nothing).
     expect(await t.post(bob, addOrRemove("Add", bob, hashtag("c".repeat(257))))).toBe(202);
     expect(await names()).toEqual(["Cats", plain]);
     // The collection respells the 200-letter one with a combining mark on each letter: its name is the same, but its
@@ -1094,7 +1030,6 @@ describe("reading a remote account’s collections", () => {
 
   it("looks at the first MAX_REMOTE_PINS items of the featured collection only, whatever they are", async () => {
     const t = await setup();
-    // No featuredTags collection: the featured collection's Hashtags are its featured hashtags.
     const bob = await mastodonActor(t.web, "bob", { extra: { featuredTags: null } });
     const own = mastodonNote(bob);
     const late = mastodonNote(bob);
@@ -1104,7 +1039,6 @@ describe("reading a remote account’s collections", () => {
     const bobId = await followed(t, bob);
     await posted(t, bob, own);
     await sync(t);
-    // The 20th item is pinned; the 21st is not, nor fetched, and the hashtag after it is not featured.
     expect(await pinned(t, bobId, null)).toEqual([own.id]);
     expect(t.web.fetched).not.toContain(late.id);
     expect((await featuredTags(t, bobId)).map((tag) => tag.name)).toEqual(["Early"]);
@@ -1154,12 +1088,10 @@ describe("reading a remote account’s collections", () => {
     expect(await pinned(t, bobId, null)).toEqual([note.id]);
     expect((await featuredTags(t, bobId)).map((tag) => tag.name)).toEqual(["Cats"]);
     expect((await t.api<Account>(`/api/v1/accounts/${bobId}`, null)).body.hide_collections).toBe(false);
-    // The sync waits to be tried again later; a round that did nothing counts toward MAX_SYNC_ATTEMPTS.
     expect(await sql(t.store, "SELECT due_at, attempts FROM collection_syncs")).toEqual([
       { due_at: NOW + SYNC_RETRY_MS, attempts: 1 },
     ]);
 
-    // The following collection still times out, but the followers collection now hides its items: hidden.
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 1, false));
     await sql(t.store, "UPDATE collection_syncs SET due_at = 0");
     await syncCollections(t.env, deps(t));
@@ -1168,16 +1100,12 @@ describe("reading a remote account’s collections", () => {
   });
 });
 
-// Mastodon's FetchFeaturedCollectionService fetches every status the featured collection lists on the account's host
-// at every sync, with FetchRemoteStatusService and expected_actor_uri (v4.7.5 fetch_featured_collection_service.rb:27-41,
-// fetch_remote_status_service.rb:38-48): one Kopje stores is applied as the account's own Update, another author's is
-// left as stored, and a 404 at its own URI, without a redirect, removes a public or unlisted one, whoever's
-// (fetch_remote_status_service.rb:86-98). The rows of a sync's read: a pending row for a status Kopje does not store, a
-// refresh row for one it does (migration 0101_pin_refresh).
+// Mastodon's FetchFeaturedCollectionService refetches every status the featured collection lists on the account's host
+// at every sync (v4.7.5 fetch_featured_collection_service.rb:27-41), and a 404 at its own URI removes a public or
+// unlisted one (fetch_remote_status_service.rb:86-98).
 describe("a sync's fetch of every listed status", () => {
   const EDITED_AT = "2026-10-11T18:00:00Z";
 
-  // Bob's featured collection listing `items`, and an empty featuredTags collection.
   function listing(t: Setup, bob: TestActor, items: unknown[]) {
     t.web.serve(featuredOf(bob), {
       "@context": AS,
@@ -1189,13 +1117,11 @@ describe("a sync's fetch of every listed status", () => {
     t.web.serve(tags, { "@context": AS, id: tags, type: "Collection", items: [] });
   }
 
-  // `note` as its server serves it after an edit to `content`.
   function editedServed(t: Setup, note: Note, content: string) {
     const html = `<p>${content}</p>`;
     t.web.serve(note.id, { "@context": AS, ...note, content: html, contentMap: { en: html }, updated: EDITED_AT });
   }
 
-  // A sync asked for again (a later store of the account's document), run until none is due.
   async function resync(t: Setup, accountId: string, loader = t.web.loader) {
     await sql(
       t.store,
@@ -1279,7 +1205,6 @@ describe("a sync's fetch of every listed status", () => {
     editedServed(t, theirs, "edited by mallory");
     editedServed(t, own, "edited by bob");
     await sync(t);
-    // Both were fetched (the branch ran for each); only bob's own is applied, and only it is pinned.
     expect(t.web.fetched).toEqual(expect.arrayContaining([theirs.id, own.id]));
     expect(await contentOf(t, theirs.id)).not.toContain("edited");
     expect(await contentOf(t, own.id)).toBe("<p>edited by bob</p>");
@@ -1312,7 +1237,6 @@ describe("a sync's fetch of every listed status", () => {
     const again = () => sql(t.store, "INSERT INTO collection_syncs (account_id, due_at) VALUES (?, 0)", bobId);
     await again();
     const at = deps(t);
-    // The read's round, then the fetch's, which answers that the removal's batches are due.
     expect(await syncCollections(t.env, at)).toBe(true);
     expect(await rows(t, "collection_syncs")).toEqual([{ n: 0 }]);
     expect(await removal(t, pin.id)).toMatchObject(REMOVING);
@@ -1320,8 +1244,7 @@ describe("a sync's fetch of every listed status", () => {
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(404);
     // No retraction is recorded (Mastodon's RemoveStatusService keeps no tombstone).
     expect(await rows(t, "inbound_retractions")).toEqual([{ n: 0 }]);
-    // Its follower listening is sent the delete (R32), once: a second sync's 404 while the removal runs captures
-    // nothing more.
+    // R32.
     expect(await captures()).toEqual([{ subject: id, account_id: ALICE }]);
     await again();
     await syncCollections(t.env, deps(t));
@@ -1329,12 +1252,10 @@ describe("a sync's fetch of every listed status", () => {
     await jobs(t);
     expect(await statusRow(t.store, pin.id)).toBeUndefined();
 
-    // Once the removal ended, a Create of the same status stores it again.
     expect(await t.post(bob, create(bob, pin))).toBe(202);
     expect(await removal(t, pin.id)).toMatchObject(KEPT);
   });
 
-  // The removal a pin completion started commits with it; the round's next claim throws (keptOnThrow).
   it("keeps the removal a pin completion started when the next claim throws", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1346,8 +1267,6 @@ describe("a sync's fetch of every listed status", () => {
     expect(await pinned(t, bobId, null)).toEqual([pin.id]);
     t.web.fail(pin.id, 404);
     await sql(t.store, "INSERT INTO collection_syncs (account_id, due_at) VALUES (?, 0)", bobId);
-    // A round that reads the collections and dies at its next claim, so the next round's first claim is the pin fetch
-    // phase and a claim follows its completion (COLLECTION_SYNCS_PER_ROUND).
     let claims = 0;
     const dying = new Proxy(t.store, {
       get(target, key) {
@@ -1379,7 +1298,6 @@ describe("a sync's fetch of every listed status", () => {
     }
     const bobId = await followed(t, bob);
     await posted(t, bob, boosted);
-    // Phase 1 commits with P pending; P's delayed Create (or a boost under P's uri) arrives before phase 2's fetch.
     const store = storeWithHook(t, "completeCollectionRead", async () => {
       expect(await sql(t.store, "SELECT uri, refresh FROM collection_pins_pending WHERE uri = ?", p.id)).toEqual([
         { uri: p.id, refresh: 0 },
@@ -1438,7 +1356,6 @@ describe("a sync's fetch of every listed status", () => {
     t.web.fail(followersOnly.id, 404);
     t.web.fail(theirs.id, 404);
     await sync(t);
-    // Each was asked for at its URI (the redirected one's 404 came from /gone).
     expect(t.web.fetched).toEqual(expect.arrayContaining([...listed.map((note) => note.id), `${MASTODON}/gone`]));
     expect(await removal(t, gone.id)).toMatchObject(REMOVING);
     expect(await removal(t, theirs.id)).toMatchObject(REMOVING);
@@ -1460,8 +1377,6 @@ describe("a sync's fetch of every listed status", () => {
     await sync(t);
     expect(await pinned(t, bobId, null)).toEqual([kept.id, gone.id]);
 
-    // The next sync's fetches: `kept` answers a newer version and `gone` 404; bob removes both pins while the first is
-    // fetched, after the round claimed their rows.
     editedServed(t, kept, "edited");
     t.web.fail(gone.id, 404);
     let removed = false;
@@ -1566,7 +1481,6 @@ describe("a sync's fetch of every listed status", () => {
       expect(await t.post(bob, addOrRemove("Add", bob, first.id))).toBe(202);
       expect(await pinned(t, bobId, null)).toEqual([]);
     }
-    // With MAX_REMOTE_PINS of them, as many as a read writes, the window holds no pending row: the Add is admitted.
     await sql(t.store, "DELETE FROM collection_pins_pending");
     await imported(MAX_REMOTE_PINS);
     expect(await t.post(bob, addOrRemove("Add", bob, second.id))).toBe(202);
@@ -1606,7 +1520,6 @@ describe("a round’s claim of a sync", () => {
     const tags = `${bob.uri}/collections/tags`;
     t.web.serve(tags, { "@context": AS, id: tags, type: "Collection", items: [hashtag("Cats")] });
     const bobId = await followed(t, bob);
-    // MAX_SYNC_ATTEMPTS + 1 syncs out of attempts, due before bob's.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -1630,9 +1543,6 @@ describe("a round’s claim of a sync", () => {
     const bob = await mastodonActor(t.web, "bob");
     t.web.fail(featuredOf(bob), 503);
     const bobId = await followed(t, bob);
-    // MAX_SYNC_ATTEMPTS rounds fail for now; the sync waits, out of attempts, for its retry.
-    // (The first round reads the other parts through and leaves the sync due; the same call's second round, and
-    // every round after, makes no progress.)
     for (let round = 0; round < MAX_SYNC_ATTEMPTS; round++) {
       await sql(t.store, "UPDATE collection_syncs SET due_at = ?", NOW);
       await syncCollections(t.env, deps(t));
@@ -1640,7 +1550,6 @@ describe("a round’s claim of a sync", () => {
     expect(await sql(t.store, "SELECT attempts, due_at > ? AS later FROM collection_syncs", NOW)).toEqual([
       { attempts: MAX_SYNC_ATTEMPTS, later: 1 },
     ]);
-    // Bob's Update names a featured collection that answers: read at once.
     const featured2 = `${bob.uri}/collections/featured2`;
     const note = mastodonNote(bob);
     t.web.serve(featured2, { "@context": AS, id: featured2, type: "OrderedCollection", orderedItems: [note.id] });
@@ -1656,7 +1565,6 @@ describe("a round’s claim of a sync", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await followed(t, bob);
-    // Round A's lease ends before it finishes; round B takes the sync over and ends it first.
     const a = await claim(t, NOW);
     const b = await claim(t, NOW + SYNC_LEASE_MS);
     expect(b.token).not.toBe(a.token);
@@ -1665,8 +1573,6 @@ describe("a round’s claim of a sync", () => {
     expect((await featuredTags(t, bobId)).map((tag) => tag.name)).toEqual(["Newer"]);
     expect(await rows(t, "collection_syncs")).toEqual([{ n: 0 }]);
 
-    // Round C's sync is deleted and asked for anew (the same generation): C's end changes nothing, and the new
-    // request still waits.
     await sql(t.store, "INSERT INTO collection_syncs (account_id, due_at) VALUES (?, ?)", bobId, NOW);
     const c = await claim(t, NOW);
     await sql(t.store, "DELETE FROM collection_syncs");
@@ -1680,13 +1586,9 @@ describe("a round’s claim of a sync", () => {
 });
 
 describe("ends discovery at a synced pin", () => {
-  // A sync stores the synced account's own statuses with no quote budget and promotes none it holds, and a quote's
-  // verification applies at most QUOTE_AUTHOR_FETCHES author documents, each requesting one sync generation (RES-6).
-  // Each chain starts with a delivered activity; chains 1 and 2 have more authors than a quote budget has links, each
-  // on a server of its own.
+  // RES-6.
   const LINKS = QUOTE_HOPS + 3;
 
-  // Every job round's collection syncs and quote verifications, as the Queue and cron run them, until none is due.
   async function allRounds(t: Setup) {
     const at = deps(t);
     for (let round = 0; ; round++) {
@@ -1707,7 +1609,6 @@ describe("ends discovery at a synced pin", () => {
     return made;
   }
 
-  // `author`'s status quoting `target` by `quoted`, under a valid stamp of `quoted`, served.
   function quotingServed(t: Setup, author: TestActor, target: string, quoted: TestActor): Note {
     const stamp = `${quoted.uri}/quote_authorizations/${nextId()}`;
     const note = quoting(author, target, stamp);
@@ -1731,7 +1632,6 @@ describe("ends discovery at a synced pin", () => {
   it("leaves a new pin's quote unworked: the next author is never requested (chain 1)", async () => {
     const t = await setup();
     const a = await authors(t);
-    // Aᵢ pins Pᵢ, which quotes Sᵢ₊₁ by Aᵢ₊₁.
     const s = a.map((author) => mastodonNote(author));
     const p = a.slice(0, -1).map((author, i) => quotingServed(t, author, s[i + 1]!.id, a[i + 1]!));
     a.forEach((author, i) => {
@@ -1748,8 +1648,6 @@ describe("ends discovery at a synced pin", () => {
       expect(await accountId(t.store, author.uri)).toBeUndefined();
     }
 
-    // The same pin delivered in an Add (after a Remove: an Add of a pinned status changes nothing) arrives as a root:
-    // its quote is verified, which stores A₁, whose sync stores P₁ with its quote unworked in turn.
     expect(await t.post(a[0]!, addOrRemove("Remove", a[0]!, p[0]!.id))).toBe(202);
     expect(await t.post(a[0]!, addOrRemove("Add", a[0]!, p[0]!.id))).toBe(202);
     await allRounds(t);
@@ -1765,7 +1663,6 @@ describe("ends discovery at a synced pin", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const a = await authors(t);
-    // Pᵢ by Aᵢ quotes Pᵢ₊₁ by Aᵢ₊₁, and Aᵢ's featured collection lists Pᵢ; bob's delivered status quotes P₀.
     const last = mastodonNote(a.at(-1)!);
     t.web.serve(last.id, { "@context": AS, ...last });
     const p: Note[] = [last];
@@ -1777,8 +1674,6 @@ describe("ends discovery at a synced pin", () => {
     const root = quotingServed(t, bob, p[0]!.id, a[0]!);
     expect(await t.post(bob, create(bob, root))).toBe(202);
     await allRounds(t);
-    // P₀ is stored by verification at one hop less, P₁ at none; A₀'s and A₁'s syncs find them held, pin them and fetch
-    // each once more (a refresh row: two fetches by the verification, one by the sync), which neither promotes.
     expect([fetchesOf(t, p[0]!.id), fetchesOf(t, p[1]!.id)]).toEqual([3, 3]);
     expect(await quoteOf(t, root.id)).toMatchObject({ state: "accepted", hops: QUOTE_HOPS });
     expect(await quoteOf(t, p[0]!.id)).toMatchObject({ state: "accepted", hops: QUOTE_HOPS - 1 });
@@ -1790,7 +1685,6 @@ describe("ends discovery at a synced pin", () => {
       expect(requested(t, author)).toBe(false);
     }
 
-    // The same P₁ delivered in an Add is promoted: its quote is verified, which stores P₂ and A₂.
     expect(await t.post(a[1]!, addOrRemove("Remove", a[1]!, p[1]!.id))).toBe(202);
     expect(await t.post(a[1]!, addOrRemove("Add", a[1]!, p[1]!.id))).toBe(202);
     await allRounds(t);
@@ -1801,7 +1695,6 @@ describe("ends discovery at a synced pin", () => {
     }
   });
 
-  // The quote work of the status `uri` (the verification of the status it quotes).
   const workOf = async (t: Setup, uri: string) =>
     (
       await sql<{ state: string; hops: number; verify_after: number | null; attempts: number; author_fetches: number }>(
@@ -1814,8 +1707,6 @@ describe("ends discovery at a synced pin", () => {
 
   const fetchesOf = (t: Setup, uri: string) => t.web.fetched.filter((url) => url === uri).length;
 
-  // One job round's quote verifications at `at` through `store`; a round the Store refuses ends as a dead round does
-  // (its claim held until the lease ends).
   async function quoteRound(t: Setup, at: number, store: StoreStub = t.store, loader = t.web.loader) {
     try {
       await verifyQuotes(t.env, { ...inboxDeps(() => store, loader), now: () => at });
@@ -1826,10 +1717,6 @@ describe("ends discovery at a synced pin", () => {
     }
   }
 
-  // bob delivers R, which quotes Q by A; Q quotes Q′ by B, and Q′ quotes Q″ by C, each under a valid stamp. Every fetch
-  // of an account's featured collection lists MAX_REMOTE_PINS statuses it did not list before. Every quote round is
-  // dropped after an author stage whose work has fewer than `dropBelow` author fetches, the Store having committed it;
-  // the clock moves past ACCOUNT_STALE_MS (and so QUOTE_LEASE_MS) before each next claim, so the author is stale again.
   async function interruptedAuthors(dropBelow: number) {
     expect(ACCOUNT_STALE_MS).toBeGreaterThan(QUOTE_LEASE_MS);
     const t = await setup();
@@ -1916,8 +1803,6 @@ describe("ends discovery at a synced pin", () => {
     { timeout: 180_000 },
     async () => {
       const { t, bob, a, b, c, root, q, q1, generations, stored } = await interruptedAuthors(QUOTE_AUTHOR_FETCHES);
-      // Each quoted status brings QUOTE_AUTHOR_FETCHES author documents, the last of them in a round that goes on to
-      // store it, and each document a sync generation listing MAX_REMOTE_PINS new pins; the root's author brings one.
       expect([fetchesOf(t, a.uri), fetchesOf(t, b.uri)]).toEqual([QUOTE_AUTHOR_FETCHES, QUOTE_AUTHOR_FETCHES]);
       expect(Object.fromEntries(generations)).toEqual({
         [bob.uri]: 1,
@@ -1930,7 +1815,6 @@ describe("ends discovery at a synced pin", () => {
       expect(await stored()).toBe(documents * MAX_REMOTE_PINS);
       expect(await workOf(t, root.id)).toMatchObject({ state: "accepted", attempts: 0, author_fetches: 6 });
       expect(await workOf(t, q.id)).toMatchObject({ state: "accepted", hops: 1, attempts: 0, author_fetches: 6 });
-      // Q′ is stored at 0 hops: nothing past it is requested.
       expect(await workOf(t, q1.id)).toMatchObject({
         state: "pending",
         hops: 0,
@@ -1959,8 +1843,6 @@ describe("ends discovery at a synced pin", () => {
     },
   );
 
-  // A quoted status Q on a server of its own, served naming the author `authorOf(n)` at its nth fetch, each author
-  // served; bob's delivered R quotes it. The rounds run at each due time until none is.
   async function shifting(authorOf: (fetch: number) => number) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1999,7 +1881,6 @@ describe("ends discovery at a synced pin", () => {
 
   it("stores one author an attempt for a quoted status whose author changes at each fetch (chain 4)", async () => {
     const { t, root, q, named, authors } = await shifting((n) => n);
-    // One author stored an attempt, each attempt charged for the change; the work ends after the last.
     expect(authors).toEqual(named.slice(0, QUOTE_AUTHOR_FETCHES).map((actor) => actor.uri));
     expect(await workOf(t, root.id)).toMatchObject({
       state: "pending",
@@ -2034,7 +1915,6 @@ describe("ends discovery at a synced pin", () => {
     t.web.fail(stamp, 503);
     await followed(t, bob);
     expect(await t.post(bob, create(bob, root))).toBe(202);
-    // The first attempt stores A and Q, and fails at the stamp; four retries fail too, and the last one finds it.
     let at = NOW;
     await quoteRound(t, at);
     for (const [i, delay] of QUOTE_BACKOFF_MS.entries()) {
@@ -2053,13 +1933,9 @@ describe("ends discovery at a synced pin", () => {
   });
 });
 
-// A remote account's counts (ProcessAccountService#set_fetchable_attributes!): the totalItems of its outbox, following
-// and followers collections, read by the network part of a sync (federation/collections.ts readNetwork) and stored by
-// completeCollectionRead.
 type Counts = { statuses_count: number; following_count: number; followers_count: number };
 type CountedAccount = Counts & Account;
 
-// A Mastodon-shaped collection of `actor` with `totalItems` (left out when undefined) and, when shown, a first page.
 function counted(actor: TestActor, kind: "outbox" | "following" | "followers", totalItems: unknown, shown = true) {
   const id = `${actor.uri}/${kind}`;
   return {
@@ -2071,14 +1947,12 @@ function counted(actor: TestActor, kind: "outbox" | "following" | "followers", t
   };
 }
 
-// The three collections, each with its totalItems; following and followers show their items.
 function serveCounts(t: Setup, actor: TestActor, outbox: unknown, following: unknown, followers: unknown) {
   t.web.serve(`${actor.uri}/outbox`, counted(actor, "outbox", outbox));
   t.web.serve(`${actor.uri}/following`, counted(actor, "following", following));
   t.web.serve(`${actor.uri}/followers`, counted(actor, "followers", followers));
 }
 
-// The account's counts as presented: [statuses, following, followers].
 async function presentedCounts(t: Setup, accountId: string): Promise<number[]> {
   const { body } = await t.api<CountedAccount>(`/api/v1/accounts/${accountId}`, null);
   return [body.statuses_count, body.following_count, body.followers_count];
@@ -2088,7 +1962,6 @@ async function hidden(t: Setup, accountId: string): Promise<boolean | null> {
   return (await t.api<CountedAccount>(`/api/v1/accounts/${accountId}`, null)).body.hide_collections;
 }
 
-// The account's counts as stored: [statuses, following, followers].
 async function storedCounts(t: Setup, accountId: string): Promise<unknown[]> {
   const [row] = await sql<{ s: number; g: number; f: number }>(
     t.store,
@@ -2098,7 +1971,6 @@ async function storedCounts(t: Setup, accountId: string): Promise<unknown[]> {
   return [row?.s, row?.g, row?.f];
 }
 
-// The actor's Update of its own document, which stores it again and asks for a sync (a new generation).
 async function updated(t: Setup, actor: TestActor, document: Record<string, unknown> = actor.document) {
   t.web.serve(actor.uri, document);
   const update = { "@context": AS, id: `${actor.uri}#updates/${nextId()}`, type: "Update", actor: actor.uri };
@@ -2123,10 +1995,8 @@ describe("learning a remote account’s counts from its collections", () => {
     expect(await presentedCounts(t, bobId)).toEqual([0, 0, 0]);
     await sync(t);
     expect(await presentedCounts(t, bobId)).toEqual([42, 7, 1_234]);
-    // hide_collections does not zero them (REST::AccountSerializer shows both).
     expect(await hidden(t, bobId)).toBe(true);
 
-    // The following hides its items now: the followers collection is still fetched, for its count.
     t.web.serve(`${bob.uri}/outbox`, counted(bob, "outbox", 43));
     t.web.serve(`${bob.uri}/following`, counted(bob, "following", 8, false));
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 1_235));
@@ -2137,7 +2007,6 @@ describe("learning a remote account’s counts from its collections", () => {
     expect(await presentedCounts(t, bobId)).toEqual([43, 8, 1_235]);
     expect(await hidden(t, bobId)).toBe(true);
 
-    // A collection without totalItems, and an outbox that is gone, keep their counts; the followers' changes.
     t.web.serve(`${bob.uri}/following`, counted(bob, "following", undefined));
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 99));
     t.web.fail(`${bob.uri}/outbox`, 404);
@@ -2150,7 +2019,6 @@ describe("learning a remote account’s counts from its collections", () => {
   it("reads a count only from a collection on the actor’s own origin, fetched by its id", async () => {
     const t = await setup();
     const elsewhere = `${OTHER}/users/bob/outbox`;
-    // The outbox on another origin; the following given as an object, which names its id (fetched, not taken).
     const bob = await mastodonActor(t.web, "bob", {
       extra: { outbox: elsewhere, following: { id: `${MASTODON}/users/bob/following`, totalItems: 1_000 } },
     });
@@ -2177,11 +2045,9 @@ describe("learning a remote account’s counts from its collections", () => {
     const bobId = await followed(t, bob);
     await sync(t);
     expect(await presentedCounts(t, bobId)).toEqual([11, 22, 33]);
-    // A fraction is cut, MAX_ACCOUNT_COUNT is stored, a negative is 0 (and 0 replaces a count).
     expect(MAX_ACCOUNT_COUNT).toBe(2 ** 53 - 1);
     expect(await learn(1.9, MAX_ACCOUNT_COUNT, -3)).toEqual([1, MAX_ACCOUNT_COUNT, 0]);
     expect(await learn(11, 22, 33)).toEqual([11, 22, 33]);
-    // Past MAX_ACCOUNT_COUNT, not finite (1e400 parses as Infinity), a string: each keeps its count.
     serveCounts(t, bob, 2 ** 53, 0, "5");
     const following = JSON.stringify(counted(bob, "following", 0)).replace('"totalItems":0', '"totalItems":1e400');
     t.web.serveRaw(`${bob.uri}/following`, following);
@@ -2199,14 +2065,12 @@ describe("learning a remote account’s counts from its collections", () => {
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 9));
     t.web.fail(`${bob.uri}/outbox`, 503);
     const bobId = await followed(t, bob);
-    // Both rounds of the call (COLLECTION_SYNCS_PER_ROUND) claim bob's sync, and both find the outbox failing.
     expect(COLLECTION_SYNCS_PER_ROUND).toBe(2);
     await syncCollections(t.env, deps(t));
     expect(await presentedCounts(t, bobId)).toEqual([0, 7, 9]);
     expect(await hidden(t, bobId)).toBe(false);
     const [row] = await syncRows(t);
     expect(row!.parts_read & PART_NETWORK).toBe(0);
-    // It answers later: the part is read again and the statuses count learned.
     t.web.serve(`${bob.uri}/outbox`, counted(bob, "outbox", 42));
     await sql(t.store, "UPDATE collection_syncs SET due_at = ?", NOW);
     await sync(t);
@@ -2226,7 +2090,6 @@ describe("learning a remote account’s counts from its collections", () => {
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 9));
     t.web.fail(`${bob.uri}/outbox`, 503);
     const bobId = await followed(t, bob);
-    // The read runs out of attempts with the pin pending, and gives way to it.
     for (let round = 0; round <= MAX_SYNC_ATTEMPTS + 1; round++) {
       await sql(t.store, "UPDATE collection_syncs SET due_at = ?", NOW);
       await syncCollections(t.env, deps(t));
@@ -2244,8 +2107,6 @@ describe("learning a remote account’s counts from its collections", () => {
     const bobId = await followed(t, bob);
     await sync(t);
     const learned = { statuses_count: 42, following_count: 7, followers_count: 1_234 };
-    // Kopje's own recounts are local accounts' only: a stored status, a new local follower and bob's own Follow of
-    // alice leave his counts as his server gave them.
     const note = mastodonNote(bob);
     expect(await t.post(bob, create(bob, note))).toBe(202);
     const follow = await t.request(`/api/v1/accounts/${bobId}/follow`, {
@@ -2257,7 +2118,6 @@ describe("learning a remote account’s counts from its collections", () => {
     expect(await t.post(bob, { ...followOfAlice, object: ALICE_URI })).toBe(202);
     expect(await storedCounts(t, bobId)).toEqual([42, 7, 1_234]);
 
-    // As a status's author, and as the author of the status a boost shows.
     const [status] = await sql<{ id: string }>(t.store, "SELECT id FROM statuses WHERE uri = ?", note.id);
     const shown = await t.api<{ account: Counts }>(`/api/v1/statuses/${status!.id}`, "alice");
     expect(shown.body.account).toMatchObject(learned);
@@ -2267,12 +2127,10 @@ describe("learning a remote account’s counts from its collections", () => {
     });
     expect(boost.status).toBe(200);
     expect((await boost.json<{ reblog: { account: Counts } }>()).reblog.account).toMatchObject(learned);
-    // In a notification, and in an account list.
     const notifications = await t.api<{ type: string; account: Counts }[]>("/api/v1/notifications", "alice");
     expect(notifications.body.find((n) => n.type === "follow")?.account).toMatchObject(learned);
     const following = await t.api<CountedAccount[]>(`/api/v1/accounts/${ALICE}/following`, "alice");
     expect(following.body.find((account) => account.id === bobId)).toMatchObject(learned);
-    // As the account another moved to (Account#moved).
     await sql(
       t.store,
       `INSERT INTO accounts (id, uri, username, domain, moved_to_account_id)
@@ -2283,8 +2141,6 @@ describe("learning a remote account’s counts from its collections", () => {
     expect(carol.body.moved).toMatchObject(learned);
   });
 
-  // A cutover-converted remote account has the counts the conversion leaves it (0: it recounts local ones only),
-  // and learns its own the next time its document is stored.
   it("learns the counts of a converted remote account when its document is stored again", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2303,7 +2159,6 @@ describe("learning a remote account’s counts from its collections", () => {
 
 describe("a round’s end with counts (completeCollectionRead)", () => {
   const none = { statuses: null, following: null, followers: null };
-  // A claimed round of bob's sync, ended as `accountUri`'s with these counts.
   async function ended(t: Setup, bobId: string, accountUri: string, counts: CollectionCounts) {
     await sql(t.store, "DELETE FROM collection_syncs");
     await sql(t.store, "INSERT INTO collection_syncs (account_id, due_at) VALUES (?, ?)", bobId, NOW);
@@ -2342,7 +2197,6 @@ describe("a round’s end with counts (completeCollectionRead)", () => {
     expect(await storedCounts(t, bobId)).toEqual([11, 22, 5]);
     await ended(t, bobId, bob.uri, { statuses: 0, following: MAX_ACCOUNT_COUNT, followers: 6 });
     expect(await storedCounts(t, bobId)).toEqual([0, MAX_ACCOUNT_COUNT, 6]);
-    // A round naming a local account (alice's uri with bob's claim) ends nothing and writes no count.
     const alice = await storedCounts(t, ALICE);
     await ended(t, bobId, ALICE_URI, { statuses: 5, following: 6, followers: 7 });
     expect(await storedCounts(t, ALICE)).toEqual(alice);
@@ -2350,11 +2204,9 @@ describe("a round’s end with counts (completeCollectionRead)", () => {
   });
 });
 
-// A round held at its outbox fetch (RemoteWeb.hold) while something commits, then released: what its end writes.
 describe("learned counts and what commits while a round fetches", () => {
   async function heldRound(t: Setup, bob: TestActor, now = NOW) {
     const fetch = t.web.hold(`${bob.uri}/outbox`);
-    // The counts as stored right after each completion of the call (the first is the held round's).
     const ends: unknown[][] = [];
     const bobId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", bob.uri))[0]!.id;
     const store = storeWithHook(t, "completeCollectionRead", async () => {
@@ -2368,7 +2220,6 @@ describe("learned counts and what commits while a round fetches", () => {
   it("changes neither counts nor hide_collections from a stale round’s end, and the new generation writes its own", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // The document the held round reads hides the network (its following shows no items).
     t.web.serve(`${bob.uri}/outbox`, counted(bob, "outbox", 1));
     t.web.serve(`${bob.uri}/following`, counted(bob, "following", 7, false));
     t.web.serve(`${bob.uri}/followers`, counted(bob, "followers", 9));
@@ -2385,12 +2236,10 @@ describe("learned counts and what commits while a round fetches", () => {
     });
     const round = syncCollections(t.env, { ...deps(t), store: () => store });
     await fetch.reached;
-    // Bob's Update while the round fetches: a new generation, which shows the network.
     serveCounts(t, bob, 2, 8, 10);
     await updated(t, bob);
     fetch.release();
     await round;
-    // The held round's end wrote neither; the call's next round read the new generation and wrote both.
     expect(ends).toEqual([
       [0, 0, 0, null],
       [2, 8, 10, 0],
@@ -2405,12 +2254,10 @@ describe("learned counts and what commits while a round fetches", () => {
     serveCounts(t, bob, 1, 7, 9);
     const bobId = await followed(t, bob);
     const held = await heldRound(t, bob);
-    // Past the lease, another round claims the sync and ends it with the counts it reads.
     serveCounts(t, bob, 2, 8, 10);
     await syncCollections(t.env, { ...deps(t), now: () => NOW + SYNC_LEASE_MS });
     expect(await storedCounts(t, bobId)).toEqual([2, 8, 10]);
     expect(await rows(t, "collection_syncs")).toEqual([{ n: 0 }]);
-    // The first round's end comes after: its claim is gone, and it writes nothing.
     serveCounts(t, bob, 3, 11, 12);
     held.release();
     await held.round;
@@ -2442,14 +2289,12 @@ describe("learned counts and what commits while a round fetches", () => {
 
 // The network part's documents under NETWORK_CAPS (RES-6): its three fit one round's fetches and bytes together.
 describe("the network part within one round", () => {
-  // The collections padded to `bytes` of JSON each, with their counts.
   function padded(actor: TestActor, kind: "outbox" | "following" | "followers", total: number, bytes: number) {
     const body = counted(actor, kind, total);
     const length = new TextEncoder().encode(JSON.stringify({ ...body, pad: "" })).length;
     return { ...body, pad: "x".repeat(bytes - length) };
   }
 
-  // Whether the first round of a call read every part through (the sync is gone, or holds no pending part).
   async function firstRound(t: Setup) {
     const after: unknown[] = [];
     const store = storeWithHook(t, "completeCollectionRead", async () => {
@@ -2465,7 +2310,6 @@ describe("the network part within one round", () => {
     const bytes = 700 * 1024;
     expect(bytes).toBeGreaterThan(NETWORK_CAPS.documentBytes);
     expect(bytes).toBeLessThanOrEqual(DOCUMENT_BODY_LIMIT);
-    // At the loader's own cap, the three would take more than the round's bytes: the outbox would starve.
     expect(3 * bytes).toBeGreaterThan(REQUEST_MAX_BYTES);
     t.web.serve(`${bob.uri}/outbox`, padded(bob, "outbox", 42, bytes));
     t.web.serve(`${bob.uri}/following`, padded(bob, "following", 7, bytes));
@@ -2473,7 +2317,6 @@ describe("the network part within one round", () => {
     const bobId = await followed(t, bob);
     expect(await firstRound(t)).toEqual([]);
     expect(await presentedCounts(t, bobId)).toEqual([0, 0, 0]);
-    // Unreadable, as a permanent failure is: the network is hidden.
     expect(await hidden(t, bobId)).toBe(true);
   });
 
@@ -2489,8 +2332,6 @@ describe("the network part within one round", () => {
     expect(await hidden(t, bobId)).toBe(false);
   });
 
-  // RemoteLoaders capped: its memo is its own, so a document the round's ordinary loader read within its 1 MiB is
-  // fetched again under NETWORK_CAPS, with the same signer and from the same round.
   it("fetches a document the featured part read again for the network part, and refuses it under the cap", async () => {
     const t = await setup();
     const shared = `${MASTODON}/users/bob/outbox`;
@@ -2506,7 +2347,6 @@ describe("the network part within one round", () => {
     const fetches = t.web.fetched
       .slice(before)
       .flatMap((url, i) => (url === shared ? [t.web.signers[before + i]] : []));
-    // Read twice in the one round, signed alike: once for the featured part, once (refused) for the outbox's count.
     expect(fetches).toHaveLength(2);
     expect(fetches[1]).toBe(fetches[0]);
     expect(await presentedCounts(t, bobId)).toEqual([0, 7, 9]);
@@ -2516,7 +2356,6 @@ describe("the network part within one round", () => {
   it("draws the network part’s fetches from the round’s one budget, after the featured part’s", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
-    // The featured collection redirects MAX_REDIRECTS times (six fetches), so the network part has two left.
     const featured = featuredOf(bob);
     for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
       t.web.redirect(hop === 0 ? featured : `${featured}?hop=${hop}`, `${featured}?hop=${hop + 1}`);
@@ -2530,7 +2369,6 @@ describe("the network part within one round", () => {
       after.push(await syncRows(t));
     });
     await syncCollections(t.env, { ...deps(t), store: () => store });
-    // The first round's outbox fetch found the budget spent: the part waits, its two counts applied.
     const [first] = after[0] as { parts_read: number }[];
     expect(MAX_REDIRECTS + 1 + 2).toBe(REQUEST_MAX_FETCHES);
     expect(first!.parts_read & PART_NETWORK).toBe(0);
@@ -2546,7 +2384,6 @@ describe("the network part within one round", () => {
     const bobId = await followed(t, bob);
     await sync(t);
     expect(await hidden(t, bobId)).toBe(false);
-    // Both now past the cap, read as an ordinary refusal is (hidden); a pin Kopje does not have.
     const note = mastodonNote(bob);
     t.web.serve(note.id, { "@context": AS, ...note });
     const featured = featuredOf(bob);
@@ -2556,7 +2393,6 @@ describe("the network part within one round", () => {
     t.web.serve(`${bob.uri}/followers`, padded(bob, "followers", 10, NETWORK_CAPS.documentBytes + 1));
     await updated(t, bob);
     const before = t.web.fetched.length;
-    // One call: its first round reads every part through, its second fetches the pin.
     const after: unknown[] = [];
     const store = storeWithHook(t, "completeCollectionRead", async () => {
       after.push(await syncRows(t));
@@ -2591,7 +2427,6 @@ describe("the network part within one round", () => {
       const bobId = await followed(t, bob);
       const before = t.web.fetched.length;
       expect([hops, await firstRound(t)]).toEqual([hops, []]);
-      // Each document cost two requests at most: three of them fit the round's REQUEST_MAX_FETCHES.
       const network = t.web.fetched.slice(before).filter((url) => /\/(outbox|following|followers)/.test(url));
       expect([hops, network.length]).toEqual([hops, 3 * 2]);
       expect([hops, await presentedCounts(t, bobId)]).toEqual([hops, hops === 1 ? [42, 7, 9] : [0, 0, 0]]);
@@ -2600,12 +2435,7 @@ describe("the network part within one round", () => {
   });
 });
 
-// RES-6: the most HTTP requests one generation of a sync makes, computed from the constants. Every read claim reads
-// every unread part with each document redirected as far as its loader allows, each hop sent `sends` times (twice when
-// draft-cavage is answered 400 or 401 and the loader retries with RFC 9421), cut by the round's REQUEST_MAX_FETCHES;
-// a part is read through at the last of its MAX_SYNC_ATTEMPTS claims; then MAX_REMOTE_PINS pending statuses are
-// fetched one per MAX_SYNC_ATTEMPTS claims, each round its whole budget. A call (COLLECTION_SYNCS_PER_ROUND claims)
-// may run two rounds of one generation.
+// RES-6: the most HTTP requests one generation of a sync makes, computed from the constants.
 describe("the requests of one generation", () => {
   it("bounds them before and after the network part reads the outbox", () => {
     const before = generationRequests({ documents: 2, redirects: MAX_REDIRECTS });
@@ -2624,10 +2454,7 @@ describe("the requests of one generation", () => {
     });
   });
 
-  // RES-6's quote chain: each of its author documents may store one destination of a pending move through its sync,
-  // and that destination's own document asks for one generation (it names no destination: one with a movedTo of its
-  // own is not stored), so each document leads to two generations. Handle invalidation, which a destination's handle
-  // can cause, is bounded apart (ACCOUNT_STALE_MS) and not counted here.
+  // RES-6.
   it("bounds the quote chain's author documents with their destinations", () => {
     const documents = 1 + QUOTE_HOPS * QUOTE_AUTHOR_FETCHES;
     const generations = documents * 2;
@@ -2640,12 +2467,6 @@ describe("the requests of one generation", () => {
     }).toEqual({ documents: 13, generations: 26, requests: 16_432, pins: 520 });
   });
 
-  // The pin phase at its worst, through the real Worker and Store: MAX_REMOTE_PINS + 5 statuses listed on the origin
-  // (bob's own, his direct ones and another author's, every other one stored, so pending and refresh rows mixed),
-  // handed to the read's end directly so that replacePins alone bounds the rows; every listed document behind three
-  // same-origin redirects, each hop answered 401 to draft-cavage and taken with the RFC 9421 retry
-  // (REQUEST_MAX_FETCHES requests), its last hop answering 503 to the first two chains and the edited document to the
-  // third, so each row spends MAX_SYNC_ATTEMPTS claims of a whole budget before it makes progress.
   it("bounds the pin phase with every listed status stored or not at its worst", { timeout: 120_000 }, async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2726,9 +2547,6 @@ describe("the requests of one generation", () => {
       await sql(t.store, "UPDATE collection_syncs SET due_at = ?", NOW);
       await syncCollections(t.env, at);
     }
-    // Each of the first MAX_REMOTE_PINS was asked for in MAX_SYNC_ATTEMPTS chains of REQUEST_MAX_FETCHES requests, and
-    // none after them ever: the pin claims' worst. With the read's worst (MAX_SYNC_ATTEMPTS claims of a whole budget
-    // for each of its three parts, "bounds them" below), the generation stays within 552 requests.
     const first = notes.slice(0, MAX_REMOTE_PINS).map((note) => note.id);
     expect(first.map((uri) => requests.filter((url) => url.startsWith(uri)).length)).toEqual(
       first.map(() => MAX_SYNC_ATTEMPTS * REQUEST_MAX_FETCHES),
@@ -2736,7 +2554,6 @@ describe("the requests of one generation", () => {
     expect(requests.filter((url) => notes.slice(MAX_REMOTE_PINS).some((note) => url.startsWith(note.id)))).toEqual([]);
     expect(requests.length).toBe(MAX_REMOTE_PINS * MAX_SYNC_ATTEMPTS * REQUEST_MAX_FETCHES);
     expect(3 * MAX_SYNC_ATTEMPTS * REQUEST_MAX_FETCHES + requests.length).toBe(552);
-    // The updates: bob's own among the first MAX_REMOTE_PINS, each once; another author's and those after none.
     const edited = await sql<{ uri: string }>(
       t.store,
       "SELECT uri FROM statuses WHERE uri IN (SELECT value FROM json_each(?)) AND content = '<p>edited</p>'",
@@ -2752,12 +2569,11 @@ describe("the requests of one generation", () => {
   });
 });
 
-// D9, Mastodon's AccountRefreshWorker: a sync asked for with refresh refetches the account's document and confirms its
-// claim (federation/collections.ts refetchDocument) while its handle is invalidated, before the collections are read.
+// Mastodon's AccountRefreshWorker: a sync asked for with refresh refetches the account's document first
+// (federation/collections.ts refetchDocument).
 describe("the document part of a refresh (D9)", () => {
   const webfinger = webfingerUrl("bob", "mastodon.example");
 
-  // bob stored, then invalidated with a refresh asked for, as an invalidation leaves him (remote-actors.ts).
   async function invalidated(t: Setup, bob: TestActor): Promise<string> {
     const id = await followed(t, bob);
     await sql(t.store, "DELETE FROM collection_syncs");
@@ -2788,7 +2604,6 @@ describe("the document part of a refresh (D9)", () => {
 
   it("fits one round with a redirect on each of its documents, as the module-load check requires", async () => {
     expect(partsFitRound(PART_DOCUMENTS, REQUEST_MAX_FETCHES)).toBe(true);
-    // Fails the check (and the module's load) for a part of 5 documents.
     expect(partsFitRound({ ...PART_DOCUMENTS, document: 5 }, REQUEST_MAX_FETCHES)).toBe(false);
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2821,8 +2636,6 @@ describe("the document part of a refresh (D9)", () => {
     expect(t.web.fetched.filter((url) => url === bob.uri || url === webfinger)).toEqual([bob.uri, webfinger]);
   });
 
-  // More statuses of the account than one purge batch removes, so a deletion is still running after its first batch;
-  // returns the first one's id.
   async function seedStatuses(t: Setup, id: string): Promise<string> {
     await sql(
       t.store,
@@ -2836,7 +2649,6 @@ describe("the document part of a refresh (D9)", () => {
     return `3${"1".padStart(17, "0")}`;
   }
 
-  // The account and one of its statuses, as the API answers them: 200 while shown, 404 once its deletion started.
   const shown = async (t: Setup, id: string, statusId: string) => [
     (await t.api(`/api/v1/accounts/${id}`)).status,
     (await t.api(`/api/v1/statuses/${statusId}`)).status,
@@ -2852,12 +2664,9 @@ describe("the document part of a refresh (D9)", () => {
     expect(await account(t, id)).toMatchObject({ username: `! ${id}` });
     expect(t.web.fetched.filter((url) => url === bob.uri)).toHaveLength(1);
     expect(t.web.fetched).not.toContain(webfinger);
-    // A 404 deletes nothing.
     expect(await shown(t, id, statusId)).toEqual([200, 200]);
   });
 
-  // A 410 at the account's own URI deletes it, as any fetch of a stored actor does (federation/actor-gone.ts), under
-  // the revision read at the claim; the round answers that the purge has a batch left, which asks for another round.
   it("deletes the account when its own URI answers 410", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2870,7 +2679,6 @@ describe("the document part of a refresh (D9)", () => {
     expect(await shown(t, id, statusId)).toEqual([404, 404]);
   });
 
-  // The purge a 410 settlement started commits with it; the round's next call throws (keptOnThrow).
   it("keeps the purge a 410 settlement started when the next call throws", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2881,7 +2689,6 @@ describe("the document part of a refresh (D9)", () => {
     expect(await shown(t, id, statusId)).toEqual([404, 404]);
   });
 
-  // The safe loader follows a same-origin redirect: the 410 at its end is not the account URI's own.
   it("deletes nothing when the 410 ends a redirect", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2909,7 +2716,6 @@ describe("the document part of a refresh (D9)", () => {
     expect(await rows(t, "collection_syncs")).toEqual([{ n: 0 }]);
   });
 
-  // As 0096_remote_handles and the cutover's conversion ask for it: on a sync whose collections are read through.
   it("keeps a refresh asked of a sync read through until its part ends, past a failure that may pass", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");

@@ -9,14 +9,6 @@ import { announce, AS, DAVE_URI, followed, mastodonNote, type Setup, setup } fro
 import { DEST, jobsRung, moveActivity, withoutCollections } from "./move-helpers";
 import { serveNote } from "./reply-walk-helpers";
 
-// A store of a remote actor that leaves a collection sync waiting (StoredActor.syncWaiting) rings the jobs queue, so
-// the sync runs at once rather than at the next cron: search resolution's account (by URI and by address) and status
-// author, the inbox's fetched author (new and stale) and Move target, and the refresh of the holder a resolved handle
-// takes (/authorize_interaction: test/interaction.test.ts; mentions: test/mention-resolution.test.ts; the job rounds'
-// stores: test/job-families.test.ts). Each runs for an actor whose document names its collections and none to move to
-// (listed), for one naming no collection and a destination Kopje does not know (moved: its pending move), which ring,
-// and for one naming neither (bare), which rings nothing.
-
 type Kind = "listed" | "moved" | "bare";
 const KINDS = [
   ["rings for a listed actor", "listed"],
@@ -24,7 +16,6 @@ const KINDS = [
   ["rings for none otherwise", "bare"],
 ] as const satisfies readonly (readonly [string, Kind])[];
 
-// An actor whose document names its collections (listed), or none, and DEST as its movedTo (moved) or none (bare).
 async function actor(
   t: Setup,
   username: string,
@@ -73,8 +64,6 @@ describe("the doorbell for a collection sync", () => {
     expect(jobsRung(t.queue)).toBe(kind !== "bare");
   });
 
-  // A sync a round holds under a live lease is not due when it is asked for again (requestCollectionSync): the second
-  // resolution makes a new generation of it and rings nothing.
   it("rings for none when a round holds the actor's sync", async () => {
     const t = await setup();
     const carol = await actor(t, "carol", 2, "listed");
@@ -88,8 +77,6 @@ describe("the doorbell for a collection sync", () => {
     expect(jobsRung(t.queue)).toBe(false);
   });
 
-  // D7: a resolved handle another stored row holds invalidates the holder and asks for its refresh, at most once per
-  // ACCOUNT_STALE_MS (handle_refreshed_at). The claimant names no collection, so only the holder's refresh rings.
   it.each([
     ["rings for the holder's refresh", null],
     ["rings for none when the holder's refresh was asked for lately", "now"],
@@ -116,8 +103,6 @@ describe("the doorbell for a collection sync", () => {
     expect(jobsRung(t.queue)).toBe(refreshed === null);
   });
 
-  // A 410 at a stored actor's own URI deletes it under the revision read (actor-gone.ts); a purge left with a batch
-  // after the first, synchronous one is the job rounds', so the resolution rings for it.
   it.each([
     ["rings for a purge left with a batch", PURGE_BATCH * 2],
     ["rings for none when the first batch ends the purge", 1],
@@ -158,9 +143,6 @@ describe("the doorbell for a collection sync", () => {
     expect(jobsRung(t.queue)).toBe(kind !== "bare");
   });
 
-  // The sender's key misses, so its fresh document is stored (pending) by the first Store call, which asks for the
-  // boosted note; the next call, under the revision read before that store, uses the stored sender. The ring the
-  // first call asked for is kept.
   it("rings for the sender a first Store call left pending, after a later call that rings for none", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -177,9 +159,6 @@ describe("the doorbell for a collection sync", () => {
     expect(jobsRung(t.queue)).toBe(true);
   });
 
-  // A stale author is refetched (applyRefresh) before the boost is stored: one whose refetch answers 404 stores
-  // nothing; one whose refetched document names its collections or a pending move asks for its sync. The author was
-  // first stored by its own Follow, which rang for itself in that request.
   it.each([
     ...KINDS.map(([name, kind]) => [name, kind, 200] as const),
     ["rings for none when the refetch stores nothing", "moved", 404] as const,
@@ -212,8 +191,6 @@ describe("the doorbell for a collection sync", () => {
     expect(jobsRung(t.queue)).toBe(rings);
   });
 
-  // Bob follows dave, so no local account follows bob: the migration ends at its first batch and severs nothing, and
-  // only the target's store can ring.
   it.each(KINDS)("the inbox's Move target %s", async (_name, kind) => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");

@@ -33,11 +33,8 @@ import { act, community, getJson, remoteAccount, seedStatus } from "./status-hel
 import { authors, round, trendRows, trendStatuses } from "./trend-helpers";
 import { one, parseHtml, query, text } from "./web-dom";
 
-// A remote status's untrusted counts (#1749, migration 0114_untrusted_counts): its likes and shares totalItems as
-// Mastodon 4.7.5 stores them (platform/untrusted-count.ts) on a Create (create.rb:206-216) and on every Update, explicit
-// or implicit (process_status_update_service.rb:44-83, 393-405): a count is assigned only when given, a blank one
-// clears it, and an explicit Update that its sensitive of "" rolls back assigns none. docs/mastodon-deviations.md,
-// "Retractions and edits of remote statuses".
+// A remote status's untrusted counts as Mastodon 4.7.5 stores them (platform/untrusted-count.ts; create.rb:206-216,
+// process_status_update_service.rb:44-83; docs/mastodon-deviations.md, "Retractions and edits of remote statuses").
 
 type Counts = { f: number | null; r: number | null };
 
@@ -52,7 +49,6 @@ const counts = async (t: Setup, uri: string) =>
 
 const collection = (totalItems: unknown) => ({ type: "Collection", totalItems });
 
-// bob's status, created with `extra`, which alice follows him for.
 async function created(extra: Record<string, unknown> = {}) {
   const t = await setup();
   const bob = await mastodonActor(t.web, "bob");
@@ -62,9 +58,8 @@ async function created(extra: Record<string, unknown> = {}) {
   return { t, bob, note };
 }
 
-// UC1: untrustedCount against what Mastodon 4.7.5 stores for each `likes` value, captured from its image by
-// fixtures/untrusted-counts.rb (its StatusParser and StatusStat methods, ActiveModel's BigInteger, Ruby's JSON.parse).
-// A row not assigned keeps the stored count (`kept`), which untrustedCount answers as undefined.
+// untrustedCount against what Mastodon 4.7.5 stores for each `likes` value (fixtures/untrusted-counts.rb); a row not
+// assigned keeps the stored count (`kept`), which untrustedCount answers as undefined.
 describe("untrustedCount", () => {
   it("was captured from Mastodon 4.7.5's runtime, whose clamp is MAX_UNTRUSTED_COUNT", () => {
     expect([captured.ruby, captured.activemodel, captured.max]).toEqual(["4.0.9", "8.1.3.1", MAX_UNTRUSTED_COUNT]);
@@ -111,7 +106,6 @@ describe("a remote status's untrusted counts", () => {
       untrustedFavourites: 42,
       untrustedReblogs: 7,
     });
-    // Not given: no collection, one by IRI, one without totalItems or with a null one; "" gives none.
     expect(note({})).toMatchObject({ untrustedFavourites: undefined, untrustedReblogs: undefined });
     expect(note({ likes: "https://mastodon.example/likes", shares: { type: "Collection" } })).toMatchObject({
       untrustedFavourites: undefined,
@@ -134,9 +128,7 @@ describe("a remote status's untrusted counts", () => {
     expect(await counts(t, bare.id)).toEqual({ f: null, r: null });
   });
 
-  // From a stored 42, each form of likes on an explicit Update (a newer `updated`) and an implicit one (the stored
-  // version): only a non-null totalItems is assigned, "" as none. Each Update also gives shares a new count, so it
-  // shows the Update applied where likes kept its count.
+  // Each Update also gives shares a new count, so it shows the Update applied where likes kept its count.
   const FORMS: [string, unknown, number | null][] = [
     ["no likes", undefined, 42],
     ["likes by IRI", "https://mastodon.example/likes", 42],
@@ -170,13 +162,11 @@ describe("a remote status's untrusted counts", () => {
     const edit = { ...blank, likes: collection(9), shares: collection(10) };
     expect(await t.post(bob, update(bob, edit, "2026-10-11T13:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 5, r: 6 });
-    // The same explicit Update with a sensitive of its own applies.
     expect(await t.post(bob, update(bob, { ...edit, sensitive: false }, "2026-10-11T13:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 9, r: 10 });
   });
 
-  // handle_implicit_update! broadcasts only when the quote's state moved (:82): counts alone notify no booster of an
-  // edit and keep the outcome an implicit Update without them has.
+  // handle_implicit_update! broadcasts only when the quote's state moved (:82).
   it("alone make an implicit Update notify nothing and keep its outcome", async () => {
     const { t, bob, note } = await created({ likes: collection(42), shares: collection(1) });
     const id = (await statusRow(t.store, note.id))!.id;
@@ -203,8 +193,7 @@ describe("a remote status's untrusted counts", () => {
     expect(await counts(t, note.id)).toEqual({ f: 44, r: 1 });
   });
 
-  // A status Kopje fetches again (a search with resolve, /authorize_interaction, a pin sync, a replies walk) is applied
-  // as its author's Update (storeFetchedStatus, fetch_remote_status_service.rb:48), its counts with it.
+  // A refetch applies as its author's Update (storeFetchedStatus, fetch_remote_status_service.rb:48).
   it("are assigned by a refetch of a stored status", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -226,7 +215,6 @@ describe("a remote status's untrusted counts", () => {
   it("are left by an older, a future, a retracted or another author's Update", async () => {
     const { t, bob, note } = await created({ likes: collection(42), shares: collection(1) });
     const given = { ...note, likes: collection(7), shares: collection(8) };
-    // An edit moves the stored version, so an Update before it is older.
     expect(await t.post(bob, update(bob, given, "2026-10-11T14:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 7, r: 8 });
     const changed = { ...note, likes: collection(70), shares: collection(80) };
@@ -237,8 +225,7 @@ describe("a remote status's untrusted counts", () => {
     expect(await t.post(eve, update(eve, { ...changed, attributedTo: eve.uri }, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await t.post(eve, update(eve, changed, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 7, r: 8 });
-    // The same Update by its author, newer than the stored version, applies; after a Delete it stores nothing, the
-    // status removed included (ID-7).
+    // ID-7: after a Delete, a later Update stores nothing.
     expect(await t.post(bob, update(bob, changed, "2026-10-11T15:00:00Z"))).toBe(202);
     expect(await counts(t, note.id)).toEqual({ f: 70, r: 80 });
     expect(await t.post(bob, remove(bob, note.id))).toBe(202);
@@ -247,9 +234,6 @@ describe("a remote status's untrusted counts", () => {
     expect(await counts(t, note.id)).toBeUndefined();
   });
 
-  // The Store writes only what the columns' triggers accept (withinUntrustedCount), whatever the Worker handed it: an
-  // input of an earlier build gives no count (undefined) and leaves the stored one, and a value of another shape is not
-  // given rather than refused, so the Create or Update still applies.
   it("are written only within their bound, an input without them or past it leaving the stored count", async () => {
     const { t, bob, note } = await created({ likes: collection(42), shares: collection(1) });
     const author = {
@@ -273,7 +257,6 @@ describe("a remote status's untrusted counts", () => {
             note.id,
           )
           .one();
-      // Implicit (the stored version) and explicit (a newer one): each applies, its counts left.
       for (const [input, updated] of [
         [earlier, note.published],
         [shaped(1.5, -1), note.published],
@@ -284,10 +267,8 @@ describe("a remote status's untrusted counts", () => {
         expect(outcome.statusId).toBeDefined();
         expect(stored()).toEqual({ f: 42, r: 1 });
       }
-      // At the bound's ends it writes them.
       updateRemoteStatus(db, author, { ...shaped(0, MAX_UNTRUSTED_COUNT), updated: "2026-10-11T13:02:00Z" }, ctx);
       expect(stored()).toEqual({ f: 0, r: MAX_UNTRUSTED_COUNT });
-      // A Create of an input past the bound stores the status, without counts.
       const other = parseRemoteStatus({ ...mastodonNote(bob), likes: collection(1) })!;
       const outcome = storeRemoteStatus(db, author, { ...other, untrustedFavourites: -1 }, ctx);
       expect(outcome).toMatchObject({ applied: true });
@@ -298,13 +279,11 @@ describe("a remote status's untrusted counts", () => {
   });
 });
 
-// What a status shows of its favourites and boosts (UC3), how a favourite or a boost moves a remote status's untrusted
-// counts (UC4, Mastodon's increment_count! and decrement_count!, status.rb:324-341), and what the trends rank by (UC7).
+// Mastodon's increment_count! and decrement_count! (status.rb:324-341).
 describe("a status's shown favourites and boosts counts", () => {
   type Shown = { favourites_count: number; reblogs_count: number };
   type Stored = { f: SqlStorageValue; uf: SqlStorageValue; r: SqlStorageValue; ur: SqlStorageValue };
 
-  // alice's status and carol's public reply to it, whose server gave 42 likes and 7 shares.
   async function world() {
     const h = await community(["alice", "bob"]);
     const carol = await remoteAccount(h.store, "carol", "carol.example");
@@ -337,7 +316,6 @@ describe("a status's shown favourites and boosts counts", () => {
   it("are a remote status's untrusted ones in the API and on a public page, else its own", async () => {
     const { h, focal, reply, shown } = await world();
     await sql(h.store, "UPDATE statuses SET favourites_count = 1, reblogs_count = 2 WHERE id = ?", reply);
-    // alice's status holds untrusted counts an import gave: a local status shows its own.
     await sql(
       h.store,
       "UPDATE statuses SET untrusted_favourites_count = 500, untrusted_reblogs_count = 600 WHERE id = ?",
@@ -354,7 +332,6 @@ describe("a status's shown favourites and boosts counts", () => {
       "7 boosts",
       "42 favourites",
     ]);
-    // None stored, its own.
     await sql(
       h.store,
       "UPDATE statuses SET untrusted_favourites_count = NULL, untrusted_reblogs_count = NULL WHERE id = ?",
@@ -363,7 +340,6 @@ describe("a status's shown favourites and boosts counts", () => {
     expect(await shown(reply)).toEqual([1, 2]);
   });
 
-  // A zero its server gives is a count, shown over the status's own.
   it("show a remote status's untrusted zeros over its own counts", async () => {
     const { h, reply, shown } = await world();
     await sql(
@@ -375,7 +351,6 @@ describe("a status's shown favourites and boosts counts", () => {
     expect(await shown(reply)).toEqual([0, 0]);
   });
 
-  // The triggers keep any other value out (UC5); the presentation reads one past them as none all the same.
   it("read an untrusted count past its bound as none", async () => {
     const { h, reply, shown } = await world();
     await sql(h.store, "UPDATE statuses SET favourites_count = 1, reblogs_count = 2 WHERE id = ?", reply);
@@ -417,14 +392,12 @@ describe("a status's shown favourites and boosts counts", () => {
     expect(await acted("unfavourite")).toEqual([42, 8]);
     expect(await acted("unreblog")).toEqual([42, 7]);
     expect(await stored(reply)).toEqual({ f: 0, uf: 42, r: 0, ur: 7 });
-    // Floored at 0.
     await acted("favourite");
     await acted("reblog");
     await set("untrusted_favourites_count = 0, untrusted_reblogs_count = 0");
     await acted("unfavourite");
     await acted("unreblog");
     expect(await stored(reply)).toEqual({ f: 0, uf: 0, r: 0, ur: 0 });
-    // Capped at MAX_UNTRUSTED_COUNT.
     await set(`untrusted_favourites_count = ${MAX_UNTRUSTED_COUNT}, untrusted_reblogs_count = ${MAX_UNTRUSTED_COUNT}`);
     await acted("favourite");
     await acted("reblog");
@@ -446,7 +419,6 @@ describe("a status's shown favourites and boosts counts", () => {
     await set("favourites_count = 5, untrusted_favourites_count = 42");
     await acted("unfavourite");
     expect(await stored(reply)).toMatchObject({ f: 0, uf: 37 });
-    // None stays none.
     await set("untrusted_favourites_count = NULL, untrusted_reblogs_count = NULL");
     await acted("favourite");
     await acted("unreblog");

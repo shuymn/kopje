@@ -97,16 +97,13 @@ describe("retainedMetadata (MEDIA-3)", () => {
     const { sos, eoi } = jpegScans(jpeg);
     const at = (offset: number, segment: Uint8Array) =>
       concat(jpeg.subarray(0, offset), segment, jpeg.subarray(offset));
-    // Before the first scan, as before; then after it, and right before EOI.
     expect(retainedMetadata(at(sos[0] ?? 0, jpegSegment(0xfe, "x")), "image/jpeg")).toBe("comment");
     expect(retainedMetadata(at(eoi, jpegSegment(0xfe, "x")), "image/jpeg")).toBe("comment");
     expect(retainedMetadata(at(eoi, jpegSegment(0xe1, exifWithTag(0x927c, "maker"))), "image/jpeg")).toBe("exif");
     expect(retainedMetadata(at(eoi, jpegSegment(0xed, "Photoshop 3.0\0")), "image/jpeg")).toBe("iptc");
     expect(retainedMetadata(concat(jpeg, new Uint8Array([0xff, 0xd8, 0xff, 0xd9])), "image/jpeg")).toBe("unreadable");
     expect(retainedMetadata(jpeg.subarray(0, eoi), "image/jpeg")).toBe("unreadable");
-    // Fill bytes before a restart marker keep it inside the scan.
     expect(retainedMetadata(restartJpeg([255, 0, 128, 255, 255], 3), "image/jpeg")).toBeNull();
-    // Restart markers and stuffing inside a scan are its data, not markers.
     const restarts = restartJpeg([255, 0, 128, 255, 255]);
     expect(retainedMetadata(restarts, "image/jpeg")).toBeNull();
     expect(
@@ -125,7 +122,6 @@ describe("retainedMetadata (MEDIA-3)", () => {
   });
 
   it("walks a worst-case file at the upload bound within a generous time (RES-2)", () => {
-    // 16 MB of fill bytes after the JPEG signature: one step per byte.
     const worst = new Uint8Array(16 * 1024 * 1024).fill(0xff);
     worst[1] = 0xd8;
     const start = performance.now();
@@ -135,7 +131,6 @@ describe("retainedMetadata (MEDIA-3)", () => {
 });
 
 describe("isAnimated (MEDIA-3)", () => {
-  // A WebP of `body` (its chunks after 'WEBP') with an exact RIFF extent.
   const riff = (body: Uint8Array) => {
     const out = new Uint8Array(12 + body.length);
     out.set(text("RIFF"));
@@ -166,11 +161,9 @@ describe("isAnimated (MEDIA-3)", () => {
   it("finds the frames of an animated WebP and an APNG, wherever their marks are", () => {
     expect(isAnimated(bytes(ANIMATED_WEBP), "image/webp")).toBe(true);
     expect(isAnimated(bytes(APNG), "image/png")).toBe(true);
-    // The VP8X animation flag alone (WEBP_ICC's VP8X with 0x02 set).
     const flagged = webpIcc.slice();
     flagged[20] = (flagged[20] ?? 0) | 0x02;
     expect(isAnimated(flagged, "image/webp")).toBe(true);
-    // ANIM without the flag.
     expect(
       isAnimated(riff(new Uint8Array([...webpPlain.subarray(12), ...chunk("ANIM", new Uint8Array(6))])), "image/webp"),
     ).toBe(true);
@@ -221,7 +214,6 @@ describe("media keys (MEDIA-2)", () => {
     ]);
     expect(() => originalKey("../x")).toThrow("media id is not a server id");
     expect(() => incomingKey("../x")).toThrow("media id is not a server id");
-    // The sweep and reconciliation delete the input too; a failed upload's own cleanup does not (#1828 plan 1.1).
     expect(sweptKeys("100000000000000001", token)).toEqual([
       "incoming/100000000000000001",
       ...mediaKeys("100000000000000001", token),
@@ -261,7 +253,6 @@ describe("media keys (MEDIA-2)", () => {
       [`${token}/..`, "full.jpg"],
       ["originals%2F100000000000000001", "full.jpg"],
       ["short", "full.jpg"],
-      // Video and audio are served as `full` only (#1828).
       [token, "small.mp4"],
       [token, "small.mp3"],
       [token, "full.m4a"],

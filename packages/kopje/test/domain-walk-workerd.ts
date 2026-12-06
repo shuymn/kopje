@@ -21,9 +21,7 @@ import { migratedStore } from "./helpers";
 
 const BOUND = { labels: MAX_BLOCK_LABELS, bytes: DNS_NAME_UTF8_BYTES };
 
-// The exactness property of the domain-block walk (test/domain-walk-reference.ts checkKey) on a Store of the workerd
-// `runtime` the suite runs on: 300 keys of any bytes, each under its block sets, and the classes the rule distinguishes
-// each reached. test/domain-suffix-walk.test.ts runs it on the current runtime, test/main-runtime/ on the previous.
+// test/domain-suffix-walk.test.ts runs it on the current runtime, test/main-runtime/ on the previous.
 export async function walkExactness(runtime: string): Promise<void> {
   const store = await migratedStore();
   const statements = walkStatements({ hostCoveredSql, hostMediaRejectedSql, presentedMediaRejectedSql });

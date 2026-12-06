@@ -51,7 +51,6 @@ describe("apps", () => {
       client_secret_expires_at: 0,
     });
 
-    // A token narrower than the app: verify_credentials answers the application's scopes, not the token's.
     const token = await h.request(
       "/oauth/token",
       form({ grant_type: "client_credentials", client_id: app.client_id, client_secret: app.client_secret }),
@@ -64,7 +63,6 @@ describe("apps", () => {
     expect(verified.status).toBe(200);
     const body = await verified.json<Record<string, unknown>>();
     expect(body).toEqual(application);
-    // An app token has no user.
     const user = await h.request("/api/v1/accounts/verify_credentials", bearer(access_token));
     expect(user.status).toBe(422);
   });
@@ -154,7 +152,6 @@ describe("apps", () => {
     }
   });
 
-  // isAppWebsite (platform/stored-bounds.ts): the websites a status would not show are refused here too.
   it("refuses a website with a character outside a URL, not http(s), or without a host", async () => {
     const h = await apiHarness();
     for (const [name, website] of WEBSITE_REFUSED.filter(([name]) => name !== "blank")) {
@@ -188,7 +185,6 @@ describe("apps", () => {
     expect(await response.json()).toMatchObject({ redirect_uri: "urn:ietf:wg:oauth:2.0:oob\napp://callback" });
   });
 
-  // Rails' params[:redirect_uris] holds the last of a repeated scalar (AppsController#app_params), in every encoding.
   it("registers only the last of a repeated scalar redirect_uris, form, multipart or query", async () => {
     const h = await apiHarness();
     const pairs = (first: string, last: string): [string, string][] => [
@@ -216,11 +212,9 @@ describe("apps", () => {
         200,
         "https://last.test/cb",
       ]);
-      // A first value that is no URI is not read; a last one is refused.
       expect([encoding, (await send("not-a-uri", "https://last.test/cb")).status]).toEqual([encoding, 200]);
       expect([encoding, (await send("https://first.test/cb", "not-a-uri")).status]).toEqual([encoding, 422]);
     }
-    // The other scalars of app_params read their last value too.
     const others = await register(
       form([
         ["client_name", "first"],
@@ -252,7 +246,6 @@ describe("authorize, consent, token, API call", () => {
     // Not no-referrer, in the header or the page: browsers would post the decision with Origin: null.
     expect(consent.headers.get("referrer-policy")).toBe("same-origin");
     const html = await consent.text();
-    // Standards mode: the doctype comes first.
     expect(html.startsWith('<!DOCTYPE html><html lang="en">')).toBe(true);
     expect(html).toContain("Test Client");
     expect(html).toContain("@alice");
@@ -323,7 +316,6 @@ describe("authorize, consent, token, API call", () => {
     expect(await sql(h.store, "SELECT 1 FROM oauth_tokens")).toEqual([]);
   });
 
-  // Hosts the Worker may also answer on: its workers.dev address, another route, the domain with a port.
   const OTHER_HOSTS = ["kopje.example.workers.dev", "other.kopje.test", "kopje.test:8443"] as const;
 
   it("moves the consent page to the instance domain, before verifying Access (WEB-1, WEB-6)", async () => {
@@ -338,7 +330,6 @@ describe("authorize, consent, token, API call", () => {
       expect(location.searchParams.get("client_id"), host).toBe(app.client_id);
       expect(await response.text(), host).toBe("");
     }
-    // Without an assertion too: the host is judged first.
     const unverified = await consentPage(h, app, { host: OTHER_HOSTS[0], assertion: null });
     expect(unverified.status).toBe(301);
     const canonical = await consentPage(h, app);
@@ -350,7 +341,6 @@ describe("authorize, consent, token, API call", () => {
     const h = await withAlice();
     const app = await registerApp(h);
     for (const host of OTHER_HOSTS) {
-      // The form's Origin is the other host's own, so the request passes the Origin check and reaches the host's.
       const response = await decide(h, app, "approve", { host });
       expect(response.status, host).toBe(421);
       expect(response.headers.get("location"), host).toBeNull();
@@ -373,7 +363,6 @@ describe("authorize, consent, token, API call", () => {
       const request = new Request(`${url}/oauth/authorize?${query}`, {
         headers: { "cf-access-jwt-assertion": assertion, host },
       });
-      // The platform keeps the header apart from the URL, so the two can disagree.
       expect(request.headers.get("host")).toBe(host);
       return h.send(request);
     };
@@ -433,7 +422,6 @@ describe("authorize, consent, token, API call", () => {
       expect(location.searchParams.get("state")).toBe("st 1");
       expect(location.searchParams.get("code")).toBeNull();
     }
-    // The decision POST validates the same way.
     const denied = await decide(h, app, "approve", { scope: "write", state: "st 2" });
     expect(denied.status).toBe(302);
     expect(Object.fromEntries(new URL(denied.headers.get("location")!).searchParams)).toMatchObject({
@@ -443,7 +431,6 @@ describe("authorize, consent, token, API call", () => {
     expect(await sql(h.store, "SELECT 1 FROM oauth_tokens")).toEqual([]);
   });
 
-  // Never an open redirect: only an exact registered URI of a registered client receives a redirect.
   it("never redirects to a URI that is not exactly registered, even for later errors or a denial", async () => {
     const h = await withAlice();
     const app = await registerApp(h, { scopes: "read", redirectUri: "https://client.test/callback?keep=1" });
@@ -465,7 +452,6 @@ describe("authorize, consent, token, API call", () => {
       "https://CLIENT.test/callback?keep=1",
       "https://client.test:443/callback?keep=1",
     ];
-    // scope=write is a later error: with an exact URI it would be redirected.
     for (const redirectUri of variants) {
       const query = new URLSearchParams({
         response_type: "code",
@@ -503,7 +489,6 @@ describe("authorize, consent, token, API call", () => {
       expect(response.status, String(clientId)).toBe(400);
       expect(response.headers.get("location")).toBeNull();
     }
-    // The exact URI gets the error appended with its own query kept, and nothing else changes.
     const exact = await h.request(
       `/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: app.client_id, redirect_uri: app.redirect_uri, scope: "write", state: "a&b=c" }).toString()}`,
       { headers: { "cf-access-jwt-assertion": assertion } },
@@ -525,7 +510,6 @@ describe("authorize, consent, token, API call", () => {
     expect(await response.text()).toContain("invalid_scope");
   });
 
-  // RFC 6749 §4.1.2.1: the client and callback are verified, so the refusal goes back to the client with the state.
   it("refuses an Access identity without a local account with access_denied at the callback", async () => {
     const h = await withAlice();
     const app = await registerApp(h);
@@ -542,15 +526,13 @@ describe("authorize, consent, token, API call", () => {
     expect(await sql(h.store, "SELECT 1 FROM oauth_tokens")).toEqual([]);
   });
 
-  // AUTH-9's rule (login-email.ts loginEmailMatchSql): each refused identity equals a stored email after JavaScript's trim()
-  // and toLowerCase().
+  // AUTH-9: each refused identity equals a stored email after JavaScript's trim() and toLowerCase().
   it("signs an identity in by the stored email’s ASCII case only, with no trim", async () => {
     const h = await withAlice();
     await seedAccount(h.store, { username: "kim", email: "kim@example.com" });
     await seedAccount(h.store, { username: "strasse", email: "straße@example.com" });
     await seedAccount(h.store, { username: "iris", email: "i\u0307ris@example.com" });
     const app = await registerApp(h);
-    // The Kelvin sign U+212A, the capital sharp s U+1E9E, the dotted capital I U+0130 and surrounding whitespace.
     for (const email of [
       "\u212Aim@example.com",
       "STRA\u1E9EE@example.com",
@@ -562,17 +544,14 @@ describe("authorize, consent, token, API call", () => {
       }
     }
     expect(await sql(h.store, "SELECT 1 FROM oauth_tokens")).toEqual([]);
-    // An ASCII case variant signs in to the account.
     const { token } = await login(h, { app, email: "KIM@Example.com" });
     const user = await h.request("/api/v1/accounts/verify_credentials", bearer(token));
     expect(await user.json()).toMatchObject({ username: "kim" });
   });
 
-  // local_accounts.email is unique only byte for byte, so an import can hold two emails that differ in ASCII case.
   it("refuses an identity that two local accounts match, picking neither", async () => {
     const h = await withAlice();
     const app = await registerApp(h);
-    // One match signs in.
     expect((await login(h, { app, email: "ALICE@example.com" })).token).toBeTruthy();
     await seedAccount(h.store, { username: "twin", email: "Alice@Example.com" });
     for (const email of ["alice@example.com", "Alice@Example.com", "ALICE@EXAMPLE.COM"]) {
@@ -726,7 +705,6 @@ describe("Access assertion", () => {
     expect(h.team.fetch).toHaveBeenCalledOnce();
   });
 
-  // jose's remote key set keeps time with Date.now(); the clock is moved with it.
   function clocked(h: Awaited<ReturnType<typeof withAlice>>, app: App) {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
@@ -750,7 +728,6 @@ describe("Access assertion", () => {
     vi.useRealTimers();
   });
 
-  // Access keeps a rotated-out key valid for 7 days, so a fetched set is trusted that long and no longer.
   it("uses the fetched JWKS while the endpoint fails, for at most 7 days", async () => {
     const h = await withAlice();
     const app = await registerApp(h);
@@ -875,7 +852,6 @@ describe("token endpoint", () => {
     );
     expect(badBasic.status).toBe(401);
     expect(badBasic.headers.get("www-authenticate")).toMatch(/^Basic /);
-    // A Basic value without a colon has no secret: no client, at the token and revoke endpoints alike.
     for (const path of ["/oauth/token", "/oauth/revoke"]) {
       const noSecret = await h.request(
         path,
@@ -887,7 +863,6 @@ describe("token endpoint", () => {
       expect(noSecret.status, path).toBe(401);
       expect(await noSecret.json(), path).toMatchObject({ error: "invalid_client" });
     }
-    // HTTP Basic client authentication works as well.
     const ok = await h.request(
       "/oauth/token",
       form({ grant_type: "authorization_code", code, redirect_uri: app.redirect_uri }, { headers: basic(app) }),
@@ -964,8 +939,6 @@ describe("duplicate parameters", () => {
       expect(response.status, JSON.stringify(extra)).toBe(400);
       expect(await response.json()).toMatchObject({ error: "invalid_request" });
     }
-    // A plain name counts each time it is sent, also where a pair nested under it came between, which Rack and Rails
-    // accept (the later one replaces what that built).
     const credentials = new URLSearchParams([
       ["client_id", app.client_id],
       ["client_secret", app.client_secret],
@@ -978,14 +951,11 @@ describe("duplicate parameters", () => {
       const response = await post("/oauth/token", text);
       expect([text, response.status, await response.json()]).toMatchObject([text, 400, { error: "invalid_request" }]);
     }
-    // The same parameter in the query and the body counts as repeated too.
     const mixed = await post(`/oauth/token?code=${encodeURIComponent(code)}`, body([]));
     expect(mixed.status).toBe(400);
-    // Basic and client_secret in the body are two authentication methods.
     const both = await post("/oauth/token", body([]), basic(app));
     expect(both.status).toBe(400);
     expect(await both.json()).toMatchObject({ error: "invalid_request" });
-    // None of these consumed the code.
     expect((await post("/oauth/token", body([]))).status).toBe(200);
 
     const revoke = await post(
@@ -1027,8 +997,6 @@ describe("duplicate parameters", () => {
       expect(response.status, JSON.stringify(extra)).toBe(302);
       expect(new URL(response.headers.get("location")!).searchParams.get("error")).toBe("invalid_request");
     }
-    // A repeated client_id or redirect_uri is not redirected to; a name nested as two kinds is Rack's refusal, before
-    // the request is read.
     for (const extra of [
       [["client_id", app.client_id]],
       [["redirect_uri", "https://evil.test/"]],
@@ -1077,7 +1045,6 @@ describe("revoke", () => {
     const after = await h.request("/api/v1/accounts/verify_credentials", bearer(token));
     expect(after.status).toBe(401);
     expect(await after.json()).toEqual({ error: "The access token is invalid" });
-    // Revoking again (an unknown token) still succeeds.
     expect((await revoke(app.client_secret)).status).toBe(200);
   });
 
@@ -1119,7 +1086,6 @@ describe("scopes on routes", () => {
     const h = await withAlice();
     const app = await registerApp(h, { scopes: "profile" });
     const consent = await (await consentPage(h, app, { scope: "profile" })).text();
-    // The profile scope reads, by its name behind the technical scopes' disclosure.
     expect(consent).toContain('<p class="mono hint">profile</p>');
     const code = await authorizationCode(h, app, { scope: "profile" });
     const exchanged = await exchange(h, app, code);
@@ -1127,7 +1093,6 @@ describe("scopes on routes", () => {
     const { access_token: token, scope } = await exchanged.json<{ access_token: string; scope: string }>();
     expect(scope).toBe("profile");
 
-    // The same answer as a read:accounts token gets.
     const me = await h.request("/api/v1/accounts/verify_credentials", bearer(token));
     expect(me.status).toBe(200);
     const reader = await login(h, { app: await registerApp(h, { scopes: "read:accounts" }), scope: "read:accounts" });
@@ -1173,7 +1138,6 @@ describe("scopes on routes", () => {
     for (const [path, init] of [
       ["/api/v1/timelines/home", {}],
       ["/api/v1/timelines/home", bearer("nope")],
-      // An optional route reads no token as anonymous, but refuses an unknown one.
       ["/api/v1/timelines/public", bearer("nope")],
     ] as const) {
       const response = await h.request(path, init);
@@ -1219,7 +1183,6 @@ describe("suspension", () => {
       h.store.suspendAccount(h.env.CF_VERSION_METADATA.id, { accountId: h.aliceId, now: NOW }),
     );
     expect(result).toEqual({ suspended: true });
-    // The token and the code wait for the tokens job, refused meanwhile (below).
     expect(await sql(h.store, "SELECT kind FROM oauth_tokens ORDER BY kind")).toEqual([
       { kind: "access" },
       { kind: "code" },
@@ -1249,7 +1212,6 @@ describe("suspension", () => {
 });
 
 describe("response_mode and lang", () => {
-  // The request with `set` replacing or adding parameters, then `extra` appended.
   const authorizeUrl = (app: App, extra: [string, string][], set: Record<string, string> = {}) =>
     `/oauth/authorize?${new URLSearchParams([
       ...Object.entries({
@@ -1287,7 +1249,6 @@ describe("response_mode and lang", () => {
     }
   });
 
-  // Doorkeeper would honour fragment or form_post on a decision posted with them; Kopje answers in the query.
   it("answers a decision posted directly with a mode in the query", async () => {
     const h = await withAlice();
     const app = await registerApp(h);
@@ -1324,7 +1285,6 @@ describe("response_mode and lang", () => {
       error_description: "The authorization server does not support this response mode.",
       state: "st",
     };
-    // U+FEFF is not blank to Rails, so it is a mode, and not a supported one.
     for (const mode of ["bogus", "QUERY", " query", "web_message", "\uFEFF"]) {
       const response = await h.request(authorizeUrl(app, [["response_mode", mode]]), { headers });
       expect(Object.fromEntries(callback(response)), mode).toEqual(refused);
@@ -1346,7 +1306,6 @@ describe("response_mode and lang", () => {
     expect(Object.fromEntries(callback(posted))).toEqual(refused);
     expect(await sql(h.store, "SELECT 1 FROM oauth_tokens")).toEqual([]);
 
-    // Doorkeeper's order: response_type, then response_mode, then scope.
     const type = await h.request(authorizeUrl(app, [["response_mode", "bogus"]], { response_type: "token" }), {
       headers,
     });
@@ -1382,9 +1341,8 @@ describe("response_mode and lang", () => {
     }
   });
 
-  // Mastodon first shows a signed-in user a page to sign out and continue for `login` and `create`
-  // (oauth/authorizations_controller.rb require_reauth!); Kopje's user is signed in by Access, so the page is the one
-  // without `prompt`, its headers and form the same.
+  // Mastodon first shows a signed-in user a sign-out page for `login` and `create` (authorizations_controller.rb
+  // require_reauth!); Kopje's user is signed in by Access.
   it("shows the same consent page for prompt login, create, an unknown value and a repeat", async () => {
     const h = await withAlice();
     const app = await registerApp(h);
@@ -1500,7 +1458,6 @@ describe("token info", () => {
 const REQUEST_NOT_AUTHORIZED =
   "Request need to be authorized. Required parameter for authorizing request is missing or invalid.";
 
-// Doorkeeper's InvalidRequestResponse when introspection names no caller.
 async function unauthorized(response: Response, label: string) {
   expect(response.status, label).toBe(400);
   expect(await response.json(), label).toEqual({ error: "invalid_request", error_description: REQUEST_NOT_AUTHORIZED });
@@ -1533,7 +1490,6 @@ describe("introspect", () => {
       await introspect(h, { token }, basic(app)),
       await introspect(h, { token, client_id: app.client_id, client_secret: app.client_secret }),
       await h.request("/oauth/introspect", json({ token, client_id: app.client_id, client_secret: app.client_secret })),
-      // token_type_hint is ignored: there are no refresh tokens to look up instead.
       await introspect(h, { token, token_type_hint: "refresh_token" }, basic(app)),
     ]) {
       expect(response.status).toBe(200);
@@ -1599,18 +1555,15 @@ describe("introspect", () => {
       expect(response.status, label).toBe(401);
       expect(await response.json(), label).toMatchObject({ error: "invalid_client" });
     }
-    // A Basic header with a blank id, or one that does not decode, names no client; a body client_id still does.
     for (const authorization of ["Basic Og==", "Basic !!!"]) {
       await unauthorized(await introspect(h, { token }, { authorization }), authorization);
     }
-    // Without a colon the whole value is the id, with no secret (Doorkeeper's from_basic): a failed client.
     const noColon = await introspect(h, { token }, { authorization: `Basic ${btoa(app.client_id)}` });
     expect(noColon.status).toBe(401);
     expect(await noColon.json()).toMatchObject({ error: "invalid_client" });
     const bodyId = await introspect(h, { token, client_id: app.client_id }, { authorization: "Basic Og==" });
     expect(bodyId.status).toBe(401);
     expect(await bodyId.json()).toMatchObject({ error: "invalid_client" });
-    // A token in the query is no token: the client's answer is inactive.
     await inactive(await h.request(`/oauth/introspect?token=${token}`, form({}, { headers: basic(app) })), "query");
   });
 
@@ -1622,12 +1575,10 @@ describe("introspect", () => {
     const active = await introspect(h, { token: sibling }, { authorization: `Bearer ${caller}` });
     expect(active.status).toBe(200);
     expect(await active.json()).toMatchObject({ active: true, client_id: app.client_id });
-    // A blank client_id (Rails' blank?, U+0085 included) is no client authentication, so the bearer caller is used.
     for (const clientId of [" ", "\u0085"]) {
       const blank = await introspect(h, { token: sibling, client_id: clientId }, { authorization: `Bearer ${caller}` });
       expect(await blank.json(), JSON.stringify(clientId)).toMatchObject({ active: true });
     }
-    // U+FEFF is not blank: a client without a secret.
     const feff = await introspect(h, { token: sibling, client_id: "\uFEFF" }, { authorization: `Bearer ${caller}` });
     expect(feff.status).toBe(401);
     expect(await feff.json()).toMatchObject({ error: "invalid_client" });
@@ -1682,7 +1633,6 @@ describe("introspect", () => {
     const h = await withAlice();
     const { app, token } = await login(h);
     const other = await login(h);
-    // The other client's bearer would be refused for this target; the client credentials decide.
     const mixed = await introspect(
       h,
       { token, client_id: app.client_id, client_secret: app.client_secret },
@@ -1807,7 +1757,6 @@ describe("token introspection with stale statistics (RES-7)", () => {
       "SEARCH l USING INDEX sqlite_autoindex_local_accounts_1 (account_id=?) LEFT-JOIN",
     ];
     const byKey = ["SEARCH oauth_tokens USING PRIMARY KEY (token_hash=?)"];
-    // The caller, the target's owner, the target, its details; then a missing caller and its row.
     expect(found!.plans.map((p) => p.plan)).toEqual([authorizePlan, byKey, authorizePlan, byKey]);
     expect(unknown!.plans.map((p) => p.plan)).toEqual([authorizePlan, byKey]);
     for (const { plans } of after) {

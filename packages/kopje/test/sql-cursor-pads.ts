@@ -1,10 +1,6 @@
-// Statements that resolve a CTE after exactly `k` numbered cursors, for calibrating SQLite's cursor rule
-// (docs/engineering.md "Queries"): in 3.54.1, the reference of a CTE fails to prepare ("VIEWs and/or subqueries
-// nested too deep") once the cursors numbered before it reach the expression depth limit, less 2 for a flat CTE and
-// less 3 for a recursive one. The pads are FROM subqueries of up to PAD_TABLES tables each (a subquery and its tables,
-// one cursor each, numbered before the CTE that ends the FROM list), with no expression depth; each subquery's LIMIT
-// keeps the planner from flattening them into one join past SQLite's 64 tables. `table` names a table of the schema;
-// LIMIT 0 reads none of it.
+// Statements that resolve a CTE after exactly `k` numbered cursors (docs/engineering.md "Queries"): in SQLite 3.54.1
+// the CTE's reference fails to prepare once the cursors before it reach the expression depth limit, less 2 flat or 3
+// recursive. Each pad subquery's LIMIT keeps the planner from flattening them past SQLite's 64 tables.
 
 const PAD_TABLES = 40;
 
@@ -27,12 +23,10 @@ function padsSql(k: number, table: string): string {
   return items.map((item) => `${item}, `).join("");
 }
 
-// A flat CTE referenced after `k` cursors.
 export function flatCteAfter(k: number, table: string): string {
   return `WITH cc(v) AS (SELECT 1) SELECT 1 FROM ${padsSql(k, table)}cc LIMIT 0`;
 }
 
-// A recursive CTE referenced after `k` cursors.
 export function recursiveCteAfter(k: number, table: string): string {
   return `WITH RECURSIVE cc(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM cc WHERE v < 2)
 		SELECT 1 FROM ${padsSql(k, table)}cc LIMIT 0`;

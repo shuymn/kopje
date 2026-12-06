@@ -16,9 +16,6 @@ import { migratedStore } from "./helpers";
 import { actorDefaults, confirmedAs } from "./inbox-helpers";
 import { observedSql } from "./read-helpers";
 
-// The ingestion half of remote field verification (domain/remote-field-links.ts armRemoteFieldLinks, from inbox.ts
-// upsertRemoteActor): which links a store tracks, what it carries over, and its fences.
-
 const ORIGIN = "https://kopje.test";
 const URI = "https://remote.example/users/a";
 const link = (href: string) => `<a href="${href}">${href}</a>`;
@@ -56,7 +53,6 @@ function actor(attachment: unknown, extra: Partial<RemoteActorInput> = {}, uri =
 async function world() {
   const store = await migratedStore();
   const clock = { t: NOW };
-  // One store of `input` in its own transaction, with the statements that touch remote_field_links counted.
   const put = (input: RemoteActorInput) =>
     runInDurableObject(store, (_instance, state) => {
       let statements = 0;
@@ -130,7 +126,6 @@ describe("arming remote field links at a store", () => {
   it("carries a verification over from one donor per href while the link back stays", async () => {
     const w = await world();
     await w.put(actor([property(link(A)), property(link(A)), property(link(B))]));
-    // The first A verified, the second unverified and checked (as a record would leave them), B checked recently.
     await sql(
       w.store,
       "UPDATE remote_field_links SET links = ?, checked_at = ?, due_at = NULL, armed_at = NULL",
@@ -142,7 +137,6 @@ describe("arming remote field links at a store", () => {
       NOW,
     );
     const before = (await w.row())!;
-    // Reordered: B first, then A twice and a new C. Each new entry takes the first stored entry with its href.
     w.clock.t = NOW + 1000;
     await w.put(actor([property(link(B)), property(link(A)), property(link(A)), property(link(C))]));
     expect(await w.links()).toEqual([
@@ -154,7 +148,6 @@ describe("arming remote field links at a store", () => {
     const after = (await w.row())!;
     expect(after.generation).toBe(before.generation + 1);
     expect(after).toMatchObject({ due_at: NOW + 1000, armed_at: NOW + 1000 });
-    // A changed link back carries nothing over.
     await w.put(actor([property(link(B))], { url: "https://remote.example/@a" }));
     expect(await w.links()).toEqual([[0, B, null, 0]]);
   });
@@ -200,10 +193,8 @@ describe("arming remote field links at a store", () => {
     await w.put(actor([property(link(A))]));
     expect((await w.row())!.generation).not.toBe(first);
     await sql(w.store, "UPDATE remote_field_links SET generation = ?", SAFE_INTEGER_MAX);
-    // Unchanged: kept at the bound.
     await w.put(actor([property(link(A))]));
     expect((await w.row())!.generation).toBe(SAFE_INTEGER_MAX);
-    // A change would pass it: the row goes, with its attestations.
     const { statements } = await w.put(actor([property(link(B))]));
     expect(statements).toBe(2);
     expect(await w.row()).toBeUndefined();
@@ -218,7 +209,6 @@ describe("arming remote field links at a store", () => {
     });
     expect((await w.put(actor([property(link(A))]))).statements).toBe(0);
     expect(await w.row()).toBeUndefined();
-    // A document whose host a domain block covers stores nothing either.
     const other = "https://blocked.example/users/b";
     await blockDomain(w.store, "blocked.example");
     expect((await w.put(actor([property(link(A))], {}, other))).statements).toBe(0);

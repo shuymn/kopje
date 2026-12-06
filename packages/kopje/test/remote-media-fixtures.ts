@@ -1,10 +1,6 @@
 import { env } from "cloudflare:workers";
 
-// Remote media fixtures with real container structure, built byte by byte where no encoder is at hand in workerd:
-// ISO BMFF (MP4, M4A, HEIF-branded, QuickTime), EBML (WebM, Matroska), Ogg pages with their CRC, MPEG audio frames
-// behind an ID3v2 tag, FLAC and WAV headers, a baseline JPEG encoder with restart markers, GIF blocks, an animated
-// WebP assembled from libwebp's frames, Exif TIFF blocks, and the sharp-made fixtures and reader of
-// test-node/image-facts.ts.
+// Remote media fixtures with real container structure, built byte by byte where no encoder is at hand in workerd.
 
 const text = (value: string) => new TextEncoder().encode(value);
 
@@ -369,7 +365,6 @@ export function jpegMarkers(bytes: Uint8Array): number[] {
   return markers;
 }
 
-// The positions of the JPEG's SOS markers and of its EOI.
 export function jpegScans(bytes: Uint8Array): { sos: number[]; eoi: number } {
   const sos: number[] = [];
   let i = 2;
@@ -523,7 +518,6 @@ export type ImageFacts = {
   rgba: Uint8Array;
 };
 
-// What sharp reads from `bytes`, or null when it cannot decode them.
 export async function imageFacts(bytes: Uint8Array): Promise<ImageFacts | null> {
   const response = await facts.fetch("https://facts.example/facts", { method: "POST", body: bytes });
   if (!response.ok) {

@@ -5,8 +5,7 @@ import { bearer, json, sql } from "./api-helpers";
 import { LEGACY } from "./federation-helpers";
 import { act, community, outbound, post, remoteAccount, remoteFollows, seedStatus } from "./status-helpers";
 
-// VIS-4: /ap/o/:uuid serves local public and unlisted statuses only, as the Note of their outbound Create; the
-// outbox lists the same. Everything else answers 404, as Mastodon does for an unauthenticated fetch.
+// VIS-4: /ap/o/:uuid serves local public and unlisted statuses only; the outbox lists the same.
 
 const AP = { headers: { accept: "application/activity+json" } };
 
@@ -65,7 +64,6 @@ describe("object endpoint (VIS-4)", () => {
     const original = await post(h, bob, { status: "boost me" });
     const boost = await (await act(h, alice, `/api/v1/statuses/${original.id}/reblog`)).json<{ uri: string }>();
     hidden.push(boost.uri);
-    // A remote status, even under a path that looks local.
     const remote = await remoteAccount(h.store, "dave", "remote.example");
     await seedStatus(h.store, {
       accountId: remote,
@@ -130,7 +128,6 @@ describe("object endpoint (VIS-4)", () => {
       `/api/v1/statuses/${status.id}`,
       bearer(alice.token, json({ status: "reply #kopje edited", spoiler_text: "cw" }, { method: "PUT" })),
     );
-    // Attached after the edit, which replaces the media list.
     await sql(
       h.store,
       `INSERT INTO media_attachments (id, account_id, status_id, type, url, description)

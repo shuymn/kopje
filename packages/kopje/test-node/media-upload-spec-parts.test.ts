@@ -37,7 +37,7 @@ describe("the parts of the media upload specification's checks", () => {
   });
 
   // A part's file the kopje-spec project does not collect (an include or exclude of vitest.spec.config.ts that misses
-  // it) runs nowhere, and the checks where the parts run cannot see that (Codex r4 CM6, D29).
+  // it) runs nowhere, and the checks where the parts run cannot see that.
   it("are collected by the kopje-spec project", { timeout: 60_000 }, async () => {
     const config = fileURLToPath(new URL("../vitest.spec.config.ts", import.meta.url));
     const vitest = await createVitest({ config, watch: false, run: true });

@@ -4,9 +4,7 @@ import { describe, expect, it } from "vitest";
 import { storeSqlRegistration } from "../lint/store-sql-registration.js";
 import { lintProbe } from "./lint-probe.js";
 
-// The kopje/store-sql-registration rule (lint/store-sql-registration.js; #1815, VIS-33): only src/store.ts imports
-// registerStoreSql, no module under src/ imports storeSqlView, whatever the local name, and no namespace import,
-// literal import() or re-export of src/db/sql hands either on.
+// VIS-33: lint/store-sql-registration.js.
 RuleTester.describe = describe;
 RuleTester.it = it;
 
@@ -43,8 +41,7 @@ new RuleTester().run("store-sql-registration", storeSqlRegistration, {
   ],
 });
 
-// The root .oxlintrc.json registers the plugin and turns the rule on for every source module under packages/kopje/src,
-// with kopje/layering, which refuses an import() whose specifier the rule cannot read.
+// kopje/layering refuses an import() whose specifier the rule cannot read.
 const EXTENSIONS = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"];
 
 describe("store-sql-registration in the lint config", () => {

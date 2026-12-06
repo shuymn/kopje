@@ -15,10 +15,7 @@ import { LEGACY } from "./federation-helpers";
 import { BUILD, claimSent, type SentClaim } from "./helpers";
 import { act, community, post, remoteAccount, remoteFollows } from "./status-helpers";
 
-// Regressions in outbound delivery: retractions at the admission caps, Undo of boosts that cascade
-// with their original, Creates for destinations that never received one, silent copies only at personal inboxes,
-// retries through admission, `retry --all` past superseded rows, the absolute POST deadline, cross-origin lane
-// promotion, retraction targets in every state, copies as sent on the wire, and outbox pages without a count.
+// Regressions in outbound delivery.
 
 const OK: DeliveryOutcome = { kind: "delivered", status: 202 };
 const GONE: DeliveryOutcome = { kind: "failed", status: 410, error: "HTTP 410", permanent: true };
@@ -51,7 +48,6 @@ function complete(store: StoreStub, id: string, leaseToken: string, now: number,
   return store.completeDelivery(BUILD, { id, leaseToken, now, outcome });
 }
 
-// Claims and settles every due row with `outcome` until nothing is due.
 async function settleAll(store: StoreStub, outcome: (inbox: string) => DeliveryOutcome = () => OK) {
   for (let i = 0; i < 50; i++) {
     const claimed = await claim(store, NOW, `settle-${i}`);
@@ -68,7 +64,6 @@ async function unfollow(store: StoreStub, followerId: string) {
   await sql(store, "DELETE FROM follows WHERE account_id = ?", followerId);
 }
 
-// Filler rows that occupy a lane or the whole backlog, attached to a placeholder activity.
 async function fill(store: StoreStub, accountId: string, count: number, lane: (i: string) => string) {
   await sql(
     store,
@@ -117,7 +112,6 @@ describe("retractions at the admission caps (RES-4, VIS-3)", () => {
     await post(h, alice, { status: "one too many" });
     expect((await rows(h.store)).at(-1)).toMatchObject({ state: "gave_up", last_error: "backlog full" });
     await act(h, alice, `/api/v1/statuses/${theirs.id}/unreblog`);
-    // The unboost's job stages the Undo; its targets are admitted past the cap.
     await settleDeliveries(h.store);
     expect((await rows(h.store)).at(-1)).toMatchObject({ type: "Undo", last_error: null });
     expect((await rows(h.store)).at(-1)?.state).not.toBe("gave_up");
@@ -126,8 +120,6 @@ describe("retractions at the admission caps (RES-4, VIS-3)", () => {
 });
 
 describe("boosts that cascade with their original (VIS-3)", () => {
-  // Alice has no remote followers; Bob boosts her post to his. Deleting her post must undo his boost everywhere it
-  // went or may still go, whatever state its delivery is in.
   async function boosted() {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -369,16 +361,12 @@ describe("the absolute POST deadline (NET-2)", () => {
 });
 
 describe("lane promotion across a server (NET-2)", () => {
-  // A Create at carol.example's shared inbox, then an Update to carol's personal inbox (her mention was removed),
-  // and another server's lane alongside.
   async function lanes() {
     const h = await community(["alice"]);
     const { alice } = h.users;
     await remoteAccount(h.store, "carol", "carol.example");
     await remoteFollows(h.store, await remoteAccount(h.store, "fan", "fans.example"), alice.id);
     const status = await post(h, alice, { status: "@carol@carol.example hi", visibility: "private" });
-    // The Creates are in flight when the edit comes, and their servers are recorded as having the status (as a
-    // delivered Create's receipt does), so the edit goes as Updates queued behind them.
     const leased = await claim(h.store, NOW, "a");
     await sql(
       h.store,
@@ -519,7 +507,6 @@ describe("copies as sent on the wire (VIS-2, VIS-7)", () => {
 });
 
 describe("the outbox", () => {
-  // The collection's totalItems is the account's stored statuses_count (local-notes.ts getOutbox).
   it("runs no count query, for a page or for the collection", async () => {
     const h = await community(["alice"]);
     await post(h, h.users.alice, { status: "hello" });

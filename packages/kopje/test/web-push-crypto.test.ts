@@ -12,11 +12,8 @@ import {
 } from "../src/security/web-push";
 import { decryptPush, newClient, VAPID } from "./push-helpers";
 
-// Web Push encryption pinned to the published examples, and VAPID and token sealing (security/web-push.ts).
-
 const P256 = { name: "ECDH", namedCurve: "P-256" } as const;
 
-// The sender's key pair of an example, from its private scalar and public point.
 async function senderKeys(privateKey: string, publicKey: string): Promise<CryptoKeyPair> {
   const point = base64url.decode(publicKey);
   const jwk = {
@@ -84,7 +81,6 @@ describe("Web Push encryption", () => {
     const first = await encryptPush(message, client.keys, encoding);
     const second = await encryptPush(message, client.keys, encoding);
     expect(new TextDecoder().decode(await decryptPush(client, encoding, first))).toBe('{"title":"héllo"}');
-    // A fresh key and salt every time.
     expect(base64url.encode(second.body)).not.toBe(base64url.encode(first.body));
     expect(base64url.encode(second.salt)).not.toBe(base64url.encode(first.salt));
   });

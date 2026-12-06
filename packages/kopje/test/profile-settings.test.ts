@@ -10,11 +10,7 @@ import { bearer, json, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { community, getJson } from "./status-helpers";
 
-// Account#show_featured, #show_media and #show_media_replies (migration 0097_profile_descriptions; Mastodon 4.6,
-// REST::AccountSerializer): presented as stored on every Account and CredentialAccount, true by default, and also
-// while the account is unavailable, as Mastodon does. update_credentials does not set them (Mastodon's account_params
-// has none of them); the profile API does. A remote account's are read from its actor's showFeatured, showMedia and
-// showRepliesInMedia.
+// Account#show_featured, #show_media and #show_media_replies (Mastodon 4.6, REST::AccountSerializer).
 
 const ORIGIN = "https://kopje.test";
 
@@ -88,7 +84,6 @@ describe("profile display settings", () => {
       status: 200,
       body: { show_featured: true, show_media: true, show_media_replies: true },
     });
-    // The same answer shows a stored 0 as false, so the request above set nothing.
     await sql(h.store, "UPDATE accounts SET show_media = 0 WHERE id = ?", alice.id);
     expect(await patch({ show_media: true })).toEqual({
       status: 200,
@@ -121,7 +116,6 @@ describe("remote display settings", () => {
         ...extra,
       };
       const input = await remoteActorInput(await Person.fromJsonLd(document), document);
-      // Its claim confirmed, as WebFinger would confirm it (federation/resolve.ts confirmedInput).
       const confirmed = { ...input!, confirmed: input!.claim };
       await runInDurableObject(h.store, (_instance, state) =>
         state.storage.transactionSync(() => upsertRemoteActor(new Db(state.storage.sql), confirmed, ORIGIN, NOW)),
@@ -149,16 +143,12 @@ describe("remote display settings", () => {
       const { f, m, r } = (await store("bob", extra))!;
       return [f, m, r];
     };
-    // A new account without the keys takes the defaults.
     expect(await settings({})).toEqual([1, 1, 1]);
     expect(await settings(settingsOf(false, false, false))).toEqual([0, 0, 0]);
-    // A later document without them keeps them.
     expect(await settings({})).toEqual([0, 0, 0]);
-    // Not booleans: kept.
     expect(await settings(settingsOf("true", 1, null))).toEqual([0, 0, 0]);
     expect(await settings(settingsOf(true, false, true))).toEqual([1, 0, 1]);
     expect(await settings(settingsOf("false", 0, null))).toEqual([1, 0, 1]);
-    // A new account whose document holds no boolean takes the defaults.
     const { f, m, r } = (await store("carol", settingsOf("false", 0, null)))!;
     expect([f, m, r]).toEqual([1, 1, 1]);
   });

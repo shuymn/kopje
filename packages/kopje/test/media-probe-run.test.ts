@@ -35,9 +35,7 @@ import { avWorld, clock, SECOND, started, T0 } from "./media-processing-helpers"
 import { community } from "./status-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// The activation probe of normalize@standard-4 as the round and the CLI run it (mastodon/media-activation.ts
-// activationProbe and probeWork, the PR4 plan's "Probe outcomes"), the container answering as
-// container/server/main.go does, the verdict recorded by the production Store and read back as health shows it.
+// The container answers as container/server/main.go does.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -57,7 +55,7 @@ async function health(store: StoreStub) {
   return report.checks.mediaProcessor;
 }
 
-// A body whose first box is an ftyp of 100 bytes, which the verifier refuses at its header (an ftyp is at most 64).
+// An ftyp is at most 64 bytes.
 const OVERSIZED_FTYP = Uint8Array.from([0, 0, 0, 100, 0x66, 0x74, 0x79, 0x70, ...new Uint8Array(4088)]);
 
 async function genuine(extra: Partial<ServerAnswer> = {}): Promise<ServerAnswer> {
@@ -112,17 +110,14 @@ describe("the activation probe's outcomes (P4, P5)", () => {
     expect((await store.avActivation(BUILD, { binding: true, budget: 10, build: BUILD })).active).toBe(false);
   });
 
-  // r4: fail only on positive evidence that the build is wrong, each row of it.
+  // Fail only on positive evidence that the build is wrong.
   it.each([
     ["a readiness answered 404", {}, "wrong" as const, "healthz"],
-    // M10: a healthy /healthz with no /normalize, or no /normalize/still, is the build's.
     ["a /normalize answered 404", { failure: { status: 404, code: "not_found" } }, undefined, "normalize:not_found"],
     ["a still route answered 404", { stillFailure: { status: 404, code: "not_found" } }, undefined, "still:not_found"],
     ["a 200 without its declared duration", { durationMs: null }, undefined, "normalize-contract"],
-    // r5: a complete body longer than declared is the build's; one cut short is the connection's (below).
+    // A complete body longer than declared is the build's; one cut short is the connection's (below).
     ["a 200 body longer than its Content-Length", { lengthOff: -1 }, undefined, "output:length"],
-    // r6: the byte past the declared length is the build's; a connection failure after it does not undo it, and the
-    // read stops there, without waiting for the body's end.
     ["a body longer than its Content-Length, then a reset", { lengthOff: -1, reset: true }, undefined, "output:length"],
     [
       "a body longer than its Content-Length, its tail held",
@@ -130,12 +125,9 @@ describe("the activation probe's outcomes (P4, P5)", () => {
       undefined,
       "output:length",
     ],
-    // r6: a complete MP4 declared a byte longer than it is: its own mdat, received whole, ends before the declared
-    // length, which the verifier refuses at that header.
+    // Its own mdat, received whole, ends before the declared length.
     ["a complete MP4 declared a byte longer than it is", { lengthOff: 1 }, undefined, "output:"],
-    // r6: what the verifier refuses in the bytes it received is the build's, and the read stops there.
     ["an output the verifier refuses, its tail held", { output: OVERSIZED_FTYP, holdTail: true }, undefined, "output:"],
-    // r5: a 405 on the method the protocol names is an image that does not speak it.
     ["a /normalize answered 405", { failure: { status: 405, code: "method_not_allowed" } }, undefined, "normalize:"],
     ["a still answered 405", { stillFailure: { status: 405, code: "method_not_allowed" } }, undefined, "still:"],
     ["a still route answered a bare 404", { stillFailure: { status: 404 } }, undefined, "still:404"],
@@ -151,13 +143,13 @@ describe("the activation probe's outcomes (P4, P5)", () => {
     expect(await health(store)).toMatchObject({ ok: false, state: "degraded" });
   });
 
-  // r4: every other answer says nothing of the build: the existing pass is kept.
+  // Every other answer says nothing of the build: the existing pass is kept.
   it.each([
-    // Codex r4: what Go answers to a work deadline too short for the clip's envelope.
+    // What Go answers to a work deadline too short for the clip's envelope.
     ["422 envelope", { failure: { status: 422, code: "envelope" } }],
-    // Gemini r4: an ffmpeg the host killed answers encode_failed.
+    // An ffmpeg the host killed answers encode_failed.
     ["500 encode_failed", { failure: { status: 500, code: "encode_failed" } }],
-    // Gemini r4: a still past its reserve under contention answers the video with Kopje-Still: false.
+    // A still past its reserve under contention answers the video with Kopje-Still: false.
     ["a video answered without its still", { still: null }],
     ["422 pixels (a refusal of the packaged clip)", { failure: { status: 422, code: "pixels" } }],
     ["422 truncated", { failure: { status: 422, code: "truncated" } }],
@@ -175,10 +167,9 @@ describe("the activation probe's outcomes (P4, P5)", () => {
     ["a still cut short of its Content-Length", { stillLength: "short" as const }],
     ["a still answered 502", { stillFailure: { status: 502 } }],
     ["a still answered 500 internal", { stillFailure: { status: 500, code: "internal" } }],
-    // r5: transport is not evidence: a body cut short of its Content-Length, or a connection reset in it.
     ["a body cut short of its Content-Length", { truncateAt: 4096 }],
     ["a connection reset in the body", { reset: true }],
-    // r5: the status is the evidence, not the code: a 500 naming not_found is the server's failure.
+    // The status is the evidence, not the code.
     ["a still answered 500 with Kopje-Error not_found", { stillFailure: { status: 500, code: "not_found" } }],
     ["a /normalize answered 500 with Kopje-Error not_found", { failure: { status: 500, code: "not_found" } }],
   ])("keeps an existing pass on %s: no verdict, health ready", async (_name, extra) => {
@@ -192,8 +183,6 @@ describe("the activation probe's outcomes (P4, P5)", () => {
     expect(await health(store)).toMatchObject({ ok: true, state: "ready" });
   });
 
-  // r4 (Codex M2): the copy read with less than the clip's floor left (1,500 ms here) sends nothing; with the floor
-  // left the probe is sent, its still reserve half of it, and with the whole budget its reserve is PROBE_STILL_MS.
   it.each([
     ["1,500 ms", 1_500, null],
     ["one millisecond under PROBE_FLOOR_MS", PROBE_FLOOR_MS - 1, null],
@@ -240,7 +229,6 @@ describe("the activation probe's outcomes (P4, P5)", () => {
     expect(await health(store)).toMatchObject({ ok: false, state: "degraded" });
   });
 
-  // r5: Images' own output failing its checks says nothing of the container: the existing pass is kept.
   it("keeps an existing pass when Images answers an invalid WebP for a verified still", async () => {
     const store = await freshStore();
     expect((await probeOnce(store, await genuine())).run).toMatchObject({ verdict: { outcome: "pass" } });
@@ -334,7 +322,6 @@ describe("health's mediaProcessor (P23)", () => {
   it("notes an infrastructure failure stamped in the pass's millisecond, as the probe schedule makes a probe due", async () => {
     const w = await avWorld();
     await w.store.recordMediaInfrastructureFailure(BUILD, { profile: "normalize@standard-4", build: BUILD });
-    // Due within the pass's cooldown (not_due when it is not).
     expect(
       (await w.store.claimMediaProbe(BUILD, { profile: "normalize@standard-4", build: BUILD, due: true })).status,
     ).toBe("cooldown");
@@ -355,7 +342,7 @@ describe("the still check of still@standard-1 (kopje-admin media-processor probe
       images: codec,
       now: () => Date.now(),
     });
-    // It records nothing: the profile's record is the rebuild's (L4).
+    // The profile's record is the rebuild's.
     expect(await store.mediaProbeRecords(BUILD, { profile: "still@standard-1" })).toEqual(before);
     expect((await env.MEDIA.list({ prefix: "incoming/probe-" })).objects).toEqual([]);
     return verdict;
@@ -390,7 +377,6 @@ describe("the still check of still@standard-1 (kopje-admin media-processor probe
     expect(await check({ ok: false, failure: "healthz", image: null, evidence: "protocol" })).toMatchObject({
       outcome: "fail",
     });
-    // r5: a 500 naming not_found carries no evidence: the status decides, not the code.
     expect(await check({ ok: false, failure: "still:not_found", image: null })).toMatchObject({
       outcome: "no-verdict",
     });
@@ -408,10 +394,8 @@ describe("the still check of still@standard-1 (kopje-admin media-processor probe
   });
 });
 
-// r3 M4: the probes' copy I/O and the call to the probe object run on an HTTP request, where no alarm or cron limit
-// applies: each is bounded, and a copy whose delete never answers is left to the orphan pass.
+// On an HTTP request no alarm or cron limit applies.
 describe("the probes' copy I/O, bounded on the request path", () => {
-  // A wait the test expires by its length, and the bucket calls it holds.
   function harness(hold: "put" | "late-put" | "delete" | "none") {
     const waits: { ms: number; resolve: () => void }[] = [];
     const wait = (ms: number) => new Promise<void>((resolve) => void waits.push({ ms, resolve }));
@@ -420,7 +404,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
         pending.resolve();
       }
     };
-    // A put held until `release`, which then makes it (the copy landing late).
     const late: (() => Promise<void>)[] = [];
     const release = () => Promise.all(late.map((put) => put()));
     const bucket = {
@@ -440,7 +423,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
   }
   const copies = async () => (await env.MEDIA.list({ prefix: "incoming/probe-" })).objects.map((o) => o.key);
 
-  // r4 LOW: a put past its bound that lands after the probe's delete is deleted once it lands, on both profiles.
   it.each(["normalize", "still"] as const)(
     "a %s probe's copy put that lands after its bound is deleted then",
     async (profile) => {
@@ -465,7 +447,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
               now: () => Date.now(),
               wait: h.wait,
             });
-      // The put's bound, then the delete's (of a key not yet there).
       await vi.waitFor(() => expect(h.waits.filter((entry) => entry.ms === PROBE_COPY_MS)).toHaveLength(1));
       h.expire(PROBE_COPY_MS);
       await vi.waitFor(() => expect(h.waits.filter((entry) => entry.ms === PROBE_COPY_MS)).toHaveLength(2));
@@ -478,9 +459,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     },
   );
 
-  // r4 M1: the request's Store calls end by their bound: a claim not answered runs nothing, a record not answered
-  // leaves the claim's fence, under which a late record still commits.
-  // r5: a step's answer settling past the request's end, before its timer fires, starts no later step.
   it("a claim answering after the request's end starts nothing, unconfirmed", async () => {
     const store = await freshStore();
     const h = harness("none");
@@ -506,16 +484,13 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     expect(await copies()).toEqual(before);
   });
 
-  // r5: the request answers within the CLI's response-header timeout (Node's Undici: headersTimeout 300 s), with room
-  // for the request's way there and back.
+  // Node's Undici: headersTimeout 300 s.
   it("bounds the probe request below the CLI's 300 s header timeout", () => {
     expect(PROBE_ROUTE_MS).toBeLessThanOrEqual(300_000 - 10_000);
-    // A claim with no result holds the profile past any request's end.
     expect(PROBE_ROUTE_MS).toBeLessThan(PROBE_CLAIM_MS);
   });
 
-  // r5 LOW: a delete the request does not wait for (a put that lands late) is handed to `retain` (waitUntil), so it
-  // outlives the response.
+  // `retain` is waitUntil, so it outlives the response.
   it("hands the late put's delete to retain", async () => {
     const store = await freshStore();
     const h = harness("late-put");
@@ -535,7 +510,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     await vi.waitFor(() => expect(h.waits.filter((entry) => entry.ms === PROBE_COPY_MS)).toHaveLength(2));
     h.expire(PROBE_COPY_MS);
     await running;
-    // The probe's work (r7), the copy's delete, and the delete once the late put lands.
     expect(retained).toHaveLength(3);
     await h.release();
     await Promise.all(retained);
@@ -584,7 +558,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     });
     h.expire(PROBE_STORE_MS);
     expect(await running).toEqual({ status: "unconfirmed", verdict: { outcome: "pass", imagesVerified: true } });
-    // The claim is not released: another probe is not claimed meanwhile, and the late record commits under it.
     expect(
       (await store.claimMediaProbe(BUILD, { profile: "normalize@standard-4", build: BUILD, due: false })).status,
     ).not.toBe("claimed");
@@ -637,13 +610,11 @@ describe("the probes' copy I/O, bounded on the request path", () => {
       await avFixture("r1-av.mp4"),
     );
     const running = activationProbe({ build: BUILD, store, bucket: h.bucket, processor, wait: h.wait }, false);
-    // The put's bound, then the delete's.
     await vi.waitFor(() => expect(h.waits.filter((entry) => entry.ms === PROBE_COPY_MS)).toHaveLength(2), {
       timeout: 5000,
     });
     h.expire(PROBE_COPY_MS);
     expect(await running).toMatchObject({ status: "recorded", verdict: { outcome: "pass" } });
-    // The copy is the orphan pass's.
     const copies = (await env.MEDIA.list({ prefix: "incoming/probe-" })).objects;
     expect(copies).toHaveLength(1);
     await env.MEDIA.delete(copies.map((object) => object.key));
@@ -662,7 +633,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
       now: () => Date.now(),
       wait: h.wait,
     });
-    // The put's bound, then the delete's.
     await vi.waitFor(() => expect(h.waits.filter((entry) => entry.ms === PROBE_COPY_MS)).toHaveLength(2), {
       timeout: 5000,
     });
@@ -672,8 +642,7 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     await env.MEDIA.delete(copies.map((object) => object.key));
   });
 
-  // r7 LOW: once the copy is put, the probe's work and the copy's delete after it are handed to `retain` (waitUntil),
-  // so a client that disconnects before the teardown does not leave the copy for the orphan pass.
+  // `retain` is waitUntil, so a client that disconnects does not leave the copy for the orphan pass.
   it.each(["normalize", "still"] as const)(
     "hands the %s probe's work, its copy's delete with it, to retain once the copy is put",
     async (profile) => {
@@ -702,7 +671,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
       }
       await vi.waitFor(async () => expect(await copies()).toHaveLength(before.length + 1));
       expect(retained.length).toBeGreaterThan(0);
-      // The request is gone; the object answers later, and what was retained deletes the copy.
       answered.resolve(
         profile === "normalize"
           ? { outcome: "no-verdict", reason: "unavailable", image: null }
@@ -713,8 +681,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     },
   );
 
-  // r7 M1 (Codex r6): a claim answering just past its own step's bound, well inside the request's deadline and before
-  // the step's timer fires, starts nothing: each step is checked at settlement against the earlier of the two.
   it("a claim answering past its step's bound, before its timer, starts nothing, unconfirmed", async () => {
     const store = await freshStore();
     const h = harness("none");
@@ -740,13 +706,10 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     expect(await copies()).toEqual(before);
   });
 
-  // r7 M1 (Codex r6): a still answered 1 ms before the request's deadline whose Images work answers 10 s after it
-  // reaches no verdict: Images is a step of the request too.
   it("a still check whose Images answers past the request's deadline reaches no verdict", async () => {
     await freshStore();
     const h = harness("none");
     let t = Date.now();
-    // The check started late in its request: the request ends before the check's own deadline.
     const end = t + 30 * SECOND;
     const codec = new TestCodec();
     const slow = new Proxy(codec, {
@@ -780,8 +743,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     await env.MEDIA.delete(left.map((object) => object.key));
   });
 
-  // r8 M1: a record reply that arrives past the request's deadline is not taken: the request answers unconfirmed, and
-  // the write it issued commits in the Store under its claim's fence all the same.
   it("a record reply past the request's deadline answers unconfirmed, and the write still commits", async () => {
     const store = await freshStore();
     const h = harness("none");
@@ -808,10 +769,7 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     expect(await health(store)).toMatchObject({ ok: true, state: "ready" });
   });
 
-  // r8 M2 (Codex's interleaving): probe A's container is still running (its destroy unconfirmed, its verdict's write
-  // lost); B claims once A's claim is past PROBE_CLAIM_MS and the probe object answers busy, starting no container. B
-  // records nothing, so its claim holds the profile for PROBE_CLAIM_MS, not the hour a recorded result holds it. So do
-  // the object's other refusals before a start: its alarm's write failing, or settling late.
+  // A refusal before a start records nothing, so the claim holds the profile for PROBE_CLAIM_MS, not an hour.
   it.each(["busy", "storage", "storage-late"])(
     "a probe the object refuses (%s) before a start records nothing, and its claim holds only PROBE_CLAIM_MS",
     async (reason) => {
@@ -833,8 +791,6 @@ describe("the probes' copy I/O, bounded on the request path", () => {
     },
   );
 
-  // r7 M1: a claim the Store committed whose reply is lost starts no probe, and holds the profile only for
-  // PROBE_CLAIM_MS (a claim that recorded no result), not the hour a recorded result holds it.
   it("a lost claim reply holds the profile for PROBE_CLAIM_MS, not PROBE_RETRY_MS", async () => {
     const store = await freshStore();
     const h = harness("none");
@@ -860,8 +816,7 @@ describe("the probes' copy I/O, bounded on the request path", () => {
   });
 });
 
-// r7 M3: the claim orders probes against each other; an infrastructure failure recorded for the build after a probe's
-// claim is newer evidence than that probe's pass, which does not erase it.
+// A failure recorded after a probe's claim is newer evidence than that probe's pass.
 describe("a late pass and a newer infrastructure failure (r7 M3)", () => {
   it("answers stale for a pass whose claim predates a failure for its build, and keeps the failure", async () => {
     const store = await freshStore();
@@ -884,7 +839,6 @@ describe("a late pass and a newer infrastructure failure (r7 M3)", () => {
     const records = await store.mediaProbeRecords(BUILD, { profile });
     expect(records.failure).toMatchObject({ version: BUILD, at: T0 + SECOND });
     expect(records.record).toBeNull();
-    // The failure keeps the profile due once the claim's short hold is over.
     clock(T0 + PROBE_CLAIM_MS + SECOND);
     expect(await store.claimMediaProbe(BUILD, { profile, build: BUILD, due: true })).toMatchObject({
       status: "claimed",
@@ -892,8 +846,6 @@ describe("a late pass and a newer infrastructure failure (r7 M3)", () => {
   });
 });
 
-// P4s: the probe round probes each profile whose own budget is positive, with the binding, through the generic claim,
-// and records each verdict for the build.
 describe("the probe round per budget (P4s, #1828 PR5-2)", () => {
   async function round(store: StoreStub, budgets: { uploads: number; stills: number }) {
     const normalized: string[] = [];
@@ -958,7 +910,6 @@ describe("the probe round per budget (P4s, #1828 PR5-2)", () => {
   });
 });
 
-// P23s: health over the profiles the positive budgets need (the worst state, main's qualifiers kept per profile).
 describe("health's mediaProcessor with remote stills (P23s, #1828 PR5-2)", () => {
   const config = (uploads: number, stills: number) =>
     readConfig({ ...env, MEDIA_UPLOAD_MONTHLY_JOBS: String(uploads), MEDIA_STILL_MONTHLY_JOBS: String(stills) });
@@ -1008,7 +959,6 @@ describe("health's mediaProcessor with remote stills (P23s, #1828 PR5-2)", () =>
     clock(T0 + PROBE_RETRY_MS);
     await verdict(store, "still@standard-1", "fail");
     expect(await check(store, 0, 5)).toMatchObject({ ok: false, state: "degraded" });
-    // Uploads alone do not need it: the failed still profile does not degrade them.
     await verdict(store, "normalize@standard-4", "pass");
     expect(await check(store, 5, 0)).toMatchObject({ ok: true, state: "ready" });
   });

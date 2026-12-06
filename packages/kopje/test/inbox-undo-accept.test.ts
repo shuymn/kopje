@@ -16,10 +16,8 @@ import { type PlannedStatement, plannedSql, scansOf } from "./read-helpers";
 import { act, unsuspend, uriOf, world } from "./remote-suspension-helpers";
 import { remoteAccount, seedStatus } from "./status-helpers";
 
-// #1775, ID-6: an Undo of an Accept of a local account's Follow turns that follow back into a request, as Mastodon's
-// Undo#undo_accept does (undo.rb:85-87, follow.rb revoke_request!): the actor's accepted follow by a local account whose
-// uri is the Follow id the Accept names goes pending, with the follower's list membership of the actor and endorsement
-// of it, and nothing is recorded (ID-7), so the Accept delivered again accepts it again.
+// ID-6: an Undo of an Accept of a local account's Follow turns the follow back into a request, as Mastodon's
+// Undo#undo_accept does (undo.rb:85-87, follow.rb revoke_request!); nothing is recorded (ID-7).
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const REMOTE = "https://remote.example";
@@ -46,7 +44,6 @@ type T = Awaited<ReturnType<typeof setup>>;
 
 let sequence = 0;
 
-// The body as the inbox reads it (parseActivity), then the Store's receive.
 async function deliver(store: StoreStub, actorUri: string, body: Json, now = NOW): Promise<ReceiveResult> {
   const read = await parseActivity(new TextEncoder().encode(JSON.stringify(body)));
   if (!read.ok) {
@@ -64,7 +61,6 @@ async function api(t: T, method: "GET" | "POST", path: string, body?: Json) {
   return { status: response.status, body: await response.json() };
 }
 
-// alice's follow of r through the API, its Follow id, then r's Accept of it.
 async function aliceFollows(t: T): Promise<{ follow: string; accept: string }> {
   expect((await api(t, "POST", `/api/v1/accounts/${t.r}/follow`)).status).toBe(200);
   const follow = (
@@ -108,7 +104,6 @@ const undoAccept = (t: T, accept: string, object: unknown, extra: Json = {}, act
     }),
   );
 
-// alice's follow of r; `timed` adds its time.
 const edge = (t: T, timed = false) =>
   sql<{ state: string; uri: string | null; created_at?: string }>(
     t.store,
@@ -127,7 +122,6 @@ const createdAt = async (t: T) =>
     )
   )[0]!.created_at;
 
-// What an Undo of an Accept may change: the follows and their counts, list members, endorsements, retractions.
 async function snapshot(store: StoreStub) {
   const tables = [
     "SELECT id, account_id, target_account_id, state, uri, notify, show_reblogs FROM follows",
@@ -148,7 +142,6 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     const list = (await api(t, "POST", "/api/v1/lists", { title: "r" })).body as { id: string };
     expect((await api(t, "POST", `/api/v1/lists/${list.id}/accounts`, { account_ids: [t.r] })).status).toBe(200);
     expect((await api(t, "POST", `/api/v1/accounts/${t.r}/pin`)).status).toBe(200);
-    // alice follows #kopje: r's public status under it reaches home by the hashtag too.
     expect((await api(t, "POST", "/api/v1/tags/kopje/follow")).status).toBe(200);
     const open = await seedStatus(t.store, { accountId: t.r, visibility: "public", uri: `${REMOTE}/notes/public` });
     const tagged = await seedStatus(t.store, {
@@ -176,9 +169,7 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     expect(await edge(t, true)).toEqual([{ state: "pending", uri: follow, created_at: new Date(NOW).toISOString() }]);
     expect(await relationship()).toMatchObject({ following: false, requested: true, endorsed: false });
     expect([await seen(), await following()]).toEqual([404, 0]);
-    // Home and the list read r's statuses from the accepted follow and the list membership, both gone: neither shows
-    // r's public status either, and home keeps only what the followed hashtag brings (docs/mastodon-deviations.md,
-    // "Home and lists").
+    // Home keeps only what the followed hashtag brings (docs/mastodon-deviations.md, "Home and lists").
     expect(await feeds()).toEqual([[tagged], []]);
     expect(await sql(t.store, "SELECT * FROM list_accounts")).toEqual([]);
     expect(await sql(t.store, "SELECT * FROM inbound_retractions")).toEqual(retractions);
@@ -193,7 +184,6 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
       { state: "accepted", uri: follow, created_at: new Date(again).toISOString() },
     ]);
     expect([await seen(), await following()]).toEqual([200, 1]);
-    // Delivered once more without an Undo between, it is a duplicate, and the time stays.
     expect(await deliver(t.store, t.rUri, acceptOf(t, accept, follow), again + 60_000)).toMatchObject({
       applied: false,
       reason: "duplicate",
@@ -201,13 +191,10 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     expect(await createdAt(t)).toBe(new Date(again).toISOString());
   });
 
-  // Follows sharing one Follow id (an import may repeat it): the oldest accepted one carrying it byte for byte, of any
-  // local account, goes first; one whose id differs only in case is another id. The ids differ in width, so an order of
-  // their text ("1000" before "999") would pick the newer one.
+  // The ids differ in width, so an order of their text ("1000" before "999") would pick the newer one.
   it("changes only the oldest follow carrying the Follow id exactly, one per Undo", async () => {
     const t = await setup();
     const g = "https://kopje.test/ap/users/shared#follows/1";
-    // The two exact ones' ages run against their accounts' order; the case-different one is the oldest of all.
     const [low, high] = [t.w.bob.id, t.w.dan.id].toSorted((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1));
     const rows: [string, string, string][] = [
       ["998", t.w.carol.id, g.replace("follows", "Follows")],
@@ -248,8 +235,6 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     ]);
   });
 
-  // An Undo of the Accept, or the Accept, of an earlier generation, delivered again after alice unfollowed r and
-  // followed it again under a new id, names another Follow: the new follow is left as it is.
   it("an Undo of an earlier generation's Accept, or that Accept, delivered late, leaves the new follow", async () => {
     const t = await setup();
     const old = await aliceFollows(t);
@@ -281,7 +266,6 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     expect(await edge(t)).toEqual([{ state: "pending", uri: follow }]);
   });
 
-  // Each changes nothing and records nothing.
   it.each<[string, (t: T, f: { follow: string; accept: string }) => Promise<ReceiveResult>, string]>([
     ["another Follow id", (t, f) => undoAccept(t, f.accept, `${f.follow}-other`), "unknown-follow"],
     ["an array of the Follow id", (t, f) => undoAccept(t, f.accept, [f.follow]), "unknown-follow"],
@@ -289,7 +273,6 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     ["no object", (t, f) => undoAccept(t, f.accept, undefined), "unknown-follow"],
     ["the type in an array", (t, f) => undoAccept(t, f.accept, f.follow, { type: ["Accept"] }), "unsupported-undo"],
     ["an Accept of another actor", (t, f) => undoAccept(t, f.accept, f.follow, { actor: t.cUri }), "not-own"],
-    // c, of r's origin, is not the target of alice's follow.
     [
       "the Undo of another account",
       (t, f) => undoAccept(t, `${REMOTE}/accepts/c`, f.follow, {}, t.cUri),
@@ -322,8 +305,7 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
     expect(await snapshot(t.store)).toEqual(migrated);
   });
 
-  // An Undo naming the Accept by its id alone is a reference, as Mastodon's handle_reference, whose try_undo_accept
-  // never matches: it is sought among r's own follows, blocks, Likes and boosts, and alice's follow stays.
+  // Mastodon's handle_reference, whose try_undo_accept never matches.
   it("an untyped reference to the Accept leaves the follow accepted", async () => {
     const t = await setup();
     const f = await aliceFollows(t);
@@ -332,11 +314,7 @@ describe("ID-6: an Undo of an Accept turns the local account's follow back into 
   });
 });
 
-// The Follow's delivery: Mastodon never sends a Follow again for a revoked one, and neither does Kopje. alice's Follow
-// was sent, r accepted it, and the delivery failed with a retryable 503 (r's Accept proves r had it); r then undoes the
-// Accept. The retry still goes out as it would have (the copy the failure left), but when it falls due while r is
-// suspended, the send-time check does not hold it as an owed handshake (OWED_HANDSHAKE), so nothing sends it again
-// once r is unsuspended.
+// Mastodon never sends a Follow again for a revoked one; OWED_HANDSHAKE does not hold the retry.
 describe("an Undo of an Accept and the Follow's retry", () => {
   const FAILED = { kind: "failed", status: 503, error: "HTTP 503", permanent: false } as const;
 
@@ -384,9 +362,6 @@ describe("an Undo of an Accept and the Follow's retry", () => {
   });
 });
 
-// RES-7: the follow is found by a point lookup per local account, and the follower's count loses the one edge, so what
-// an Undo of an Accept reads stays the same under statistics taken before the Store grew, as unrelated pending follows
-// and the follower's own accepted followers grow (10,000 each).
 describe("an Undo of an Accept under stale statistics (RES-7)", () => {
   const VIEWER = "600000000000000001";
   const OTHER = "600000000000000002";
@@ -399,7 +374,6 @@ describe("an Undo of an Accept under stale statistics (RES-7)", () => {
     const store = await migratedStore();
     return runInDurableObject(store, (_instance, state) => {
       const db = state.storage.sql;
-      // Five local accounts, as a small community's (more of them than follows, as the statistics see it).
       for (const [id, name] of [
         [VIEWER, "viewer"],
         [OTHER, "other"],
@@ -446,7 +420,6 @@ describe("an Undo of an Accept under stale statistics (RES-7)", () => {
         FOLLOW,
       );
       db.exec("UPDATE accounts SET following_count = 1 WHERE id = ?", VIEWER);
-      // A small Store, analyzed: one of each kind of follow.
       remotes(1, "300000000000000000");
       follows("300000000000000000", OTHER, "pending");
       follows("300000000000000000", VIEWER, "accepted");
@@ -488,9 +461,8 @@ describe("an Undo of an Accept under stale statistics (RES-7)", () => {
   }, 60_000);
 });
 
-// The inbox's paths to the handler, LD-signed or not. Mastodon's compaction reads an Accept's object as given, and
-// undo_accept raises on an array (value_or_id); Kopje refuses that reading (undoAsMastodon) and applies one naming the
-// Follow by a single id.
+// Mastodon's compaction reads an Accept's object as given, and undo_accept raises on an array (value_or_id); Kopje
+// refuses that reading (undoAsMastodon).
 describe("an Undo of an Accept through the inbox", () => {
   const ALICE = "111111111111111111";
   const ALICE_URI = `${LOCAL}/ap/users/alice`;
@@ -508,7 +480,6 @@ describe("an Undo of an Accept through the inbox", () => {
     const reasonOf = () =>
       (counting.records.findLast((record) => record.name === "receiveActivity")?.answer as ReceiveResult | undefined)
         ?.reason;
-    // bob is stored by a first delivery; alice's follow of bob is accepted under FOLLOW.
     const send = async (body: unknown, signer: SignOptions = {}) => {
       counting.records.length = 0;
       const status = (await h.request("/inbox", await signedInit(bob, "/inbox", body, signer))).status;
@@ -571,8 +542,6 @@ describe("an Undo of an Accept through the inbox", () => {
     expect(await t.state()).toBe("accepted");
   });
 
-  // A context Mastodon's compaction is not shown for (one past AS and security/v1): the body is read as named, the
-  // array as it is, which names no Follow.
   it("read as named: an array object names no Follow, a single id turns the follow back", async () => {
     const t = await signedSetup();
     const context = { "@context": [AS, "https://w3id.org/security/v1", "https://w3id.org/security/data-integrity/v1"] };
@@ -607,7 +576,7 @@ describe("an Undo of an Accept through the inbox", () => {
     expect(await t.state()).toBe("pending");
   });
 
-  // Signed by carol's key in bob's name, it is a relay, which only a Delete passes (ID-1): dropped before the Store.
+  // ID-1: a relay, which only a Delete passes.
   it("relayed by another actor, it is dropped and the follow stays", async () => {
     const t = await signedSetup();
     const carol = await mastodonActor(t.web, "carol", { key: 2 });
@@ -621,8 +590,6 @@ describe("an Undo of an Accept through the inbox", () => {
     expect(await t.state()).toBe("accepted");
   });
 
-  // The Store applies an activity in one transaction: one that fails part way (the inbox's 503) leaves the follow as
-  // it was, and the sender's redelivery applies it whole.
   it("failing part way changes nothing, and the redelivery turns the follow back", async () => {
     const t = await signedSetup();
     const activity: InboundActivity = {
@@ -650,7 +617,6 @@ describe("an Undo of an Accept through the inbox", () => {
         },
       } as unknown as SqlStorage;
       try {
-        // One Store transaction, as the Store runs a write operation (plannedRun's `transaction`).
         state.storage.transactionSync(() =>
           receiveActivity.run(failingSql, input, (fn) => state.storage.transactionSync(fn)),
         );

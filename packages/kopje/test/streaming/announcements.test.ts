@@ -29,10 +29,8 @@ import { scopedToken } from "../read-helpers";
 import { getJson } from "../status-helpers";
 import { connect, drained, echo, type Inbox, type StreamMessage, subscribed } from "./stream-helpers";
 
-// The `user` stream's announcement events (R33, R40; Mastodon's PublishScheduledAnnouncementWorker,
-// UnpublishAnnouncementWorker and PublishAnnouncementReactionWorker): `announcement` with the entity as REST presents
-// it, less the viewer's `read` and `me`; `announcement.reaction` with the name's count; `announcement.delete` with the
-// id. Each write journals its own event, so the state when sent decides. Absence is proved with the drain barrier.
+// R33, R40; Mastodon's PublishScheduledAnnouncementWorker, UnpublishAnnouncementWorker and
+// PublishAnnouncementReactionWorker. Absence is proved with the drain barrier.
 
 const EVENTS = ["announcement", "announcement.reaction", "announcement.delete"];
 
@@ -46,7 +44,6 @@ function events(inbox: Inbox): StreamMessage[] {
   return inbox.rest().filter((m) => EVENTS.includes(m.event ?? ""));
 }
 
-// The REST entity as the stream presents it: no `read`, no `me`.
 function unviewed(entity: Record<string, unknown>): Record<string, unknown> {
   const { read: _read, reactions, ...rest } = entity as { read: boolean; reactions: Record<string, unknown>[] };
   return { ...rest, reactions: reactions.map(({ me: _me, ...reaction }) => reaction) };
@@ -68,7 +65,6 @@ describe("announcement events on user", () => {
     expect(payload).toMatchObject({ reactions_allowed: true });
     await inbox.next((m) => m.event === "announcement");
 
-    // A reaction, then its removal: the count goes to 0 with no image.
     await send(h, "PUT", reactionPath(created.id, "👍"), h.users.bob.token);
     await drained(h, inbox);
     await send(h, "DELETE", reactionPath(created.id, "👍"), h.users.bob.token);
@@ -79,7 +75,7 @@ describe("announcement events on user", () => {
     ]);
     await takeAllEvents(inbox);
 
-    // An update of a published one, an unpublish, a publish and a delete; the delete's payload is the id itself.
+    // The delete's payload is the id itself.
     const take = async (): Promise<unknown[]> => {
       await drained(h, inbox);
       const [message, ...rest] = events(inbox);
@@ -96,7 +92,6 @@ describe("announcement events on user", () => {
     expect(await take()).toEqual(["announcement", "<p>Changed</p>"]);
     await h.admin.unpublish(created.id);
     expect(await take()).toEqual(["announcement.delete", created.id]);
-    // A change of an unpublished one sends nothing.
     await h.admin.update(created.id, { text: "Hidden" });
     await drained(h, inbox);
     expect(events(inbox)).toEqual([]);
@@ -104,7 +99,6 @@ describe("announcement events on user", () => {
     expect(await take()).toEqual(["announcement", "<p>Hidden</p>"]);
     await h.admin.remove(created.id);
     expect(await take()).toEqual(["announcement.delete", created.id]);
-    // A scheduled one is streamed when the cron publishes it, not when it is created.
     const scheduled = await h.admin.create({ scheduledAt: "2099-01-01T00:00:00.000Z" });
     await drained(h, inbox);
     expect(events(inbox)).toEqual([]);
@@ -121,7 +115,6 @@ describe("announcement events on user", () => {
     const read = await subscribed(h, await scopedToken(h, "read"), "user");
     const notifications = await subscribed(h, await scopedToken(h, "read:notifications"), "user:notification");
     const others = await subscribed(h, h.users.alice.token, "user:notification", "public", "public:local", "direct");
-    // A notifications-only token asking for `user` is refused the subscription.
     const notificationsOnUser = await connect(h, await scopedToken(h, "read:notifications"));
     notificationsOnUser.send({ type: "subscribe", stream: "user" });
     await echo(notificationsOnUser);
@@ -139,7 +132,7 @@ describe("announcement events on user", () => {
     const authority = h.authority;
     const now = Date.now();
     const [alice, bob] = await Promise.all([sha256Hex(h.users.alice.token), sha256Hex(h.users.bob.token)]);
-    // Written without the fan-out between them (the operations run in the Store, no turn requested).
+    // The operations run in the Store, so no turn is requested.
     const created = await runInDurableObject(h.store, (_instance, state) => {
       const sql = state.storage.sql;
       const made = createAnnouncement.run(sql, {
@@ -159,7 +152,6 @@ describe("announcement events on user", () => {
       unpublishAnnouncement.run(sql, { authority, id, now: now + 2 });
       publishAnnouncement.run(sql, { authority, id, now: now + 3 });
       updateAnnouncement.run(sql, { authority, id, changes: { text: "three" }, now: now + 4 });
-      // Two reactions of one name.
       for (const user of [alice, bob]) {
         const credential = { tokenHash: user, scope: "write:favourites" as const, now };
         const reacted = reactToAnnouncement.run(sql, { credential, id, name: "👍" });
@@ -196,8 +188,7 @@ describe("announcement events on user", () => {
     await drained(h, early);
     await takeAllEvents(early);
     const [alice, bob] = await Promise.all([sha256Hex(h.users.alice.token), sha256Hex(h.users.bob.token)]);
-    // The operations run in the Store directly, so no turn is requested, and neither is one by a socket's upgrade
-    // or subscription: the fan-out is held until the drain barrier.
+    // The operations run in the Store directly, so no turn is requested: the fan-out is held until the drain barrier.
     const write = (text: string, reactor: string) =>
       runInDurableObject(h.store, (_instance, state) => {
         const sql = state.storage.sql;
@@ -207,12 +198,10 @@ describe("announcement events on user", () => {
       });
     const position = () => sql<{ event_id: number }>(h.store, "SELECT event_id FROM stream_cursor");
     const held = await position();
-    // An update and a reaction pending, then the second socket opens and subscribes.
     await write("pending", alice);
     const late = await connect(h, h.users.bob.token);
     late.send({ type: "subscribe", stream: "user" });
     await echo(late);
-    // Then an update and a reaction written after it subscribed, still with nothing sent.
     await write("after", bob);
     expect(await position()).toEqual(held);
     expect(
@@ -232,7 +221,6 @@ describe("announcement events on user", () => {
           ? (JSON.parse(m.payload!) as { content: string }).content
           : (JSON.parse(m.payload!) as { count: number }).count,
       ]);
-    // Each presented when sent: the last text and both reactions.
     expect(shown(late)).toEqual([
       ["announcement", "<p>after</p>"],
       ["announcement.reaction", 2],
@@ -260,8 +248,7 @@ describe("announcement events at their bounds (RES-3)", () => {
   it("sends the widest combined text and the reviewed texts, none skipped", async () => {
     const h = await announcementHarness(["alice"]);
     const inbox = await subscribed(h, h.users.alice.token, "user");
-    // The widest combined text (hashtags, emoji and as many mentions as fit, as test/announcement-bounds.test.ts
-    // builds it), imported, then published.
+    // As test/announcement-bounds.test.ts builds it.
     const snapshot = JSON.parse(await localSnapshotAtCap(h.store, h.users.alice.id, 12_288)) as [string, string][];
     const emojiText = snapshot.map(([name]) => `:${name}:`).join(" ");
     const tags = tagFill();
@@ -270,7 +257,6 @@ describe("announcement events at their bounds (RES-3)", () => {
     expect(new TextEncoder().encode(combo).length).toBeLessThanOrEqual(10_000);
     await seedAnnouncement(h.store, { id: "200000000000000009", text: combo, published: 0, published_at: null });
     const widest = await h.admin.publish("200000000000000009");
-    // 3,332 references to one account whose URL is 2,048 bytes of ampersands, imported, then published.
     const u = await seedAccount(h.store, { username: "u", email: "u@example.com" });
     await sql(h.store, "UPDATE accounts SET url = ? WHERE id = ?", `https://r.example/?${"&".repeat(2029)}`, u);
     await seedAnnouncement(h.store, {
@@ -280,7 +266,6 @@ describe("announcement events at their bounds (RES-3)", () => {
       published_at: null,
     });
     await h.admin.publish("200000000000000001");
-    // IDN mentions, a hashtag rendering to 310 KB, and linked hashtags followed by 8,200 quotes.
     const reviewed: [string, string][] = [
       ["200000000000000004", await idnMentionFill(h.store)],
       ["200000000000000002", `#${"\uFDFA".repeat(3333)}`],
@@ -309,8 +294,7 @@ describe("announcement events at their bounds (RES-3)", () => {
       `<p>#${"\uFDFA".repeat(3333)}</p>`,
       `<p>${"#a ".repeat(599)}#a ${"&quot;".repeat(8200)}</p>`,
     ]);
-    // Each within the entity's derived maximum. The derived maximum's double-encoded payload passes the hub's limit, so
-    // an announcement at it is skipped and logged and REST lists it ("skips an announcement past the payload limit").
+    // The derived maximum's double-encoded payload passes the hub's limit, so an announcement at it is skipped.
     const derived = derivedAnnouncementMaxima();
     for (const { bytes } of sent) {
       expect(bytes).toBeLessThanOrEqual(derived.entity);
@@ -321,9 +305,7 @@ describe("announcement events at their bounds (RES-3)", () => {
 });
 
 describe("announcement events past the payload limit", () => {
-  // docs/mastodon-deviations.md, "Streaming.": an announcement whose payload passes STREAM_LIMITS.payloadBytes (lowered
-  // here between two announcements' payloads) is skipped and logged with its kind, a smaller one is sent, and
-  // GET /api/v1/announcements lists both.
+  // docs/mastodon-deviations.md, "Streaming.": STREAM_LIMITS.payloadBytes is lowered here between two payloads.
   it("skips an announcement past the payload limit, which REST lists", async () => {
     const h = await announcementHarness(["alice"]);
     const inbox = await subscribed(h, h.users.alice.token, "user");
@@ -351,7 +333,6 @@ describe("announcement events past the payload limit", () => {
 });
 
 describe("the announcement journal", () => {
-  // The journal helper on its own: a listener on `user`, the cursor at event 5.
   async function journal(rows: { id: number; kind: string; subject: string }[], cursor: number) {
     const h = await announcementHarness(["alice"]);
     await sql(

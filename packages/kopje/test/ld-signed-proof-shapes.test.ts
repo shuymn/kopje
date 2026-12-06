@@ -11,7 +11,6 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-// Whether `test` holds of any object in a value, at any depth.
 function anywhere(value: unknown, test: (object: Json) => boolean): boolean {
   if (Array.isArray(value)) {
     return value.some((item) => anywhere(item, test));
@@ -19,8 +18,7 @@ function anywhere(value: unknown, test: (object: Json) => boolean): boolean {
   return isObject(value) && (test(value) || Object.values(value).some((member) => anywhere(member, test)));
 }
 
-// The rules but (5), the second layer under it (ldSignedReading): each sweep holds that layer alone to Mastodon's
-// reading, and then all the rules, under which rule (5) refuses every shape but the proofs Fedify writes.
+// The layer under rule (5) (ldSignedReading).
 const SECOND_LAYER: Rules = { senderShapes: false };
 
 type Kopje = "received" | "named" | "refused";
@@ -29,8 +27,7 @@ async function kopjeReading(body: Json, rules: Rules = {}): Promise<Kopje> {
   return reading === null ? "refused" : reading.body === body ? "received" : "named";
 }
 
-// Reads more than Mastodon: Mastodon compacts the body (`c`) and Kopje reads it as received, or Mastodon's job raises
-// (`e`) and Kopje does not refuse it.
+// `c`: Mastodon compacts and Kopje reads as received; `e`: Mastodon's job raises and Kopje does not refuse.
 const readsMore = (mastodon: string, kopje: Kopje) =>
   (mastodon === "c" && kopje === "received") || (mastodon === "e" && kopje !== "refused");
 
@@ -40,9 +37,8 @@ const holdsArrayOfArray = (value: unknown): boolean =>
     ? value.some(Array.isArray) || value.some(holdsArrayOfArray)
     : isObject(value) && Object.values(value).some(holdsArrayOfArray);
 
-// The proofs Mastodon's compaction keeps something of (it reads the body as received) that Kopje reads as named, so
-// reading less: jsonld.js drops an empty type list, which Mastodon's json-ld keeps; Kopje does not read a @set in a map
-// under @nest (comparableProof); and jsonld.js refuses a language map holding an array in an array.
+// jsonld.js drops an empty type list, which Mastodon's json-ld keeps, and refuses a language map holding an array in an
+// array; Kopje does not read a @set in a map under @nest.
 function readLess(proof: unknown): boolean {
   return (
     anywhere(proof, (object) => empty(object.type) || empty(object["@type"])) ||
@@ -55,13 +51,8 @@ function readLess(proof: unknown): boolean {
   );
 }
 
-// ID-1: Mastodon reads an LD-signed body as received when its compaction fails, which a proof under the data-integrity
-// contexts' @graph container makes it do when JSON-LD's expansion keeps something of the proof; Kopje reads such a body
-// as received only then (proofExpandsToSomething), and as named otherwise. proof-shapes.json is Mastodon 5.0.0's
-// reading (the same letters as 4.7.7's, the patch it removed changing none) of every shape proof-shapes.mjs writes: `c` compacted, `k` refused by the limits after the compaction (the
-// proof kept something), `r` refused by JSON::LD, `e` any other error (its job raises and applies nothing, so that
-// such a body is refused: each is a type array Ruby's json-ld cannot sort, typesSortable). Rule (5) reads only a proof
-// of names given strings, so the second layer is held to Mastodon's reading of every shape alone.
+// ID-1. proof-shapes.json is Mastodon 5.0.0's reading of each proof-shapes.mjs shape: `c` compacted, `k` refused by
+// the limits after the compaction, `r` refused by JSON::LD, `e` any other error (its job raises).
 describe("an LD-signed body with a data-integrity proof, read as Mastodon's compaction keeps the proof (ID-1)", () => {
   const shapes = proofShapes();
 
@@ -88,7 +79,6 @@ describe("an LD-signed body with a data-integrity proof, read as Mastodon's comp
     }
     expect(more).toEqual([]);
     expect(less).toEqual([]);
-    // Every reading of each kind (and so each listed exception) is reached.
     expect(tally).toEqual({
       "c named": 997,
       "k received": 20328,
@@ -112,7 +102,6 @@ describe("an LD-signed body with a data-integrity proof, read as Mastodon's comp
       tally[`${mastodon} ${kopje}`] = (tally[`${mastodon} ${kopje}`] ?? 0) + 1;
     }
     expect(more).toEqual([]);
-    // Mastodon compacts or keeps each, so that Kopje reads less, but for the proofs of names given strings it reads.
     expect(tally).toEqual({
       "c refused": 997,
       "k received": 272,
@@ -123,12 +112,7 @@ describe("an LD-signed body with a data-integrity proof, read as Mastodon's comp
   }, 300_000);
 });
 
-// ID-1: edge-shapes.json is Mastodon 5.0.0's reading (the same as 4.7.7's) of each body edge-shapes.mjs writes, where jsonld.js and Mastodon's
-// json-ld part: a proof holding a key that starts with @ (each keyword of JSON-LD 1.1 and its framing, and strings
-// shaped like one) or a name a line of which is shaped like one ("x\n@abc", defined in the body's context), which
-// Kopje compares only for a node's keywords (comparableProof); and a type array Ruby's json-ld cannot sort (an entry
-// not a string or shaped like a keyword on a line, `type` and `@type` together) and a type beside a @set, in each place
-// of a body, which Kopje refuses (typesSortable). Rule (5) refuses each but a few of these, so both layers are held.
+// ID-1. edge-shapes.json is Mastodon 5.0.0's reading of each edge-shapes.mjs body.
 describe("an LD-signed body where jsonld.js and Mastodon's json-ld part, read no more than Mastodon (ID-1)", () => {
   const shapes = edgeShapes();
 

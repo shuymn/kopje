@@ -9,7 +9,7 @@ const ENCODER = new TextEncoder();
 // The character's bytes inside the payload: encoded as JSON, then again as a JSON string, less the second quotes.
 const twice = (char: string) => ENCODER.encode(JSON.stringify(JSON.stringify(char).slice(1, -1))).length - 2;
 
-// The class D8 of #1584 states for a scalar value.
+// The bytes per scalar value that docs/mastodon-deviations.md, "Streaming.", states.
 function stated(code: number): number {
   if (code === 0x22 || code === 0x5c || code > 0xffff) {
     return 4;

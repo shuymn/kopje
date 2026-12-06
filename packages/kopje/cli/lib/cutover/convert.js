@@ -1,13 +1,5 @@
-// Maps a bridged legacy database (schema 0039, legacy-load.js) onto the Kopje Store schema, in a local database
-// written as a dump afterwards (kopje-db.js). Nothing here leaves the machine.
-//
-// Ids (accounts, statuses, media, lists) are 18-digit TEXT. An 18-digit legacy API id is kept as the id; any other
-// legacy API id (a UUID) becomes legacy_id and the row gets a new id: local rows from their creation time, remote
-// rows from `published` truncated to the second plus 0-999 ms, both with the low bits drawn deterministically from the
-// base time and the row's key, so a conversion is reproducible. Notifications keep their INTEGER ids.
-//
-// HTML from the legacy database (status content, bios) goes through Kopje's own sanitizer (src/security/html.ts,
-// HTML-1), so the Store never holds HTML it would not have stored itself.
+// Converts a bridged legacy database (schema 0039, legacy-load.js) into a local Kopje database that kopje-db.js dumps
+// (docs/cutover.md, "What the conversion does"). Nothing here leaves the machine.
 
 import { createHash } from "node:crypto";
 
@@ -86,10 +78,7 @@ const UNUSED_LEGACY_TABLES = [
   "status_edits",
 ];
 
-// The names legacy instance settings had and where Kopje keeps them. title and description are what /api/v1/instance
-// and /api/v2/instance show; extended_description and privacy_policy are the documents
-// /api/v1/instance/extended_description and /api/v1/instance/privacy_policy serve. Any other name stops the
-// conversion: it could collide with Kopje's own settings.
+// Legacy setting names and Kopje's (docs/cutover.md, "Clients and settings"); any other name stops the conversion.
 const LEGACY_SETTINGS = /** @type {Record<string, string>} */ ({
   "server name": "title",
   "server description": "description",
@@ -175,9 +164,8 @@ function str(value) {
 }
 
 /**
- * Legacy's reference rule (its getApId): a string is parsed as a URL and compared in its normalized form; an object
- * stands for its `id`, recursively; anything else (an object with only `href`, null, a number) makes legacy throw,
- * which here is null.
+ * Legacy's getApId: a string compares as its normalized URL, an object stands for its `id` recursively, and anything
+ * else made legacy throw (null here).
  * @param {unknown} value
  * @returns {string | null}
  */
@@ -197,9 +185,8 @@ function legacyReference(value, depth = 0) {
 }
 
 /**
- * The followers value legacy compares against (actorFromRow, then detectVisibility's followers.toString()): the stored
- * property as it is spelled, or, where the property is missing, `<actor id>/followers` built from the parsed id. Null
- * where legacy fails: an actor it cannot load, a null property, an unparsable id.
+ * The followers value legacy compared against (actorFromRow, then followers.toString()): the stored property as
+ * spelled, else `<actor id>/followers`; null where legacy failed.
  * @param {string | null} actorId
  * @param {{ present: boolean, value: unknown } | null | undefined} stored
  * @returns {string | null}
@@ -221,12 +208,7 @@ export function legacyFollowers(actorId, stored) {
 }
 
 /**
- * Who could read an object in legacy Wildebeest (its detectVisibility and isVisible), from its to and cc (toArray of
- * each) and its stored author: public with Public in to; with the author's followers in to, unlisted when Public is in
- * cc, else the author's followers; otherwise the accounts in to.
- * Addresses are normalized as getApId does, but the followers value is compared as legacy spells it; where comparing it
- * normalized would decide otherwise, the answer is 'ambiguous' and the conversion stops rather than choose. Null where
- * legacy would throw, so that nobody could read the object there.
+ * Legacy's detectVisibility and isVisible (docs/cutover.md, DATA-15); null where legacy would throw.
  * @param {unknown} to
  * @param {unknown} cc
  * @param {string | null} followers the value legacyFollowers gives for the stored author
@@ -257,7 +239,6 @@ export function legacyAudience(to, cc, followers) {
 }
 
 /**
- * Deterministic id allocation per table.
  * @param {number} baseTime
  */
 function allocator(baseTime) {
@@ -329,13 +310,6 @@ function allocator(baseTime) {
  */
 
 /**
- * Maps the delivery URLs of the operator's Cloudflare Images account (images-export.js) to local media on the instance
- * origin, as Kopje's upload path names them: /media/<token>/{full,small}.<ext>, PNG kept as PNG and every other type
- * served as WebP (src/platform/images.ts), meta sized by the same fit. Every media row gets a token of its own, derived
- * from the image's secret and the row's key (mediaToken), so each row has its own files and original and Kopje's
- * per-row lifecycle (sweep, backup, rebuild) applies unchanged even when several rows show one image. A profile image
- * that is one of legacy's defaults is dropped (Kopje's own default applies); other accounts' URLs are kept. An image
- * that is missing is dropped; a URL under the operator's account that images.json does not map is counted as unmapped.
  * @param {import('./images-export.js').ImagesFile} file
  * @param {string} origin
  */
@@ -392,7 +366,6 @@ function imageMapper(file, origin) {
 }
 
 /**
- * Converts the bridged legacy database into the (empty) Kopje database.
  * @param {DatabaseSync} legacy
  * @param {DatabaseSync} kopje
  * @param {{ baseTime: number, originalActorIds: Map<string, string>, notificationSequence: string | null,
@@ -426,11 +399,7 @@ export function convertLegacy(
     bag[code] = (bag[code] ?? 0) + n;
   };
   const ids = allocator(baseTime);
-  // Kopje's sanitizer cuts HTML at REMOTE_HTML_RAW_LIMIT; a longer value would lose its end, so it stops the conversion
-  // unless truncation is accepted (counted either way).
-  // Text decoded from legacy JSON can hold a lone surrogate (half of a character outside the BMP), which UTF-8, so the
-  // dump and the Store, cannot represent. A carried text field gets U+FFFD in its place here, counted, rather than
-  // wherever it is encoded.
+  // A lone surrogate from legacy JSON cannot be encoded in UTF-8: a carried text field gets U+FFFD here, counted.
   /** @param {unknown} value */
   const carried = (value) => {
     const text = str(value);
@@ -440,8 +409,8 @@ export function convertLegacy(
     }
     return wellFormed;
   };
-  // RES-2: a value as the Worker stores it in `column` (src/platform/stored-bounds.ts): its writer's output, a change
-  // counted as stored:<table>.<column>. What reads show is unchanged, except that U+0000 is gone.
+  // RES-2: a value as the Worker stores it in `column` (src/platform/stored-bounds.ts), each change counted as
+  // stored:<table>.<column>.
   /**
    * @template T
    * @param {string} column @param {T} value @param {(value: T) => T} writer
@@ -476,7 +445,6 @@ export function convertLegacy(
   /** @param {unknown} value @param {string} column */
   const content = (value, column) =>
     sanitizedWithin(value, STATUS_CONTENT_BYTES, sanitizeRemoteContent, "html:content-longer-than-bound", column);
-  // A content warning and source text cut to their bounds as JSON strings (cutJsonString), counted likewise.
   /** @param {string} text @param {number} bytes @param {string} code */
   const bounded = (text, bytes, code) => {
     const cut = cutJsonString(text, bytes);
@@ -523,15 +491,12 @@ export function convertLegacy(
   if (expectedDomain !== undefined && expectedDomain.toLowerCase() !== domain) {
     count(problems, "domain-differs-from-expected");
   }
-  // With images-export's mapping, local references to the operator's Cloudflare Images become local media, one row
-  // (with its own token and original) per reference.
   const imageMap = imageFile === undefined ? null : imageMapper(imageFile, `https://${domain}`);
   /** @type {[string, string][]} image id and the media id whose original it becomes */
   const originals = [];
   /** @type {{ accountId: string, uri: string, kind: string, image: MappedImage }[]} */
   const profileImages = [];
-  // Local accounts whose avatar or header the mapping changed: publication announces them (kopje_state
-  // profile_updates, src/platform/dump-catalog.ts), as other servers hold the old URLs.
+  // Local accounts whose avatar or header the mapping changed (kopje_state profile_updates, docs/dump-format.md).
   /** @type {Set<string>} */
   const changedProfiles = new Set();
 
@@ -562,8 +527,7 @@ export function convertLegacy(
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const pendingAccounts = [];
-  // The remote handles written so far, as `<host> <lowercased username>` (migration 0096_remote_handles: one remote
-  // account per address).
+  // `<host> <lowercased username>`: one remote account per address (migration 0096_remote_handles).
   /** @type {Set<string>} */
   const handles = new Set();
   for (const actor of actors) {
@@ -642,9 +606,8 @@ export function convertLegacy(
         count(problems, "remote-actor-username-invalid");
         continue;
       }
-      // An address an earlier row holds is invalidated on this one, as migration 0096_remote_handles invalidates every
-      // row but the oldest of an address (the reserved form of src/domain/accounts.ts shownHandle); its refresh is
-      // requested below.
+      // An address an earlier row holds is invalidated on this one, as migration 0096_remote_handles does; its refresh
+      // is requested below.
       const handle = `${host} ${username.toLowerCase()}`;
       if (handles.has(handle)) {
         count(normalized, "remote-actor-handle-shared");
@@ -800,7 +763,6 @@ export function convertLegacy(
     statusUris.add(uri);
     planned.push({ row, properties, uri, local, author: author.id, legacyApO });
   }
-  // Boosts whose booster and original exist, with unique URIs.
   const plannedByObject = new Map(planned.map((plan) => [String(plan.row.id), plan]));
   const reblogs = rows(
     `SELECT rb.id, rb.mastodon_id, rb.actor_id, rb.object_id, rb.outbox_object_id, rb.cdate,
@@ -894,7 +856,6 @@ export function convertLegacy(
       String(k.key),
     ]),
   );
-  // Accepted followers by followed account, for the readers of a followers-only status.
   /** @type {Map<string, Set<string>>} */
   const acceptedFollowers = new Map();
   for (const follow of rows("SELECT actor_id, target_actor_id FROM actor_following WHERE state = 'accepted'")) {
@@ -912,18 +873,15 @@ export function convertLegacy(
 			legacy_id, legacy_ap_o, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  // status_mentions.requires_mention: whether the status is direct or limited (requiresMention in
-  // src/domain/audience.ts), the only statuses home reads from a viewer's mentions; author_id: the status's author.
+  // requires_mention: requiresMention in src/domain/audience.ts.
   const mentionInsert = insert(
     "INSERT OR IGNORE INTO status_mentions (status_id, account_id, silent, requires_mention, author_id) VALUES (?, ?, ?, ?, ?)",
   );
   /** @param {string} visibility */
   const requiresMention = (visibility) => (visibility === "direct" || visibility === "limited" ? 1 : 0);
-  // status_tags.public: whether the status is public, the only visibility hashtag timelines list.
   const tagInsert = insert("INSERT OR IGNORE INTO status_tags (status_id, name, public) VALUES (?, ?, ?)");
   /** @type {Set<string>} ids of the public statuses written */
   const publicStatuses = new Set();
-  // Accounts by their URI in legacy's normalized form (legacyReference).
   const accountByReference = new Map(
     [...accounts].flatMap(([uri, a]) => {
       const reference = legacyReference(uri);
@@ -982,10 +940,7 @@ export function convertLegacy(
         }
       }
     }
-    // Recipients (status_mentions). Public and unlisted: tagged known accounts, and addressed ones as silent. A direct
-    // status: exactly the known accounts in to, which legacy let read it without a follow. A followers-only status:
-    // none, so that only an accepted follow, checked when it is read, lets anyone read it, as legacy's isVisible did; a
-    // mention there would be a lasting grant. Tags and cc entries outside these sets stay in raw and are counted.
+    // Recipients: docs/cutover.md, "The audience never widens" (DATA-15).
     const tagged = new Set();
     for (const tag of list(properties.tag)) {
       if (typeof tag === "object" && tag !== null && /** @type {Json} */ (tag).type === "Mention") {
@@ -1017,8 +972,7 @@ export function convertLegacy(
     if (outside > 0) {
       count(normalized, "mentionsNotRecipients", outside);
     }
-    // A local status addresses at most MAX_LOCAL_ADDRESSED accounts (its Create must fit an outbox page): one past it
-    // stops the conversion, named by its object id, rather than lose a recipient.
+    // RES-3: one account past MAX_LOCAL_ADDRESSED stops the conversion, named by its object id.
     if (local && [...mentions.values()].filter((silent) => silent === 0).length > MAX_LOCAL_ADDRESSED) {
       count(problems, `statuses:local-addressing-over-bound:${String(row.id)}`);
       continue;
@@ -1191,9 +1145,8 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- media
-  // Local media mapped from Cloudflare Images also get their file token, served type and preview URL. shown is 0 for
-  // an image only earlier versions of its status show (migration 0015_media_shown). No row has a focus: a legacy
-  // focalPoint is not carried (docs/cutover.md), so each row holds 0, 0 and focus_given 0, and shows none.
+  // shown is 0 for an image only earlier versions show (migration 0015_media_shown); a legacy focalPoint is not
+  // carried.
   const mediaRow = insert(
     `INSERT INTO media_attachments (id, account_id, status_id, position, type, url, preview_url, description, meta,
 			file_token, content_type, processed, legacy_ap_o, created_at, shown, focus_x, focus_y, focus_given)
@@ -1280,9 +1233,6 @@ export function convertLegacy(
       : null;
   /** @param {Json} element */
   const descriptionOf = (element) => carried(element.name) || carried(element.description) || carried(element.summary);
-  /**
-   * @param {string} imageId
-   */
   // Every image id that is kept is reserved before media ids are drawn.
   /** @type {Map<string, string>} */
   const imageIds = new Map();
@@ -1461,9 +1411,8 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- edits: earlier versions, then the current one
-  // A snapshot attachment's fields as a media row stores them (src/platform/stored-bounds.ts), which editMediaSql
-  // (src/domain/status-bounds.ts) shows unchanged; a URL past its bound is none, as the Worker shows it. An entry
-  // changed so is counted as stored:status_edits.media_json.
+  // A snapshot attachment's fields as a media row stores them (src/platform/stored-bounds.ts), each change counted as
+  // stored:status_edits.media_json.
   /** @param {Omit<Attached, 'position' | 'imageId'>} m */
   const presented = (m) => {
     const url = storedMediaLink(m.url);
@@ -1753,10 +1702,8 @@ export function convertLegacy(
     );
   }
 
-  // A domain block is matched as stored (domain/audience.ts, inDomainSql), so it is converted as Kopje's API stores
-  // one (blockedDomain: lowercase, punycode, no trailing dot). Rows that become the same block are merged, and a value
-  // that is no domain name is dropped, counted. A Store converted before this kept trailing dots; its migration
-  // 0003_domain_block_form brings those rows to this form.
+  // A domain block is matched as stored (inDomainSql), so it is stored as Kopje's API stores one (blockedDomain);
+  // duplicates merge, and a value that is no domain name is dropped, counted.
   const domainBlockInsert = insert(
     "INSERT OR IGNORE INTO domain_blocks (account_id, domain, created_at) VALUES (?, ?, ?)",
   );
@@ -1807,9 +1754,8 @@ export function convertLegacy(
     lists.add(id);
     localIds.push(id);
   }
-  // A member is the list's owner or an account the owner follows or has asked to follow (Mastodon's ListAccount, and
-  // Kopje's list_members_follow_ended trigger): legacy kept members whatever the follows, and such a member is left out
-  // (counted), as Mastodon would have deleted it with the follow.
+  // A member is the owner or an account the owner follows or asked to follow (Mastodon's ListAccount,
+  // list_members_follow_ended); legacy kept others, which are left out, counted.
   const listAccountInsert = insert("INSERT INTO list_accounts (list_id, account_id) VALUES (?, ?)");
   const followedByOwner = kopje.prepare(
     `SELECT 1 AS x FROM lists l WHERE l.id = ?1
@@ -1888,9 +1834,7 @@ export function convertLegacy(
   }
 
   // ---------------------------------------------------------------- conversations
-  // Legacy never wrote its conversation tables (UNUSED_LEGACY_TABLES): the conversations come from the direct statuses
-  // and mention notifications carried, by the backfill of migration 0009_conversations (Kopje's own), so a converted
-  // Store holds the rows an upgraded one would.
+  // Legacy never wrote its conversation tables: the backfill of migration 0009_conversations makes them.
   backfillConversations(kopje);
 
   // ---------------------------------------------------------------- clients and settings

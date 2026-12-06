@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { BACKUP_HOLD_SQL, claimSql, gcAtSet } from "../src/domain/media-gc";
 import { gcAtViolations } from "./gc-at-audit";
 
-// The gc_at audit (test/gc-at-audit.ts) over probes of each form; every Workers suite runs it over what it observed.
 const DOMAIN = ["src/domain/scheduled-statuses.ts:371 removeScheduled"];
 const HOLD = ["src/domain/media.ts:871 sweepSelection < src/store.ts:100 <anonymous>"];
 

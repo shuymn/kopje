@@ -36,9 +36,6 @@ import { blockDomain } from "./domain-block-helpers";
 import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 import { claimWith, fence, GIF, mediaWorld, type MediaWorld, PNG, record, storedOutcome } from "./remote-media-helpers";
 
-// The Store's part of the cache of remote media (domain/remote-media.ts): enqueue, claim, admission and record under
-// the fence, maintenance (expiry, the walks, reclamation, deletion, PITR validation, orphans), and its accounting.
-
 const CAP = 4 * 1024 * 1024 * 1024;
 const R = reservationOf("avatar", "image")!;
 let tokens = 0;
@@ -46,8 +43,7 @@ const token = () => `T${String(++tokens).padStart(42, "0")}`;
 
 const claim = (w: MediaWorld, n = LANE0_CLAIMS, cap = CAP) => claimWith(w, token, n, cap);
 
-// A remote account's avatar stored at `bytes`, stored last (reclaimed after every other avatar), so a test reaches a
-// cap's edge at the least cap the configuration accepts.
+// Stored last, so it is reclaimed after every other avatar.
 async function ballast(w: MediaWorld, bytes: number) {
   const account = await w.remote({ avatar: `https://files.example/ballast/${++tokens}.png` });
   const token = `B${String(tokens).padStart(42, "0")}`;
@@ -85,7 +81,7 @@ describe("enqueue (syncProfileFiles)", () => {
       ["header", a.header, w.clock.now, 0],
     ]);
     await w.exact();
-    // A local account (ID-3) gets none, whatever its URLs.
+    // ID-3.
     const local = (await sql<{ id: string }>(w.t.store, "SELECT account_id AS id FROM local_accounts LIMIT 1"))[0]!.id;
     await w.db((d) => syncProfileFiles(d, local, { avatar: "https://files.example/l.png", header: null }, w.clock.now));
     expect(await sql(w.t.store, "SELECT 1 FROM remote_media WHERE owner_id = ?", local)).toEqual([]);
@@ -118,7 +114,6 @@ describe("enqueue (syncProfileFiles)", () => {
     await w.db((d) => syncProfileFiles(d, a.id, { avatar: "https://files.example/2.png", header: null }, w.clock.now));
     const [moved] = await w.slots();
     expect(moved).toMatchObject({ id: first!.id, url: "https://files.example/2.png", generation: 1 });
-    // Failed: the same URL resets it only once a day has passed.
     await sql(w.t.store, "UPDATE remote_media SET due_at = NULL, failed_at = ?2 WHERE id = ?1", first!.id, w.clock.now);
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = pending - 1");
     const same = () =>
@@ -139,7 +134,6 @@ describe("enqueue (syncProfileFiles)", () => {
     const a = await w.remote({ avatar: "https://files.example/1.png" });
     const b = await w.remote({ avatar: "https://files.example/b.png" });
     await sql(w.t.store, "UPDATE remote_media_usage SET pending = ?", REMOTE_MEDIA_PENDING_LIMIT);
-    // Resetting a pending slot (and a claimed one) adds nothing, so it is applied at the limit.
     for (let i = 0; i < 3; i++) {
       await w.change(a.id, { avatar: `https://files.example/r${i}.png`, header: null });
     }
@@ -148,7 +142,6 @@ describe("enqueue (syncProfileFiles)", () => {
     await w.change(b.id, { avatar: "https://files.example/b2.png", header: null });
     expect((await w.usage()).pending).toBe(REMOTE_MEDIA_PENDING_LIMIT);
     expect(claimed).toBeDefined();
-    // A failed slot is not reset past the limit, and no new slot is inserted.
     await sql(w.t.store, "UPDATE remote_media SET due_at = NULL, failed_at = 1 WHERE owner_id = ?", a.id);
     w.clock.now += FAILED_RESET_MS + 1;
     await w.change(a.id, { avatar: "https://files.example/r2.png", header: null });
@@ -199,7 +192,7 @@ describe("claim (claimRemoteMedia)", () => {
     const exhausted = await w.remote();
     const end = await w.remote();
     const fine = await w.remote();
-    // The account's avatar changed without the slot (an imported row): the slot no longer owns its URL.
+    // An imported row.
     await sql(w.t.store, "UPDATE accounts SET avatar_url = 'https://files.example/other.png' WHERE id = ?", gone.id);
     await sql(w.t.store, "UPDATE remote_media SET attempts = 4 WHERE owner_id = ?", exhausted.id);
     await sql(w.t.store, "UPDATE remote_media SET claim = ? WHERE owner_id = ?", SAFE_INTEGER_MAX, end.id);
@@ -268,7 +261,6 @@ describe("record (recordRemoteMedia) under the fence", () => {
       Array.from({ length: 3 }, () => ["doomed", w.clock.now - 1000 + LATE_PUT_MS, R]),
     );
     expect(await w.usage()).toMatchObject({ bytes: 3 * R, doomed: 3 * R });
-    // The release gave its attempt back and stays due; the partial is retried; the permanent failure is failed.
     const slots = await w.slots();
     expect(slots.map((s) => [s.attempts, s.due_at === null, s.failed_at !== null])).toEqual([
       [1, false, false],
@@ -327,11 +319,10 @@ describe("record (recordRemoteMedia) under the fence", () => {
     await w.remote();
     await w.remote();
     const [expired, regenerated] = (await claim(w)).claims as [RemoteMediaClaim, RemoteMediaClaim];
-    // The second claim's slot keeps its claim and URL but not its generation (only the fence's generation differs).
+    // Only the fence's generation differs.
     await sql(w.t.store, "UPDATE remote_media SET generation = generation + 1 WHERE id = ?", regenerated.slot);
     expect(await w.op(admitRemoteMedia, { ...fence(regenerated), hosts: ["files.example"] })).toEqual({ held: false });
     expect(await record(w, regenerated, stored())).toEqual({ held: false });
-    // The first one's record comes after its reservation expired: its slot, claim and generation unchanged.
     w.clock.now += LATE_PUT_MS + 1;
     expect((await maintain(w)).counts.expired).toBeGreaterThanOrEqual(1);
     const [slot] = (await w.slots()).filter((s) => String(s.id) === expired.slot);
@@ -349,7 +340,6 @@ describe("maintenance (maintainRemoteMedia)", () => {
     await w.remote();
     const [c] = (await claim(w)).claims;
     await record(w, c!, { kind: "failed", permanent: true });
-    // Not due before LATE_PUT_MS after the claim.
     expect((await maintain(w)).deletions).toEqual([]);
     w.clock.now += LATE_PUT_MS;
     const due = await maintain(w);
@@ -386,7 +376,6 @@ describe("maintenance (maintainRemoteMedia)", () => {
       const { before, after } = await staleStatistics(w.t, {
         capture,
         grow: async () => {
-          // Twice DELETE_BATCH objects due whose delete failed eight times, older than the one never tried.
           const count = 2 * DELETE_BATCH;
           await sql(
             w.t.store,
@@ -408,7 +397,7 @@ describe("maintenance (maintainRemoteMedia)", () => {
       ]);
       const [fresh, retry] = after.groups;
       expect(fresh!.map((d) => d.token)).toEqual([c!.token]);
-      // The retried ones: of the fewest attempts, RETRY_BATCH halved for each attempt past the first.
+      // RETRY_BATCH halved for each attempt past the first.
       expect(retry).toHaveLength(Math.max(1, RETRY_BATCH >> 7));
       for (const { plans } of [before, after]) {
         expect(plans).toHaveLength(2);
@@ -463,7 +452,6 @@ describe("maintenance (maintainRemoteMedia)", () => {
     await blockDomain(w.t.store, "cdn.example", "suspend");
     const out = await maintain(w);
     expect(out.counts.retired).toBe(2);
-    // The available account's avatar is enqueued again by the backfill, to be fetched (and refused) again.
     expect((await w.slots()).filter((s) => s.token !== null).map((s) => s.owner_id)).toEqual([kept.id]);
     expect((await w.slots()).some((s) => s.owner_id === suspended.id)).toBe(false);
     expect((await w.objects()).filter((o) => o.state === "doomed")).toHaveLength(2);
@@ -483,9 +471,7 @@ describe("maintenance (maintainRemoteMedia)", () => {
     w.clock.now += 1;
     await record(w, claims[1]!, stored(R));
     await record(w, claims[2]!, stored(10));
-    // Within the threshold (cap less LANE1_HEADROOM) with nothing due: nothing is reclaimed.
     expect((await maintain(w, null, cap)).counts.reclaimed).toBe(0);
-    // Two due slots demand 2R: past the threshold; the oldest object alone brings it back within it.
     await w.remote();
     await w.remote();
     const out = await maintain(w, null, cap);
@@ -557,7 +543,6 @@ describe("maintenance (maintainRemoteMedia)", () => {
     expect(first.validation).toEqual([
       { token: a!.token, keys: [`remote/${a!.token}/full`, `remote/${a!.token}/still`] },
     ]);
-    // Its still is missing: the object is doomed and the slot reset to pending.
     await w.op(recordRemoteMediaValidation, {
       restore: restoredAt,
       restoredAt,
@@ -581,8 +566,7 @@ describe("maintenance (maintainRemoteMedia)", () => {
     await w.exact();
   });
 
-  // As the release before the named stills counted any failed head of the object first: `full` missing with its
-  // legacy still's head failing is a failed batch, the object doomed only at the VALIDATION_FAILURES-th.
+  // As the release before the named stills counted.
   it("counts a failed legacy still head before a missing `full`, as main did", async () => {
     const w = await mediaWorld();
     await w.remote();
@@ -654,7 +638,6 @@ describe("maintenance (maintainRemoteMedia)", () => {
     });
     expect((await maintain(w, first)).validation).toEqual([]);
     expect((await state()).map((row) => row.name)).toContain("remote_media_validated_at");
-    // The second restore rewinds the Store to the bookmark; the walk checks every object again, the first included.
     await sql(w.t.store, "DELETE FROM kopje_state WHERE name IN (?1, ?2)", ...names);
     for (const row of bookmark) {
       await sql(w.t.store, "INSERT INTO kopje_state (name, value) VALUES (?, ?)", row.name, row.value);
@@ -689,7 +672,7 @@ describe("maintenance (maintainRemoteMedia)", () => {
       const { before, after } = await staleStatistics(w.t, {
         capture,
         grow: () =>
-          // 20,000 doomed objects whose tokens sort before every stored one.
+          // Tokens that sort before every stored one.
           sql(
             w.t.store,
             `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
@@ -720,19 +703,16 @@ describe("maintenance (maintainRemoteMedia)", () => {
       { key: `remote/${"V".repeat(43)}/still`, uploaded: w.clock.now },
       { key: "files/x/full", uploaded: old },
     ];
-    // Handed out at most once an hour: the attempt is recorded as it is handed out.
     expect((await maintain(w)).sweep).toBe("");
     expect((await maintain(w)).sweep).toBeNull();
     expect(await w.op(remoteMediaOrphans, { keys, cursor: "next", now: w.clock.now })).toEqual({
       orphans: [`remote/${"U".repeat(43)}/full`],
     });
-    // A page with orphans moves the cursor only once their delete returned.
     w.clock.now += 60 * 60 * 1000;
     expect((await maintain(w)).sweep).toBe("");
     await w.op(remoteMediaSwept, { cursor: "next", now: w.clock.now });
     w.clock.now += 60 * 60 * 1000;
     expect((await maintain(w)).sweep).toBe("next");
-    // A page without one moves it in the lookup itself.
     expect(await w.op(remoteMediaOrphans, { keys: keys.slice(2), cursor: null, now: w.clock.now })).toEqual({
       orphans: [],
     });

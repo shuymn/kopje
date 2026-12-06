@@ -16,9 +16,7 @@ import { community, post, type Status, type User } from "./status-helpers";
 import { accessibleName, attr, byId, closest, elements, one, parseHtml, query, text } from "./web-dom";
 import { render } from "./web-fixtures";
 
-// A status's edit history on its page (VIS-4, VIS-11): the dialog's markup contract, the versions it lists and for
-// whom, and what the embed leaves out. The share at the maxima is test/web-page-maxima.test.ts's; what the dialog does
-// once rendered is the browser job's.
+// A status's edit history on its page (VIS-4, VIS-11).
 
 // The ids the walk reads at a time (EDIT_ID_CHUNK in src/domain/statuses.ts).
 const EDIT_ID_CHUNK = 16;
@@ -30,7 +28,6 @@ async function edit(h: Harness, user: User, status: Status, body: Record<string,
   expect(response.status).toBe(200);
 }
 
-// alice's post written three times: the first behind a warning, the last behind another.
 async function editedThrice(h: Harness, alice: User): Promise<Status> {
   const status = await post(h, alice, { status: "version one", spoiler_text: "warning one", language: "en" });
   await edit(h, alice, status, { status: "version two", language: "en" });
@@ -51,7 +48,6 @@ describe("the edit history on a status page", () => {
     const { status: code, doc } = await page(h, pathOf(String(status.url)));
     expect(code).toBe(200);
 
-    // The history dialog, closed, named by its heading, closed by an outside click too.
     const dialog = byId(doc, "history")!;
     expect(attr(dialog, "open")).toBeNull();
     expect(attr(dialog, "closedby")).toBe("any");
@@ -60,8 +56,6 @@ describe("the edit history on a status page", () => {
     expect(closest(heading!, (e) => e === dialog)).toBe(dialog);
     expect(accessibleName(dialog, doc)).toBe("Edit history");
 
-    // The post's "Edited" is the one control that opens it; the dialog's own button closes it. (The page's other
-    // dialogs have their own.)
     const commands = query(doc, "button")
       .filter((button) => attr(button, "commandfor") === "history")
       .map((button) => ({
@@ -77,19 +71,16 @@ describe("the edit history on a status page", () => {
       { type: "button", command: "close", for: attr(dialog, "id"), name: "Close", inDialog: true, inPost: false },
     ]);
 
-    // Initial focus: the heading's row, focusable by script only, is the dialog's one autofocus.
     const autofocus = elements(dialog).filter((e) => attr(e, "autofocus") !== null);
     expect(autofocus.map((e) => [attr(e, "class"), attr(e, "tabindex")])).toEqual([["dhead", "-1"]]);
     expect(autofocus[0]!.childNodes).toContain(heading);
 
-    // Newest first, each with its label, its own time and its own warning; the post shows the newest.
     const history = await (await h.request(`/api/v1/statuses/${status.id}/history`)).json<Status[]>();
     const versions = query(dialog, "li").filter((li) => attr(li, "class") === "stack");
     expect(
       versions.map((li) => ({
         label: text(one(li, "strong")),
         at: attr(one(li, "time"), "datetime"),
-        // Each version's time is shown in full: the dialog is its detail view (src/client/local-time.ts).
         local: attr(one(li, "time"), "data-local"),
         warning: query(li, "span", "spoiler").map(text),
         body: text(one(li, "div", "body")),
@@ -111,10 +102,8 @@ describe("the edit history on a status page", () => {
         body: "version one",
       },
     ]);
-    // No notice: nothing was left out.
     expect(query(dialog, "p", "muted")).toEqual([]);
-    // No version carries a language (docs/web-pages.md), so each is marked unknown (lang=""), while the post
-    // itself has one.
+    // No version carries a language (docs/web-pages.md), so each is marked unknown (lang="").
     expect(elements(dialog).filter((e) => (attr(e, "lang") ?? "") !== "")).toEqual([]);
     expect(query(dialog, "div", "body").map((body) => attr(body, "lang"))).toEqual(["", "", ""]);
     expect(attr(one(one(doc, "article"), "div", "body"), "lang")).toBe("en");
@@ -139,7 +128,6 @@ describe("the edit history on a status page", () => {
       });
     const [forEmbed, forPage] = [await read(true), await read(false)];
     expect(forEmbed.status === "ok" && forEmbed.history).toBeNull();
-    // The same status's page read holds them: the embed's leaves them out by its mode.
     expect(forPage.status === "ok" && forPage.history?.versions).toHaveLength(3);
   });
 
@@ -186,19 +174,16 @@ describe("the edit history on a status page", () => {
     const { html, doc } = await page(h, pathOf(String(status.url)));
     const dialog = byId(doc, "history")!;
     const [current, original] = query(dialog, "li").filter((li) => attr(li, "class") === "stack");
-    // The dialog's markup as served (the page's own script, the L1 bundle, is in its head).
     const served = html.slice(html.indexOf('<dialog id="history"'), html.indexOf("</dialog>"));
     expect(served).toContain("old");
     for (const unsafe of ["onclick", "<script", "alert(", "javascript:", "<b>"]) {
       expect(served, unsafe).not.toContain(unsafe);
     }
-    // The warning is text; each version shows its own emoji, and another version's shortcode stays text.
     expect(text(one(original!, "span", "spoiler"))).toBe("<b>bold</b>");
     const emoji = (li: typeof current) => query(li!, "img").map((img) => attr(img, "alt"));
     expect(emoji(original)).toEqual([":old:", ":old:"]);
     expect(text(one(original!, "div", "body"))).toContain(":cur:");
     expect(emoji(current)).toEqual([":cur:"]);
-    // The attachment whose URL is not http(s) is not shown at all.
     expect(query(dialog, "div", "media-grid")).toEqual([]);
   });
 });
@@ -269,7 +254,6 @@ describe("the edit history’s visibility (VIS-4, VIS-11)", () => {
       const name = visibility;
       const status = await post(h, alice, { status: `@bob ${name} version one`, visibility });
       await edit(h, alice, status, { status: `@bob ${name} version two` });
-      // The versions exist: the author reads both through the API (the branch the page guards is reached).
       const own = await h.request(`/api/v1/statuses/${status.id}/history`, bearer(alice.token));
       expect(
         (await own.json<Status[]>()).map((v) => v.content),
@@ -281,13 +265,11 @@ describe("the edit history’s visibility (VIS-4, VIS-11)", () => {
         expect(query(byId(shown.doc, "history")!, "li").filter((li) => attr(li, "class") === "stack")).toHaveLength(2);
         expect(shown.html, name).toContain(`${name} version one`);
       } else {
-        // The same 404 as an unknown id, and nothing of any version anywhere in it.
         expect(shown.status, name).toBe(404);
         expect(shown.html, name).toBe(missing.html);
         expect((await page(h, `${pathOf(String(status.url))}/embed`)).html, name).toBe(missing.html);
       }
     }
-    // A public status of an account suspended since: the same 404.
     const suspended = await post(h, bob, { status: "bob version one" });
     await edit(h, bob, suspended, { status: "bob version two" });
     expect((await page(h, pathOf(String(suspended.url)))).html).toContain("bob version one");
@@ -315,7 +297,6 @@ describe("the edit history’s read", () => {
       now: NOW,
       tab: { kind: "replies", cursor: null },
     };
-    // Another status's history, 50 versions and then 5,000, the growth written after the statistics.
     const versionsOf = (n: number) =>
       sql(
         h.store,
@@ -341,8 +322,7 @@ describe("the edit history’s read", () => {
     const { alice } = h.users;
     const status = await post(h, alice, { status: "now" });
     const at = new Date(NOW).toISOString();
-    // The three newest versions, each with its content at its bound in ampersands (about 131 KB as JSON): three fit
-    // the share, the fourth would not (test/web-page-maxima.test.ts).
+    // About 131 KB as JSON each: three fit the share, the fourth would not (test/web-page-maxima.test.ts).
     const big = `<p>${"&amp;".repeat((STATUS_CONTENT_BYTES - 9) / 5)}</p>`;
     await sql(
       h.store,
@@ -374,10 +354,7 @@ describe("the edit history’s read", () => {
     expect(read.status === "ok" && read.history?.versions.length).toBe(3);
     expect(read.status === "ok" && read.history?.leftOut).toBe(10_001);
     console.info(`Rows read, 4 versions then 10,004: ${JSON.stringify({ before, after })}`);
-    // The count reads the status's 10,000 new index entries; the walk reads one full chunk of ids where it read four,
-    // and the same four versions (three admitted, the fourth refused), whatever lies below them.
     expect(after - before).toBeLessThanOrEqual(10_000 + EDIT_ID_CHUNK);
-    // What leaves SQLite for the history: one count and one chunk of ids, never the history's ids.
     const returned = await runInDurableObject(h.store, (_instance, state) => {
       const rows: [string, number][] = [];
       webStatusPage.run(

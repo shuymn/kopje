@@ -20,10 +20,7 @@ import {
   type User,
 } from "./status-helpers";
 
-// Quote policies (R36's policy part; Mastodon 4.5's Api::InteractionPoliciesConcern, Status::InteractionPolicyConcern,
-// Statuses::InteractionPoliciesController, REST::StatusSerializer#quote_approval, the credential and preferences
-// serializers): what a local author chooses, how it is stored (statuses.quote_policy, Mastodon's bit flags) and how
-// every status shows it (quote_approval).
+// Quote policies (R36).
 
 type QuoteApproval = { automatic: string[]; manual: string[]; current_user: string };
 type PolicyStatus = Status & { quote_approval: QuoteApproval; edited_at: string | null };
@@ -91,7 +88,6 @@ describe("POST /api/v1/statuses quote_approval_policy", () => {
     const blank = await post(h, h.users.alice, { status: "blank", quote_approval_policy: "" });
     expect(await stored(h.store, second.id)).toBe(FOLLOWERS);
     expect(await stored(h.store, blank.id)).toBe(FOLLOWERS);
-    // A chosen policy wins over the default.
     const chosen = await post(h, h.users.alice, { status: "chosen", quote_approval_policy: "public" });
     expect(await stored(h.store, chosen.id)).toBe(PUBLIC);
   });
@@ -122,7 +118,6 @@ describe("POST /api/v1/statuses quote_approval_policy", () => {
         expect(status.quote_approval).toEqual(approvalOf([], visibility === "direct" ? "denied" : "automatic"));
       }
     }
-    // Unlisted is distributable: its policy is kept.
     const unlisted = await post(h, h.users.alice, {
       status: "unlisted",
       visibility: "unlisted",
@@ -232,7 +227,6 @@ describe("PUT /api/v1/statuses/:id quote_approval_policy", () => {
       expect((await response.json<PolicyStatus>()).quote_approval).toEqual(approvalOf(value === 0 ? [] : [name]));
       expect(await stored(h.store, status.id)).toBe(value);
     }
-    // None sent, or a blank one: the policy stays.
     for (const body of [{ status: "two" }, { status: "three", quote_approval_policy: "" }]) {
       expect((await send(h, alice.token, "PUT", `/api/v1/statuses/${status.id}`, body)).status).toBe(200);
       expect(await stored(h.store, status.id)).toBe(FOLLOWERS);
@@ -272,8 +266,6 @@ describe("PUT /api/v1/statuses/:id quote_approval_policy", () => {
     expect(await stored(h.store, status.id)).toBe(0);
     expect(await sql(h.store, "SELECT id FROM status_edits")).toEqual([]);
     expect((await outbound(h.store)).map((row) => row.activity.type)).toEqual(["Create", "Update"]);
-    // UpdateStatusService counts the change as an edit, so it broadcasts: bob's dismissed mention is written and pushed
-    // again, and carol, who boosted the status, gets its update.
     const notified = await notifiedOf(h);
     expect(notified.map(({ type, account_id }) => [type, account_id])).toEqual([
       ["mention", h.users.bob.id],
@@ -293,8 +285,6 @@ describe("PUT /api/v1/statuses/:id quote_approval_policy", () => {
   });
 });
 
-// alice's public status mentioning bob, with a remote follower (so its activities are recorded), boosted by carol;
-// bob holds a push subscription for mentions and has dismissed his mention notification.
 async function edited() {
   const h = await community(["alice", "bob", "carol"]);
   const { alice, bob, carol } = h.users;
@@ -314,7 +304,6 @@ async function edited() {
   return { h, alice, status };
 }
 
-// The notifications of the edit's recipients (bob's mentions, carol's updates), and the pushes queued.
 const notifiedOf = (h: ApiHarness) =>
   sql<{ id: string; type: string; account_id: string }>(
     h.store,
@@ -330,7 +319,6 @@ describe("PUT and PATCH /api/v1/statuses/:id/interaction_policy", () => {
     it("stores each policy, and the default when none is sent, and answers with the status", async () => {
       const h = await community(["alice"]);
       const { alice } = h.users;
-      // A remote follower, so a Create (and any Update) of alice's status is recorded for delivery.
       await remoteFollows(h.store, await remoteAccount(h.store, "rem"), alice.id);
       const status = await post(h, alice, { status: "mine", quote_approval_policy: "nobody" });
       const path = `/api/v1/statuses/${status.id}/interaction_policy`;
@@ -342,7 +330,6 @@ describe("PUT and PATCH /api/v1/statuses/:id/interaction_policy", () => {
         expect(body.quote_approval).toEqual(approvalOf(value === 0 ? [] : [name]));
         expect(await stored(h.store, status.id)).toBe(value);
       }
-      // None sent, or a blank one: the account's default.
       await setDefault(h, alice, "followers");
       expect((await send(h, alice.token, method, path, { quote_approval_policy: "nobody" })).status).toBe(200);
       expect((await send(h, alice.token, method, path)).status).toBe(200);
@@ -350,14 +337,12 @@ describe("PUT and PATCH /api/v1/statuses/:id/interaction_policy", () => {
       await setDefault(h, alice, "public");
       expect((await send(h, alice.token, method, path, { quote_approval_policy: "" })).status).toBe(200);
       expect(await stored(h.store, status.id)).toBe(PUBLIC);
-      // Each change is sent as an Update of the status (Notes carry the policy); the last supersedes those waiting.
       expect((await outbound(h.store)).map((row) => row.activity.type)).toEqual(["Create", "Update"]);
       expect(await sql(h.store, "SELECT edited_at FROM statuses WHERE id = ?", status.id)).toEqual([
         { edited_at: null },
       ]);
     });
 
-    // Statuses::InteractionPoliciesController broadcasts with skip_notifications (interaction_policies_controller.rb:24-26).
     it("notifies no one of a change", async () => {
       const { h, alice, status } = await edited();
       const path = `/api/v1/statuses/${status.id}/interaction_policy`;
@@ -421,7 +406,6 @@ describe("PUT and PATCH /api/v1/statuses/:id/interaction_policy", () => {
         });
         expect(response.status).toBe(404);
       }
-      // Once alice follows bob she sees it, and it is still not hers.
       await follow(h, h.users.alice, h.users.bob.id);
       const response = await send(h, h.users.alice.token, method, `/api/v1/statuses/${hidden.id}/interaction_policy`, {
         quote_approval_policy: "public",
@@ -465,9 +449,7 @@ describe("quote_approval", () => {
     }
   });
 
-  // current_user is R36 for the viewer (audience.ts quoteApprovalReads): denied whenever R36 refuses, automatic for
-  // the viewer's own, and otherwise what the policy answers them. Every policy against every viewer relation, local
-  // and remote statuses, a private and a direct one, and a boost (which answers for its original).
+  // current_user is R36 for the viewer (audience.ts quoteApprovalReads).
   it("answers R36 for every policy and viewer relation, a boost and a private post included", async () => {
     const h = await community(["alice", "bob", "carol", "dan", "erin", "frank", "gina"]);
     const { alice, bob, carol, dan, erin, frank, gina } = h.users;
@@ -477,7 +459,6 @@ describe("quote_approval", () => {
     expect((await act(h, alice, `/api/v1/accounts/${frank.id}/block`)).status).toBe(200);
     const remote = await remoteAccount(h.store, "rem", "far.example");
     expect((await act(h, gina, "/api/v1/domain_blocks", { domain: "far.example" })).status).toBe(200);
-    // bob follows rem; rem follows dan.
     await sql(
       h.store,
       `INSERT INTO follows (account_id, target_account_id, state, created_at) VALUES (?1, ?2, 'accepted', ?4),
@@ -539,7 +520,6 @@ describe("quote_approval", () => {
     for (const [viewer, token] of viewers) {
       for (const c of cases) {
         const response = await h.request(`/api/v1/statuses/${c.id}`, token === undefined ? {} : bearer(token));
-        // A status the viewer may not see is not shown at all.
         if (response.status === 404) {
           expect(expected(viewer, c), `${viewer} ${c.visibility}`).toBe("denied");
           continue;
@@ -550,7 +530,6 @@ describe("quote_approval", () => {
         );
       }
     }
-    // A boost answers for its original, for each viewer: bob's boost of alice's public status open to followers.
     const original = cases.find((c) => c.author === alice.id && c.visibility === "public" && c.policy === FOLLOWERS)!;
     const boost = await (await act(h, bob, `/api/v1/statuses/${original.id}/reblog`)).json<PolicyStatus>();
     for (const [viewer, token] of [
@@ -569,11 +548,9 @@ describe("quote_approval", () => {
     const status = await post(h, alice, { status: "boost me", quote_approval_policy: "followers" });
     const boost = await act(h, bob, `/api/v1/statuses/${status.id}/reblog`);
     const boosted = await boost.json<PolicyStatus & { reblog: PolicyStatus }>();
-    // bob does not follow alice: her followers policy denies him, on the boost as on its original.
     expect(boosted.quote_approval).toEqual(approvalOf(["followers"], "denied"));
     expect(boosted.reblog.quote_approval).toEqual(approvalOf(["followers"], "denied"));
     expect(await stored(h.store, boosted.id)).toBe(0);
-    // A remote quote of alice's status, accepted: the embedded status carries its own quote_approval.
     const remote = await remoteAccount(h.store, "rem");
     const quoting = await seedStatus(h.store, { accountId: remote, visibility: "public" });
     await sql(
@@ -592,8 +569,6 @@ describe("quote_approval", () => {
     expect(body.quote.quoted_status.quote_approval).toEqual(approvalOf(["followers"], "denied"));
   });
 
-  // Ice Cubes (Models/QuoteApproval.swift) decodes all three fields, non-optional, current_user from a closed enum, or
-  // fails the whole status.
   it("has the shape Ice Cubes decodes", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -638,7 +613,6 @@ describe("source[quote_policy] and posting:default:quote_policy", () => {
       expect(await source()).toBe(policy);
       expect(await preference()).toBe(policy);
     }
-    // Another change leaves it alone.
     await send(h, token, "PATCH", "/api/v1/accounts/update_credentials", { source: { privacy: "unlisted" } });
     await setDefault(h, h.users.alice, "nobody");
     await send(h, token, "PATCH", "/api/v1/accounts/update_credentials", { display_name: "Alice" });

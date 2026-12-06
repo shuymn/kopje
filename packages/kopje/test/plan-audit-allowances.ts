@@ -1,9 +1,7 @@
 import { REJECT_MEDIA_BLOCKS_SQL, SUSPEND_BLOCKS_SQL } from "../src/domain/audience";
 import type { FragmentAllowance } from "./plan-audit";
 
-// The reviewed scans shared SQL fragments make wherever a statement includes them (FragmentAllowance,
-// test/plan-audit.ts), which no entry of test/plan-audit-entries.ts lists. Each fragment is the constant the domain code
-// composes.
+// Reviewed scans of shared SQL fragments, which no entry of test/plan-audit-entries.ts lists.
 export const PLAN_AUDIT_ALLOWANCES: readonly FragmentAllowance[] = [
   {
     fragment: SUSPEND_BLOCKS_SQL,

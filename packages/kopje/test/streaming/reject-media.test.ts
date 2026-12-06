@@ -11,9 +11,7 @@ import { BUILD } from "../helpers";
 import { community, remoteAccount } from "../status-helpers";
 import { drained, type Inbox, subscribed, takeAll } from "./stream-helpers";
 
-// #1560, VIS-30: a streamed `update` and `status.update` are the presented status (status-presenter.ts presentRow), so a
-// rejected domain's status arrives as REST shows it: attachments `unknown` with media_proxy URLs, no emoji, the default
-// avatar. A control account on an unblocked domain arrives in the same stream with its media.
+// VIS-30: a streamed status is the presented one (status-presenter.ts presentRow).
 
 const ORIGIN = "https://kopje.test";
 const EMOJI = [["blob", "https://files.example/e.png"]];
@@ -63,7 +61,6 @@ async function author(h: ApiHarness, domain: string): Promise<string> {
   return id;
 }
 
-// The payloads left on the socket, by status id, each of `event`; they are taken.
 async function sent(inbox: Inbox, event: string): Promise<Map<string, Sent>> {
   const out = new Map<string, Sent>();
   for (const message of inbox.rest()) {

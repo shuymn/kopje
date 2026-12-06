@@ -29,15 +29,12 @@ import {
   watchedCursor,
 } from "./read-helpers";
 
-// The reads of inbound_retractions under statistics older than its growth (RES-4's per-actor cap, RES-7; #1787): the
-// cap's count reads only the counted actor's live entries, at most MAX_RETRACTIONS_PER_ACTOR, and every other
-// statement on the table reads by its key, as many rows as it did on a small table.
+// RES-4, RES-7.
 
 const ACTOR = "https://a.example/users/a";
 const OTHER = "https://b.example/users/b";
 const LIVE = NOW + RETRACTION_TTL_MS;
 
-// `count` retractions by `actor` of the ids `<actor>/<tag>/<from + i>`, expiring at `expires`.
 async function seed(store: StoreStub, actor: string, tag: string, from: number, count: number, expires: number) {
   await sql(
     store,
@@ -64,8 +61,6 @@ const live = async (store: StoreStub, actor: string) =>
 
 type Traced = { query: string; plan: string[]; rows: number; returned: SqlRow[] };
 
-// Runs `fn` on a Db whose statements on inbound_retractions are each recorded with their plan (taken before they run),
-// the rows they read and the rows they returned.
 async function traced<T>(store: StoreStub, fn: (db: Db) => T): Promise<{ result: T; statements: Traced[] }> {
   return runInDurableObject(store, (_instance, state) => {
     const real = state.storage.sql;
@@ -94,7 +89,6 @@ async function traced<T>(store: StoreStub, fn: (db: Db) => T): Promise<{ result:
   });
 }
 
-// The cap's count among `statements`: its plan's details on inbound_retractions, the rows it read and the count.
 function countOf(statements: readonly Traced[]) {
   const counts = statements.filter((s) => s.query.includes("count(*)"));
   expect(counts).toHaveLength(1);
@@ -132,7 +126,6 @@ describe("the retraction cap's count (#1787)", () => {
     );
     expect(await live(store, ACTOR)).toBe(5_000);
     expect(await live(store, OTHER)).toBe(100_000);
-    // The statistics are those of the small table: one actor, 200 rows.
     expect(await sql(store, "SELECT stat FROM sqlite_stat1 WHERE idx = 'inbound_retractions'")).toEqual([
       { stat: "200 200 1" },
     ]);
@@ -161,8 +154,7 @@ describe("the retraction cap's count (#1787)", () => {
     await seed(store, ACTOR, "expired", 0, 1_000, NOW - 1);
     const one = [`${ACTOR}/statuses/one`];
     const two = [...one, `${ACTOR}/statuses/two`];
-    // From MAX_RETRACTIONS_PER_ACTOR - 2 live entries to 5,000 past the cap (as an import may hold): one row more each
-    // step around the cap, then the rest at once.
+    // Up to 5,000 past the cap, as an import may hold.
     let next = 0;
     const seen: unknown[] = [];
     for (const add of [0, 1, 1, 1, 1, 4_998]) {
@@ -172,7 +164,7 @@ describe("the retraction cap's count (#1787)", () => {
       for (const targets of [one, two]) {
         const run = await traced(store, (db) => canRetract(db, ACTOR, targets, NOW));
         const count = countOf(run.statements);
-        // As main's count, which read every live entry: the decision of the whole count.
+        // As main's count, which read every live entry.
         expect([whole, targets.length, run.result]).toEqual([
           whole,
           targets.length,
@@ -184,7 +176,6 @@ describe("the retraction cap's count (#1787)", () => {
         seen.push([whole, targets.length, run.result]);
       }
     }
-    // The steps crossed the cap: refused with room for one, then for none, then at 5,000 past it.
     expect(seen).toEqual([
       [MAX_RETRACTIONS_PER_ACTOR - 2, 1, true],
       [MAX_RETRACTIONS_PER_ACTOR - 2, 2, true],
@@ -204,12 +195,8 @@ describe("the retraction cap's count (#1787)", () => {
   it("keeps every other statement on inbound_retractions on its key, as many rows as on the small table", async () => {
     const store = await migratedStore();
     await seed(store, ACTOR, "early", 0, 200, LIVE);
-    // As many expired rows as one sweep removes, in each phase.
     await seed(store, ACTOR, "expired-before", 0, SWEEP_BATCH, NOW - 1);
     const edge = { table: "follows", id: "1" } as const;
-    // Each reader and writer of the table but the count, on ids of its phase: the probes (isDeleted's two, the edge's),
-    // the writes (retract's insert, recordDeletedObject's, retractEdge's), the sweep (runInboundJobs) and the collection
-    // check's join (completeItemChecks, planned before it runs).
     const capture = async (phase: string) => {
       const target = `${ACTOR}/statuses/${phase}`;
       const probes = await traced(store, (db) => {
@@ -232,7 +219,6 @@ describe("the retraction cap's count (#1787)", () => {
         .filter(({ query }) => !query.startsWith("SELECT count(*)"))
         .map(({ query, plan, rows }) => ({
           query: query.replace(/\s+/g, " ").slice(0, 40),
-          // Its reads of inbound_retractions (r in the collection check).
           plan: plan.filter((detail) => /^(SEARCH|SCAN) (inbound_retractions|r) /.test(detail)),
           rows,
         }));
@@ -249,34 +235,26 @@ describe("the retraction cap's count (#1787)", () => {
       },
     );
     expect(await live(store, OTHER)).toBe(100_000);
-    // Each phase's sweep removed its expired rows.
     expect(await sql(store, "SELECT count(*) AS n FROM inbound_retractions WHERE expires_at <= ?", NOW)).toEqual([
       { n: 0 },
     ]);
     expect(before.map(({ plan, rows }) => ({ plan, rows }))).toEqual([
-      // isDeleted: the actor's retraction, then any actor's.
       { plan: KEY, rows: 0 },
       { plan: KEY, rows: 0 },
-      // The edge's probe, its uri read from the edge's row.
       { plan: KEY, rows: 1 },
-      // retract: its probe, then its insert; recordDeletedObject's insert; retractEdge's insert, from the edge's row.
       { plan: KEY, rows: 0 },
       { plan: [], rows: 0 },
       { plan: [], rows: 0 },
       { plan: [], rows: 1 },
-      // The sweep: one row a statement, the oldest by the expiry walk, deleted by its key (#1793).
       ...Array.from({ length: SWEEP_BATCH }, () => ({ plan: [...KEY, WALK], rows: 2 })),
-      // The collection check's join, by the member's uri and the candidate.
       { plan: ["SEARCH r USING PRIMARY KEY (actor_uri=? AND target_uri=?)"], rows: 0 },
     ]);
     expect(after).toEqual(before);
   }, 60_000);
 });
 
-// The sweep of expired retractions (#1793, RES-4, RES-7), through both of its callers. A job round runs no job in
-// these Stores, so every statement naming the table is the sweep's; a receive's handler reads the table too, so there
-// only its DELETEs are counted. Keys are compared by their stored bytes, against main's statement run first and rolled
-// back.
+// RES-4, RES-7. A receive's handler reads the table too, so there only its DELETEs are counted. Keys are compared by
+// their stored bytes, against main's statement run first and rolled back.
 
 const CALLERS = ["jobs", "receive"] as const;
 type Caller = (typeof CALLERS)[number];
@@ -285,7 +263,6 @@ const ON_RETRACTIONS: Record<Caller, RegExp> = {
   receive: /^\s*DELETE\s+FROM\s+inbound_retractions\b/i,
 };
 const KEY_SQL = "typeof(actor_uri) || ':' || hex(actor_uri) || ' ' || typeof(target_uri) || ':' || hex(target_uri)";
-// Main's statement before #1793, returning the keys it removes.
 const MAIN_SWEEP = `DELETE FROM inbound_retractions WHERE (actor_uri, target_uri) IN
 			(SELECT actor_uri, target_uri FROM inbound_retractions WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)
 		RETURNING ${KEY_SQL} AS key`;
@@ -294,7 +271,6 @@ const ROLLBACK = new Error("rolled back");
 const hex = (text: string) => toHex(new TextEncoder().encode(text)).toUpperCase();
 const keyOf = (actor: string, target: string) => `text:${hex(actor)} text:${hex(target)}`;
 
-// Runs one sweep through `caller` at NOW, after main's statement in a transaction rolled back.
 async function swept(store: StoreStub, caller: Caller) {
   return runInDurableObject(store, (_instance, state) => {
     const real = state.storage.sql;
@@ -322,7 +298,7 @@ async function swept(store: StoreStub, caller: Caller) {
         throw error;
       }
     }
-    // After the rollback, which does not reduce total_changes().
+    // A rollback does not reduce total_changes().
     const from = number("SELECT total_changes() AS n");
     const plans: PlannedStatement[] = [];
     const db = plannedSql(real, ON_RETRACTIONS[caller], plans);
@@ -363,8 +339,6 @@ async function swept(store: StoreStub, caller: Caller) {
 const SEED_ACTOR = "https://s0.example/users/s";
 const GROWN = 20_000;
 
-// GROWN expired retractions of SEED_ACTOR, one a millisecond back from NOW - 1, or with `actors`, one each by GROWN
-// actors at NOW - 1.
 async function grow(store: StoreStub, { step = 0, actors = false }: { step?: number; actors?: boolean }) {
   await sql(
     store,
@@ -409,7 +383,6 @@ describe("the sweep of expired retractions (#1793)", () => {
     "reads 2 rows a deleted row with $name, statistics over 5 rows of 5 actors ($caller)",
     async ({ grow: growth, deleted, caller }) => {
       const store = await migratedStore();
-      // The statistics' world: 5 expired rows of 5 actors, the oldest of the Store.
       await sql(
         store,
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 4)
@@ -456,15 +429,12 @@ describe("the sweep of expired retractions (#1793)", () => {
     const store = await migratedStore();
     const [a, b, c] = ["https://a.example/users/a", "https://b.example/users/b", "https://c.example/users/c"];
     type Row = readonly [actor: string, target: string, expires: number];
-    // `count` of `actor`'s rows at the boundary, NOW, from `from`.
     const at = (actor: string, from: number, count: number): Row[] =>
       Array.from({ length: count }, (_, i) => [actor, `${actor}/now/${String(from + i).padStart(3, "0")}`, NOW]);
     const rows: Row[] = [
-      // Before the boundary: a target holding NUL, and one of each other actor.
       [a, `${a}/old\u0000nul`, NOW - 1],
       [b, `${b}/old`, NOW - 1],
       [c, `${c}/old`, NOW - 1],
-      // At the boundary: more than the batch has room for.
       ...at(a, 0, 60),
       ...at(b, 0, 60),
       ...at(c, 0, 60),
@@ -480,7 +450,7 @@ describe("the sweep of expired retractions (#1793)", () => {
         expires,
       );
     }
-    // A target of malformed UTF-8 (an import's) at the boundary: after a's other targets by its bytes.
+    // An import's malformed UTF-8 sorts after a's other targets by its bytes.
     await sql(
       store,
       "INSERT INTO inbound_retractions (actor_uri, target_uri, expires_at) VALUES (?, CAST(X'FFFE' AS TEXT), ?)",
@@ -489,9 +459,8 @@ describe("the sweep of expired retractions (#1793)", () => {
     );
     expect(await sql(store, "SELECT count(*) AS n FROM inbound_retractions")).toEqual([{ n: 186 }]);
     const run = await swept(store, "jobs");
-    // The 3 rows before the boundary, then 97 at it in key order: a's 60, a's malformed one and b's first 36.
     const removed = [
-      // The NUL target's key spelled out, so a seed without the NUL fails.
+      // Spelled out, so a seed without the NUL fails.
       `text:${hex(a)} text:${hex(`${a}/old`)}006E756C`,
       ...[...rows.slice(1, 3), ...at(a, 0, 60)].map(([actor, target]) => keyOf(actor, target)),
       `text:${hex(a)} text:FFFE`,

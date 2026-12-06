@@ -32,10 +32,7 @@ import { imageChild, objects, putObjects, updateThumbnail } from "./media-thumbn
 import { ACCESS, copyConfig, dumpViaRpc, importViaRpc, setAccess } from "./ops-helpers";
 import { mediaNotFound } from "./status-helpers";
 
-// The sweep's claim (#1843 item 1, MEDIA-2; src/domain/media-gc.ts): a row expiredMedia returns is SWEPT_AT from its
-// selection's transaction until its purge, so no reference, completion or start made afterwards, at any Store time,
-// reaches an upload whose files the sweep is deleting. Each concurrency case holds the sweep at its R2 delete
-// (heldSweep) while the other actor runs, and moves the Store's clock back where the case says.
+// MEDIA-2: a row expiredMedia returns is SWEPT_AT from its selection's transaction until its purge.
 
 afterEach(() => {
   vi.useRealTimers();
@@ -45,8 +42,6 @@ const DAY = 24 * HOUR;
 const PRE_EPOCH = "1969-12-31T23:59:59.999Z";
 const BUDGETS = { instance: 1_000_000, account: 1_000_000 };
 
-// The media bucket with its deletes held: `deleted` resolves once the sweep's R2 delete is done, and the sweep waits
-// there, before its purge, until `release`.
 function heldSweep(w: AvWorld, store: StoreStub = w.store) {
   const deleted = deferred();
   const purge = deferred();
@@ -75,7 +70,6 @@ async function gcAt(w: AvWorld, id: string): Promise<string | null | undefined> 
   return (await held(w.store, id)).att?.gc_at;
 }
 
-// A completed image of alice's at the Store's time `at`, its files in R2.
 async function image(w: AvWorld, at: number): Promise<Up & { gcAt: string }> {
   clock(at);
   const up = await imageChild(w);
@@ -91,8 +85,6 @@ async function answer(response: Response): Promise<{ status: number; body: unkno
   return { status: response.status, body: await response.json() };
 }
 
-// Every route that references an upload: a post, an edit of `status`, a scheduled post, the avatar, and the link as the
-// thumbnail of `parent`, each answer reduced to 200 or "ok" when it took the upload.
 type Context = { status: string; parent: Up };
 const ROUTES: Record<string, (w: AvWorld, c: Context, up: Up) => Promise<unknown>> = {
   post: async (w, _c, up) => taken(await request(w, "/api/v1/statuses", { status: "x", media_ids: [up.id] })),
@@ -124,7 +116,6 @@ async function taken(response: Response): Promise<unknown> {
   return answered.status === 200 ? 200 : answered;
 }
 
-// The media every status and scheduled status names, and whether each one's files are all in R2.
 async function referenced(w: AvWorld): Promise<{ id: string; files: boolean }[]> {
   const rows = await sql<{ id: string; file_token: string }>(
     w.store,
@@ -138,8 +129,7 @@ async function referenced(w: AvWorld): Promise<{ id: string; files: boolean }[]>
   return out;
 }
 
-// A video of alice's that the thumbnail links attach to, kept live past every case's sweep (a test write: its own
-// gc_at would fall due with the rest).
+// Kept live past every case's sweep; its own test-written gc_at would fall due with the rest.
 async function linkParent(w: AvWorld): Promise<Up> {
   const parent = await completed(w);
   await sql(
@@ -152,8 +142,7 @@ async function linkParent(w: AvWorld): Promise<Up> {
 }
 
 describe("the sweep's claim: every reference to a selected upload is refused (T1, T1-profile, T15b)", () => {
-  // `due`: A falls due at G and the references run at G - 1 ms, a Store clock gone back across the R2 delete; on main
-  // they take A, and the purge then skips the attached row. `pre-epoch` and `doomed` (as an import may carry them) are
+  // `due` moves the Store clock back across the R2 delete; `pre-epoch` and `doomed`, as an import may carry them, are
   // past at any time.
   it.each(["due", "pre-epoch", "doomed"] as const)("%s", async (shape) => {
     const w = await avWorld();
@@ -161,7 +150,6 @@ describe("the sweep's claim: every reference to a selected upload is refused (T1
     clock(T0 + 10 * SECOND);
     const status = (await (await request(w, "/api/v1/statuses", { status: "to edit" })).json<{ id: string }>()).id;
     const a = await image(w, T0 + 20 * SECOND);
-    // The controls, one per route, completed 2 ms after A: not due when A is.
     const controls = [];
     for (let i = 0; i < 5; i++) {
       controls.push(await image(w, T0 + 20 * SECOND + 2));
@@ -186,7 +174,6 @@ describe("the sweep's claim: every reference to a selected upload is refused (T1
       const controlled: Record<string, unknown> = {};
       for (const [i, [name, route]] of Object.entries(ROUTES).entries()) {
         refused[name] = await route(w, context, a);
-        // The guarded branch ran: the same route takes an upload that is not selected.
         controlled[name] = await route(w, context, controls[i]!);
       }
       expect(refused).toEqual({
@@ -236,8 +223,7 @@ describe("what the claim leaves to the AV operations (T2, T4)", () => {
     expect(await sql(w.store, "SELECT media_id FROM media_orphans")).toEqual([{ media_id: av.id }]);
   });
 
-  // X is claimed, Y not; the Store's clock then reads before both deadline_at (it went back). Under a clock that never
-  // goes back K4 has ended X before any of these reads it.
+  // Under a clock that never goes back K4 has ended X before any of these reads it.
   it("refuses S5 and S6 for a claimed running upload under a clock gone back, and grants them for one not claimed", async () => {
     const w = await avWorld();
     const x = await started(w);
@@ -339,12 +325,10 @@ describe("completion and the image path's start of a selected reservation (T3)",
           original: { width: 16, height: 16 },
           small: { width: 16, height: 16 },
         });
-      // An image reservation selected before its start: a fresh one of alice's, its start refused.
       expect(await w.store.completeMedia(BUILD, imageCompletion(w, r.id))).toEqual({ status: "ok", value: null });
       expect(await emoji(e, "claimed")).toMatchObject({ ok: false, code: "upload-expired" });
       expect(await sql(w.store, "SELECT id FROM custom_emojis")).toEqual([]);
       expect(await charges()).toEqual(before);
-      // The controls.
       expect(await w.store.completeMedia(BUILD, imageCompletion(w, r2.id))).toMatchObject({ value: { id: r2.id } });
       expect(await emoji(e2, "control")).toMatchObject({ ok: true });
       clock(S + HOUR);
@@ -374,12 +358,10 @@ describe("completion and the image path's start of a selected reservation (T3)",
   });
 });
 
-// The store stub with `name` failing once, as `fail` throws.
 function failingOnce(store: StoreStub, name: string, fail: () => never): StoreStub {
   return wrapping(store, name, (call, n) => (n === 1 ? fail() : call()));
 }
 
-// The store stub with each call of `name` passed to `wrap` (its call and its count).
 function wrapping(store: StoreStub, name: string, wrap: (call: () => Promise<unknown>, n: number) => Promise<unknown>) {
   const stub = store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
   let calls = 0;
@@ -447,9 +429,6 @@ describe("a failed sweep keeps its claim, and a later one finishes it (T5)", () 
   });
 });
 
-// T8 (P6): S5 and S6's refusal of a claimed row changes no answer under a Store clock that never goes back: each RPC
-// run in two fresh worlds at the same later time, X claimed at its gc_at, Y not, with the same answers and state but
-// SWEPT_AT against Y's gc_at.
 describe("S5 and S6 under a monotonic clock (T8)", () => {
   type Built = Up & { startId: string };
   const STATES: Record<string, (w: AvWorld) => Promise<Built>> = {
@@ -501,7 +480,7 @@ describe("S5 and S6 under a monotonic clock (T8)", () => {
         clock(t);
         const answered = await OPS[op]!(w, built);
         const { att, row, slot } = await held(w.store, built.id);
-        // The record without its per-world identities (the file token in the URL, the teardown_id).
+        // Without its per-world identities (the file token in the URL, the teardown_id).
         const record = att && { processed: att.processed, url: att.url !== "", type: att.type, gc_at: att.gc_at };
         return {
           answered,
@@ -522,9 +501,7 @@ describe("S5 and S6 under a monotonic clock (T8)", () => {
   });
 });
 
-// T16: an imported scheduled-held upload (status_id NULL, scheduled_status_id P) with a past, a doomed or a pre-epoch
-// gc_at is selected; each route that detaches it then keeps its sentinel, and a later post is refused. B, held by
-// another scheduled status with gc_at NULL, is never selected.
+// As an import may hold them.
 describe("an imported scheduled-held upload the sweep selects (T16)", () => {
   const SHAPES: Record<string, string | null> = { past: null, doomed: DOOMED_AT, "pre-epoch": PRE_EPOCH };
   const ROUTES = ["DELETE", "publication", "last attempt"] as const;
@@ -621,8 +598,6 @@ describe("an imported scheduled-held upload the sweep selects (T16)", () => {
   });
 });
 
-// T18 (amendment B1): a scheduled-held AV candidate, as an import accepts it, driven to v1 pending by the real S1 and
-// S3, selected, doomed by S10 past its deadline, then unscheduled: it stays DOOMED_AT and cannot be attached.
 describe("claim, doom, then the scheduled post removed (T18)", () => {
   it("keeps the doom through the detach, and purges it with a tombstone", async () => {
     const w = await avWorld();
@@ -674,7 +649,6 @@ describe("claim, doom, then the scheduled post removed (T18)", () => {
   });
 });
 
-// T7: a claimed row and a doomed one survive a dump and an import with their sentinels.
 describe("the sentinels in a dump (T7)", () => {
   it("round-trip exactly", async () => {
     const w = await avWorld();

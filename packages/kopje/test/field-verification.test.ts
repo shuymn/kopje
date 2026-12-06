@@ -9,14 +9,12 @@ import {
 import remote from "./fixtures/mastodon-5.0.0-remote-links.json";
 import fixture from "./fixtures/mastodon-5.0.0-verifiable.json";
 
-// domain/field-verification.ts verifiableLink against Mastodon's Account::Field#verifiable? (v5.0.0, Addressable
-// 2.10.0). The fixture is hand-written from the Addressable source and its cases run with the gems of Mastodon's
-// v5.0.0 image, not generated (its `method`). Kopje must never verify a value Mastodon would not.
+// Against Mastodon v5.0.0's Account::Field#verifiable? (Addressable 2.10.0). The fixture is hand-written and its cases
+// run with the gems of Mastodon's v5.0.0 image. Kopje must never verify a value Mastodon would not.
 
 type Case = { value: string; verifiable: boolean; reason: string };
 const cases = (fixture as { cases: Case[] }).cases;
 
-// Every value Mastodon accepts and Kopje refuses, with Kopje's reason.
 const NARROWER: Record<string, string> = {
   "https://x.test..": "no empty label (the sink refuses the name too)",
   "https://x.test:8443/": "the default port only, as the sink requests",
@@ -59,13 +57,11 @@ describe("verifiableLink", () => {
   });
 });
 
-// remoteFieldLink against Mastodon's Account::Field#value_for_verification and #verifiable? for a remote account. The
-// fixture is hand-written, its extractions checked with Nokogiri's HTML5 parser (its `method`). Kopje must never verify
-// a value Mastodon would not, nor a different href.
+// Against Mastodon's Account::Field#value_for_verification; the fixture's extractions are checked with Nokogiri's HTML5
+// parser.
 type RemoteCase = { value: string; link: string | null; reason: string; overAcceptance?: true };
 const remoteCases = (remote as { cases: RemoteCase[] }).cases;
 
-// Every value Mastodon verifies and Kopje refuses, by the fixture's reason, with Kopje's.
 const REMOTE_NARROWER: Record<string, string> = {
   "HTML5 lowercases tag and attribute names": "lowercase names only",
   "a single-quoted value": "double-quoted values only",

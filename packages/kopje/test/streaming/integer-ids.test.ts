@@ -5,11 +5,8 @@ import { NOW } from "../app-helpers";
 import { community, follow, post } from "../status-helpers";
 import { drained, notifications, subscribed } from "./stream-helpers";
 
-// DATA-6 on the streaming journal: its ids, the fan-out's position, a conversation event's ceiling and the sockets'
-// change sequences past 2^53 stay exact. The journal and the position are not dumped (dump-catalog.ts); a restored
-// conversation's stream_seq is, and the owner's mark is made from it. Each case seeds them at 2^53 by SQL, so what
-// follows is 2^53 + 1, 2^53 + 2, ...: read as a number, 2^53 + 1 is 2^53 (not after the socket's start, nor after the
-// position) and 2^53 + 3 is 2^53 + 4.
+// DATA-6 on the streaming journal: ids, the fan-out's position, a conversation event's ceiling and change sequences
+// past 2^53 stay exact; each case seeds them at 2^53, where a number reads 2^53 + 1 as 2^53.
 
 const TWO_53 = "9007199254740992";
 const big = (offset: number) => String(9007199254740992n + BigInt(offset));
@@ -19,7 +16,6 @@ describe("the journal past 2^53", () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
     await follow(h, alice, bob.id);
-    // The journal's head and the position at 2^53, and alice's conversation mark at 2^53.
     await sql(h.store, "DELETE FROM stream_events");
     await sql(
       h.store,
@@ -63,7 +59,6 @@ describe("the journal past 2^53", () => {
       .map((m) => (JSON.parse(m.payload!) as { last_status: { id: string } }).last_status.id);
     expect(changes.toSorted()).toEqual([first.id, second.id].toSorted());
     expect(sent.filter((m) => m.event === "delete").map((m) => m.payload)).toEqual([shown.id]);
-    // The position is at the head, exactly, past 2^53; the conversation changes took 2^53 + 1 and 2^53 + 2.
     const [cursor] = await sql<{ position: string; account_id: string | null; head: string; mark: string }>(
       h.store,
       `SELECT CAST(c.event_id AS TEXT) AS position, c.account_id,

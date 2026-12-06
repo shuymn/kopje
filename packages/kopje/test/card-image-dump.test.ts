@@ -15,9 +15,7 @@ import { migratedStore } from "./helpers";
 import { copyConfig, dumpViaRpc, importViaRpc, setAccess } from "./ops-helpers";
 import { encodeWebp } from "./webp-fixtures";
 
-// Card images in dumps (docs/dump-format.md "What is not in a dump"): card_images and the tombstones are left out,
-// status_cards keeps its image links, and the restored Store shows the cards without their images, takes no such copy
-// as a donor, collects nothing, and fetches an image again for a new record.
+// docs/dump-format.md, "What is not in a dump".
 
 const cards = (store: StoreStub) =>
   sql<{ status_id: string; image_url: string; image_id: string | null; image_description: string }>(
@@ -39,7 +37,6 @@ describe("card images in dumps", () => {
     w.addRoutes({ "https://site.example/pending": pageWith("https://cdn.example/pending.webp", "Pending alt") });
     const pending = await w.postLink("https://site.example/pending");
     await w.cardRound();
-    // A claim's tombstone besides: the pending image claimed and never recorded.
     expect(
       (await w.op(claimCardImages, { now: NOW, storeNow: NOW, tokens: ["c".repeat(43)], share: 10 })).claims,
     ).toHaveLength(1);
@@ -63,7 +60,6 @@ describe("card images in dumps", () => {
       [pending, true],
     ]);
 
-    // Presented without an image or blurhash, with the alt text.
     const presented = await runInDurableObject(target, (_instance, state) =>
       state.storage.sql
         .exec<CardRow>(
@@ -79,7 +75,6 @@ describe("card images in dumps", () => {
       [null, null, "Pending alt"],
     ]);
 
-    // The GC changes nothing (it collects stored rows only, and there are none).
     const op = <I, O>(operation: { run: (sql: SqlStorage, input: I) => O }, input: I) =>
       runInDurableObject(target, (_instance, s) => operation.run(s.storage.sql, input));
     expect(await op(claimCardImages, { now: NOW + 1, storeNow: NOW + 1, tokens: [], share: 0 })).toMatchObject({
@@ -89,8 +84,7 @@ describe("card images in dumps", () => {
     });
     expect(await cards(target)).toEqual(restored);
 
-    // A new status of the stored card's URL: the restored copy, whose image row is gone, is no donor, so the card is
-    // fetched; its record inserts one pending row for the same image URL.
+    // The restored copy, whose image row is gone, is no donor.
     const [{ id }] = (await sql<{ id: string }>(
       target,
       `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)

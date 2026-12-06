@@ -7,16 +7,12 @@ import { sql } from "./api-helpers";
 import { ALICE, DAVE, setup } from "./inbox-status-helpers";
 import { observedSql } from "./read-helpers";
 
-// RES-2: accounts.followers_count, following_count and statuses_count have no stored bound (no CHECK or trigger), so
-// an imported or converted row may hold any value there. Every read that presents, ranks or sums one takes
-// presentedCountSql: a value past storedCount's range presents as 0 and never leaves SQLite.
+// RES-2: the counts have no stored bound; a value past storedCount's range presents as 0.
 
 const ORIGIN = "https://kopje.test";
 const TEXT_BYTES = 1_000_000;
 
-// Imported values, each with what it presents as: TEXT (one of 1,000,000 bytes), a BLOB, malformed UTF-8, a REAL, a
-// negative, one past MAX_ACCOUNT_COUNT; and, within the range, an integer and the text of one (which INTEGER affinity
-// stores as that integer).
+// INTEGER affinity stores the text of an integer as that integer.
 const IMPORTED: [string, string, number][] = [
   ["text", "'x'", 0],
   ["1,000,000-byte text", `replace(hex(zeroblob(${TEXT_BYTES / 2})), '0', 'x')`, 0],
@@ -31,8 +27,7 @@ const IMPORTED: [string, string, number][] = [
 ];
 
 describe("account counts as they are read", () => {
-  // A number as a writer binds it (workerd binds a JavaScript number as a REAL; INTEGER affinity stores an integral one
-  // as an integer).
+  // workerd binds a JavaScript number as a REAL; INTEGER affinity stores an integral one as an integer.
   it("keeps storedCount and presentedCountSql to one range", async () => {
     const t = await setup();
     for (const value of [0, 5, MAX_ACCOUNT_COUNT, MAX_ACCOUNT_COUNT + 1, 2 ** 63, -1, 1.5]) {
@@ -57,7 +52,6 @@ describe("account counts as they are read", () => {
 				VALUES (?1, 'https://remote.example/users/bob', 'bob', 'remote.example', ${value}, ${value}, ${value})`,
         id,
       );
-      // The one that moved to it shows it nested (Account#moved).
       await sql(
         t.store,
         `INSERT INTO accounts (id, uri, username, domain, moved_to_account_id)
@@ -76,7 +70,6 @@ describe("account counts as they are read", () => {
       const counts = { followers_count: presented, following_count: presented, statuses_count: presented };
       expect((await t.api(`/api/v1/accounts/${id}`, null)).body).toMatchObject(counts);
       expect((await t.api("/api/v1/accounts/933000000000000101", null)).body).toMatchObject({ moved: counts });
-      // The rows getAccount materializes hold no value of the stored one's size.
       const longest = await runInDurableObject(t.store, (_instance, state) => {
         let bytes = 0;
         const counting = observedSql(state.storage.sql, (read) => {

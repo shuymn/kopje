@@ -10,9 +10,7 @@ import { NOW } from "./app-helpers";
 import { BUILD } from "./helpers";
 import { community } from "./status-helpers";
 
-// The world of the media processing tests (domain/media-processing.ts): a Store with alice and bob, the Store's clock
-// faked (Date in the Durable Object, which the kernel reads at each call), and the upload operations called through
-// the Store's own methods, as the route and the processor will call them.
+// The Store's clock is faked through Date in the Durable Object, which the kernel reads at each call.
 
 export const SECOND = 1000;
 export const MINUTE = 60 * SECOND;
@@ -23,14 +21,11 @@ export const ACTIVE = { binding: true, budget: 10, build: BUILD };
 
 export type AvWorld = Awaited<ReturnType<typeof avWorld>>;
 
-// Sets the Store's clock (and this isolate's Date) to `ms`.
 export function clock(ms: number): void {
   vi.setSystemTime(ms);
 }
 
-// deps wraps the Store stub the app calls (apiHarness), for a test that holds a route's call.
-// overrides: the env's (a test of the upload route sets MEDIA_UPLOAD_MONTHLY_JOBS).
-// probe: the normalize profile's verdict for BUILD (default a pass; absent records none).
+// overrides: the env's; probe: the normalize profile's verdict for BUILD (absent records none).
 export async function avWorld(
   deps: Parameters<typeof community>[2] = {},
   overrides: Record<string, unknown> = {},
@@ -54,14 +49,13 @@ export async function avWorld(
 
 let tokens = 0;
 
-// A file token of the server's form (FILE_TOKEN).
 export function fileToken(): string {
   return `tok${String(++tokens).padStart(4, "0")}${"x".repeat(36)}${crypto.randomUUID().slice(0, 8)}`;
 }
 
 export type Up = { id: string; token: string };
 
-// A reservation of alice's (reserveMedia) at the Store's time `at`, which becomes its created_at.
+// `at` becomes its created_at.
 export async function reserve(w: AvWorld, at = Date.now(), who: "alice" | "bob" = "alice"): Promise<Up> {
   clock(at);
   const token = fileToken();
@@ -78,7 +72,6 @@ export async function reserve(w: AvWorld, at = Date.now(), who: "alice" | "bob" 
   return { id: reserved.value.id, token };
 }
 
-// A passed probe of the normalize profile for `build` (the claim and its result through the Store).
 export async function passProbe(
   store: StoreStub,
   build = BUILD,
@@ -110,7 +103,6 @@ export const VIDEO: AvFacts = {
   preview: { width: 640, height: 360, blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj" },
 };
 
-// A completed video without a still (S6 with no preview).
 export const VIDEO_NO_STILL: AvFacts = { ...VIDEO, preview: null };
 
 export const AUDIO: AvFacts = {
@@ -126,10 +118,7 @@ export type Staged = Up & { stagedAt: number; v1: boolean };
 export type Queued = Staged & { teardownId: string };
 export type Started = Queued & { startId: string; invocation: string };
 
-// The phases an upload is built to through the Store's operations, at fixed Store times: reserved at T0, staged at
-// T0 + 1 s (v2: staged_until T0 + 1 s + STAGING_MS; v1 with V1_LEFT: reply_by T0 + 121 s, staged_until T0 + 119 s),
-// queued at T0 + 2 s (v2: deadline_at T0 + 2 s + V2_PROCESS_MS; v1: T0 + 119 s), started at T0 + 3 s, completed or
-// failed at T0 + 4 s.
+// Fixed Store times: reserved at T0, staged at T0 + 1 s, queued at T0 + 2 s, started at T0 + 3 s, ended at T0 + 4 s.
 export const V1_LEFT = 120 * SECOND;
 
 export async function staged(w: AvWorld, options: { v1?: boolean; at?: number; up?: Up } = {}): Promise<Staged> {
@@ -150,8 +139,7 @@ export async function staged(w: AvWorld, options: { v1?: boolean; at?: number; u
 
 export const TEXT = { description: "a clip", focus: { x: 0.25, y: -0.5 } };
 
-// S3 for the upload `up` under the staging identity `stagedAt`: 2 MB of input and TEXT, on the active path, linking
-// `thumbnail` when given.
+// 2 MB of input and TEXT, on the active path.
 export function queue(w: AvWorld, up: Up, stagedAt: number, thumbnail?: Up) {
   return w.store.queueNormalize(BUILD, {
     id: up.id,
@@ -164,7 +152,6 @@ export function queue(w: AvWorld, up: Up, stagedAt: number, thumbnail?: Up) {
   });
 }
 
-// completeMedia's input for alice's upload `id`: a 10 × 10 WebP, no description or focus.
 export function imageCompletion(w: AvWorld, id: string) {
   return {
     credential: w.alice,
@@ -229,7 +216,6 @@ export async function failed(w: AvWorld, cause: Failure, options: { v1?: boolean
   return up;
 }
 
-// What the Store holds of an upload: its processing row, slot and attachment.
 export type Held = {
   row: { state: string; failure: string | null; dispatched_at: number | null; deadline_at: number | null } | null;
   slot: { phase: string; held_until: number; teardown_id: string | null; granted_at: number | null } | null;
@@ -264,7 +250,7 @@ export async function charged(store: StoreStub, at = Date.now()): Promise<number
   return Number(row?.value ?? "0");
 }
 
-// The operator gates that refuse a write (store-flags.ts), set as their records.
+// store-flags.ts.
 export const GATES = {
   maintenance: JSON.stringify({ at: T0 }),
   dump: JSON.stringify({ leaseUntil: T0 + 100 * 24 * HOUR }),
@@ -280,8 +266,7 @@ export async function gate(store: StoreStub, name: keyof typeof GATES, on: boole
   }
 }
 
-// A PITR bookmark of `tables` (every row as it was), and the tables put back to it: emptied in `deletes` order, then
-// filled in `inserts` order, each suite giving the order its foreign keys need. The restore marker is the suite's.
+// Each suite gives the order its foreign keys need. The restore marker is the suite's.
 export type Bookmark = Record<string, Record<string, SqlStorageValue>[]>;
 
 export async function snapshotTables(store: StoreStub, tables: readonly string[]): Promise<Bookmark> {
@@ -312,8 +297,7 @@ export async function putTablesBack(
   }
 }
 
-// The tables a restore rewinds that the upload tests read, and the restore to a bookmark of them: the tables put back
-// as they were and the restore marker written at the Store's time `at`, as pitrToBookmark records it.
+// As pitrToBookmark records it.
 const REWOUND = ["media_av_slots", "media_processing", "media_attachments", "kopje_state"] as const;
 
 export function bookmark(store: StoreStub): Promise<Bookmark> {

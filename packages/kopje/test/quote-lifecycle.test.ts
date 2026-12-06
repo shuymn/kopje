@@ -35,14 +35,8 @@ import {
 } from "./quote-model";
 import { remoteAccount } from "./status-helpers";
 
-// Model-based checks of quote requests, approvals and revocation between the local account L and the Mastodon account
-// R (VIS-28, R35 and R36 in docs/visibility.md, ID-6, ID-7 and NET-2 in docs/threat-model.md). Generated sequences of
-// R's server's actions (posting, revoking, policy changes, deletes), L's API actions, Kopje's delivery steps and job
-// rounds run through the Store and the API; after every step the Store's projection, the API's reads and each answer
-// must equal the policy's (test/quote-model.ts), and once everything has settled Kopje and the peer, a Mastodon v4.7.5
-// model fed the bytes Kopje confirmed, must agree on which quotes are live and accepted, and on their stamps, except
-// where an accepted risk (X1, X2, X3) names the events that differ. A second property sends what Mastodon would not,
-// from R and two other actors, checked against the policy alone.
+// Model-based checks of quote requests, approvals and revocation between local L and Mastodon account R (VIS-28, R35,
+// R36, ID-6, ID-7, NET-2).
 
 const R_ORIGIN = "https://remote.example";
 const R = `${R_ORIGIN}/users/r`;
@@ -63,7 +57,6 @@ const tally = (stats: Stats, key: string, n = 1) => {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-// A Note as the Worker would parse it for the Store (as test/status-delete.test.ts writes its inputs).
 function input(note: PeerNote, at: number): RemoteStatusInput {
   const followers = `${note.author}/followers`;
   return {
@@ -100,7 +93,6 @@ const refOf = (ref: AnswerRef) => ({
   object: ref.object,
 });
 
-// The peer's message as the Worker hands it to the Store.
 function activityOf(actor: string, msg: Msg, at: number): InboundActivity {
   switch (msg.type) {
     case "Create":
@@ -175,22 +167,17 @@ async function setup(c: Case) {
     log,
     emit,
     attempts: [] as Attempt[],
-    // Kopje's status ids by the policy's labels, and the labels of Kopje's authorizations by their ids.
     ids: new Map<string, string>(),
     authLabel: new Map<string, string>(),
     authId: new Map<string, string>(),
-    // Every authorization id ever observed (AC-3).
     seenAuth: new Set<string>(),
-    // The peer's messages delivered at least once (kept for redelivery while their result was lost).
     trace: [] as string[],
     stats: {} as Stats,
     rId: "",
     tag: ++worldSequence,
-    // L's quote labels allocated (never reused), and L's quotes posted (POSTS caps these alone).
     lqLabels: 0,
     lqCount: 0,
   };
-  // R's statuses as Mastodon serves them, fetched by Kopje through search (storing R too).
   for (const [i, uri] of SR.entries()) {
     world.peer.srs.set(uri, { uri, policy: c.q[i]!, deleted: false });
     serveNote(world, world.peer.noteOf(uri));
@@ -212,10 +199,8 @@ async function setup(c: Case) {
     });
   }
   world.rId = (await sql<{ id: string }>(t.store, "SELECT id FROM accounts WHERE uri = ?", R))[0]!.id;
-  // F (on R's origin) and X (on another), who act in the policy-only property.
   await remoteAccount(t.store, "f");
   await remoteAccount(t.store, "x", "other.example");
-  // Setup asserts both are stored with the policy Mastodon wrote.
   expect(
     (
       await sql<{ uri: string; quote_policy: number }>(t.store, "SELECT uri, quote_policy FROM statuses ORDER BY uri")
@@ -238,7 +223,6 @@ async function setup(c: Case) {
       alice,
     );
   }
-  // SL1 (public) and SL2 (unlisted), posted through the API.
   for (const [i, visibility] of (["public", "unlisted"] as const).entries()) {
     const label = `SL${i + 1}`;
     const response = await api(world, "POST", "/api/v1/statuses", {
@@ -262,14 +246,12 @@ async function setup(c: Case) {
     if (c.rl) {
       world.policy.recordCreate(world.clock.now, label);
     } else {
-      // R's server holds the Note it fetched from Kopje's object endpoint.
       const note = await t.request(new URL(posted.uri).pathname, { headers: { accept: "application/activity+json" } });
       world.peer.ingest(await note.json<Record<string, unknown>>(), true);
     }
   }
   await check(world);
   if (c.rl) {
-    // R's server holds the Notes their Creates delivered.
     await settle(world);
   }
   world.trace.push("-- setup done");
@@ -298,7 +280,6 @@ function serveNote(w: { t: { web: { serve: (uri: string, doc: unknown) => void }
   });
 }
 
-// A stored quote_policy as the policy's halves (audience.ts QUOTE_POLICY_FLAGS: the automatic half in the high bits).
 function toPolicy(stored: number): StoredPolicy {
   const half = (h: number) => ({
     public: (h & QUOTE_POLICY_FLAGS.public) !== 0,
@@ -323,13 +304,8 @@ const log = (w: World, line: string) => {
   w.trace.push(`${w.step} ${line}`);
 };
 
-// ---------------------------------------------------------------------------------------------------------------
-// The Store's projection, and the policy's
-// ---------------------------------------------------------------------------------------------------------------
-
 const AUTH_PATH = "/quote_authorizations/";
 
-// An outbound activity's subject in the policy's terms: Kopje's stamps by their authorization's label.
 function subjectOf(w: World, object: string | null): string | null {
   if (object === null) {
     return null;
@@ -398,7 +374,6 @@ async function project(w: World) {
   });
   const p = w.policy;
   const label = (uri: string | null) => (uri === null ? null : (p.labelOf.get(uri) ?? `unbound ${uri}`));
-  // Kopje's authorizations are bound to the policy's labels the first time the Store shows them (AC-3: each is fresh).
   for (const row of raw.quotes) {
     const quote = p.quotes.get(label(row.uri)!);
     if (row.authorization_id !== null && quote?.authorization != null && !w.authId.has(quote.authorization)) {
@@ -495,8 +470,7 @@ function expected(w: World) {
   };
 }
 
-// The API reads every step makes (C6, C19): each authorization observed so far served iff the policy serves it, the
-// quote state L sees on each quoting status there, and what R36 answers L for R's statuses.
+// R36.
 async function reads(w: World) {
   const p = w.policy;
   const stamps: Record<string, number> = {};
@@ -536,7 +510,7 @@ function expectedReads(w: World) {
   for (const [label, q] of p.quotes) {
     if (p.statuses.get(label)?.withdrawn === false && (w.ids.has(label) || p.statuses.get(label)?.author !== "L")) {
       // R35: an accepted quote whose quoted status is gone or withdrawn reads as deleted, as Mastodon's serializer
-      // reads a discarded one (docs/visibility.md).
+      // reads a discarded one.
       const gone = q.quoted === null || p.statuses.get(q.quoted)?.withdrawn !== false;
       states[label] = q.state === "accepted" && gone ? "deleted" : q.state;
     }
@@ -571,15 +545,10 @@ async function check(w: World, answer: { actual: unknown; predicted: unknown } |
   if (answer !== null) {
     expect(answer.actual, context).toEqual(answer.predicted);
   }
-  // Targets a job staged are expanded by the next claim: only quiescence requires none left (settle).
   const { unexpanded: _, ...state } = await project(w);
   expect(state, context).toEqual(expected(w));
   expect(await reads(w), context).toEqual(expectedReads(w));
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// R's messages to Kopje
-// ---------------------------------------------------------------------------------------------------------------
 
 async function receive(w: World, actor: string, msg: Msg, personal: boolean, seq: number, label: string) {
   log(w, `${label} ${actor.split("/").at(-1)} ${msg.type} ${describeMsg(msg)}${personal ? " (personal)" : ""}`);
@@ -618,10 +587,6 @@ function describeMsg(msg: Msg): string {
       return `${msg.ref.id}`;
   }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// L's API actions
-// ---------------------------------------------------------------------------------------------------------------
 
 async function lPost(w: World, target: number): Promise<void> {
   const p = w.policy;
@@ -708,22 +673,16 @@ async function jobs(w: World): Promise<void> {
   expect(result.pending, w.trace.join("\n")).toBe(false);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Kopje's deliveries to R (machine 1's steps, test/follow-lifecycle.test.ts)
-// ---------------------------------------------------------------------------------------------------------------
-
 async function claim(w: World): Promise<Attempt | null> {
   const token = `lease-${w.tag}-${++leaseSequence}`;
   log(w, `claim ${token} at +${w.clock.now - NOW}`);
   const previous = w.policy.head;
   const result = await w.store.claimDeliveries(BUILD, { now: w.clock.now, leaseToken: token });
-  // A claim expands the targets a job staged first: their rows are bound before the policy predicts the claim.
   await project(w);
   const predicted = w.policy.claim(w.clock.now, token);
   if (predicted.gaveUp) {
     throw new Error(`a delivery gave up, failing the eventual-delivery assumption\n${w.trace.join("\n")}`);
   }
-  // AC-4: the row claimed is the lane's first, of the earliest intent that still has one.
   const claimed = await Promise.all(
     result.deliveries.map(async (d) => {
       const row = (
@@ -808,7 +767,6 @@ async function confirm(w: World, attempt: Attempt): Promise<void> {
   await check(w, { actual: result.status, predicted: predicted.status });
 }
 
-// The stamp a confirmed Create or Update of a local quoting status carries, where the policy predicts one (or none).
 function stampOf(body: Body, predicted: { status: string; intent?: Intent }) {
   const stamp = predicted.status === "send" ? predicted.intent?.stamp : undefined;
   if (stamp === undefined) {
@@ -821,7 +779,6 @@ function stampOf(body: Body, predicted: { status: string; intent?: Intent }) {
 // The actor of the body Kopje sends: L's own, but a forward of R's stamp Delete goes as R signed it (VIS-28).
 const senderOf = (intent: Intent) => (intent.type === "Delete" && intent.subject.startsWith(`${R_ORIGIN}/`) ? R : L);
 
-// AC-7: the peer applies only bodies Kopje confirmed, parsed from their bytes, each with the inbox it was sent to.
 function transmit(w: World, attempt: Attempt, reached: boolean): void {
   log(w, `transmit ${attempt.token} ${reached ? "reached" : "lost"}`);
   attempt.phase = "transmitted";
@@ -854,10 +811,6 @@ function peerProcess(w: World, index: number): void {
   const body = w.peer.process(index);
   log(w, `peer processes ${body?.type} ${body?.id}`);
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// The federation property's actions
-// ---------------------------------------------------------------------------------------------------------------
 
 export type Action =
   | { k: "lPost"; s: number }
@@ -906,7 +859,6 @@ export const actionArb: fc.Arbitrary<Action> = fc.oneof(
     weight: 5,
   },
   { arbitrary: fc.constant({ k: "tick" as const }), weight: 1 },
-  // i = 0 (in order) with p = 0.6.
   {
     arbitrary: fc.record({
       k: fc.constant("process" as const),
@@ -1063,8 +1015,6 @@ async function act(w: World, a: Action): Promise<void> {
   }
 }
 
-// Finishes every open attempt, delivers and processes everything on both sides and runs Kopje's job rounds, advancing
-// the clock to the next retry or lease expiry when nothing is due, until all is quiet.
 async function settle(w: World): Promise<void> {
   for (let round = 0; round < SETTLE_STEPS; round++) {
     for (const attempt of open(w, ["claimed", "confirmed", "transmitted"])) {
@@ -1095,7 +1045,6 @@ async function settle(w: World): Promise<void> {
       if (w.policy.headIntent() === undefined && w.peer.inbox.length === 0 && w.peer.outbox.length === 0) {
         const state = await project(w);
         const context = w.trace.join("\n");
-        // AC-6: nothing gave up, nothing is pending, and R's server has nothing left to process or send.
         expect({ gaveUp: state.gaveUp, jobs: state.jobs, unexpanded: state.unexpanded }, context).toEqual({
           gaveUp: 0,
           jobs: 0,
@@ -1115,13 +1064,8 @@ async function settle(w: World): Promise<void> {
   throw new Error(`settlement did not finish in ${SETTLE_STEPS} rounds\n${w.trace.join("\n")}`);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Quiescence: Kopje against the peer
-// ---------------------------------------------------------------------------------------------------------------
-
 type Excepted = "replayed-request" | "revoked-pending-reaccepted" | "revoked-pending-accept-refused" | null;
 
-// Live-accepted at Kopje: accepted, with the quoting and the quoted statuses both there and not withdrawn.
 function kopjeSide(w: World, label: string): Side & { state: string | null } {
   const p = w.policy;
   const q = p.quotes.get(label);
@@ -1181,7 +1125,6 @@ function quiescence(w: World): void {
   const context = w.trace.join("\n");
   const kopje: Record<string, unknown> = {};
   const theirs: Record<string, unknown> = {};
-  // Every quoting status either side ever held, deleted ones included (AC-5): a deleted quote is live on neither.
   const quoting = new Set([...w.policy.labelOf.values()].filter((l) => l.startsWith("LQ")));
   for (const label of [...quoting, ...w.peer.rqs.keys()].toSorted()) {
     const mine = kopjeSide(w, label);
@@ -1245,9 +1188,7 @@ describe("quote lifecycle: Kopje against its policy and a Mastodon peer", () => 
   }, 600_000);
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// The policy-only property: what Mastodon would not send, from R, F (R's origin) and X (another origin)
-// ---------------------------------------------------------------------------------------------------------------
+// The policy-only property: what Mastodon would not send, from R, F (R's origin) and X (another origin).
 
 const ACTORS = [R, F, X] as const;
 const SR3 = `${R}/statuses/sr3`;
@@ -1320,7 +1261,6 @@ let p2Sequence = 0;
 const uriOf = (w: World, label: string) =>
   w.policy.statuses.get(label)?.uri ?? [...w.policy.labelOf].find(([, l]) => l === label)?.[0];
 
-// SL3 (private) and L's boost of SL1, which no request may name.
 async function policyWorld(c: Case) {
   const w = await setup(c);
   const p = w.policy;
@@ -1435,7 +1375,6 @@ async function p2Act(w: PolicyWorld, a: P2Action): Promise<void> {
       const actor = ACTORS[a.actor]!;
       const uri = uriOf(w, label)!;
       const quoted = p.quotes.get(label)?.quoted;
-      // An inlined QuoteRequest names our request under its id, and nothing under another.
       const ref: AnswerRef =
         a.embedded === false
           ? { id: `${uri}#quote-request`, type: null, object: null }
@@ -1462,7 +1401,6 @@ async function p2Act(w: PolicyWorld, a: P2Action): Promise<void> {
       await receive(
         w,
         actor,
-        // The Delete is the actor's own activity (its id on the actor's origin), whatever stamp it names.
         { type: "StampDelete", id: `${actor}#deletes/p2-${++p2Sequence}`, object: stamp, proven: a.proven },
         false,
         -1,
@@ -1505,12 +1443,6 @@ describe("quote lifecycle: inbound activities Mastodon would not send, against t
   }, 300_000);
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// Witnesses: each path the properties count, and each exception, by a fixed sequence through the same harness
-// (every step checked against the policy, the settled pair against the peer). Each asserts the events of its path
-// before its final assertions (AC-8).
-// ---------------------------------------------------------------------------------------------------------------
-
 const BASE: Case = { lr: true, rl: true, p: ["public", "public"], q: ["public", "public"] };
 
 async function send(w: World): Promise<Attempt | null> {
@@ -1529,7 +1461,6 @@ async function sendAll(w: World): Promise<void> {
   }
 }
 
-// Sends the lane's rows up to (not including) the first of an intent of `type`.
 async function sendUntil(w: World, type: string): Promise<void> {
   while (w.policy.headIntent() !== undefined && w.policy.headIntent()!.type !== type) {
     await send(w);
@@ -1548,7 +1479,6 @@ async function deliverAll(w: World): Promise<void> {
   }
 }
 
-// Delivers R's first queued message of `type`.
 async function deliverFirst(w: World, type: Msg["type"]): Promise<void> {
   const index = w.peer.outbox.findIndex((m) => m.msg.type === type);
   expect(index, `no ${type} queued at R's server`).toBeGreaterThanOrEqual(0);
@@ -1558,7 +1488,6 @@ async function deliverFirst(w: World, type: Msg["type"]): Promise<void> {
 const stateOf = async (w: World, label: string) =>
   (await project(w)).quotes.find((q) => q.label === label)?.state ?? null;
 
-// A failed attempt of the head row (confirmed, reaching R's server, its completion failed), then the clock at its retry.
 async function failedAttempt(w: World): Promise<Attempt> {
   const attempt = (await claim(w))!;
   await confirm(w, attempt);
@@ -1629,7 +1558,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     await sendAll(w);
     processAll(w);
     expect(w.peer.rqs.get("RQ1")!.quote.state).toBe("rejected");
-    // After an acceptance, a change to nobody keeps the quote accepted and its stamp served.
     w.peer.postQuote("RQ2", uriOf(w, "SL2")!);
     w.policy.labelOf.set(rUri(w, "RQ2"), "RQ2");
     await deliverAll(w);
@@ -1637,7 +1565,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     await lPolicy(w, "SL2", "nobody");
     expect(await stateOf(w, "RQ2")).toBe("accepted");
     expect((await reads(w)).stamps).toEqual({ a1: 200 });
-    // The same policy again records nothing.
     const intents = (await project(w)).intents.length;
     await lPolicy(w, "SL2", "nobody");
     expect((await project(w)).intents).toHaveLength(intents);
@@ -1647,7 +1574,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
   it("W4: R's stale view is refused; once R's quote is accepted, a policy change reaches it as a Create and an Update", async () => {
     const w = await setup({ lr: false, rl: false, p: ["public", "public"], q: ["public", "public"] });
     await lPolicy(w, "SL1", "nobody");
-    // Neither a follower nor a quoter: R's server keeps the policy it fetched.
     expect(w.policy.lane).toEqual([]);
     expect(w.peer.postQuote("RQ1", uriOf(w, "SL1")!)).toBe(true);
     w.policy.labelOf.set(rUri(w, "RQ1"), "RQ1");
@@ -1682,7 +1608,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
       }
       await lRevoke(w, "RQ1");
       if (variant === "before the Accept's first claim") {
-        // C18: the stamp's Delete marks the waiting Accept superseded; its row is still sent.
         expect((await project(w)).intents.find((i) => i.type === "Accept")).toMatchObject({ superseded: true });
       }
       await sendAll(w);
@@ -1690,7 +1615,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
         .slice(from)
         .filter((e) => e.k === "claim" && e.type !== "Create")
         .map((e) => (e as { type: string }).type)
-        // An intent's rows (one per inbox) are claimed one after another.
         .filter((type, i, all) => all[i - 1] !== type);
       expect(claimed).toEqual(["Accept", "Delete", "Reject"]);
       const bodies = w.peer.inbox.length;
@@ -1785,7 +1709,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     await finish(w);
   });
 
-  // X1: copy 1 from a failed attempt, copy 2 from its retry.
   async function twoCopies(w: World, before: () => void, between: () => void) {
     await lPost(w, 0);
     await sendUntil(w, "QuoteRequest");
@@ -1805,7 +1728,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     return { uri, request: `${uri}#quote-request`, status: SR[0] };
   };
 
-  // AC-9: deleting any one causal event makes the predicate false.
   function negatives(w: World, holds: (log: readonly Logged[]) => boolean, causes: ((e: Logged) => boolean)[]) {
     expect(holds(w.log)).toBe(true);
     for (const cause of causes) {
@@ -1854,7 +1776,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect(peerAnswers(w).map((x) => x.answer)).toEqual(["Reject", "Accept"]);
     await finish(w);
     expect(w.stats["exception replayed-request"]).toBe(1);
-    // The refusal and the relaxed policy that turns it into an Accept are one intervention.
     negatives(w, x1Holds(w), [
       (e) => e.k === "complete" && e.token === a1.token && !e.ok,
       (e) => e.k === "confirm" && e.token === a2.token,
@@ -1960,7 +1881,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect(await stateOf(w, "RQ1")).toBe("accepted");
     const quoting = (await statusId(w, "RQ1"))!;
     const authorization = w.authId.get("a1")!;
-    // 600 silent mentions, so the first batch of the removal (PURGE_BATCH) cannot finish (as quote-requests.test.ts).
     await sql(
       w.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600)
@@ -1997,7 +1917,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
       { quotes_count: 0 },
     ]);
     expect((await reads(w)).stamps).toEqual({ a1: 404 });
-    // While the removal runs, a fresh request naming the quoting status is not a quote (the pending-delete check).
     const answered = await receiveAs({
       type: "QuoteRequest",
       id: `${R_ORIGIN}/quote_requests/fresh`,
@@ -2021,7 +1940,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect(w.stats["QuoteRequest quote-accepted"]).toBe(1);
     expect(w.stats["QuoteRequest duplicate"]).toBe(1);
     expect(w.policy.notifications).toEqual(new Set(["RQ1"]));
-    // G3: a new request id for the accepted quote is answered with the same stamp, and notifies nothing more.
     const again = `${R_ORIGIN}/quote_requests/again`;
     await receive(
       w,
@@ -2095,7 +2013,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect(await stateOf(w, "LQ2")).toBe("pending");
   });
 
-  // X2 and X3: R revokes our pending quote, then accepts its only request under the same stamp.
   async function revokedPending(w: World) {
     await lPost(w, 0);
     await sendUntil(w, "QuoteRequest");
@@ -2140,7 +2057,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     const theirs = peerSide(w, "LQ1");
     const holds = (log: readonly Logged[]) => revokedPendingReaccepted(log, lq(w), k, theirs);
     expect(holds(w.log)).toBe(true);
-    // Without the pending revoke; with two copies (X1's case); with the Delete applied first (X3's order).
     expect(holds(w.log.filter((e) => e.k !== "peerRevoke"))).toBe(false);
     const copy = w.log.find((e) => e.k === "peerCopy")!;
     expect(holds([...w.log, { ...copy, n: copy.n + 0.5 }].toSorted((a, b) => a.n - b.n))).toBe(false);
@@ -2158,7 +2074,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect(await stateOf(w, "RQ1")).toBe("accepted");
     await sendAll(w);
     processAll(w);
-    // R's server applied Kopje's Accept: its Update carrying the stamp is in flight.
     expect(w.peer.outbox.map((m) => m.msg.type)).toEqual(["Update"]);
     await lDelete(w, "SL1");
     await jobs(w);
@@ -2168,7 +2083,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect((await project(w)).quotes.find((q) => q.label === "RQ1")).toMatchObject({ state: "deleted", quoted: null });
     await finish(w);
   });
-  // C1, C5, C7 and C21, each on the path no property case reached.
   it("W20 (C1): a request naming a stored remote status gets no answer", async () => {
     const w = await setup(BASE);
     const instrument = `${R}/statuses/c1`;
@@ -2260,8 +2174,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
     expect(w.stats["StampDelete stamp-revoked"]).toBe(1);
     expect(await stateOf(w, "LQ1")).toBe("revoked");
   });
-  // AC-4 by the policy's own record order: rows that the Store wrote in another order than their intents were recorded
-  // are not learned as the lane's order (the claim's subject is compared with the policy's head).
   it("AC-4: the lane's order is the order the policy recorded, not the Store's row positions", () => {
     const p = new QuotePolicy(L, R, { lr: false, rl: true });
     for (const label of ["A", "B"]) {
@@ -2276,7 +2188,6 @@ describe("quote lifecycle witnesses", { timeout: 60_000 }, () => {
       });
       p.recordCreate(NOW, label);
     }
-    // The Store shows B's row first.
     p.bind(
       [
         { rows: 1, first: 2 },

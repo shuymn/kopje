@@ -50,11 +50,8 @@ import { jobsRung } from "./move-helpers";
 import { contexts } from "./quote-helpers";
 import { type PlannedStatement, plannedSql, watchedCursor } from "./read-helpers";
 
-// Remote members of local collections (#1589's D23, Mastodon 4.7.5's AddAccountToCollectionService, FeatureRequest,
-// Accept#accept_feature_request!, Reject#reject_feature_request!, Delete#delete_feature_authorization!): a consenting
-// remote member is added pending and asked with a FeatureRequest, accepted only on its own Accept with a result on its
-// host (or a check of it, when a deletion of another of its authorizations came first), ended by its Reject, and
-// revoked by its Delete of the item's current authorization (design §6, PR 4: 4-T2 to 4-T6).
+// Remote members of local collections (Mastodon 4.7.5's AddAccountToCollectionService, FeatureRequest,
+// Accept#accept_feature_request!, Reject#reject_feature_request!, Delete#delete_feature_authorization!).
 
 const PENDING = 0;
 const ACCEPTED = 1;
@@ -77,7 +74,6 @@ type Sent = { activity: Record<string, unknown>; inboxes: string[] };
 
 let worlds = 0;
 
-// alice, and a remote member whose canFeature approves the public automatically, stored by its Follow of dave.
 async function world(name = `fm${++worlds}`): Promise<World> {
   const t = await setup();
   const member = await mastodonActor(t.web, name, { extra: CAN_FEATURE });
@@ -105,7 +101,6 @@ async function shownItems(w: World, id: string): Promise<string[]> {
   return shown.body.collection.items.map((item) => item.account_id ?? "");
 }
 
-// A new collection of alice's holding the member: its id and uri, and the member's item.
 async function featuring(w: World): Promise<{ id: string; uri: string; item: ItemRow }> {
   const made = await call(w.t, "POST", "/api/v1/collections", {
     name: "c",
@@ -130,7 +125,6 @@ async function itemOf(w: World, collection: string): Promise<ItemRow> {
   return row!;
 }
 
-// Each recorded activity with the inboxes its deliveries were expanded to, in record order.
 async function sent(t: Setup): Promise<Sent[]> {
   await settleDeliveries(t.store);
   const rows = await sql<{ id: number; body: string }>(t.store, "SELECT id, body FROM outbound_activities ORDER BY id");
@@ -147,7 +141,6 @@ async function sent(t: Setup): Promise<Sent[]> {
   }));
 }
 
-// The item activities about the item `item` (its Add and Remove), in record order.
 async function itemActivities(t: Setup, item: string): Promise<string[]> {
   return (await sent(t)).flatMap(({ activity }) => {
     const object = activity.object;
@@ -173,7 +166,6 @@ function answer(member: TestActor, type: "Accept" | "Reject", request: string, r
 
 const authorizationOf = (member: TestActor, n: number) => `${member.uri}/feature_authorizations/${n}`;
 
-// The member's server serving the authorization `a` of the collection `uri` (until withdrawn).
 function serve(w: World, a: string, uri: string): void {
   w.t.web.serve(a, {
     "@context": FEATURE_CONTEXT,
@@ -184,11 +176,9 @@ function serve(w: World, a: string, uri: string): void {
   });
 }
 
-// The member's Delete of `a`, embedding it as Mastodon 4.7.5 writes it (interactingObject the collection
-// `uri`, interactionTarget the member).
+// Embedded as Mastodon 4.7.5 writes it: interactingObject the collection `uri`, interactionTarget the member.
 const deleted = (w: World, a: string, uri: string) => w.t.post(w.member, mastodonFeatureDelete(w.member, a, uri));
 
-// The member's Delete of `a` by its URI alone.
 const bareDelete = (member: TestActor, a: string) => ({
   "@context": AS,
   id: `${a}#delete`,
@@ -207,8 +197,6 @@ async function retractedBy(w: World): Promise<string[]> {
   return rows.map((row) => row.target_uri).filter((uri) => !uri.includes("/filler/"));
 }
 
-// The member's request lookup (feature-requests.ts ourFeatureRequest) of `request`: the item it finds, and the rows
-// its statements read.
 async function requestLookup(w: World, request: string): Promise<{ found: string | undefined; rows: number }> {
   return runInDurableObject(w.t.store, (_instance, state) => {
     let rows = 0;
@@ -224,8 +212,6 @@ async function requestLookup(w: World, request: string): Promise<{ found: string
   });
 }
 
-// `count` items holding the activity_uri `request`, as an import may write them: pending items of members known by
-// their uri alone, 25 to a remote collection of one remote owner.
 async function itemsNaming(w: World, request: string, count: number): Promise<void> {
   const at = new Date(NOW).toISOString();
   await sql(
@@ -253,7 +239,6 @@ async function itemsNaming(w: World, request: string, count: number): Promise<vo
   );
 }
 
-// Check rounds until none is due.
 async function checks(w: World): Promise<void> {
   for (let round = 0; round < 4 && (await checkRound(w.t, NOW)); round++) {
     // Another check is due.
@@ -261,8 +246,6 @@ async function checks(w: World): Promise<void> {
 }
 
 describe("a remote member's feature request (D23)", () => {
-  // 4-T2. Fails if consent is skipped for remote members (the refused account gets a row and a request), if the item is
-  // accepted at once (its Add is sent), or if the request goes to the shared inbox.
   it("adds a consenting remote member pending and asks it with a FeatureRequest; refuses one with no policy", async () => {
     const w = await world();
     const { id, uri, item } = await featuring(w);
@@ -284,7 +267,6 @@ describe("a remote member's feature request (D23)", () => {
     ]);
     expect(await itemActivities(w.t, item.id)).toEqual([]);
     expect(await sql(w.t.store, "SELECT 1 FROM notifications")).toEqual([]);
-    // A single add asks again, with a request of its own.
     const other = await call(w.t, "POST", "/api/v1/collections", { name: "d", sensitive: false, discoverable: true });
     const otherId = (other.body.collection as { id: string }).id;
     const added = await call(w.t, "POST", `/api/v1/collections/${otherId}/items`, { account_id: w.memberId });
@@ -292,10 +274,8 @@ describe("a remote member's feature request (D23)", () => {
     const second = await itemOf(w, otherId);
     expect(second.activity_uri).not.toBe(item.activity_uri);
     expect((await sent(w.t)).filter(({ activity }) => activity.type === "FeatureRequest")).toHaveLength(2);
-    // Not shown to anyone but the owner while pending.
     expect(await shownItems(w, id)).toEqual([]);
 
-    // A remote account whose actor states no canFeature: refused, no row, no request.
     const silent = await mastodonActor(w.t.web, "silent");
     const silentId = await followed(w.t, silent);
     const before = (await sent(w.t)).length;
@@ -303,9 +283,7 @@ describe("a remote member's feature request (D23)", () => {
     expect(await sql(w.t.store, "SELECT 1 FROM collection_items WHERE account_id = ?", silentId)).toEqual([]);
     expect((await sent(w.t)).length).toBe(before);
 
-    // One whose policy answers unknown (Mastodon's featureable_by? takes only automatic and manual): values that are
-    // not strings past a followers collection Kopje cannot read add unsupported_policy alone (#1772). Refused the same
-    // way. Fails if unknown is taken as consent (a pending row and a request).
+    // Mastodon's featureable_by? takes only automatic and manual: unknown is no consent.
     const unknown = await mastodonActor(w.t.web, "unknownpolicy", {
       extra: {
         followers: "https://mastodon.example/users/unknownpolicy/followers�",
@@ -324,7 +302,6 @@ describe("a remote member's feature request (D23)", () => {
     expect((await sent(w.t)).length).toBe(beforeUnknown);
   });
 
-  // 4-T3. Fails if the Accept is not taken as our request's answer (the item stays pending), or the Add is not sent.
   it("accepts the member's Accept with a result on its host and sends the item's Add", async () => {
     const w = await world();
     const { id, uri, item } = await featuring(w);
@@ -343,9 +320,6 @@ describe("a remote member's feature request (D23)", () => {
     expect(await shownItems(w, id)).toEqual([w.memberId]);
   });
 
-  // 4-T4, refusals: each is answered 202, leaves the item pending and sends nothing. Fails if the actor test (another
-  // account's Accept), the host test (a result elsewhere) or the result test (none, or one on the member's host that
-  // Kopje cannot store: not printable ASCII, or past COLLECTION_URI_BYTES) is removed.
   it("ignores an Accept from another account, with a result on another host or none, or naming no request", async () => {
     const w = await world();
     const { id, item } = await featuring(w);
@@ -367,8 +341,6 @@ describe("a remote member's feature request (D23)", () => {
     expect(await itemActivities(w.t, item.id)).toEqual([]);
   });
 
-  // 4-T4, late answers: an Accept changes only a pending item. Fails if the pending test is dropped (the rejected item
-  // and the revoked one would be accepted, with an Add).
   it("ignores a late Accept after a removal, a Reject or a revocation", async () => {
     const w = await world();
     const removed = await featuring(w);
@@ -393,16 +365,8 @@ describe("a remote member's feature request (D23)", () => {
     }
   });
 
-  // 4-T4, delayed deletions. A is the authorization of an earlier membership (the member accepted, was removed and
-  // added again), withdrawn; B the current request's, which the member withdraws before sending its Delete, and which
-  // its server keeps serving from its 30-second public cache (Mastodon 4.7.5's FeatureAuthorizationsController#show,
-  // dist/nginx.conf), so a fetch cannot tell B was withdrawn. The messages arrive in each order, and the check rounds
-  // run after the last. Each order's end, whether it passed through accepted, the fetches of B, and the Add and Remove
-  // it sent. Fails if a Delete acts on the collection and member alone (the Delete(A), Accept(B) orders revoke B), if
-  // an Accept after another authorization's deletion is accepted without a check (Delete(A), Accept(B) fetches
-  // nothing), if a later deletion replaces the recorded one and the Accept is decided on it alone (Delete(B),
-  // Delete(A), Accept(B) accepts B), or if the Accept does not read the member's retraction of B (Delete(A), Delete(B),
-  // Accept(B) fetches B, and accepts it with its Add once the check does not read it either).
+  // B is served from the member's 30-second public cache once withdrawn (Mastodon 4.7.5's
+  // FeatureAuthorizationsController#show, dist/nginx.conf), so a fetch cannot tell B was withdrawn.
   it("decides the Accept by the deletions that came before it, in every order", async () => {
     type Step = "Delete(A)" | "Delete(B)" | "Accept(B)";
     const cases: [Step[], { state: number; activities: string[]; fetches: number }][] = [
@@ -419,7 +383,6 @@ describe("a remote member's feature request (D23)", () => {
     ];
     for (const [order, expected] of cases) {
       const w = await world();
-      // The earlier membership: accepted with A, removed, and A withdrawn; then added again.
       const first = await featuring(w);
       const a = authorizationOf(w.member, 1);
       await w.t.post(w.member, answer(w.member, "Accept", first.item.activity_uri!, a));
@@ -428,7 +391,6 @@ describe("a remote member's feature request (D23)", () => {
       expect(again.status).toBe(200);
       const item = await itemOf(w, first.id);
       const b = authorizationOf(w.member, 2);
-      // Served throughout: from the member's server, then from its cache once withdrawn.
       serve(w, b, first.uri);
       const withdrawsB = order.includes("Delete(B)");
       const states: number[] = [];
@@ -442,7 +404,6 @@ describe("a remote member's feature request (D23)", () => {
         }
         states.push((await itemOf(w, first.id)).state);
       }
-      // The check an Accept after another deletion queued, run once every message has arrived.
       await checks(w);
       states.push((await itemOf(w, first.id)).state);
       const label = order.join(", ");
@@ -456,9 +417,6 @@ describe("a remote member's feature request (D23)", () => {
     }
   });
 
-  // 4-T4: an Accept naming a result the member already holds as another row's approval_uri, and a second Accept
-  // while a check is queued, are ignored, with no error. Fails if the held test is dropped (the constraint refuses the
-  // write and the Accept fails) or if a queued check does not fence the Accept (the second replaces the candidate).
   it("ignores an Accept of a result held by another item, and a second Accept while a check is queued", async () => {
     const w = await world();
     const one = await featuring(w);
@@ -478,7 +436,6 @@ describe("a remote member's feature request (D23)", () => {
 });
 
 describe("a remote member's Reject (D23)", () => {
-  // 4-T5. Fails if the Reject is not taken as our request's answer, or from another account.
   it("rejects a pending or accepted item, and nothing from another account", async () => {
     const w = await world();
     const pending = await featuring(w);
@@ -494,10 +451,6 @@ describe("a remote member's Reject (D23)", () => {
     expect((await itemOf(w, accepted.id)).state).toBe(REJECTED);
   });
 
-  // 4-T5: a check of an earlier answer (Delete(A), then Accept(B)) fenced by a Reject before its claim and between its
-  // claim and its completion: rejected, its candidate, due time and token cleared, and the completion changes
-  // nothing, with no Add. Each fence alone keeps it so: the completion's pending test (with the token kept), and the
-  // cleared token (with the pending test removed); with both removed the check accepts the rejected item.
   it("fences a check of the answer it ends, before its claim and between its claim and its completion", async () => {
     for (const when of ["before the claim", "after the claim"] as const) {
       const w = await world();
@@ -529,10 +482,6 @@ describe("a remote member's Reject (D23)", () => {
 });
 
 describe("a remote member's Delete of its feature authorization (D23)", () => {
-  // 4-T6. Fails if the item is not found by its approval_uri (the bare URI) or by its collection and member (the
-  // embedded one), or if an accepted item's revocation sends no Remove. The revoking Delete is kept as the member's
-  // retraction (ID-7), so an Accept naming the withdrawn authorization after the owner removed the member and added it
-  // again revokes the new item. Fails if a revoking Delete is not kept (the new item accepted with A, its Add sent).
   it("revokes the item by its current authorization, embedded or bare, and sends its Remove", async () => {
     for (const form of ["embedded", "bare", "relayed"] as const) {
       const w = await world();
@@ -544,7 +493,6 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
       } else if (form === "bare") {
         await w.t.post(w.member, { "@context": AS, id: `${a}#delete`, type: "Delete", actor: w.member.uri, object: a });
       } else {
-        // Relayed by another server with the member's proof, applied as the member's own.
         const relay = await mastodonActor(w.t.web, "relay", { origin: "https://relay.example" });
         await followed(w.t, relay);
         const at = { created: signTime(NOW), expires: signTime(NOW + 86_400_000) };
@@ -567,9 +515,7 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     }
   });
 
-  // At MAX_RETRACTIONS_PER_ACTOR a Delete that revokes an item cannot be kept as the member's retraction: the item is
-  // revoked and its Remove sent all the same (threat model, Accepted risks). Fails if the revocation waits on the
-  // retraction (the Remove not sent).
+  // The Remove is sent all the same at the cap (threat model, Accepted risks).
   it("revokes an accepted item at the member's retraction cap, keeping no retraction", async () => {
     const w = await world();
     const { id, uri, item } = await featuring(w);
@@ -582,9 +528,6 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     expect(await itemActivities(w.t, item.id)).toEqual(["Add", "Remove"]);
   });
 
-  // 4-T6, refusals. Fails if the embedded match drops the actor test (the member's Delete naming another target would
-  // be recorded against its pending item), or if a Delete revokes by collection and member alone (another URI would
-  // revoke the accepted item).
   it("changes nothing for another account, another URI, another target or another host", async () => {
     const w = await world();
     const accepted = await featuring(w);
@@ -593,14 +536,10 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     const pending = await featuring(w);
     const neighbour = await mastodonActor(w.t.web, "neighbour");
     await followed(w.t, neighbour);
-    // Another account of the member's host deleting the member's authorization, embedded.
     await w.t.post(neighbour, { ...mastodonFeatureDelete(w.member, a, accepted.uri), actor: neighbour.uri });
-    // Another authorization of the member, of the accepted item's collection.
     await deleted(w, authorizationOf(w.member, 2), accepted.uri);
-    // An authorization naming another target, of the pending item's collection.
     const other = mastodonFeatureDelete(w.member, authorizationOf(w.member, 3), pending.uri);
     await w.t.post(w.member, { ...other, object: { ...(other.object as object), interactionTarget: neighbour.uri } });
-    // An authorization on another host.
     await w.t.post(
       w.member,
       mastodonFeatureDelete(w.member, "https://other.example/feature_authorizations/4", pending.uri),
@@ -610,10 +549,7 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     expect(await itemActivities(w.t, accepted.item.id)).toEqual(["Add"]);
   });
 
-  // D23: the first deletion before the member's answer is recorded on the item and as the member's retraction, a later
-  // one as the member's retraction (ID-7). The retraction outlives the row: after the owner removes the item and adds
-  // the member again, an Accept naming the first authorization ends the new item revoked. Fails if a later deletion
-  // replaces the recorded one, or if the first is kept on the row alone (the new item accepted with A, its Add sent).
+  // ID-7: the retraction outlives the row.
   it("records the first deletion of a pending item's authorization on the item, and a later one as a retraction", async () => {
     const w = await world();
     const { id, uri, item } = await featuring(w);
@@ -632,12 +568,6 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     expect(await itemActivities(w.t, again.id)).toEqual([]);
   });
 
-  // A Delete that reaches no item (by its bare URI, which names no accepted authorization) is kept as the member's
-  // retraction, which the Accept naming it and the check of it read: the Accept ends the item revoked without a fetch,
-  // and a check queued before the Delete ends it revoked though the member's cache still serves the authorization.
-  // Once the retraction expired, an Accept applies. Fails if the Accept does not read the retraction (R accepted, its
-  // Add sent), if the check's completion does not (B accepted, its Add sent), or if the Accept reads an expired
-  // retraction (S revoked).
   it("revokes at an Accept or a check of an authorization whose bare Delete came before it", async () => {
     const before = await world();
     const first = await featuring(before);
@@ -651,8 +581,7 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     expect(await itemOf(before, first.id)).toMatchObject({ state: REVOKED, approval_uri: null });
     expect(await itemActivities(before.t, first.item.id)).toEqual([]);
     expect(before.t.web.fetched.filter((url) => url === r)).toEqual([]);
-    // A retraction that expired (ID-7's 30 days) no longer decides the Accept, which applies as on Mastodon; the
-    // Accept's own sweep takes SWEEP_BATCH older expired retractions first, so S's is still stored when it is read.
+    // The Accept's own sweep takes SWEEP_BATCH older expired retractions first, so S's is still stored when read.
     const lapsed = await featuring(before);
     const s = authorizationOf(before.member, 2);
     await before.t.post(before.member, bareDelete(before.member, s));
@@ -676,7 +605,6 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     serve(meanwhile, b, second.uri);
     await meanwhile.t.post(meanwhile.member, answer(meanwhile.member, "Accept", second.item.activity_uri!, b));
     expect(await meanwhile.t.post(meanwhile.member, bareDelete(meanwhile.member, b))).toBe(202);
-    // The bare Delete names no accepted authorization: the item still awaits the check of B.
     expect(await itemOf(meanwhile, second.id)).toMatchObject({ state: PENDING, candidate_approval_uri: b });
     await checks(meanwhile);
     expect(meanwhile.t.web.fetched.filter((url) => url === b)).toEqual([b]);
@@ -688,9 +616,6 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
     expect(await itemActivities(meanwhile.t, second.item.id)).toEqual([]);
   });
 
-  // At MAX_RETRACTIONS_PER_ACTOR a later deletion cannot be kept as a retraction, so the pending item ends revoked: its
-  // Accept, and a check, would otherwise accept an authorization the member withdrew. Fails if the item stays pending
-  // at the cap (B, served from the cache, accepted with its Add).
   it("ends a pending item revoked at a later deletion it cannot keep, at the member's retraction cap", async () => {
     const w = await world();
     const { id, uri, item } = await featuring(w);
@@ -710,11 +635,6 @@ describe("a remote member's Delete of its feature authorization (D23)", () => {
 });
 
 describe("the delivery ring of an item check (D23)", () => {
-  // An Accept that follows a deletion of another of the member's authorizations queues a check of its result
-  // (collection-checks.ts). A check that matches accepts the item and records its Add, which the jobs round rings the
-  // deliveries for after the Worker's families; one that mismatches or fails transiently records nothing and rings for
-  // none. The collection syncs are cleared so that no other family records anything. Fails if the check family's
-  // deliveries wait for the delivery cron.
   for (const outcome of ["match", "mismatch", "transient"] as const) {
     it(`${outcome === "match" ? "rings" : "rings for none"} at a check that ends in a ${outcome}`, async () => {
       const w = await world();
@@ -756,8 +676,6 @@ describe("the delivery ring of an item check (D23)", () => {
     });
   }
 
-  // The check the Accept queues is due now, and only a jobs round runs it: the Accept rings the jobs queue once. One
-  // that accepts at once queues no check and rings for none. Fails if the Accept's check waits for the cron.
   it("rings the jobs queue at an Accept that queues a check, and not at one that queues none", async () => {
     const jobs = (w: World) =>
       w.t.queue.pending.filter((m) => (m.body as { kind: string }).kind === "inbound-jobs").map((m) => m.body);
@@ -784,10 +702,7 @@ describe("the delivery ring of an item check (D23)", () => {
 
 describe("the request an answer names (D23)", () => {
   // collection_items_activity is not unique: an import can give items of any collection the activity_uri of Kopje's
-  // request. The lookup reads at most two rows holding the id however many hold it (a witness growing under the same
-  // key, which the plan audit cannot see: 2 rows read for Kopje's item alone, at most 4 beside 1,000 others), and an id
-  // more than one row holds answers no request. Fails if the lookup reads every row holding the id (2,002 rows), or if
-  // it takes Kopje's item among several (the Accept accepts it).
+  // request; the plan audit cannot see the growth under the same key.
   it("reads at most two rows holding a request's id, and answers none that several rows hold", async () => {
     const w = await world();
     const { id, item } = await featuring(w);
@@ -808,8 +723,6 @@ describe("the request an answer names (D23)", () => {
 });
 
 describe("a pending remote member's removal (D23)", () => {
-  // The owner removing a pending remote item, directly or by blocking its member, sends nothing for it: no Add ever
-  // named it. Fails if the Remove is sent whatever the item's state (ANNOUNCED_SQL).
   it("sends no Remove for an item never announced, and one for an accepted item", async () => {
     const w = await world();
     const pending = await featuring(w);
@@ -825,14 +738,11 @@ describe("a pending remote member's removal (D23)", () => {
   });
 });
 
-// ---- Local accounts in remote collections (#1589's D24, PR 6: 6-T1 to 6-T4, 6-T6, 6-T9).
-
 type Owned = { t: Setup; owner: TestActor & { featuredCollections: string }; listed: ReturnType<typeof collection> };
 
 let owners = 0;
 
-// A remote Mastodon owner and one collection of its holding `items` (served at its id and listed), alice discoverable
-// so the owner may feature her (R45).
+// alice discoverable so the owner may feature her (R45).
 async function owned(items: unknown[] = []): Promise<Owned> {
   const t = await setup();
   await sql(t.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", ALICE);
@@ -845,14 +755,12 @@ async function owned(items: unknown[] = []): Promise<Owned> {
 const requestFor = (w: Owned, id?: string) => featureRequest(w.owner, ALICE_URI, w.listed.id, id);
 const authorization = (row: string) => `${ALICE_URI}/feature_authorizations/${row}`;
 
-// alice's answers (her Accepts, Rejects and Deletes), in record order.
 async function aliceAnswers(t: Setup) {
   return (await outbound(t, ALICE)).filter(({ activity }) =>
     ["Accept", "Reject", "Delete"].includes(String(activity.type)),
   );
 }
 
-// The status of a fetch of alice's authorization document for the row `row`.
 async function authorizationStatus(t: Setup, row: string): Promise<number> {
   const response = await t.request(`/ap/users/alice/feature_authorizations/${row}`, {
     headers: { accept: "application/activity+json" },
@@ -869,7 +777,7 @@ async function collectionIdOf(t: Setup, uri: string): Promise<string> {
   return (await sql<{ id: string }>(t.store, "SELECT id FROM collections WHERE uri = ?", uri))[0]!.id;
 }
 
-// The owner's Add (or Remove) of an item naming alice with the authorization `a`, as Mastodon 4.7.5 sends it (no id).
+// As Mastodon 4.7.5 sends it, with no id.
 function itemActivity(w: Owned, type: "Add" | "Remove", entry: unknown) {
   return {
     "@context": [...FEATURE_CONTEXT, { FeaturedItem: "https://w3id.org/fep/7aa9#FeaturedItem" }],
@@ -884,17 +792,14 @@ const notifications = (t: Setup) =>
   sql<{ type: string }>(t.store, "SELECT type FROM notifications WHERE account_id = ? ORDER BY id", ALICE);
 
 describe("a remote owner's feature request for a local account (D24)", () => {
-  // 6-T1. Fails if an answer names the row's stored request instead of the one answered (the owner ignores it), if a
-  // request for an accepted row is decided by the member's policy (a Reject would end the owner's live item,
-  // reject.rb:41-46; Mastodon re-checks its policy, feature_request.rb:14-18), if the row is queued for a check, or if
-  // a replay after the revoke is accepted.
+  // A Reject would end the owner's live item (reject.rb:41-46); Mastodon re-checks its policy
+  // (feature_request.rb:14-18).
   it("answers each request by the row's state, naming the request it answers, an accepted row with no policy check", async () => {
     const w = await owned();
     const r1 = requestFor(w);
     expect(await w.t.post(w.owner, r1)).toBe(202);
     const [row] = await localRows(w.t, ALICE);
     const a = authorization(row!.id);
-    // Answers are ordinary deliveries: no check, no wait.
     expect(row).toMatchObject({
       state: ACCEPTED,
       activity_uri: r1.id,
@@ -920,15 +825,12 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await notifications(w.t)).toEqual([{ type: "added_to_collection" }]);
     expect(await authorizationStatus(w.t, row!.id)).toBe(200);
 
-    // A repeat of the same request: the same Accept, one row, one notification.
     expect(await w.t.post(w.owner, r1)).toBe(202);
     sentAnswers = await aliceAnswers(w.t);
     expect(sentAnswers.map(({ activity }) => activity)).toEqual([accept(r1.id), accept(r1.id)]);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, activity_uri: r1.id }]);
     expect(await notifications(w.t)).toHaveLength(1);
 
-    // Another request while accepted: an Accept naming it with the same authorization, the row's request replaced and
-    // its uri cleared.
     await sql(
       w.t.store,
       "UPDATE collection_items SET uri = ? WHERE id = ?",
@@ -944,7 +846,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     ]);
     expect(await notifications(w.t)).toHaveLength(1);
 
-    // Consent withdrawn: the accepted row is the consent, so another request is accepted all the same.
     await sql(w.t.store, "UPDATE accounts SET discoverable = 0 WHERE id = ?", ALICE);
     const r3 = requestFor(w);
     expect(await w.t.post(w.owner, r3)).toBe(202);
@@ -953,7 +854,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: ACCEPTED, activity_uri: r3.id }]);
     expect(await authorizationStatus(w.t, row!.id)).toBe(200);
 
-    // After the member revoked (the row kept 24 hours), a delayed request is refused and the authorization stays gone.
     await sql(w.t.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", ALICE);
     expect(await revokeAs(w.t, await collectionIdOf(w.t, w.listed.id), row!.id)).toBe(200);
     expect(await authorizationStatus(w.t, row!.id)).toBe(404);
@@ -963,16 +863,13 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: REVOKED, activity_uri: r3.id }]);
     expect(await authorizationStatus(w.t, row!.id)).toBe(404);
 
-    // Once the cleanup deleted the retired row, a request is decided again.
     await sql(w.t.store, "DELETE FROM collection_items WHERE id = ?", row!.id);
     const r5 = requestFor(w);
     expect(await w.t.post(w.owner, r5)).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ state: ACCEPTED, activity_uri: r5.id }]);
   });
 
-  // R45 for a remote collection (#1589's D24): a local member's accepted row is shown to its member at once, and to
-  // anyone else only once the owner lists it. Fails without audience.ts collectionItemShownSql's listing arm (dave and
-  // an anonymous viewer see alice unlisted) or its member arm (alice cannot find the row she revokes).
+  // R45 for a remote collection.
   it("shows an unlisted row to its member alone, and to everyone once the owner lists it", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -987,7 +884,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await seen("alice")).toEqual([1, [ALICE]]);
     expect(await seen("dave")).toEqual([0, []]);
     expect(await seen(null)).toEqual([0, []]);
-    // The collection alice's added_to_collection notification presents holds her row too.
     const notified =
       await w.t.api<{ type: string; collection?: { items: { account_id?: string }[] } }[]>("/api/v1/notifications");
     expect(
@@ -1000,15 +896,12 @@ describe("a remote owner's feature request for a local account (D24)", () => {
         await w.t.api<{ collections: { id: string }[] }>(`/api/v1/accounts/${ALICE}/in_collections`)
       ).body.collections.map((c) => c.id),
     ).toEqual([id]);
-    // Listed by the owner's Add: shown to everyone.
     const listed = localItem(w.owner, ALICE_URI, authorization(row!.id));
     expect(await w.t.post(w.owner, itemActivity(w, "Add", listed))).toBe(202);
     expect(await seen("dave")).toEqual([1, [ALICE]]);
     expect(await seen(null)).toEqual([1, [ALICE]]);
   });
 
-  // 6-T2. Each fails if its test is removed: a refused account gets a row or an Accept; a foreign id is answered; a
-  // foreign instrument is fetched; a collection attributed to another actor is applied as the actor's.
   it("refuses a request by consent, and ignores a foreign id or an instrument not the actor's", async () => {
     const w = await owned();
     await sql(w.t.store, "UPDATE accounts SET discoverable = 0 WHERE id = ?", ALICE);
@@ -1021,20 +914,16 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     await sql(w.t.store, "UPDATE accounts SET discoverable = 1 WHERE id = ?", ALICE);
     const before = (await aliceAnswers(w.t)).length;
 
-    // An id on another host.
     expect(await w.t.post(w.owner, requestFor(w, `${OTHER}/requests/1`))).toBe(202);
-    // An instrument on another host: never fetched.
     const foreign = `${OTHER}/collections/1`;
     w.t.web.serve(foreign, { ...collection(w.owner, []), id: foreign, "@context": AS });
     expect(await w.t.post(w.owner, featureRequest(w.owner, ALICE_URI, foreign))).toBe(202);
     expect(w.t.web.fetched).not.toContain(foreign);
-    // A collection on the actor's host attributed to another actor.
     const someone = await mastodonActor(w.t.web, `someone${owners}`);
     const theirs = collection(someone, []);
     w.t.web.serve(theirs.id, { "@context": AS, ...theirs });
     expect(await w.t.post(w.owner, featureRequest(w.owner, ALICE_URI, theirs.id))).toBe(202);
     expect(w.t.web.fetched).toContain(theirs.id);
-    // An object that is no local account.
     expect(await w.t.post(w.owner, featureRequest(w.owner, `${ALICE_URI}x`, w.listed.id))).toBe(202);
 
     expect(await localRows(w.t, ALICE)).toEqual([]);
@@ -1043,8 +932,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await sql(w.t.store, "SELECT uri FROM collections WHERE local = 0")).toEqual([{ uri: w.listed.id }]);
   });
 
-  // 6-T3. Fails if the revoke's Delete is not LD-signed by the member's key, misses the owner or the member's
-  // followers, or the authorization is still served.
   it("revokes with the member's LD-signed Delete to the owner and the member's followers", async () => {
     const w = await owned();
     const fan = await mastodonActor(w.t.web, "fan", { origin: OTHER });
@@ -1066,7 +953,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
       object: { id: a, type: "FeatureAuthorization", interactingObject: w.listed.id, interactionTarget: ALICE_URI },
     });
     expect(signature).toMatchObject({ type: "RsaSignature2017", creator: `${ALICE_URI}#main-key` });
-    // The signature verifies against alice's key as her actor document serves it.
     const actor = await (
       await w.t.request("/ap/users/alice", { headers: { accept: "application/activity+json" } })
     ).json<Record<string, unknown>>();
@@ -1079,15 +965,12 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await authorizationStatus(w.t, row!.id)).toBe(404);
   });
 
-  // 6-T4. Fails if verification runs inline (the remote member's authorization is fetched within the request) or the
-  // request asks for a sync.
   it("fetches the instrument once and applies it, its remote members' items queued for their checks", async () => {
     const w = await owned();
     const member = await storedMember(w.t, "rm", OTHER);
     const entry = remoteItem(w.owner, member);
     w.listed.orderedItems = [entry];
     serveListing(w.t.web, w.owner, w.listed);
-    // The owner stored, its collections read before the request (none listed then).
     serveCollectionsEmpty(w);
     await followed(w.t, w.owner);
     await syncAll(w.t);
@@ -1095,7 +978,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     const from = w.t.web.fetched.length;
     w.t.queue.pending.length = 0;
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
-    // The remote member's check is due now, and only a jobs round runs it.
     expect(jobsRung(w.t.queue)).toBe(true);
     expect(w.t.web.fetched.slice(from).filter((url) => url === w.listed.id)).toHaveLength(1);
     expect(w.t.web.fetched).not.toContain(entry.featureAuthorization);
@@ -1108,20 +990,16 @@ describe("a remote owner's feature request for a local account (D24)", () => {
       { account_id: expect.any(String), state: PENDING, check_due_at: NOW },
       { account_id: ALICE, state: ACCEPTED, check_due_at: null },
     ]);
-    // Another request of the collection Kopje now holds queues no check, and asks for no jobs round.
     w.t.queue.pending.length = 0;
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ state: ACCEPTED }]);
     expect(jobsRung(w.t.queue)).toBe(false);
   });
 
-  // Fails if a fetched instrument is applied over the collection Kopje came to store while it was fetched (the stored
-  // one decides, as it is): the fetched listing's member and name would replace the stored ones.
   it("leaves a collection stored while its instrument was fetched as it is, the fetched listing unused", async () => {
     const w = await owned();
     const fetchedMember = await storedMember(w.t, "fm", OTHER);
     const storedMemberRow = await storedMember(w.t, "sm", OTHER);
-    // The instrument as the owner serves it when the fetch arrives: another member and another name.
     w.listed.orderedItems = [remoteItem(w.owner, fetchedMember)];
     w.listed.totalItems = 1;
     const fetchedDocument = { ...w.listed, name: "fetched" };
@@ -1131,7 +1009,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     const request = requestFor(w);
     const posting = w.t.post(w.owner, request);
     await held.reached;
-    // Meanwhile the owner's Add of the collection, as it is now, is stored.
     const pushed = { ...w.listed, name: "stored", orderedItems: [remoteItem(w.owner, storedMemberRow)] };
     expect(
       await w.t.post(w.owner, {
@@ -1147,7 +1024,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await sql(w.t.store, "SELECT name FROM collections WHERE uri = ?", w.listed.id)).toEqual([
       { name: "stored" },
     ]);
-    // The stored member's item and alice's accepted row; nothing of the fetched member's.
     expect(
       await sql(
         w.t.store,
@@ -1162,10 +1038,7 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     ]);
   });
 
-  // ID-7 for a collection (#1589's D21): the owner's Remove of its collection records the owner's retraction of it,
-  // whether Kopje holds it or not, so an instrument fetched before the Remove and applied after it stores nothing and
-  // grants nothing. Fails if the held branch records no retraction (the fetched instrument stores the collection again
-  // and accepts the request), or if the unheld one does not.
+  // ID-7 for a collection: the owner's Remove of it records the owner's retraction, whether Kopje holds it or not.
   for (const held of [true, false]) {
     it(`stores nothing from an instrument fetched before the owner's Remove of its collection${held ? ", held" : ""}`, async () => {
       const w = await owned();
@@ -1190,8 +1063,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     });
   }
 
-  // Fails if a held collection's Remove at the owner's retraction cap deletes it (the request it grants would then
-  // outlive a retraction never written), or if a retry once there is room does not delete it.
   it("answers a held collection's Remove 503 at the owner's retraction cap, leaving it stored, and deletes it on a retry", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1214,8 +1085,7 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await authorizationStatus(w.t, row!.id)).toBe(404);
   });
 
-  // Fails if the Remove's delete rests on the retraction it records rather than on its own mark: a stored creation time
-  // later than that retraction's expiry (an imported Store's, written by another clock) would refuse it.
+  // An imported Store's creation time, written by another clock, may be later than the retraction's expiry.
   it("deletes a held collection on its Remove whatever its stored creation time, leaving no mark", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1233,9 +1103,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await sql(w.t.store, "SELECT name FROM kopje_state WHERE name = 'collection_removal'")).toEqual([]);
   });
 
-  // Admission (#1589's D21): a request's instrument stores a new collection only while Kopje holds fewer than
-  // MAX_STORED_COLLECTIONS of the owner's. Fails if a request past them is ignored (the owner's item stays pending for
-  // good) or stores a collection or a row.
   it("refuses a request whose new instrument the owner's held collections leave no room for", async () => {
     const w = await owned();
     await followed(w.t, w.owner);
@@ -1258,16 +1125,11 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(
       (await aliceAnswers(w.t)).map(({ activity }) => [activity.type, activity.object, "result" in activity]),
     ).toEqual([["Reject", request.id, false]]);
-    // One held collection fewer: the same request is accepted.
     await sql(w.t.store, "DELETE FROM collections WHERE id = ?", `6${"1".padStart(17, "0")}`);
     expect(await w.t.post(w.owner, request)).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ state: ACCEPTED, activity_uri: request.id }]);
   });
 
-  // 6-T9. Fails if the envelope admits another type without an actor, or if the actor comes from anything but the
-  // verified signature.
-  // A spooled request's replay reads it as the inbox does (processInbox's "replay" mode: parseActivity with the
-  // stored request's signature key id). Fails if the replay reads it without that key id (incomplete, dropped).
   it("takes a spooled actor-less FeatureRequest as its signer's on its replay", async () => {
     const w = await owned();
     const maintenance = harness(w.t.store, { MAINTENANCE: "readonly" }, BUILD, {
@@ -1299,17 +1161,14 @@ describe("a remote owner's feature request for a local account (D24)", () => {
       expect(await parseActivity(bytes(other), {}, w.owner.keyId)).toMatchObject({ ok: false, reason: "incomplete" });
     }
 
-    // Unsigned: refused, no row.
     const unsigned = await w.t.request("/inbox", {
       method: "POST",
       headers: { "content-type": "application/activity+json" },
       body: JSON.stringify(r),
     });
     expect(unsigned.status).toBe(401);
-    // Signed by another actor's key (whose key id names that actor): its own request, on another host than its id.
     const other = await mastodonActor(w.t.web, "intruder", { origin: OTHER });
     expect(await w.t.post(other, r)).toBe(202);
-    // Naming the owner as its actor while signed by another: refused as today.
     expect(await w.t.post(other, { ...r, actor: w.owner.uri })).toBe(202);
     // Signed by a key whose id is a document of its own (GoToSocial's form): the actor that id names is not the key's
     // owner, so the request is refused rather than read as one relayed by the owner.
@@ -1322,7 +1181,6 @@ describe("a remote owner's feature request for a local account (D24)", () => {
     expect(await localRows(w.t, ALICE)).toEqual([]);
     expect(await aliceAnswers(w.t)).toEqual([]);
 
-    // Signed by the owner: processed with the owner as its actor.
     expect(await w.t.post(w.owner, r)).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ state: ACCEPTED, activity_uri: r.id }]);
     expect((await aliceAnswers(w.t)).map(({ activity }) => activity.type)).toEqual(["Accept"]);
@@ -1341,8 +1199,6 @@ function serveCollectionsEmpty(w: Owned): void {
   });
 }
 
-// The lane of alice's activities to `origin` holding `count` active rows (a Like's filler), and `others` active rows
-// in another lane of hers.
 async function filledLanes(t: Setup, origin: string, count: number, others = 0): Promise<void> {
   await sql(
     t.store,
@@ -1369,7 +1225,6 @@ async function filledLanes(t: Setup, origin: string, count: number, others = 0):
   }
 }
 
-// Every due delivery delivered (202), round after round, until none is due at NOW.
 async function deliverAll(t: Setup): Promise<void> {
   for (let round = 0; round < 10; round++) {
     const claim = await t.store.claimDeliveries(BUILD, { now: NOW, leaseToken: `all-${round}` });
@@ -1384,8 +1239,6 @@ async function deliverAll(t: Setup): Promise<void> {
   throw new Error("deliveries still due");
 }
 
-// Each copy of alice's answer of `a` (her unsigned Delete of it, not her signed revocation) that a delivery round
-// could still send, superseded or not, with its intent.
 async function answerCopies(t: Setup, a: string) {
   return (await aliceAnswers(t))
     .filter(({ activity }) => activity.type === "Delete" && activity.id === `${a}#delete` && !("signature" in activity))
@@ -1407,11 +1260,8 @@ const activeIn = async (t: Setup, lane: string) =>
   )[0]!.n;
 
 describe("the answers to an owner's listing of a local member (D24)", () => {
-  // 6-T6. Fails if the answer is sent while the row is accepted, if a retraction suppresses it, if the Remove deletes
-  // the row, or if the unsigned Delete reaches anyone but the owner's personal inbox or differs from the signed one.
   it("answers an Add of an authorization not served with the member's Delete to the owner alone", async () => {
     const w = await owned();
-    // A follower of alice on the owner's server: the answer never takes its shared inbox.
     const fan = await mastodonActor(w.t.web, "fan2");
     await followed(w.t, fan, DAVE);
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1419,13 +1269,11 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     const a = authorization(row!.id);
     const deletes = async () => (await aliceAnswers(w.t)).filter(({ activity }) => activity.type === "Delete");
 
-    // An Add of the authorization Kopje serves: the row's uri set, nothing sent, nothing queued.
     const served = localItem(w.owner, ALICE_URI, a);
     expect(await w.t.post(w.owner, itemActivity(w, "Add", served))).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, uri: served.id, check_due_at: null }]);
     expect(await deletes()).toEqual([]);
 
-    // An Add naming an authorization of no row: an ordinary Delete of it, once per Add.
     const unknown = authorization("999999999999999999");
     const stray = localItem(w.owner, ALICE_URI, unknown);
     expect(await w.t.post(w.owner, itemActivity(w, "Add", stray))).toBe(202);
@@ -1452,13 +1300,8 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
       ],
     ]);
     expect(await sql(w.t.store, "SELECT 1 FROM collection_items WHERE uri = ?", stray.id)).toEqual([]);
-    // The owner's actor has a shared inbox (`${origin}/inbox`), which alice's follower shares; the Delete's `to` names
-    // only the public, so the owner is its silent recipient, whose copy takes its own inbox (deliveries.ts placement)
-    // whether or not the answer asks for it (OutboundOptions.personalInbox, which keeps it there should the body name
-    // the owner).
+    // The Delete's `to` names only the public, so the owner is its silent recipient, whose copy takes its own inbox.
 
-    // The member revokes; an Add naming the revoked authorization, after the owner's Remove of that item retracted it,
-    // is answered all the same: a retraction, to the owner alone.
     expect(await revokeAs(w.t, await collectionIdOf(w.t, w.listed.id), row!.id)).toBe(200);
     const revokeDelete = (await deletes()).at(-1)!;
     const late = localItem(w.owner, ALICE_URI, a);
@@ -1471,12 +1314,9 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect(answer.activity).toEqual(unsignedRevoke);
     expect([revokeDelete.immutable, answer.immutable]).toEqual([true, true]);
     expect([answer.retracts, answer.deliveries.map((d) => d.inbox)]).toEqual([1, [`${w.owner.uri}/inbox`]]);
-    // The revoke's own Delete still goes to the owner and the follower: the answer supersedes no copy of it.
     expect((await aliceAnswers(w.t)).find(({ id }) => id === revokeDelete.id)!.superseded).toBe(0);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: REVOKED }]);
 
-    // The owner's Remove of the item alice's row is listed as: the row hidden, not deleted, the item retracted, and one
-    // sync of the owner requested, which the request rings the jobs queue for.
     await sql(w.t.store, "DELETE FROM collection_syncs");
     w.t.queue.pending.length = 0;
     const removed = localItem(w.owner, ALICE_URI, a);
@@ -1495,10 +1335,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     ).toEqual([{ x: 1 }]);
   });
 
-  // #1589's D21 and D24: an item's Remove hides an accepted row and never deletes it (a re-accept may have replaced the
-  // item while the authorization stands), an Add of a retracted item is refused, and a read lists it whatever the
-  // retractions. Fails if the Remove deletes the row (the next Add is answered with alice's Delete), or if a read
-  // honours the item's retraction.
   it("keeps an accepted row through Add(I1), Remove(I1) and Add(I2), and a read lists I1 its retraction blocked", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1512,7 +1348,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     // The removed item added again: refused by its retraction (ID-7).
     expect(await w.t.post(w.owner, itemActivity(w, "Add", first))).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, uri: null }]);
-    // A read of the owner's collections listing it: shown.
     w.listed.orderedItems = [first];
     w.listed.totalItems = 1;
     serveListing(w.t.web, w.owner, w.listed);
@@ -1520,7 +1355,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     await requestSync(w.t, ownerId);
     await syncAll(w.t, w.t.web.loader, NOW + 60_000);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: ACCEPTED, uri: first.id }]);
-    // Another item of the same authorization: the row's uri moves to it.
     const second = localItem(w.owner, ALICE_URI, a);
     expect(await w.t.post(w.owner, itemActivity(w, "Add", second))).toBe(202);
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: ACCEPTED, uri: second.id }]);
@@ -1528,9 +1362,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect(await authorizationStatus(w.t, row!.id)).toBe(200);
   });
 
-  // An Add whose item cannot be one of the collection's (an item on another origin) names no one: it
-  // moves no row's uri and is answered with nothing. Fails if such an Add takes the row (its uri becomes the foreign
-  // item) or is answered with alice's Delete.
   it("takes no Add of an item on another origin naming the member, its authorization served or not", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1548,9 +1379,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect((await aliceAnswers(w.t)).map(({ activity }) => activity.type)).toEqual(["Accept"]);
   });
 
-  // An Add naming the served authorization under an item uri another row holds (here a remote member's
-  // item of the same collection) names no row of a local member: nothing is applied and the row keeps its item. Fails if
-  // the Add is taken as listing the row ('item-listed').
   it("takes no Add naming the member under an item uri another row holds", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1572,24 +1400,19 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
       });
     expect(await add(held.id)).toMatchObject({ applied: false, reason: "not-applied" });
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: ACCEPTED, uri: first.id, position: 1 }]);
-    // The guarded branch: the same Add under a uri no row holds lists the row.
     const free = localItem(w.owner, ALICE_URI, a);
     expect(await add(free.id)).toMatchObject({ applied: true, reason: "item-listed" });
     expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, uri: free.id }]);
   });
 
-  // 6-T6 with a second owner. Fails if another owner's listing of the authorization Kopje serves for this owner's
-  // collection is answered with alice's Delete: a Mastodon server applies a Delete of a feature authorization to its
-  // own collection's item by the authorization and the signer alone (delete.rb:80), so that Delete, sent to another
-  // owner on this owner's server, would revoke alice's membership here. Fails too if the answer once she revoked it is
-  // a retraction, which admission never refuses.
+  // A Mastodon server applies a Delete of a feature authorization to its own collection's item by the authorization
+  // and the signer alone (delete.rb:80), so a Delete to another owner there would revoke alice's membership here.
   for (const kind of ["Add", "Update"] as const) {
     it(`sends no Delete for another owner's ${kind} listing an authorization served in this owner's collection`, async () => {
       const w = await owned();
       expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
       const [row] = await localRows(w.t, ALICE);
       const a = authorization(row!.id);
-      // Another owner on the same server, with a collection of its own stored.
       const other = await featuredOwner(w.t.web, `owner${++owners}`, COLLECTIONS_ONLY);
       const theirs = collection(other, []);
       serveListing(w.t.web, other, theirs);
@@ -1616,9 +1439,7 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
       expect(await localRows(w.t, ALICE)).toMatchObject([{ id: row!.id, state: ACCEPTED }]);
       expect(await authorizationStatus(w.t, row!.id)).toBe(200);
 
-      // Once alice revokes it, Kopje serves it nowhere: the other owner's listing of it is answered, to that owner
-      // alone, as new work under RES-4's caps (a retraction, never refused, is the row's own owner's alone: any number
-      // of accounts may list the authorization).
+      // RES-4: once alice revokes it, another owner's listing is answered as new work under its caps.
       expect(await revokeAs(w.t, await collectionIdOf(w.t, w.listed.id), row!.id)).toBe(200);
       const before = (await deletes()).length;
       await lists(2);
@@ -1632,10 +1453,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     });
   }
 
-  // 6-T6's caps. Fails if an answer of no row is admitted as a retraction (the lane passes 500), if an answer for a
-  // revoked row is refused at the cap (Kopje revoked, the owner accepted), if a repeated Add queues a second sendable
-  // copy while the first still waits (the lane grows past every cap with the owner's Adds), or if a copy already in
-  // flight stands for the next Add's answer (its POST may have preceded the owner's acceptance).
   it("admits an answer of no row under RES-4's caps, and one of a revoked row as a retraction past them", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1647,7 +1464,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
       expect(await w.t.post(w.owner, itemActivity(w, "Add", localItem(w.owner, ALICE_URI, a)))).toBe(202);
       return (await aliceAnswers(w.t)).at(-1)!;
     };
-    // The lane full: an answer of no row is written gave_up 'backlog full', the lane unchanged.
     const stray = await added(authorization("999999999999999998"));
     expect([stray.retracts, stray.deliveries]).toEqual([
       0,
@@ -1655,10 +1471,8 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     ]);
     expect(await activeIn(w.t, MASTODON)).toBe(lane);
 
-    // The revoked row's authorization: admitted as a retraction, one copy to send however many Adds name it.
     const first = await added(authorization(row!.id));
     expect([first.retracts, first.deliveries.map((d) => d.state)]).toEqual([1, ["queued"]]);
-    // Every copy of the answer that a delivery round could still send, superseded or not.
     const sendable = async () =>
       (await aliceAnswers(w.t))
         .filter(
@@ -1671,7 +1485,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     await added(authorization(row!.id));
     await added(authorization(row!.id));
     expect(await sendable()).toEqual([{ inbox: `${w.owner.uri}/inbox`, state: "queued", error: null }]);
-    // Once that copy is in flight, the next Add is answered again, behind it.
     await sql(
       w.t.store,
       `UPDATE deliveries SET state = 'leased', lease_token = 'in-flight' WHERE activity_id = ?`,
@@ -1681,11 +1494,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect((await sendable()).map((d) => d.state)).toEqual(["leased", "queued"]);
   });
 
-  // An answer leased when the next listing records another is superseded by
-  // it, and is dropped instead of being POSTed again, at its failure, at its lease's expiry and at its confirmation;
-  // the later answer, behind it in the lane, is promoted; a failed POST counts toward its host first.
-  // Fails if a superseded answer is retried, claimed again or sent (two copies of one answer to send), or if its
-  // 503 leaves the host's day uncounted.
   for (const end of ["failure", "lease expiry", "confirmation"] as const) {
     it(`drops a leased answer the next listing's answer superseded, at its ${end}`, async () => {
       const w = await owned();
@@ -1732,9 +1540,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     });
   }
 
-  // A read of the owner's collections that answers a listing with alice's Delete rings for its
-  // delivery in the same jobs round (jobsRound rings for the Worker families' deliveries after them). Fails if the
-  // answer waits for the delivery cron.
   it("rings for the Delete a read of the owner's collections records", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1757,9 +1562,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect(w.t.queue.pending.map((m) => m.body)).toContainEqual({ kind: "deliver" });
   });
 
-  // The read's Delete commits before the family's next claim, which throws; the jobs round still rings
-  // for it, and a Store refusal still ends the round (no jobs message). Fails if the family's error boundary drops what
-  // its committed calls recorded (the answer waits for the delivery cron).
   for (const failure of ["an error", "a Store refusal"] as const) {
     it(`rings for the Delete a read recorded when the family's next claim fails with ${failure}`, async () => {
       const w = await owned();
@@ -1803,9 +1605,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     });
   }
 
-  // An answer goes to the owner's inbox as the owner's account names it when the listing is answered.
-  // Fails if an answer waiting for the inbox the owner had before a refresh of its actor stands for the answer to the
-  // new one (nothing reaches the new inbox), or if both wait (two copies of one answer to send).
   it("answers at the owner's new inbox after a refresh, replacing the answer waiting for the old one", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1818,7 +1617,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     await add();
     const old = await answerCopies(w.t, a);
     expect(old.map((c) => [c.inbox, c.state])).toEqual([[`${w.owner.uri}/inbox`, "pending"]]);
-    // The owner's Update of its actor, whose document names a new inbox.
     const inbox = `${w.owner.uri}/inbox2`;
     w.t.web.serve(w.owner.uri, { ...w.owner.document, inbox });
     const update = {
@@ -1835,15 +1633,10 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     await add();
     const fresh = await answerCopies(w.t, a);
     expect(fresh.map((c) => [c.inbox, c.state])).toEqual([[inbox, "pending"]]);
-    // Another listing: the answer waiting for the new inbox stands for it.
     await add();
     expect(await answerCopies(w.t, a)).toEqual(fresh);
   });
 
-  // An answer whose target is not expanded yet (still in its intent's chunk) waits as a queued one
-  // does: it stands for the next listing's answer to the same inbox, and an answer to the owner's new inbox replaces
-  // it. Fails if the gate ignores a waiting target (two answers to send), or if the replacement leaves it (a copy to
-  // the old inbox).
   it("counts and replaces an answer whose target is not expanded yet", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);
@@ -1853,7 +1646,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     const a = authorization(row!.id);
     const add = async () =>
       expect(await w.t.post(w.owner, itemActivity(w, "Add", localItem(w.owner, ALICE_URI, a)))).toBe(202);
-    // The answers recorded, read without expanding anything.
     const intents = () =>
       sql<{ id: number }>(
         w.t.store,
@@ -1862,7 +1654,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
         `${a}#delete`,
       );
     await add();
-    // Its row taken back into its target, as an expansion step that ran out of rows leaves it.
     const [first] = await intents();
     const [taken] = await sql<{ inbox: string; addressee: string; accounts: string; domains: string }>(
       w.t.store,
@@ -1883,12 +1674,10 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
       JSON.stringify([target]),
     );
     await add();
-    // Nothing recorded: the target still waits, unexpanded (an answer recorded would have been expanded at once).
     expect(await intents()).toEqual([first]);
     expect(await sql(w.t.store, "SELECT activity_id FROM outbound_targets WHERE activity_id = ?", first!.id)).toEqual([
       { activity_id: first!.id },
     ]);
-    // The owner's new inbox: the waiting target is replaced.
     const inbox = `${w.owner.uri}/inbox2`;
     w.t.web.serve(w.owner.uri, { ...w.owner.document, inbox });
     const update = {
@@ -1904,12 +1693,7 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     expect((await answerCopies(w.t, a)).map((c) => [c.inbox, c.state])).toEqual([[inbox, "pending"]]);
   });
 
-  // Code reviews r3 and r4 (RES-7): the latest retraction answer of a subject is one probe of
-  // outbound_activities_unsuperseded_retractions (migration 0119_answer_retractions), at the coalescing gate, at the
-  // cancellation's lookup and at its supersession by the new answer, however many ordinary answers of the subject are
-  // unsuperseded below it, with statistics taken before they were added. Fails if any of the three walks the subject's
-  // unsuperseded range, reading those answers (the supersession through outbound_activities_unsuperseded, as for every
-  // other retraction, read and wrote each of them).
+  // RES-7: the latest retraction answer of a subject is one probe of outbound_activities_unsuperseded_retractions.
   it("reads and supersedes the latest retraction answer of a subject in one probe, beside any number of its ordinary answers", async () => {
     const lookups = async (ordinary: number) => {
       const w = await owned();
@@ -1918,8 +1702,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
       expect(await revokeAs(w.t, await collectionIdOf(w.t, w.listed.id), row!.id)).toBe(200);
       await deliverAll(w.t);
       const a = authorization(row!.id);
-      // The answer, recorded above the ids the ordinary ones take below it, then claimed: in flight, it stands for no
-      // listing, so the next answer is looked up at the gate and then at the cancellation.
       await sql(w.t.store, "UPDATE sqlite_sequence SET seq = seq + 100000 WHERE name = 'outbound_activities'");
       expect(await w.t.post(w.owner, itemActivity(w, "Add", localItem(w.owner, ALICE_URI, a)))).toBe(202);
       const [latest] = await sql<{ id: string }>(
@@ -1952,7 +1734,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
           expect(answerUnserved(db, { id: ownerId }, w.listed.id, localListing(db, ALICE_URI, a)!, NOW)).toBe(true);
         });
       });
-      // A new answer recorded, superseding the one in flight; the ordinary ones keep their course.
       expect(
         await sql(
           w.t.store,
@@ -1988,8 +1769,6 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     ]);
   });
 
-  // D25: a local block revokes alice's item in the blocked owner's collection with her Delete, unsigned, to the owner's
-  // personal inbox alone. Fails if it is sent to the member's followers or the owner's shared inbox.
   it("sends the block's Delete to the owner's personal inbox alone", async () => {
     const w = await owned();
     const fan = await mastodonActor(w.t.web, "fan3");
@@ -2017,9 +1796,7 @@ describe("the answers to an owner's listing of a local member (D24)", () => {
     ]);
   });
 
-  // D25 through a Move: Mastodon's MoveWorker carries a local block of the source to the target by BlockService,
-  // which ends the blocker's memberships in the target's collections. Fails if the carried block leaves alice's grant
-  // in the target's collection standing (its Delete not sent, the target's next request accepted).
+  // Mastodon's MoveWorker carries a local block of the source to the target by BlockService.
   it("ends alice's membership of the Move target's collection when the Move carries her block to it", async () => {
     const w = await owned();
     expect(await w.t.post(w.owner, requestFor(w))).toBe(202);

@@ -5,9 +5,8 @@ import { apiHarness, bearer, login, sql } from "./api-helpers";
 import { BUILD } from "./helpers";
 import { ADMIN_AUD, ADMIN_EMAIL, dumpViaRpc, importViaRpc, setAccess, splitDump } from "./ops-helpers";
 
-// The cutover end to end: a synthetic legacy export (level 0039) converted by the CLI code in the global setup
-// (test-node/cutover-global-setup.ts) is imported into a real Store, served through the API, and then checked against
-// expectations computed independently from the legacy export (DATA-12). The fixture's domain is the harness's.
+// The cutover end to end (DATA-12): a synthetic legacy export converted in test-node/cutover-global-setup.ts,
+// imported, served, and checked against expectations computed independently from the export.
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -23,10 +22,8 @@ async function imported(fixture: "cutover" | "cutoverHosts" = "cutover") {
   return { ...(await importedDump(dump)), expected };
 }
 
-// `dump` imported into a fresh Store and published.
 async function importedDump(dump: string) {
   const h = await apiHarness();
-  // The /admin Access binding on the harness's own team, so the import and the sign-ins share one team.
   await setAccess(h.store, { access_team_domain: h.team.teamDomain });
   const authority = {
     kind: "access",
@@ -48,7 +45,6 @@ describe("cutover import of a converted legacy export", () => {
     const header = splitDump(dump).header as { tables: unknown; migrations: unknown };
     expect(header.tables).toEqual((await h.store.catalog(BUILD)).tables);
 
-    // The Store's own dump after the import, checked against the legacy export.
     const { text } = await dumpViaRpc(h.store);
     const result = await compareConversion(expected, actualFromDump(text));
     const failing = Object.entries(result.categories).filter(([, c]) => c.missing + c.extra + c.changed > 0);
@@ -57,8 +53,6 @@ describe("cutover import of a converted legacy export", () => {
     expect(result.categories.statuses?.expected).toBeGreaterThan(5);
   });
 
-  // Legacy has no custom emoji: a conversion writes no snapshot and no local emoji, and the check fails on any, by
-  // table, a boost's too.
   it("fails the check on a converted row holding an emoji snapshot, counting them by table", async () => {
     const { h, expected } = await imported();
     const { text: clean } = await dumpViaRpc(h.store);
@@ -77,7 +71,6 @@ describe("cutover import of a converted legacy export", () => {
       snapshot,
     );
     await sql(h.store, "UPDATE status_edits SET emojis = ? WHERE id = (SELECT min(id) FROM status_edits)", snapshot);
-    // A local custom emoji (migration 0055_local_custom_emojis), which legacy never has.
     await sql(
       h.store,
       `INSERT INTO media_attachments (id, account_id, type, url, file_token, content_type, meta, processed)
@@ -94,7 +87,6 @@ describe("cutover import of a converted legacy export", () => {
     expect(result.result).toBe("FAIL");
     expect(result.emojis).toEqual({ accounts: 1, statuses: 2, status_edits: 1, custom_emojis: 1 });
     expect(result.categories.emojis).toMatchObject({ expected: 0, extra: 4 });
-    // Nothing else differs but the emoji's image, a media row of its own.
     const failing = Object.entries(result.categories).filter(([, c]) => c.missing + c.extra + c.changed > 0);
     expect(failing.map(([name]) => name)).toEqual(["media_files", "emojis"]);
     expect(result.categories.media_files).toMatchObject({ extra: 1, missing: 0, changed: 0 });
@@ -115,12 +107,10 @@ describe("cutover import of a converted legacy export", () => {
     expect(me.statuses_count).toBe(7);
     expect(me.source).toMatchObject({ privacy: "unlisted", sensitive: true, language: "ja" });
 
-    // Bob's legacy UUID still resolves (accounts.legacy_id), to his new id.
     const bob = await get("/api/v1/accounts/7b0c6c1e-2f43-4c43-9f6e-1d7d0c7f2a10");
     expect(bob).toMatchObject({ username: "Bob", locked: true });
     expect(bob.id).toMatch(/^\d{18}$/);
 
-    // Relationships, including an accepted follow with no Follow record and a pending one.
     const remote = await sql<{ id: string; uri: string }>(
       h.store,
       "SELECT id, uri FROM accounts WHERE uri IN ('https://remote.example/users/r0', 'https://remote.example/users/r1', 'https://remote.example/users/r2') ORDER BY uri",
@@ -132,10 +122,8 @@ describe("cutover import of a converted legacy export", () => {
       [false, true, false],
       [false, false, true],
     ]);
-    // show_reblogs=0 of the legacy follow is kept.
     expect(relationships[0]?.showing_reblogs).toBe(false);
 
-    // A status by a legacy UUID; its history has both versions; the DM stays private to its audience.
     const unlisted = await get("/api/v1/statuses/d9a3c8e0-7f1b-4c2a-a4d3-8f3e2b1c0d55");
     expect(unlisted).toMatchObject({ visibility: "unlisted", spoiler_text: "CW: spoilers", sensitive: true });
     const [edited] = await sql<{ id: string }>(
@@ -151,7 +139,6 @@ describe("cutover import of a converted legacy export", () => {
     expect(await get(`/api/v1/statuses/${dm?.id ?? ""}`)).toMatchObject({ visibility: "direct" });
     expect((await h.request(`/api/v1/statuses/${dm?.id ?? ""}`)).status).toBe(404);
 
-    // The home timeline holds the converted statuses; media keeps its old URLs.
     const home = await get("/api/v1/timelines/home");
     expect(home.length).toBeGreaterThan(3);
     const [withMedia] = await sql<{ id: string }>(
@@ -164,14 +151,12 @@ describe("cutover import of a converted legacy export", () => {
         type: "image",
         url: "https://images.example/media/image-1/usercontent",
         description: "a wildebeest",
-        // A converted local attachment shows no remote URLs, whether or not it kept a file token.
         remote_url: null,
         preview_remote_url: null,
         blurhash: null,
       }),
     ]);
-    // Regression witness: a converted remote attachment, of a remote owner and without a file token, derives its
-    // remote_url from its url (MEDIA_COLUMN_MAP remote), as Mastodon's remote media.
+    // remote_url derives from url (MEDIA_COLUMN_MAP remote), as Mastodon's remote media.
     const converted = await sql<{ status_id: string; url: string; file_token: string | null; domain: string | null }>(
       h.store,
       `SELECT m.status_id, m.url, m.file_token, a.domain FROM media_attachments m JOIN accounts a ON a.id = m.account_id
@@ -192,7 +177,7 @@ describe("cutover import of a converted legacy export", () => {
     );
     expect(clip).toMatchObject({ remote_url: "https://files.remote.example/m/1.mp4", blurhash: null });
     // Its Hashtag and legacy's recorded names, as Kopje names them: number signs dropped, and the recorded
-    // U+1100 U+0301 U+1161, which one pass leaves as U+1100 U+1161, under its fixed point U+AC00 (#1257).
+    // U+1100 U+0301 U+1161, which one pass leaves as U+1100 U+1161, under its fixed point U+AC00.
     expect(status.tags).toEqual([
       expect.objectContaining({ name: "foo" }),
       expect.objectContaining({ name: "hash" }),
@@ -235,13 +220,11 @@ describe("cutover import of a converted legacy export", () => {
           `%${content}%`,
         )
       )[0];
-    // A public remote status: its old proxy moves to the original.
     const remote = await alias("こんにちは");
     const moved = await h.request(`/ap/o/${remote?.legacy_ap_o ?? ""}`, AP);
     expect(moved.status).toBe(301);
     expect(moved.headers.get("location")).toBe(remote?.uri);
     expect((await h.request(`/ap/o/${remote?.legacy_ap_o ?? ""}`)).status).toBe(301);
-    // A remote DM and an unknown id answer the same 404.
     const dm = await alias("a DM to alice");
     expect(dm?.legacy_ap_o).toMatch(/^0f0f0f0f-/);
     const hidden = await h.request(`/ap/o/${dm?.legacy_ap_o ?? ""}`, AP);
@@ -249,7 +232,6 @@ describe("cutover import of a converted legacy export", () => {
     expect([hidden.status, unknown.status]).toEqual([404, 404]);
     expect(await hidden.text()).toBe(await unknown.text());
 
-    // A local image attached to a public status is its Image document; an unattached one is not found.
     const images = await sql<{ legacy_ap_o: string; attached: number }>(
       h.store,
       `SELECT m.legacy_ap_o, m.status_id IS NOT NULL AS attached FROM media_attachments m
@@ -268,7 +250,6 @@ describe("cutover import of a converted legacy export", () => {
       name: "a wildebeest",
     });
     expect((await h.request(`/ap/o/${images[images.length - 1]?.legacy_ap_o ?? ""}`, AP)).status).toBe(404);
-    // An image attached to a followers-only status is not served either.
     const [hiddenRow] = await sql<{ legacy_ap_o: string }>(
       h.store,
       "SELECT m.legacy_ap_o FROM media_attachments m JOIN statuses s ON s.id = m.status_id WHERE s.visibility = 'private'",
@@ -290,10 +271,8 @@ describe("cutover import of a converted legacy export", () => {
     );
     const [reply] = await sql<{ id: string }>(h.store, "SELECT id FROM statuses WHERE content LIKE '%Bob answers%'");
     const id = status?.id ?? "";
-    // The status mentions Bob, but the mention grants nothing: no recipient rows.
     expect(await sql(h.store, "SELECT 1 FROM status_mentions WHERE status_id = ?", id)).toEqual([]);
 
-    // Bob follows alice: he reads it directly, in his reply's context, through a bookmark and a notification.
     expect((await request(`/api/v1/statuses/${id}`)).status).toBe(200);
     expect((await request(`/api/v1/statuses/${id}/bookmark`, { method: "POST" })).status).toBe(200);
     const reads = async () => ({
@@ -310,7 +289,6 @@ describe("cutover import of a converted legacy export", () => {
     });
     expect(await reads()).toEqual({ status: 200, context: [id], bookmarks: [id], notifications: [id] });
 
-    // After unfollowing, legacy's isVisible would deny him; so does Kopje, everywhere.
     expect((await request(`/api/v1/accounts/${status?.account_id ?? ""}/unfollow`, { method: "POST" })).status).toBe(
       200,
     );
@@ -342,11 +320,8 @@ describe("cutover import of a converted legacy export", () => {
   });
 });
 
-// Remote actors whose ids spell their host with a port, capitals, Unicode or trailing dots (test-node/legacy-fixture.ts
-// hostSpellings), converted, imported, dumped and imported again (docs/cutover.md, "Remote domains with a port or
-// trailing dots"): the Store keeps each converted domain, id and reserved username byte for byte through the round
-// trip and its dump passes the independent check; a domain an earlier converter wrote is kept the same way, and the
-// check, which reads the stored column as it is, reports it.
+// Remote actors whose ids spell their host with a port, capitals, Unicode or trailing dots (docs/cutover.md,
+// "Remote domains with a port or trailing dots"), kept byte for byte through a dump round trip.
 describe("cutover import of actors whose ids spell their host otherwise", () => {
   const spelled = (store: Parameters<typeof sql>[0]) =>
     sql<{ uri: string; username: string; domain: string }>(

@@ -11,9 +11,8 @@ import { NOW } from "./app-helpers";
 import { BUILD, runStoreJobs } from "./helpers";
 import { community, getJson, post, remoteAccount, type User } from "./status-helpers";
 
-// Clearing notifications and dismissing a group (Mastodon's delete_all and destroy_all) are bounded: the request
-// records the highest id removed, R15 hides everything at or below it from every read at once, and the rows go in
-// batches, the first in the request and the rest in the inbound job rounds.
+// Clearing notifications and dismissing a group are bounded: the request records the highest id removed, which R15
+// hides from every read at once, and the rows go in batches.
 
 const HOUR = 3_600_000;
 const BUCKET = Math.floor(NOW / HOUR);
@@ -27,8 +26,6 @@ const notifyAt = writeOperation<
   void
 >((db, input) => notify(db, input));
 
-// Alice's status favourited by FAVOURITES remote accounts, in one group, and followed by the first FOLLOWS of them,
-// with a filtered follow request from the next one, all as notify would have written them.
 async function scene(favouritesCount = FAVOURITES) {
   const h = await community(["alice"]);
   const { alice } = h.users;
@@ -73,8 +70,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// What every reader of alice's notifications shows her: v1 (also with filtered ones, and of one sender), one
-// notification by id, the grouped list, the favourites' group and its accounts, and both unread counts.
 async function readers(h: ApiHarness, alice: User, favourites: string, oneId: string) {
   const length = async (path: string) => {
     const { status, body } = await getJson<unknown[]>(h, path, alice.token);
@@ -106,7 +101,6 @@ async function readers(h: ApiHarness, alice: User, favourites: string, oneId: st
   };
 }
 
-// The one row a query returns.
 async function one<T>(rows: Promise<T[]>): Promise<T> {
   const [row] = await rows;
   if (row === undefined) {
@@ -127,7 +121,6 @@ async function pending(h: ApiHarness) {
   );
 }
 
-// Runs the inbound job rounds until none is pending; returns how many ran.
 async function rounds(h: ApiHarness): Promise<number> {
   let ran = 0;
   for (;;) {
@@ -148,20 +141,17 @@ describe("clearing notifications", () => {
   it("hides every notification from every reader at once, and the rounds delete them", async () => {
     const { h, alice, status, favourites } = await scene();
     const { id: newest } = await one(sql<{ id: number }>(h.store, "SELECT max(id) AS id FROM notifications"));
-    // The oldest notification, which the request leaves for the rounds: read by id, it must be hidden by the mark.
     const { id: oneId } = await one(sql<{ id: number }>(h.store, "SELECT min(id) AS id FROM notifications"));
     const before = await readers(h, alice, favourites, String(oneId));
     expect(before).toMatchObject({ v1: 80, filtered: 80, sender: 2, one: [200, 200], group: 400, accounts: 80 });
     const total = FAVOURITES + FOLLOWS + 1;
     const response = await clear(h, alice);
     expect({ status: response.status, body: await response.json() }).toEqual({ status: 200, body: {} });
-    // The request deleted its batches, newest first; the rest is still stored, and hidden.
     expect(await count(h)).toBe(total - IN_REQUEST);
     expect(await pending(h)).toEqual([{ kind: "clear", account_id: alice.id, group_key: null, max_id: newest }]);
     expect(await count(h, "id = ?", oneId)).toBe(1);
     const gone = { v1: 0, filtered: 0, sender: 0, one: [404, 404], grouped: [], group: 404, accounts: 0, unread: 0 };
     expect(await readers(h, alice, favourites, String(oneId))).toEqual({ ...gone, unreadGroups: 0 });
-    // A notification written after the clear shows, in a group of its own kind (the cleared one is not joined).
     await runInDurableObject(h.store, (_instance, state) =>
       notifyAt.run(state.storage.sql, {
         recipientId: alice.id,
@@ -181,7 +171,6 @@ describe("clearing notifications", () => {
   }, 120_000);
 
   it("raises the mark with a second clear, before the first is done", async () => {
-    // More than both requests delete.
     const favourites = 2 * IN_REQUEST + 600;
     const { h, alice } = await scene(favourites);
     await clear(h, alice);
@@ -217,7 +206,6 @@ describe("clearing notifications", () => {
     expect((await clear(h, bob)).status).toBe(200);
     expect(await pending(h)).toEqual([]);
     expect((await getJson<unknown[]>(h, "/api/v1/notifications", alice.token)).body).toHaveLength(1);
-    // Alice's one notification goes in the request, and the clear with it.
     expect((await clear(h, alice)).status).toBe(200);
     expect(await count(h)).toBe(0);
     expect(await pending(h)).toEqual([]);
@@ -228,7 +216,6 @@ describe("clearing notifications", () => {
     const { alice } = h.users;
     const bob = await remoteAccount(h.store, "bob");
     const { uri } = await one(sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", bob));
-    // Bob's direct statuses mentioning alice, each with its notification, more than the request deletes.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -246,7 +233,6 @@ describe("clearing notifications", () => {
     );
     await clear(h, alice);
     expect(await count(h)).toBe(FAVOURITES - IN_REQUEST);
-    // The purge and the rounds take turns until both are done.
     for (let more = true; more;) {
       more = await runInDurableObject(h.store, (_instance, state) => purgeBatch(new Db(state.storage.sql), uri, NOW));
       await runStoreJobs(h.store, BUILD, { now: NOW });
@@ -270,12 +256,10 @@ describe("dismissing a group", () => {
     expect(await pending(h)).toEqual([
       { kind: "dismissal", account_id: alice.id, group_key: favourites, max_id: newest },
     ]);
-    // The group's oldest notification, which the request leaves for the rounds: read by id, it must be hidden.
     const { id: oldest } = await one(
       sql<{ id: number }>(h.store, "SELECT min(id) AS id FROM notifications WHERE group_key = ?", favourites),
     );
     expect(await count(h, "id = ? AND group_key = ?", oldest, favourites)).toBe(1);
-    // The follows and the filtered follow request stay; nothing of the group shows.
     const hidden = {
       v1: FOLLOWS,
       filtered: FOLLOWS + 1,
@@ -288,7 +272,6 @@ describe("dismissing a group", () => {
       unreadGroups: 1,
     };
     expect(await readers(h, alice, favourites, String(oldest))).toEqual(hidden);
-    // A favourite in the same hour after the dismissal shows, under the same key, alone.
     await runInDurableObject(h.store, (_instance, state) =>
       notifyAt.run(state.storage.sql, {
         recipientId: alice.id,
@@ -409,7 +392,6 @@ describe("a notification again after a clear, its old row not yet deleted", () =
       "INSERT INTO status_mentions (status_id, account_id) VALUES ('800000000000000001', ?)",
       alice.id,
     );
-    // Bob's mention, the oldest, then more follows than the request deletes, so the mention stays for the rounds.
     await sql(
       h.store,
       "INSERT INTO notifications (account_id, type, from_account_id, status_id) VALUES (?, 'mention', ?, '800000000000000001')",
@@ -430,7 +412,6 @@ describe("a notification again after a clear, its old row not yet deleted", () =
     );
     await clear(h, alice);
     expect(await count(h, "type = 'mention'")).toBe(1);
-    // Bob's Update mentions alice again (updateRemoteStatus notifies her).
     await runInDurableObject(h.store, (_instance, state) =>
       notifyAt.run(state.storage.sql, {
         recipientId: alice.id,
@@ -459,7 +440,6 @@ describe("the rounds share their batches between clears and dismissals", () => {
 			SELECT printf('7%017d', i), 'https://far.example/users/u' || i, 'u' || i, 'far.example' FROM n`,
       GROUP,
     );
-    // Bob's group, dismissed, and alice's follows, cleared, each pending with more than a round deletes.
     await sql(
       h.store,
       `INSERT INTO notifications (account_id, type, from_account_id, group_key)
@@ -490,17 +470,14 @@ describe("the rounds share their batches between clears and dismissals", () => {
     };
     const left = async () => [await count(h, "account_id = ?", alice.id), await count(h, "account_id = ?", bob.id)];
     await clearMore();
-    // Bob's group takes half of each round's batches: six rounds, and a seventh finds it done.
     for (let round = 0; round < 7; round++) {
       const [aliceBefore, bobBefore] = await left();
       expect((await runStoreJobs(h.store, BUILD, { now: NOW })).pending).toBe(true);
       const [aliceAfter, bobAfter] = await left();
-      // The round's batches, shared: no more than they delete in all, and some of each.
       expect(aliceBefore! - aliceAfter! + (bobBefore! - bobAfter!)).toBeLessThanOrEqual(IN_REQUEST);
       if (bobBefore! > 0) {
         expect(bobAfter).toBeLessThan(bobBefore!);
       }
-      // Alice's clear is never done: her follow requests come back, cleared again.
       await sql(h.store, "DELETE FROM notifications WHERE account_id = ? AND type = 'follow_request'", alice.id);
       await clearMore();
     }
@@ -517,8 +494,6 @@ describe("a failing batch (RES-5)", () => {
       `SELECT 'clear' AS kind, attempts, due_at FROM notification_clears
 			UNION ALL SELECT 'dismissal', attempts, due_at FROM notification_dismissals`,
     );
-  // A removal batch that fails at its last write, the end of its removal's record (`table`), after it deleted what it
-  // removes (a test trigger).
   const failing = (h: ApiHarness, table: string) =>
     sql(
       h.store,
@@ -544,7 +519,7 @@ describe("a failing batch (RES-5)", () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const response = await remove(h, alice, favourites);
       expect({ status: response.status, body: await response.json() }).toEqual({ status: 200, body: {} });
-      // The batch's deletions were rolled back; its mark committed, so what it removes is hidden at once (R15).
+      // R15: the batch's deletions rolled back, its mark committed, so what it removes is hidden at once.
       expect(await count(h)).toBe(total);
       expect(await retry(h)).toEqual([
         { kind: expect.any(String), attempts: 1, due_at: NOW + JOB_RETRY_DELAYS_MS[0]! },
@@ -554,7 +529,6 @@ describe("a failing batch (RES-5)", () => {
       expect(errors.mock.calls.map(([entry]) => (entry as { event?: string }).event)).toContain(
         "kopje.jobs.item.failed",
       );
-      // Not due yet: a round runs no batch of it; once the cause is gone, the round at its due time finishes it.
       await sql(h.store, "DROP TRIGGER test_removal_fails");
       expect(await runStoreJobs(h.store, BUILD, { now: NOW })).toMatchObject({ pending: false });
       expect(await count(h)).toBe(total);
@@ -574,11 +548,9 @@ describe("a failing batch (RES-5)", () => {
     expect((await clear(h, alice)).status).toBe(200);
     await sql(h.store, "UPDATE notification_clears SET attempts = 6, due_at = NULL");
     await sql(h.store, "DROP TRIGGER test_removal_fails");
-    // The same mark again: still parked, and no batch ran (it would delete now).
     expect((await clear(h, alice)).status).toBe(200);
     expect(await retry(h)).toEqual([{ kind: "clear", attempts: 6, due_at: null }]);
     expect(await count(h)).toBe(total);
-    // A newer notification, then a clear: the mark rises, the removal is fresh, and its batch removes everything.
     await runInDurableObject(h.store, (_instance, state) =>
       notifyAt.run(state.storage.sql, {
         recipientId: alice.id,

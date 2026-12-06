@@ -18,7 +18,7 @@ import {
 } from "../src/stream-output.js";
 import { HEAP_PEAKS, MESSAGE_MAX, STREAM_UNIT_PEAKS } from "../test/presented-maxima.js";
 
-// Held stream output (RES-6, src/stream-output.ts, #1610): the charges' model of workerd's allocations, the ownership
+// Held stream output (RES-6, src/stream-output.ts): the charges' model of workerd's allocations, the ownership
 // table behind SOCKET_OBJECTS, and the caps derived from it, the measured idle isolate and the largest Store peak.
 // Sources are cited as in workerd 1.20261113.1 (W/ its src/workerd/) and the capnproto it pins, ad77201 (K/ its
 // c++/src/kj/).

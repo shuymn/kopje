@@ -11,13 +11,10 @@ import { BUILD } from "./helpers";
 import { localRgba } from "./images-binding";
 import { community, post } from "./status-helpers";
 
-// A community whose card rounds run over routed pages (federation/link-cards.ts), for the card image suites.
-
 type Route = (request: Request) => Response | Promise<Response>;
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
 
-// A page whose card names `image` (og:image) and its alt text.
 export const pageWith =
   (image: string, alt = "") =>
   () =>
@@ -111,8 +108,7 @@ export async function cardWorld(overrides: Record<string, unknown> = {}) {
 
 export type CardWorld = Awaited<ReturnType<typeof cardWorld>>;
 
-// Runs `write` with the trigger `name` dropped, then creates it again as it was, even when `write` fails: a row past
-// its stored bound, as an import with the triggers bypassed leaves it.
+// A row past its stored bound, as an import with the triggers bypassed leaves it.
 export async function bypassingBounds(w: CardWorld, name: string, write: () => Promise<unknown>) {
   const [trigger] = await sql<{ sql: string }>(w.h.store, "SELECT sql FROM sqlite_master WHERE name = ?", name);
   await sql(w.h.store, `DROP TRIGGER ${name}`);
@@ -123,7 +119,6 @@ export async function bypassingBounds(w: CardWorld, name: string, write: () => P
   }
 }
 
-// Deletes the media objects of the stored images, so the next test's bucket starts empty.
 export async function deleteStoredObjects(w: CardWorld) {
   for (const row of (await w.images()).filter((row) => row.stored_at !== null)) {
     await env.MEDIA.delete(`files/${row.token}/full`);

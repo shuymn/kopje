@@ -23,8 +23,7 @@ import { LEGACY, signAsLegacy } from "./federation-helpers";
 import { QueueSim } from "./queue-sim";
 import { community, post, remoteAccount, remoteFollows } from "./status-helpers";
 
-// The Worker's side of outbound delivery: the signed POST (NET-2, NET-3, DATA-1, DATA-7), Mastodon's response
-// classification, rounds over the Store, and the Queue doorbell (RES-5, RES-6). All fetches are mocked.
+// NET-2, NET-3, DATA-1, DATA-7, RES-5, RES-6.
 
 const ALICE = "https://kopje.test/ap/users/alice";
 const KEY_ID = new URL(`${ALICE}#main-key`);
@@ -65,13 +64,11 @@ function recordingFetch(answer: (request: Request) => Response | Promise<Respons
   return { fetch: fetch as unknown as typeof globalThis.fetch, sent };
 }
 
-// An answer as postActivity returns it: classifyStatus's outcome, a failure marked as the POST's.
 function answered(status: number): DeliveryOutcome {
   const outcome = classifyStatus(status);
   return outcome.kind === "failed" ? { ...outcome, failure: { stage: "post" } } : outcome;
 }
 
-// One POST with a full budget: the clock stands at NOW and the deadline is the round's.
 function send(
   deps: Omit<PostDeps, "now">,
   inbox: string,
@@ -102,7 +99,7 @@ describe("the POST (NET-2, NET-3)", () => {
     expect(request?.headers.get("signature")).toContain(`keyId="${KEY_ID.href}"`);
     expect(request?.headers.get("signature")).toMatch(/headers="\(request-target\) [^"]*digest[^"]*"/);
     expect(await request?.clone().text()).toBe(BODY);
-    // Fedify's verifier (what a Fedify server runs) accepts it, digest included.
+    // What a Fedify server runs.
     expect(
       await verifyRequestDetailed(request as Request, { documentLoader: aliceLoader(LEGACY.pubkey) }),
     ).toMatchObject({
@@ -167,7 +164,6 @@ describe("the POST (NET-2, NET-3)", () => {
     ]) {
       expect(await send(deps, inbox, BODY, sign)).toMatchObject({ kind: "failed", permanent: true });
     }
-    // A name that resolves to a private address is refused by the DNS check, and retried later.
     const privateDns = { ...deps, resolveHost: () => Promise.resolve({ kind: "private" } as const) };
     expect(await send(privateDns, "https://rebound.example/inbox", BODY, sign)).toMatchObject({
       kind: "failed",
@@ -214,7 +210,6 @@ describe("the POST (NET-2, NET-3)", () => {
   });
 });
 
-// A community whose alice signs with the legacy fixture key, and remote followers on two servers (or the first only).
 async function signedCommunity(servers = 2) {
   const h = await community(["alice"]);
   const { alice } = h.users;
@@ -297,7 +292,6 @@ describe("delivery rounds", () => {
     await post(h, h.users.alice, { status: "hello" });
     const { fetch, sent } = recordingFetch(() => new Response(null, { status: 202 }));
     const store = h.store;
-    // The Store is unreachable for the completions: the POSTs happened, their outcomes did not arrive.
     const lossy = new Proxy(store, {
       get: (target, name) =>
         name === "completeDelivery"
@@ -315,7 +309,6 @@ describe("delivery rounds", () => {
       roundDeps(store, fetch, () => NOW + LEASE_MS),
     );
     expect(later).toMatchObject({ claimed: 2, settled: ["delivered", "delivered"] });
-    // The receivers saw the same activity twice and deduplicate it by its id.
     expect(
       new Set(await Promise.all(sent.map(async (s) => (JSON.parse(await s.request.text()) as { id: string }).id))).size,
     ).toBe(1);
@@ -373,7 +366,7 @@ describe("the doorbell (RES-5, RES-6)", () => {
       store: deps.store,
       delivery: deps,
     });
-    // The fixture keys of community() do not unwrap: the 16 claimed are retried, and the 17th is due at once.
+    // The fixture keys of community() do not unwrap.
     expect(queue.pending.map((m) => m.delaySeconds)).toEqual([0]);
     await scheduledDeliveries(testEnv(queue), deps);
     expect(queue.pending).toHaveLength(2);
@@ -392,8 +385,7 @@ describe("the doorbell (RES-5, RES-6)", () => {
 const formOf = (request: Request) =>
   request.headers.has("signature-input") ? "rfc9421" : request.headers.has("signature") ? "cavage" : "unsigned";
 
-// An inbox that answers a draft-cavage POST with `cavage` and an RFC 9421 one with `rfc9421`, as one that accepts
-// only RFC 9421 answers 401 (or 400) to the first.
+// An inbox that accepts only RFC 9421 answers 401 (or 400) to draft-cavage.
 function byForm(cavage: number, rfc9421: number | ((request: Request) => Response | Promise<Response>) = 202) {
   return (request: Request) =>
     formOf(request) === "cavage"
@@ -403,15 +395,13 @@ function byForm(cavage: number, rfc9421: number | ((request: Request) => Respons
         : rfc9421(request);
 }
 
-// Mastodon 4.7's RFC 9421 signature of a POST (request.rb perform_rfc9421_signed_request): exactly @method,
-// @target-uri and content-digest, bare, by alice's key.
+// Mastodon 4.7's request.rb perform_rfc9421_signed_request.
 const MASTODON_47_POST = new RegExp(
   `^sig1=\\("@method" "@target-uri" "content-digest"\\);alg="rsa-v1_5-sha256";keyid="${KEY_ID.href}";created=\\d+$`,
 );
 
 const INBOX = "https://remote.example/inbox";
 
-// One POST with the keyring's pair and a full budget, the clock at `now`; `loads` records each signer loaded.
 async function knock(
   deps: Omit<PostDeps, "now">,
   now: () => number = () => NOW,
@@ -436,9 +426,7 @@ async function knock(
   );
 }
 
-// Mastodon 4.7's double knock for deliveries (NET-2): a POST answered 400 or 401 to its draft-cavage signature is sent
-// once more, signed with RFC 9421 by the same key, after the deadline and host checks and the Store's confirmation
-// again; its answer settles the delivery.
+// NET-2: Mastodon 4.7's double knock for deliveries.
 describe("the RFC 9421 retry (NET-2, NET-3, VIS-30)", () => {
   it.each([401, 400])(
     "sends a POST answered %i once more, signed with RFC 9421 by the same key, which Fedify verifies",
@@ -519,8 +507,7 @@ describe("the RFC 9421 retry (NET-2, NET-3, VIS-30)", () => {
     expect(sent.map((s) => formOf(s.request))).toEqual(["cavage"]);
   });
 
-  // The first answer may have refused only the signature's form, so a retry the deadline leaves no room for is
-  // transient, never the first answer's permanent 400.
+  // The first answer may have refused only the signature's form.
   it("sends no retry past the deadline, and fails as transient", async () => {
     let clock = NOW;
     const { fetch, sent } = recordingFetch(() => {
@@ -536,7 +523,6 @@ describe("the RFC 9421 retry (NET-2, NET-3, VIS-30)", () => {
       failure: { stage: "budget" },
     });
     expect(sent.map((s) => formOf(s.request))).toEqual(["cavage"]);
-    // The retry's signer (a delivery's second confirmation) is not even loaded.
     expect(loads).toEqual(["sign"]);
   });
 
@@ -569,10 +555,8 @@ describe("the RFC 9421 retry (NET-2, NET-3, VIS-30)", () => {
   });
 });
 
-// The delivery round's retry: the Store confirms the row again right before it (VIS-30, confirmDelivery), and the body
-// it returns is the one signed and sent.
+// VIS-30.
 describe("the RFC 9421 retry in delivery rounds (VIS-30, RES-5, RES-6)", () => {
-  // Every Store call and every POST, in order.
   function recording(store: StoreStub, events: string[]): StoreStub {
     return new Proxy(store, {
       get: (target, name) => {
@@ -619,7 +603,7 @@ describe("the RFC 9421 retry in delivery rounds (VIS-30, RES-5, RES-6)", () => {
     }
     expect(await sql(h.store, "SELECT id FROM deliveries")).toEqual([]);
 
-    // RES-6: a POST answered at once costs one confirmation.
+    // RES-6.
     await post(h, h.users.alice, { status: "once" });
     const once: string[] = [];
     const accepted = recordingFetch(() => new Response(null, { status: 202 }));

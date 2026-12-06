@@ -16,17 +16,12 @@ import {
   setup,
 } from "./inbox-status-helpers";
 
-// The canonical address of a remote account (NET-4, VIS-5), as Mastodon 4.7.5's
-// ActivityPub::ProcessAccountService#check_webfinger! and ResolveAccountService decide it: the handle the actor's
-// document claims (here its preferredUsername at its host) is confirmed by WebFinger there, whose answer may name
-// another subject once, which must name the same actor back; that subject is the address stored. A stored account
-// keeps its address while a new claim is not confirmed, and a new actor is not stored without one. Aliases never set
-// it. Domain blocks match the stored domain and the actor's host alike.
+// The canonical address of a remote account (NET-4, VIS-5), as Mastodon 4.7.5's ProcessAccountService#check_webfinger!
+// and ResolveAccountService decide it.
 
 const HOST = "social.example";
 const CANONICAL = "nice.example";
 
-// ali lives on social.example and declares ali@nice.example, which nice.example confirms.
 async function splitDomain(t: Setup, extra: Record<string, unknown> = {}): Promise<TestActor> {
   const ali = await mastodonActor(t.web, "ali", { origin: `https://${HOST}`, key: 3, extra });
   serveWebFinger(t.web, `acct:ali@${HOST}`, `acct:ali@${CANONICAL}`, ali.uri);
@@ -52,7 +47,6 @@ describe("the canonical address of a remote account", () => {
     );
     expect(webfinger.length).toBeGreaterThan(0);
     expect(new Set(webfinger)).toEqual(new Set(["unsigned"]));
-    // An inbound activity with the same username keeps it; the exact address finds it.
     await t.post(ali, { "@context": AS, id: `${ali.uri}#follow`, type: "Follow", actor: ali.uri, object: DAVE_URI });
     expect(await stored(t, ali.uri)).toEqual([{ username: "ali", domain: CANONICAL }]);
     const exact = await t.api<Found>(`/api/v2/search?type=accounts&q=ali%40${CANONICAL}`);
@@ -94,7 +88,6 @@ describe("the canonical address of a remote account", () => {
     );
     expect((await resolve(t, "alice@evil.example")).body.accounts).toEqual([]);
     expect(await stored(t, evil.uri)).toEqual([]);
-    // victim.example's own address resolves to its own actor, never to the claimant.
     const victim = await resolve(t, "alice@victim.example");
     expect(victim.body.accounts.map((a) => a.acct)).not.toContain("alice@evil.example");
     expect(await sql(t.store, "SELECT uri FROM accounts WHERE domain = 'victim.example'")).not.toContainEqual({
@@ -106,20 +99,17 @@ describe("the canonical address of a remote account", () => {
     const t = await setup();
     const ali = await splitDomain(t);
     await resolve(t, `ali@${CANONICAL}`, "dave");
-    // The third party answers for the actor's own username too, as if it were the actor's domain.
     serveWebFinger(t.web, "acct:anyone@alias.example", "acct:anyone@alias.example", ali.uri);
     serveWebFinger(t.web, "acct:ali@alias.example", "acct:ali@alias.example", ali.uri);
     expect((await resolve(t, "anyone@alias.example", "dave")).body.accounts.map((a) => a.acct)).toEqual([
       `ali@${CANONICAL}`,
     ]);
     expect(await stored(t, ali.uri)).toEqual([{ username: "ali", domain: CANONICAL }]);
-    // While the host does not answer, the alias leaves the stored address as it is.
     t.web.fail(`https://${HOST}/.well-known/webfinger?resource=${encodeURIComponent(`acct:ali@${HOST}`)}`, 503);
     expect((await resolve(t, "anyone@alias.example", "dave")).body.accounts.map((a) => a.acct)).toEqual([
       `ali@${CANONICAL}`,
     ]);
     expect(await stored(t, ali.uri)).toEqual([{ username: "ali", domain: CANONICAL }]);
-    // A block of the canonical domain holds through the alias, for search and the inbox.
     await sql(t.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", ALICE, CANONICAL);
     expect((await resolve(t, "anyone@alias.example")).body.accounts).toEqual([]);
     const follow = { "@context": AS, id: `${ali.uri}#follow`, type: "Follow", actor: ali.uri, object: ALICE_URI };
@@ -134,27 +124,23 @@ describe("the canonical address of a remote account", () => {
     ali.document.alsoKnownAs = [mover.uri];
     t.web.serve(ali.uri, ali.document);
     await resolve(t, `ali@${CANONICAL}`, "dave");
-    // dave follows ali (the helper also has ali follow alice, which is undone here).
     const aliId = await followed(t, ali, DAVE);
     await sql(t.store, "DELETE FROM follows WHERE account_id = ? AND target_account_id = ?", aliId, ALICE);
     const moverId = await followed(t, mover, ALICE);
     await sql(t.store, "INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", ALICE, HOST);
     expect((await stored(t, ali.uri))[0]).toMatchObject({ domain: CANONICAL });
 
-    // Search, resolution included.
     expect((await resolve(t, `ali@${CANONICAL}`)).body.accounts).toEqual([]);
     expect((await t.api<Found>("/api/v2/search?type=accounts&q=ali")).body.accounts).toEqual([]);
     expect((await t.api<Found>("/api/v2/search?type=accounts&q=ali", "dave")).body.accounts.map((a) => a.id)).toEqual([
       aliId,
     ]);
-    // Timelines.
     const note = mastodonNote(ali);
     await t.post(ali, create(ali, note));
     const timeline = (as: "alice" | "dave") =>
       t.api<{ uri: string }[]>("/api/v1/timelines/public?remote=true", as).then((r) => r.body.map((s) => s.uri));
     expect(await timeline("dave")).toEqual([note.id]);
     expect(await timeline("alice")).toEqual([]);
-    // Notifications, as read.
     await sql(
       t.store,
       "INSERT INTO notifications (account_id, type, from_account_id, created_at) VALUES (?, 'follow', ?, '2026-10-11T00:00:00Z')",
@@ -162,17 +148,14 @@ describe("the canonical address of a remote account", () => {
       aliId,
     );
     expect((await t.api<unknown[]>("/api/v1/notifications")).body).toEqual([]);
-    // Relationships.
     const relationships = await t.api<{ domain_blocking: boolean }[]>(`/api/v1/accounts/relationships?id[]=${aliId}`);
     expect(relationships.body[0]?.domain_blocking).toBe(true);
-    // The inbox.
     const follow = { "@context": AS, id: `${ali.uri}#follow-alice`, type: "Follow", actor: ali.uri, object: ALICE_URI };
     await t.post(ali, follow);
     expect(
       await sql(t.store, "SELECT * FROM follows WHERE account_id = ? AND target_account_id = ?", aliId, ALICE),
     ).toEqual([]);
-    // A Move to it does not carry alice's follow over, and leaves her follow of the mover as it is (Mastodon's
-    // FollowMigrationService refuses before it unfollows).
+    // Mastodon's FollowMigrationService refuses before it unfollows.
     const move = {
       "@context": AS,
       id: `${mover.uri}#move`,
@@ -211,7 +194,6 @@ describe("the domains of WebFinger subjects and addresses, parsed one way", () =
     it(`stores no actor whose host answers a subject it cannot read exactly: ${subject}`, async () => {
       const t = await setup();
       const ali = await declaring(t, subject);
-      // Even if a domain would confirm whatever a looser parser read from it.
       serveWebFinger(t.web, `acct:ali@${CANONICAL}`, `acct:ali@${CANONICAL}`, ali.uri);
       await resolve(t, `ali@${HOST}`);
       expect(await stored(t, ali.uri)).toEqual([]);
@@ -280,7 +262,6 @@ describe("host spellings, transient failures, IDN addresses and candidate subjec
       const t = await setup();
       const ali = await mastodonActor(t.web, "ali", { origin: `https://${HOST}`, key: 3 });
       serveWebFinger(t.web, `acct:ali@${HOST}`, `acct:ali@${CANONICAL}`, ali.uri);
-      // The right actor id as self, under the wrong subject.
       serveWebFinger(t.web, `acct:ali@${CANONICAL}`, subject, ali.uri);
       await resolve(t, `ali@${HOST}`);
       expect(await stored(t, ali.uri), subject).toEqual([]);

@@ -9,11 +9,8 @@ import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { ALICE, setup, type Setup } from "./inbox-status-helpers";
 
-// #1815: a raw input (a search query, a status's link, a Note's tag id, a Flag's object) names a collection only when,
-// as URL parsing reads it (urlPreprocessed), it does not begin with an http or https scheme without `//`
-// (collections.ts lookedUpUrl): Mastodon's Addressable gives `https:host/…`, `https:/host/…` and `https:\\host\…` no
-// host, so they name nothing there (docs/mastodon-deviations.md, Search and Collections, for the spellings that differ).
-// Search takes a URL query as Mastodon's SearchService#url_query? does, on the query rubyStrip leaves.
+// Mastodon's Addressable gives `https:host/…`, `https:/host/…` and `https:\\host\…` no host, so they name nothing
+// (docs/mastodon-deviations.md, Search and Collections). Search reads a URL query as SearchService#url_query? does.
 
 const C = "500000000000000001";
 const LOCAL = "https://kopje.test";
@@ -29,7 +26,7 @@ const SPELLINGS: [string, boolean, boolean, boolean][] = [
   [`HTTPS:kopje.test/collections/${C}`, false, false, false],
   [`https:/kopje.test/collections/${C}`, false, false, false],
   [`https:\\\\kopje.test\\collections\\${C}`, false, false, false],
-  // What URL parsing strips before it reads a scheme: kept naming C where the rest begins `https://`.
+  // URL parsing strips these before it reads a scheme.
   [` ${LOCAL}/collections/${C}`, false, true, true],
   [`\u0001${LOCAL}/collections/${C}`, false, false, true],
   [`https:/\t/kopje.test/collections/${C}`, false, false, true],

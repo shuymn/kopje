@@ -38,23 +38,14 @@ import {
 import { plannedRun, rowsRead, scansOf, staleStatistics } from "./read-helpers";
 import { seedReceipts } from "./status-helpers";
 
-// RES-6, VIS-3, ID-7: an unboost (unreblog, or the DELETE of a boost; statuses.ts removeReblog) records the boost's
-// Undo as an intent alone, hides the boost (statuses.withdrawn) and takes it off the counts and its notification,
-// each within BOOST_REQUEST_ROWS, then its job (inbox.ts deleteStatusBatch, a local status's) stages the Undo's
-// targets while the receipts are kept, then deletes them a batch at a time and the boost. Nobody sees the boost from
-// the unboost on, and its booster may boost the original again at once.
+// RES-6, VIS-3, ID-7.
 
 const PRESENT = { origin: "https://kopje.test" };
 
 const count = async (store: StoreStub, query: string, ...params: SqlStorageValue[]) =>
   (await sql<{ n: number }>(store, `SELECT count(*) AS n FROM (${query})`, ...params))[0]!.n;
 
-// The rows an unboost writes at most (RES-6), at every input's maximum: the streaming capture (an event, a tombstone
-// and 256 viewers, R32), DELETE_SUPERSEDES earlier activities about the boost superseded (an update and a delete each,
-// and the end of the staging of one still staging, which only an import holds), the Undo's intent, the hide, the
-// booster's last status (its trigger) and the copy of withdrawn on a quote row of the boost marked local (an import's,
-// migration 0091_live_local_quotes), the two counts, the reblog notification's MAX_PUSH_BACKLOG pushes and the
-// notification, and the job.
+// RES-6, R32: the rows an unboost writes at most.
 const BOOST_REQUEST_ROWS = 258 + 3 * DELETE_SUPERSEDES + 1 + 3 + 2 + MAX_PUSH_BACKLOG + 1 + 1;
 
 type As = "alice" | "dave";
@@ -65,8 +56,6 @@ async function credential(t: Setup, as: As = "alice") {
 
 type How = "unreblog" | "delete";
 
-// `as`'s unboost as a Store operation in its own transaction: by unreblog of `id` (an original, or a boost of it) or
-// by the DELETE of the boost `id`. Its answer, the rows it wrote (total_changes()) and the answered status.
 async function unboosted(t: Setup, how: How, id: string, as: As = "alice") {
   const base = { credential: await credential(t, as), id, now: NOW, present: PRESENT };
   return runInDurableObject(t.store, (_instance, state) => {
@@ -88,7 +77,6 @@ async function unboosted(t: Setup, how: How, id: string, as: As = "alice") {
   });
 }
 
-// The accounts with ids `<digit>…` follow alice.
 async function followAlice(store: StoreStub, digit: string): Promise<void> {
   await sql(
     store,
@@ -106,7 +94,6 @@ const undos = (store: StoreStub, uri: string) =>
     uri,
   );
 
-// An API request as `as`, with a JSON body.
 async function api(t: Setup, method: string, path: string, body?: unknown, as: As = "alice") {
   const init = body === undefined ? { method } : json(body, { method });
   const response = await t.request(path, bearer(t.tokens[as], init));
@@ -117,7 +104,6 @@ async function api(t: Setup, method: string, path: string, body?: unknown, as: A
   };
 }
 
-// `as`'s boost of `id` through the API: its id and uri.
 async function boost(t: Setup, id: string, as: As = "alice"): Promise<{ id: string; uri: string }> {
   const answer = await api(t, "POST", `/api/v1/statuses/${id}/reblog`, undefined, as);
   expect(answer.status).toBe(200);
@@ -127,9 +113,6 @@ async function boost(t: Setup, id: string, as: As = "alice"): Promise<{ id: stri
 const row = (store: StoreStub, id: string) =>
   sql<{ withdrawn: number; visibility: string }>(store, "SELECT withdrawn, visibility FROM statuses WHERE id = ?", id);
 
-// dave's status, boosted by alice (the reblog notification to dave) and by dave himself (so its count outlives
-// alice's boost), with five of alice's followers, the Announce's deliveries to them in flight, an inbox of an
-// earlier Announce delivery in flight and `receipts` receipts of the boost.
 async function boosted(t: Setup, receipts: number) {
   await remoteAccountsAt(t.store, "5", "f", 5);
   await followAlice(t.store, "5");
@@ -153,21 +136,13 @@ async function boosted(t: Setup, receipts: number) {
 }
 
 describe("an unboost at every bound at once (RES-6)", () => {
-  // The inputs at their cap: DELETE_SUPERSEDES + 1 earlier activities about the boost, the reblog notification with
-  // MAX_PUSH_BACKLOG pushes, 256 accounts listening on `user` (the streaming capture's registry) who may view the
-  // boost, receipts past what one staging call writes, and DELETE_SUPERSEDES - 1 retractions of the boost still
-  // staging (an import's). The fill is three rows under the bound: the capture of a boost has no tombstone, and the
-  // Announce in flight, the first of those superseded, keeps its row and has no staging.
   it.each(["unreblog", "delete"] as const)(
     "by %s writes the request within BOOST_REQUEST_ROWS and the job within PURGE_BATCH, reaching every receiver",
     async (how) => {
       const t = await setup();
       const RECEIPTS = 50_000;
       const { original, boost: b } = await boosted(t, RECEIPTS);
-      // DELETE_SUPERSEDES - 1 retractions of it still staging (an import's), recorded before the Updates: the request
-      // supersedes them.
       await seedStagingRetractions(t.store, DELETE_SUPERSEDES - 1, ALICE, b.uri, "Undo");
-      // A quote row of the boost marked local (an import's): the hide copies withdrawn onto it.
       await sql(
         t.store,
         `INSERT INTO quotes (status_id, quoted_uri, state, local, updated_at)
@@ -216,7 +191,6 @@ describe("an unboost at every bound at once (RES-6)", () => {
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 256)
 				INSERT INTO stream_subscriptions (account_id, stream_key, sockets) SELECT printf('9%017d', i), 'user', 1 FROM n`,
       );
-      // The inboxes the Announce went or may go to, in every state, before the request supersedes it.
       const earlier = await sql<{ inbox: string }>(
         t.store,
         `SELECT DISTINCT d.inbox_url AS inbox FROM outbound_activities o JOIN deliveries d ON d.activity_id = o.id
@@ -227,9 +201,6 @@ describe("an unboost at every bound at once (RES-6)", () => {
 
       const result = await unboosted(t, how, how === "unreblog" ? original.id : b.id);
       expect([result.answer, result.jobsPending]).toEqual(["ok", true]);
-      // Exactly the derived maxima less the three rows this fixture does not write: the capture of a boost has no
-      // tombstone (every boost), and the Announce in flight, the first of those superseded, keeps its row and has no
-      // staging (this fixture's).
       expect(result.wrote).toBe(BOOST_REQUEST_ROWS - 3);
       console.info({ event: "unboost.request", how, wrote: result.wrote, bound: BOOST_REQUEST_ROWS });
       if (how === "unreblog") {
@@ -237,7 +208,6 @@ describe("an unboost at every bound at once (RES-6)", () => {
       } else {
         expect(result.status).toMatchObject({ id: b.id, reblog: { id: original.id } });
       }
-      // Hidden at once, its receipts all kept, its Undo an intent alone, and its notification and pushes gone.
       expect(await row(t.store, b.id)).toEqual([{ withdrawn: 1, visibility: "direct" }]);
       expect(await count(t.store, "SELECT 1 FROM outbound_receipts WHERE status_id = ?", b.id)).toBe(RECEIPTS);
       const intent = () =>
@@ -256,8 +226,6 @@ describe("an unboost at every bound at once (RES-6)", () => {
         { reblogs_count: 1 },
       ]);
 
-      // The job: each batch within PURGE_BATCH; staged over more than one call; the receipts deleted only once it is
-      // staged, over many batches.
       let staging = 0;
       const receipts: number[] = [];
       const taken = await batches(t.store, b.id, async () => {
@@ -277,11 +245,9 @@ describe("an unboost at every bound at once (RES-6)", () => {
       expect(await count(t.store, "SELECT 1 FROM statuses WHERE id = ?", b.id)).toBe(0);
       expect(await count(t.store, "SELECT 1 FROM outbound_receipts")).toBe(0);
       expect(await count(t.store, "SELECT 1 FROM inbound_jobs WHERE kind = 'delete' AND done_at IS NULL")).toBe(0);
-      // The job's recount agrees with the request's decrement.
       expect(await sql(t.store, "SELECT reblogs_count FROM statuses WHERE id = ?", original.id)).toEqual([
         { reblogs_count: 1 },
       ]);
-      // The Undo reaches every receipt, the followers and every inbox the Announce went or may go to.
       const expected = new Set([
         ...Array.from({ length: RECEIPTS }, (_, i) => `https://r${i + 1}.example/inbox`),
         ...Array.from({ length: 5 }, (_, i) => `https://f${i + 1}.example/inbox`),
@@ -306,7 +272,6 @@ describe("a boost again after an unboost, before its job (ID-7)", () => {
     await seedReceipts(t.store, b1.id, ALICE, 3);
     const unboost = await api(t, "POST", `/api/v1/statuses/${original.id}/unreblog`);
     expect(unboost.body).toMatchObject({ reblogged: false, reblogs_count: 0 });
-    // Its job is asked for.
     expect(t.send).toHaveBeenCalledWith({ kind: "inbound-jobs" }, {});
     const again = await api(t, "POST", `/api/v1/statuses/${original.id}/reblog`);
     expect(again.status).toBe(200);
@@ -324,7 +289,6 @@ describe("a boost again after an unboost, before its job (ID-7)", () => {
       b2.id,
       ALICE,
     );
-    // The old id is withdrawn, its row kept: a retry by it, and its DELETE, are not found and write nothing.
     expect(await row(t.store, b1.id)).toEqual([{ withdrawn: 1, visibility: "direct" }]);
     for (const how of ["unreblog", "delete"] as const) {
       const retry = await unboosted(t, how, b1.id);
@@ -333,7 +297,6 @@ describe("a boost again after an unboost, before its job (ID-7)", () => {
     expect((await api(t, "POST", `/api/v1/statuses/${b1.id}/unreblog`)).status).toBe(404);
     expect(await row(t.store, b2.id)).toEqual([{ withdrawn: 0, visibility: "public" }]);
     expect(await undos(t.store, b2.uri)).toBe(0);
-    // A second kept boost of the pair is refused by the schema.
     await expect(
       sql(
         t.store,
@@ -364,9 +327,8 @@ describe("a boost again after an unboost, before its job (ID-7)", () => {
       "https://r2.example/inbox",
       "https://r3.example/inbox",
     ]);
-    // Accepted (docs/threat-model.md, the re-boost ordering race): in a follower's lane the old boost's Undo, staged
-    // by its job, comes after the new boost's Announce, as Mastodon's RemovalWorker may run after its
-    // DistributionWorker.
+    // Accepted (docs/threat-model.md, the re-boost ordering race): the old boost's Undo may follow the new boost's
+    // Announce, as Mastodon's RemovalWorker may run after its DistributionWorker.
     const lane = await sql<{ type: string; object: string }>(
       t.store,
       `SELECT json_extract(o.body, '$.activity.type') AS type, o.object_uri AS object FROM deliveries d
@@ -392,7 +354,6 @@ describe("a boost again after an unboost, before its job (ID-7)", () => {
     expect((await api(t, "POST", `/api/v1/statuses/${b.id}/unbookmark`)).status).toBe(404);
     expect(await count(t.store, "SELECT 1 FROM favourites WHERE status_id = ?", original.id)).toBe(1);
     expect(await count(t.store, "SELECT 1 FROM bookmarks WHERE status_id = ?", original.id)).toBe(1);
-    // By the original's id they apply.
     expect((await api(t, "POST", `/api/v1/statuses/${original.id}/unfavourite`)).status).toBe(200);
     expect((await api(t, "POST", `/api/v1/statuses/${original.id}/unbookmark`)).status).toBe(200);
     expect(await count(t.store, "SELECT 1 FROM favourites UNION ALL SELECT 1 FROM bookmarks")).toBe(0);
@@ -414,8 +375,6 @@ describe("concurrent unboosts (ID-7)", () => {
     );
     expect(intent!.staged).not.toBe("");
     expect(intent!.staged).not.toBeNull();
-    // Between the job's batches: a second unreblog answers the original without the boost and writes nothing; the
-    // boost's DELETE is not found.
     const second = await unboosted(t, "unreblog", original.id);
     expect([second.answer, second.wrote, second.jobsPending]).toEqual(["ok", 0, false]);
     expect(second.status).toMatchObject({ reblogged: false, reblogs_count: 0 });
@@ -450,7 +409,6 @@ describe("concurrent unboosts (ID-7)", () => {
     const request = () =>
       h.request(`/api/v1/statuses/${original.id}/unreblog`, bearer(t.tokens.alice, { method: "POST" }));
     const first = request();
-    // The held request is released and settled whatever an assertion does, so nothing of it outlives the test.
     let late: Response;
     try {
       await reached.promise;
@@ -465,15 +423,12 @@ describe("concurrent unboosts (ID-7)", () => {
     expect(await late.json()).toMatchObject({ reblogged: false, reblogs_count: 0 });
     expect(await undos(t.store, b.uri)).toBe(1);
     expect(await count(t.store, "SELECT 1 FROM inbound_jobs WHERE kind = 'delete' AND key = ?", b.id)).toBe(1);
-    // The late one found no kept boost: it asked for no job round.
     const rings = h.send.mock.calls.filter(([body]) => (body as { kind?: string }).kind === "inbound-jobs");
     expect(rings).toHaveLength(1);
   });
 });
 
 describe("the original removed after an unboost, before its job (ID-7, VIS-3)", () => {
-  // Either job may reach the withdrawn boost first: the boost's own, or its original's (withdrawLocalBoosts, which
-  // finds the Undo recorded and continues its staging). The removed original is never recounted.
   it.each(["boost first", "original first"] as const)(
     "records and stages one Undo and deletes the boost once, local DELETE, %s",
     async (order) => {
@@ -485,7 +440,6 @@ describe("the original removed after an unboost, before its job (ID-7, VIS-3)", 
       await seedReceipts(t.store, b.id, ALICE, PURGE_BATCH * TARGET_CHUNK_SIZE + 1);
       expect((await unboosted(t, "unreblog", original.id)).answer).toBe("ok");
       expect((await api(t, "DELETE", `/api/v1/statuses/${original.id}`, undefined, "dave")).status).toBe(200);
-      // A count no recount would leave.
       await sql(t.store, "UPDATE statuses SET reblogs_count = 77 WHERE id = ?", original.id);
       if (order === "boost first") {
         await batches(t.store, b.id);
@@ -497,14 +451,12 @@ describe("the original removed after an unboost, before its job (ID-7, VIS-3)", 
       } else {
         await batches(t.store, original.id);
         expect(await count(t.store, "SELECT 1 FROM statuses WHERE id = ?", b.id)).toBe(0);
-        // The boost's own job finds it gone, and ends.
         expect(await batch(t.store, b.id)).toEqual({ wrote: 1, more: false });
       }
       expect(await count(t.store, "SELECT 1 FROM statuses WHERE id IN (?, ?)", b.id, original.id)).toBe(0);
       expect(await count(t.store, "SELECT 1 FROM inbound_jobs WHERE kind = 'delete' AND done_at IS NULL")).toBe(0);
       expect(await undos(t.store, b.uri)).toBe(1);
       await settleDeliveries(t.store);
-      // Staged once: every target once, the receipts and the followers.
       const [rows] = await sql<{ n: number; inboxes: number }>(
         t.store,
         `SELECT count(*) AS n, count(DISTINCT d.inbox_url) AS inboxes FROM outbound_activities o
@@ -636,7 +588,6 @@ describe("a withdrawn boost before its job (VIS-1, R2)", () => {
         ALICE,
         status,
       );
-    // Withdrawn only, and withdrawn with a kept boost after it.
     const local = [
       await localStatus(t, { status: "withdrawn only" }, "dave"),
       await localStatus(t, { status: "boosted again" }, "dave"),
@@ -670,8 +621,6 @@ describe("a withdrawn boost before its job (VIS-1, R2)", () => {
     ]).toEqual([0, 1, 0, 1]);
   });
 
-  // The library's boosted originals are read through the kept boosts: withdrawn generations newer than a kept boost,
-  // past LIBRARY_SOURCE_LIMIT, leave its original a candidate.
   it("keeps an older kept boost a search candidate past LIBRARY_SOURCE_LIMIT withdrawn boosts", async () => {
     const t = await setup();
     const needle = await localStatus(t, { status: "needle in the library" }, "dave");
@@ -700,7 +649,6 @@ describe("a withdrawn boost before its job (VIS-1, R2)", () => {
         needle.id,
       ),
     ).toBe(LIBRARY_SOURCE_LIMIT + 1);
-    // Only the boost makes it alice's: it is no status of hers, favourite, bookmark or mention.
     const found = await api(t, "GET", "/api/v2/search?q=needle&type=statuses");
     expect((found.body.statuses as { id: string }[]).map((s) => s.id)).toEqual([needle.id]);
   });
@@ -722,7 +670,6 @@ describe("the counts of an unboost (RES-6)", () => {
     expect(await counts()).toEqual({ reblogs: 2, statuses: 1 });
     expect((await api(t, "POST", `/api/v1/statuses/${original.id}/unreblog`)).status).toBe(200);
     expect(await counts()).toEqual({ reblogs: 1, statuses: 0 });
-    // A favourite of the original recounts it (recountStatus) while the boost is withdrawn.
     expect((await api(t, "POST", `/api/v1/statuses/${original.id}/favourite`, undefined, "dave")).status).toBe(200);
     expect(await sql(t.store, "SELECT favourites_count FROM statuses WHERE id = ?", original.id)).toEqual([
       { favourites_count: 1 },
@@ -742,12 +689,8 @@ describe("the counts of an unboost (RES-6)", () => {
 });
 
 describe("who the Undo reaches (VIS-3)", () => {
-  // The Undo's targets are read when its job stages it: a follower who joined after the Announce's fan-out and left
-  // before the staging, with no surviving delivery evidence, is not reached (an accepted gap, as for a local
-  // status's Delete); one who stays is, and so is an inbox with a receipt or a retained given-up row.
   it("reaches the followers at staging, the receipts and the given-up rows, not a follower gone without evidence", async () => {
     const t = await setup();
-    // One follower at the fan-out, the others after it.
     await remoteAccountsAt(t.store, "4", "z", 1);
     await followAlice(t.store, "4");
     const original = await localStatus(t, { status: "churn" }, "dave");
@@ -785,9 +728,6 @@ describe("who the Undo reaches (VIS-3)", () => {
     ]);
   });
 
-  // Through the real delivery rounds: in each lane the Announce, pending or leased by a claim whose completion is lost
-  // (its row leased until its lease ends), is sent before the Undo; one already delivered gets the Undo alone, and so
-  // does one whose Announce was given up, its row kept as evidence.
   it("sends the Undo in each lane after the Announce, pending or leased, and alone after a delivered or given-up one", async () => {
     const t = await setup();
     await remoteAccountsAt(t.store, "5", "f", 4);
@@ -818,7 +758,6 @@ describe("who the Undo reaches (VIS-3)", () => {
     );
     expect((await api(t, "POST", `/api/v1/statuses/${original.id}/unreblog`)).status).toBe(200);
     await settle(t.store);
-    // The delivery rounds' order, as sent: each claim, its rows confirmed, each delivered; the lost lease ends first.
     const sent = new Map<string, string[]>();
     for (let round = 0, now = NOW + 120_000; round < 50; round++) {
       const leaseToken = `round-${round}`;
@@ -852,9 +791,6 @@ describe("who the Undo reaches (VIS-3)", () => {
   });
 });
 
-// Grows the Store after ANALYZE around dave's original `id` and alice's withdrawn generations of her boost of it:
-// `boosts` remote boosts of it (each booster's reblog notification to dave), `generations` withdrawn boosts of it by
-// alice, 20,000 statuses of another account and 20,000 pushes of another notification.
 async function grow(t: Setup, id: string, digit: string, boosts: number, generations: number) {
   await remoteAccountsAt(t.store, digit, `g${digit}x`, boosts);
   await sql(
@@ -921,13 +857,9 @@ async function growOthers(t: Setup) {
 		SELECT id, ?, 0, 0 FROM push_subscriptions WHERE token_hash GLOB 'grown-*'`,
     held!.id,
   );
-  // The streaming journal, which the inserts filled, as its fan-out would have left it.
   await sql(t.store, "DELETE FROM stream_events");
 }
 
-// The statements this change adds or changes, and the names their plans give the large tables they read (statuses,
-// accounts, notifications, pushes): none may be scanned. The local accounts are walked by design (the edit's boosters,
-// one seek each), and so are a compound subquery's own rows (deleteAudience's `b`, a window already bounded).
 const CHANGED =
   /statuses_account_reblogs_kept|statuses_reblog\b|notifications_natural|push_deliveries WHERE notification_id|IFNULL\(reblog_of_id, id\)|NOT \(o\.withdrawn/;
 const LARGE = ["statuses", "r", "o", "s", "accounts", "a", "notifications", "push_deliveries"];
@@ -1016,8 +948,6 @@ describe("an unboost’s reads under stale statistics (RES-7)", () => {
       present: PRESENT,
     });
     await planned("job", { run: (sql: SqlStorage, id: string) => deleteStatusBatch(new Db(sql), id, NOW) }, b!.id);
-    // The original's DELETE captures its streaming delete for dave, who listens, over more than CAPTURE_BOOST_SCAN
-    // boosts of it (deleteAudience's walk of his follows).
     await sql(
       t.store,
       "INSERT INTO follows (account_id, target_account_id, state) SELECT ?, id, 'accepted' FROM accounts WHERE id GLOB '6*' LIMIT 3",
@@ -1051,7 +981,6 @@ describe("an unboost’s reads under stale statistics (RES-7)", () => {
     expect(planOf("SELECT reblog_of_id AS id FROM statuses INDEXED BY statuses_account_reblogs_kept")).toContain(
       "statuses_account_reblogs_kept (account_id=?",
     );
-    // Each statement the witness names was planned.
     for (const fragment of [
       "INDEXED BY notifications_natural",
       "DELETE FROM push_deliveries WHERE notification_id",

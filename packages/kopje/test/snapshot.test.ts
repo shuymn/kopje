@@ -100,7 +100,7 @@ describe("actor document snapshot", () => {
 
   it("serves the snapshots while the Store refuses domain operations", async () => {
     const { store, healthy } = await healthyInstance();
-    // The Store answers rescue RPCs but refuses every operation, as with a diverged schema.
+    // As with a diverged schema.
     const refusing = new Proxy(store, {
       get(target, property, receiver) {
         if (property === "rescueSnapshot") {
@@ -136,13 +136,11 @@ describe("snapshot freshness", () => {
         LEGACY_EMPTY_KEK.pubkey,
       );
     });
-    // Another isolate (a fresh harness) renders and keeps the rotated document.
     const { request } = harness(store, { USER_KEK: LEGACY.kek }, BUILD, offline, undefined, DOMAIN);
     expect((await request("/ap/users/Alice", AP)).status).toBe(200);
     const after = await store.rescueSnapshot(BUILD, key);
     expect(after?.body).not.toBe(before?.body);
 
-    // The old response's background save arrives late.
     const late = await store.saveSnapshot(BUILD, {
       key,
       contentType: before?.contentType ?? "",
@@ -173,17 +171,14 @@ describe("snapshots of a suspended actor", () => {
     for (const key of ACTOR_KEYS) {
       expect(await store.rescueSnapshot(BUILD, key), key).toBeNull();
     }
-    // The instance's own snapshots stay.
     expect(await snapshotNames(store)).toEqual([
       "snapshot:path:/.well-known/nodeinfo",
       "snapshot:path:/actor",
       "snapshot:path:/nodeinfo/2.0",
       "snapshot:path:/nodeinfo/2.1",
     ]);
-    // While the Store refuses, the actor's documents answer 503 rather than the document from before.
     const { request } = harness(store, { USER_KEK: LEGACY.kek }, "0.0.0-other", offline, undefined, DOMAIN);
     expect((await request("/ap/users/Alice", AP)).status).toBe(503);
-    // A save of the document rendered before the suspension, arriving late, is refused.
     expect(
       await store.saveSnapshot(BUILD, {
         key: "path:/ap/users/Alice",
@@ -194,7 +189,6 @@ describe("snapshots of a suspended actor", () => {
       }),
     ).toBe(false);
 
-    // The next live requests keep the redacted documents, which the rescue path then serves.
     const suspended = (await served(store)).bodies;
     expect(JSON.parse(suspended["/ap/users/Alice"]?.body ?? "{}")).toMatchObject({ suspended: true });
     expect(JSON.parse(suspended["/ap/users/Alice"]?.body ?? "{}")).not.toHaveProperty("name");
@@ -203,7 +197,6 @@ describe("snapshots of a suspended actor", () => {
       expect(rescued[path], path).toEqual(suspended[path]);
     }
 
-    // Unsuspended, the live requests keep the full documents again.
     await runInDurableObject(store, (_instance, state) => {
       state.storage.sql.exec("UPDATE local_accounts SET suspended_at = NULL WHERE account_id = '111111111111111111'");
     });
@@ -212,7 +205,7 @@ describe("snapshots of a suspended actor", () => {
   });
 });
 
-// saveSnapshot's input for a NodeInfo usage rendered at `now`, serialized once for the body and its source.
+// Serialized once for the body and its source.
 function nodeInfoSnapshot(now: number, usage: unknown) {
   const body = JSON.stringify(usage);
   return {
@@ -247,14 +240,11 @@ describe("snapshot render order", () => {
   });
 });
 
-// A NodeInfo rendered a second before UTC midnight and saved after it, once a sign-in has moved Alice's active_on to
-// the new day: the count at the render's `now` leaves the new day out, and the count at the Store's own time, which the
-// save also takes, matches the render. Alice is active on 2026-06-01 and posted on 2026-05-31. The Worker's clock is
-// the harness's `now`, and the Store's clock the faked Date.
+// The Worker's clock is the harness's `now`, and the Store's clock the faked Date.
 describe("a NodeInfo saved after UTC midnight", () => {
   const BEFORE = Date.parse("2026-06-01T23:59:59Z");
   const AFTER = BEFORE + 1_000;
-  // The statements of NodeInfo's usage: localPosts' walk of the post history, and the user counts.
+  // localPosts' walk of the post history, and the user counts.
   const POSTS_OR_ACCOUNTS = /statuses_account_originals|AS halfyear/;
   const counted = (plans: readonly PlannedStatement[]) => ({
     posts: plans.filter(({ query }) => query.includes("statuses_account_originals")).length,
@@ -279,12 +269,10 @@ describe("a NodeInfo saved after UTC midnight", () => {
     const usage = await h.store.nodeInfoUsage(BUILD, { now: BEFORE });
     expect(usage).toEqual({ users: 1, activeMonth: 1, activeHalfyear: 1, localPosts: 1 });
     const snapshot = nodeInfoSnapshot(BEFORE, usage);
-    // After midnight, Alice's authenticated request records the new day.
     vi.setSystemTime(AFTER);
     h.now.mockReturnValue(AFTER);
     expect((await h.request("/api/v1/preferences", bearer(h.users.alice.token))).status).toBe(200);
     expect(await sql(h.store, "SELECT active_on FROM local_accounts")).toEqual([{ active_on: "2026-06-02" }]);
-    // The count at the render's `now` no longer matches.
     expect(await h.store.nodeInfoUsage(BUILD, { now: BEFORE })).toMatchObject({ activeMonth: 0, activeHalfyear: 0 });
     const save = () => h.store.saveSnapshot(BUILD, snapshot);
     return { h, status, usage, snapshot, save };
@@ -310,15 +298,12 @@ describe("a NodeInfo saved after UTC midnight", () => {
     expect(await h.store.rescueSnapshot(BUILD, snapshot.key)).toBeNull();
   });
 
-  // The re-check counts the post history once on either day: across midnight the user counts are counted again at the
-  // Store's time beside the same localPosts, and on the render's own day nothing is counted again.
   it("counts the post history once when it checks a render across midnight", async () => {
     for (const drop of [false, true]) {
       const { h, status, snapshot } = await rendered();
       if (drop) {
         await sql(h.store, "DELETE FROM statuses WHERE id = ?", status);
       }
-      // With the Store's time the kernel fills.
       const input = { ...snapshot, storeNow: AFTER };
       const { result, plans } = await plannedRun(h, POSTS_OR_ACCOUNTS, saveSnapshot, input, true);
       expect({ result, ...counted(plans) }, `status deleted: ${drop}`).toEqual({
@@ -356,7 +341,7 @@ describe("snapshot caps", () => {
       await request(`/nodeinfo/2.1?v=${junk}`);
     }
     expect(await snapshotNames(store)).toEqual(before);
-    // 100 requests through Fedify; the default 5 s is too tight when the whole repository's suites run at once.
+    // The default 5 s is too tight when the whole repository's suites run at once.
   }, 30_000);
 
   it("creates no rows for other spellings of a canonical path or resource", async () => {
@@ -379,7 +364,6 @@ describe("snapshot caps", () => {
     expect(await store.saveSnapshot(BUILD, { source: STATIC, renderedAt: 0, key: "path:/actor", ...small })).toBe(true);
 
     expect(await store.saveSnapshot(BUILD, { source: STATIC, renderedAt: 0, key: "path:/actor", ...big })).toBe(false);
-    // The rescue path then answers 503 rather than serving the outdated document.
     expect(await store.rescueSnapshot(BUILD, "path:/actor")).toBeNull();
   });
 
@@ -409,7 +393,6 @@ describe("snapshot caps", () => {
         body: "{}",
       }),
     ).toBe(false);
-    // Oversized bodies of valid keys leave only their render time (no body); malformed keys leave nothing.
     expect(await snapshotNames(store)).toEqual(["snapshot:path:/actor", "snapshot:path:/ap/users/Alice"]);
     expect(await store.rescueSnapshot(BUILD, "path:/actor")).toBeNull();
   });
@@ -461,7 +444,7 @@ describe("snapshot caps", () => {
     await save(store, BUILD, "path:/actor", doc("old-key"), STATIC, 0);
     now = 1;
     await save(store, BUILD, "path:/actor", doc("new-key"), STATIC, 0);
-    // No domain is set in this Store, so the kept row records none.
+    // No domain is set in this Store.
     expect(await store.rescueSnapshot(BUILD, "path:/actor")).toEqual({ ...doc("new-key"), domain: null });
   });
 

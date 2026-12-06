@@ -11,13 +11,9 @@ import { create, followed, mastodonNote, PUBLIC, setup, update } from "../inbox-
 import { act, community, follow, getJson, post, remoteAccount, seedStatus, type Status } from "../status-helpers";
 import { drained, type Inbox, settled, type StreamMessage, subscribed, takeAll } from "./stream-helpers";
 
-// `status.update` for a write that leaves `edited_at` (journalStatusUpdate in src/domain/stream-journal.ts): a local
-// status's quote policy changed through `PUT /api/v1/statuses/:id` (Mastodon's UpdateStatusService broadcasts it as an
-// edit) or `/interaction_policy` (Statuses::InteractionPoliciesController broadcasts it with skip_notifications, so
-// FanOutOnWriteService sends the mentioned accounts nothing: a quiet edit), under the listener condition and span of
-// the `edit` trigger (stream_status_edited). A remote same-version `Update` that
-// changes only the policy sends nothing, as ProcessStatusUpdateService#handle_implicit_update! broadcasts only a moved
-// quote state. Absence is proved with the drain barrier.
+// `status.update` for a write that leaves `edited_at` (src/domain/stream-journal.ts journalStatusUpdate): a local
+// quote policy change broadcasts as an edit (UpdateStatusService) or quietly (InteractionPoliciesController); a remote
+// same-version Update of the policy alone sends nothing (handle_implicit_update!).
 
 type PolicyStatus = Status & { quote_approval: { automatic: string[] }; edited_at: string | null };
 
@@ -38,15 +34,12 @@ function send(h: ApiHarness, token: string, method: string, path: string, body: 
 const storedPolicy = async (h: Pick<ApiHarness, "store">, id: string) =>
   (await sql<{ quote_policy: number }>(h.store, "SELECT quote_policy FROM statuses WHERE id = ?", id))[0]?.quote_policy;
 
-// The notifications an edit's fan-out writes (bob's mention again, carol's update).
 const notifiedOf = (h: ApiHarness) =>
   sql<{ type: string; account_id: string }>(
     h.store,
     "SELECT type, account_id FROM notifications WHERE type IN ('mention', 'update') ORDER BY id",
   );
 
-// alice's public status mentioning bob, quotable by anyone; carol follows alice and boosts it; bob has dismissed his
-// mention. carol listens on `user`, bob on `user` and `user:notification`.
 async function world() {
   const h = await community(["alice", "bob", "carol"]);
   const { alice, bob, carol } = h.users;
@@ -91,7 +84,6 @@ describe("a local status's quote policy", () => {
       expect(await storedPolicy(h, status.id)).toBe(2 << 16);
       await drained(h, follower, mentioned);
       expect([events(follower), events(mentioned)]).toEqual([[], []]);
-      // The same socket is sent the next change.
       expect((await send(h, alice.token, method, path, { quote_approval_policy: "followers" })).status).toBe(200);
       await drained(h, follower);
       expect(events(follower)).toEqual([["user", "status.update", status.id]]);
@@ -140,9 +132,6 @@ describe("a local status's quote policy", () => {
   });
 });
 
-// alice's public status with #cats mentioning bob, who follows no one and keeps his mention (not dismissed); carol
-// follows alice and lists her, and dave follows no one. carol listens on `user` and her list, dave on `public` and
-// `hashtag` #cats, bob on `user` and `user:notification`.
 async function heldMention() {
   const h = await community(["alice", "bob", "carol", "dave"]);
   const { alice, bob, carol, dave } = h.users;
@@ -219,7 +208,6 @@ describe("a remote status's quote policy", () => {
     expect(await storedPolicy(t, row!.id)).not.toBe(row!.quote_policy);
     await drained(t, listener);
     expect(events(listener)).toEqual([]);
-    // A newer version is an edit, sent on the same socket.
     const edited = { ...note, ...policy, content: "<p>edited</p>" };
     expect(await t.post(bob, update(bob, edited, "2026-10-11T23:30:00Z"))).toBe(202);
     await drained(t, listener);
@@ -232,10 +220,6 @@ describe("journalStatusUpdate", () => {
     vi.restoreAllMocks();
   });
 
-  // Each listener set (the subscriptions of one local account) against each status, without a socket: the rows
-  // journalStatusUpdate writes, with and without mentions, those stream_status_edited writes for an edited_at change
-  // of the same status, and those stream_quote_state writes for a state change of the status's quote (migration
-  // 0102_quote_state_stream).
   it("journals exactly when the edit triggers do, for every listener set and status", async () => {
     const h = await community(["alice"]);
     const listener = h.users.alice.id;
@@ -249,7 +233,6 @@ describe("journalStatusUpdate", () => {
       visibility: "public",
       reblogOfId: statuses["public"]!,
     });
-    // Each status quotes another, pending.
     await sql(
       h.store,
       `INSERT INTO quotes (status_id, quoted_uri, state, updated_at)
@@ -352,7 +335,6 @@ describe("journalStatusUpdate", () => {
         "SELECT id, kind, subject FROM stream_events ORDER BY id",
       );
     };
-    // Spanning JOURNAL_SPAN - 1 ids, it takes the event.
     expect(await journal(2)).toEqual([
       { id: 2, kind: "status", subject: "1" },
       { id: 1 + JOURNAL_SPAN, kind: "status", subject: "1" },
@@ -367,9 +349,7 @@ describe("journalStatusUpdate", () => {
   });
 });
 
-// The rewrite answerQuoteRequest makes of the row its move journaled (test/streaming/quote-updates.test.ts "an accepted
-// QuoteRequest and a held mention"): only a row past the head read before the write, the journal's newest, an `edit`
-// of that status; one row at most.
+// Only a row past the head read before the write (the journal's newest `edit` of the status) is rewritten.
 describe("quietJournaledEdit", () => {
   it("rewrites only the newest row past the head, an edit of the status, and never an older one", async () => {
     const h = await community(["alice"]);

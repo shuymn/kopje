@@ -22,10 +22,7 @@ import { type ApiHarness, bearer, json, setSetting, sql, userToken } from "./api
 import { NOW } from "./app-helpers";
 import { community, getJson, post, remoteAccount, type User } from "./status-helpers";
 
-// Notification fallbacks (Mastodon 4.6's NotificationFallbackConcern, read with supported_types by
-// Api::V1::NotificationsController and Api::V2::NotificationsController): which reads and types carry one, how the
-// parameter is read, the texts and links (docs/mastodon-deviations.md, "Notification fallbacks"), and the most JSON
-// one takes (RES-3).
+// RES-3.
 
 type Fallback = { title: string; summary: string; description: null };
 type Item = Record<string, unknown> & {
@@ -47,8 +44,6 @@ const SUMMARY =
 const mention = (href: string, username: string) =>
   `<span class="h-card" translate="no"><a href="${href}" class="u-url mention">@<span>${username}</span></a></span>`;
 
-// The owner (the OAuth admin), alice and bob, local; carol and dave on remote.example. `admin` is the owner's token
-// with the admin scopes.
 async function world() {
   const h = await community(["owner", "alice", "bob"], "read write follow push");
   await setSetting(h.store, "admin_email", "owner@example.com");
@@ -58,15 +53,12 @@ async function world() {
   return { h, admin, carol, dave, ...h.users };
 }
 
-// `user`'s report of `account`, which notifies the owner.
 async function report(h: ApiHarness, user: User, account: string): Promise<string> {
   const response = await h.request("/api/v1/reports", bearer(user.token, json({ account_id: account })));
   expect(response.status).toBe(200);
   return (await response.json<{ id: string }>()).id;
 }
 
-// A remote account's report of `target` (an inbound Flag's, as migration 0054_remote_reports stores it) and its
-// admin.report notification of `admin`.
 async function remoteReport(h: ApiHarness, reporter: string, target: string, admin: string): Promise<string> {
   const [row] = await sql<{ id: string }>(
     h.store,
@@ -99,8 +91,6 @@ async function warn(h: ApiHarness, admin: string, target: string): Promise<void>
 const READS = ["v1", "v1 show", "v2 full", "v2 partial_avatars", "v2 show"] as const;
 type Read = (typeof READS)[number];
 
-// What each of the four reads shows `token` with `query` (each item's type and fallback, newest first): the v1 list,
-// each notification by its id, the v2 list in both modes and each group by its key.
 async function reads(h: ApiHarness, token: string, query: string): Promise<Record<Read, [string, Fallback | null][]>> {
   const list = (await getJson<Item[]>(h, `/api/v1/notifications?${query}`, token)).body;
   const shown = (item: { type: string; fallback?: Fallback }): [string, Fallback | null] => [
@@ -130,12 +120,9 @@ async function reads(h: ApiHarness, token: string, query: string): Promise<Recor
   };
 }
 
-// The same answer from every read.
 const everyRead = (expected: [string, Fallback | null][]) =>
   Object.fromEntries(READS.map((read) => [read, expected])) as Record<Read, [string, Fallback | null][]>;
 
-// The fallbacks of the owner's admin.report notifications by report, in v1 and in v2 in both modes (each a map from
-// the report's id to its fallback's title).
 async function titles(h: ApiHarness, token: string): Promise<Record<string, Record<string, string | undefined>>> {
   const query = "supported_types[]=mention&limit=40";
   const v1 = (await getJson<Item[]>(h, `/api/v1/notifications?${query}`, token)).body;
@@ -160,7 +147,6 @@ describe("notification fallbacks: which reads and types (NotificationFallbackCon
         ["admin.report", null],
       ]),
     );
-    // Control: supported_types[] naming another type.
     const shown = await reads(h, owner.token, "supported_types[]=mention");
     expect(shown).toEqual(
       everyRead([
@@ -177,7 +163,6 @@ describe("notification fallbacks: which reads and types (NotificationFallbackCon
     const query = "supported_types[]=admin.report&supported_types[]=moderation_warning";
     expect(await reads(h, owner.token, query)).toEqual(everyRead([["admin.report", null]]));
     expect(await reads(h, bob.token, query)).toEqual(everyRead([["moderation_warning", null]]));
-    // Control: each listed alone leaves the other one its fallback.
     expect(await reads(h, owner.token, "supported_types[]=moderation_warning")).toEqual(
       everyRead([["admin.report", { title: expect.any(String), summary: SUMMARY, description: null }]]),
     );
@@ -206,11 +191,9 @@ describe("notification fallbacks: which reads and types (NotificationFallbackCon
       (await reads(h, user.token, query))["v1"].map(([type, fallback]) => [type, fallback !== null]);
     expect(await has(owner, "supported_types=admin.report")).toEqual([["admin.report", false]]);
     expect(await has(bob, "supported_types=admin.report")).toEqual([["moderation_warning", true]]);
-    // "report" does not hold "admin.report"; "xadmin.reportx" does; an array element must equal it.
     expect(await has(owner, "supported_types=report")).toEqual([["admin.report", true]]);
     expect(await has(owner, "supported_types=xadmin.reportx")).toEqual([["admin.report", false]]);
     expect(await has(owner, "supported_types[]=xadmin.reportx")).toEqual([["admin.report", true]]);
-    // Every read takes the scalar.
     expect(await reads(h, owner.token, "supported_types=xadmin.reportx")).toEqual(everyRead([["admin.report", null]]));
   });
 
@@ -228,7 +211,6 @@ describe("notification fallbacks: which reads and types (NotificationFallbackCon
   it("places fallback after filtered, and in v2 after the page fields", async () => {
     const { h, owner, alice, carol } = await world();
     await report(h, alice, carol);
-    // A restored row may hold filtered = 1 on any type; include_filtered lists it.
     await sql(h.store, "UPDATE notifications SET filtered = 1 WHERE type = 'admin.report'");
     const [filtered] = (
       await getJson<Item[]>(h, "/api/v1/notifications?include_filtered=true&supported_types[]=mention", owner.token)
@@ -293,7 +275,6 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
     const { h, admin, owner, alice, bob, carol, dave } = await world();
     const local = await report(h, alice, carol);
     const remote = await remoteReport(h, dave, alice.id, owner.id);
-    // A remote target whose stored username and url hold the characters escapeHtml escapes, a quote in the url's host.
     const erin = await remoteAccount(h.store, "erin");
     await sql(
       h.store,
@@ -309,7 +290,6 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
           read,
           {
             [local]: `${mention("https://kopje.test/@alice", "alice")} reported ${mention("https://remote.example/@carol", "carol")}`,
-            // fallback_title names a remote reporter by its domain, plain.
             [remote]: `remote.example reported ${mention("https://kopje.test/@alice", "alice")}`,
             [escaped]: `${mention("https://kopje.test/@alice", "alice")} reported ${mention(
               "https://re&quot;mote.example/@a&amp;b&#39;c",
@@ -333,9 +313,7 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
   it("links an account as Mastodon's url_for does: a remote one's usable url, else its actor id; a local one's short URL", async () => {
     const { h, owner, alice, bob } = await world();
     const reported: Record<string, string> = {};
-    // A local target, then remote targets by their stored url when it is usable, else by their actor id, as the
-    // account's url shows (#1734: Mastodon stores `url || @uri`; its url_for gives nil for a stored url that is not
-    // http(s), which only an import holds, docs/mastodon-deviations.md).
+    // A remote target by its stored url when usable, else by its actor id: Mastodon stores `url || @uri`.
     reported[await report(h, alice, bob.id)] = "https://kopje.test/@bob";
     const urls: [string | null, string][] = [
       ["https://remote.example/users/alice", "https://remote.example/users/alice"],
@@ -343,7 +321,6 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
       ["", "the actor id"],
       ["ftp://remote.example/alice", "the actor id"],
       ["javascript:alert(1)", "the actor id"],
-      // Within the stored bound, past PROFILE_URL_LIMIT once serialized (each quote as %22).
       [`https://remote.example/${'"'.repeat(1_000)}`, "the actor id"],
     ];
     for (const [i, [url, href]] of urls.entries()) {
@@ -352,7 +329,6 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
       const { uri } = (await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", target))[0]!;
       reported[await report(h, alice, target)] = href === "the actor id" ? uri : href;
     }
-    // The target's link, the last of its title; no url derived from the actor (https://remote.example/@target<i>).
     const hrefs = (shown: Record<string, string | undefined>) =>
       Object.fromEntries(
         Object.entries(shown).map(([id, title]) => [id, [...title!.matchAll(/href="([^"]*)"/g)].at(-1)![1]]),
@@ -368,7 +344,6 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
   it("names invalidated accounts by their stored fields", async () => {
     const { h, owner, alice, carol, dave } = await world();
     const erin = await remoteAccount(h.store, "erin");
-    // As #1587's invalidation writes them: `! <id>`, the stored domain and url kept.
     await sql(h.store, "UPDATE accounts SET username = '! ' || id WHERE id IN (?, ?, ?)", carol, dave, erin);
     const remote = await remoteReport(h, dave, erin, owner.id);
     const local = await report(h, alice, carol);
@@ -387,7 +362,6 @@ describe("notification fallbacks: the texts (config/locales/en.yml, notification
 
   it("squishes a username's whitespace as link_to_mention does: each run of Unicode White_Space to one space", async () => {
     const { h, owner, alice } = await world();
-    // [[:space:]] as Onigmo reads it: U+0085 and U+3000 are White_Space, U+FEFF (which JavaScript's \s matches) is not.
     const [nel, ideographic, bom] = [0x85, 0x3000, 0xfeff].map((c) => String.fromCodePoint(c));
     const shown: Record<string, string> = {};
     const usernames: [stored: string, squished: string][] = [
@@ -418,32 +392,25 @@ describe("notification fallbacks: the parameter and the bound (RES-3)", () => {
     const many = Array.from({ length: 10_000 }, (_, i) => `type${i}`);
     expect(fallbackTypes(many)).toEqual(all);
     expect(fallbackTypes([...many, ...FALLBACK_TYPES])).toEqual([]);
-    // The Store takes FALLBACK_TYPES alone from whatever it is given.
     expect([...fallbackSet(["mention", "admin.report", "admin.report", "x"])]).toEqual(["admin.report"]);
     expect([...fallbackSet("admin.report" as never)]).toEqual([]);
     expect([...fallbackSet(undefined)]).toEqual([]);
     expect([...fallbackSet(many)]).toEqual([]);
   });
 
-  // The instance origin at its longest: https, a DNS name of DOMAIN_BYTES and a port. The API answers only on the
-  // stored domain (WEB-6), which /setup and the configuration refuse past 253 octets (test/setup.test.ts "/setup step
-  // 1: the domain", test/ops-authority.test.ts "stores the domain as setup does").
+  // The API answers only on the stored domain (WEB-6), which setup refuses past 253 octets.
   const LONG_ORIGIN = `https://${["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)].join(".")}:65535`;
 
   it("derives FALLBACK_JSON_MAX, at or above every fill", async () => {
     expect(new URL(LONG_ORIGIN).hostname).toHaveLength(DOMAIN_BYTES);
-    // The fixed text: the title's two links and the summary over the longest origin, which no escaping touches.
     const fixed = jsonBytes({
       title: reportTitle(linkToMention("", ""), linkToMention("", "")),
       summary: fallbackSummary(LONG_ORIGIN),
       description: null,
     });
-    // Two hrefs of PROFILE_URL_LIMIT characters and two usernames of USERNAME_LIMIT bytes (byteCut), each at six bytes:
-    // escapeHtml writes a quote as `&quot;`, which a URL's host may hold, and JSON a control character as `\u0001`.
     const max = fixed + 2 * 6 * PROFILE_URL_LIMIT + 2 * 6 * USERNAME_LIMIT;
     const warning = jsonBytes({ title: WARNING_TITLE, summary: fallbackSummary(LONG_ORIGIN), description: null });
     expect({ fixed, max, warning }).toEqual({ fixed: 885, max: FALLBACK_JSON_MAX, warning: 710 });
-    // A collection notification's title names its owner alone: one href and one username at six bytes each.
     const collections = Object.values(COLLECTION_TITLES).map(
       (title) =>
         jsonBytes({ title: title(linkToMention("", "")), summary: fallbackSummary(LONG_ORIGIN), description: null }) +
@@ -452,9 +419,6 @@ describe("notification fallbacks: the parameter and the bound (RES-3)", () => {
     );
     expect(collections).toEqual([14_617, 14_623]);
     expect(Math.max(...collections)).toBeLessThan(FALLBACK_JSON_MAX);
-    // Fills: a remote target with a username at its bound of quotes, control characters, ASCII or malformed bytes, and
-    // a url at PROFILE_URL_LIMIT of quotes in its host or of letters; reported by a local account with the same
-    // username, or by a remote one on a domain of quotes at DOMAIN_BYTES.
     const h = await community(["alice"]);
     const quotes = `https://${'"'.repeat(PROFILE_URL_LIMIT - "https:///".length)}/`;
     const letters = `https://remote.example/${"a".repeat(PROFILE_URL_LIMIT - "https://remote.example/".length)}`;
@@ -470,8 +434,6 @@ describe("notification fallbacks: the parameter and the bound (RES-3)", () => {
     for (const [name, username, url, domain] of fills) {
       const target = await remoteAccount(h.store, `${name}-target`);
       const reporter = domain === null ? h.users.alice.id : await remoteAccount(h.store, `${name}-reporter`);
-      // One remote account holds an address (accounts_domain_username): a remote reporter moves to its domain before
-      // it takes the target's username.
       await sql(h.store, "UPDATE accounts SET domain = ? WHERE id = ? AND domain IS NOT NULL", domain, reporter);
       await sql(
         h.store,
@@ -490,10 +452,8 @@ describe("notification fallbacks: the parameter and the bound (RES-3)", () => {
       );
       measured[name] = jsonBytes(fallback);
       if (url === quotes) {
-        // The host keeps its quotes, each escaped.
         expect(fallback!.title).toContain(`href="https://${"&quot;".repeat(PROFILE_URL_LIMIT - "https:///".length)}/"`);
       }
-      // A later fill's target takes the same address, so this fill's remote accounts give theirs up, as invalidated.
       await sql(
         h.store,
         "UPDATE accounts SET username = '! ' || id WHERE id IN (?, ?) AND domain IS NOT NULL",

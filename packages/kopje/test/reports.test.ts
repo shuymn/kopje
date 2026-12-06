@@ -16,8 +16,7 @@ import { fixtureKeyGen, LEGACY } from "./federation-helpers";
 import { measuredRead, scopedToken } from "./read-helpers";
 import { block, community, outbound, remoteAccount, seedStatus, type User } from "./status-helpers";
 
-// POST /api/v1/reports (Mastodon 4.5's ReportService; R34, R11, R23, DATA-7): the answer, Report's validations, the
-// statuses a reporter may name, and the Flag a forwarded report sends, signed by the instance actor.
+// POST /api/v1/reports (Mastodon 4.5's ReportService; R34, R11, R23, DATA-7).
 
 type ReportBody = Record<string, unknown> & {
   id: string;
@@ -39,7 +38,6 @@ async function report(
   return { status: response.status, body: await response.json<ReportBody & { error?: string }>() };
 }
 
-// The instance actor's document as a receiver fetches it, with the given public key.
 function instanceActorLoader(publicKeyPem: string): DocumentLoader {
   return (url) =>
     Promise.resolve({
@@ -59,7 +57,6 @@ async function count(store: StoreStub, query: string, ...params: SqlStorageValue
   return (await sql(store, query, ...params)).length;
 }
 
-// A local reporter, alice, and carol on remote.example with a public status.
 async function reporting() {
   const h = await community(["alice", "bob"]);
   const carol = await remoteAccount(h.store, "carol");
@@ -120,7 +117,6 @@ describe("POST /api/v1/reports", () => {
         forwarded: 0,
       },
     ]);
-    // Without forward nothing federates.
     expect(await outbound(h.store)).toEqual([]);
   });
 
@@ -153,7 +149,6 @@ describe("POST /api/v1/reports", () => {
     expect(await sql(h.store, "SELECT collection_ids FROM reports")).toEqual([
       { collection_ids: '["710000000000000002","710000000000000001"]' },
     ]);
-    // Another account's collection, an unknown one, or two ids naming one collection: the whole report is not found.
     for (const ids of [
       ["710000000000000001", "710000000000000003"],
       ["710000000000000009"],
@@ -165,7 +160,6 @@ describe("POST /api/v1/reports", () => {
       });
     }
     expect(await count(h.store, "SELECT 1 FROM reports")).toBe(1);
-    // More than 50 distinct ids are refused before any collection is read: no more rows than for one unknown id.
     const tokenHash = await sha256Hex(alice.token);
     const input = (collectionIds: string[]) => ({
       credential: { tokenHash, scope: "write:reports", now: NOW } as const,
@@ -263,7 +257,6 @@ describe("POST /api/v1/reports", () => {
       expect([extra, status, body]).toEqual([extra, 422, { error }]);
     }
     expect(await count(h.store, "SELECT 1 FROM reports")).toBe(0);
-    // A comment of 1,000 characters is kept, counted as characters (an emoji is one).
     const long = await report(h, alice, { account_id: carol, comment: `${"x".repeat(999)}🙂` });
     expect([long.status, [...(long.body.comment as string)].length]).toEqual([200, 1000]);
   });
@@ -283,7 +276,6 @@ describe("POST /api/v1/reports", () => {
       expect([account, status, body]).toEqual([account, 404, { error: "Record not found" }]);
     }
     expect(await count(h.store, "SELECT 1 FROM reports")).toBe(0);
-    // An available remote account is.
     expect((await report(h, alice, { account_id: carol })).status).toBe(200);
   });
 
@@ -306,15 +298,11 @@ describe("POST /api/v1/reports", () => {
       const { status: code } = await report(h, alice, { account_id: carol, status_ids: ids });
       return code;
     };
-    // A private status of an account alice does not follow, a direct one to someone else, another account's status
-    // and an unknown id are not found, even beside a status she may see.
     for (const ids of [[followersOnly], [status, toBob], [daves], [status, "999999999999999999"]]) {
       expect([ids, await refused(ids)]).toEqual([ids, 404]);
     }
     expect(await count(h.store, "SELECT 1 FROM reports")).toBe(0);
-    // A direct status that mentions her is hers to see.
     expect(await refused([status, mentioning])).toBe(200);
-    // Once she follows carol, the private status too.
     await sql(
       h.store,
       "INSERT INTO follows (account_id, target_account_id, state, created_at) VALUES (?, ?, 'accepted', ?)",
@@ -332,7 +320,6 @@ describe("POST /api/v1/reports", () => {
     await sql(h.store, "DELETE FROM blocks");
     await block(h.store, carol, alice.id);
     expect((await report(h, alice, { account_id: carol, status_ids: [status] })).status).toBe(404);
-    // The account itself may still be reported.
     expect((await report(h, alice, { account_id: carol })).status).toBe(200);
   });
 
@@ -370,7 +357,6 @@ describe("POST /api/v1/reports", () => {
         { error: "Validation failed: Rule ids does not reference valid rules" },
       ]);
     }
-    // An empty list names no rule: the category stands.
     const none = await report(h, alice, { account_id: carol, category: "legal", rule_ids: [] });
     expect([none.status, none.body.category, none.body.rule_ids]).toEqual([200, "legal", null]);
   });
@@ -413,8 +399,7 @@ describe("forwarding a report (R23, DATA-7)", () => {
     const [carolUri] = (await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", carol)).map(
       (r) => r.uri,
     );
-    // ActivityPub::FlagSerializer: id, type, actor, content and the account with its statuses as the object. The
-    // intent is in alice's lane, signed by the instance actor.
+    // ActivityPub::FlagSerializer; the intent is in alice's lane, signed by the instance actor.
     expect(await outbound(h.store)).toEqual([
       {
         signer: alice.id,
@@ -434,7 +419,6 @@ describe("forwarding a report (R23, DATA-7)", () => {
     expect(await sql(h.store, "SELECT inbox_url FROM deliveries")).toEqual([
       { inbox_url: "https://remote.example/inbox" },
     ]);
-    // Nothing of alice is in what is sent.
     expect(JSON.stringify((await outbound(h.store))[0]?.activity)).not.toContain("alice");
   });
 
@@ -449,7 +433,6 @@ describe("forwarding a report (R23, DATA-7)", () => {
       await sql(h.store, "UPDATE statuses SET in_reply_to_account_id = ? WHERE id = ?", partner, reply);
       replies.push(reply);
     }
-    // A status that replies to no one listed adds no one.
     const { body } = await report(h, alice, {
       account_id: carol,
       status_ids: replies,
@@ -457,7 +440,6 @@ describe("forwarding a report (R23, DATA-7)", () => {
       forward_to_domains: ["remote.example", " FAR.example/ ", "not a domain"],
     });
     expect(body.forwarded).toBe(true);
-    // carol and dave: erin's domain is not listed, frank's inbox is carol's server's, and alice is local.
     const [flag] = await outbound(h.store);
     expect(flag?.audience).toEqual({ followers: false, accounts: [carol, dave].toSorted() });
     expect((flag!.activity.object as string[]).length).toBe(1 + replies.length);
@@ -484,7 +466,6 @@ describe("forwarding a report (R23, DATA-7)", () => {
     expect(await sql(h.store, "SELECT inbox_url FROM deliveries")).toEqual([
       { inbox_url: "https://far.example/inbox" },
     ]);
-    // An empty list forwards to no one.
     await sql(h.store, "DELETE FROM outbound_activities");
     const none = await report(h, alice, {
       account_id: carol,
@@ -532,7 +513,6 @@ describe("forwarding a report (R23, DATA-7)", () => {
 
   it("creates the instance actor’s key when no fetch has yet, and posts the Flag signed with it", async () => {
     const { h, alice, carol, status } = await reporting();
-    // A fresh instance that knows carol through a personal inbox alone has never signed as the instance actor.
     expect(await sql(h.store, "SELECT 1 FROM instance_settings WHERE name = 'instance_actor_key'")).toEqual([]);
     await report(h, alice, { account_id: carol, status_ids: [status], forward: true });
     const sent: Request[] = [];

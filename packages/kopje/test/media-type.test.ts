@@ -33,14 +33,11 @@ describe("parseMediaType", () => {
     'a/b; foo="unterminated',
     "a/b; =x",
     "a/b/c",
-    // Combined values (a header folded from several fields) are not one media type.
     "application/activity+json; charset=utf-8,application/json",
     "application/activity+json, application/json",
     "a/b; profile=https://www.w3.org/ns/activitystreams,https://example.com/x",
-    // Outside profile, an unquoted value must be a token.
     "a/b; charset=utf/8",
     "a/b; x=a:b",
-    // A repeated parameter is refused, conflicting or not, so no precedence rule decides the profile.
     'a/b; profile="x"; profile="y"',
     'a/b; profile="x"; PROFILE="x"',
     "a/b; x=y; x=z",
