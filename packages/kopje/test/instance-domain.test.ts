@@ -13,11 +13,8 @@ import { setSetting, sql } from "./api-helpers";
 import { migratedStore } from "./helpers";
 import { statements } from "./sql-depth-setup";
 
-// #1589's D3: where a collection is is decided by the domain /setup fixed, never a request's host. configuredDomain is
-// the one maker of a ConfiguredDomain that has a name, so no caller puts a host of its own in one: a spread of a real
-// one and a literal are no ConfiguredDomain to the type checker (the expected errors below, which
-// `pnpm --filter kopje typecheck` holds); an object cast to one has no name to read, and one made by the constructor a
-// real one reaches has none, so it is on no domain.
+// configuredDomain is the one maker of a ConfiguredDomain that has a name; the expected errors below are held by
+// `pnpm --filter kopje typecheck`.
 describe("a ConfiguredDomain (#1589's D3)", () => {
   it("is made from the stored domain alone: no spread, literal, cast or constructed one stands in for it", async () => {
     const store = await migratedStore();
@@ -49,14 +46,12 @@ const EVIL = "evil.example";
 const ON_EVIL = new URL(`https://${EVIL}/collections/1`);
 const ON_KOPJE = new URL("https://kopje.test/collections/1");
 
-// What a ConfiguredDomain names, as onConfiguredDomain reads it.
 const namesOf = (domain: ConfiguredDomain) => ({
   kopje: onConfiguredDomain(ON_KOPJE, domain),
   evil: onConfiguredDomain(ON_EVIL, domain),
 });
 const KOPJE = { kopje: true, evil: false };
 
-// A handle the Store never registered, answering every statement with the domain evil.example.
 const lyingSql = (): SqlStorage =>
   ({
     exec: () => {
@@ -71,9 +66,7 @@ async function configured() {
   return store;
 }
 
-// #1815: the domain is read from the Store's own SQLite alone (src/db/sql.ts storeDomainRow): the handle the Store's
-// constructor registered, through a Db of the class's own, so nothing a caller supplies with its Db changes the answer,
-// and any other handle is refused.
+// The domain is read from the Store's own SQLite alone (src/db/sql.ts storeDomainRow); any other handle is refused.
 describe("the configured domain's source (#1815)", () => {
   it("ignores a subclass's overrides of the reads, over the Store's handle", async () => {
     const store = await configured();
@@ -160,8 +153,6 @@ describe("the configured domain's source (#1815)", () => {
     });
   });
 
-  // RowMeter's contract holds for the read (the row's heap, exactly), and a meter can refuse the read but not change
-  // the answer: it is charged with a copy, after the read.
   it("charges the caller's meter the row's exact heap, which cannot change the answer", async () => {
     const store = await configured();
     class Rewriting extends RowMeter {
@@ -205,8 +196,6 @@ describe("the configured domain's source (#1815)", () => {
     expect(STORE_DOMAIN_SQL).toBe(INSTANCE_DOMAIN_SQL);
   });
 
-  // Only the first row is taken from the cursor, the one the meter is charged with: a view answering two rows (which the
-  // primary key rules out in the Store) has one stepped out of it, and the cursor is closed before the meter is charged.
   it("takes one row from the cursor and charges the meter with it alone", async () => {
     const store = await configured();
     const seen = await runInDurableObject(store, (_instance, state) => {
@@ -247,8 +236,7 @@ describe("the configured domain's source (#1815)", () => {
     });
   });
 
-  // The SQL recorder (test/sql-depth-setup.ts) wraps Db.prototype, so the read is planned and depth-checked with the
-  // other statements of the domain code.
+  // The SQL recorder (test/sql-depth-setup.ts) wraps Db.prototype, so the read is planned and depth-checked.
   it("issues the read through Db, where the suite's recorder sees it as the domain code's", async () => {
     const store = await configured();
     statements.delete(INSTANCE_DOMAIN_SQL);

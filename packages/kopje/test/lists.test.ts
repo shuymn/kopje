@@ -19,9 +19,7 @@ import {
   type User,
 } from "./status-helpers";
 
-// Lists through the API (domain/lists.ts, mastodon/lists.ts), as Mastodon 4.5 has them: the endpoints, their errors,
-// who may be a member, the list timeline and its replies policy, exclusive lists leaving home, and members leaving
-// with the follow (migration 0007_list_members).
+// Lists through the API as Mastodon 4.5 has them (domain/lists.ts, mastodon/lists.ts).
 
 type List = { id: string; title: string; replies_policy: string; exclusive: boolean };
 
@@ -111,7 +109,6 @@ describe("lists", () => {
     });
     expect((await getJson(h, `/api/v1/lists/${list.id}`, alice.token)).body).toEqual(list);
 
-    // Another account's list does not exist for bob, whatever he does.
     for (const [method, path] of [
       ["GET", `/api/v1/lists/${list.id}`],
       ["PUT", `/api/v1/lists/${list.id}`],
@@ -169,7 +166,6 @@ describe("list members", () => {
       422,
       { error: "Validation failed: Account must be a followed account" },
     ]);
-    // Nothing of a refused request is kept.
     expect(await rows(h)).toEqual([]);
     const unknown = await add(h, alice, list.id, [bob.id, "999999999999999999"]);
     expect([unknown.status, await unknown.json()]).toEqual([404, { error: "Record not found" }]);
@@ -195,7 +191,6 @@ describe("list members", () => {
     expect([removed.status, await removed.json()]).toEqual([200, {}]);
     expect((await members(h, alice, list.id)).toSorted()).toEqual([alice.id, bob.id].toSorted());
 
-    // Deleting the list deletes its members.
     await send(h, alice, "DELETE", `/api/v1/lists/${list.id}`);
     expect(await rows(h)).toEqual([]);
   });
@@ -275,7 +270,6 @@ describe("list members", () => {
       list.id,
     );
     const all = await members(h, alice, list.id);
-    // Each answer presents whole accounts, remote bios included: a bound the isolate's memory holds.
     expect(all).toHaveLength(1000);
     expect(all[0]).toBe("500000000000001001");
   });
@@ -313,11 +307,9 @@ describe("the list timeline", () => {
     expect(await ids(h, "/api/v1/timelines/home", alice.token)).toContain(daves.id);
     expect(await ids(h, "/api/v1/timelines/home", alice.token)).toContain(direct.id);
 
-    // carol accepts: her statuses reach the list, earlier ones included.
     expect((await act(h, carol, `/api/v1/follow_requests/${alice.id}/authorize`)).status).toBe(200);
     expect(await timeline()).toEqual([boost.id, alices.id, carols.id, bobs.id]);
 
-    // A boost leaves with the follow's show_reblogs; home's filters apply (a mute of bob).
     await act(h, alice, `/api/v1/accounts/${bob.id}/follow`, { reblogs: false });
     expect(await timeline()).toEqual([alices.id, carols.id, bobs.id]);
     await mute(h.store, alice.id, bob.id);
@@ -340,7 +332,6 @@ describe("the list timeline", () => {
       none: await createList(h, alice, { title: "n", replies_policy: "none" }),
     };
     for (const list of Object.values(lists)) {
-      // carol is in every list; erin's request is pending.
       expect((await add(h, alice, list.id, [alice.id, bob.id, carol.id, erin.id])).status).toBe(200);
     }
     const davePost = await post(h, dave, { status: "dave" });
@@ -357,13 +348,10 @@ describe("the list timeline", () => {
     const timeline = (list: List) => ids(h, `/api/v1/timelines/list/${list.id}`, alice.token);
     const common = [own.id, toAlice.id, alicePost.id, carolPost.id];
     const newest = (statuses: string[]) => statuses.toSorted().toReversed();
-    // followed: replies to anyone alice follows, and all of her own.
     expect(await timeline(lists.followed)).toEqual(
       newest([...common, toDave.id, toCarol.id, aliceToDave.id, aliceToCarol.id]),
     );
-    // list: replies to members, a pending one included.
     expect(await timeline(lists.list)).toEqual(newest([...common, toCarol.id, toErin.id, aliceToCarol.id]));
-    // none: replies to the owner and in the author's own conversation only.
     expect(await timeline(lists.none)).toEqual(newest(common));
   });
 });
@@ -392,7 +380,6 @@ describe("exclusive lists", () => {
       await sql(h.store, "SELECT status_id FROM notifications WHERE account_id = ? AND type = 'mention'", alice.id),
     ).toEqual([{ status_id: mention.id }]);
 
-    // Off again, home has them back.
     await send(h, alice, "PUT", `/api/v1/lists/${list.id}`, { exclusive: false });
     expect(await ids(h, "/api/v1/timelines/home", alice.token)).toEqual([
       alices.id,
@@ -415,7 +402,6 @@ describe("membership ends with the follow", () => {
     await follow(h, bob, alice.id);
     const first = await createList(h, alice, { title: "a" });
     const second = await createList(h, alice, { title: "b" });
-    // bob's own list holds alice: alice's follows do not touch it.
     const bobs = await createList(h, bob, { title: "c" });
     expect((await add(h, bob, bobs.id, [alice.id])).status).toBe(200);
     for (const list of [first, second]) {
@@ -433,7 +419,6 @@ describe("membership ends with the follow", () => {
     await act(h, erin, `/api/v1/follow_requests/${alice.id}/reject`);
     expect(await membersOf()).toEqual({ first: [alice.id], second: [alice.id], bobs: [alice.id] });
 
-    // Following again does not bring a member back.
     await follow(h, alice, bob.id);
     expect(await membersOf()).toEqual({ first: [alice.id], second: [alice.id], bobs: [alice.id] });
   });
@@ -458,8 +443,7 @@ describe("membership ends with the follow", () => {
   });
 });
 
-// RES-7: an owner's lists that hold an account are found from the owner's lists (at most 50), each checked through the
-// (list_id, account_id) key, so the reads do not grow with the lists of other owners that hold the same account.
+// RES-7: an owner's lists holding an account are found from the owner's lists through the (list_id, account_id) key.
 describe("finding an owner's lists that hold an account", () => {
   const OWNER = "100000000000000001";
   const MEMBER = "100000000000000002";
@@ -481,7 +465,6 @@ describe("finding an owner's lists that hold an account", () => {
       MEMBER,
     );
     await sql(h.store, "UPDATE accounts SET domain = 'remote.example' WHERE id = ?", MEMBER);
-    // Every local account follows the member and has a list holding it; the owner has two, and a third without it.
     await sql(
       h.store,
       "INSERT INTO follows (account_id, target_account_id, state) SELECT account_id, ?, 'accepted' FROM local_accounts",
@@ -521,7 +504,6 @@ describe("finding an owner's lists that hold an account", () => {
     expect(lists).toMatchObject({ status: "ok", value: [{ id: expect.any(String) }, { id: "800000000000000001" }] });
     const read = async (h: ApiHarness) => rowsRead(h, accountLists, input);
     expect(await read(many)).toBeLessThanOrEqual((await read(few)) + 10);
-    // The lists a Move carries the membership in (moveBatch) are found the same way.
     const holding = readOperation<null, string[]>((db) => listsHolding(db, OWNER, MEMBER));
     const moved = async (h: ApiHarness) => rowsRead(h, holding, null);
     expect(await moved(many)).toBeLessThanOrEqual((await moved(few)) + 10);
