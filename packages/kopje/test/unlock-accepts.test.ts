@@ -20,9 +20,7 @@ import { csrfOf, postForm, signIn } from "./web-helpers";
 const DAY = 24 * 60 * 60 * 1000;
 const iso = (at: number) => new Date(at).toISOString();
 
-// Unlocking an account accepts its pending follow requests in rounds (domain/unlock-accepts.ts), each request through
-// the single authorize path, at most UNLOCK_ACCEPTS_PER_ROUND per round; relocking stops it; unavailable and blocked
-// requesters stay pending (R1, R21).
+// R1, R21.
 
 async function setup<const N extends string = never>(names: readonly N[] = []) {
   const h = await community<"alice" | N>(["alice", ...names], "read write follow");
@@ -37,7 +35,7 @@ function patch(h: H, user: User, body: unknown) {
   return h.request("/api/v1/accounts/update_credentials", bearer(user.token, { ...json(body), method: "PATCH" }));
 }
 
-// Pending requests from new remote accounts, `count` on each of `domains`, as inbound Follows leave them.
+// As inbound Follows leave them.
 async function remoteRequests(store: StoreStub, target: string, domains: string[], count: number): Promise<string[]> {
   const ids: string[] = [];
   for (const domain of domains) {
@@ -85,12 +83,11 @@ describe("unlock acceptance", () => {
     await follow(h, bob, alice.id);
     await follow(h, carol, alice.id);
     const remote = await remoteRequests(h.store, alice.id, ["one.example", "two.example", "three.example"], 82);
-    // One unavailable requester (its deletion started) and one from a domain alice blocks.
     await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", new Date(NOW).toISOString(), remote[5]!);
     await domainBlock(h.store, alice.id, "blocked.example");
     await remoteRequests(h.store, alice.id, ["blocked.example"], 2);
     expect(await states(h.store, alice.id)).toEqual({ pending: 250 });
-    // The plan at saturation, with no statistics: 10,000 accepted followers of alice besides the requests.
+    // The plan at saturation, with no statistics.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
@@ -130,7 +127,7 @@ describe("unlock acceptance", () => {
     expect(accepted.reduce((a, b) => a + b, 0)).toBe(247);
     expect(await states(h.store, alice.id)).toEqual({ accepted: 10_247, pending: 3 });
     expect(await cursor(h.store, alice.id)).toBeNull();
-    // The counters match a recount; each local requester follows one more account.
+    // The counters match a recount.
     const [counts] = await sql<{ followers_count: number }>(
       h.store,
       "SELECT followers_count FROM accounts WHERE id = ?",
@@ -141,8 +138,7 @@ describe("unlock acceptance", () => {
       { following_count: 1 },
       { following_count: 1 },
     ]);
-    // Each remote acceptance recorded its Accept; the follow_request notifications went, and no follow notification
-    // was written, as Mastodon's AuthorizeFollowWorker writes none (the authorize API writes one).
+    // Mastodon's AuthorizeFollowWorker writes no follow notification (the authorize API writes one).
     const [sent] = await sql<{ n: number }>(
       h.store,
       "SELECT count(*) AS n FROM outbound_activities WHERE json_extract(body, '$.activity.type') = 'Accept'",
@@ -192,7 +188,7 @@ describe("unlock acceptance", () => {
   it("passes follow ids above 2^53 exactly, one step at a time", async () => {
     const h = await setup();
     const { alice } = h.users;
-    // Two ids a JS number cannot tell from their neighbours (2^53 + 1 and 2^53 + 3).
+    // 2^53 + 1 and 2^53 + 3: a JS number cannot tell them from their neighbours.
     const ids = ["9007199254740993", "9007199254740995"];
     const requesters: string[] = [];
     for (const [i, id] of ids.entries()) {
@@ -209,7 +205,7 @@ describe("unlock acceptance", () => {
       requesters.push(requester);
     }
     await patch(h, alice, { locked: false });
-    // One step in its own transaction, with the storage's savepoint as the kernel passes it (Db.savepoint).
+    // The storage's savepoint as the kernel passes it (Db.savepoint).
     const step = () =>
       runInDurableObject(h.store, (_instance, state) =>
         state.storage.transactionSync(() =>
@@ -238,8 +234,7 @@ describe("unlock acceptance", () => {
     ]);
   });
 
-  // C4: the job's acceptance is the follow's time (update_account_service.rb:25-28 authorizes each request, and
-  // follow_request.rb:33-45 creates the Follow then), so for_not_followers counts the follower from the job's step.
+  // Mastodon's update_account_service.rb:25-28 and follow_request.rb:33-45 create the Follow at the job's step.
   it("dates each accepted follow by the job's step, which for_not_followers counts from", async () => {
     const h = await setup();
     const { alice } = h.users;
@@ -257,7 +252,6 @@ describe("unlock acceptance", () => {
       { state: "accepted", created_at: iso(accepted) },
     ]);
     const actor = (await sql<{ uri: string }>(h.store, "SELECT uri FROM accounts WHERE id = ?", requester!))[0]!.uri;
-    // A favourite of each of two statuses: within three days of the step, then once the follow is four days old.
     const favourited = async (at: number) => {
       const status = await post(h, alice, { status: `at ${at}` });
       expect(
@@ -367,7 +361,6 @@ describe("an authorization that throws (RES-5)", () => {
     const [first, ...rest] = await remoteRequests(h.store, alice.id, ["one.example"], 3);
     const requestedAt = iso(NOW - 4 * DAY);
     await sql(h.store, "UPDATE follows SET created_at = ? WHERE account_id = ?", requestedAt, first!);
-    // Its authorization accepts the follow, then fails at the deletion of its follow_request notification.
     await sql(
       h.store,
       "INSERT INTO notifications (account_id, type, from_account_id) VALUES (?, 'follow_request', ?)",
@@ -384,10 +377,8 @@ describe("an authorization that throws (RES-5)", () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     expect((await patch(h, alice, { locked: false })).status).toBe(200);
     expect(await round(h.store)).toMatchObject({ pending: false });
-    // The cursor passed it (the job is done), it stays pending, and the requests after it were accepted.
     expect(await cursor(h.store, alice.id)).toBeNull();
     expect(await states(h.store, alice.id)).toEqual({ accepted: 2, pending: 1 });
-    // Its writes were rolled back, the follow's time with them: still requested, no Accept recorded.
     expect(await sql(h.store, "SELECT state, created_at FROM follows WHERE account_id = ?", first!)).toEqual([
       { state: "pending", created_at: requestedAt },
     ]);
@@ -399,7 +390,6 @@ describe("an authorization that throws (RES-5)", () => {
     expect(errors.mock.calls.map(([entry]) => entry as Record<string, unknown>)).toEqual([
       { event: "kopje.jobs.step.failed", family: "unlock_accepts", error: "Error" },
     ]);
-    // Once the cause is gone, alice authorizes it by hand, once.
     await sql(h.store, "DROP TRIGGER test_authorize_fails");
     expect((await authorize(h, alice, first!)).status).toBe(200);
     expect(await sql(h.store, "SELECT state FROM follows WHERE account_id = ?", first!)).toEqual([
@@ -408,8 +398,7 @@ describe("an authorization that throws (RES-5)", () => {
     expect(await accepts(h.store, first!)).toBe(1);
   });
 
-  // A manual authorization and the round's step on the same request, each held at its Store call while the other
-  // commits: exactly one of them authorizes it.
+  // Each held at its Store call while the other commits.
   it.each(["the round", "the manual authorization"] as const)(
     "authorizes a request once when %s is held while the other commits",
     async (held) => {

@@ -22,12 +22,11 @@ import {
   YESTERDAY,
 } from "./trend-helpers";
 
-// The cron's round (domain/trends.ts trendsRound): Mastodon's scores and decay (Trends::Tags, Trends::Statuses), the
-// publication-day counts, the pools and caps (RES-4), the raw windows (RES-7) and imported rows.
+// Mastodon's Trends::Tags and Trends::Statuses; RES-4, RES-7.
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-// A tag row as an import writes it.
+// As an import writes it.
 async function storedTag(store: StoreStub, name: string, score: number, max: number, at: number | string) {
   await sql(
     store,
@@ -86,7 +85,7 @@ describe("hashtag scores (Trends::Tags#calculate_scores)", () => {
     );
     expect(rows.map((r) => r.name)).toEqual(["one", "tag"]);
     expect(rows[0]!.score).toBe(1);
-    // Below 1 a row stays while its peak is within the cooldown, unlisted.
+    // Below 1 a row stays unlisted while its peak is within the cooldown.
     expect((await trendTags(store)).find((t) => t.name === "under")?.score).toBeCloseTo(0.999, 10);
   });
 
@@ -113,7 +112,6 @@ describe("publication days", () => {
     const store = await migratedStore();
     const a = await authors(store, 5);
     await trendStatuses(store, [
-      // Five today, one of them at midnight; one yesterday at its last millisecond.
       ...uses(a.slice(0, 4), ["tag"], TODAY + HOUR),
       { author: a[4]!, published: TODAY, tags: ["tag"] },
       { author: a[0]!, published: TODAY - 1, seq: 1, tags: ["tag"] },
@@ -127,18 +125,18 @@ describe("publication days", () => {
     const a = await authors(store, 12);
     await trendStatuses(store, [
       ...uses(a.slice(0, 5), ["tag"], TODAY + HOUR),
-      // A cutover's preserved id inside today's range, published yesterday: counted yesterday.
+      // A cutover's preserved id.
       { author: a[5]!, published: YESTERDAY + HOUR, id: idAt(TODAY + 2 * HOUR, 9), tags: ["tag"] },
       { author: a[6]!, published: YESTERDAY + HOUR, id: idAt(TODAY + 2 * HOUR, 10), tags: ["tag"] },
-      // Published today with an id before yesterday 00:00: not in the window (the approximation of MD-5).
+      // MD-5: the window's approximation.
       { author: a[7]!, published: TODAY + HOUR, id: idAt(YESTERDAY - 1, 0), tags: ["tag"] },
-      // Remote statuses with receipt-time ids published later today, tomorrow, and exactly now.
+      // Remote statuses with receipt-time ids.
       { author: a[8]!, published: AT + HOUR, id: idAt(AT - 1, 1), tags: ["tag"] },
       { author: a[9]!, published: TODAY + DAY + HOUR, id: idAt(AT - 1, 2), tags: ["tag"] },
       { author: a[10]!, published: AT, id: idAt(AT - 1, 3), tags: ["tag"] },
     ]);
     await round(store);
-    // Today: 5 and the one published exactly now, 6; yesterday 2: (6 - 2)² / 2 = 8.
+    // (6 - 2)² / 2 = 8.
     expect(await trendTags(store)).toEqual([{ name: "tag", score: 8, max_score: 8, max_score_at: iso(AT) }]);
   });
 });
@@ -148,7 +146,7 @@ describe("status scores (Trends::Statuses#calculate_scores)", () => {
     const store = await migratedStore();
     const [a, b, c, d, e] = await authors(store, 5);
     await setTrendSetting(store, "trendable_by_default", true);
-    // 16 · 0.5^(age / 1 h) is 0.3 at log2(16 / 0.3) hours; a millisecond on either side.
+    // 16 · 0.5^(age / 1 h) is 0.3 at log2(16 / 0.3) hours.
     const edge = Math.log2(16 / 0.3) * HOUR;
     const [four, five, older, above] = await trendStatuses(store, [
       { author: a!, published: AT, seq: 1, favourites: 4 },
@@ -201,7 +199,7 @@ describe("retention (RES-4)", () => {
     const rows = await trendTags(store);
     expect(rows.filter((r) => r.name.startsWith("ok"))).toHaveLength(200);
     expect(rows.filter((r) => r.name.startsWith("ok")).every((r) => r.score === 2)).toBe(true);
-    // The 400 candidates are the first by key (all have 6 accounts); the review pool holds 50 of them at 25.
+    // The 400 candidates are the first by key (all have 6 accounts).
     const pool = rows.filter((r) => r.name.startsWith("spam"));
     expect(pool.map((r) => r.name)).toEqual(spam.slice(0, 50));
     expect(pool.every((r) => r.score === 25)).toBe(true);
@@ -236,8 +234,7 @@ describe("retention (RES-4)", () => {
     expect(rows.some((r) => r.status_id === top || r.status_id === lower)).toBe(false);
   });
 
-  // The review pool is full of 50 higher rows; the author's newer unreviewed tie cannot enter it, and its older
-  // approved tie is still the author's maximum, so it is kept (and listed).
+  // The older approved tie is still the author's maximum.
   it("keeps an approved tie at the author’s maximum when the unreviewed tie does not fit", async () => {
     const store = await migratedStore();
     const [x, ...others] = await authors(store, 51);
@@ -256,8 +253,7 @@ describe("retention (RES-4)", () => {
 });
 
 describe("status retention: witnesses and the review pool", () => {
-  // an older approved row and three newer unreviewed ties of one author: the approved one is the witness, so it
-  // stays (and two of the ties with it), whatever the id order.
+  // The approved one is the author's witness, whatever the id order.
   it("keeps an approved maximum when three newer unreviewed ties come", async () => {
     const store = await migratedStore();
     const [x] = await authors(store, 1);
@@ -273,8 +269,7 @@ describe("status retention: witnesses and the review pool", () => {
     expect(ties.filter((id) => rows.includes(id))).toHaveLength(2);
   });
 
-  // A newer rejected and an older unreviewed tie of one author (180.5), and fifty other authors' unreviewed
-  // statuses (12.5): the unreviewed tie is the author's witness, so it takes a review place ahead of the fifty.
+  // The unreviewed tie is the author's witness, so it takes a review place ahead of the fifty.
   it("keeps an unreviewed maximum tied with a rejected one", async () => {
     const store = await migratedStore();
     const [x, ...others] = await authors(store, 51);
@@ -291,7 +286,7 @@ describe("status retention: witnesses and the review pool", () => {
     expect(rows).toHaveLength(50);
   });
 
-  // the review pool takes unreviewed rows before rejected ones, as the hashtags' does.
+  // As the hashtags' review pool does.
   it("reviews a fresh unreviewed status before 50 higher-scoring rejected ones", async () => {
     const store = await migratedStore();
     const [fresh, ...spam] = await authors(store, 51);
@@ -329,7 +324,7 @@ describe("caps (0057_trends)", () => {
     const store = await migratedStore();
     await setTrendSetting(store, "trendable_by_default", true);
     for (let i = 0; i < 250; i++) {
-      // The first 100 have peaks past the cooldown, so they go; the last 50 are rejected, for the review pool.
+      // The first 100 have peaks past the cooldown; the last 50 are rejected.
       const name = `old${String(i).padStart(3, "0")}`;
       await storedTag(store, name, 0.5, 5, i < 100 ? AT - 3 * DAY : AT - HOUR);
       if (i >= 200) {

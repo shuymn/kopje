@@ -58,9 +58,7 @@ import {
   YESTERDAY,
 } from "./trend-helpers";
 
-// The round's link part (domain/trends.ts roundLinks; Trends::Links): who counts (public plain originals and their
-// public boosts, by publication day), the qualifying copy, Mastodon's scores and decay, the pools and the
-// allowance, each refusal beside its counted twin.
+// Mastodon's Trends::Links; each refusal beside its counted twin.
 
 const LINK = "https://news.example/a";
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -89,9 +87,7 @@ describe("link scores (Trends::Links#calculate_scores)", () => {
     const a = await authors(store, 8);
     const [original] = await linkPosts(store, a.slice(0, 1), LINK, TODAY + HOUR);
     await boosts(store, original!, a.slice(1, 4), TODAY + 2 * HOUR);
-    // Three accounts by the original's own boosts today, and its author: 4.
     expect(await counted(store)).toBeNull();
-    // A boost yesterday counts yesterday only.
     await boosts(store, original!, a.slice(4, 5), YESTERDAY + HOUR, { seq: 1 });
     expect(await counted(store)).toBeNull();
     await boosts(store, original!, a.slice(5, 6), TODAY + 3 * HOUR, { seq: 2 });
@@ -109,7 +105,6 @@ describe("link scores (Trends::Links#calculate_scores)", () => {
     await round(store);
     await round(store, AT + 8 * HOUR);
     expect(await trendLinkRows(store)).toMatchObject([{ url: LINK, score: 8, max_score: 16, max_score_at: iso(AT) }]);
-    // Stored links with copies but no posts today: kept within the cooldown, reset after it.
     const [b] = await authors(store, 1, 600_000_000_000_000_000n);
     for (const [url, at] of [
       ["https://kept.example/", AT + 8 * HOUR - 2 * DAY],
@@ -118,8 +113,7 @@ describe("link scores (Trends::Links#calculate_scores)", () => {
       await linkPosts(store, [b!], url, YESTERDAY - 3 * DAY, { seq: url.length });
       await storedLink(store, url, 0.1, 100, at);
     }
-    // A stored link takes its shown copy's language (a copy in another language never qualifies), whatever an
-    // import stored; both decay alike.
+    // A copy in another language never qualifies, whatever an import stored.
     await linkPosts(store, [b!], "https://xx.example/", YESTERDAY - 3 * DAY, { seq: 50 });
     await linkPosts(store, [b!], "https://en.example/", YESTERDAY - 3 * DAY, { seq: 51 });
     await storedLink(store, "https://xx.example/", 2, 2, AT - HOUR, { language: "xx" });
@@ -140,7 +134,7 @@ describe("link scores (Trends::Links#calculate_scores)", () => {
 
 describe("who counts (VIS-12)", () => {
   type Change = (store: StoreStub, ids: string[], a: string[]) => Promise<unknown>;
-  // Five originals by five accounts; each case changes one of them, so the link falls to 4.
+  // Each case changes one of five originals, so the link falls to 4.
   it.each<[string, Change]>([
     ["an unlisted original", (s, ids) => sql(s, "UPDATE statuses SET visibility = 'unlisted' WHERE id = ?", ids[0]!)],
     ["a content warning", (s, ids) => sql(s, "UPDATE statuses SET spoiler_text = 'cw' WHERE id = ?", ids[0]!)],
@@ -189,7 +183,6 @@ describe("who counts (VIS-12)", () => {
     }
   });
 
-  // Every copy changed: the link has no qualifying copy, so nothing of it counts.
   it.each<[string, Parameters<typeof linkPosts>[4]]>([
     ["no stored image", { copy: { image: "pending" } }],
     ["no image at all", { copy: { image: "none" } }],
@@ -217,7 +210,6 @@ describe("who counts (VIS-12)", () => {
     const qualifying = await linkPosts(store, a.slice(0, 3), LINK, TODAY + HOUR);
     const unknown = await linkPosts(store, a.slice(3), LINK, TODAY + 2 * HOUR, { seq: 1, copy: { linkType: 0 } });
     expect(await counted(store)).toEqual({ url: LINK, today: 5, yesterday: 0 });
-    // The copy shown is the newest qualifying one, not the newest copy.
     expect(await op(store, copyOf, { url: LINK })).toBe(qualifying.at(-1));
     expect(unknown.at(-1)! > qualifying.at(-1)!).toBe(true);
     await sql(store, "DELETE FROM status_cards WHERE status_id IN (?, ?, ?)", ...qualifying);
@@ -255,7 +247,7 @@ describe("allowance and the pools", () => {
     ] as const) {
       const store = await migratedStore();
       const [b] = await authors(store, 1, 600_000_000_000_000_000n);
-      // 199 allowed stored links with copies, scored above the candidate's 16.
+      // Scored above the candidate's 16.
       for (let i = 0; i < 199; i++) {
         const url = `https://s${i}.example/`;
         await reviewLink(store, "link", url, true);
@@ -279,7 +271,6 @@ describe("allowance and the pools", () => {
         store,
         ids.map(({ id }, i) => ({ status: id, link: `https://s${i}.example/` })),
       );
-      // The peak of 1,000 within its cooldown: stored, allowed, and above every other.
       const TOP = "https://top.example/";
       await reviewLink(store, "link", TOP, true);
       await storedLink(store, TOP, 1000, 1000, AT - HOUR);
@@ -289,7 +280,6 @@ describe("allowance and the pools", () => {
           await sql(store, "DELETE FROM card_images WHERE id = ?", `8${top!.slice(1)}`);
         }
       }
-      // The candidate: 5 accounts today, allowed.
       const a = await authors(store, 5);
       await reviewLink(store, "link", LINK, true);
       await linkPosts(store, a, LINK, TODAY + HOUR);
@@ -319,8 +309,7 @@ describe("history", () => {
   });
 });
 
-// `count` public originals of `by` without a card, ids `first` on at one-ms steps from `at` (seq 0x8000 on, so no
-// fixture id is taken), published at `at`.
+// seq 0x8000 on, so no fixture id is taken.
 async function plain(store: StoreStub, by: string, count: number, at: number) {
   await sql(
     store,
@@ -335,7 +324,6 @@ async function plain(store: StoreStub, by: string, count: number, at: number) {
   );
 }
 
-// `count` public boosts of `of` by `count` accounts from `base`, ids from `at` on at one-ms steps.
 async function boostsOf(store: StoreStub, of: string, count: number, at: number, base: bigint, visibility = "public") {
   await sql(
     store,
@@ -376,7 +364,7 @@ describe("the raw caps (RES-7), each at N and N + 1", () => {
     const a = await authors(store, 1);
     await authors(store, 200, 600_000_000_000_000_000n);
     const [original] = await linkPosts(store, a, LINK, YESTERDAY + HOUR);
-    // The oldest boost, yesterday: the 100th with 99 newer, the 101st with 100.
+    // The 100th with 99 newer, the 101st with 100.
     await boostsOf(store, original!, 1, YESTERDAY + 2 * HOUR, 600_000_000_000_000_150n);
     await boostsOf(store, original!, newer, TODAY + HOUR, 600_000_000_000_000_000n);
     expect(await counted(store)).toEqual({ url: LINK, today: newer, yesterday: 1 + yesterday });
@@ -394,7 +382,7 @@ describe("the raw caps (RES-7), each at N and N + 1", () => {
       // The link's four originals are the window's oldest; a boost of one of them makes its fifth account.
       const [first] = await linkPosts(store, a.slice(0, 4), LINK, TODAY + HOUR);
       await boostsOf(store, first!, 1, TODAY + 9 * HOUR, BigInt(a[44]!));
-      // 40 newer originals of another link with their boosts, read first: 3,999 or 4,000 of them.
+      // Read first: 3,999 or 4,000 of them.
       const others = await linkPosts(store, a.slice(4, 44), "https://other.example/", TODAY + 2 * HOUR, { seq: 1 });
       for (const [i, id] of others.entries()) {
         const n = Math.min(100, before - i * 100);
@@ -429,7 +417,6 @@ describe("the raw caps (RES-7), each at N and N + 1", () => {
     const a = await authors(store, 10);
     const [qualifying] = await linkPosts(store, a.slice(0, 1), LINK, TODAY + HOUR);
     await linkPosts(store, a.slice(1, 1 + newer), LINK, TODAY + 2 * HOUR, { copy: { linkType: 0 } });
-    // An unlisted copy is never among them, however new.
     await linkPosts(store, a.slice(9), LINK, TODAY + 3 * HOUR, { status: { visibility: "unlisted" } });
     expect(await op(store, copyOf, { url: LINK })).toBe(found ? qualifying : null);
   });
@@ -467,7 +454,6 @@ describe("the raw caps (RES-7), each at N and N + 1", () => {
     const a = await authors(store, 11);
     await authors(store, 30, 600_000_000_000_000_000n);
     const originals = await linkPosts(store, a, LINK, TODAY + HOUR);
-    // 10 originals with 20 boosts each, and an 11th with the rest (none or one), the oldest boosts.
     if (count > 200) {
       await boostsOf(store, originals[10]!, count - 200, TODAY + 2 * HOUR, 600_000_000_000_000_000n);
     }
@@ -505,7 +491,6 @@ describe("the raw caps (RES-7), each at N and N + 1", () => {
       await round(store);
       const rows = (await trendLinkRows(store)).map((r) => r.url);
       expect(rows).toHaveLength(kept);
-      // The lowest-scored of the larger pool is the one dropped.
       if (allowed > TREND_ALLOWED_ROWS) {
         expect(rows).not.toContain(urls[0]);
       }
@@ -526,8 +511,7 @@ describe("what unlisted activity cannot change (VIS-12)", () => {
       const originals = await linkPosts(store, a, LINK, TODAY + HOUR);
       await boostsOf(store, originals[0]!, 3, TODAY + 2 * HOUR, 600_000_000_000_000_101n);
       if (flood) {
-        // 101 newer unlisted boosts of each original (past the round's 100 and history's 20 per original), and
-        // 1,000 newer unlisted copies of the link.
+        // Past the round's 100 and history's 20 per original.
         for (const [i, id] of originals.entries()) {
           await boostsOf(store, id, 101, TODAY + 3 * HOUR + i * 1000, 600_000_000_000_000_000n, "unlisted");
         }
@@ -563,7 +547,7 @@ describe("imported timestamps", () => {
     const store = await migratedStore();
     const a = await authors(store, 5);
     await authors(store, 100, 600_000_000_000_000_000n);
-    // 45 originals of a link at the widest URL, each with 100 boosts: more than TREND_LINK_BOOSTS read.
+    // More than TREND_LINK_BOOSTS read.
     const head = "https://news.example/";
     const wide = head + "x".repeat(CARD_URL_LIMIT - head.length);
     const originals: string[] = [];
@@ -668,7 +652,7 @@ describe("a remote delete’s hide step (partial-delete boundary)", () => {
     const originals = await linkPosts(store, a.slice(0, 5), LINK, TODAY + HOUR);
     // More remote boosts than one batch removes, so the status outlives the batch that hides it.
     await boostsOf(store, originals[4]!, PURGE_BATCH + 10, TODAY + 2 * HOUR, 600_000_000_000_000_000n);
-    // A pending claimed card of another status, outstanding while it is hidden; it outlives its batch too.
+    // Outstanding while it is hidden; it outlives its batch too.
     const [claimed] = await trendStatuses(store, [{ author: a[5]!, published: TODAY + 3 * HOUR }]);
     await boostsOf(store, claimed!, PURGE_BATCH + 10, TODAY + 4 * HOUR, 600_000_000_000_000_000n);
     await sql(
@@ -682,7 +666,6 @@ describe("a remote delete’s hide step (partial-delete boundary)", () => {
     );
     expect(await op(store, copyOf, { url: LINK })).toBe(originals[4]);
     expect((await op(store, history, { url: LINK, now: AT }))[0]?.uses).toBe(String(5 + 20));
-    // The link's timeline, listed and approved: its items and the ends it pages from, newest first and from min_id.
     await storedLink(store, LINK, 5, 5, AT - HOUR);
     await reviewLink(store, "link", LINK, true);
     const timeline = async (page: { limit: number; minId?: string }) => {
@@ -716,14 +699,14 @@ describe("a remote delete’s hide step (partial-delete boundary)", () => {
     expect(
       await sql(store, "SELECT status_id FROM status_cards WHERE status_id IN (?, ?)", originals[4]!, claimed!),
     ).toEqual([]);
-    // Its remaining public boosts count neither in the round nor in history: their original is not public now.
+    // Their original is not public now.
     expect(await counted(store)).toBeNull();
     expect(await op(store, copyOf, { url: LINK })).toBe(originals[3]);
     expect((await op(store, history, { url: LINK, now: AT }))[0]?.uses).toBe("4");
     expect(await timeline({ limit: 2 })).toEqual({ items: [o3, o2], newest: o3, oldest: o2 });
     expect(await timeline({ limit: 2, minId: o2 })).toEqual({ items: [o3], newest: o3, oldest: o3 });
     expect(await timeline({ limit: 5, minId: o0 })).toEqual({ items: [o3, o2, o1], newest: o3, oldest: o1 });
-    // The outstanding claim is refused by its fence.
+    // Refused by its fence.
     expect(
       await op(store, recordCard, {
         statusId: claimed!,
@@ -737,7 +720,7 @@ describe("a remote delete’s hide step (partial-delete boundary)", () => {
 });
 
 describe("admission by the shown copy", () => {
-  // 180 bytes of 0x80: within the title's stored bound, past its presented one once decoded (U+FFFD each).
+  // Within the title's stored bound, past its presented one once decoded (U+FFFD each).
   const MALFORMED = `CAST(x'${"80".repeat(180)}' AS TEXT)`;
 
   it("drops 200 approved higher links none of whose copies presents, so a lower presentable link is kept and listed", async () => {
@@ -784,19 +767,17 @@ describe("admission by the shown copy", () => {
   }, 120_000);
 });
 
-// SQLite's working memory for the link part's statements, derived (workerd reports no SQLite memory high-water). Each
-// intermediate is counted as SQLite stores it in an ephemeral B-tree: a record of a 9-byte header field and the value
-// per column (an id or URL as its bytes, an integer at 9 bytes), plus SQLITE_RECORD_OVERHEAD bytes of cell, pointer and
-// header, the whole doubled for B-tree page slack (a page at least half full). Every intermediate a statement makes is
-// counted live at once, though SQLite frees a sorter once its stage is read.
+// workerd reports no SQLite memory high-water, so it is derived: each intermediate as an ephemeral B-tree record (a
+// 9-byte header field and the value per column) plus SQLITE_RECORD_OVERHEAD, doubled for page slack, all counted live
+// at once.
 const SQLITE_RECORD_OVERHEAD = 64;
 const SQLITE_PAGE_SLACK = 2;
-// The budget: half of a Durable Object's 128 MB.
+// Half of a Durable Object's 128 MB.
 const SQLITE_STATEMENT_BUDGET = 64 * 1024 * 1024;
-// The derived peaks this test pins (docs/threat-model.md RES-7 quotes them).
+// docs/threat-model.md RES-7 quotes these.
 const LINK_CANDIDATES_SQLITE_PEAK = 39_406_256;
 const LINK_HISTORY_SQLITE_PEAK = 1_203_600;
-// The Store's derived peaks by phase of the round's link part (below; docs/threat-model.md RES-7 quotes them).
+// docs/threat-model.md RES-7 quotes these.
 const LINK_CANDIDATES_PHASE_PEAK = 59_812_006;
 const LINK_SCORING_PHASE_PEAK = 57_942_827;
 const ID = 18;
@@ -808,21 +789,15 @@ describe("SQLite’s working memory for link trends (derived)", () => {
   it("holds the round’s candidate statement and a history within the budget", () => {
     const contributions = TREND_WINDOW + TREND_LINK_BOOSTS;
     const candidates = {
-      // The window's ids.
       w: TREND_WINDOW * record(ID),
-      // Its public copies: an id and the representative id, with a URL counted too, conservatively.
+      // A URL counted too, conservatively.
       o: TREND_WINDOW * record(ID, CARD_URL_LIMIT, ID),
-      // The boosts read: the parent, the representative and the boost.
       ob: TREND_LINK_BOOSTS * record(ID, ID, ID),
-      // g's GROUP BY sorter over r: a representative, an account and a 24-byte time per contribution.
       groupBy: contributions * record(ID, ID, 24),
-      // Its two count(DISTINCT) B-trees: an account per contribution each.
       distinct: 2 * contributions * record(ID, ID),
-      // q: a URL, two counts and the copy id per group.
       q: TREND_LINK_GROUPS * record(CARD_URL_LIMIT, INTEGER, INTEGER, ID),
-      // The final ORDER BY sorter: a URL and two counts per group.
       orderBy: TREND_LINK_GROUPS * record(CARD_URL_LIMIT, INTEGER, INTEGER),
-      // A copy check's raw list of TREND_LINK_COPIES ids and its language list (one live at a time).
+      // One copy check live at a time.
       copyCheck: TREND_LINK_COPIES * record(ID) + TREND_LANGUAGES.size * record(7),
     };
     const history = {
@@ -842,11 +817,8 @@ describe("SQLite’s working memory for link trends (derived)", () => {
   });
 });
 
-// The Store isolate's memory while the round's link part runs, by phase (docs/threat-model.md, "Heap at 8 MiB per
-// answer": the Store keeps a phase within half of its isolate's 128 MB, as the timelines do). Rows are counted by
-// rowHeapBytes' model (64 bytes an object, 32 a value, two a code unit) with the model's 25% headroom; the SQLite
-// figure is the candidate statement's derived peak above; OTHER_STORE_WORK is a fixed allowance for whatever else the
-// isolate holds meanwhile (the kernel, the module graph, another operation's leftovers).
+// docs/threat-model.md, "Heap at 8 MiB per answer": a phase within half the isolate's 128 MB. OTHER_STORE_WORK is a
+// fixed allowance for the kernel, the module graph and another operation's leftovers.
 const STORE_BUDGET = 64_000_000;
 const ROW_HEADROOM = 1.25;
 const OTHER_STORE_WORK = 8_000_000;
@@ -855,8 +827,6 @@ const heap = (values: number, units: number) => 64 + 32 * values + 2 * units;
 describe("the Store’s memory while the round scores links (derived)", () => {
   it("keeps each phase within half of the Store isolate", () => {
     const url = CARD_URL_LIMIT;
-    // Phase 1, linkCandidates: the hashtag and status parts' rows (held, conservatively) and the candidates, with
-    // the candidate statement's SQLite working memory.
     const before =
       TREND_TAG_GROUPS * heap(4, 2 * TREND_TAG_NAME_BYTES) +
       MAX_TREND_TAGS * heap(4, 2 * TREND_TAG_NAME_BYTES + 24) +
@@ -864,10 +834,6 @@ describe("the Store’s memory while the round scores links (derived)", () => {
       (TREND_STATUS_CANDIDATES + MAX_TREND_STATUSES) * heap(6, 18 + 18 + 24);
     const candidateRows = TREND_LINK_CANDIDATES * heap(3, url);
     const candidates = ROW_HEADROOM * (before + candidateRows) + LINK_CANDIDATES_SQLITE_PEAK + OTHER_STORE_WORK;
-    // Phase 2, choosing the shown copies, scoring and writing: every row the round may read (its RowMeter cap) with
-    // headroom; the candidates' map (a candidate with its domain, review and language), the shown languages, the
-    // scored rows (a URL, a domain, a time, a language and five numbers); one URL's copies being judged (each text
-    // encoded and quoted to measure it); the writes' JSON (the kept keys, the inserted rows), as UTF-16 strings.
     const links = TREND_LINK_CANDIDATES + MAX_TREND_LINKS;
     const maps =
       TREND_LINK_CANDIDATES * heap(6, url + LINK_DOMAIN_BYTES + CARD_LANGUAGE_BYTES) +

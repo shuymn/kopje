@@ -11,13 +11,11 @@ import { appToken, scopedToken } from "./read-helpers";
 import { block, community, getJson } from "./status-helpers";
 import { authors, review, round, setTrendSetting, trendStatuses } from "./trend-helpers";
 
-// GET /api/v1/trends/tags (and /api/v1/trends), /statuses and /links (mastodon/trends.ts, domain/trends.ts): Mastodon
-// 4.5's lists of allowed trends, R41, the 200-row list bound and offset paging, and the cache headers.
+// Mastodon 4.5's lists of allowed trends; R41.
 
 const HOUR = 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 
-// `count` stored hashtags t000… scored from `top` down by 1, each listed (score of 1 or more).
 async function listedTags(store: StoreStub, count: number, top = 1000) {
   await sql(
     store,
@@ -49,7 +47,7 @@ describe("GET /api/v1/trends/tags", () => {
     );
     expect((listed.body as { history: unknown[] }[])[0]!.history).toHaveLength(7);
     expect(await getJson(h, "/api/v1/trends")).toEqual(listed);
-    // A rejection takes effect at once; the default lets unreviewed rows through.
+    // The default lets unreviewed rows through.
     await review(h.store, "tag_trend_reviews", "t001", false);
     expect(names((await getJson(h, "/api/v1/trends/tags")).body)).toEqual(["t002"]);
     await setTrendSetting(h.store, "trendable_by_default", true);
@@ -98,7 +96,7 @@ describe("GET /api/v1/trends/tags", () => {
     expect(names((await page("/tags?offset=199")).body)).toEqual(["t199"]);
     expect((await page("/tags?offset=199")).next).toBeNull();
     expect((await page("/tags?offset=200")).body).toEqual([]);
-    // prev only past the limit: none at offset == limit, offset - limit at limit + 1.
+    // prev only past the limit.
     expect((await page("/tags?limit=5&offset=5")).prev).toBeNull();
     expect((await page("/tags?limit=5&offset=6")).prev).toBe("/api/v1/trends/tags?limit=5&offset=1");
     // Rails' last value of each, read by Ruby's to_i.
@@ -107,7 +105,6 @@ describe("GET /api/v1/trends/tags", () => {
     expect(repeated.next).toBe("/api/v1/trends/tags?limit=5&offset=15");
   });
 
-  // At saturation the list is the top 200 of what is allowed now, whatever the page size, between rounds.
   it("ends at 200 for every traversal when approvals and the default change between rounds", async () => {
     const h = await apiHarness();
     await listedTags(h.store, 250);
@@ -181,7 +178,7 @@ describe("GET /api/v1/trends/statuses", () => {
     await round(h.store, NOW);
     const listed = async () => ids((await getJson(h, "/api/v1/trends/statuses")).body);
     await review(h.store, "status_trend_reviews", lower!, true);
-    // The author's maximum is unreviewed: none of theirs.
+    // The author's maximum is unreviewed.
     expect(await listed()).toEqual([]);
     await review(h.store, "account_trend_reviews", a[0]!, true);
     await review(h.store, "account_trend_reviews", a[1]!, true);
@@ -222,8 +219,7 @@ describe("GET /api/v1/trends/statuses", () => {
     expect(ids((await getJson(h, "/api/v1/trends/statuses")).body)).toEqual([en, ja]);
   });
 
-  // At saturation: 250 stored statuses (200 approved, 50 higher-scoring unreviewed), each by its own author; the
-  // list is the top 200 allowed now, whatever the page size or offset, before and after the default changes.
+  // 200 approved and 50 higher-scoring unreviewed, each by its own author.
   it("ends at 200 for every traversal when the default changes between rounds", async () => {
     const h = await apiHarness();
     const a = await authors(h.store, 250);
@@ -257,8 +253,7 @@ describe("GET /api/v1/trends/statuses", () => {
     ]);
   }, 120_000);
 
-  // RES-3: 60 statuses of about 1 MB; pages of 20 are cut at 8 MiB and continue after their last status, a cut page
-  // near the end reading fewer than 20; every status is reached once, in order.
+  // RES-3.
   it("reaches every status once by following next, across cut pages", async () => {
     const h = await apiHarness();
     const a = await authors(h.store, 60);
@@ -299,7 +294,7 @@ describe("links and the admin lists", () => {
     const recordNotFound = { status: 404, body: { error: "Record not found" } };
     expect(await getJson(h, route)).toEqual(recordNotFound);
     expect(await getJson(h, route, await scopedToken(h, "read:statuses"))).toEqual(recordNotFound);
-    // An app token reads as anonymous (authorize_if_got_token!).
+    // Mastodon's authorize_if_got_token!.
     expect(await getJson(h, route, await appToken(h))).toEqual(recordNotFound);
     expect((await h.request(route, bearer("nope"))).status).toBe(401);
     expect(await getJson(h, route, await scopedToken(h, "write"))).toEqual({
@@ -320,13 +315,13 @@ describe("links and the admin lists", () => {
     await listedTags(h.store, 2);
     await setTrendSetting(h.store, "trendable_by_default", true);
     const lists = ["tags", "statuses", "links"].map((kind) => `/api/v1/admin/trends/${kind}`);
-    // Anyone but the OAuth admin is refused by the gate (VIS-29): no token, an unknown or app token, another account's.
+    // VIS-29.
     const refused = [undefined, "nope", await appToken(h), alice];
     for (const path of lists) {
       for (const caller of refused) {
         expect(await getJson(h, path, caller), path).toEqual({ status: 403, body: { error: "Forbidden" } });
       }
-      // The OAuth admin is answered as a signed-in caller: never cached publicly (cache_if_unauthenticated!).
+      // Mastodon's cache_if_unauthenticated!.
       const answered = await h.request(path, bearer(token));
       expect(answered.status, path).toBe(200);
       expect(answered.headers.get("cache-control"), path).toBe("private, no-store");
