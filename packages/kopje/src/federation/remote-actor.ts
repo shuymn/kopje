@@ -28,6 +28,8 @@ import { policyHalf } from "./remote-status";
 
 // Remote actors as Kopje stores them: NET-1, ID-8, ID-2, reduced to bounded, safe columns.
 
+// RES-1: the display name is cut (storedDisplayName), not refused, as Mastodon cuts what it receives.
+
 // RES-6: an actor id or inbox URL bounds a delivery target. The cap is Kopje's own interoperability policy: Mastodon
 // sets no limit, and Misskey stores inbox URLs in 512-character columns. A serialized URL is ASCII.
 export const INBOX_URL_LIMIT = 2048;
@@ -285,12 +287,9 @@ function defined(members: Projected): Projected {
   );
 }
 
-// The only form of an actor or key document Fedify is handed (RES-2, ID-1): each member of FEDIFY_MEMBERS by its
-// literal spelling, as Mastodon 4.7.5 reads it, under ACTOR_VIEW_CONTEXT; no context the document supplies is applied.
-// {} (no id: Fedify reads nothing) for any other document. A document typed Multikey without a legacy key type gives {}
-// (Fedify's HTTP key lookup asks for a CryptographicKey); a key document is admitted as Mastodon's
-// FetchRemoteKeyService admits one. Key material's length is checked before it is imported, and the document is never
-// changed or shared.
+// The only form of an actor or key document Fedify is handed (ID-1, RES-2). A document typed Multikey without a legacy
+// key type gives {} (Fedify's HTTP key lookup asks for a CryptographicKey); a key document is admitted as Mastodon's
+// FetchRemoteKeyService admits one.
 export async function actorProjection(
   document: unknown,
   importers: KeyImporters = FEDIFY_IMPORTERS,

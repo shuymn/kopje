@@ -21,7 +21,8 @@ export type InboxDeps = {
   loader: Omit<LoaderDeps, "userAgent">;
 };
 
-// Carries nothing: the jobs live in the Store, so a lost or repeated message changes nothing (RES-5).
+// Carries nothing: the jobs live in the Store, so a lost or repeated message changes nothing, and it is never retried
+// (RES-5).
 export type JobsMessage = { kind: "inbound-jobs" };
 
 export async function ringDeliveries(queue: Queue): Promise<void> {

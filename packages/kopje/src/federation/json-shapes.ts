@@ -46,9 +46,9 @@ export function railsTime(value: unknown): string | null {
 type TimeFields = { year: number; month: number; day: number; hour: number; minute: number; second: number };
 
 // Ruby 4.0.9's `Time.new` for a whole-minute offset (time.c time_init_vtm), as epoch milliseconds, or null where it
-// raises. validate_vtm takes day 1 to 31 whatever the month, hour 24 and second 60 (both rolling over); vtm_add_day
-// moves day 31 of a shorter month to day 32, which the 5-bit `mday` holds as 0, the last day of the month before
-// (`2020-04-31T23:59:60-00:01` is 2020-03-31T00:01Z).
+// raises. validate_vtm takes day 1 to 31 whatever the month, hour 24 only at minute and second 0, and second 60; both
+// roll over. vtm_add_day moves day 31 of a shorter month to day 32, which the 5-bit `mday` holds as 0, the last day of
+// the month before (`2020-04-31T23:59:60-00:01` is 2020-03-31T00:01Z).
 function rubyTime(input: TimeFields, offsetMinutes: number | null): number | null {
   const t = { ...input };
   if (

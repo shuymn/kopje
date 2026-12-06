@@ -747,9 +747,7 @@ export async function streamWebMedia(
 }
 
 // A stream whose source states `expectedLength` (workerd's extension of the Streams API), so an R2 put takes it as a
-// stream of known length. A high-water mark of 0 means a pull runs only for a pending read, so nothing waits in the
-// stream. The chunk that completes the length is held back until upstream confirms its end, so a consumer that stops
-// at the length never takes a complete body that was in fact longer. The call ends on exactly one path, `end`.
+// stream of known length.
 function handOver(
   call: Call,
   reader: ReadableStreamDefaultReader<Uint8Array>,

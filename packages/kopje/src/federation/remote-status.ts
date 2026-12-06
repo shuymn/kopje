@@ -580,7 +580,8 @@ export type FetchedStatus =
   | { kind: "gone"; status: 404 | 410; url: string }
   | { kind: "unusable" };
 
-// The loader has checked the document's id against its origin (ID-2); the parsed id must be that same id.
+// `loader` is the request's signed, budgeted loader (NET-1, NET-4). It has checked the document's id against its origin
+// (ID-2); the parsed id must be that same id.
 export async function fetchRemoteStatus(
   uri: string,
   loader: DocumentLoader,

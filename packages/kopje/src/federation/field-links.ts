@@ -53,7 +53,6 @@ export const FIELD_LINK_OUTPUT_MAX_UNITS = outputMaxUnits({ ...SCAN_LIMITS, ...F
 type Sink = { fetchWebPage: typeof fetchWebPage; probeRedirect: typeof probeRedirect };
 
 export type FieldLinksDeps = InboxDeps & {
-  // Tests only.
   sink?: Sink;
 };
 

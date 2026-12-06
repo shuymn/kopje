@@ -22,14 +22,8 @@ import { dnsCheckHost } from "./loader";
 import { fetchRemoteFile, type RemoteFile, type RemoteFileFailure } from "./remote-file";
 import { WEB_MEDIA_TIMEOUT_MS, WEB_PAGE_MAX_STORE_CALLS, WEB_PAGE_MAX_SUBREQUESTS } from "./web-page";
 
-// The cache of remote media, the Worker's part (domain/remote-media.ts; MEDIA-7, NET-3). A round's deadline is split
-// into maintenance, fetches and the finish; every external operation starts only when its own budget fits what is
-// left of its allocation, and is given up at its end. A file's deadline is Mastodon's read_deadline. What is given up
-// may still land, so:
-//   - a put lands under a token the Store reserved, doomed only LATE_PUT_MS after its claim;
-//   - a late R2 delete is idempotent: a doomed object leaves the ledger only once a delete returned in time;
-//   - a late head or list is discarded; a late Store call is fenced by claim and generation;
-//   - a put given up still holds its buffer, so no claim starts while one runs (`running`).
+// The cache of remote media, the Worker's part (domain/remote-media.ts; MEDIA-7, NET-3). A file's deadline is
+// Mastodon's read_deadline. A put given up still holds its buffer, so no claim starts while one runs (`running`).
 
 const ROUND_MS = 240_000;
 export const MAINTENANCE_MS = 45_000;
@@ -52,7 +46,6 @@ export const REMOTE_MEDIA_OWN_STORE_CALLS = 6 + CLAIMS * 3;
 export const REMOTE_MEDIA_PUTS = CLAIMS * 2;
 
 export type RemoteMediaDeps = InboxDeps & {
-  // Tests only.
   bucket?: (env: Env) => R2Bucket;
   randomToken?: () => string;
   fetchRemoteFile?: typeof fetchRemoteFile;
@@ -72,7 +65,6 @@ export type RemoteMediaRound = {
   stopped: boolean;
 };
 
-// One isolate's.
 const running = new Set<Promise<unknown>>();
 
 export function outstandingRemoteMediaCalls(): number {

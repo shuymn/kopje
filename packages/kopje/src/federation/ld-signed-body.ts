@@ -21,9 +21,6 @@ import { ACTOR_TYPES, idOf } from "./remote-status";
 //      Mastodon does not rescue, so that its job applies nothing;
 //   5. it holds only what real senders write (senderShaped). Checked first: the primary guard against forms where
 //      Ruby's json-ld and jsonld.js part, rule (4) and comparableProof a second layer under it.
-// The rules do not make the readings equal: Kopje renames types (mastodonCompacts) and members (namedAsCompacted) as
-// the compaction would, and the remaining differences are listed by form in the deviations page. No JSON-LD processing
-// runs but jsonld.js's expansion of a proof (proofExpandsToSomething) and one compaction (compactedPastLimits).
 
 type Json = Record<string, unknown>;
 
@@ -473,7 +470,6 @@ function retractionWritten(json: Json, meanings: ReadonlyMap<string, Meaning>): 
   return FULL_CONTEXT_VALUES + jsonLdValues(json.signature) + writtenValues(node, meanings);
 }
 
-// For tests.
 export function retractionWrittenBound(json: Json): number | null {
   const context = readContext(json["@context"]);
   if (context === null || !retraction(json.type, context.prefixes)) {
@@ -482,8 +478,6 @@ export function retractionWrittenBound(json: Json): number | null {
   return retractionWritten(referencesAsIris(json, context.meanings), context.meanings);
 }
 
-// A member whose name means the same on both sides is written under the name and counted as its own values; any other
-// counts three for each value (a scalar may become a value object or a list).
 function writtenValues(object: Json, meanings: ReadonlyMap<string, Meaning>): number {
   const [own, full] = scopedMeanings(object.type, meanings);
   let count = 1;
@@ -981,7 +975,6 @@ function senderShaped(json: Json): boolean {
   return true;
 }
 
-// For tests: all but rule (5), or a retraction read as any other activity.
 export type Rules = { senderShapes?: boolean; retractions?: boolean };
 
 const keysAndTypesReadable = (json: Json) => bodyKeysReadable(json) && typesSortable(json);
@@ -1056,11 +1049,7 @@ const arrayIndex = (key: string) => ARRAY_INDEX.test(key) && Number(key) < 2 ** 
 
 const READ_MEMBERS: ReadonlySet<string> = new Set(["id", "type", "actor", "object"]);
 
-// Form 2: patch_for_forwarding! (json_ld_helper.rb) stops at the first array whose length the compaction changed,
-// leaving every member after it as the compaction wrote it. Kopje tells the stop only under a name typed @id with no
-// container on both sides; a member Kopje's readers read (READ_MEMBERS) that it cannot read as Mastodon does at or
-// after a stop makes the activity refused (null), where Mastodon seeks no account or raises (ID-6).
-// `named` is `json` as namedAsCompacted names it, member for member.
+// Form 2: patch_for_forwarding! (json_ld_helper.rb), its departures in the deviations page.
 function patchedAsMastodon(json: Json, named: Json, meanings: ReadonlyMap<string, Meaning>): Json | null {
   let refused = false;
   const iri = (item: unknown) => typeof item === "string" && HTTP_IRI.test(item);
@@ -1269,9 +1258,7 @@ function undefinedCollections(
   return meaning === undefined ? { received: object.featuredCollections } : undefined;
 }
 
-// check_jsonld_limits! after JsonLdHelper#compact. A body past PROOF_CONTEXT_LIMIT's contexts, or one jsonld.js
-// refuses, is taken as within the limits; Kopje then reads less than Mastodon and keeps the stored collections URL, so
-// no value Mastodon would not read is adopted (RES-6).
+// check_jsonld_limits! after JsonLdHelper#compact (RES-6, the deviations page).
 async function compactedPastLimits(json: Json): Promise<boolean> {
   const { signature, ...unsigned } = json;
   if (pastContextLimit(unsigned)) {

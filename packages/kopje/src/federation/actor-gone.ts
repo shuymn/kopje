@@ -8,7 +8,7 @@ import type { FetchedStatus } from "./remote-status";
 // redirects (ID-2) where Mastodon follows none here (json_ld_helper.rb:242). The Store deletes only under the revision
 // read before the fetch (ID-1). A status's own 404 is read the same way, as FetchRemoteStatusService#fetch_status.
 
-// at: the 410 was the actor URI's own. jobsPending: the deletion's purge has a batch for a round.
+// at: the 410 was the actor URI's own.
 export type GoneSettled = { at: boolean; jobsPending: boolean };
 
 export type SettleGone = (

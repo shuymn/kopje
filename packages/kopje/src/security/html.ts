@@ -2,7 +2,8 @@ import { Parser } from "htmlparser2";
 import sanitizeHtml from "sanitize-html";
 
 // Remote HTML as Kopje stores and serves it (HTML-1, HTML-3): sanitize-html with Mastodon's
-// Sanitize::Config::MASTODON_STRICT as the reference. sanitize-html reads with htmlparser2, a tokenizer rather than an
+// Sanitize::Config::MASTODON_STRICT as the reference, except that a@href keeps http(s) only (MASTODON_STRICT also
+// allows dat, ipfs, gemini and the like). sanitize-html reads with htmlparser2, a tokenizer rather than an
 // HTML5 tree builder; its output is safe because it only emits allowlisted tags with double-quoted, escaped attribute
 // values and escapes all other text (the vector suites check it with parse5).
 

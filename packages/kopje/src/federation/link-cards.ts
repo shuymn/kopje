@@ -81,7 +81,6 @@ export const CARD_OEMBED_BODY_LIMIT = WEB_JSON_BODY_LIMIT;
 export const CARD_ACCEPT_LANGUAGE = "en, *;q=0.5";
 
 export type LinkCardsDeps = InboxDeps & {
-  // Tests only.
   fetchWebPage?: typeof fetchWebPage;
   fetchWebJson?: typeof fetchWebJson;
 };

@@ -6,20 +6,10 @@ import { RefusedFetchError } from "./loader";
 import { MASTODON_CONTEXT_TERMS, MASTODON_NAMED_CONTEXTS } from "./mastodon-context";
 import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor";
 
-// The author's own proof on a Delete (ID-1's exception): an RsaSignature2017 Linked Data Signature or an FEP-8b32
-// Object Integrity Proof, which Fedify verifies. A body is considered only in one of the closed PROFILES, so its
-// JSON-LD meaning is its literal JSON and what Fedify verifies is what Kopje reads: no inline term can nest, drop,
-// alias or redefine a key, and no context resolves differently between verification and parsing. Any other form is
-// answered as a proof that does not verify (docs/mastodon-deviations.md).
-//   - A Mastodon signature's `expires` is judged at the instant the request reached the inbox (OPS-1), as Mastodon's
-//     verify_actor! refuses a past one; Fedify covers it with the signature but compares it with no clock.
-//   - The key must be one the actor's own document embeds, in the view Fedify parses for its HTTP signature's key, so a
-//     key elsewhere, a did:key or another actor's key is never found.
-//   - Contexts come from Fedify's preloaded set alone: never fetched, never from the request's loaders or their cache.
-//   - RES-2: signatureValue and proofValue are bounded before the actor's document is read or Fedify decodes either.
-//   - A body Fedify signs with both (fedifyBoth*) is proven by its proof alone, verified without `signature`, which
-//     the proof does not cover (FEP-8b32; Mastodon 5.0 process_activity_service.rb:54-59,66-72,114); the signature is
-//     matched to Fedify's shape and never verified, and a relay forwards the body without it.
+// The author's own proof on a Delete: ID-1's exception, its sender profiles in PROFILES.
+//   - Fedify covers a Mastodon signature's `expires` but compares it with no clock, so it is judged here (OPS-1).
+//   - RES-1: before any verifier, a fedifyBoth* body costs the profile matching and one shallow copy without
+//     `signature`; then one verifyObject, no verifyJsonLd and no load but the actor's document.
 
 type Json = Record<string, unknown>;
 

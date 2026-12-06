@@ -1,7 +1,5 @@
-// Mastodon's full_context (context_helper.rb), read from each release tag's source, v4.4.0 to v4.7.7 and v5.0.0.
-// Mastodon 4.4 to 4.7 compacts a signed activity under full_context before it forwards it (JsonLdHelper#compact), so
-// a forwarded Delete carries one release line's named contexts and then one such object. Mastodon 5.0 forwards as
-// received, or as that compaction without patch_for_forwarding! (process_activity_service.rb:42-75 at v5.0.0).
+// Mastodon's full_context (context_helper.rb) at each release tag, v4.4.0 to v4.7.7 and v5.0.0, under which a
+// forwarded Delete is compacted (ID-1).
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const SECURITY = "https://w3id.org/security/v1";

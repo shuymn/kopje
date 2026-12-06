@@ -9,18 +9,11 @@ import {
   RETRY_STATUSES,
 } from "./loader";
 
-// The delivery sink (NET-2, NET-3): one signed POST of one activity to one inbox.
-//   - The inbox passes NET-1's host rules before every POST, since a stored inbox URL may resolve elsewhere by now.
+// The delivery sink (NET-2, NET-3, RES-5): one signed POST of one activity to one inbox.
 //   - Redirects are never followed (Fedify and Mastodon follow them): one would send a non-public body, and its
-//     signature, to a target nobody checked. Fedify's sendActivity is not used for that reason and because it owns
-//     retries and keys (the kopje/fedify-usage lint rule).
-//   - A POST answered 400 or 401 is sent once more, signed with RFC 9421 by the same key, as Mastodon 4.7's
-//     Request#perform does.
+//     signature, to a target nobody checked.
 //   - Misskey refuses an inbox body over 64 KiB with 413 and fetches the Note instead, so after a 413 a copy with a
 //     reference form is POSTed once more with its object given by id.
-//   - Nothing is sent once the budget is spent (DELIVERY_TIMEOUT_MS or the round's deadline inside the lease).
-//   - The last answer is classified as Mastodon's DeliveryWorker does: a 4xx other than 401, 408 and 429, and 501, are
-//     permanent. Fedify stops only on 404 and 410; Mastodon's wider rule spares servers that refuse for good.
 export const DELIVERY_TIMEOUT_MS = 30_000;
 export const ACTIVITY_CONTENT_TYPE = "application/activity+json";
 // Room left in the lease after the POST's deadline, for the completion to reach the Store.

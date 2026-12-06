@@ -230,7 +230,6 @@ export const CARD_IMAGE_PUTS = CARD_IMAGE_ROUND_CLAIMS;
 export const CARD_IMAGE_OWN_STORE_CALLS = 1 + CARD_IMAGE_ROUND_CLAIMS * 5;
 
 export type CardImagesDeps = InboxDeps & {
-  // Tests only.
   images?: (env: Env) => ImageCodec;
   fetchWebImage?: typeof fetchWebImage;
   bucket?: (env: Env) => R2Bucket;
@@ -247,7 +246,7 @@ export type CardImagesRound = {
   stopped: boolean;
 };
 
-// Each given-up call keeps its memory, so no round starts a claim while any is. One isolate's.
+// Each given-up call keeps its memory, so no round starts a claim while any is.
 const running = new Set<Promise<unknown>>();
 
 export function outstandingCardImageCalls(): number {

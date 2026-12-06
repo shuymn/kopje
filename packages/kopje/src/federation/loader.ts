@@ -72,7 +72,6 @@ const WEBFINGER: Kind = {
   strictUtf8: false,
 };
 
-// Fetching it again would not help.
 export class RefusedFetchError extends FetchError {}
 
 // Refused only by a caller's tighter caps: what it holds is unknown.
