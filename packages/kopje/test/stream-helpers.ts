@@ -1,6 +1,4 @@
-// A default (not byte) stream over `chunks` that counts its pulls, those after a cancel among them, and records the
-// cancel; with `stall`, it never ends after the last chunk. Shared by test/body-prefix.test.ts and
-// test/web-page.test.ts.
+// A default (not byte) stream over `chunks` that counts its pulls and records the cancel; `stall` never ends it.
 export function trackedStream(chunks: Uint8Array[], stall = false) {
   const state = { pulls: 0, pullsAfterCancel: 0, cancelled: false };
   let index = 0;

@@ -18,8 +18,7 @@ import { NOW } from "./app-helpers";
 import { type SqlRow, watchedCursor } from "./read-helpers";
 import { community } from "./status-helpers";
 
-// Fixtures of the chunk planning tests (test/status-rows.test.ts): answers of statuses of mixed shapes and sizes, built
-// in SQL, and what a presentation of them reads.
+// Fixtures of the chunk planning tests (test/status-rows.test.ts).
 
 export const ORIGIN = "https://kopje.test";
 export const VIEWER_NOW = new Date(NOW).toISOString();
@@ -27,8 +26,6 @@ export const VIEWER_NOW = new Date(NOW).toISOString();
 let sequence = 820_000_000_000_000_000n;
 export const nextId = () => String(sequence++);
 
-// One status of an answer as the fixtures build it: what it is (a status, a quote of another, or a boost of a status
-// or a quote), and the size of each part of its status rows.
 export type Item = {
   kind: "status" | "quote" | "boost" | "boostOfQuote";
   text: number;
@@ -38,10 +35,7 @@ export type Item = {
   media: number;
   poll: number;
   viewer: boolean;
-  // The collections each of its statuses but a boost tags (status_collections, at most MAX_TAGGED_COLLECTIONS), each a
-  // remote one of its remote author (of an account of its own for a local author, whose stored collections are
-  // capped), with an accepted item of each of the first `mentions` mentioned accounts and a name and description
-  // that grow with `text`.
+  // Collections each of its statuses but a boost tags (at most MAX_TAGGED_COLLECTIONS).
   collections?: number;
   // Which of its statuses a local account of the fixture's writes (alice first, the OAuth admin of an admin fixture),
   // each drawn apart; the others share one remote author of the item's. `local`: the top-level status (a boost's own
@@ -49,7 +43,6 @@ export type Item = {
   local?: boolean;
   originalLocal?: boolean;
   quotedLocal?: boolean;
-  // The stored emoji snapshots of its statuses and of its author, if any.
   emojis?: { status: string | null; author: string | null } | undefined;
   // Where its remote author moved (Account#moved): to another remote account, to the fixture's first local account
   // (the OAuth admin of an admin fixture), to an unavailable account, or to an id that names none; `unavailableSource`
@@ -77,12 +70,8 @@ export const FIXTURE_APP = "fixture-app";
 // The local accounts of an admin fixture: an operator-sized deployment (about 10 accounts, admin-authority.ts).
 const ADMIN_FIXTURE_LOCALS = 10;
 
-// alice, MAX_STATUS_MENTION_ROWS remote accounts to mention (on hosts of 60 characters) and one filter of hers that
-// names the statuses built (so each carries a filter result) with a keyword. `admin`: alice is the OAuth admin
-// (admin_email) among ADMIN_FIXTURE_LOCALS local accounts, which items marked local are written by. `statics`: every
-// local account has both images and their statics at the stored bounds (PROFILE_URL_LIMIT, STATIC_URL_LIMIT; migration
-// 0061_account_static_images), as animated uploads leave them, which an item a local account writes reads, and so does
-// a remote author's move to the first. `apps`: every local original is posted through FIXTURE_APP.
+// `admin`: alice is the OAuth admin among ADMIN_FIXTURE_LOCALS local accounts; `statics`: every local account's images
+// and statics at the stored bounds; `apps`: every local original posted through FIXTURE_APP.
 export async function fixture({
   admin = false,
   statics = false,
@@ -152,10 +141,7 @@ export async function fixture({
   };
 }
 
-// Wide text of `points` code points whose content (`<p>needle …</p>`) stays within its stored bound
-// (CONTENT_JSON_BYTES as a JSON string, RES-2): four-byte characters outside the BMP while they fit WIDE_BYTES, and
-// past that as many as fit with three-byte ones for the rest, which cover every `text` the generator draws (at most
-// 40,000, 120,000 bytes of three-byte characters).
+// Wide text within CONTENT_JSON_BYTES (RES-2): four-byte characters while they fit, then three-byte ones.
 const WIDE_BYTES = CONTENT_JSON_BYTES - JSON.stringify("<p>needle </p>").length;
 function wideText(points: number): string {
   const astral = Math.min(points, Math.max(0, WIDE_BYTES - 3 * points));
@@ -166,7 +152,6 @@ function wideText(points: number): string {
 // gets depends only on the items built with that fixture, never on the tests that ran before in the worker.
 const localTurns = new WeakMap<Fixture, number>();
 
-// Writes the status rows of `item` (its original, quoted status and boost too) and returns its top-level id.
 export function build(sql: SqlStorage, f: Fixture, item: Item): string {
   let remote: string | undefined;
   const authorOf = (local: boolean | undefined): string => {
@@ -339,7 +324,6 @@ export function build(sql: SqlStorage, f: Fixture, item: Item): string {
   }
 }
 
-// The account an item's remote author moved to (Item.moved), written for it.
 function movedTarget(sql: SqlStorage, f: Fixture, item: Item): string {
   switch (item.moved) {
     case "local":
@@ -367,8 +351,6 @@ function movedTarget(sql: SqlStorage, f: Fixture, item: Item): string {
 
 export type Read = { query: string; params: SqlStorageValue[]; rows: SqlRow[] };
 
-// The rows of a presentation of `ids` under one shared presentation (read without observation), as statusStream
-// reads them with `chunks`, and each hydrate's reads apart (a segment starts at the presenter's first status query).
 export function observedPresentation(
   state: DurableObjectState,
   viewer: string,
@@ -403,7 +385,6 @@ export function observedPresentation(
   return { items, reads, segments };
 }
 
-// A SqlStorage over `real` that records the statements it runs, in order.
 export function recordingSql(real: SqlStorage): { sql: SqlStorage; reads: string[] } {
   const reads: string[] = [];
   const sql = storeSqlView(real, (query, ...params) => {
@@ -413,7 +394,6 @@ export function recordingSql(real: SqlStorage): { sql: SqlStorage; reads: string
   return { sql, reads };
 }
 
-// How many windows of R and chunks of the presenter the statements `reads` hold.
 export function planCounts(reads: readonly string[]): { windows: number; chunks: number } {
   return {
     windows: reads.filter((query) => query === statusRowBoundSql()).length,
@@ -421,15 +401,12 @@ export function planCounts(reads: readonly string[]): { windows: number; chunks:
   };
 }
 
-// The heap of `rows` as RowMeter counts it (rowHeapBytes), which R bounds.
 export function heap(rows: readonly SqlRow[]): number {
   return rows.reduce((sum, row) => sum + rowHeapBytes(row), 0);
 }
 
 export const rowsOf = (reads: readonly Read[]) => reads.flatMap((read) => read.rows);
 
-// The count of `viewer`'s filters that name statuses, as the planner reads it (plannedChunks, from the presentation's
-// activeFilters at VIEWER_NOW): R's bounds of a plan's chunks use it.
 export function plannedFilterRows(state: DurableObjectState, viewer: string): number {
   const active = activeFilters(new Db(state.storage.sql), { accountId: viewer, now: VIEWER_NOW });
   return active?.filters.filter((filter) => filter.hasStatuses).length ?? 0;

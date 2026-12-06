@@ -20,7 +20,6 @@ const putSetting = writeOperation<void, void>((db) => {
 const NOW = 1_000_000;
 const LEASE_UNTIL = NOW + 60_000;
 
-// The reason a write is refused with now, or null when it is admitted.
 async function writeRefusal(k: StoreKernel): Promise<string | null> {
   try {
     await k.execute(BUILD, putSetting, undefined);
@@ -44,7 +43,6 @@ const MAINTENANCE = state("maintenance", { mode: "readonly", at: 0 });
 const UNPUBLISHED = state("unpublished", { at: 0, import: "i" });
 const DUMP = state("dump", { id: "d", startedAt: 0, leaseMs: 60_000, leaseUntil: LEASE_UNTIL });
 
-// A migrated Store with the seeds applied, and a kernel over it whose clock is `now`.
 async function probed(seeds: Seed[], now = NOW, migrations: readonly Migration[] = MIGRATIONS) {
   const store = freshStore();
   return runInDurableObject(store, async (_instance, durable) => {
@@ -73,7 +71,6 @@ describe("executeProbing reports the write admission of the same state", () => {
     ["a dump and the maintenance flag", [DUMP, MAINTENANCE], NOW, "dump-in-progress"],
   ])("with %s", async (_name, seeds, now, refused) => {
     const { probe, write } = await probed(seeds, now);
-    // The read still answers, whatever a write would meet.
     expect(probe.output).toEqual(expect.any(Number));
     expect(probe.refused).toBe(refused);
     expect(write).toBe(refused);

@@ -669,7 +669,7 @@ describe("payment and keys (D12, Debts; Keys)", () => {
         bob,
         [s, r, q].map((n) => ({ note: n, parentId: aId! })),
       );
-      // Each debt and its outcome: U's (B its path), B's (passed), X's (invalid), A's (its reading ends), S's, R's and Q's
+      // Each debt's outcome: U's (B its path), B's (passed), X's (invalid), A's (its reading ends), S's, R's and Q's
       // (Q's reading cut, the debt kept), and V's (owed again when the walk is full).
       const debts: [string, Parameters<typeof owedDebt>[3]][] = [
         [uId!, { depth: 2, key: [1, 1, 1] }],
