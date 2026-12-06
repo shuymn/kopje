@@ -1555,7 +1555,7 @@ function measureFill(fill: Fill): Promise<FillMeasure> {
   return measure;
 }
 
-// The fixtures' domains pass an emoji slot's stored bound, which nothing read here depends on, so its trigger is dropped.
+// The fixtures' domains pass an emoji slot's stored bound; its trigger is dropped for this Store.
 async function cachedEmojis(t: Setup, fill: Fill): Promise<void> {
   if (fill !== "emoji-cache") {
     return;
@@ -3308,7 +3308,7 @@ describe("the table of maxima (RES-3)", () => {
     expect(timelines.backstop).toBeLessThanOrEqual(HALF);
     // The spare a later change may spend: below SPARE_FLOOR, it stops for a review.
     expect(HALF - timelines.backstop).toBeGreaterThanOrEqual(SPARE_FLOOR);
-    // With PAGE_CHUNKS at 392 KiB, STATUS_ANSWER_BYTES is the largest budget in steps of 8 KiB that keeps it: every peak
+    // At PAGE_CHUNKS 392 KiB, STATUS_ANSWER_BYTES is the largest budget in steps of 8 KiB that keeps it: each peak
     // grows by 3 bytes a byte of the budget.
     expect(PAGE_CHUNKS.cap).toBe(TIMELINE_CHUNK_BYTES);
     expect(LARGE_ITEM_CHUNKS.cap).toBe(LARGE_ITEM_CHUNK_BYTES);
@@ -3517,7 +3517,7 @@ describe("ActivityPub Notes of a local status at its bounds (RES-3)", () => {
         HOST,
       );
       parts.mentions = [...parts.mentions, ...Array.from({ length: more }, (_, i) => String(base + BigInt(i + 1)))];
-      // A local emoji snapshot at exactly STATUS_EMOJIS_BYTES presented bytes (local-emoji-helpers.ts localSnapshotAtCap).
+      // A local emoji snapshot at exactly STATUS_EMOJIS_BYTES presented bytes (localSnapshotAtCap).
       parts.emojis = await localSnapshotAtCap(t.store, ALICE, STATUS_EMOJIS_BYTES);
       expect(presentedEmojiBytes(JSON.parse(parts.emojis) as [string, string][])).toBe(STATUS_EMOJIS_BYTES);
       const ids: string[] = [];

@@ -3,13 +3,11 @@ import { STREAM_OUTPUT } from "../../src/stream-output";
 import type { ApiHarness } from "../api-helpers";
 import { BUILD } from "../helpers";
 
-// Sockets of the streaming API in tests. A test opens them through the real app (h.request) on its own harness, whose
-// Store has a name of its own (helpers.ts freshStore), and waits only for what arrives on them and for the drain
-// barrier (Store streamDrained), never for a fixed time; the suite's testTimeout guards every wait.
+// Sockets of the streaming API in tests: opened through the real app, waiting only for what arrives and for the drain
+// barrier (Store streamDrained), never for a fixed time.
 
 export type StreamMessage = { stream?: string[]; event?: string; payload?: string; error?: string; status?: number };
 
-// What arrives on one socket: every message in order, and its close.
 export class Inbox {
   readonly messages: StreamMessage[] = [];
   readonly #taken = new Set<number>();
@@ -43,7 +41,6 @@ export class Inbox {
     }
   }
 
-  // The messages not yet taken.
   rest(): StreamMessage[] {
     return this.messages.filter((_, i) => !this.#taken.has(i));
   }
@@ -94,7 +91,6 @@ export function upgrade(
   return h.request(`${options.path ?? "/api/v1/streaming"}${search}`, { headers });
 }
 
-// An open socket, accepted, with its inbox.
 export async function connect(
   h: Pick<ApiHarness, "request">,
   token: string,
@@ -108,7 +104,6 @@ export async function connect(
   return new Inbox(response.webSocket);
 }
 
-// A socket subscribed to `streams`, each subscription in effect once the drain barrier returns.
 export async function subscribed(
   h: Pick<ApiHarness, "request" | "store">,
   token: string,
@@ -130,15 +125,12 @@ export async function echo(inbox: Inbox): Promise<void> {
   await inbox.next((message) => message.error === "Error unsubscribing from channel");
 }
 
-// What this socket sent is in effect, and the fan-out has caught up.
 export async function settled(h: Pick<ApiHarness, "store">, inbox: Inbox): Promise<void> {
   await echo(inbox);
   await drained(h, inbox);
 }
 
-// The drain barrier: no turn runs or is requested and the fan-out is at the journal's head (Store streamDrained), and
-// then a round trip on each open socket given, so what the turns sent them has arrived. Returns the turns this Store
-// instance has run.
+// The drain barrier: no turn runs or is requested and the fan-out is at the journal's head, then a round trip a socket.
 export async function drained(h: Pick<ApiHarness, "store">, ...inboxes: Inbox[]): Promise<{ turns: number }> {
   const result = await h.store.streamDrained(BUILD);
   for (const inbox of inboxes) {
@@ -147,9 +139,7 @@ export async function drained(h: Pick<ApiHarness, "store">, ...inboxes: Inbox[])
   return result;
 }
 
-// Raises the instance's output cap past every listed socket at its own (the seam), for cases of the fan-out's rounds
-// at socketsPerInstance: at its derived figure the instance admits fewer fresh sockets than that (RES-6). Returns the
-// restore.
+// At its derived figure the instance admits fewer fresh sockets than socketsPerInstance (RES-6). Returns the restore.
 export function liftInstanceCap(): () => void {
   const { instanceBytes } = STREAM_OUTPUT;
   STREAM_OUTPUT.instanceBytes = STREAM_LIMITS.socketsPerInstance * STREAM_OUTPUT.socketBytes;
@@ -158,9 +148,7 @@ export function liftInstanceCap(): () => void {
   };
 }
 
-// Writes while a case waits on its sockets: `write` runs until `stop` is called, `max` times at most, and not again
-// once one of `watched` has closed, so a case whose receive fails (a socket the cap closed) ends within its timeout
-// instead of writing on. `done` resolves to the writes once the writing ends, and `stop` ends it and resolves the same.
+// Stops once one of `watched` has closed, so a case whose receive fails ends within its timeout instead of writing on.
 export function keepWriting(
   write: () => Promise<void>,
   max: number,
@@ -184,14 +172,12 @@ export function keepWriting(
   };
 }
 
-// Takes every message left on a socket.
 export async function takeAll(inbox: Inbox): Promise<void> {
   for (let left = inbox.rest().length; left > 0; left--) {
     await inbox.next();
   }
 }
 
-// The notifications in a stream's messages, parsed, in order.
 export function notifications(messages: readonly StreamMessage[], stream: string): { id: string; type: string }[] {
   return messages
     .filter((message) => message.event === "notification" && message.stream?.[0] === stream)
