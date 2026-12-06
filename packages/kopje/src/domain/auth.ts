@@ -44,12 +44,12 @@ export type AuthFailure =
 
 export type Authorized<O> = AuthFailure | { status: "ok"; value: O };
 
-// The credential epoch (migration 0034_admin_suspension): whether the credential `t` (an oauth_tokens row: an access
-// token, a code or a web session) was issued in its account's current epoch, local_accounts.credential_epoch, read by
-// key. Every insert stamps the account's epoch (CREDENTIAL_EPOCH_SQL) and a suspension increments it, in their
-// transactions, so every credential issued before a suspension is refused from its commit on, also after an
-// unsuspension (which keeps the epoch), with no clock involved, while the tokens job deletes them in rounds
-// (domain/suspension.ts). An app token has no account and no epoch.
+// The credential epoch: whether the credential `t` (an oauth_tokens row: an access token, a code or a web session) was
+// issued in its account's current epoch, local_accounts.credential_epoch, read by key. Every insert stamps the
+// account's epoch (CREDENTIAL_EPOCH_SQL) and a suspension increments it, in their transactions, so every credential
+// issued before a suspension is refused from its commit on, also after an unsuspension (which keeps the epoch), with no
+// clock involved, while the tokens job deletes them in rounds (domain/suspension.ts). An app token has no account and
+// no epoch.
 export function currentCredentialSql(t: string): string {
   return `NOT EXISTS (SELECT 1 FROM main.local_accounts fl WHERE fl.account_id = ${t}.account_id
 		AND fl.credential_epoch <> ${t}.epoch)`;
@@ -72,8 +72,8 @@ type TokenRow = {
 };
 
 // One indexed lookup by the token's sha256, then its client and account by key, the join order pinned so stale
-// statistics cannot pick a scan of either (RES-7; test/activity.test.ts). The row is read whatever its expiry and
-// epoch, as Doorkeeper 5.9.9 finds expired and revoked rows by value.
+// statistics cannot pick a scan of either (RES-7). The row is read whatever its expiry and epoch, as Doorkeeper 5.9.9
+// finds expired and revoked rows by value.
 function tokenRow(db: Db, tokenHash: string): TokenRow | undefined {
   return db.first<TokenRow>(
     `SELECT t.scopes, t.account_id, t.expires_at, c.id AS client_id, c.name, c.website, l.suspended_at,
@@ -130,7 +130,6 @@ export function authorize(db: Db, credential: Credential): AuthFailure | { statu
   return validToken(row, credential);
 }
 
-// The viewer context of a signed-in user.
 export type UserContext = ViewerContext & { readonly accountId: string };
 
 // The only place a ViewerContext is made: the viewer a credential names (or none), judged at its request time, another
@@ -164,7 +163,6 @@ type Declare = typeof readOperation;
 
 type UserRun<I, O> = (db: Db, input: I, viewer: UserViewer, context: UserContext) => O;
 
-// The credential checked, then `run` with the user it names.
 function asUser<I extends { credential: UserCredential }, O>(run: UserRun<I, O>) {
   return (db: Db, input: I): Authorized<O> => {
     const auth = authorize(db, input.credential);

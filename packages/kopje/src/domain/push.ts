@@ -22,10 +22,11 @@ import { writeOperation } from "./operation";
 //     and counts an attempt, a completion settles a row only with its lease token, a failure is retried after
 //     retryDelay, and a row is given up after MAX_ATTEMPTS. A push that is sent or given up is deleted; a 4xx other
 //     than 408 and 429 deletes its subscription, as Mastodon 4.5 does.
-//   - PUSH-3: the claim, and again confirmPush right before the POST, check that the notification is still shown to
-//     its recipient (the notification rule, shownSql, and not filtered by the recipient's policy, which notify never
-//     queues a push for), that the subscription still wants it and its token is still valid, and that it is younger
-//     than PUSH_TTL_MS; otherwise the push is dropped unsent. What is sent is read at that last check. A deleted or replaced notification, or subscription, takes its pushes along.
+//   - PUSH-3: the claim, and again confirmPush right before the POST, check that the notification is still shown to its
+//     recipient (the notification rule, shownSql, and not filtered by the recipient's policy, which notify never queues
+//     a push for), that the subscription still wants it and its token is still valid, and that it is younger than
+//     PUSH_TTL_MS; otherwise the push is dropped unsent. What is sent is read at that last check. A deleted or replaced
+//     notification, or subscription, takes its pushes along.
 //   - The payload is Mastodon's (Web::NotificationSerializer): the Store composes the title, body and icon; the Worker
 //     adds the access token, which the Store holds only sealed (AUTH-7, security/web-push.ts).
 
@@ -144,10 +145,6 @@ export const deletePushSubscription = userWriteOperation<object, null>((db, _inp
   db.run("DELETE FROM push_subscriptions WHERE token_hash = ?", tokenHash);
   return null;
 });
-
-// ---------------------------------------------------------------------------------------------------------------
-// Sending
-// ---------------------------------------------------------------------------------------------------------------
 
 // Mastodon's Web::PushNotificationWorker TTL: a push is not sent for a notification older than this, and push
 // services keep it no longer.

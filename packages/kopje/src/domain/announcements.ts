@@ -52,8 +52,8 @@ import {
 } from "./status-text";
 import { streamAnnouncement } from "./stream-journal";
 
-// Announcements (migration 0056_announcements), as Mastodon 4.5 serves them. The only module that reads or writes
-// announcements, announcement_reactions and announcement_dismissals (test-node/policy-boundary.test.ts).
+// Announcements, as Mastodon 4.5 serves them. The only module that reads or writes announcements,
+// announcement_reactions and announcement_dismissals (test-node/policy-boundary.test.ts).
 // Rules: R40 (docs/visibility.md), AUTH-5, HTML-2 and RES-3 (docs/threat-model.md), MD-4 (docs/mastodon-deviations.md).
 
 // The content's JSON, quotes included, in UTF-8 bytes. An admin write whose rendering passes it is refused; a stored

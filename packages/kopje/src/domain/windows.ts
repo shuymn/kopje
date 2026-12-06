@@ -100,7 +100,6 @@ export function singleWindow(db: Db, candidates: string, size: number, ...params
   );
 }
 
-// The window of one stream read already: at most `size` candidate ids in cursor order.
 export function windowOf(ids: readonly string[], size: number): Window {
   return { candidates: ids.map((id) => ({ id, o: 0 })), cut: ids.length >= size };
 }
@@ -146,7 +145,7 @@ export function walkedWindow(
     }
     rejected ||= passed.size < window.candidates.length;
     // Nothing rejected yet: this round is the single window a read without conditions takes, so its page and links
-    // are that read's (AC5), ending where its merge ended.
+    // are that read's, ending where its merge ended.
     if (!window.cut || !rejected) {
       return { candidates: kept, cut: window.cut };
     }

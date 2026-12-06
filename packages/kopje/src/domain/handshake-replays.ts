@@ -6,13 +6,13 @@ import { inboxCovered, isDeliverableInbox, recheckAtSql } from "./deliveries";
 import { HANDSHAKE_REPLAYS, type JobTable, nextJob, REJECT_REPLAYS, runJobItem } from "./job-attempts";
 import { readOperation, writeOperation } from "./operation";
 
-// Held handshakes (VIS-30, migration 0088_handshake_replays). The send-time check drops a Follow or an Accept whose
-// recipient is unavailable; when it is its follow's owed handshake, the drop holds that follow
-// (deliveries.ts holdHandshake), and this family records the handshake again once the recipient is available, with its
-// original id, rebuilt from the follow as it is now (activities.ts: a Follow's id is follows.uri, an Accept's derives
-// from the Follow it answers, or from the follow's id without one). A hold says only that the follow's current
-// generation is still owed its handshake: the follow's delete cascades to it, and a change of its uri or state ends it
-// (handshake_replays_generation), so an old debt is never read as the next generation's.
+// Held handshakes (VIS-30). The send-time check drops a Follow or an Accept whose recipient is unavailable; when it is
+// its follow's owed handshake, the drop holds that follow (deliveries.ts holdHandshake), and this family records the
+// handshake again once the recipient is available, with its original id, rebuilt from the follow as it is now
+// (activities.ts: a Follow's id is follows.uri, an Accept's derives from the Follow it answers, or from the follow's id
+// without one). A hold says only that the follow's current generation is still owed its handshake: the follow's delete
+// cascades to it, and a change of its uri or state ends it (handshake_replays_generation), so an old debt is never read
+// as the next generation's.
 //
 // - Each step is its own write transaction (Store.runHandshakeReplays runs HANDSHAKE_REPLAYS_PER_ROUND of them a
 //   round). It selects one hold of either table (dueHold) and stops at a fresh one not due yet. The item runs in its
@@ -29,11 +29,11 @@ import { readOperation, writeOperation } from "./operation";
 // - The handshake is recorded (recordOutbound); the hold ends only when that call inserted an intent with a target,
 //   and is otherwise moved to the next check as an ineligible one.
 //
-// Held Rejects (migration 0092_reject_replays) share the family, its rounds and its recheck. A local account's Reject
-// of a remote account's follow request that the check dropped while the pair held no follow holds the pair
-// (deliveries.ts HOLD_REJECT): one row per pair, at most HELD_REJECTS_PER_ACCOUNT per account. Its replay
-// (replayReject) rebuilds the Reject from the row (activities.ts followAnswerActivity: the Follow's id, else the edge
-// id) with both actor uris read by key, so its id is the original's, byte for byte (ID-7).
+// Held Rejects share the family, its rounds and its recheck. A local account's Reject of a remote account's follow
+// request that the check dropped while the pair held no follow holds the pair (deliveries.ts HOLD_REJECT): one row per
+// pair, at most HELD_REJECTS_PER_ACCOUNT per account. Its replay (replayReject) rebuilds the Reject from the row
+// (activities.ts followAnswerActivity: the Follow's id, else the edge id) with both actor uris read by key, so its id
+// is the original's, byte for byte (ID-7).
 // - The hold ends with nothing recorded once the pair holds a follow (that generation gets its own answer, and the
 //   receiver's pair fallback would apply an older Reject to it, NET-2), or when the follower is not remote
 //   (accounts.domain, the guard's predicate) or the local account has no row; only an import can produce either. A
@@ -67,7 +67,6 @@ type Follow = {
   target_local: number;
 };
 
-// The follow by its key, with both accounts by theirs.
 const FOLLOW = `SELECT CAST(f.id AS TEXT) AS id, f.state, f.uri, f.account_id AS follower, f.target_account_id AS target,
 		fa.uri AS follower_uri, ta.uri AS target_uri, fa.domain IS NULL AS follower_local, ta.domain IS NULL AS target_local
 	FROM main.follows f

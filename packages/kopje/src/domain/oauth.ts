@@ -51,7 +51,6 @@ function clientRow(db: Db, clientId: string): ClientRow | undefined {
   );
 }
 
-// A client authenticated by its secret, or undefined.
 function authenticateClient(db: Db, clientId: string, secret: string): ClientRow | undefined {
   const row = clientRow(db, clientId);
   return row !== undefined && constantTimeEqual(row.secret, secret) ? row : undefined;
@@ -70,22 +69,22 @@ export type RegisterAppInput = {
 };
 
 // RES-6, the storage budget of anonymous app registration. A pending app is one no user has authorized:
-// oauth_clients.authorized (migration 0086_authorized_apps) is set by markAuthorized when a user's first code is issued
-// for it, and stays set when its codes and tokens go: Mastodon v4.7.5's cron removes no application and its
-// registration evicts none (vacuum_scheduler.rb has no application vacuum; an owner can still delete one in Settings).
-// At most MAX_PENDING_APPS pending apps are kept, and no cron removes one: when the budget is full, a registration
-// removes only as many as its insert needs, unused ones (no token of any kind) older than UNUSED_APP_TTL_MS first,
-// oldest first, then the oldest pending ones older than EVICTION_GRACE_MS (so a client in the middle of its first login
-// keeps its registration), app tokens and all: anyone can get an app token without a user, so app tokens cannot protect
-// an app, or the budget could be filled for good. An authorized app is never counted or removed. If nothing can go, the
-// registration is refused (429). The web UI's own client is never counted or removed.
+// oauth_clients.authorized is set by markAuthorized when a user's first code is issued for it, and stays set when its
+// codes and tokens go: Mastodon v4.7.5's cron removes no application and its registration evicts none
+// (vacuum_scheduler.rb has no application vacuum; an owner can still delete one in Settings). At most MAX_PENDING_APPS
+// pending apps are kept, and no cron removes one: when the budget is full, a registration removes only as many as its
+// insert needs, unused ones (no token of any kind) older than UNUSED_APP_TTL_MS first, oldest first, then the oldest
+// pending ones older than EVICTION_GRACE_MS (so a client in the middle of its first login keeps its registration), app
+// tokens and all: anyone can get an app token without a user, so app tokens cannot protect an app, or the budget could
+// be filled for good. An authorized app is never counted or removed. If nothing can go, the registration is refused
+// (429). The web UI's own client is never counted or removed.
 //
-// A restored Store can hold more pending apps than the budget: upgrading a dump taken before 0086 leaves pending every
-// app that then held no user's code or token, and a later export carries that excess forward. One registration removes
-// at most OAUTH_SWEEP_BATCH of them, by both passes together, and reads at most PENDING_READ_CAP pending apps in each
-// count and in its unused pass; it answers 429 while the budget stays full, so the backlog goes over several
-// registrations. In such a Store the unused pass sees only the oldest PENDING_READ_CAP apps past the day, so eviction
-// can take older token holders before unused apps behind them.
+// A restored Store can hold more pending apps than the budget: upgrading a dump taken before migration 0086 leaves
+// pending every app that then held no user's code or token, and a later export carries that excess forward. One
+// registration removes at most OAUTH_SWEEP_BATCH of them, by both passes together, and reads at most PENDING_READ_CAP
+// pending apps in each count and in its unused pass; it answers 429 while the budget stays full, so the backlog goes
+// over several registrations. In such a Store the unused pass sees only the oldest PENDING_READ_CAP apps past the day,
+// so eviction can take older token holders before unused apps behind them.
 export const MAX_PENDING_APPS = 500;
 export const UNUSED_APP_TTL_MS = 24 * 60 * 60 * 1000;
 export const EVICTION_GRACE_MS = 60 * 60 * 1000;
@@ -432,9 +431,7 @@ export type ExchangeCodeInput = {
   now: number;
 };
 
-// Exchanges a code for an access token. The code is consumed by DELETE ... RETURNING before anything else is
-// checked, and a failed check is returned rather than thrown so the deletion commits: a code is usable once, even
-// when the attempt fails.
+// Exchanges a code for an access token. A failed check is returned, not thrown, so consumeCode's deletion commits.
 export const exchangeCode = sessionOperation<ExchangeCodeInput, TokenResult>((db, input) => {
   if (authenticateClient(db, input.clientId, input.clientSecret) === undefined) {
     return { status: "invalid_client" };

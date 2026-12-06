@@ -40,8 +40,6 @@ export const REPLIES_PAGE_SIZE = 20;
 export const QUOTES_PAGE_SIZE = 20;
 export const INTERACTORS_PAGE_SIZE = 40;
 
-// A status page's tabs: its replies (the page itself), the accounts that boosted it, those that
-// favourited it, and its quotes.
 export type StatusTabKind = "replies" | "reblogs" | "favourites" | "quotes";
 
 // What the page shows beside the status: one tab at the request's cursor, or nothing (the embed, and the ActivityPub
@@ -229,7 +227,7 @@ const LONGEST_HISTORY_FRAME: PageHistory = { versions: [], leftOut: Number.MAX_S
 // as left out. No version is ever cut or admitted past its share.
 function pageHistory(db: Db, statusId: string, budget: PageBudget, origin: string | null): PageHistory | null {
   // No origin: the pages show a video without a preview image of its own with no poster (web/view/media.ts). The
-  // instance's origin marks a withheld entry for the page (#1560), which links it by its remote_url.
+  // instance's origin marks a withheld entry for the page, which links it by its remote_url.
   const versions = editVersions(db, statusId, null, origin);
   if (versions.count === 0) {
     return null;

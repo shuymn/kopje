@@ -4,8 +4,8 @@ import { MAX_DELIVERY_HOSTS, withinDeliveryHostBound } from "../platform/stored-
 import { readOperation, writeOperation } from "./operation";
 
 // Unavailable delivery hosts (RES-4, RES-5; docs/mastodon-deviations.md, "Unavailable delivery hosts"), as Mastodon's
-// DeliveryFailureTracker and UnavailableDomain keep them. delivery_hosts (migration 0112_delivery_hosts) holds one row
-// per host a delivery failed to by its own doing since its last success, or that the operator stopped:
+// DeliveryFailureTracker and UnavailableDomain keep them. delivery_hosts holds one row per host a delivery failed to by
+// its own doing since its last success, or that the operator stopped:
 //   - Marks: a failed attempt the host caused (hostCaused) adds its UTC day, by the Store's clock, to the host's count
 //     once a day; at FAILURE_DAYS the host is unavailable and its drain starts (deliveries.ts drainStep). A new host is
 //     not recorded while the table holds MAX_DELIVERY_HOSTS rows (the trigger delivery_hosts_cap refuses it for every

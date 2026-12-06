@@ -24,24 +24,22 @@ import {
 
 // Account fields[].verified_at of local accounts (Mastodon's VerifyAccountLinksWorker and VerifyLinkService,
 // app/workers/verify_account_links_worker.rb, app/services/verify_link_service.rb, v4.5.11): the Store's part. The
-// Worker's part, a round that fetches the links, is federation/field-links.ts. State lives on local_accounts
-// (migration 0066_field_verification):
+// Worker's part, a round that fetches the links, is federation/field-links.ts. State lives on local_accounts:
 //
 // - verified_links: the values verified, with their times, keyed by value, so a save that keeps a value (its name or
 //   position changed) keeps its time and one that changes it drops it (Mastodon's Account#fields= carry-over,
 //   app/models/account.rb:327-329). fields is never rewritten by the verification.
-// - unverified_links (migration 0076_field_link_checks): the values checked and not verified since the last save, so
-//   each value is checked once per save (Mastodon's VerifyAccountLinksWorker runs once per update, retry: false).
+// - unverified_links: the values checked and not verified since the last save, so each value is checked once per save
+//   (Mastodon's VerifyAccountLinksWorker runs once per update, retry: false).
 // - A candidate is a value of the bounded fields (boundedLocalFieldsSql) that fieldLinkValueSql and verifiableLink
 //   accept, not yet verified, nor checked and not verified: at most LOCAL_FIELDS, each at most FIELD_LINK_VALUE_BYTES
 //   of printable ASCII.
 // - A save (account-actions.ts updateCredentials) prunes verified_links in SQL, clears unverified_links, and arms
 //   links_due_at when a candidate is left: coalesced with a pending check (Mastodon's lock until_executed), and never
 //   before the last claim's hold ends.
-// - A claim (claimFieldLinks, one per round) takes the first due account that is not held, bumps the claim token
-//   and links_attempts, and holds it for FIELD_LINK_HOLD_MS: at most one claim per account per FIELD_LINK_HOLD_MS,
-//   which also spaces the checks of an account (test/field-links.test.ts, "coalesces saves into one claim, at most one
-//   per account per hold").
+// - A claim (claimFieldLinks, one per round) takes the first due account that is not held, bumps the claim token and
+//   links_attempts, and holds it for FIELD_LINK_HOLD_MS: at most one claim per account per FIELD_LINK_HOLD_MS, which
+//   also spaces the checks of an account.
 // - The fence: recordFieldLink and finishFieldLinks are writes (refused in the Store's maintenance) that apply only
 //   while the claim token, an open claim (links_attempts > 0), the credential epoch and availability (R1) are those of
 //   the claim. A suspension clears the due time and attempts in its transaction and bumps the epoch, so a round that
@@ -59,9 +57,9 @@ import {
 //   left before its checks deadline checks at least one value (federation/field-links.ts), so a save's values are all
 //   checked within LOCAL_FIELDS such claims, each at least a hold apart. A claim that never finishes (a round that
 //   died) is claimed again after its hold, at most FIELD_LINK_MAX_ATTEMPTS times in all, then given up.
-// Remote accounts' fields (domain/remote-field-links.ts, migration 0068_remote_field_verification) share the round:
-// a claim serves them only when the local walk found no work and did not use up its allowance, and their records and
-// finish dispatch on the fence's target. Their expiry runs on every claim.
+// Remote accounts' fields (domain/remote-field-links.ts) share the round: a claim serves them only when the local walk
+// found no work and did not use up its allowance, and their records and finish dispatch on the fence's target. Their
+// expiry runs on every claim.
 
 export const FIELD_LINK_HOLD_MS = 5 * 60 * 1000;
 // Raw due rows one claim reads at most before it stops (RES-6: no index, local accounts are operator-sized, as the

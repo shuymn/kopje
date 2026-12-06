@@ -6,24 +6,24 @@ import { type CollectionOwner, collectionOwnerSql, localCollectionUri } from "./
 import { outboundMark, outboundSince } from "./deliveries";
 import { writeOperation } from "./operation";
 
-// Checks of remote members' feature authorizations (#1589's D22, Mastodon 4.7.5's ActivityPub::VerifyFeaturedItemService):
-// an item of a remote collection is accepted only once its member's server serves an authorization naming the
-// collection and the member. Kopje checks an item once per revision (remote-featured-collections.ts queues it when the
-// owner first lists it or changes it), where Mastodon verifies it again on every processing of the collection. A local
-// collection's item is checked the same way when its member's Accept followed a deletion of another of its
-// authorizations (D23, feature-requests.ts), against the collection's own id: a match also sends the item's Add to the
-// collection's reach, and an authorization gone revokes it (the member answered, then withdrew).
+// Checks of remote members' feature authorizations (Mastodon 4.7.5's ActivityPub::VerifyFeaturedItemService): an item
+// of a remote collection is accepted only once its member's server serves an authorization naming the collection and
+// the member. Kopje checks an item once per revision (remote-featured-collections.ts queues it when the owner first
+// lists it or changes it), where Mastodon verifies it again on every processing of the collection. A local collection's
+// item is checked the same way when its member's Accept followed a deletion of another of its authorizations
+// (feature-requests.ts), against the collection's own id: a match also sends the item's Add to the collection's reach,
+// and an authorization gone revokes it (the member answered, then withdrew).
 //
-// The queue is durable in the item's row (check_due_at, check_attempts, check_token, migration 0103_collections) and
-// run by the Worker's job rounds (jobs/queue.ts, federation/collection-checks.ts) apart from the collection syncs, so no
-// sync phase, request generation or owner's Update delays or removes a queued check:
+// The queue is durable in the item's row (check_due_at, check_attempts, check_token) and run by the Worker's job rounds
+// (jobs/queue.ts, federation/collection-checks.ts) apart from the collection syncs, so no sync phase, request
+// generation or owner's Update delays or removes a queued check:
 //   - claimItemChecks reads at most ITEM_CHECK_CANDIDATES due items in (check_due_at, id) order across every owner
-//     (collection_items_check), and moves each it reads: a sixth attempt ends the revision's check (pending,
-//     unqueued); an owner that has spent its day's OWNER_CHECKS_PER_DAY claims has its item deferred to the next UTC
-//     day's start; any other is claimed, at most ITEM_CHECKS_PER_ROUND a round: a new token, a lease of CHECK_LEASE_MS,
-//     an attempt, and one claim charged to the collection's owner for the UTC day of the claim (collection_check_quotas,
-//     migration 0113_featured_collection_syncs). The walk stops at the round's last claim, so each round reads at most
-//     ITEM_CHECK_CANDIDATES rows and every row it reads moves forward.
+//     (collection_items_check), and moves each it reads: a sixth attempt ends the revision's check (pending, unqueued);
+//     an owner that has spent its day's OWNER_CHECKS_PER_DAY claims has its item deferred to the next UTC day's start;
+//     any other is claimed, at most ITEM_CHECKS_PER_ROUND a round: a new token, a lease of CHECK_LEASE_MS, an attempt,
+//     and one claim charged to the collection's owner for the UTC day of the claim (collection_check_quotas). The walk
+//     stops at the round's last claim, so each round reads at most ITEM_CHECK_CANDIDATES rows and every row it reads
+//     moves forward.
 //   - completeItemChecks applies a round's outcomes, each only while its item is pending and holds the token its claim
 //     set (a revision change, a revocation, a Reject and a later claim each replace or clear it). An item whose
 //     candidate its member has retracted (ID-7's tombstone: the member's Delete reached Kopje, before the owner listed
@@ -186,7 +186,6 @@ export const claimItemChecks = writeOperation<{ now: number }, { checks: ItemChe
   },
 );
 
-// The outcome of one claimed check, by its item and token.
 export type ItemCheckResult = { item: string; token: string; outcome: ItemCheckOutcome };
 
 // The item of a completion while its claim holds it: pending, with the claim's token. ?1 the item, ?2 the token.

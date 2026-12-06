@@ -16,20 +16,20 @@ import { cachedImageUrls } from "./remote-media";
 
 // Remote custom emoji (RES-2, HTML-3): the snapshot an object's Emoji tags leave in statuses.emojis,
 // status_edits.emojis and accounts.emojis, and the CustomEmoji entities presented from it. Bounds, the stored form and
-// the triggers that hold it: platform/stored-bounds.ts (EMOJI_COLUMNS, migration 0053_custom_emoji_snapshots).
-// Mastodon keeps a global (shortcode, domain) registry (app/models/status.rb, account.rb); Kopje keeps what each
-// object tagged instead. A remote emoji's image is cached by (domain, url) (remote-media.ts, MEDIA-7); a presenter
-// shows the cached copy of the first EMOJI_CACHE_LIMIT entries that have one (EmojiCache), else the remote URL. While a
-// domain block's reject_media rules the object's account's stored domain (#1560, audience.ts presentedMediaRejectedSql),
-// the presenters show none, the shortcodes left as text.
+// the triggers that hold it: platform/stored-bounds.ts (EMOJI_COLUMNS). Mastodon keeps a global (shortcode, domain)
+// registry (app/models/status.rb, account.rb); Kopje keeps what each object tagged instead. A remote emoji's image is
+// cached by (domain, url) (remote-media.ts, MEDIA-7); a presenter shows the cached copy of the first EMOJI_CACHE_LIMIT
+// entries that have one (EmojiCache), else the remote URL. While a domain block's reject_media rules the object's
+// account's stored domain (audience.ts presentedMediaRejectedSql), the presenters show none, the shortcodes left as
+// text.
 
 // An Emoji tag as federation/remote-emoji.ts reads it: a shortcode within EMOJI_SHORTCODE and its normalized url
 // (emojiHref).
 export type EmojiCandidate = { shortcode: string; url: string };
 
 // REST::CustomEmojiSerializer. static_url is the cached copy's still (or the cached file itself), else url: Mastodon
-// serves a still image it generates (an accepted risk). visible_in_picker is the column's default; category is omitted, as Mastodon omits it
-// when none is loaded.
+// serves a still image it generates (an accepted risk). visible_in_picker is the column's default; category is omitted,
+// as Mastodon omits it when none is loaded.
 export type CustomEmoji = { shortcode: string; url: string; static_url: string; visible_in_picker: true };
 
 // An emoji url as stored and presented: http(s), serialized, within EMOJI_URL_LIMIT bytes and EMOJI_URL_ALPHABET, so
@@ -39,7 +39,6 @@ export function emojiHref(raw: string | null): string | null {
   return href !== null && isEmojiUrl(href) ? href : null;
 }
 
-// Whether `name` is a shortcode a snapshot may hold.
 export function isShortcode(name: string): boolean {
   return name.length <= EMOJI_SHORTCODE_LIMIT && EMOJI_SHORTCODE.test(name);
 }
@@ -230,7 +229,7 @@ export function pollEmojis(emojis: readonly CustomEmoji[], titles: readonly stri
   return emojis.filter((emoji) => referenced.has(emoji.shortcode));
 }
 
-// ---- Local custom emoji (migration 0055_local_custom_emojis, local-emojis.ts)
+// ---- Local custom emoji (local-emojis.ts)
 
 // Names a local snapshot looks up at most (RES-2): the texts' first distinct shortcodes in the local grammar.
 export const MAX_LOCAL_EMOJI_NAMES = 1024;
