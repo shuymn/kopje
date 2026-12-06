@@ -95,8 +95,7 @@ const rubyEqual = (a: unknown, b: unknown): boolean =>
 // only, so that `constructor` or `__proto__` reads nothing inherited). Where it is not, 4.7 drops the signature from
 // what its handler reads. Its limit: numbers are compared as JavaScript reads them, so that 1 and 1.0 are one Integer
 // and two integers past 2^53 that parse to the same double are equal, where Ruby tells both apart; Ruby's own
-// safe_for_forwarding? decided every pair of the fixtures alike (285 of 285, each checked in
-// inbox-signed-forms.test.ts).
+// safe_for_forwarding? decided every pair of the fixtures alike (inbox-signed-forms.test.ts checks each).
 export function safeForForwarding(received: Json, compacted: Json): boolean {
   return Object.entries(received).every(([key, value]) => {
     if (key === "@context" || key === "signature") {

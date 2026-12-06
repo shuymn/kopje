@@ -764,7 +764,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       [
         sensitiveShapesFixture,
         MASTODON_50,
-        [...MARKED_BY_47, "typed @id, given [false]", "typed @id, a set, given [false]"].toSorted(),
+        [...MARKED_BY_47, "typed @id, given [false]", "typed @id, a set, given [false]"],
       ],
     ])(
       "sensitive defined otherwise, given each shape: marked wherever Mastodon marks it (%#: %s)",
@@ -1419,12 +1419,18 @@ describe("D1 through the inbox: what the received form stores", () => {
   // received, so that its types stay IRIs no handler reads, where its reading has a type undo.rb does not take (an
   // array), and where Kopje does not show it compacts or refuses it (reads less), or where ID-6 refuses an id Mastodon
   // does not read.
-  it.each(FORM_4)("%s: lifts the block where Mastodon's reading lifts it", async (name) => {
-    const lifted = lifts(form(name));
+  // alice's read of bob's blocked status after bob sends the form `name`: 200 where the block is lifted, 404 where it
+  // stays.
+  async function seenAfter(name: string): Promise<number> {
     const { t, bob, status } = await world();
     const id = await blockedStatus(t, bob);
     expect(await t.post(bob, body(name, status))).toBe(202);
-    expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(
+    return (await t.api(`/api/v1/statuses/${id}`, "alice")).status;
+  }
+
+  it.each(FORM_4)("%s: lifts the block where Mastodon's reading lifts it", async (name) => {
+    const lifted = lifts(form(name));
+    expect(await seenAfter(name)).toBe(
       lifted && ![...FORM_4_AS_GIVEN, ...FORM_4_ID_6, ...FORM_4_REFUSED].includes(name) ? 200 : 404,
     );
   });
@@ -1435,10 +1441,7 @@ describe("D1 through the inbox: what the received form stores", () => {
   it.each(LIFTED_BY_50)("%s: leaves the block that Mastodon 5.0 lifts", async (name) => {
     expect(lifts(forms50.get(name)!)).toBe(true);
     expect(lifts(form(name))).toBe(false);
-    const { t, bob, status } = await world();
-    const id = await blockedStatus(t, bob);
-    expect(await t.post(bob, body(name, status))).toBe(202);
-    expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(404);
+    expect(await seenAfter(name)).toBe(404);
   });
 
   // #1717: an Undo whose undone Block Kopje's readers read as Mastodon's compaction writes it lifts a block stored
@@ -3578,7 +3581,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
       ].map((shape) => `Undo of a block typed as absolute IRIs, with ${shape}`),
     );
     for (const name of relayed) {
-      expect(reading477(formRows, forms50.get(name)!), name).toMatchObject({ handled: false, relayed: true });
+      expect(form(name), name).toMatchObject({ handled: false, relayed: true });
     }
     expect(signed).toBeGreaterThan(corpus50.length);
     expect(corpus50.every((entry) => entry.forwarded !== undefined)).toBe(true);
