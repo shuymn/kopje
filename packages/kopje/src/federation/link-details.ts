@@ -239,7 +239,8 @@ export function validUrl(value: string | null, base: string): string | null {
   }
 }
 
-// https only, unlike Mastodon; cardUrlPastSql judges the rest at record.
+// https only, unlike Mastodon, a choice for now until a card needs an http image; cardUrlPastSql judges the rest at
+// record.
 export function cardImageSource(url: string | null): string {
   return url !== null && url.startsWith("https://") && url.length <= CARD_URL_LIMIT ? url : "";
 }

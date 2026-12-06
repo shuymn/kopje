@@ -42,7 +42,8 @@ import {
 // stored output is a still WebP without metadata (platform/images.ts) and the blurhash reads Images' raw RGBA of the
 // same transformation. Logs carry the event, the step and the hostname only. The steps, which the code and tests cite:
 //   I0   a source the sink refuses is no image, before any network step;
-//   I1   the sink failing or a status other than 200 is no image (Mastodon accepts any 2xx);
+//   I1   the sink failing or a status other than 200 is no image (Mastodon accepts any 2xx; 200 only is a choice
+//        for now, until a card image comes with another 2xx);
 //   I2   the shared budget, a timeout at the deadline or a policy RPC error leaves the claim unattempted;
 //   I3   a body of CARD_IMAGE_BODY_LIMIT bytes or more is no image;
 //   I4   a signature that is not JPEG, PNG, GIF or WebP is no image;

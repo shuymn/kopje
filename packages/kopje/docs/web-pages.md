@@ -3,6 +3,12 @@
 The pages Kopje serves to people who are not using a client: profiles, posts, tags and the pages around them. This page
 states the rules every page follows.
 
+Every public page (profiles, posts, tags) reads as an anonymous viewer whatever session the browser holds (VIS-4), so
+private, direct and limited posts, which no anonymous viewer may see (VIS-1), stay in Mastodon clients. Only sign-in
+and settings use a signed-in session. Home, notifications, compose and lists are not pages, nor is the federated
+timeline or browsing remote accounts or posts, and remote items link to their origin: Mastodon clients serve these, and
+they are not built until an operator wants them on the web.
+
 - **Full pages, no client-side navigation.** Every link and tab loads a whole server-rendered page. No page swaps part
   of itself with fetched HTML, and no page routes on the client.
 - **Pages work without script.** Script is used only for what HTML and CSS cannot do, such as copying an account's
@@ -22,7 +28,9 @@ states the rules every page follows.
   file name, because browsers keep favicons in a cache of their own. They ship without metadata
   (`test-node/static-assets.test.ts`).
 - **Current browsers only.** Pages may use current HTML and CSS, such as `<dialog>` opened with
-  `command="show-modal"`, without fallbacks for older browsers.
+  `command="show-modal"`, without fallbacks for older browsers. A fallback for an HTML feature would be script, which
+  the pages admit only per component (above); for CSS it is a choice made for now, until an operator's visitors need
+  an older browser.
 - **English UI, ready for translation.** Kopje's own text comes from the string catalogue (`STRINGS` in
   `src/web/strings.ts`), and `lint/web-strings.js` holds `src/web/**/*.tsx` to it, except `src/web/setup-pages.tsx`; the
   routes in `src/app/` are outside its scope. The setup wizard and the status page after it (`src/app/setup.tsx`) are
@@ -36,7 +44,7 @@ states the rules every page follows.
   …"). Headings, labels and navigation names are allowed; other UI text states an action, a result or a condition for
   acting. The edit history's notice that older versions are left out is the one exception (VIS-4).
 - **The system colour scheme.** Pages follow `prefers-color-scheme` and declare `color-scheme`. There is no theme
-  switch.
+  switch, since one needs script and a stored choice, and the pages work without script and read no cookie (VIS-4).
 - **Robots as Mastodon answers the same URL.** See [Robots](#robots).
 
 ## Robots

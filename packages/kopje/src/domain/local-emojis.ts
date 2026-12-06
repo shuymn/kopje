@@ -356,8 +356,8 @@ export const adminEmojis = readOperation<
   return { emojis: rows.map(adminEmoji), next: rows.length === size ? (rows.at(-1)?.id ?? null) : null };
 });
 
-// REST::CustomEmojiSerializer (custom_emoji_serializer.rb:8-31). static_url is url: Kopje makes no still rendition, an
-// accepted risk.
+// REST::CustomEmojiSerializer (custom_emoji_serializer.rb:8-31). static_url is url: no still rendition is made yet, an
+// accepted risk (docs/threat-model.md, "Media and emoji"), until a client needs a still.
 export type ListedEmoji = {
   shortcode: string;
   url: string;

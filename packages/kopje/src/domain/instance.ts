@@ -332,7 +332,8 @@ export const instanceDocument = readOperation<{ name: InstanceDocument }, Instan
 
 // ---- The Access admin's write of the public settings (`kopje-admin instance`, POST /admin/instance)
 
-// rules has no editor; the stamps are written with their documents.
+// rules has no editor yet (only the cutover import writes it), until an operator needs to edit it. The stamps are
+// written with their documents.
 export const INSTANCE_ADMIN_NAMES = [
   "title",
   "description",

@@ -630,7 +630,8 @@ export const endorsements: ApiHandler = withParams(async (c, deps, p) => {
   return page === null ? unlimitedResponse(c, result) : pageResponse(c, result, page.limit);
 });
 
-// Api::V1::DirectoriesController#show; Kopje reads an unknown `order` as active, where Mastodon fails.
+// Api::V1::DirectoriesController#show. Mastodon answers an unknown `order` 500 (directories_controller.rb:26,37-44
+// merges a nil scope); Kopje reads it as active instead.
 export const directory: ApiHandler = withParams(async (c, deps, p) => {
   const credential = optionalTokenCredential(c, deps);
   const input = {

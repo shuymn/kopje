@@ -272,10 +272,14 @@ the result records `verify` reads, the month's writes and a lock.
   or `promote` resolves the pending operation from its journal, and until then `verify` refuses.
 - Before an operation writes to the kept Store, the harness estimates its rows written (three times the rows of the
   tables the range names, each with its indexes, or 2 M rows when it cannot tell) and adds them to the month's. An
-  operation that would take the month past 5 M rows is refused, printing the projected total; with the owner's
-  approval, run it again with `--approved-writes <rows>`, which the state logs with the date. The figure is an
-  estimate, not a ceiling. The qualification Workers, the kept Store's first seed, and the restore that closes a
-  measure already under way are exempt.
+  operation that would take the month past 5 M rows (`MONTH_LIMIT_ROWS`) is refused, printing the projected total;
+  with the owner's approval, run it again with `--approved-writes <rows>`, which the state logs with the date. The
+  figure is an estimate, not a ceiling. The qualification Workers, the kept Store's first seed, and the restore that
+  closes a measure already under way are exempt.
+- The 5 M rows bound the bench's cost: Workers Paid includes 50 M Durable Objects rows written a month per account and
+  charges $1.00 a million beyond (Cloudflare's Durable Objects pricing), so the bench routinely takes at most a tenth
+  and leaves the rest to the account's other Durable Objects. The tenth is a choice made for now, until routine
+  measuring needs more.
 - Restoring by time is the owner's, outside the harness. When the harness cannot recover the kept Store (its journal
   is lost, or a recovery stops for the owner), the owner restores the Store with Durable Objects point-in-time
   recovery: `getBookmarkForTime` for a time before the lost operation began (the times the notes record help), then

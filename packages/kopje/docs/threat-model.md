@@ -588,8 +588,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     not see", "drops a boosted status that became inaccessible", "returns only the account's statuses the viewer
     interacted with while it is not indexable", "adds the account's public statuses while it is indexable, and no other
     status the viewer may see"), `test/search-edge.test.ts`. Hashtag search is recent autocomplete over the viewer's own
-    library windows and the newest public statuses: a tag outside them is not found. _Gap:_ a saved status that later
-    became hidden still takes a slot of the viewer's window, which reveals that something changed, not what.
+    library windows and the newest public statuses: a tag outside them is not found. The windows keep its reads bounded
+    (RES-7; `HASHTAG_LIBRARY_LIMIT` and `HASHTAG_PUBLIC_WINDOW` in `src/domain/search.ts`). _Gap:_ a saved status that
+    later became hidden still takes a slot of the viewer's window, which reveals that something changed, not what.
   - Media URLs appear only in statuses that pass the rule (see the capability URL accepted risk); the object endpoint
     serves only what VIS-4 allows. The public pages apply the rule with no viewer, and oEmbed (`GET /api/oembed`) and
     the embed page take the status page's read. _Enforced (main):_ `src/domain/web-pages/profile.ts`,
@@ -692,10 +693,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     _Enforced (main):_ `src/domain/actor-update.ts`, `src/domain/deliveries.ts`; `test/actor-update.test.ts`.
 - **VIS-4: the object endpoint serves public and unlisted local statuses only.** `/ap/o/:uuid` and status documents
   answer for local `public` and `unlisted` statuses, as Mastodon does for an unauthenticated fetch; `private`, `direct`,
-  `limited`, remote objects, boosts (which Mastodon serves) and statuses of suspended accounts answer 404, signed or
-  not. The Note is the outbound `Create`'s presenter's, and the outbox lists the same statuses and boosts of public or
-  unlisted originals. _Enforced (main):_ `src/domain/local-notes.ts`, `src/federation/federation.ts`;
-  `test/object-endpoint.test.ts`.
+  `limited`, remote objects, boosts (not served yet, until a peer needs one; Mastodon serves them) and statuses of
+  suspended accounts answer 404, signed or not. The Note is the outbound `Create`'s presenter's, and the outbox lists
+  the same statuses and boosts of public or unlisted originals. _Enforced (main):_ `src/domain/local-notes.ts`,
+  `src/federation/federation.ts`; `test/object-endpoint.test.ts`.
   - A Note sent by reference after an inbox's 413 (NET-2) is fetched here, so this rule and VIS-30 decide what the
     receiver gets when it fetches: a status deleted or made unavailable by then answers 404. Legacy aliases the cutover
     kept answer by the same rule (DATA-15). _Enforced (main):_ `test/delivery-reference.test.ts` ("sends the reference
@@ -740,8 +741,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     profile or the embed"), `test/web-edit-history.test.ts` ("shows the versions only of a status an anonymous viewer
     may see, and nothing of any other", "shows no history on the embed, and reads none for it"),
     `test/web-page-maxima.test.ts` ("the edit history at the maxima").
-  - Home, notifications, compose, personal lists, the federated timeline and private, direct and limited posts stay in
-    clients. No page browses remote accounts or posts; remote items link to their origin.
+  - Private, direct and limited posts stay in clients, since a page reads with no viewer. Home, notifications, compose,
+    personal lists and the federated timeline stay in clients too, outside the public pages' scope
+    ([web-pages.md](web-pages.md)). No page browses remote accounts or posts; remote items link to their origin.
 - **VIS-5: lists also apply the viewer's filters**, Mastodon's `StatusFilter`. Feeds, context, notifications, bookmarks,
   favourites, `favourited_by` and `reblogged_by` drop authors the viewer blocks, mutes or domain-blocks; a single status
   by id is not filtered. A mute counts only until it expires (VIS-14), and home also drops a status or boosted original
@@ -1151,7 +1153,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `src/domain/admin-accounts.ts`, `src/mastodon/admin.ts`, migrations `0030_admin_accounts` and
     `0031_admin_accounts_available`; `test/admin-accounts.test.ts`.
   - The account `action` takes `none` (which warns a local target, VIS-31, and resolves the named report) and `suspend`,
-    and `unsuspend`; `disable`, `sensitive`, `silence`, a `text` past 10,000 UTF-8 bytes or with a NUL answer 422, a
+    and `unsuspend`; `disable`, `sensitive`, `silence` (not built yet, until an operator needs a temporary restriction,
+    and refused rather than accepted without effect), a `text` past 10,000 UTF-8 bytes or with a NUL answer 422, a
     non-blank `warning_preset_id` and an unknown report 404, all before any write, and any action on the admin's own
     account 403 (remote suspension is VIS-30's). Every warning stored is logged in the action's transaction. _Enforced
     (main):_ `src/domain/account-warnings.ts`; `test/admin-suspension.test.ts` ("account warnings").
@@ -1174,13 +1177,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     again in the read's transaction, to the reported account's page and reads nothing for anyone else. _Enforced
     (main):_ migrations `0040_report_notifications` and `0041_report_notifications_key`;
     `test/report-notifications.test.ts`, `test/policy-oracle.test.ts`.
-  - Domain blocks and allows (manage_federation): the block API of VIS-30; domain allows list none and their create
-    answers 403. The measures (view_dashboard) are counts, never rows, each walk bounded (`docs/visibility.md`) and
-    answering 422 beyond it, never an undercount; unserved keys answer 422 (MD-2), dimensions and retention `[]`.
-    _Enforced (main):_ `src/domain/admin-domain-blocks.ts`, `src/domain/admin-measures.ts`;
-    `test/admin-domain-blocks.test.ts`, `test/admin-measures.test.ts`, `test/admin-measures-keys.test.ts`,
-    `test/admin-measures-media.test.ts`, `test/admin-measures-bounds.test.ts`,
-    `test/admin-domain-blocks-replay.test.ts`.
+  - Domain blocks and allows (manage_federation): the block API of VIS-30; no allowlist mode is built yet (until an
+    operator needs one), so domain allows list none and their create answers 403. The measures (view_dashboard) are
+    counts, never rows, each walk bounded (`docs/visibility.md`) and answering 422 beyond it, never an undercount;
+    unserved keys answer 422 (MD-2), dimensions and retention `[]`. _Enforced (main):_
+    `src/domain/admin-domain-blocks.ts`, `src/domain/admin-measures.ts`; `test/admin-domain-blocks.test.ts`,
+    `test/admin-measures.test.ts`, `test/admin-measures-keys.test.ts`, `test/admin-measures-media.test.ts`,
+    `test/admin-measures-bounds.test.ts`, `test/admin-domain-blocks-replay.test.ts`.
   - Announcements and trends reviews are the Access admin's (AUTH-5), never the OAuth admin's, each write logging its
     row in its own transaction; through the admin API the OAuth admin alone is shown the public trends, never cached
     publicly, and its approve and reject and the link publishers answer 403 (MD-2). _Enforced (main):_
@@ -1500,7 +1503,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 - **AUTH-8: a web session is an OAuth token of the web UI, and nothing else.** The web UI is an ordinary OAuth client:
   `/login` sends the browser to `/oauth/authorize` (Access, WEB-1) with a PKCE S256 challenge. A session is an access
   token of the web client (AUTH-1, AUTH-7) with a fixed lifetime of 7 days, in an opaque `__Host-` cookie (HttpOnly,
-  Secure, SameSite=Lax, Path=/), minted only by the server at the callback, never taken from a URL.
+  Secure, SameSite=Lax, Path=/), minted only by the server at the callback, never taken from a URL. Use never extends
+  it, so a session ends within 7 days of its sign-in, the bound the accepted risks on an orphaned session token and on
+  Access changes rely on ("Keys, OAuth, apps and sessions"); the 7 days are a value chosen for now
+  (`SESSION_LIFETIME_MS` in `src/domain/web-session.ts`), reopened when use shows it too short or too long.
   - The Store keeps the attempt (state, challenge, return path, the digest of the presented session cookie) under the
     digest of an opaque id; the browser's 10-minute `__Host-` login cookie holds only that id, and nothing else from the
     browser is trusted for it. Attempts are keyed per browser, expire after 10 minutes and are pruned; `/login` is
@@ -1541,6 +1547,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 - **AUTH-9: an account is made only by setup or by its invited identity's own sign-in.** Registration through the API
   stays closed (MD-1), and passing the sign-in application's Access policy makes no account. The Access admin invites an
   email with a username (at most 10 pending; an email or username a local account or another invitation has is refused).
+  The 10 (`MAX_ACCOUNT_INVITATIONS` in `src/platform/stored-bounds.ts`, also held by a trigger of migration
+  `0081_account_invitations`) follows the deployment's about 10 local accounts, since an invitation ends when its
+  account is made.
   - Every stage that matches an email uses the sign-in's one rule, SQLite's `lower()` (ASCII case only, no trim;
     `src/platform/login-email.ts`): the sign-in, the invitations, the OAuth admin's match and set-email (VIS-29), the
     Access admin (AUTH-5) and setup's admin email checks. A Unicode case variant is another email, and the account takes
@@ -2500,8 +2509,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `test/remote-media-serving.test.ts` ("serves a stored file with exact headers, in maintenance and with no Store
     read", "answers 404 for a type mismatch, an unknown key and a path outside remote/", "answers ranges with 206, an
     unsatisfiable one with 416, and a multi-part one with the whole file").
-- **MEDIA-5: a custom emoji's image is never deleted, disabled emoji included.** Its media row has the emoji's id, which
-  the foreign key of `custom_emojis` holds (no cascade), the 0055 image trigger requires a kept upload, and every
+- **MEDIA-5: a custom emoji's image is never deleted, disabled emoji included.** A post's emoji snapshot, and the Notes
+  and actors peers were sent, name the image's URL (`localEmojiSnapshot` in `src/domain/custom-emojis.ts`), so a
+  deleted image would break earlier posts here and on any peer that fetches it later. Its media row has the emoji's id,
+  which the foreign key of `custom_emojis` holds (no cascade), the 0055 image trigger requires a kept upload, and every
   destructive or API selection excludes it (MEDIA-1, MEDIA-2). _Enforced (main):_ `src/domain/media.ts`, migration
   `0055_local_custom_emojis`; `test/media-reconcile.test.ts` ("custom emoji images after every grace period"),
   `test/migrations.test.ts`.
@@ -3458,10 +3469,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `REPORT_FOLLOWERS`, `REPORT_HASHTAG_USES`, `REPORT_HASHTAG_BYTES`); an account past one gets no report and
     `kopje.annual_reports.capped` is logged (deviation). Within them `state` reads at most 1,200,010 rows and `generate`
     2,600,049. `src/domain/annual-reports.ts`; `test/annual-report-bounds.test.ts`, `test/annual-reports.test.ts`.
-  - The caps are the largest of 20,000, 50,000, 100,000 and 200,000 for which both calls on the all-caps witness run
-    within 1,000 ms together (`test/bench/annual-report.bench.ts`); the rows-read ceiling is the enforced bound, the
-    times are measurements. Accepted: during the campaign an account without a report pays these reads on each `state`
-    call, where Mastodon's are two `EXISTS` queries.
+  - The report is made within the `generate` request, so the caps keep both calls to one request's work: they are the
+    largest of 20,000, 50,000, 100,000 and 200,000 for which both calls on the all-caps witness run within 1,000 ms
+    together (`BUDGET_MS` in `test/bench/annual-report.bench.ts`, a tuned value reopened when an account needs a larger
+    cap); the rows-read ceiling is the enforced bound, the times are measurements. Accepted: during the campaign an
+    account without a report pays these reads on each `state` call, where Mastodon's are two `EXISTS` queries.
 
 #### Maxima of presented units (RES-3)
 
@@ -3522,11 +3534,12 @@ hub's 254 KiB, so an announcement at it is skipped on the stream and listed by `
 read through a RowMeter capped by `ANNOUNCEMENT_ROW_CAPS` (`src/domain/announcements.ts`).
 
 The conversation's conservative JSON is 69,038 bytes within 89% of 8 MiB (7,465,861), the least whole percent that keeps
-it at least the 4,096 bytes a change may not cross without a review. Every shape stays within 89% of an answer of 8 MiB
-with filter results included, measured and conservative alike, and so within `STATUS_ANSWER_BYTES`, 93.2% of 8 MiB: 89%
-of 8 MiB is 95.5% of it, and the largest shape, the conversation's conservative JSON, 94.65%. So an answer that admits
-whole items always fits its first. Through the real Store RPC, each maximal answer returns within `ANSWER_BYTES` (8
-MiB), well under the 32 MiB RPC limit (`test/answer-budgets.test.ts`, `test/rpc-budgets.test.ts`).
+it at least the 4,096 bytes a change may not cross: `SPARE_FLOOR`, a margin so that a change approaching the ceiling
+fails `test/status-bounds.test.ts` and is reviewed before it reaches the ceiling. Every shape stays within 89% of an
+answer of 8 MiB with filter results included, measured and conservative alike, and so within `STATUS_ANSWER_BYTES`,
+93.2% of 8 MiB: 89% of 8 MiB is 95.5% of it, and the largest shape, the conversation's conservative JSON, 94.65%. So an
+answer that admits whole items always fits its first. Through the real Store RPC, each maximal answer returns within
+`ANSWER_BYTES` (8 MiB), well under the 32 MiB RPC limit (`test/answer-budgets.test.ts`, `test/rpc-budgets.test.ts`).
 
 A Note shows what the Status entity shows, through the same projections (`statusFacts` in `src/domain/activities.ts`). A
 local status addresses at most `MAX_LOCAL_ADDRESSED` accounts, which the cutover's conversion refuses past
@@ -3823,11 +3836,12 @@ them together.
   holds, so a token cannot be derived from public URIs and image ids, and the per-row sweep never deletes another
   row's files of the same image. _Enforced (main):_ `test/cutover-images-lifecycle.test.ts`.
 - **DATA-14: legacy keys are carried over as bytes, under one KEK.** Wrapped private keys, salts and public keys move
-  unchanged (DATA-1; no re-wrapping, the owner's decision). The converter stops unless one KEK candidate (empty,
-  `userKEK`, `USER_KEY`) unwraps every local key and verifies against its public key, reports which candidate by name,
-  and flags an empty KEK; `USER_KEK` starts as that KEK. _Enforced (main):_ `cli/lib/cutover/kek.js`;
-  `test-node/cutover-convert.test.ts` ("checks that one KEK candidate unwraps every key", "keeps wrapped keys byte for
-  byte").
+  unchanged (DATA-1), so the cutover's verification compares each key byte for byte with the export
+  (`cli/lib/cutover/verify-expect.js`); a new KEK waits for `kopje-admin keys rewrap` after publication. The converter
+  stops unless one KEK candidate (empty, `userKEK`, `USER_KEY`) unwraps every local key and verifies against its public
+  key, reports which candidate by name, and flags an empty KEK; `USER_KEK` starts as that KEK. _Enforced (main):_
+  `cli/lib/cutover/kek.js`; `test-node/cutover-convert.test.ts` ("checks that one KEK candidate unwraps every key",
+  "keeps wrapped keys byte for byte").
 - After publication `kopje-admin keys rewrap` moves the keys to a new KEK (`docs/setup.md`, "Rotating the KEK"),
   keeping the key pairs. Each key `USER_KEK_PREVIOUS` (unset: the empty KEK) unwraps and that verifies is wrapped
   again under `USER_KEK` with a fresh salt, checked again, and written only over the exact bytes read. A key already
@@ -4216,8 +4230,8 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   images stay animated where a client asked for stills. **Why:** stills are remuxed, never decoded (MEDIA-6), and a
   rebuild never changes an account. **Revisit:** clients need stills of every image.
 - Local emoji too have `static_url` equal to `url`, and a status's snapshot shows `visible_in_picker: true` for an
-  unlisted local emoji. **Why:** Kopje makes no still rendition; the snapshot keeps two elements. **Revisit:** clients
-  need still images.
+  unlisted local emoji. **Why:** no still of a local emoji is made yet, though a cached remote one gets a remuxed still
+  (MEDIA-6); the snapshot keeps two elements. **Revisit:** a client needs a still of a local emoji.
 - Rows stored before `0053_custom_emoji_snapshots`, and converted ones, show no emoji until the account's next refresh
   or the status's next Update. **Why:** a backfill would put the upgrade's time budget at risk. **Revisit:** a backfill
   fits the upgrade budget.
@@ -4228,7 +4242,8 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   of an old post switches it back until a newer object arrives. **Why:** nothing is re-delivered on disable, enable or
   replace, as in Mastodon. **Revisit:** peers key emoji by id or url.
 - Disabled emoji versions' files, backup copies and rebuild transformations are kept and paid indefinitely. **Why:**
-  emoji are never deleted (owner decision); the cost is documented in `docs/backup.md`. **Revisit:** the cost matters.
+  emoji are never deleted, since earlier posts here and on peers name their images (MEDIA-5); the cost is documented
+  in `docs/backup.md`. **Revisit:** the cost matters.
 - An imported emoji whose `full` is 256 KiB or more, or whose actual edges pass 1,024 while its recorded ones do not, is
   served until `kopje-admin media-rebuild` reports it. **Why:** the Store never sees file bytes, and a restore always
   runs the rebuild. **Revisit:** imports come from untrusted dumps.

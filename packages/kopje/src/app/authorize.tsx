@@ -19,9 +19,9 @@ import { CONSENT_HEADERS, PRIVATE_HEADERS } from "./web-headers";
 
 // /oauth/authorize, the only route behind Cloudflare Access: both methods answer only on the instance domain (WEB-1,
 // WEB-6), verify the Access assertion, then resolve its email to a local account or an invitation (AUTH-9); the GET
-// writes nothing. `lang`, `prompt` and `force_login` have no effect: the page is English only, Access signs the user
-// in, and nobody signs up (MD-1). The pages are the private pages' (WEB-2) without the site's chrome, which would add a
-// Store read to the flow.
+// writes nothing. `lang` has no effect, as the UI is English only for now, until it is translated. `prompt` and
+// `force_login` have none: Access signs the user in, and nobody signs up (MD-1). The pages are the private pages'
+// (WEB-2) without the site's chrome, which would add a Store read to the flow.
 
 export type AuthorizeDeps = ApiDeps & { fetch: typeof fetch; keygen: KeyGen };
 
