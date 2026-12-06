@@ -28,9 +28,7 @@ import {
   type User,
 } from "./status-helpers";
 
-// Filters through the API (domain/filters.ts, mastodon/filters.ts), as Mastodon 4.5 has them: the v2 endpoints with
-// their keywords and statuses, the v1 layer over the same rows, their errors, and the filters applied where statuses
-// are presented (warn and blur in `filtered`, hide leaving the status out, each in the contexts the filter names).
+// Filters through the API as Mastodon 4.5 has them (domain/filters.ts, mastodon/filters.ts).
 
 type Filter = {
   id: string;
@@ -122,7 +120,6 @@ describe("filters API", () => {
       for (const [query, values, expected] of [
         ["", ["60", "0d3600"], after(3600)],
         ["?expires_in=7200", ["3600"], after(7200)],
-        // Not sent, so the expiry stays.
         ["?expires_in[]=60", ["3600"], after(7200)],
         ["", ["60", ""], null],
       ] as const) {
@@ -218,7 +215,6 @@ describe("filters API", () => {
         ],
       },
     });
-    // PATCH is the same update; what is not sent stays.
     const patched = await answer(
       await send(h, alice, "PATCH", `/api/v2/filters/${created.id}`, { context: ["thread"] }),
     );
@@ -260,7 +256,6 @@ describe("filters API", () => {
           "Context None or invalid context supplied",
       },
     });
-    // 256 characters and a 512-character keyword are allowed, counted as code points.
     const filter = await createFilter(h, alice, {
       title: "🙂".repeat(256),
       context: ["home"],
@@ -284,7 +279,6 @@ describe("filters API", () => {
       status: 422,
       body: { error: "Validation failed: Status must exist" },
     });
-    // Nothing of a refused request was written.
     expect(await sql(h.store, "SELECT count(*) AS n FROM filters")).toEqual([{ n: 1 }]);
   });
 
@@ -336,7 +330,6 @@ describe("filters API", () => {
     expect((await send(h, alice, "DELETE", `/api/v2/filters/statuses/${filterStatusId}`)).status).toBe(200);
     expect((await getJson(h, `/api/v2/filters/keywords/${keywordId}`, alice.token)).status).toBe(404);
     expect((await getJson(h, `/api/v2/filters/statuses/${filterStatusId}`, alice.token)).status).toBe(404);
-    // The filter stays without them.
     expect((await getJson<Filter>(h, `/api/v2/filters/${filter.id}`, alice.token)).body).toMatchObject({
       keywords: [],
       statuses: [],
@@ -423,8 +416,7 @@ describe("filters API", () => {
       status: 200,
       body: [{ id: added.id, status_id: privateStatus.id }],
     });
-    // A deleted status takes its filter statuses with it, in its job: until then they are listed by their ids, as an
-    // invisible status's are (VIS-18).
+    // VIS-18: until its job runs, a deleted status's filter statuses are listed by their ids.
     expect((await send(h, bob, "DELETE", `/api/v1/statuses/${privateStatus.id}`)).status).toBe(200);
     expect(await getJson(h, `/api/v2/filters/${filter.id}/statuses`, alice.token)).toEqual({
       status: 200,
@@ -608,7 +600,6 @@ describe("filters API", () => {
       filter_action: "warn",
     });
 
-    // A filter with more keywords takes keyword changes, but not changes of the filter itself.
     await act(h, alice, `/api/v2/filters/${v2!.id}/keywords`, { keyword: "bird" });
     expect(await answer(await send(h, alice, "PUT", `/api/v1/filters/${v1.id}`, { whole_word: true }))).toMatchObject({
       status: 200,
@@ -627,7 +618,6 @@ describe("filters API", () => {
       status: 422,
       body: { error: "Validation failed: Title can't be blank" },
     });
-    // Deleting a v1 filter deletes the keyword; the filter stays with its other keyword.
     expect((await send(h, alice, "DELETE", `/api/v1/filters/${v1.id}`)).status).toBe(200);
     expect((await getJson<Filter>(h, `/api/v2/filters/${v2!.id}`, alice.token)).body.keywords).toEqual([
       expect.objectContaining({ keyword: "bird" }),
@@ -670,7 +660,6 @@ describe("filters API", () => {
         await send(h, alice, "PUT", `/api/v2/filters/${last.id}`, { keywords_attributes: [{ keyword: "over" }] }),
       ),
     ).toEqual(tooMany);
-    // Replacing a keyword in the same request stays within the cap.
     expect(
       await answer(
         await send(h, alice, "PUT", `/api/v2/filters/${last.id}`, {
@@ -740,7 +729,6 @@ describe("filters applied", () => {
       cat.id,
       plain.id,
     ]);
-    // Another viewer is not filtered by alice's filters, and an anonymous one has no `filtered`.
     expect((await timeline(h, "/api/v1/timelines/public", bob.token)).map((s) => s.filtered)).toEqual([[], [], []]);
     expect((await getJson<Status>(h, `/api/v1/statuses/${cat.id}`)).body).not.toHaveProperty("filtered");
   });
@@ -759,7 +747,6 @@ describe("filters applied", () => {
     expect((await timeline(h, "/api/v1/timelines/home", alice.token)).map((s) => [s.id, s.filtered])).toEqual([
       [status.id, []],
     ]);
-    // expires_in=0 expires at once.
     await act(h, alice, "/api/v2/filters", {
       title: "gone",
       context: ["home"],
@@ -799,7 +786,6 @@ describe("filters applied", () => {
     expect(matched(statuses.spoiler.id)).toEqual([["cat"]]);
     expect(matched(statuses.unicode.id)).toEqual([]);
     expect(matched(statuses.hashtag.id)).toEqual([]);
-    // A keyword that starts and ends with a non-word character has no boundary to keep.
     expect(matched(statuses.symbol.id)).toEqual([["$5"]]);
     expect(matched(media)).toEqual([["cat"]]);
 
@@ -852,7 +838,6 @@ describe("filters applied", () => {
     expect(shown!.filtered).toEqual(results);
     expect(shown!.reblog!.filtered).toEqual(results);
 
-    // A hide filter is reported too; the client hides the status.
     await send(h, alice, "PUT", `/api/v2/filters/${filter.id}`, { filter_action: "hide" });
     const [again] = await timeline(h, "/api/v1/timelines/home", alice.token);
     expect((again!.filtered as FilterResult[]).map((r) => r.filter.filter_action)).toEqual(["hide"]);
@@ -893,8 +878,6 @@ describe("filter matching work", () => {
       alice.id,
       MAX_FILTERS,
     );
-    // Keywords that run along the text before they fail: long ones of a's ending in digits, and short ones of a's that
-    // occur everywhere but never as a whole word.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -915,9 +898,7 @@ describe("filter matching work", () => {
     const shown = await timeline(h, `/api/v1/accounts/${remote}/statuses?limit=40`, alice.token);
     const elapsed = performance.now() - started;
     expect(shown.map((s) => s.filtered)).toEqual(Array.from({ length: 40 }, () => []));
-    // Bounded matching takes about a second locally and several on a busy CI runner; a regression to unbounded
-    // matching (uncut texts, or a pattern that backtracks) multiplies that many times over, so the bound leaves room
-    // for the runner and still fails on the regression.
+    // Bounded matching takes seconds on a busy runner; unbounded matching takes many times that.
     expect(elapsed).toBeLessThan(20_000);
   }, 60_000);
 
@@ -1008,7 +989,6 @@ describe("filter review fixes", () => {
       expect((await send(h, alice, "DELETE", `/api/v1/filters/${id}`)).status).toBe(200);
     }
     expect(await sql(h.store, "SELECT count(*) AS n FROM filters")).toEqual([{ n: 0 }]);
-    // A filter that keeps another keyword, or a status, stays.
     const kept = await createFilter(h, alice, {
       title: "kept",
       context: ["home"],
@@ -1070,8 +1050,7 @@ describe("filter review fixes", () => {
     expect(matches(joined)).toEqual([["breaking news"]]);
   });
 
-  // #1586: a remote status's content is stored as the sanitizer writes it, so <BR> is a br, and a br with lang (kept,
-  // HTML-1) ends a line as one without. Mastodon breaks at <BR> too, but not at <br lang> (Filters in
+  // HTML-1: a br with lang ends a line as one without; Mastodon does not break at <br lang> (Filters in
   // docs/mastodon-deviations.md).
   it("matches a remote status on its lines at a <BR> and at a br with lang", async () => {
     const h = await community(["alice"]);
@@ -1139,7 +1118,6 @@ describe("filter review fixes", () => {
     expect(matched.slice(0, -1)).toEqual(Array.from({ length: 48 }, () => []));
     expect(matched.at(-1)).toEqual(["pin"]);
 
-    // A page of 40 such statuses is matched in full.
     const page = await timeline(h, `/api/v1/accounts/${remote}/statuses?limit=40`, alice.token);
     await createFilter(h, alice, { title: "a", context: ["account"], keywords_attributes: [{ keyword: "needle" }] });
     const again = await timeline(h, `/api/v1/accounts/${remote}/statuses?limit=40`, alice.token);
@@ -1151,10 +1129,8 @@ describe("filter review fixes", () => {
 describe("filter text budget and word characters", () => {
   it("gives the budget a short status leaves to the long ones (water-filling)", () => {
     expect(filterTextLimits([10, 20, 30])).toEqual([10, 20, 30]);
-    // 41 texts at the cap: each gets an even share of the budget.
     const even = filterTextLimits(Array.from({ length: 41 }, () => MAX_FILTER_TEXT));
     expect(new Set(even)).toEqual(new Set([Math.floor(MAX_FILTER_REQUEST_TEXT / 41)]));
-    // Short texts are matched whole, and the long ones share what they leave.
     const mixed = filterTextLimits([5, ...Array.from({ length: 50 }, () => MAX_FILTER_TEXT)]);
     expect(mixed[0]).toBe(5);
     expect(mixed[1]).toBe(Math.floor((MAX_FILTER_REQUEST_TEXT - 5) / 50));
@@ -1298,7 +1274,6 @@ describe("filter matching at a cut, and filter statuses in batched deletes", () 
     const h = await community(["alice"]);
     const remote = await remoteAccount(h.store, "carol");
     const status = await seedStatus(h.store, { accountId: remote, visibility: "public", content: "<p>x</p>" });
-    // 12 accounts, each with 50 filters naming the status: 600 rows, more than a batch writes.
     await sql(
       h.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12)
@@ -1364,7 +1339,6 @@ describe("filter rules with stale statistics (RES-7)", () => {
     const { before, after } = await staleStatistics(h, {
       capture: () => list(),
       grow: async () => {
-        // Bob's filters at their cap, each with keywords and a status of its own.
         await sql(
           h.store,
           `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
@@ -1402,7 +1376,6 @@ describe("filter rules with stale statistics (RES-7)", () => {
         "USE TEMP B-TREE FOR ORDER BY",
       ],
     ]);
-    // One row past each filter's range at most.
     for (const [i, { rows }] of after.plans.entries()) {
       expect(rows - before.plans[i]!.rows).toBeLessThanOrEqual(2);
     }

@@ -791,7 +791,8 @@ const notifications = (t: Setup) =>
   sql<{ type: string }>(t.store, "SELECT type FROM notifications WHERE account_id = ? ORDER BY id", ALICE);
 
 describe("a remote owner's feature request for a local account (D24)", () => {
-  // A Reject would end the owner's live item (reject.rb:41-46); Mastodon re-checks its policy (feature_request.rb:14-18).
+  // A Reject would end the owner's live item (reject.rb:41-46); Mastodon re-checks its policy
+  // (feature_request.rb:14-18).
   it("answers each request by the row's state, naming the request it answers, an accepted row with no policy check", async () => {
     const w = await owned();
     const r1 = requestFor(w);
