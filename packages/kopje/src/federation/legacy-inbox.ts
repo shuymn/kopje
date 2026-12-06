@@ -1,7 +1,5 @@
-// The legacy Wildebeest consumer's inbox message (its InboxMessageBody), as the legacy inbox route enqueues it: what
-// a cutover rollback hands to the legacy Queue for each verified request of Kopje's spool (docs/cutover-runbook.md).
-// The legacy consumer drops a message whose activity actor is not its signer, so signerId is the verified key owner,
-// which is the activity actor.
+// The legacy Wildebeest consumer's InboxMessageBody, for a cutover rollback (docs/cutover-runbook.md). The legacy
+// consumer drops a message whose activity actor is not its signer, so signerId is the verified key owner.
 
 const LEGACY_INBOX_MESSAGE_TYPE = 1;
 
@@ -34,11 +32,8 @@ export function legacyInboxMessage(input: {
 const PERSONAL_INBOX = /^\/ap\/users\/([^/]+)\/inbox$/;
 const LOCAL_ACTOR = /^\/ap\/users\/[^/]+$/;
 
-// The local actor the legacy consumer runs the activity for, among the legacy instance's local accounts (`accounts`,
-// usernames as stored, from the operator's snapshot; never from the request). Legacy has only personal inboxes, and its
-// consumer acknowledges a message whose recipient does not exist without applying it, so an unknown recipient is never
-// chosen: a personal inbox must name one of the accounts; a request to Kopje's shared inboxes goes to the first account
-// the activity addresses or names as its object or target, else to the operator's fallback account. null: none.
+// Legacy acknowledges a message to a nonexistent recipient without applying it, so the recipient is always one of
+// `accounts` (from the operator's snapshot, never the request); null: none.
 export function legacyRecipient(
   path: string,
   activity: Record<string, unknown>,

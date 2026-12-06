@@ -1,6 +1,3 @@
-// The shapes of compacted ActivityStreams JSON as remote objects are read: an object, a value or an array of values, a
-// type that may be a list, and an actor's `published` (railsTime).
-
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -14,8 +11,6 @@ const DATE_PARSE_LIMIT = 128;
 
 // Ruby's `\s`, which Date._parse skips, around the value.
 const RUBY_SPACE = "[\\t\\n\\v\\f\\r ]*";
-// YYYY-MM-DD; optionally `T`, `t` or a space and HH:MM, then optionally :SS and a fraction after `.` or `,`, then
-// optionally spaces and `Z`, `z`, ±HH, ±HHMM or ±HH:MM.
 const RAILS_TIME = new RegExp(
   `^${RUBY_SPACE}(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})` +
     "(?:[Tt ](?<hour>\\d{2}):(?<minute>\\d{2})(?::(?<second>\\d{2})(?:[.,](?<fraction>\\d+))?)?" +
@@ -23,13 +18,9 @@ const RAILS_TIME = new RegExp(
     `${RUBY_SPACE}$`,
 );
 
-// A time as Mastodon 4.7 assigns a remote actor's `published` to accounts.created_at
-// (process_account_service.rb:231): ActiveRecord 8.1.3.1's time-zone-aware cast, in UTC (ActiveSupport's
-// `TimeZone#parse`, which reads the string with Date._parse and builds it with Ruby 4.0.9's `Time.new`, always with an
-// offset, 0 when the string gives none), on the forms of RAILS_TIME, as rubyTime builds it. The fraction is cut to
-// milliseconds, as the Store keeps them (Rails keeps microseconds). The instant as ISO 8601, or null for anything else:
-// a value that is not a string, another form (one only Rails reads, docs/mastodon-deviations.md), a field `Time.new`
-// refuses, or a string past DATE_PARSE_LIMIT UTF-16 code units.
+// Mastodon 4.7 assigns a remote actor's `published` (process_account_service.rb:231) through ActiveRecord 8.1.3.1's
+// time-zone-aware cast in UTC (TimeZone#parse: Date._parse, then Ruby 4.0.9's Time.new). Cut to milliseconds, as the
+// Store keeps them; forms only Rails reads are a deviation (docs/mastodon-deviations.md).
 export function railsTime(value: unknown): string | null {
   if (typeof value !== "string" || value.length > DATE_PARSE_LIMIT) {
     return null;
@@ -54,14 +45,10 @@ export function railsTime(value: unknown): string | null {
 
 type TimeFields = { year: number; month: number; day: number; hour: number; minute: number; second: number };
 
-// Ruby 4.0.9's `Time.new(year, month, day, hour, minute, second, offset)` for a whole-minute offset (time.c
-// time_init_vtm, a fixed offset), as the epoch milliseconds of its whole second, or null where it raises. validate_vtm
-// takes a month of 1 to 12, a day of 1 to 31 whatever the month, an hour of 0 to 24, a minute of 0 to 59 and a second
-// of 0 to 60 (both 0 at hour 24), and an offset under a day. vtm_add_offset then subtracts the offset from the fields
-// (vtm_add_day for a day it crosses) before timegmw counts them linearly (a day past the month's end, hour 24 and
-// second 60 roll over; the image's time zone knows no leap second). vtm_add_day moves a day 31 of a shorter month to
-// day 32, which struct vtm's 5-bit `mday` holds as 0, the last day of the month before (`2020-04-31T23:59:60-00:01` is
-// 2020-03-31T00:01Z).
+// Ruby 4.0.9's `Time.new` for a whole-minute offset (time.c time_init_vtm), as epoch milliseconds, or null where it
+// raises. validate_vtm takes day 1 to 31 whatever the month, hour 24 and second 60 (both rolling over); vtm_add_day
+// moves day 31 of a shorter month to day 32, which the 5-bit `mday` holds as 0, the last day of the month before
+// (`2020-04-31T23:59:60-00:01` is 2020-03-31T00:01Z).
 function rubyTime(input: TimeFields, offsetMinutes: number | null): number | null {
   const t = { ...input };
   if (
@@ -133,7 +120,7 @@ function rubyTime(input: TimeFields, offsetMinutes: number | null): number | nul
   return time.getTime();
 }
 
-// The days of `month` (1 to 12) in the proleptic Gregorian `year`, as time.c's days_in_month_in_v.
+// time.c's days_in_month_in_v.
 function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(2000, month, 0)).getUTCDate() - (month === 2 && !leapYear(year) ? 1 : 0);
 }
@@ -147,8 +134,7 @@ export function typeIs(value: unknown, types: readonly string[]): boolean {
   return asArray(value).some((type) => typeof type === "string" && types.includes(type));
 }
 
-// A collection page's items (JsonLdHelper#collection_page_items: Collection and CollectionPage, items; the ordered
-// ones, orderedItems), or null for anything else.
+// JsonLdHelper#collection_page_items.
 export function itemsOf(collection: Record<string, unknown>): unknown[] | null {
   const items =
     collection.type === "Collection" || collection.type === "CollectionPage"

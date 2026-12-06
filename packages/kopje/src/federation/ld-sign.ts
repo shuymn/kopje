@@ -3,12 +3,9 @@ import { type DocumentLoader, preloadedContexts, signJsonLd } from "@fedify/fedi
 import type { StoredKey } from "../domain/actors";
 import { createKeyring } from "../security/keyring";
 
-// Linked Data Signatures made by Kopje (RsaSignature2017, the form Mastodon verifies; Fedify's signJsonLd): a quoted
-// author's stamp Delete (VIS-28) and the Delete of a public or unlisted status (VIS-3), which receivers may relay with
-// the author's proof (Mastodon's always_sign). Fedify hashes the RDFC-1.0 canonical forms of the signature's options
-// and the document, so every term the document uses must be defined in its context, or canonicalization refuses it.
-// The key is unwrapped for this one call and dropped (DATA-1). Only preloaded JSON-LD contexts are read: signing never
-// fetches. The signed body is recorded once and delivered unedited to every destination.
+// Linked Data Signatures (RsaSignature2017, the form Mastodon verifies) for a quoted author's stamp Delete (VIS-28) and
+// a public or unlisted status's Delete (VIS-3); DATA-1. Fedify hashes RDFC-1.0 canonical forms, so every term the
+// document uses must be defined in its context or canonicalization refuses it. Only preloaded contexts are read.
 
 const preloaded: DocumentLoader = (url) => {
   const document = preloadedContexts[url];

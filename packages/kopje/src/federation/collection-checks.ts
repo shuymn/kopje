@@ -24,21 +24,11 @@ import {
 } from "./loader";
 import { idOf } from "./remote-status";
 
-// The Worker's part of the checks of remote members' feature authorizations (domain/collection-checks.ts, Mastodon
-// 4.7.5's ActivityPub::VerifyFeaturedItemService), run by the job rounds apart from the collection syncs: a round
-// claims at most ITEM_CHECKS_PER_ROUND items, fetches each item's candidate authorization through the safe loader
-// (NET-1) signed by the instance actor (Mastodon's fetch_resource), within one request's budget for the round (RES-6),
-// and hands the outcomes back.
-//
-// Each fetch is under ITEM_CHECK_CAPS: no redirect, so the loader sends a document at most twice (the signed request
-// and, answered 400 or 401, its RFC 9421 retry). A round's checks therefore fit its budget's fetches and bytes whatever
-// the documents are (checked as the module loads), and none waits for a later round. The document matches when it is
-// what it was fetched as (its id the URL asked for), in the ActivityStreams context, typed FeatureAuthorization, its
-// interactionTarget the item's member and on the authorization's own origin, and its interactingObject the collection.
-// A redirect or a body past the caps is not read (a mismatch: the check ends); an answer Mastodon's fetch_resource
-// takes as final, a 4xx other than 401, 408 and 429 (response_error_unsalvageable?), or a body that is no object is
-// gone; a 401, a 408, a 429, a 5xx (a 501 included, which Mastodon takes as final) or a failure to reach the server is
-// transient.
+// The Worker's part of the feature-authorization checks (domain/collection-checks.ts; Mastodon 4.7.5's
+// ActivityPub::VerifyFeaturedItemService), NET-1 and RES-6. A fetch follows no redirect, so the loader sends a document
+// at most twice (signed, then the RFC 9421 retry on 400 or 401) and a round fits its budget (checked as the module
+// loads). Mastodon's fetch_resource takes a 4xx other than 401, 408 and 429 as final (response_error_unsalvageable?);
+// a 501, final for Mastodon, is transient here.
 const ITEM_CHECK_CAPS = { documentBytes: 64 * 1024, maxRedirects: 0 } as const satisfies DocumentCaps;
 if (
   ITEM_CHECKS_PER_ROUND * 2 > REQUEST_MAX_FETCHES ||
@@ -51,8 +41,8 @@ if (
 
 type Json = Record<string, unknown>;
 
-// Whether `document` is a FeatureAuthorization of `check`'s collection and member, as VerifyFeaturedItemService
-// compares one (non_matching_uri_hosts?, matching_type?, matching_collection_uri?, matching_actors?).
+// As VerifyFeaturedItemService compares one (non_matching_uri_hosts?, matching_type?, matching_collection_uri?,
+// matching_actors?).
 function authorizes(document: Json, check: Pick<ItemCheck, "authorization" | "collection" | "member">): boolean {
   const target = idOf(document.interactionTarget);
   return (
@@ -66,7 +56,6 @@ function authorizes(document: Json, check: Pick<ItemCheck, "authorization" | "co
   );
 }
 
-// One check's outcome: the authorization fetched through `loader` (under ITEM_CHECK_CAPS) and compared.
 async function checkOutcome(check: ItemCheck, loader: DocumentLoader): Promise<ItemCheckOutcome> {
   let document: unknown;
   try {
@@ -87,10 +76,7 @@ async function checkOutcome(check: ItemCheck, loader: DocumentLoader): Promise<I
   return authorizes(document, check) ? "match" : "mismatch";
 }
 
-// One round. pending: another check is due now; delivers: the completion recorded deliveries (a matched item's Add),
-// which the jobs round rings for. `progress.delivers` is set as the completion commits, as syncCollectionsRound sets
-// it, though no later call of the round can throw: a completion whose answer is lost after its commit leaves its
-// deliveries to the delivery cron.
+// A completion whose answer is lost after its commit leaves its deliveries to the delivery cron.
 export async function checkCollectionItems(
   env: Env,
   deps: InboxDeps,
