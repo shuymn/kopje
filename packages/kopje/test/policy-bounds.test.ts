@@ -118,31 +118,20 @@ import { PolicyModel } from "./policy-model";
 import { accountId, REMOTE_DOMAINS, statusId, statusUri, type World, worldArb, writeWorld } from "./policy-world";
 import { type GrownRead, grownReads, plannedRun, rowsRead, watchedCursor } from "./read-helpers";
 
-// The bounds harness (docs/visibility.md, "The oracle and the bounds harness"): each read endpoint that takes a viewer
-// runs over a generated world twice, once alone and once with many unrelated rows, and must read about the same number
-// of rows (RES-7). Unrelated rows are what no viewer's read of the world should touch: other accounts with their
-// statuses (never public, so no public or tag feed would list them, though they carry the tag the tag feed reads),
-// replies and boosts among them, their follows, blocks, mutes and domain blocks of the world's accounts and domains,
-// their favourites, bookmarks and notifications, their exclusive lists holding world accounts and their own, and their
-// timeline markers.
+// RES-7: each read runs over a generated world alone and with many unrelated rows (what no viewer's read of the world
+// should touch), and must read about the same number of rows.
 
-// The world, the same in every run: the first of fast-check's samples for a fixed seed in which every endpoint has
-// something to show the viewer (the first available local account). The viewer then follows everyone, favourites and
-// bookmarks every status, has a notification from every account, has a list (VIEWER_LIST) of every account and a
-// marker on each timeline; LISTED follows the viewer, and an account outside the world (SUGGESTED).
+// The first of fast-check's samples for a fixed seed in which every endpoint has something to show the viewer.
 function viewerOf(world: World): number {
   return world.accounts.findIndex((account) => account.local && !account.suspended);
 }
 
-// The account whose followers and following the lists read: another account whose lists the viewer is shown. The
-// viewer follows it (as everyone) and it follows the viewer, so each list shows the viewer something.
 function listedOf(world: World): number {
   const model = new PolicyModel(world);
   const viewer = viewerOf(world);
   return world.accounts.findIndex((_, owner) => owner !== viewer && model.followListsShown(owner, viewer));
 }
 
-// The status the status endpoints read: a listable original with a listable reply and a listable public boost.
 function targetOf(world: World): number {
   const model = new PolicyModel(world);
   const viewer = viewerOf(world);
@@ -175,21 +164,19 @@ function rich(world: World): boolean {
   );
 }
 
-// What a pin may name (the API refuses direct and limited statuses).
+// The API refuses to pin direct and limited statuses.
 const PINNABLE: ReadonlySet<Visibility> = new Set(["public", "unlisted", "private"]);
 
 const WORLD = fc.sample(worldArb, { numRuns: 1000, seed: 20261015 }).find(rich) as World;
 const VIEWER = viewerOf(WORLD);
 const TARGET = targetOf(WORLD);
 const LISTED = listedOf(WORLD);
-// The account the account statuses endpoint reads: the author of the most statuses.
 const AUTHOR = WORLD.accounts.map((_, x) => x).toSorted((a, b) => authored(b) - authored(a))[0] as number;
 
 function authored(x: number): number {
   return WORLD.statuses.filter((status) => status.author === x).length;
 }
 
-// The status the oEmbed read finds: a public or unlisted original of a local account that is not suspended.
 const EMBEDDED = WORLD.statuses.findIndex((status) => {
   const author = WORLD.accounts[status.author];
   return (
@@ -202,18 +189,13 @@ const EMBEDDED = WORLD.statuses.findIndex((status) => {
 
 const VIEWER_LIST = "700000000000000001";
 const SUGGESTED = "800000000000000001";
-// The viewer's filter: warn, in every context, by keywords some of the world's statuses match and by the target status.
 const VIEWER_FILTER = "720000000000000001";
 const TOKEN_HASH = "policy-bounds-token";
 const PRESENT = { origin: "https://kopje.test" };
 const PAGE = { limit: 20 };
-// The group of the viewer's follow notifications (and of the unrelated local accounts' own).
 const FOLLOW_GROUP = "follow-1";
 
-// Unrelated rows: per unrelated remote account, three statuses (a reply and a boost among them) and its edges (a
-// follow of a world account other than LISTED, whose followers are listed); one unrelated local account per ten remote
-// ones, with mutes, domain blocks, favourites, bookmarks and notifications. The viewer's own blocks and mutes of
-// unrelated accounts and domain blocks of domains nobody lives on grow with them.
+// Unrelated statuses are never public, so no public or tag feed lists them, though they carry the tag.
 const UNRELATED_ACCOUNT_BASE = 300000000000000000n;
 const UNRELATED_STATUS_BASE = 400000000000000000n;
 const UNRELATED_LIST_BASE = 710000000000000000n;
@@ -253,7 +235,7 @@ function writeViewer(sql: SqlStorage): void {
     accountId(LISTED),
     viewer,
   );
-  // An account outside the world LISTED follows, which the viewer is suggested (R39).
+  // R39.
   sql.exec(
     `INSERT INTO accounts (id, uri, username, domain, discoverable)
 		VALUES (?, 'https://far.example/users/suggested', 'suggested', 'far.example', 1)`,
@@ -264,7 +246,6 @@ function writeViewer(sql: SqlStorage): void {
     accountId(LISTED),
     SUGGESTED,
   );
-  // The viewer endorses every account it follows and keeps a note on each.
   sql.exec(
     `INSERT INTO account_pins (account_id, target_account_id)
 		SELECT account_id, target_account_id FROM follows WHERE account_id = ? AND state = 'accepted'`,
@@ -275,8 +256,6 @@ function writeViewer(sql: SqlStorage): void {
 		SELECT account_id, target_account_id, 'note' FROM follows WHERE account_id = ?`,
     viewer,
   );
-  // The viewer pins its newest pinnable originals of the world (not the copies), and mutes the conversations of
-  // every other status of the world.
   sql.exec(
     `INSERT INTO status_pins (account_id, status_id) SELECT account_id, id FROM statuses
 		WHERE account_id = ?1 AND id >= ?2 AND reblog_of_id IS NULL AND visibility IN ('public', 'unlisted', 'private')
@@ -313,7 +292,6 @@ function writeViewer(sql: SqlStorage): void {
   });
   writeTagFollows(sql, viewer);
   writeFeaturedTags(sql, viewer);
-  // A hashtag on the viewer's own statuses that they do not feature, which featured tag suggestions show.
   sql.exec(
     "INSERT INTO status_tags (status_id, name, public) SELECT id, 'birds', visibility = 'public' FROM statuses WHERE account_id = ?",
     viewer,
@@ -335,12 +313,10 @@ function writeViewer(sql: SqlStorage): void {
   });
 }
 
-// The account follows the world's hashtag and another one.
 function writeTagFollows(sql: SqlStorage, account: string): void {
   sql.exec("INSERT INTO tag_follows (account_id, name) VALUES (?1, 'cats'), (?1, 'dogs')", account);
 }
 
-// The account features the world's hashtag and another one (the counts as they would be kept).
 function writeFeaturedTags(sql: SqlStorage, account: string): void {
   sql.exec(
     `INSERT INTO featured_tags (id, account_id, name, display_name, statuses_count, last_status_at)
@@ -353,7 +329,7 @@ function writeFeaturedTags(sql: SqlStorage, account: string): void {
 
 const FEATURED_BASE = 740000000000000000n;
 
-// The notifications marker reads from the first notification on, so the unread counts have something to count.
+// From the first notification on, so the unread counts have something to count.
 function writeMarkers(sql: SqlStorage, account: string): void {
   for (const timeline of MARKER_TIMELINES) {
     sql.exec(
@@ -365,8 +341,6 @@ function writeMarkers(sql: SqlStorage, account: string): void {
   }
 }
 
-// A poll of four choices on every original status (copies included), each with the viewer's vote, so every endpoint
-// presents a poll per status it shows.
 function writePolls(sql: SqlStorage, viewer: string): void {
   sql.exec(
     `INSERT INTO polls (status_id, options, tallies, multiple, expires_at, votes_count, voters_count)
@@ -376,7 +350,6 @@ function writePolls(sql: SqlStorage, viewer: string): void {
   sql.exec("INSERT INTO poll_votes (poll_id, account_id, choice) SELECT status_id, ?, 0 FROM polls", viewer);
 }
 
-// `count` scheduled statuses of `owner`, a day apart from a week after NOW, with ids from `base`.
 const VIEWER_SCHEDULED_BASE = 720000000000000000n;
 const UNRELATED_SCHEDULED_BASE = 730000000000000000n;
 
@@ -443,7 +416,7 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
     insert(first, HIDDEN[i % HIDDEN.length] ?? "private");
     insert(reply, HIDDEN[(i + 1) % HIDDEN.length] ?? "private", { replyTo: first });
     insert(boost, "public", { reblogOf: first });
-    // A poll of its own, its vote in it, and its vote in a world poll (a row only: the poll's counts stand).
+    // A row only: the poll's counts stand.
     sql.exec(
       `INSERT INTO polls (status_id, options, tallies, votes_count, voters_count) VALUES (?, '["a","b"]', '[1,0]', 1, 1)`,
       first,
@@ -454,9 +427,8 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
       statusId(TARGET),
       author,
     );
-    // The world's tag on statuses no tag feed lists, as the writers record it (not public).
+    // Not public, as the writers record it, so no tag feed lists them.
     sql.exec("INSERT INTO status_tags (status_id, name, public) VALUES (?, 'cats', 0), (?, 'cats', 0)", first, reply);
-    // The viewer's own choices about accounts and domains the world never shows them.
     const viewer = accountId(VIEWER);
     if (i % 3 === 0) {
       sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", viewer, author);
@@ -472,7 +444,6 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
     if (i % 10 === 0) {
       sql.exec("INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", viewer, `unused${i}.example`);
     }
-    // A world account other than the viewer is mentioned; the viewer never is.
     const mentioned = (VIEWER + 1 + (i % (worldAccounts - 1))) % worldAccounts;
     sql.exec(
       "INSERT INTO status_mentions (status_id, account_id, requires_mention, author_id) VALUES (?, ?, ?, ?)",
@@ -493,8 +464,7 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
   }
   for (let j = 0; j < locals; j++) {
     const owner = account(remote + j);
-    // An exclusive list of the owner's, with a world account (other than LISTED, whose followers are listed) and an
-    // unrelated one it follows.
+    // LISTED's followers are listed, so it is left out.
     const list = String(UNRELATED_LIST_BASE + BigInt(j));
     const followed = [
       accountId(j % worldAccounts === LISTED ? (LISTED + 1) % worldAccounts : j % worldAccounts),
@@ -505,7 +475,6 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
     for (const member of followed) {
       sql.exec("INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')", owner, member);
       sql.exec("INSERT INTO list_accounts (list_id, account_id) VALUES (?, ?)", list, member);
-      // Endorsed, with a note: rows of the world's accounts no read of the viewer's touches.
       sql.exec("INSERT INTO account_pins (account_id, target_account_id) VALUES (?, ?)", owner, member);
       sql.exec("INSERT INTO account_notes (account_id, target_account_id, comment) VALUES (?, ?, 'n')", owner, member);
     }
@@ -517,7 +486,6 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
       j % 3 === 0 ? null : new Date(NOW + (j % 3 === 1 ? -1 : 1) * 3_600_000).toISOString(),
     );
     sql.exec("INSERT INTO domain_blocks (account_id, domain) VALUES (?, ?)", owner, REMOTE_DOMAINS[j % 2] ?? "");
-    // A hide filter of the owner's in every context, by a keyword every world status matches and by world statuses.
     const filter = String(UNRELATED_FILTER_BASE + BigInt(j));
     sql.exec(
       `INSERT INTO filters (id, account_id, title, context, action)
@@ -539,8 +507,6 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
       );
     });
     writeScheduled(sql, owner, UNRELATED_SCHEDULED_BASE + BigInt(j * 100), 30);
-    // A private status of its own, pinned, and mutes of the world's conversations: rows no read of the viewer's
-    // touches.
     const own = String(UNRELATED_STATUS_BASE + 900_000n + BigInt(j));
     sql.exec(
       `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -567,7 +533,6 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
         accountId(k % worldAccounts),
         target,
       );
-      // Its follows from world accounts, in a group with the key of the viewer's.
       sql.exec(
         `INSERT INTO notifications (account_id, type, from_account_id, group_key) VALUES (?, 'follow', ?, ?)
 				ON CONFLICT DO NOTHING`,
@@ -579,7 +544,6 @@ function writeUnrelated(sql: SqlStorage, remote: number): void {
   }
 }
 
-// The instance's domain, which the oEmbed read takes a URL's host against.
 function writeDomain(sql: SqlStorage): void {
   sql.exec("INSERT INTO instance_settings (name, value) VALUES ('domain', 'kopje.test')");
 }
@@ -591,22 +555,16 @@ async function worldWith(unrelated: number): Promise<StoreStub> {
     writeDomain(state.storage.sql);
     writeViewer(state.storage.sql);
     writeUnrelated(state.storage.sql, unrelated);
-    // The conversations of the direct statuses and mentions written, as migration 0009 makes them: the viewer's,
-    // and the unrelated local accounts'.
+    // As migration 0009 makes them.
     backfillConversations({ exec: (query: string) => state.storage.sql.exec(query) });
   });
   return store;
 }
 
-// The world's history replicated: every status of the world `factor` times over, each copy older than every original
-// (so the newest page is the world's), with its original's author, visibility, content, mentions and tag, a reply to
-// the copy of its parent in the same replica and a boost of the copy of its original, and the viewer's favourite,
-// bookmark and notification of it as the viewer has of the original. Replica 1 is the newest; within a replica the
-// copies keep the world's order. A copy's id, and its edges' ids, depend only on its replica and its original, so the
-// newest copies are the same whatever the factor. Accounts and the edges between them are not replicated.
+// Each copy is older than every original, so the newest page is the world's. A copy's id depends only on its replica
+// and its original, so the newest copies are the same whatever the factor. Accounts are not replicated.
 const COPY_BASE = 190000000000000000n;
 const MAX_REPLICAS = 10_000;
-// The first id of the viewer's favourites, bookmarks and notifications of the world's own statuses, above every copy's.
 const ORIGINAL_EDGE_BASE = 1_000_000_000;
 
 function copyId(replica: number, index: number): string {
@@ -617,7 +575,6 @@ function writeCopies(sql: SqlStorage, factor: number): void {
   const viewer = accountId(VIEWER);
   const replicas = "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < ?1)";
   const statuses = WORLD.statuses.length;
-  // The copy in replica n of the status with id x (NULL for NULL), as copyId.
   const copy = (x: string) =>
     `CAST(${COPY_BASE} + (${MAX_REPLICAS} - n) * ${statuses} + (CAST(${x} AS INTEGER) - ${statusId(0)}) AS TEXT)`;
   const params = [factor] as const;
@@ -643,8 +600,6 @@ function writeCopies(sql: SqlStorage, factor: number): void {
 		INSERT INTO status_tags (status_id, name, public) SELECT ${copy("t.status_id")}, t.name, t.public FROM status_tags t, r`,
     ...params,
   );
-  // The viewer's edges of the copies, in the copies' order and below those writeViewer then writes of the world's
-  // statuses: the edge of a copy has the copy's offset from COPY_BASE, plus one.
   const edge = `CAST(id AS INTEGER) - ${COPY_BASE} + 1`;
   const copies = "FROM statuses WHERE id < ?2";
   sql.exec(`INSERT INTO favourites (id, account_id, status_id) SELECT ${edge}, ?1, id ${copies}`, viewer, statusId(0));
@@ -677,8 +632,7 @@ async function replicated(factor: number): Promise<StoreStub> {
     writeDomain(state.storage.sql);
     writeCopies(state.storage.sql, factor);
     writeViewer(state.storage.sql);
-    // The conversations of the direct statuses and the viewer's mentions, copies included, as migration 0009 makes
-    // them.
+    // As migration 0009 makes them.
     backfillConversations({ exec: (query: string) => state.storage.sql.exec(query) });
   });
   return store;
@@ -705,11 +659,8 @@ const accountStatusesInput = {
   present: PRESENT,
 };
 
-// What an endpoint that pages a viewer's history pages by: statuses (by status id: conversations by their last status's), the viewer's notifications,
-// favourites or bookmarks (by their ids), or a status's interactors (accounts, which are not replicated).
 type Paging = "statuses" | "notifications" | "favourites" | "bookmarks" | "interactors";
 
-// Each endpoint with its input, as the routes call them, and for one that pages the history, what it pages by.
 const ENDPOINTS: [string, StoreOperation<never, unknown>, unknown, Paging?][] = [
   ["home", homeTimeline, { credential, page: PAGE, present: PRESENT }, "statuses"],
   ["list", listTimeline, { credential, id: VIEWER_LIST, page: PAGE, present: PRESENT }, "statuses"],
@@ -767,8 +718,7 @@ const ENDPOINTS: [string, StoreOperation<never, unknown>, unknown, Paging?][] = 
     listFollows,
     { credential, now: NOW, account: accountId(LISTED), direction: "following", page: PAGE, present: PRESENT },
   ],
-  // Among the viewer's follows: a search of every account reads the newest accounts the instance knows, a window
-  // that grows with them up to its limit (ACCOUNT_RECENT_LIMIT).
+  // A search of every account reads a window of the newest accounts that grows up to ACCOUNT_RECENT_LIMIT.
   ["account search", search, { ...searchInput, query: "account", types: ["accounts"], following: true }],
   ["status search", search, { ...searchInput, query: "status", types: ["statuses"] }],
   ["hashtag search", search, { ...searchInput, query: "cats", types: ["hashtags"] }],
@@ -826,15 +776,11 @@ const ENDPOINTS: [string, StoreOperation<never, unknown>, unknown, Paging?][] = 
   ["oembed by object URI", embeddedStatus, { url: statusUri(EMBEDDED), present: PRESENT, now: NOW }],
 ];
 
-// How many rows a read may add when the unrelated rows grow from none to UNRELATED: a few for a planner's choice, far
-// fewer than reading the unrelated rows would add.
+// A few for a planner's choice, far fewer than reading the unrelated rows would add.
 const ALLOWANCE = 10;
 const UNRELATED = 1000;
 
-// Endpoints allowed more than ALLOWANCE in the unrelated-rows case, each with why. The extra rows are constant: the same
-// with ten times the unrelated rows.
-// R (statusRowBoundSql, status-rows.ts) seeks each status's rows by index once more before its chunk is read, and a
-// seek reads the next index entry, which unrelated rows provide (3 rows with 1,000 or 10,000 unrelated rows).
+// Each with why. The extra rows are constant: the same with ten times the unrelated rows.
 const R_SEEKS = "R (statusRowBoundSql) seeks the rows of each status once more, each seek reading the next index entry";
 const UNRELATED_EXTRA: Record<string, { rows: number; why: string }> = {
   home: {
@@ -848,8 +794,6 @@ const UNRELATED_EXTRA: Record<string, { rows: number; why: string }> = {
   "grouped notifications": { rows: 2, why: R_SEEKS },
 };
 
-// What an endpoint showed: the items of a page, the members of a context, the results of a search, the entries of a
-// list, one status, the timelines of markers, or the account userinfo claims, through the operation's ok result.
 function shown(output: unknown): number {
   if (Array.isArray(output)) {
     return output.length;
@@ -867,7 +811,6 @@ function shown(output: unknown): number {
   if (typeof value.count === "number") {
     return value.count;
   }
-  // A poll read: the poll, and whether a refresh is due.
   if (typeof value.due === "boolean") {
     return shown(value.poll);
   }
@@ -880,11 +823,9 @@ function shown(output: unknown): number {
   if (Array.isArray(value.descendants) && Array.isArray(value.ancestors)) {
     return value.ancestors.length + value.descendants.length;
   }
-  // One status (the oEmbed read's).
   if (typeof value.uri === "string" && Array.isArray(value.media_attachments)) {
     return 1;
   }
-  // A filter with its rules.
   if (Array.isArray(value.keywords) && Array.isArray(value.statuses)) {
     return 1;
   }
@@ -894,14 +835,10 @@ function shown(output: unknown): number {
   return MARKER_TIMELINES.filter((timeline) => timeline in value).length;
 }
 
-// What a growth witness's paged read must answer: a full page.
 const fullPage = (output: unknown) => shown(output) === PAGE.limit;
 
 type Entity = Record<string, unknown>;
 
-// What an endpoint showed, by identity and in order: statuses by id (and a boost's original), accounts by id,
-// notifications by id, type, sender and status, hashtags by name, and relationships by their flags. Other objects
-// (pages, contexts, search results, ok results) keep their shape.
 function identities(output: unknown): unknown {
   if (Array.isArray(output)) {
     return output.map(identities);
@@ -938,7 +875,7 @@ function identities(output: unknown): unknown {
       note,
     };
   }
-  // A notification group, without the time of its newest notification (written at each Store's own time).
+  // Without the time of its newest notification, written at each Store's own time.
   if ("notifications_count" in value) {
     const { latest_page_notification_at: _at, ...group } = value;
     return group;
@@ -954,7 +891,7 @@ function identities(output: unknown): unknown {
   if ("visibility" in value && "account" in value) {
     return { id: value.id, reblog: (value.reblog as Entity | null)?.id ?? null };
   }
-  // A conversation by what it shows: its id is numbered with the conversations a Store holds.
+  // Its id is numbered with the conversations a Store holds.
   if ("last_status" in value && "unread" in value) {
     return { unread: value.unread, accounts: identities(value.accounts), last_status: identities(value.last_status) };
   }
@@ -969,8 +906,7 @@ function identities(output: unknown): unknown {
 
 describe("read endpoints do not read more rows as unrelated data grows (RES-7)", () => {
   it("reads the same rows with or without unrelated accounts, statuses and edges", async () => {
-    // Every endpoint shows the viewer something, so a refused credential or an empty read cannot pass, and shows the
-    // same with the unrelated rows as without.
+    // So a refused credential or an empty read cannot pass.
     const reads = ENDPOINTS.map(([name, operation, input]): GrownRead => ({
       name,
       operation,
@@ -983,34 +919,25 @@ describe("read endpoints do not read more rows as unrelated data grows (RES-7)",
   }, 60_000);
 });
 
-// The world's history grown by replicating it (writeCopies): its composition stays, so a read that walks past what it
-// hides or filters reads a constant multiple of a page, while one that walks or sorts a whole history grows with the
-// factor. Both factors are past the point where each author's history holds more than a page of what it shows. The
-// author set is not grown (no follow cap bounds it yet), nor are skewed histories built.
+// A read that walks past what it hides reads a constant multiple of a page; one that walks a whole history grows with
+// the factor. The author set is not grown (no follow cap bounds it yet).
 describe("read endpoints read the same rows however long the world's history (RES-7)", () => {
-  // Enough copies that every window (readWindow: 60 for a page of 20) fills on the middle page too.
+  // Every window (readWindow: 60 for a page of 20) fills on the middle page too.
   const FEW = 100;
   const MANY = 400;
 
-  // Endpoints whose reads grow with the history, left out of the comparison.
   const GROWING = new Set([
-    // Search reads windows of the viewer's library (LIBRARY_SOURCE_LIMIT per source) and, for hashtags, of their own
-    // entries and the newest public statuses (HASHTAG_LIBRARY_LIMIT, HASHTAG_PUBLIC_WINDOW): they grow with the
-    // history up to those limits.
+    // LIBRARY_SOURCE_LIMIT, HASHTAG_LIBRARY_LIMIT, HASHTAG_PUBLIC_WINDOW.
     "status search",
     "hashtag search",
-    // Suggestions read the hashtags of the viewer's newest statuses, a window that grows with their history up to its
-    // limit (Tag::RECENT_STATUS_LIMIT).
+    // Tag::RECENT_STATUS_LIMIT.
     "featured tag suggestions",
   ]);
 
-  // Each endpoint's newest page, a page from the middle of the replicated history and the oldest page, or its one read
-  // if it does not page the history; each shows the viewer something.
   async function measure(factor: number): Promise<{ store: StoreStub; reads: (GrownRead & { page: string })[] }> {
     const store = await replicated(factor);
     const viewer = accountId(VIEWER);
     const middle = await runInDurableObject(store, (_instance, state) => {
-      // The viewer's edge halfway through those of the copies.
       const edge = (table: string) =>
         String(
           state.storage.sql
@@ -1027,7 +954,7 @@ describe("read endpoints read the same rows however long the world's history (RE
         notifications: edge("notifications"),
         favourites: edge("favourites"),
         bookmarks: edge("bookmarks"),
-        // The target's interactors are accounts, which are not replicated: their newest page stands for the middle.
+        // Interactors are accounts, which are not replicated.
         interactors: undefined,
       };
       return cursors;
@@ -1042,7 +969,6 @@ describe("read endpoints read the same rows however long the world's history (RE
               ["middle", { ...(input as object), page: maxId === undefined ? PAGE : { ...PAGE, maxId } }],
               ["oldest", { ...(input as object), page: { ...PAGE, minId: "1" } }],
             ];
-      // A growing endpoint's rows are not compared.
       const extra = GROWING.has(endpoint) ? Infinity : 0;
       return pages.map(([page, paged]) => ({
         name: `${endpoint} ${page}`,
@@ -1059,7 +985,7 @@ describe("read endpoints read the same rows however long the world's history (RE
   it(`reads the same rows with the world's history replicated ${FEW} or ${MANY} times`, async () => {
     const few = await measure(FEW);
     const many = await measure(MANY);
-    // The cursors of the middle pages are the grown Store's own; the newest page (or one read) is the same in both.
+    // The middle pages' cursors are the grown Store's own.
     const reads = (newest: boolean) =>
       few.reads.flatMap((read, i) =>
         (read.page === "newest" || read.page === "once") === newest
@@ -1072,9 +998,7 @@ describe("read endpoints read the same rows however long the world's history (RE
   }, 60_000);
 });
 
-// R2's domain term is looked up only for a remote viewer: a local or anonymous viewer reads the same rows however many
-// public statuses of other authors (remote, on several domains) the rule passes, and a remote viewer on a domain the
-// author blocks sees none.
+// R2's domain term is looked up only for a remote viewer.
 describe("the author's domain block costs a local viewer nothing per status (R2, RES-7)", () => {
   const LOCAL_VIEWER = "500000000000000001";
   const BLOCKING_AUTHOR = "500000000000000002";
@@ -1123,7 +1047,6 @@ describe("the author's domain block costs a local viewer nothing per status (R2,
         PUBLIC_TOKEN,
         LOCAL_VIEWER,
       );
-      // The same authors whatever the count.
       for (let a = 0; a < AUTHORS; a++) {
         account(author(a), `https://far${a % 10}.example/users/a${a}`, `a${a}`, `far${a % 10}.example`);
       }
@@ -1134,7 +1057,6 @@ describe("the author's domain block costs a local viewer nothing per status (R2,
     return store;
   }
 
-  // Every status the read rule passes for the viewer, so the rule is judged once per stored status.
   const visibleCount = (viewer: string | null): StoreOperation<null, unknown> => ({
     kind: "read",
     run: (sql) =>
@@ -1154,8 +1076,7 @@ describe("the author's domain block costs a local viewer nothing per status (R2,
       shows: (output: unknown) => shown(output) === PAGE.limit,
     };
     expect(await grownReads(few, many, [read], { allowance: ALLOWANCE })).toEqual([]);
-    // Over every stored status, a local viewer reads at most one row more than the anonymous viewer: the check that
-    // it is not remote, once per query.
+    // One row more: the check that the viewer is not remote, once per query.
     for (const store of [few, many]) {
       const local = await rowsRead({ store }, visibleCount(LOCAL_VIEWER), null);
       const anonymous = await rowsRead({ store }, visibleCount(null), null);
@@ -1175,12 +1096,7 @@ describe("the author's domain block costs a local viewer nothing per status (R2,
   });
 });
 
-// Home and a list's timeline read each author's own window (AuthorWindows in audience.ts): a page reads about a page of
-// statuses per followed account or member, however many statuses each has, and wherever the page's cursor is. The
-// viewer follows every author and has a list of them all; each author, and the viewer, has a history of public,
-// unlisted and private statuses, some of them replies in their own thread, every one of which home and the list show;
-// one more followed account and member has only direct statuses, addressed to someone else, which neither shows nor
-// reads.
+// AuthorWindows in audience.ts. One followed account's statuses are all direct to someone else.
 describe("home and list timelines read a page per author, not each author's history (RES-7)", () => {
   const VIEWER_ID = "600000000000000001";
   const LIST_ID = "600000000000000002";
@@ -1230,7 +1146,6 @@ describe("home and list timelines read a page per author, not each author's hist
         sql.exec("INSERT INTO list_accounts (list_id, account_id) VALUES (?, ?)", LIST_ID, author(a));
         authors.push(author(a));
       }
-      // A followed account (in the list too) whose statuses are all direct, addressed to another local account.
       for (const [id, username] of [
         [WHISPERER_ID, "whisperer"],
         [ADDRESSEE_ID, "addressee"],
@@ -1254,7 +1169,7 @@ describe("home and list timelines read a page per author, not each author's hist
       );
       sql.exec("INSERT INTO list_accounts (list_id, account_id) VALUES (?, ?)", LIST_ID, WHISPERER_ID);
       authors.push(WHISPERER_ID);
-      // The authors' statuses interleave, oldest first; every fourth is a reply in its author's own thread.
+      // Every fourth is a reply in its author's own thread.
       for (let i = 0; i < perAuthor * authors.length; i++) {
         const by = authors[i % authors.length] ?? VIEWER_ID;
         if (by === WHISPERER_ID) {
@@ -1298,8 +1213,7 @@ describe("home and list timelines read a page per author, not each author's hist
     const few = await histories(60);
     const many = await histories(2000);
     const credential = { tokenHash: HISTORY_TOKEN, scope: "read", now: NOW } as const;
-    // The newest page; a page from the middle of the longer histories (above every status of the shorter ones, so
-    // their newest page); the oldest page. A full page from either store.
+    // The middle page is above every status of the shorter histories.
     const middle = status((2000 * (AUTHORS + 2)) / 2);
     const reads = [PAGE, { ...PAGE, maxId: middle }, { ...PAGE, minId: "1" }].flatMap((page): GrownRead[] =>
       [
@@ -1319,9 +1233,6 @@ describe("home and list timelines read a page per author, not each author's hist
   }, 60_000);
 });
 
-// The conversation list reads a page of the viewer's conversations through the (account, last status) index, and each
-// one's last status and participants, however many conversations the viewer has and however long each is: the viewer
-// has 20 or 2,000 conversations, each a thread of three direct statuses with one of ten remote accounts.
 describe("the conversation list reads a page, not the history (RES-7)", () => {
   const VIEWER_ID = "800000000000000001";
   const HISTORY_TOKEN = "conversations-token";
@@ -1358,7 +1269,6 @@ describe("the conversation list reads a page, not the history (RES-7)", () => {
           `far${p}.example`,
         );
       }
-      // Each conversation: the partner writes, the viewer answers, the partner answers again.
       for (let c = 0; c < count; c++) {
         const with_ = partner(c % PARTNERS);
         for (let k = 0; k < 3; k++) {
@@ -1401,7 +1311,7 @@ describe("the conversation list reads a page, not the history (RES-7)", () => {
     const few = await conversations(20);
     const many = await conversations(2000);
     const credential = { tokenHash: HISTORY_TOKEN, scope: "read", now: NOW } as const;
-    // A page from the middle of the longer history is above every conversation of the shorter one.
+    // Above every conversation of the shorter history.
     const middle = status(3 * 1000 + 2);
     const reads = [PAGE, { ...PAGE, maxId: middle }, { ...PAGE, minId: "1" }].map((page): GrownRead => ({
       name: JSON.stringify(page),
@@ -1413,10 +1323,7 @@ describe("the conversation list reads a page, not the history (RES-7)", () => {
   }, 60_000);
 });
 
-// What the viewer never sees of an author costs nothing, however long the author's history. Home reads the viewer's
-// mentions per followed account (status_mentions_requires_mention), so an account the viewer does not follow, sending
-// them direct statuses, is never read; and an account's statuses are not read when the viewer may see none of them:
-// the account blocks the viewer, the viewer blocks it, or it is suspended or being deleted.
+// Home reads the viewer's mentions per followed account (status_mentions_requires_mention).
 describe("reads skip an author's history the viewer never sees (RES-7)", () => {
   const VIEWER_ID = "640000000000000001";
   const FRIEND_ID = "640000000000000002";
@@ -1479,8 +1386,6 @@ describe("reads skip an author's history the viewer never sees (RES-7)", () => {
       );
       sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", BLOCKER_ID, VIEWER_ID);
       sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, BLOCKED_ID);
-      // The friend's public statuses fill home; the stranger's direct statuses to the viewer interleave with them,
-      // and each hidden author posts publicly, all newer than the friend's.
       const authors = [FRIEND_ID, STRANGER_ID, ...Object.values(HIDDEN_AUTHORS)];
       for (let i = 0; i < perAuthor * authors.length; i++) {
         const by = authors[i % authors.length] ?? FRIEND_ID;
@@ -1513,9 +1418,8 @@ describe("reads skip an author's history the viewer never sees (RES-7)", () => {
     const many = await histories(2000);
     const credential = { tokenHash: SKIP_TOKEN, scope: "read", now: NOW } as const;
     const reads: GrownRead[] = [
-      // A full page of the friend's statuses, none of the stranger's.
       { name: "home", operation: homeTimeline, input: { credential, page: PAGE, present: PRESENT }, shows: fullPage },
-      // An empty page, answered to the viewer; for an account whose deletion has started, none (R1's account reads).
+      // R1's account reads: none for an account whose deletion has started.
       ...Object.entries(HIDDEN_AUTHORS).map(([name, account]): GrownRead => ({
         name: `account statuses of ${name}`,
         operation: accountStatuses,
@@ -1540,9 +1444,7 @@ describe("reads skip an author's history the viewer never sees (RES-7)", () => {
   }, 60_000);
 });
 
-// Userinfo reads the token's own account: its newest public, unlisted or private status (last_status_at) comes from the
-// partial index statuses_feed, so the rows read do not grow with the account's history, nor with its direct statuses,
-// which are its newest here.
+// last_status_at comes from the partial index statuses_feed.
 describe("userinfo reads the account, not the account's history (RES-7)", () => {
   const OWNER_ID = "800000000000000001";
   const OWNER_TOKEN = "userinfo-token";
@@ -1568,7 +1470,6 @@ describe("userinfo reads the account, not the account's history (RES-7)", () => 
         OWNER_TOKEN,
         OWNER_ID,
       );
-      // The oldest quarter is public, every later status direct.
       for (let i = 0; i < count; i++) {
         sql.exec(
           `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -1598,11 +1499,7 @@ describe("userinfo reads the account, not the account's history (RES-7)", () => 
   }, 60_000);
 });
 
-// Filters are reported as a page is presented (filters.ts): each read for a signed-in viewer reads the viewer's active
-// filters, compiled once, and seeks the page's statuses in the filters that name statuses. So a page costs the viewer's
-// filter rows, which the caps bound (MAX_FILTERS, MAX_FILTER_KEYWORDS), and no more as the history grows, however many
-// statuses the filters name. The viewer follows one author whose public statuses mention them; the filters, in every
-// context, match none of them, so every page is full.
+// The caps bound the filter rows (MAX_FILTERS, MAX_FILTER_KEYWORDS); the filters match none of the statuses.
 describe("filters cost a page their own rows, up to the caps, not the history (RES-7)", () => {
   const VIEWER_ID = "660000000000000001";
   const AUTHOR_ID = "660000000000000002";
@@ -1657,8 +1554,6 @@ describe("filters cost a page their own rows, up to the caps, not the history (R
           status(i),
         );
       }
-      // Each filter has the most keywords (none of which the statuses hold) and names one of the author's oldest statuses,
-      // below the newest page.
       for (let f = 0; f < filters; f++) {
         sql.exec(
           "INSERT INTO filters (id, account_id, title, context, action) VALUES (?, ?, 'f', ?, ?)",
@@ -1720,16 +1615,13 @@ describe("filters cost a page their own rows, up to the caps, not the history (R
     const capped = await store(60, MAX_FILTERS);
     const longer = await store(2000, MAX_FILTERS);
     const growth = reads.map(([name, operation, input]): GrownRead => ({ name, operation, input, shows: fullPage }));
-    // Per filter: its row, its contexts, its keywords (each through a json_each list of the filters), whether it
-    // names statuses, and a seek per status of the page (and its json_each entry).
+    // Per filter: its row, its contexts, its keywords (each through json_each), and a seek per status of the page.
     const filterRows = MAX_FILTERS * (2 * MAX_FILTER_KEYWORDS + 2 * PAGE.limit + 10);
     expect(await grownReads(none, capped, growth, { allowance: filterRows + ALLOWANCE })).toEqual([]);
     expect(await grownReads(capped, longer, growth, { allowance: ALLOWANCE })).toEqual([]);
   }, 120_000);
 });
 
-// Markers read the viewer's own rows through the (account_id, timeline) key: at most one per timeline, however many
-// accounts have markers.
 describe("markers read the viewer's rows, not every account's (RES-7)", () => {
   const VIEWER_ID = "630000000000000000";
   const MARKERS_TOKEN = "markers-token";
@@ -1781,9 +1673,7 @@ describe("markers read the viewer's rows, not every account's (RES-7)", () => {
   });
 });
 
-// Endorsements and private notes (R28) add a dimension: the accounts one account endorses and keeps notes on. A page
-// of endorsements reads the owner's from the cursor through the primary key, and a relationship looks its endorsement
-// and note up by pair, so they read the same rows whether the viewer endorses and keeps notes on 60 accounts or 2,000.
+// R28.
 describe("endorsements and notes read a page, however many an account has (RES-7)", () => {
   const VIEWER_ID = "640000000000000000";
   const ENDORSING_TOKEN = "endorsing-token";
@@ -1838,8 +1728,7 @@ describe("endorsements and notes read a page, however many an account has (RES-7
     const few = await endorsing(60);
     const many = await endorsing(2000);
     const credential = { tokenHash: ENDORSING_TOKEN, scope: "read", now: NOW } as const;
-    // The newest page; a page from the middle of the longer list (above every account of the shorter one, so its
-    // newest page); the oldest page.
+    // The middle page is above every account of the shorter list.
     const pages = [PAGE, { ...PAGE, maxId: target(1000) }, { ...PAGE, minId: "1" }];
     const reads: [string, StoreOperation<never, unknown>, unknown][] = [
       ...pages.flatMap((page): [string, StoreOperation<never, unknown>, unknown][] => [
@@ -1862,8 +1751,6 @@ describe("endorsements and notes read a page, however many an account has (RES-7
   }, 60_000);
 });
 
-// A list's members add a dimension: the accounts one list holds. A page of members reads the list's from the cursor
-// through the primary key, so it reads the same rows whether the list holds 60 accounts or 2,000.
 describe("a list's members read a page, however many it holds (RES-7)", () => {
   const OWNER_ID = "650000000000000000";
   const LIST_ID = "659000000000000000";
@@ -1915,8 +1802,7 @@ describe("a list's members read a page, however many it holds (RES-7)", () => {
     const few = await holding(60);
     const many = await holding(2000);
     const credential = { tokenHash: OWNER_TOKEN, scope: "read", now: NOW } as const;
-    // The newest page; a page from the middle of the longer list (above every member of the shorter one, so its
-    // newest page); the oldest page.
+    // The middle page is above every member of the shorter list.
     const reads = [PAGE, { ...PAGE, maxId: member(1000) }, { ...PAGE, minId: "1" }].map((page): GrownRead => ({
       name: JSON.stringify(page),
       operation: listAccounts,
@@ -1927,8 +1813,7 @@ describe("a list's members read a page, however many it holds (RES-7)", () => {
   }, 60_000);
 });
 
-// A local account looked up by its exact username (a personal inbox, the outbox) is found through the index on
-// lower(username), so the lookup reads the same rows whether the instance has 20 local accounts or 2,000.
+// Found through the index on lower(username).
 describe("a local account is found by username, however many local accounts there are (RES-7)", () => {
   async function knowing(count: number): Promise<StoreStub> {
     const store = await migratedStore();
@@ -1957,7 +1842,6 @@ describe("a local account is found by username, however many local accounts ther
   it("reads the same rows with 20 or 2,000 local accounts", async () => {
     const few = await knowing(20);
     const many = await knowing(2000);
-    // Each finds alice.
     const reads: GrownRead[] = [
       {
         name: "inbox owner",
@@ -1991,9 +1875,7 @@ const GATE_INPUT = {
   target: null,
 };
 
-// The inbox gate (domain/inbox.ts inboxGate) looks each of its facts up by a key or an index: the same rows whether the
-// Store holds 20 or 2,000 remote keys, and 20 or 2,000 instance domain blocks, each grown on its own. The asked actor
-// and key are stored too, so the lookups find a row rather than stopping at an empty index.
+// The asked actor and key are stored, so the lookups find a row rather than stopping at an empty index.
 describe("the inbox gate reads the same rows however many keys and domain blocks there are (RES-7)", () => {
   async function holding({ keys, blocks }: { keys: number; blocks: number }): Promise<StoreStub> {
     const store = await migratedStore();
@@ -2040,7 +1922,7 @@ describe("the inbox gate reads the same rows however many keys and domain blocks
         ownerExists: true,
         domainBlocked: false,
         key: { keyId: GATE_INPUT.keyId, stored: { owner: GATE_INPUT.actor, pem: "pem", fetchedAt: NOW } },
-        // The fetch hint makes the gate prepare a fetch, so its rows count the signer and the policy reads too.
+        // So the gate's rows count the signer and the policy reads too.
         prefetch: {
           signer: {
             username: "alice",
@@ -2069,10 +1951,9 @@ describe("the inbox gate reads the same rows however many keys and domain blocks
     60_000,
   );
 
-  // remote_keys.fetched_at has only an INTEGER affinity, so an imported row can hold any storage class. The gate hands
-  // the Worker a number or null (never fresh, ID-1), and getRemoteKey judges the stored time the same way.
+  // ID-1: remote_keys.fetched_at has only an INTEGER affinity, so an imported row can hold any storage class.
   it.each<[string, string, number | null, boolean]>([
-    // SQLite's 'now' as a time; a numeric text would be stored as a number by the affinity.
+    // A numeric text would be stored as a number by the affinity.
     ["'now'", "text", null, false],
     ["X'00'", "blob", null, false],
     [String(NOW - 0.5), "real", NOW - 0.5, true],
@@ -2095,8 +1976,7 @@ describe("the inbox gate reads the same rows however many keys and domain blocks
   });
 });
 
-// The rows an operation reads, writes included (rowsRead in read-helpers.ts counts reads only), run as the kernel runs
-// it.
+// rowsRead in read-helpers.ts counts reads only.
 async function rowsTouched<I>(store: StoreStub, operation: StoreOperation<I, unknown>, input: I): Promise<number> {
   return runInDurableObject(store, (_instance, state) => {
     let read = 0;
@@ -2117,15 +1997,12 @@ async function rowsTouched<I>(store: StoreStub, operation: StoreOperation<I, unk
         );
       },
     } as unknown as SqlStorage;
-    // In its own transaction, with the storage's savepoint as the kernel passes it (Db.savepoint).
     state.storage.transactionSync(() => operation.run(counting, input, (fn) => state.storage.transactionSync(fn)));
     return read;
   });
 }
 
-// Scheduled statuses (R26) add a dimension: the accounts that schedule, each up to its limit. An account's page reads
-// its own index, and a publication round reads the due ones through the index by time, so both read the same rows
-// with 10 accounts holding scheduled statuses or 300, each with 30, only one of them due.
+// R26.
 describe("scheduled statuses read a page and a round, however many accounts schedule (RES-7)", () => {
   const OWNER = "820000000000000000";
   const TOKEN = "scheduled-token";
@@ -2196,9 +2073,7 @@ describe("scheduled statuses read a page and a round, however many accounts sche
   }, 60_000);
 });
 
-// Polls add two dimensions: the polls of a page and the votes in each. A page presents its polls by reading each
-// poll's row and the viewer's own votes, and a vote reads the voter's own votes, so the rows read are the same with 10
-// or 1,000 votes in each of a page's 20 polls.
+// The rows read are the same with 10 or 1,000 votes in each of a page's 20 polls.
 describe("polls are presented from their counts, not their votes (RES-7)", () => {
   const VIEWER_ID = "830000000000000000";
   const AUTHOR_ID = "830000000000000001";
@@ -2312,13 +2187,12 @@ describe("polls are presented from their counts, not their votes (RES-7)", () =>
   }, 60_000);
 });
 
-// Home reads a window of each followed hashtag's public statuses (R9): a page per hashtag, however many statuses
-// carry it, and the followed hashtags are capped (MAX_FOLLOWED_TAGS).
+// R9.
 describe("followed hashtags cost home a window each, up to the cap, not their history (RES-7)", () => {
   const VIEWER_ID = "810000000000000001";
   const AUTHOR_ID = "810000000000000002";
   const TAGS_TOKEN = "tags-token";
-  // Statuses interleave the hashtags, so each hashtag has statuses on every page.
+  // So each hashtag has statuses on every page.
   const status = (tag: number, i: number) => String(820000000000000000n + BigInt(i * 1000 + tag));
 
   async function store(perTag: number, followed: number): Promise<StoreStub> {
@@ -2378,7 +2252,6 @@ describe("followed hashtags cost home a window each, up to the cap, not their hi
     ["oldest", { ...PAGE, minId: "1" }],
   ];
 
-  // Home's pages: empty with no followed hashtags (`unfollowed`), full otherwise.
   const homes = (unfollowed: boolean): GrownRead[] =>
     pages.map(([name, page]) => ({
       name,
@@ -2394,17 +2267,13 @@ describe("followed hashtags cost home a window each, up to the cap, not their hi
     const none = await store(40, 0);
     const capped = await store(40, MAX_FOLLOWED_TAGS);
     const longer = await store(400, MAX_FOLLOWED_TAGS);
-    // Per hashtag: its tag_follows entry, and a stream of streamWindow(limit) candidates, each with its status_tags
-    // entry, the probe of its status's visibility, its status and the merge's reads of it (about seven); the rule
-    // reads a window of them, once.
+    // Per hashtag: its tag_follows entry and streamWindow(limit) candidates, about seven rows each.
     const hashtagRows = MAX_FOLLOWED_TAGS * (8 * streamWindow(PAGE.limit) + 10);
     expect(await grownReads(none, capped, homes(true), { allowance: hashtagRows + ALLOWANCE })).toEqual([]);
     expect(await grownReads(capped, longer, homes(false), { allowance: ALLOWANCE })).toEqual([]);
   }, 120_000);
 });
 
-// Home and the followed hashtags list read the viewer's own tag_follows rows through the (account_id, ...) indexes,
-// however many accounts follow hashtags.
 describe("followed hashtags read the viewer's rows, not every account's (RES-7)", () => {
   const VIEWER_ID = "830000000000000005";
   const AUTHOR_ID = "840000000000000001";
@@ -2468,9 +2337,7 @@ describe("followed hashtags read the viewer's rows, not every account's (RES-7)"
   }, 60_000);
 });
 
-// Media an edit drops stays with its status, not shown (migration 0015_media_shown), up to four per edit. What a status
-// shows is sought in the index media_attachments_status past what it no longer shows, so the reads of a status and of
-// the media-only feeds do not grow with the media its edits dropped.
+// Migration 0015_media_shown: an edit's dropped media stays with its status, up to four per edit.
 describe("statuses cost the media they show, not the media their edits dropped (RES-7)", () => {
   const AUTHOR_ID = "690000000000000001";
   const MEDIA_TOKEN = "media-token";
@@ -2507,7 +2374,6 @@ describe("statuses cost the media they show, not the media their edits dropped (
           AUTHOR_ID,
           new Date(NOW).toISOString(),
         );
-        // The status shows one image; its edits dropped the others, the oldest first.
         for (let m = 0; m <= dropped; m++) {
           sql.exec(
             `INSERT INTO media_attachments (id, account_id, status_id, position, type, url, shown)
@@ -2550,7 +2416,6 @@ describe("statuses cost the media they show, not the media their edits dropped (
         },
       ],
     ];
-    // The newest status shows its one image, and none it dropped.
     const showsOne = (output: unknown, at: "few" | "many") => {
       const dropped = at === "few" ? 4 : 396;
       const json = JSON.stringify(output);
@@ -2561,9 +2426,7 @@ describe("statuses cost the media they show, not the media their edits dropped (
   }, 60_000);
 });
 
-// Pins (R31) are at most PIN_LIMIT per account; conversation mutes add a dimension: the conversations one account
-// mutes. A status's `muted` and notify's check look the mute up by owner and thread, so presenting the viewer's
-// statuses and notifying the viewer read the same rows whether they mute 20 conversations or 2,000.
+// R31.
 describe("conversation mutes cost a lookup, however many an account has (RES-7)", () => {
   const VIEWER_ID = "650000000000000000";
   const OTHER_ID = "650000000000000001";
@@ -2598,7 +2461,7 @@ describe("conversation mutes cost a lookup, however many an account has (RES-7)"
         VIEWER_ID,
         new Date(NOW).toISOString(),
       );
-      // Half of the viewer's statuses are in muted conversations; the other mutes name threads elsewhere.
+      // The other mutes name threads elsewhere.
       sql.exec(
         `INSERT INTO conversation_mutes (account_id, thread)
 				SELECT ?1, thread FROM statuses WHERE CAST(id AS INTEGER) % 2 = 0`,
@@ -2640,7 +2503,7 @@ describe("conversation mutes cost a lookup, however many an account has (RES-7)"
         (output as { value: { muted?: boolean }[] }).value.filter((s) => s.muted === true).length === 10,
     };
     expect(await grownReads(few, many, [statuses], { allowance: ALLOWANCE })).toEqual([]);
-    // A favourite of a status in a muted conversation, and of one elsewhere, notifies through notifiedSql.
+    // notifiedSql.
     for (const target of [status(0), status(1)]) {
       const input = {
         credential: { tokenHash: TOKENS.other, scope: "write:favourites", now: NOW } as const,
@@ -2661,9 +2524,6 @@ describe("conversation mutes cost a lookup, however many an account has (RES-7)"
   }, 60_000);
 });
 
-// The object endpoint, the outbox and the featured collection serve a public status's Note (or its Create), which
-// names its audience but not the remote accounts that boosted it: each reads the same rows whether 20 remote accounts
-// boosted the status or 2,000.
 describe("served Notes read their statuses, not their boosts (RES-7)", () => {
   const OWNER = "660000000000000000";
   const PINNED = "661000000000000000";
@@ -2714,7 +2574,7 @@ describe("served Notes read their statuses, not their boosts (RES-7)", () => {
       ["object", getLocalNote, { uri: "https://kopje.test/ap/o/pinned" }],
       ["outbox", getOutbox, { username: "owner", before: "~" }],
     ];
-    // Each serves the pinned Note, the same at either size.
+    // The same at either size.
     const growth = reads.map(([name, operation, input]): GrownRead => ({
       name,
       operation,
@@ -2728,18 +2588,13 @@ describe("served Notes read their statuses, not their boosts (RES-7)", () => {
   });
 });
 
-// Grouped notifications add a dimension: the notifications of one group. A status favourited by `count` accounts
-// within the hours of one group, between older follows and newer follow requests: a page of groups, a group, its
-// accounts and the unread counts read the same rows with 2,500 favourites or 5,000 (one group dominating the walk,
-// past its limit), since a walk reads at most GROUP_WALK notifications, a group counts at most GROUP_COUNT and a
-// group's accounts are paged by its index.
+// One group dominates the walk past its limit: GROUP_WALK, GROUP_COUNT and the group's index bound the reads.
 describe("grouped notifications read a walk, however many notifications a group holds (RES-7)", () => {
   const VIEWER_ID = "650000000000000000";
   const STATUS_ID = "651000000000000000";
   const GROUP_TOKEN = "grouping-token";
   const sender = (i: number) => String(652000000000000000n + BigInt(i));
   const FAVOURITES = `favourite-${STATUS_ID}-1`;
-  // The follows and follow requests around the group, and the first favourite's id.
   const FOLLOWS = 50;
   const REQUESTS = 5;
   const FIRST_FAVOURITE = FOLLOWS + 1;
@@ -2799,7 +2654,6 @@ describe("grouped notifications read a walk, however many notifications a group 
   }
 
   it("reads the same rows with 2,500 or 5,000 notifications in a group, on the newest, a middle and the oldest page", async () => {
-    // Both sizes are past the walk's limit, so the group dominates it at either.
     expect(GROUP_WALK).toBeLessThan(2500);
     const few = await grouping(2500);
     const many = await grouping(5000);
@@ -2813,8 +2667,7 @@ describe("grouped notifications read a walk, however many notifications a group 
       present: PRESENT,
     };
     const counts = { credential, limit: 100, types: [], excludeTypes: [], accountId: null, groupedTypes: null };
-    // The newest page; a page from the middle of the group (the same favourites at either size); the page above the
-    // follows, oldest first into the group (the accounts, which page by max_id alone: the group's oldest page).
+    // The accounts page by max_id alone.
     const middle = { ...PAGE, maxId: String(FIRST_FAVOURITE + 450) };
     const reads: [string, StoreOperation<never, unknown>, unknown][] = [
       ...[PAGE, middle, { ...PAGE, minId: String(FOLLOWS) }].map(
@@ -2835,7 +2688,7 @@ describe("grouped notifications read a walk, however many notifications a group 
       ["unread count", unreadCount, counts],
       ["unread group count", unreadGroupCount, counts],
     ];
-    // Each shows as much at either size (the newest notifications differ by size).
+    // The newest notifications differ by size.
     const growth = reads.map(([name, operation, input]): GrownRead => ({
       name,
       operation,
@@ -2843,7 +2696,6 @@ describe("grouped notifications read a walk, however many notifications a group 
       shows: (output) => shown(output) > 0,
     }));
     expect(await grownReads(few, many, growth, { allowance: ALLOWANCE, same: shown })).toEqual([]);
-    // The newest page reads the follow requests and the group up to the walk's limit, at either size.
     for (const store of [few, many]) {
       const newest = await runInDurableObject(store, (_instance, state) =>
         listGroupedNotifications.run(state.storage.sql, { ...groups, page: PAGE } as never),
@@ -2857,8 +2709,7 @@ describe("grouped notifications read a walk, however many notifications a group 
   }, 120_000);
 });
 
-// A followed hashtag whose newest statuses are a blocked author's: home inspects a bounded number of the hashtag's
-// statuses (two pages, at least 40), so the blocked author's tagged history costs nothing more as it grows.
+// Home inspects two pages of the hashtag's statuses, at least 40.
 describe("a followed hashtag's hidden statuses cost home a bounded window (RES-7)", () => {
   const VIEWER_ID = "860000000000000001";
   const BLOCKED_ID = "860000000000000002";
@@ -2890,7 +2741,6 @@ describe("a followed hashtag's hidden statuses cost home a bounded window (RES-7
       }
       sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, BLOCKED_ID);
       sql.exec("INSERT INTO tag_follows (account_id, name) VALUES (?, 'cats')", VIEWER_ID);
-      // 40 shown statuses of the hashtag, older than the blocked author's.
       const write = (base: bigint, count: number, author: string) => {
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -2928,9 +2778,7 @@ describe("a followed hashtag's hidden statuses cost home a bounded window (RES-7
       shown(
         await runInDurableObject(await store(hidden), (_instance, state) => homeTimeline.run(state.storage.sql, input)),
       );
-    // With fewer hidden statuses than the window inspects, the shown ones below them fill the page.
     expect(await shownBy(20)).toBe(PAGE.limit);
-    // With more, the page is empty and cut at the window.
     const home: GrownRead = {
       name: "home",
       operation: homeTimeline,
@@ -2944,13 +2792,8 @@ describe("a followed hashtag's hidden statuses cost home a bounded window (RES-7
   }, 60_000);
 });
 
-// Filtered notifications add a dimension others control: a sender the viewer's policy filters writes as many as it
-// likes. Between the viewer's older follows and newer follow requests, `count` filtered mentions, each from a sender
-// of its own with a request (many senders) or all from one sender with one request (one sender): the lists, the
-// grouped list, both unread counts, the requests, a request, the policy's summary and `merged` read the same rows with
-// 2,500 or 5,000 of them, since the reads that leave filtered notifications out read the partial index of the
-// unfiltered ones (notifications_unfiltered), the requests are paged by their index and the summary reads at most 100;
-// answering a request walks at most REQUEST_JOB_BATCHES windows of the sender's notifications in the request.
+// Others control how many filtered notifications a sender writes: reads use notifications_unfiltered, requests their
+// index, the summary at most 100, and answering a request at most REQUEST_JOB_BATCHES windows.
 describe("filtered notifications and requests cost a read nothing (RES-7)", () => {
   const VIEWER_ID = "660000000000000000";
   const STATUS_BASE = 661000000000000000n;
@@ -2981,7 +2824,6 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
         Math.max(accounts, FOLLOWS + REQUESTS),
         String(SENDER_BASE),
       );
-      // The direct statuses of the filtered mentions, each mentioning the viewer.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -3033,7 +2875,6 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
     return store;
   }
 
-  // The id of the viewer's newest request.
   const newestRequest = (store: StoreStub) =>
     runInDurableObject(
       store,
@@ -3041,7 +2882,6 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
         state.storage.sql.exec<{ id: number }>("SELECT max(id) AS id FROM notification_requests").one().id,
     );
 
-  // What a read showed: shown() for pages and counts; the summary for the policy, `merged` for its answer.
   const showing = (output: unknown): unknown => {
     const value = (output as { value: unknown }).value as Record<string, unknown>;
     if ("summary" in value) {
@@ -3087,7 +2927,6 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
         groupedTypes: null,
         includeFiltered: false,
       };
-      // The newest page, and the page below the filtered mentions (the follows), by max_id at the first mention.
       const below = { ...PAGE, maxId: String(FOLLOWS + 1) };
       const reads: [string, StoreOperation<never, unknown>, (store: StoreStub) => Promise<unknown>][] = [
         ...[PAGE, below].flatMap((page): [string, StoreOperation<never, unknown>, () => Promise<unknown>][] => [
@@ -3115,7 +2954,7 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
         growth.push({ name, operation, input, manyInput, shows: (output) => showing(output) !== 0 });
       }
       const grown = await grownReads(few, many, growth, { allowance: ALLOWANCE, same: showing });
-      // Answering the newest request, on a store of its own each: the request's batches, whatever the sender holds.
+      // On a store of its own each.
       const write = { credential: { tokenHash: FILTER_TOKEN, scope: "write", now: NOW }, now: NOW };
       for (const [name, operation] of [
         ["accept", acceptNotificationRequest],
@@ -3132,7 +2971,6 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
         }
       }
       expect(grown).toEqual([]);
-      // The viewer's lists show the follow requests and the follows alone.
       const newest = await runInDurableObject(few, (_instance, state) =>
         listNotifications.run(state.storage.sql, { ...list, page: { limit: 40 } }),
       );
@@ -3145,8 +2983,6 @@ describe("filtered notifications and requests cost a read nothing (RES-7)", () =
   }
 });
 
-// The work answered requests leave grows with how many senders are answered: `merged` and a round of the jobs read the
-// same rows with 1,000 or 5,000 pending jobs, the viewer's and others'.
 describe("pending request jobs cost merged and a round a bounded read (RES-7)", () => {
   const VIEWER_ID = "670000000000000000";
   const OTHER_ID = "670000000000000001";
@@ -3180,7 +3016,7 @@ describe("pending request jobs cost merged and a round a bounded read (RES-7)", 
         count,
         String(SENDER_BASE),
       );
-      // Each sender has notifications (to someone else) for a batch to walk.
+      // To someone else, for a batch to walk.
       sql.exec(
         `INSERT INTO notifications (account_id, type, from_account_id)
 				SELECT ?1, t.type, a.id FROM accounts a, (SELECT 'follow' AS type UNION ALL SELECT 'follow_request') t
@@ -3211,7 +3047,7 @@ describe("pending request jobs cost merged and a round a bounded read (RES-7)", 
     const few = await backlog(1000);
     const many = await backlog(5000);
     const credential = { tokenHash: JOB_TOKEN, scope: "read", now: NOW } as const;
-    // Jobs are still pending at either size, so neither read stopped at an empty backlog.
+    // So neither read stopped at an empty backlog.
     const reads: GrownRead[] = [
       {
         name: "merged",
@@ -3234,8 +3070,6 @@ describe("pending request jobs cost merged and a round a bounded read (RES-7)", 
   }, 120_000);
 });
 
-// A request's last status is judged by the notification rule over that status alone: listing or showing the request
-// reads the same rows with 1,000 or 5,000 statuses of other accounts the viewer may not see, stored before it.
 describe("a request's last status costs a read nothing else (RES-7)", () => {
   const VIEWER_ID = "680000000000000000";
   const SENDER_ID = "680000000000000001";
@@ -3266,7 +3100,6 @@ describe("a request's last status costs a read nothing else (RES-7)", () => {
           name,
         );
       }
-      // The other account's private statuses, which the viewer (no follower) may not see, stored first.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -3311,7 +3144,6 @@ describe("a request's last status costs a read nothing else (RES-7)", () => {
     const few = await hidden(1000);
     const many = await hidden(5000);
     const credential = { tokenHash: REQUEST_TOKEN, scope: "read", now: NOW } as const;
-    // The request shows its last status at either size.
     const shows = (output: unknown) => JSON.stringify(output).includes('"last_status":{');
     const reads: GrownRead[] = [
       {
@@ -3326,22 +3158,13 @@ describe("a request's last status costs a read nothing else (RES-7)", () => {
   }, 120_000);
 });
 
-// The profile directory adds a dimension: the accounts the instance knows. A page reads a window of the partial index of
-// discoverable accounts that have not moved by its order, from the start, and judges each entry by key (R12: the
-// viewer's blocks, mutes and domain blocks, and the entry's blocks of the viewer), so it reads the same rows whether the
-// instance knows 20 or 2,000 accounts of each kind it never lists first: accounts that are not discoverable (with the
-// newest statuses), and discoverable ones with older statuses and older ids, available or not, that the viewer blocks,
-// mutes or domain-blocks, that block the viewer, that have moved, or that nothing hides. In front of them, 10
-// discoverable accounts the viewer is shown and 3 it is not, newer by status and by id. A case grows the hidden accounts
-// in front instead: the page reads its window and no further, so it shows nothing past it. Another puts more moved
-// accounts in front than the largest window holds: they are no entries (0126_directory_unmoved), so the page reads as
-// without them.
+// R12. Moved accounts are no entries (0126_directory_unmoved), so more of them in front than the largest window holds
+// change nothing.
 describe("the profile directory reads a window, however many accounts the instance knows (RES-7)", () => {
   const VIEWER_ID = "890000000000000000";
   const DIRECTORY_TOKEN = "directory-token";
   const FRONT = 10;
   const KINDS = ["undiscoverable", "listed", "blocked", "muted", "blocking", "domain", "suspended", "moved"] as const;
-  // More moved accounts in front than the largest window holds.
   const MOVED_IN_FRONT = DIRECTORY_WINDOW * (MAX_DIRECTORY_OFFSET + DIRECTORY_MAX_LIMIT) + 1;
   const MOVED_SQL = "SELECT count(*) AS n FROM accounts WHERE discoverable = 1 AND moved_to_account_id IS NOT NULL";
 
@@ -3377,7 +3200,6 @@ describe("the profile directory reads a window, however many accounts the instan
       account(VIEWER_ID, "viewer", null, 1);
       local(VIEWER_ID);
       sql.exec("INSERT INTO domain_blocks (account_id, domain) VALUES (?, 'blocked.example')", VIEWER_ID);
-      // In front: FRONT shown accounts, local and remote, and the hidden ones, the newest by status and by id.
       for (let i = 0; i < FRONT + hiddenInFront; i++) {
         const id = String(880000000000000000n + BigInt(i));
         const hidden = i >= FRONT;
@@ -3390,14 +3212,12 @@ describe("the profile directory reads a window, however many accounts the instan
           sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, id);
         }
       }
-      // Moved remote accounts in front of everything, the newest by status and by id.
       for (let i = 0; i < movedInFront; i++) {
         const id = String(885000000000000000n + BigInt(i));
         account(id, `moved${i}`, "moved.example", 1);
         sql.exec("UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", VIEWER_ID, id);
         status(String(875000000000000000n + BigInt(i)), id);
       }
-      // The grown accounts, older by status and by id; those that are not discoverable post the newest statuses.
       KINDS.forEach((kind, k) => {
         for (let i = 0; i < grown; i++) {
           const id = String(300000000000000000n + BigInt(k * 100_000 + i));
@@ -3412,7 +3232,7 @@ describe("the profile directory reads a window, however many accounts the instan
             id,
           );
           if (kind === "moved") {
-            // A move names a stored account (here the viewer), on a remote row only (the 0060 triggers).
+            // The 0060 triggers allow a move on a remote row only.
             sql.exec("UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", VIEWER_ID, id);
           } else if (kind === "blocked") {
             sql.exec("INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, id);
@@ -3448,13 +3268,11 @@ describe("the profile directory reads a window, however many accounts the instan
     ),
   );
 
-  // The ids of the accounts a page lists, or none for a refusal.
   const listed = (output: unknown) => {
     const accounts = output as { status: string; value: { id: string }[] };
     return (accounts.status === "ok" ? accounts.value : []).map((account) => account.id);
   };
 
-  // Not vacuous: the signed-in page is the shown accounts in front, the newest first.
   const front = JSON.stringify(
     Array.from({ length: FRONT }, (_, i) => String(880000000000000000n + BigInt(FRONT - 1 - i))),
   );
@@ -3464,7 +3282,6 @@ describe("the profile directory reads a window, however many accounts the instan
     input,
     shows: (output) => (name === "active" ? JSON.stringify(listed(output)) === front : listed(output).length > 0),
   }));
-  // The discoverable accounts that have moved.
   const moved = async (stub: StoreStub) =>
     (await runInDurableObject(stub, (_i, state) => state.storage.sql.exec<{ n: number }>(MOVED_SQL).one())).n;
 
@@ -3483,12 +3300,10 @@ describe("the profile directory reads a window, however many accounts the instan
   it("reads its window and no further, however many hidden accounts are in front", async () => {
     const window = DIRECTORY_WINDOW * FRONT;
     const input = inputs.find(({ name }) => name === "active")!.input;
-    // Half the window hidden: the shown accounts behind them fill the page.
     const half = await store(20, FRONT);
     expect(shown(await runInDurableObject(half, (_instance, state) => directory.run(state.storage.sql, input)))).toBe(
       FRONT,
     );
-    // A window hidden or more: an empty page.
     const read: GrownRead = {
       name: "active",
       operation: directory,
@@ -3501,15 +3316,8 @@ describe("the profile directory reads a window, however many accounts the instan
   }, 120_000);
 });
 
-// The directory's ceiling (RES-7): at MAX_DIRECTORY_OFFSET and DIRECTORY_MAX_LIMIT a page reads at most a window of
-// DIRECTORY_WINDOW × (offset + limit) = 960 entries of its index and judges each by R12's key seeks, for each order and
-// both `local` values. The Store holds more qualifying entries than that (discoverable, unmoved, shown to the viewer),
-// hidden ones among them (every third blocked by the viewer), and moved accounts that are no entries; statistics are
-// taken before it grows. The ceiling is set apart from the statement under test, from the fixture and R12 alone: a window
-// entry is one row read (its index entry), and judging it costs what R12 reads of an entry of its kind (local or remote,
-// blocked or not) evaluated alone, less its suspend-block guard, which the statement evaluates once. The page reads the
-// window in order until offset + limit entries are listed, so its ceiling is the guard plus, for each entry up to then,
-// those rows for its kind; every key seek its plan names is one of R12's own.
+// RES-7: at MAX_DIRECTORY_OFFSET and DIRECTORY_MAX_LIMIT a page reads at most DIRECTORY_WINDOW × (offset + limit) = 960
+// index entries. The ceiling is computed from the fixture and R12 alone, apart from the statement under test.
 describe("the profile directory at its maximum offset and limit (RES-7)", () => {
   const VIEWER_ID = "890000000000000000";
   const TOKEN = "directory-ceiling-token";
@@ -3518,8 +3326,8 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
   type Kind = "local" | "remote" | "local blocked" | "remote blocked";
   const KINDS: readonly Kind[] = ["local", "remote", "local blocked", "remote blocked"];
 
-  // `kind`: every entry of that kind, no move; else local and remote in turn, every third blocked, every fifth remote
-  // one moved.
+  // `kind`: every entry of that kind, no move; else local and remote in turn, every third blocked, every fifth remote one
+  // moved.
   async function ceilingStore(entries: number, kind?: Kind): Promise<StoreStub> {
     const stub = await migratedStore();
     await runInDurableObject(stub, (_instance, state) => {
@@ -3544,7 +3352,6 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
     });
     await runInDurableObject(stub, (_instance, state) => {
       const sql = state.storage.sql;
-      // Each with a status in id order.
       const local = kind === undefined ? "i % 2 = 0" : kind.startsWith("local") ? "1" : "0";
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -3588,12 +3395,10 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
     const { result, plans } = await plannedRun({ store: stub }, WINDOW_SQL, directory, input);
     expect(plans).toHaveLength(1);
     const [statement] = plans;
-    // The window's own entries: the production statement's inner read, as it binds them.
     const inner = /FROM (\(SELECT id, last_status_id FROM accounts INDEXED BY .*? LIMIT \?1\)) w/s.exec(
       statement!.query,
     )?.[1];
-    // Each entry's kind, in the window's order (the production statement's order of w): the fixture's rows, not the
-    // rule's reading of them.
+    // The fixture's rows, not the rule's reading of them.
     const kinds = await runInDurableObject(stub, (_i, state) =>
       state.storage.sql
         .exec<{ kind: Kind }>(
@@ -3628,7 +3433,6 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
       expect(await qualifying(few, local)).toBeGreaterThan(WINDOW);
       expect(await qualifying(many, local)).toBeGreaterThan(await qualifying(few, local));
     }
-    // R12 alone, for one entry of each kind: the rows it reads, the rows of its suspend-block guard, and its plan.
     const LISTED = `SELECT ${listedForSql("?1", "?2", "?3")} AS listed`;
     const r12 = async (kind: Kind) =>
       runInDurableObject(await ceilingStore(1, kind), (_i, state) => {
@@ -3654,10 +3458,8 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
       guard = Math.max(guard, alone.guard);
       seeks = alone.plan.filter((line) => line.startsWith("SEARCH "));
     }
-    // A window entry: its index entry (the order's columns, last_status_id and id, are the index's).
     const ENTRY_ROWS = 1;
-    // The page's ceiling: the guard, then each entry in the window's order, its index entry and R12's rows for its kind,
-    // up to the one that completes offset + limit listed entries (a blocked one is the only kind R12 hides here).
+    // A blocked entry is the only kind R12 hides here.
     const ceilingOf = (kinds: readonly Kind[]) => {
       let rows = guard;
       let listed = 0;
@@ -3670,8 +3472,7 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
       }
       return rows;
     };
-    // Nothing is read whole but the window (its index, and w), the availability rule's CTE rows (pv, pk, ps, constant
-    // rows) and its probe of the suspend blocks (instance_domain_blocks_suspend: the active suspend blocks only).
+    // Nothing is read whole but the window, the availability rule's CTE rows and its probe of the suspend blocks.
     const bounded =
       /^SCAN (w|pv|pk|ps|CONSTANT ROW|main\.instance_domain_blocks USING COVERING INDEX instance_domain_blocks_suspend|accounts USING INDEX accounts_directory_\w+)$/;
     const figures: Record<string, unknown> = {};
@@ -3682,12 +3483,9 @@ describe("the profile directory at its maximum offset and limit (RES-7)", () => 
         const grown = await page(many, order, local, MAX_DIRECTORY_OFFSET, DIRECTORY_MAX_LIMIT);
         expect([top.entries, grown.entries]).toEqual([WINDOW, WINDOW]);
         expect([top.listed, grown.listed]).toEqual([DIRECTORY_MAX_LIMIT, DIRECTORY_MAX_LIMIT]);
-        // The full window within the ceiling, and flat past it.
         const ceiling = ceilingOf(top.kinds);
         expect(top.rows).toBeLessThanOrEqual(ceiling + ALLOWANCE);
         expect(Math.abs(grown.rows - top.rows)).toBeLessThanOrEqual(ALLOWANCE);
-        // The plan with statistics taken before the growth: the order's index, from its start, each entry judged by
-        // R12's seeks and no other.
         expect(top.plan.filter((line) => /^(SCAN|SEARCH) accounts\b/.test(line))).toEqual([
           `SCAN accounts USING INDEX ${index}`,
         ]);
@@ -3708,8 +3506,6 @@ describe("a report reads its statuses by key, however long the account's history
   const REPORTED = "699000000000000000";
   const REPORT_TOKEN = "report-token";
 
-  // The reported account's history: `count` public statuses, each replying to an account of its own on the listed
-  // domain, and as many earlier reports of it; the report names its newest status, a reply to one more account there.
   async function history(count: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -3794,7 +3590,6 @@ describe("a report reads its statuses by key, however long the account's history
     };
     const few = await history(20);
     const many = await history(2000);
-    // Each forwards the report to the account's server and the one its reported status replies to.
     for (const [store, partner] of [
       [few, "p20.example"],
       [many, "p2000.example"],
@@ -3815,26 +3610,18 @@ describe("a report reads its statuses by key, however long the account's history
   }, 120_000);
 });
 
-// Clearing notifications and dismissing a group (R15's clears and dismissals) hide any number of notifications at once
-// and delete them in bounded batches: the request and each round of the jobs touch the same rows with 2,500 or 5,000
-// notifications to remove, and until the rounds are done, a read starts above what a clear hides (the lists, the
-// grouped notifications, the unread counts) or above what a group's dismissal hides (the group's own reads), so it
-// reads the same rows however many are hidden.
+// R15's clears and dismissals hide at once and delete in bounded batches; reads start above what is hidden.
 describe("clearing and dismissing touch a bounded batch, and reads skip what they hide (RES-7)", () => {
   const VIEWER_ID = "690000000000000000";
   const STATUS_ID = "691000000000000000";
   const SENDER_BASE = 692000000000000000n;
   const CLEAR_TOKEN = "clear-token";
   const FAVOURITES = `favourite-${STATUS_ID}-1`;
-  // The follows and follow requests newer than the favourites, shown above them.
   const FOLLOWS = 50;
   const REQUESTS = 5;
   const credential = (scope: string) => ({ tokenHash: CLEAR_TOKEN, scope, now: NOW }) as const;
-  // What a request removes at most.
   const IN_REQUEST = REMOVAL_WINDOW * REMOVAL_BATCHES;
 
-  // The viewer's status favourited `count` times in one group, then FOLLOWS follows and REQUESTS follow requests;
-  // with `removal`, the favourites hidden as a clear or the group's dismissal records them, none deleted yet.
   async function removing(count: number, removal: "clear" | "dismissal" | null): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -3929,7 +3716,6 @@ describe("clearing and dismissing touch a bounded batch, and reads skip what the
       const touched = async (count: number) => {
         const store = await removing(count, null);
         const rows = await rowsTouched(store, operation, input as never);
-        // Not vacuous: the request removed its batches and left the rest for the rounds.
         expect([name, count, await stored(store), await pendingIn(store)]).toEqual([
           name,
           count,
@@ -3992,8 +3778,6 @@ describe("clearing and dismissing touch a bounded batch, and reads skip what the
       groupedTypes: null,
       includeFiltered: false,
     };
-    // The newest page, and pages reaching down into what is hidden: below the follows by max_id, and above it by
-    // min_id; the unread counts walk up from the oldest (no marker).
     const below = { ...PAGE, maxId: String(1e9) };
     const reads = (count: number): [string, StoreOperation<never, unknown>, unknown][] => {
       const firstFollow = String(count + 1);
@@ -4014,12 +3798,10 @@ describe("clearing and dismissing touch a bounded batch, and reads skip what the
         ],
       ];
     };
-    // What a read showed, by its name, the same at either size.
     const showing = (output: unknown) => {
       const value = (output as { value: unknown }).value;
       return value === null ? 0 : shown(output);
     };
-    // Under a dismissal, the reads of the group itself; the walks of every group check each row's group by its key.
     const groupReads = new Set(["notification group", "notification group accounts"]);
     for (const removal of ["clear", "dismissal"] as const) {
       const few = await removing(2500, removal);
@@ -4034,13 +3816,11 @@ describe("clearing and dismissing touch a bounded batch, and reads skip what the
                 operation,
                 input,
                 manyInput: manyReads[i]![2],
-                // Answered to the viewer: the reads into what the removal hides answer an empty page or no group.
                 shows: (output) => (output as { status: string }).status === "ok",
               },
             ],
       );
       expect(await grownReads(few, many, growth, { allowance: ALLOWANCE, same: showing })).toEqual([]);
-      // Not vacuous: the newest page shows the follow requests and the follows, and nothing of the favourites.
       const newest = await runInDurableObject(few, (_instance, state) =>
         listNotifications.run(state.storage.sql, { ...list, page: { limit: 80 } } as never),
       );
@@ -4054,11 +3834,8 @@ describe("clearing and dismissing touch a bounded batch, and reads skip what the
   }, 240_000);
 });
 
-// What Kopje learned of a remote account's collections (migration 0025_remote_collections) is read like a local
-// account's: its pins by their key (at most MAX_REMOTE_PINS), its featured hashtags (at most MAX_FEATURED_TAGS), and
-// whether it hides its network by a key lookup. Each read, and a round's claim of the oldest waiting sync, reads the
-// same rows however many statuses the account has, however many accounts follow it, and however many other remote
-// accounts have pins, featured hashtags and syncs waiting or held by rounds.
+// Migration 0025_remote_collections: read like a local account's, at most MAX_REMOTE_PINS pins and MAX_FEATURED_TAGS
+// hashtags.
 describe("a remote account's learned collections cost a bounded read (RES-7)", () => {
   const OWNER = "930000000000000000";
   const OWNER_URI = "https://far.example/users/owner";
@@ -4084,8 +3861,6 @@ describe("a remote account's learned collections cost a bounded read (RES-7)", (
         OWNER_URI,
         raw,
       );
-      // Other remote accounts, each following the owner, with a pinned status, a featured hashtag and a sync waiting
-      // behind the owner's, or in front of it and held by rounds.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO accounts (id, uri, username, domain)
@@ -4099,7 +3874,7 @@ describe("a remote account's learned collections cost a bounded read (RES-7)", (
 				SELECT id, ?, 'accepted' FROM accounts WHERE id <> ?1 AND domain IS NOT NULL`,
         OWNER,
       );
-      // The owner's statuses: MAX_REMOTE_PINS pinned, then FEATURED_COUNT_WINDOW and `count` more (a full window for the featured hashtags' count); the others' one each, pinned.
+      // A full FEATURED_COUNT_WINDOW for the featured hashtags' count.
       sql.exec(
         `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
 				INSERT INTO statuses (id, uri, account_id, visibility, content, published_at)
@@ -4135,7 +3910,7 @@ describe("a remote account's learned collections cost a bounded read (RES-7)", (
 				SELECT id, CASE WHEN id = ?1 THEN 10 ELSE 100 END FROM accounts WHERE domain IS NOT NULL`,
         OWNER,
       );
-      // Half of the others asked for theirs first, and rounds hold them (their leases end after NOW).
+      // Their leases end after NOW.
       sql.exec(
         `UPDATE collection_syncs SET due_at = ?1
 				WHERE account_id IN (SELECT id FROM accounts WHERE id <> ?2 AND domain IS NOT NULL ORDER BY id LIMIT ?3 / 2)`,
@@ -4189,7 +3964,7 @@ describe("a remote account's learned collections cost a bounded read (RES-7)", (
         (output) => expect(output).toMatchObject({ accountUri: OWNER_URI, pending: true }),
       ],
     ];
-    // Each read runs once in each Store, so the claim is measured as it is taken.
+    // So the claim is measured as it is taken.
     const growth = reads.map(([name, operation, input, check]): GrownRead => ({
       name,
       operation,
@@ -4203,10 +3978,7 @@ describe("a remote account's learned collections cost a bounded read (RES-7)", (
   }, 120_000);
 });
 
-// A remote account's featured hashtags are counted at read time over its newest FEATURED_COUNT_WINDOW statuses Kopje
-// holds (featured-tags.ts), never kept: learning one, featuring and unfeaturing it again and again, and reading them with
-// matches sparse among many statuses (and as many statuses of others with the hashtag) touch the same rows whether the
-// account has 400 statuses stored or 4,000, since its history is never walked past the window.
+// featured-tags.ts counts at read time over the newest FEATURED_COUNT_WINDOW statuses, never kept.
 describe("a remote account's featured hashtags cost a window of its statuses (RES-7)", () => {
   const OWNER = "960000000000000000";
   const OTHER = "960000000000000001";
@@ -4214,7 +3986,6 @@ describe("a remote account's featured hashtags cost a window of its statuses (RE
   const OTHER_BASE = 962000000000000000n;
   const newest = (count: number) => String(STATUS_BASE + BigInt(count - 1));
 
-  // The owner's `count` public statuses: the oldest and the newest carry #cats, none between.
   async function history(count: number, featured: boolean): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -4237,7 +4008,7 @@ describe("a remote account's featured hashtags cost a window of its statuses (RE
         String(STATUS_BASE),
         newest(count),
       );
-      // As many statuses with #cats by another account, so a walk of the hashtag grows as well.
+      // So a walk of the hashtag grows as well.
       sql.exec(
         "INSERT INTO accounts (id, uri, username, domain) VALUES (?, 'https://far.example/users/other', 'other', 'far.example')",
         OTHER,
@@ -4293,7 +4064,6 @@ describe("a remote account's featured hashtags cost a window of its statuses (RE
       }
     }
     expect(grown).toEqual([]);
-    // Not vacuous: the read counts the newest status, the only one with the hashtag in the window.
     const store = await history(4000, false);
     await runInDurableObject(store, (_instance, state) => learn.run(state.storage.sql, { now: NOW }));
     const read = await runInDurableObject(store, (_instance, state) =>
@@ -4312,8 +4082,6 @@ describe("a streamed notification reads its item, however many notifications the
   const SENDER_BASE = 694000000000000000n;
   const TOKEN = "stream-token";
 
-  // The viewer and another local account, each with `count` notifications from as many remote senders, the viewer's
-  // policy filtering some (every third), and a token of the viewer's.
   async function notified(count: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -4363,7 +4131,6 @@ describe("a streamed notification reads its item, however many notifications the
     return store;
   }
 
-  // The viewer's newest, a middle and the oldest notification shown, and a filtered one.
   async function targets(store: StoreStub): Promise<string[]> {
     return runInDurableObject(store, (_instance, state) => {
       const rows = state.storage.sql
@@ -4396,7 +4163,6 @@ describe("a streamed notification reads its item, however many notifications the
       operation: streamUnit,
       input: unit(fewTargets[i]!),
       manyInput: unit(manyTargets[i]!),
-      // Not vacuous: the shown ones are presented, the filtered one is not.
       shows: (made) =>
         ((made as { payload: { type: string } | null }).payload?.type ?? null) ===
         (name === "filtered" ? null : "follow"),
@@ -4407,7 +4173,6 @@ describe("a streamed notification reads its item, however many notifications the
   it("reads a window of the journal, however long it is and whatever the viewer's history", async () => {
     const journal = async (count: number) => {
       const store = await notified(count);
-      // Every notification journaled, the position at the start.
       await runInDurableObject(store, (_instance, state) => {
         state.storage.sql.exec(
           "INSERT INTO stream_events (kind, subject, created_at) SELECT 'notification', CAST(id AS TEXT), created_at FROM notifications ORDER BY id",
@@ -4418,7 +4183,7 @@ describe("a streamed notification reads its item, however many notifications the
     const few = await journal(100);
     const many = await journal(2000);
     const scan = { limit: 64 };
-    // The scan, and the upgrade's and the turn's token checks, which read the journal's head: each accepts the token.
+    // The upgrade's and the turn's token checks read the journal's head.
     const reads: GrownRead[] = [
       {
         name: "scan",
@@ -4445,7 +4210,6 @@ describe("a streamed notification reads its item, however many notifications the
 
 describe("a streamed status reads its item, however large the viewer's home and others' data (RES-7)", () => {
   const VIEWER_ID = "695000000000000000";
-  // A followed author, an unfollowed author who mentions the viewer, and an unfollowed author of followed-hashtag posts.
   const AUTHOR_ID = "695000000000000001";
   const MENTIONER_ID = "695000000000000002";
   const TAGGER_ID = "695000000000000003";
@@ -4468,11 +4232,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
     boosts: number;
   };
 
-  // The viewer follows the author and `follows` other accounts (each with a status), has an exclusive list of
-  // `exclusive` other accounts, follows #cats and `tags` other hashtags (each with a status), and has `notifications`
-  // mentions from the mentioner. The author has `perAuthor` public statuses, the tagger as many with #cats, the
-  // mentioner as many direct statuses mentioning the viewer; the author's newest is boosted by five followed accounts
-  // and `boosts` unfollowed ones.
   async function home(size: Size): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -4499,7 +4258,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
           name,
         );
       }
-      // Others: the followed accounts, then the exclusive list's members, then the unfollowed boosters.
       const accounts = (base: bigint, count: number, prefix: string) =>
         sql.exec(
           `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 - 1)
@@ -4564,7 +4322,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
         VIEWER_ID,
         MENTIONER_ID,
       );
-      // One status of each other account (followed or listed).
       sql.exec(
         `INSERT INTO statuses (id, uri, account_id, visibility, content, published_at, created_at)
 				SELECT CAST(?1 + CAST(id AS INTEGER) - ?2 AS TEXT), 'https://many.example/objects/' || id, id, 'public',
@@ -4574,7 +4331,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
         String(OTHERS),
         at,
       );
-      // The hashtags: #cats and `tags` others, each of the others with a status of a followed account.
       sql.exec("INSERT INTO tag_follows (account_id, name) VALUES (?, 'cats')", VIEWER_ID);
       for (let t = 0; t < size.tags; t++) {
         sql.exec("INSERT INTO tag_follows (account_id, name) VALUES (?, ?)", VIEWER_ID, `other${t}`);
@@ -4593,7 +4349,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
           `other${t}`,
         );
       }
-      // The author's newest, boosted by five followed accounts and by the unfollowed boosters.
       sql.exec(
         `INSERT INTO statuses (id, uri, account_id, reblog_of_id, visibility, content, published_at, created_at)
 				SELECT CAST(?1 + row_number() OVER (ORDER BY id) AS TEXT), 'https://boost.example/' || id, id, ?2, 'public', '',
@@ -4616,7 +4371,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
     return store;
   }
 
-  // The checks, by name: [kind, status id, the event and streams it must make in the grown world].
   function checks(size: Size): [string, string, string, string, string[]][] {
     const author = (i: number) => String(AUTHOR_STATUSES + BigInt(i));
     return [
@@ -4632,7 +4386,7 @@ describe("a streamed status reads its item, however large the viewer's home and 
         "update",
         ["user"],
       ],
-      // Positioned at it, the oldest is the first of its window (R33's documented window difference).
+      // R33's documented window difference.
       ["the oldest followed-hashtag post", "status", String(TAGGED_STATUSES), "update", ["user"]],
       ["an edit in home", "edit", author(size.perAuthor - 1), "status.update", ["user"]],
       [
@@ -4670,7 +4424,6 @@ describe("a streamed status reads its item, however large the viewer's home and 
       operation: streamUnit,
       input: unit(kind, fewChecks[i]![2]),
       manyInput: unit(kind, subject),
-      // Not vacuous: each check makes what it must.
       shows: (output) => {
         const made = output as { event: string | null; streams: { stream: string }[] };
         return JSON.stringify([made.event, made.streams.map((s) => s.stream)]) === JSON.stringify([event, streams]);
@@ -4690,8 +4443,6 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
 
   type Size = { listeners: number; follows: number; boosts: number };
 
-  // A public status; `listeners` local accounts, each following the same `follows` accounts (one of which boosted the
-  // status) and the author; `boosts` boosts by accounts nobody follows.
   async function captured(size: Size): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -4734,7 +4485,6 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
         at,
         at,
       );
-      // One followed account's boost, and the unfollowed boosters'.
       sql.exec(
         `INSERT INTO statuses (id, uri, account_id, reblog_of_id, visibility, content, published_at, created_at)
 				SELECT CAST(?1 + row_number() OVER (ORDER BY id) AS TEXT), 'https://boost.example/' || id, id, ?2, 'public', '',
@@ -4763,7 +4513,6 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
     const made = await runInDurableObject(store, (_instance, state) =>
       capture.run(state.storage.sql, { listeners: size.listeners }),
     );
-    // Not vacuous: every listener is captured with the followed account's boost, whichever side is read.
     expect(made.map((viewer) => viewer.boosts.length)).toEqual(Array(size.listeners).fill(size.follows > 0 ? 1 : 0));
     return rowsRead({ store }, capture, { listeners: size.listeners });
   }
@@ -4773,14 +4522,11 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
     const followed = await read({ listeners: 4, follows: 1000, boosts: 0 });
     expect(followed).toBeLessThanOrEqual(few + ALLOWANCE);
     const listeners = await read({ listeners: 40, follows: 1000, boosts: 0 });
-    // Each listener more costs the view check and its walk of the status's one boost, not its follows. Every
-    // availability predicate the statements emit also reads the suspend blocks' index once (availableSql, R38), each
-    // occurrence on its own: measured at 2 more rows per listener (432 for 36 listeners, against 360 before it).
+    // Every availability predicate also reads the suspend blocks' index once (availableSql, R38): measured at 2 more rows
+    // per listener.
     expect(listeners - followed).toBeLessThanOrEqual(36 * (ALLOWANCE + 2));
   }, 120_000);
 
-  // A turn reads a delete's units a page at a time: the journal's scan reads no capture row, and a page reads its
-  // viewers' rows only, whether the capture holds 1 viewer or 256 with 40 boosts each.
   it("reads a window of the journal and a page of a delete's units, however dense the captures", async () => {
     const journal = async (viewers: number) => {
       const store = await migratedStore();
@@ -4818,7 +4564,6 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
         name: "page",
         operation: streamDeleteUnits,
         input: page,
-        // A page of 8 viewers, each with its 40 boosts, then the next; the one viewer alone.
         shows: (output, at) => {
           const made = output as { units: unknown[]; next: { account: string } | null };
           return at === "few"
@@ -4834,7 +4579,6 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
     const within = await read({ listeners: 4, follows: 10, boosts: CAPTURE_BOOST_SCAN - 1 });
     const past = await read({ listeners: 4, follows: 10, boosts: CAPTURE_BOOST_SCAN });
     const far = await read({ listeners: 4, follows: 10, boosts: 10 * CAPTURE_BOOST_SCAN });
-    // Within the scan, each listener walks the boosts once; past it, the scan and the follows.
     expect(within).toBeLessThanOrEqual(5 * (CAPTURE_BOOST_SCAN + ALLOWANCE));
     // Per listener: its view check and its follows (ten and the author).
     expect(past).toBeLessThanOrEqual(CAPTURE_BOOST_SCAN + 1 + 4 * (11 + 2 * ALLOWANCE));
@@ -4842,10 +4586,6 @@ describe("R32: a delete's capture reads the smaller of the status's boosts and e
   }, 120_000);
 });
 
-// The `list` and `direct` streams' reads: a list's check (listStatus, narrowed to the status's author), a delete's
-// capture of the lists, the ownership check of a subscription, and the conversation reads (the owner's newest changes,
-// a conversation's unit) read the same rows however long the members' histories, however large the list and however
-// many conversations the owner has.
 describe("streamed lists and conversations read their items, however large the list and the owner's history (RES-7)", () => {
   const VIEWER_ID = "665000000000000000";
   const AUTHOR_ID = "665000000000000001";
@@ -4858,9 +4598,6 @@ describe("streamed lists and conversations read their items, however large the l
 
   type Size = { perAuthor: number; members: number; conversations: number };
 
-  // The viewer follows the author and `members` other accounts (each with a status), all in its list LIST_ID, and
-  // listens on the list; the author has `perAuthor` public statuses; the viewer has `conversations` conversations, each
-  // with its own direct status and change sequence, and its mark at the highest.
   async function world(size: Size): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -4962,7 +4699,6 @@ describe("streamed lists and conversations read their items, however large the l
       )
     ).id;
 
-  // The reads, by name: [operation, input, what it must return in the grown world].
   async function reads(
     store: StoreStub,
     size: Size,
@@ -5004,7 +4740,6 @@ describe("streamed lists and conversations read their items, however large the l
     ];
   }
 
-  // What a read returned, reduced to what `reads` names.
   function summary(result: unknown): unknown {
     if (Array.isArray(result)) {
       return result.length;
@@ -5027,7 +4762,6 @@ describe("streamed lists and conversations read their items, however large the l
       operation,
       input: fewReads[i]![2],
       manyInput,
-      // Not vacuous: each read returns what it must.
       shows: (output, at) =>
         JSON.stringify(summary(output)) === JSON.stringify(at === "few" ? fewReads[i]![3] : expected),
     }));
@@ -5043,7 +4777,6 @@ describe("streamed lists and conversations read their items, however large the l
       const store = await world(size);
       const statusId = String(AUTHOR_STATUSES + BigInt(size.perAuthor - 1));
       const rows = await rowsRead({ store }, capture, { statusId });
-      // Not vacuous: the viewer is captured with the list.
       expect(
         await runInDurableObject(store, (_instance, state) =>
           state.storage.sql.exec("SELECT lists FROM stream_delete_viewers").toArray(),
@@ -5053,7 +4786,7 @@ describe("streamed lists and conversations read their items, however large the l
     };
     const few = await measure({ perAuthor: 20, members: 10, conversations: 20 });
     const many = await measure({ perAuthor: 2000, members: 1000, conversations: 20 });
-    // The capture's view check reads the viewer's follows of the boosters (none here) and its list read is narrowed.
+    // The capture's view check reads the viewer's follows of the boosters (none here).
     expect(many).toBeLessThanOrEqual(few + ALLOWANCE);
   }, 120_000);
 });
@@ -5071,7 +4804,7 @@ describe("streamed public and hashtag statuses read their items, however large t
   const MEDIA_STATUS = "799000000000000000";
   const MENTION_STATUS = "799000000000000001";
   const TOKEN = "stream-feeds-token";
-  // Every feed a socket may subscribe to with the world's hashtag, as the hub passes them (sorted).
+  // As the hub passes them (sorted).
   const FEEDS = [
     "hashtag:cats",
     "hashtag:local:cats",
@@ -5085,9 +4818,6 @@ describe("streamed public and hashtag statuses read their items, however large t
 
   type Size = { perAuthor: number; others: number; filtered: number };
 
-  // A remote author with `perAuthor` public #cats statuses; `others` remote accounts with one each; `filtered` remote
-  // accounts the viewer blocks, mutes or domain-blocks (a third each), with one each, all newer than the checked ones;
-  // a local account's public #cats status with media, and another mentioning an account the viewer mutes.
   async function world(size: Size): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -5166,7 +4896,6 @@ describe("streamed public and hashtag statuses read their items, however large t
         MUTED_ID,
       );
       sql.exec("INSERT INTO mutes (account_id, target_account_id) VALUES (?, ?)", VIEWER_ID, MUTED_ID);
-      // The filtered accounts: blocked, muted and domain-blocked, a third each.
       sql.exec(
         `INSERT INTO blocks (account_id, target_account_id) SELECT ?1, id FROM accounts WHERE id GLOB '6992*' AND CAST(id AS INTEGER) % 3 = 0`,
         VIEWER_ID,
@@ -5191,7 +4920,6 @@ describe("streamed public and hashtag statuses read their items, however large t
     return store;
   }
 
-  // The checks: [name, kind, status id, the event and streams it must make in the grown world].
   function checks(size: Size): [string, string, string, string, string[]][] {
     const author = (i: number) => String(AUTHOR_STATUSES + BigInt(i));
     const remote = ["hashtag:cats", "public", "public:remote"];
@@ -5230,7 +4958,6 @@ describe("streamed public and hashtag statuses read their items, however large t
       operation: streamUnit,
       input: unit(kind, fewChecks[i]![2]),
       manyInput: unit(kind, subject),
-      // Not vacuous: each check makes what it must.
       shows: (output) => {
         const made = output as { event: string | null; streams: { stream: string }[] };
         return JSON.stringify([made.event, made.streams.map((s) => s.stream)]) === JSON.stringify([event, streams]);
@@ -5253,7 +4980,6 @@ describe("streamed public and hashtag statuses read their items, however large t
         );
       });
       const rows = await rowsRead({ store }, capture, { statusId: MEDIA_STATUS });
-      // Not vacuous: the tombstone and the feed's listener are captured.
       expect(
         await runInDurableObject(store, (_instance, state) =>
           state.storage.sql
@@ -5271,12 +4997,8 @@ describe("streamed public and hashtag statuses read their items, however large t
   }, 120_000);
 });
 
-// The admin's list of reports (R37, GET /api/v1/admin/reports) reads one index range per filter, in id order: the
-// unresolved reports through reports_state, a reporter's through reports_account_state, a reported account's through
-// reports_target_state, and one reporter's of one account through reports_pair_state. Each case holds FEW matching
-// reports, spread among `bulk` that do not match (the other state, other reporters, other accounts: with remote
-// reporters, any number of them may report the account), and reads the same rows on the newest, a middle and the final
-// page with 20 or 2,000 of them.
+// R37: one index range per filter (reports_state, reports_account_state, reports_target_state, reports_pair_state).
+// Remote reporters may report an account any number of times.
 describe("the admin's report list reads a page, however many reports do not match (RES-7)", () => {
   const ADMIN_ID = "680000000000000000";
   const A = "680000000000000001";
@@ -5335,7 +5057,6 @@ describe("the admin's report list reads a page, however many reports do not matc
     },
   ];
 
-  // The FEW matching reports, each after `bulk / FEW` that do not match, in id order; each names the target's status.
   async function reports(c: Case, bulk: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -5407,7 +5128,7 @@ describe("the admin's report list reads a page, however many reports do not matc
     for (const c of CASES) {
       const few = await reports(c, 20 * FEW);
       const many = await reports(c, 2000 * FEW);
-      // The pages of each store, following next: the cursors strictly decrease, and only the last page is short.
+      // The cursors strictly decrease, and only the last page is short.
       const walk = async (store: StoreStub) => {
         const inputs: unknown[] = [];
         let maxId: string | undefined;
@@ -5455,13 +5176,7 @@ describe("the admin's report list reads a page, however many reports do not matc
   }, 300_000);
 });
 
-// The admin's list of accounts (R37, GET /api/v{1,2}/admin/accounts): the first rule of the filter drives
-// the read. The local accounts (origin=local, email, staff or roles) are an operator-sized set; a username, display
-// name or domain search reads one index range of at most ADMIN_ACCOUNT_CANDIDATES candidates; status=suspended reads
-// the suspended local accounts and the accounts_deleted range in id order; anything else walks the primary key, newest
-// first, skipping only local accounts (remote) or unavailable ones (active). Each case holds the same matches among 20
-// or 2,000 times as many accounts that do not match (or, for the walks, that all match), and reads the same rows on
-// the newest page, a middle one and the final one.
+// R37: the first rule of the filter drives the read; a search reads at most ADMIN_ACCOUNT_CANDIDATES candidates.
 describe("the admin's account list reads a page, however many accounts do not match (RES-7)", () => {
   const ADMIN_ID = "690000000000000000";
   const ADMIN_TOKEN = "admin-accounts-token";
@@ -5479,10 +5194,8 @@ describe("the admin's account list reads a page, however many accounts do not ma
     invitedBy: null,
   };
 
-  // An account kind: a username (and display name) prefix, a domain (null: local), whether its deletion started, and
-  // whether the instance suspended it (R38).
+  // R38.
   type Kind = { username: string; domain: string | null; display: string; deleted?: boolean; suspended?: boolean };
-  // `matching` selects the case's matches in SQL over `accounts a LEFT JOIN local_accounts l`.
   type Case = { name: string; filter: Partial<AdminAccountFilter>; match: Kind; bulk: Kind[]; matching: string };
 
   const remote = (username: string, domain = "far.example", display = "Bulk"): Kind => ({ username, domain, display });
@@ -5579,7 +5292,7 @@ describe("the admin's account list reads a page, however many accounts do not ma
       bulk: [remote("r")],
       matching: "a.deleted_at IS NULL AND a.suspended_at IS NULL AND l.suspended_at IS NULL",
     },
-    // The active walk among many remote accounts the instance suspended (R38).
+    // R38.
     {
       name: "status=active among suspended remote accounts",
       filter: { status: "active" },
@@ -5587,7 +5300,6 @@ describe("the admin's account list reads a page, however many accounts do not ma
       bulk: [{ ...remote("held"), suspended: true }],
       matching: "a.deleted_at IS NULL AND a.suspended_at IS NULL AND l.suspended_at IS NULL",
     },
-    // The active walks among many remote accounts whose deletion has started (awaiting their purge).
     {
       name: "status=active among accounts being deleted",
       filter: { status: "active" },
@@ -5604,8 +5316,6 @@ describe("the admin's account list reads a page, however many accounts do not ma
     },
   ];
 
-  // The admin, then `few` accounts of the matching kind among `bulk` of the other kinds: each match after bulk / few of
-  // them in id order (interleaved), or all of them first.
   async function accountsStore(
     c: Pick<Case, "match" | "bulk">,
     bulk: number,
@@ -5695,7 +5405,6 @@ describe("the admin's account list reads a page, however many accounts do not ma
     for (const c of CASES) {
       const few = await accountsStore(c, 20 * FEW);
       const many = await accountsStore(c, 2000 * FEW);
-      // The few store's pages, following next: full until the last, the cursor strictly decreasing.
       const all = await matchIds(few, c.matching);
       const walked: string[] = [];
       let maxId: string | undefined;
@@ -5716,7 +5425,6 @@ describe("the admin's account list reads a page, however many accounts do not ma
         maxId = page.oldest!;
       }
       expect(walked, c.name).toEqual(all);
-      // The newest, a middle and the final page of each store: the expected accounts, and the same rows read.
       const ids = { few: all, many: await matchIds(many, c.matching) };
       const cursorsOf = (of: string[]) =>
         of.length < 5 ? [undefined] : [undefined, of[Math.floor(of.length / 2)], of.at(-5)];
@@ -5767,12 +5475,8 @@ describe("the admin's account list reads a page, however many accounts do not ma
   }, 120_000);
 });
 
-// Received quotes (src/domain/quotes.ts) carry their verification work in their rows, and a stamp's Delete names them
-// by its URI: both are counts others control (any server may send quotes, and may name any stamp in them). A job
-// round's claim seeks the due work through quotes_due and takes QUOTE_ROUND; a stamp's Delete, revoking or (relayed
-// without the author's proof) checking again, seeks the quotes of its author's statuses through quotes_approval and
-// never reads the quotes of others naming the same stamp; a status stored links at most MAX_LINKED_QUOTES of the
-// unresolved quotes naming it; a quote's work reads its own row and its quoted status, however often that is quoted.
+// Others control how many quotes name a stamp: claims seek quotes_due, a Delete seeks quotes_approval, and a stored
+// status links at most MAX_LINKED_QUOTES.
 describe("received quotes cost their work a bounded read (RES-7)", () => {
   const CAROL = "970000000000000001";
   const DAN = "970000000000000002";
@@ -5786,9 +5490,6 @@ describe("received quotes cost their work a bounded read (RES-7)", () => {
   const QUOTING_BASE = 973000000000000000n;
   const FIRST = String(QUOTING_BASE);
 
-  // carol's status, quoted by bob three times naming carol's stamp (the first accepted: the quotes the Delete is about),
-  // and `count` more quotes by bob of each kind: of dan's status naming the same stamp, of carol's naming no stamp,
-  // with work due, with work held by a round's lease, and unresolved, naming the uri of carol's status stored later.
   async function quoted(count: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -5894,7 +5595,6 @@ describe("received quotes cost their work a bounded read (RES-7)", () => {
       }));
     }
     expect(grown).toEqual([]);
-    // Not vacuous: each did its work on the rows that concern it, and only those.
     expect(outputs.claim!.output).toMatchObject({ ids: expect.any(Array), more: true });
     expect((outputs.claim!.output as { ids: string[] }).ids).toHaveLength(QUOTE_ROUND);
     expect(outputs.revoke!.states).toEqual([
@@ -5908,7 +5608,7 @@ describe("received quotes cost their work a bounded read (RES-7)", () => {
   }, 120_000);
 });
 
-// Quotes shown and listed (R35): the account rows, a viewer token and the quote rows each case needs.
+// R35.
 function quoteWorld(sql: SqlStorage, viewer: string, token: string, remotes: readonly [string, string][]): void {
   sql.exec(
     "INSERT INTO accounts (id, uri, username) VALUES (?, 'https://kopje.test/ap/users/viewer', 'viewer')",
@@ -5937,7 +5637,6 @@ function quoteWorld(sql: SqlStorage, viewer: string, token: string, remotes: rea
   );
 }
 
-// Statuses (id, author, visibility) and the quotes they make (quoting status, quoted status, state), in two statements.
 function quoteRows(
   sql: SqlStorage,
   statuses: readonly { id: string; author: string }[],
@@ -5960,8 +5659,7 @@ function quoteRows(
   );
 }
 
-// A page of statuses shows each one's quote and the quoted status one level deep (status-presenter.ts): two reads of
-// quote rows by the page's ids, never the quoted status's own quotes or the chain it starts.
+// status-presenter.ts: two reads of quote rows by the page's ids, never the chain a quote starts.
 describe("statuses with quotes are presented from their quote rows (RES-7)", () => {
   const VIEWER = "980000000000000000";
   const AUTHOR = "980000000000000001";
@@ -5973,8 +5671,6 @@ describe("statuses with quotes are presented from their quote rows (RES-7)", () 
   const chain = (i: number) => String(983000000000000000n + BigInt(i));
   const other = (i: number) => String(984000000000000000n + BigInt(i));
 
-  // AUTHOR's 20 statuses each quote TARGET, which `quoted` statuses quote in all, and which quotes the first status of
-  // a chain `depth` long, all accepted.
   async function quoting(quoted: number, depth: number): Promise<StoreStub> {
     const store = await migratedStore();
     await runInDurableObject(store, (_instance, state) => {
@@ -6019,7 +5715,6 @@ describe("statuses with quotes are presented from their quote rows (RES-7)", () 
       present: PRESENT,
     };
     const one = { credential, id: page(0), now: NOW, present: PRESENT };
-    // Not vacuous: each status shows the quoted status with its count and, as a ShallowQuote, the chain's first.
     const showsQuote = (status: { quote?: unknown }, at: "few" | "many") => {
       expect(status.quote).toMatchObject({
         state: "accepted",
@@ -6056,10 +5751,7 @@ describe("statuses with quotes are presented from their quote rows (RES-7)", () 
   }, 120_000);
 });
 
-// The quotes list reads one window of a status's accepted quotes from its cursor (quotes_accepted, migration
-// 0036_quotes_list) and applies the rule to that window only (statuses.ts statusQuotes): the same rows however many
-// quotes the status has in any state, and however many of them the viewer may not list, which cost a request at most
-// the window and empty pages whose next link moves on by it.
+// quotes_accepted (migration 0036_quotes_list).
 describe("the quotes list reads a window, however many quotes a status has (RES-7)", () => {
   const VIEWER = "985000000000000000";
   const QUOTED_AUTHOR = "985000000000000001";
@@ -6071,8 +5763,6 @@ describe("the quotes list reads a window, however many quotes a status has (RES-
   const credential = { tokenHash: TOKEN, scope: "read", now: NOW } as const;
   const input = (page: PageQuery) => ({ credential, id: TARGET, page, now: NOW, present: PRESENT });
 
-  // TARGET's quotes, by quoting status id in order, each by QUOTER (listed), by BLOCKED (whom the viewer blocks), or in
-  // another state than accepted.
   async function quoted(
     kinds: readonly ("listed" | "blocked" | "pending" | "rejected" | "revoked")[],
   ): Promise<StoreStub> {
@@ -6114,7 +5804,6 @@ describe("the quotes list reads a window, however many quotes a status has (RES-
   }
 
   it("reads the same rows with 20 or 2,000 listed quotes and 2,000 in other states, on the newest, a middle and the oldest page", async () => {
-    // Listed quotes every third id, the other states between them, then the rest of the other states beyond them.
     const layout = (listed: number) =>
       Array.from({ length: Math.max(3 * listed, 3000) }, (_, i) =>
         i % 3 === 0 && i / 3 < listed ? "listed" : (["pending", "rejected", "revoked"] as const)[i % 3]!,
@@ -6140,7 +5829,7 @@ describe("the quotes list reads a window, however many quotes a status has (RES-
     let cursor: PageQuery = PAGE;
     for (let request = 1; request <= 3; request++) {
       const shownPage = await list(many, cursor);
-      // Empty, with the window's bounds: the next page starts below the window's oldest candidate.
+      // The next page starts below the window's oldest candidate.
       expect(shownPage).toEqual({
         items: [],
         newest: quoting(2000 - 1 - (request - 1) * 20),
@@ -6153,7 +5842,7 @@ describe("the quotes list reads a window, however many quotes a status has (RES-
       );
       cursor = { ...PAGE, maxId: shownPage.oldest ?? undefined };
     }
-    // The quoted author lists them all (R2): the window's quotes.
+    // R2: the quoted author lists them all.
     await runInDurableObject(many, (_instance, state) => {
       state.storage.sql.exec("UPDATE statuses SET account_id = ? WHERE id = ?", VIEWER, TARGET);
     });
@@ -6176,8 +5865,7 @@ describe("the quotes list reads a window, however many quotes a status has (RES-
     }
     expect(found).toEqual([quoting(0)]);
     expect(requests).toBe(1000 / PAGE.limit + 1);
-    // Each request reads at most what the first does, but the last, which presents the listed quote: at most what
-    // listing that quote alone reads (a window of one, the quote and its accounts' feature_approval presented).
+    // The last presents the listed quote: at most what listing that quote alone reads.
     const alone = await quoted(["listed"]);
     const presenting = await rowsRead({ store: alone }, statusQuotes, input(PAGE));
     expect(Math.max(...reads.slice(0, -1))).toBeLessThanOrEqual((reads[0] ?? 0) + ALLOWANCE);
