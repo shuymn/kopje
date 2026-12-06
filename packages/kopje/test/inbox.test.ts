@@ -56,9 +56,7 @@ import {
 } from "./key-forms-helpers";
 import { moveActivity, updated } from "./move-helpers";
 
-// Inbound activities about actors and relationships, end to end through the app: signed requests from synthetic
-// Mastodon- and Misskey-shaped servers, the Store's effects, and the threat model's inbound negative cases. Test names
-// cite the invariants (docs/threat-model.md).
+// Test names cite the invariants (docs/threat-model.md).
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const ALICE = "111111111111111111";
@@ -122,14 +120,12 @@ const counts = async (store: StoreStub, id: string) =>
     )
   )[0];
 
-// What loggedRefusals gives for an activity in one actor's name signed by another remote actor that owns its key, a
-// relay Kopje does not apply: 202 and one relay-not-applied line (inbound.ts relayed).
+// A relay Kopje does not apply (inbound.ts relayed).
 const RELAY_NOT_APPLIED = {
   status: 202,
   refused: [[{ event: "kopje.inbox.refused", status: 202, reason: "relay-not-applied" }]],
 };
 
-// Nothing at all changed in the tables an activity writes.
 async function untouched(store: StoreStub): Promise<void> {
   for (const table of ["follows", "blocks", "notifications", "outbound_activities", "inbound_retractions", "mutes"]) {
     expect(await sql(store, `SELECT * FROM ${table}`), table).toEqual([]);
@@ -137,9 +133,8 @@ async function untouched(store: StoreStub): Promise<void> {
   expect(await sql(store, "SELECT uri FROM accounts WHERE domain IS NOT NULL")).toEqual([]);
 }
 
-// RFC 9421 signatures of a POST that leave out a component Mastodon 4.7 requires (ID-1), or cover it only with
-// parameters (which Mastodon 4.7 compares as part of the name), and the one Mastodon 4.7 makes itself (Request#sign!:
-// @method, @target-uri and, with a body, content-digest).
+// ID-1: Mastodon 4.7 requires these components and compares parameters as part of the name; Request#sign! covers
+// @method, @target-uri and, with a body, content-digest.
 const UNDER_COVERED: [string, NonNullable<SignOptions["rfc9421"]>][] = [
   ["content-digest", { components: ["@method", "@target-uri"], digest: false }],
   ["@method", { components: ["@target-uri"] }],
@@ -164,8 +159,7 @@ const UNDER_COVERED: [string, NonNullable<SignOptions["rfc9421"]>][] = [
 ];
 const MASTODON_47 = { components: ["@method", "@target-uri"] };
 
-// A POST of `activity` to /inbox with a draft-cavage signature by `actor` over exactly `names` (Fedify's signer always
-// covers (request-target), host, date and, with a body, digest), at NOW.
+// Fedify's signer always covers (request-target), host, date and, with a body, digest.
 async function cavageInit(actor: TestActor, activity: unknown, names: string[]): Promise<RequestInit> {
   const body = JSON.stringify(activity);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
@@ -191,8 +185,7 @@ async function cavageInit(actor: TestActor, activity: unknown, names: string[]):
   return { method: "POST", headers, body };
 }
 
-// What Fedify alone answers for a request to /inbox, against the actor's document: a refusal of a request it verifies
-// is Kopje's.
+// A refusal of a request Fedify alone verifies is Kopje's.
 function fedifyAlone(actor: TestActor, init: RequestInit) {
   return verifyRequestDetailed(new Request(`${LOCAL}/inbox`, init), {
     documentLoader: (url) => Promise.resolve({ contextUrl: null, documentUrl: url, document: actor.document }),
@@ -200,7 +193,6 @@ function fedifyAlone(actor: TestActor, init: RequestInit) {
   });
 }
 
-// Our pending follow of a remote actor, as the follow API leaves it.
 async function ourFollow(t: Setup, remote: TestActor, follower = ALICE): Promise<string> {
   await t.post(remote, follow(remote, DAVE_URI));
   const id = (await accountId(t.store, remote.uri))!;
@@ -334,7 +326,7 @@ describe("Follow of a local account (Mastodon and Misskey)", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     expect(await t.post(bob, follow(bob), { path: "/ap/users/alice/inbox" })).toBe(202);
-    // The handle's WebFinger confirmation is unsigned, as Mastodon's (federation/resolve.ts confirmHandle).
+    // Unsigned, as Mastodon's.
     expect(t.web.fetched.map((url, i) => [url, t.web.signers[i]])).toEqual([
       [bob.uri, `${ALICE_URI}#main-key`],
       [webfingerUrl("bob", "mastodon.example"), "unsigned"],
@@ -383,7 +375,7 @@ describe("Undo, Accept and Reject (Mastodon and Misskey)", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const bobId = await ourFollow(t, bob);
-    // An id-less row, as a migration leaves one, requested long before: the Accept dates it (accept.rb:27-34).
+    // An id-less row, as a migration leaves one: the Accept dates it (accept.rb:27-34).
     await sql(t.store, "UPDATE follows SET created_at = '2026-01-01T00:00:00.000Z' WHERE target_account_id = ?", bobId);
     const mastodonAccept = {
       "@context": AS,
@@ -427,7 +419,7 @@ describe("Undo, Accept and Reject (Mastodon and Misskey)", () => {
     expect((await follows(t.store)).filter((f) => f.target_account_id === bobId)).toEqual([]);
   });
 
-  // Mastodon's Accept and Reject look our follow up by the object's id before its type (accept.rb:5, reject.rb:5-7).
+  // Mastodon's accept.rb:5, reject.rb:5-7.
   it("accepts and removes our follow by its id, whatever type the embedded object gives, as Mastodon does", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -465,8 +457,6 @@ describe("Undo, Accept and Reject (Mastodon and Misskey)", () => {
     expect((await follows(t.store)).find((f) => f.target_account_id === bobId)?.state).toBe("accepted");
   });
 
-  // Mastodon's Accept and Reject seek our follow by the object's id before reading the object as a quote request's
-  // answer, or by any other member it gives.
   it("takes an answer naming our follow's id as answering it, whatever the object reads as", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -555,7 +545,6 @@ describe("Update and Delete of an actor", () => {
     expect(await notifications(t.store)).toEqual([]);
     expect(await counts(t.store, ALICE)).toEqual({ followers_count: 0, following_count: 0 });
 
-    // The actor comes back (its key served again): a Follow is ignored while the retraction lasts.
     t.web.serve(bob.uri, bob.document);
     expect(await t.post(bob, follow(bob))).toBe(202);
     expect(await follows(t.store)).toEqual([]);
@@ -587,7 +576,7 @@ describe("Update and Delete of an actor", () => {
     t.web.fail(bob.uri, 410);
     const deletion = { "@context": AS, id: `${bob.uri}#delete`, type: "Delete", actor: bob.uri, object: bob.uri };
     expect(await t.post(bob, deletion)).toBe(202);
-    // One batch writes at most PURGE_BATCH rows in all (relationships first, then statuses).
+    // One batch writes at most PURGE_BATCH rows in all.
     const left = (await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM statuses"))[0]!.n;
     expect(left).toBeGreaterThanOrEqual(PURGE_BATCH + 1);
     expect(left).toBeLessThan(PURGE_BATCH * 2 + 1);
@@ -699,7 +688,7 @@ describe("Block and Move", () => {
       bob2Id,
       bob2.uri,
     );
-    // More expired mutes than one sweep removes, all older than dave's expired mute of bob2, so it survives the Move's sweep.
+    // More expired mutes than one sweep removes, all older than dave's, so his survives the Move's sweep.
     await sql(
       t.store,
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -801,8 +790,7 @@ describe("ID-1: an inbound activity acts only for its signer", () => {
     await untouched(t.store);
   });
 
-  // Signed by a key another remote actor owns, an activity in bob's name is a relay, which Kopje drops (202, applying
-  // nothing, logged), as Mastodon's inbox answers it.
+  // As Mastodon's inbox answers a relay.
   it("refuses a wrong signer: another server’s key for this actor, dropped as a relay", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -816,7 +804,6 @@ describe("ID-1: an inbound activity acts only for its signer", () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
     const carol = await mastodonActor(t.web, "carol", { key: 2 });
-    // Signed by carol's own key, in bob's name.
     const signed = { keyId: carol.keyId, privateKey: carol.privateKey };
     expect(await loggedRefusals(() => t.post(bob, follow(bob), signed))).toEqual(RELAY_NOT_APPLIED);
     await untouched(t.store);
@@ -892,7 +879,7 @@ describe("ID-1: an inbound activity acts only for its signer", () => {
     await untouched(t.store);
   });
 
-  // Fedify's own rule for draft-cavage signatures; the full set, signed the same way, verifies.
+  // Fedify's own rule for draft-cavage signatures.
   it("refuses a draft-cavage signature without (request-target), date or, with a body, digest with 401", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -934,8 +921,7 @@ describe("ID-1: an inbound activity acts only for its signer", () => {
     // Fedify's default covers @method, @target-uri, @authority, host, date and content-digest.
     expect(await t.post(bob, follow(bob, DAVE_URI), { rfc9421: {} })).toBe(202);
     expect(await follows(t.store)).toHaveLength(2);
-    // Kopje signs what it sends with draft-cavage (requestSigner, at the current time), which this rule leaves alone:
-    // the Follow under a new id is applied (Mastodon's fast-forward).
+    // Kopje signs with draft-cavage, which this rule leaves alone; Mastodon fast-forwards a Follow under a new id.
     const live = harness(t.store, {}, BUILD, { keygen: fixtureKeyGen, loader: t.web.loader }, () => Date.now());
     const again = follow(bob);
     const body = JSON.stringify(again);
@@ -1021,9 +1007,7 @@ describe("ID-6: the authorization table, one negative case per row", () => {
     const bob = await mastodonActor(t.web, "bob");
     const carol = await mastodonActor(t.web, "carol", { key: 2 });
     const flag = (actor: TestActor, object: string) => mastodonFlag(actor, [object], "spam", activityId(MASTODON));
-    // Signed by carol, naming bob as its actor: not bob's, a relay Kopje drops.
     expect(await loggedRefusals(() => t.post(carol, flag(bob, DAVE_URI)))).toEqual(RELAY_NOT_APPLIED);
-    // A remote account that no named status shows replying to a local account is no target.
     expect(await t.post(carol, flag(carol, bob.uri))).toBe(202);
     expect(await sql(t.store, "SELECT * FROM reports")).toEqual([]);
   });
@@ -1111,7 +1095,7 @@ describe("ID-7: replay changes nothing twice", () => {
     await t.post(bob, first);
     await t.post(bob, second);
     expect((await follows(t.store)).map((f) => f.uri)).toEqual([second.id]);
-    // The first Accept, never claimed, is cancelled by the second Follow (cancelFollowAnswers).
+    // cancelFollowAnswers.
     expect((await outbound(t.store)).map((o) => (o.activity.object as { id: string }).id)).toEqual([second.id]);
     expect(await notifications(t.store)).toHaveLength(1);
   });
@@ -1167,11 +1151,9 @@ describe("ID-7: replay changes nothing twice", () => {
       actor: bob.uri,
       object: `${bob.uri}/statuses/1`,
     };
-    // Signed by another actor, a Delete is a relay (a stamp's revocation forwarded, test/quotes.test.ts): without bob's
-    // own proof it is applied to nothing, and records nothing.
+    // A relayed Delete without bob's own proof applies to nothing (test/quotes.test.ts).
     expect(await t.post(bob, deletion, { keyId: carol.keyId, privateKey: carol.privateKey })).toBe(202);
     await untouched(t.store);
-    // Any other type is dropped as a relay.
     const undo = { ...deletion, type: "Undo" };
     const signed = { keyId: carol.keyId, privateKey: carol.privateKey };
     expect(await loggedRefusals(() => t.post(bob, undo, signed))).toEqual(RELAY_NOT_APPLIED);
@@ -1228,7 +1210,7 @@ describe("OPS-1: spooled requests are verified on replay against their spool tim
     const bob = await mastodonActor(t.web, "bob");
     const queue = await spooledFollow(t, bob);
     const message = queue.pending[0]!;
-    // Replayed three hours later: the signature is judged by the spool time.
+    // The signature is judged by the spool time.
     const deps = { ...inboxDeps(() => t.store, t.web.loader), now: () => NOW + 3 * 60 * 60 * 1000 };
     queue.pending.push({ ...message, id: "duplicate" });
     await queue.deliver((batch) => handleQueue(batch, { ...t.env, MAINTENANCE: "off" } as Env, deps));
@@ -1255,9 +1237,7 @@ describe("OPS-1: spooled requests are verified on replay against their spool tim
     await untouched(t.store);
   });
 
-  // A Mastodon 4.7 author proof's expires is judged at the spool time too (ID-1): bob's public status, held through
-  // alice's follow and boosted by her, and his Delete, its signature expiring at NOW + 1 h, spooled by `signer` (bob
-  // himself, or dan relaying it) at `at` and replayed at NOW + 3 h.
+  // ID-1: a Mastodon 4.7 author proof's expires is judged at the spool time too.
   const HOUR = 60 * 60 * 1000;
   async function spooledDelete(by: "author" | "relay", at: number) {
     const t: StatusSetup = await statusSetup();
@@ -1297,14 +1277,12 @@ describe("OPS-1: spooled requests are verified on replay against their spool tim
   }
 
   it("judges a relayed author proof's expires against the spool time", async () => {
-    // Spooled before expires: applied as bob's own Delete. Spooled after it (its HTTP signature dated then): dropped
-    // because its author proof expired, so the relay changes nothing.
     expect(await spooledDelete("relay", NOW)).toMatchObject({ held: false });
     expect(await spooledDelete("relay", NOW + 2 * HOUR)).toEqual({ held: true, forwards: 0 });
   });
 
   it("judges an author's own proof's expires against the spool time, forwarding only when it held then", async () => {
-    // The forward is recorded in the request (inbox.ts recordForwards), staged by the job.
+    // inbox.ts recordForwards.
     expect(await spooledDelete("author", NOW)).toEqual({ held: false, forwards: 1 });
     expect(await spooledDelete("author", NOW + 2 * HOUR)).toEqual({ held: false, forwards: 0 });
   });
@@ -1397,13 +1375,11 @@ describe("OPS-1: spooled requests are verified on replay against their spool tim
   });
 });
 
-// List members leave with the follow, whatever ends it (migration 0007_list_members); a Move carries them to the
-// target (FollowMigrationService#migrate_list_accounts!).
+// Migration 0007_list_members; a Move carries them (Mastodon's FollowMigrationService#migrate_list_accounts!).
 describe("list members and inbound activities", () => {
   const LIST = "800000000000000001";
   const OTHER_LIST = "800000000000000002";
 
-  // Alice's lists: LIST holds alice herself and the accounts, OTHER_LIST is dave's and holds them too.
   async function lists(t: Setup, members: string[]): Promise<void> {
     await sql(
       t.store,
@@ -1486,7 +1462,7 @@ describe("list members and inbound activities", () => {
       bob2Id,
       bob2.uri,
     );
-    // Alice blocks the target: FollowService refuses, so Mastodon's UnfollowService never runs for her.
+    // FollowService refuses, so Mastodon's UnfollowService never runs for her.
     await sql(t.store, "INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", ALICE, bob2Id);
     const move = {
       "@context": AS,
@@ -1550,7 +1526,7 @@ describe("list members and inbound activities", () => {
   });
 });
 
-// An endorsement goes with our follow, whatever inbound activity ends it (migration 0014_account_notes_and_pins).
+// Migration 0014_account_notes_and_pins.
 describe("endorsements and inbound activities", () => {
   const pins = (t: Setup) =>
     sql<{ account_id: string; target_account_id: string }>(
@@ -1634,8 +1610,7 @@ describe("endorsements and inbound activities", () => {
   });
 });
 
-// Mastodon's follow limit applies to the follow API only: a remote Accept (FollowRequest#authorize!) and a Move's
-// follower transfer (FollowMigrationService) bypass it, so they go through for a follower past it.
+// Mastodon's FollowRequest#authorize! and FollowMigrationService bypass the follow limit.
 describe("the follow limit and inbound activities", () => {
   const MANY = { direction: "following", domain: "many.example", base: 700_000_000_000_000_000 } as const;
 
@@ -1675,7 +1650,6 @@ describe("the follow limit and inbound activities", () => {
     };
     expect(await t.post(bob, move)).toBe(202);
     const bob2Id = (await accountId(t.store, bob2.uri))!;
-    // The source is unfollowed and the target requested, though the request is past the limit.
     const moved = (await follows(t.store)).filter(
       (f) => f.account_id === ALICE && (f.target_account_id === bobId || f.target_account_id === bob2Id),
     );
@@ -1683,9 +1657,7 @@ describe("the follow limit and inbound activities", () => {
   });
 });
 
-// Account#moved_to_account (migration 0060_account_moves), as the latest of two writes leaves it: every stored actor
-// document sets or clears it from its movedTo, and a verified Move sets it when it is first processed (move.rb:18). A
-// replay of a known Move writes nothing.
+// Migration 0060_account_moves; Mastodon's move.rb:18 sets it when a verified Move is first processed.
 describe("account moves", () => {
   const movedTo = (store: StoreStub, uri: string) =>
     sql<{ moved: string | null }>(
@@ -1703,14 +1675,11 @@ describe("account moves", () => {
     await t.post(bob, follow(bob, DAVE_URI));
     await updated(t, bob, { ...bob.document, movedTo: carol.uri }, 1);
     expect(await movedTo(t.store, bob.uri)).toBe(carol.uri);
-    // One naming an account Kopje does not hold clears it at once; the collection sync may fetch that account later
-    // (test/collection-move-fetch.test.ts).
+    // The collection sync may fetch that account later (test/collection-move-fetch.test.ts).
     await updated(t, bob, { ...bob.document, movedTo: `${MASTODON}/users/unknown` }, 2);
     expect(await movedTo(t.store, bob.uri)).toBeNull();
     await updated(t, bob, { ...bob.document, movedTo: bob.uri }, 3);
     expect(await movedTo(t.store, bob.uri)).toBeNull();
-    // Named as an array or an object with an id: the first value and the id are read (collection-requests.ts
-    // namedMove).
     for (const [n, document] of [
       [4, { ...bob.document, movedTo: [carol.uri] }],
       [5, { ...bob.document, movedTo: { id: carol.uri } }],
@@ -1720,21 +1689,18 @@ describe("account moves", () => {
       await updated(t, bob, document, n);
       expect(await movedTo(t.store, bob.uri), String(n)).toBe(carol.uri);
     }
-    // Spelled as the expanded property, it is not read, as Mastodon reads only `movedTo` (collection-requests.ts
-    // namedMove).
+    // Mastodon reads only `movedTo`.
     const { movedTo: _literal, ...unmoved } = bob.document;
     await updated(t, bob, { ...unmoved, "https://www.w3.org/ns/activitystreams#movedTo": { "@id": carol.uri } }, 6);
     expect(await movedTo(t.store, bob.uri)).toBeNull();
     await updated(t, bob, bob.document, 7);
     expect(await movedTo(t.store, bob.uri)).toBeNull();
-    // An account being purged is not named.
     await sql(t.store, "UPDATE accounts SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE uri = ?", carol.uri);
     await updated(t, bob, { ...bob.document, movedTo: carol.uri }, 8);
     expect(await movedTo(t.store, bob.uri)).toBeNull();
   });
 
-  // ID-4: the literal member as an absolute URI, and the stored account whose actor id is that URI without its
-  // fragment, as Mastodon reads `@json['movedTo']` and looks it up (docs/mastodon-deviations.md).
+  // ID-4: Mastodon reads `@json['movedTo']` and looks it up without the fragment (docs/mastodon-deviations.md).
   it("resolves the literal movedTo to the stored account it names, without the fragment", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1744,8 +1710,6 @@ describe("account moves", () => {
     for (const actor of [carol, erin, frank, bob]) {
       await t.post(actor, follow(actor, DAVE_URI));
     }
-    // Rows that the relative and empty spellings, read against bob's id, would name, and one whose actor id carries a
-    // fragment.
     const fragmented = `${MASTODON}/users/x#main`;
     await sql(t.store, "UPDATE accounts SET uri = ? WHERE uri = ?", `${MASTODON}/users/`, erin.uri);
     await sql(t.store, "UPDATE accounts SET uri = ? WHERE uri = ?", fragmented, frank.uri);
@@ -1767,9 +1731,7 @@ describe("account moves", () => {
     }
   });
 
-  // A move stored from an earlier reading of the same document is recomputed when it is stored again, as every store
-  // sets or clears the move: a relative or `@id` movedTo stops naming an account, and one under a context that maps the
-  // term elsewhere starts to; following (R21) and suggestions (R39) follow the recomputed move.
+  // R21, R39.
   it("recomputes a stored move when the same document is stored again", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -1784,7 +1746,6 @@ describe("account moves", () => {
       const account = await response.json<{ moved?: { id: string } | null }>();
       return Object.hasOwn(account, "moved") ? (account.moved?.id ?? null) : undefined;
     };
-    // alice follows dave, who follows bob, so bob is suggested to alice while he has not moved.
     const alice = await token(t.store, ALICE);
     await sql(
       t.store,
@@ -1799,7 +1760,6 @@ describe("account moves", () => {
       expect(response.status).toBe(200);
       return (await response.json<{ id: string }[]>()).some((account) => account.id === bobId);
     };
-    // The follow's answer; a follow it writes is removed again, so the next case starts unfollowed.
     const followAnswer = async () => {
       const { status } = await t.request(`/api/v1/accounts/${bobId}/follow`, bearer(alice, { method: "POST" }));
       await sql(t.store, "DELETE FROM follows WHERE account_id = ? AND target_account_id = ?", ALICE, bobId);
@@ -1822,7 +1782,6 @@ describe("account moves", () => {
     let n = 0;
     for (const [label, document, earlier, now] of cases) {
       await updated(t, bob, document, ++n);
-      // The move an earlier reading stored for this document.
       await sql(t.store, "UPDATE accounts SET moved_to_account_id = ? WHERE id = ?", earlier, bobId);
       expect(await shown(), label).toBe(earlier ?? undefined);
       await live(earlier, `${label}, before`);
@@ -1876,7 +1835,7 @@ describe("account moves", () => {
     const move = moveActivity(bob, bob2.uri);
     expect(await t.post(bob, move)).toBe(202);
     expect(await movedTo(t.store, bob.uri)).toBe(bob2.uri);
-    // Its document now names none, but the key is cached, so it is not fetched: the replay is the known Move.
+    // The key is cached, so the document is not fetched.
     t.web.serve(bob.uri, bob.document);
     expect(await t.post(bob, move)).toBe(202);
     expect(await movedTo(t.store, bob.uri)).toBe(bob2.uri);
@@ -1892,17 +1851,14 @@ describe("account moves", () => {
     await t.post(bob, follow(bob, DAVE_URI));
     const toBob2 = moveActivity(bob, bob2.uri);
     expect(await t.post(bob, toBob2)).toBe(202);
-    // A replay with a fresh document that names no move clears it; the known Move does not restore it.
     t.web.serve(bob.uri, bob.document);
     await ageKeys(t);
     expect(await t.post(bob, toBob2)).toBe(202);
     expect(await movedTo(t.store, bob.uri)).toBeNull();
-    // A fresh document naming bob2 sets it again.
     t.web.serve(bob.uri, { ...bob.document, movedTo: bob2.uri });
     await ageKeys(t);
     expect(await t.post(bob, toBob2)).toBe(202);
     expect(await movedTo(t.store, bob.uri)).toBe(bob2.uri);
-    // A later Move to bob3, then the earlier one replayed with a cached key: bob3 stays.
     expect(await t.post(bob, moveActivity(bob, bob3.uri, 2))).toBe(202);
     expect(await movedTo(t.store, bob.uri)).toBe(bob3.uri);
     expect(await t.post(bob, toBob2)).toBe(202);
@@ -1923,7 +1879,6 @@ describe("account moves", () => {
       sources,
       bobId,
     );
-    // One more reference, written while the first batch deletes the account's keys, after its clearing step.
     await sql(
       t.store,
       `CREATE TRIGGER test_late_reference AFTER DELETE ON remote_keys BEGIN
@@ -1934,14 +1889,13 @@ describe("account moves", () => {
       t.store,
       "INSERT INTO accounts (id, uri, username, domain) VALUES ('599999999999999999', 'https://s.example/late', 'late', 's.example')",
     );
-    // Its cached profile images' slots go first, two rows each (the slot and the usage row: no object yet).
+    // Two rows each: the slot and the usage row (no object yet).
     const slots = (
       await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM remote_media WHERE account_id = ?", bobId)
     )[0]!.n;
     t.web.fail(bob.uri, 410);
     const deletion = { "@context": AS, id: `${bob.uri}#delete`, type: "Delete", actor: bob.uri, object: bob.uri };
     expect(await t.post(bob, deletion)).toBe(202);
-    // Each later batch as the job runs it: the references left after it, and whether the account row remains.
     const batches: { left: number; kept: boolean; more: boolean }[] = [];
     for (let more = true; more;) {
       const state = await runInDurableObject(t.store, (_instance, state) =>
@@ -1957,8 +1911,6 @@ describe("account moves", () => {
       more = state.more;
       batches.push({ left: state.left, kept: state.kept, more });
     }
-    // After the Delete's own batch, more than PURGE_BATCH were cleared in all only over several batches; the
-    // reference written after the clearing step (in the batch that deletes the keys) kept the row one more batch.
     expect(batches[0]!.left).toBe(sources - PURGE_BATCH + 2 * slots);
     expect(batches.at(-1)).toEqual({ left: 0, kept: false, more: false });
     expect(batches.slice(0, -1).every((batch) => batch.kept)).toBe(true);
@@ -1978,15 +1930,8 @@ describe("account moves", () => {
     }
   });
 
-  // Move admission (moveTargetHeldSql): a target that has itself moved, or whose move is being resolved
-  // (accounts.move_pending: its fresh document names, as its movedTo, a fetchable account Kopje does not hold), is
-  // held, so the job covers no follower (bound '0'), not only R21's refusal of each: the follower keeps the source and
-  // its lists and no Follow or Undo(Follow) is sent (Mastodon's UnfollowFollowWorker rescues FollowService's
-  // NotPermittedError; the pending transfer cannot wait for the collection sync that resolves it). The source's move is
-  // set and blocks and mutes are carried in every case (move_worker.rb:21-22). The Move stores the target's fetched
-  // document first, so whether the target has moved is its literal movedTo's reading (collection-requests.ts
-  // namedMove): a relative one names no account, though carol is stored where it would resolve against the target's id,
-  // and one with a fragment names carol. The control is the target naming no destination.
+  // R21; Mastodon's UnfollowFollowWorker rescues FollowService's NotPermittedError, and move_worker.rb:21-22 carries
+  // blocks and mutes in every case. The pending transfer cannot wait for the collection sync that resolves it.
   it("holds the followers of the source when the Move's target has moved or its move is being resolved", async () => {
     const CAROL = "https://new.example/users/carol";
     const cases: [string, Record<string, unknown>, { moved: string | null; pending: number }][] = [
@@ -2051,9 +1996,6 @@ describe("account moves", () => {
     }
   });
 
-  // Each batch reads the target again: once its move is being resolved or set after the first batch, the next batch
-  // moves no follower and the job ends, so the followers left keep the source. The control stores the target's
-  // document again naming no destination, and the last follower moves.
   it.each([
     ["names no destination", null, MOVE_BATCH + 1],
     ["names an account Kopje does not hold", "https://other.example/users/dest", MOVE_BATCH],
@@ -2100,9 +2042,7 @@ describe("account moves", () => {
     expect(await sql(t.store, "SELECT 1 FROM inbound_jobs WHERE kind = 'move' AND done_at IS NULL")).toEqual([]);
   });
 
-  // The recorded deviation (docs/mastodon-deviations.md, Accounts): the target's destination proves gone after the job
-  // was admitted covering no follower, so the target's move settles with nothing, yet the follower stays on the source;
-  // Mastodon, finding no moved account, would move it to the target.
+  // The recorded deviation (docs/mastodon-deviations.md, Accounts).
   it("keeps the follower on the source when the target's destination then proves gone", async () => {
     const t = await setup();
     const DEST = "https://other.example/users/dest";
@@ -2146,7 +2086,7 @@ describe("account moves", () => {
     t.web.serve(bob2.uri, { ...bob2.document, alsoKnownAs: [bob.uri] });
     await t.post(bob2, follow(bob2, DAVE_URI));
     await t.post(bob, follow(bob, DAVE_URI));
-    // bob2's purge has started, with more left than one batch removes.
+    // More left than one batch removes.
     const bob2Id = (await accountId(t.store, bob2.uri))!;
     await sql(
       t.store,
@@ -2167,16 +2107,13 @@ describe("account moves", () => {
   });
 });
 
-// The inbox gate's answer among a request's recorded Store calls.
 function gateOf(records: StoreCall[]): { prefetch: { signer: { username: string | null }; ticket: unknown } | null } {
   const gate = records.find((record) => record.name === "inboxGate");
   expect(gate?.settled).toBe(true);
   return gate!.answer as never;
 }
 
-// The inbox path's sequential Store calls (federation/inbox.ts processInbox): one read before the activity is applied.
 describe("Store calls per inbox request", () => {
-  // A setup where bob's first Follow stored him and his key, then the app over the counted Store.
   async function warm(now: () => number = () => NOW, answered?: (name: string) => void) {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -2194,7 +2131,6 @@ describe("Store calls per inbox request", () => {
     const { t, bob, calls, records, send, newFetches } = await warm();
     expect(await send(follow(bob, DAVE_URI), path)).toBe(202);
     expect(calls).toEqual(["inboxGate", "receiveActivity"]);
-    // No fetch follows, so the gate hands over no key.
     expect(gateOf(records).prefetch).toBeNull();
     expect(newFetches()).toEqual([]);
     expect((await follows(t.store)).filter((f) => f.target_account_id === DAVE)).toHaveLength(1);
@@ -2210,7 +2146,7 @@ describe("Store calls per inbox request", () => {
   });
 
   it("judges the gate key fresh at the lookup, not at the gate (ID-1)", async () => {
-    // Fresh when the gate reads it, stale by the time Fedify looks it up: the clock moves once the gate has answered.
+    // The clock moves once the gate has answered.
     const before = NOW + KEY_REFRESH_MS - 1000;
     const after = NOW + KEY_REFRESH_MS + 1000;
     let gated = false;
@@ -2220,7 +2156,6 @@ describe("Store calls per inbox request", () => {
     );
     expect(await send(follow(bob, DAVE_URI), "/inbox", { at: before })).toBe(202);
     expect(gated).toBe(true);
-    // The gate saw a fresh key and prepared nothing; the fetch reads its signer and its policy itself.
     expect(calls).toEqual(["inboxGate", "fetchSigner", "fetchRefused", "receiveActivity"]);
     expect(newFetches()).toEqual([bob.uri]);
   });
@@ -2244,8 +2179,7 @@ describe("Store calls per inbox request", () => {
     expect(newFetches()).toEqual([]);
   });
 
-  // The secondary verify paths use the gate's snapshot too (receiveInbound): each with a stale key, which only anyAge
-  // admits, so a served key shows the snapshot reached the path.
+  // Each with a stale key, which only anyAge admits, so a served key shows the snapshot reached the path.
   const LATER = NOW + KEY_REFRESH_MS + 1000;
 
   it("checks an envelope with no usable actor against the gate key alone", async () => {
@@ -2253,8 +2187,7 @@ describe("Store calls per inbox request", () => {
     const envelope = { "@context": AS, id: activityId(MASTODON), type: "Follow", object: ALICE_URI };
     const signed = await signedInit(bob, "/inbox", envelope, { at: LATER });
     expect((await h.request("/inbox", signed)).status).toBe(202);
-    // The same envelope under bob's key id but another key: the served stored key fails it (ID-1), which a cache
-    // miss would have answered 202.
+    // ID-1; a cache miss would have answered 202.
     const other = await mastodonActor(new RemoteWeb(), "other", { key: 1 });
     const forged = await signedInit(bob, "/inbox", envelope, { at: LATER, privateKey: other.privateKey });
     expect((await h.request("/inbox", forged)).status).toBe(401);
@@ -2279,8 +2212,6 @@ describe("Store calls per inbox request", () => {
     expect(calls[0]).toBe("inboxGate");
     expect(calls).toContain("receiveActivity");
     expect(calls).not.toContain("remoteKey");
-    // The stale key was refused first, so the actor's document was fetched once and found gone; the retry with anyAge
-    // then verified with the gate key and fetched nothing.
     expect(newFetches()).toEqual([bob.uri]);
     expect(await follows(t.store)).toEqual([]);
   });
@@ -2289,8 +2220,7 @@ describe("Store calls per inbox request", () => {
     const { h, bob, calls, newFetches } = await warm();
     const body = JSON.stringify(follow(bob, DAVE_URI));
     const unsigned = new Request(`${LOCAL}/inbox`, { method: "POST", headers: { "content-type": AP }, body });
-    // The first signature (the one the gate reads) is outside the time window, so Fedify drops it before any key
-    // lookup; the second, bob's, is looked up by its own key id.
+    // Fedify drops a signature outside the time window before any key lookup.
     const stale = await signRequest(unsigned, bob.privateKey, new URL("https://other.example/k"), {
       spec: "rfc9421",
       currentTime: Temporal.Instant.fromEpochMilliseconds(NOW - 2 * 60 * 60 * 1000),
@@ -2327,10 +2257,7 @@ describe("Store calls per inbox request", () => {
   });
 });
 
-// The cold path (docs/engineering.md, "How a request talks to the Store"): the Store answer that decides a fetch, the
-// inbox gate or a receiveActivity need, carries what the fetch needs, its signer (DATA-7) and the policy verdict for
-// its first request (VIS-30). Each case stores the instance key first, as its first use leaves it; that one-time write
-// has its own case.
+// DATA-7, VIS-30; docs/engineering.md, "How a request talks to the Store".
 describe("Store calls on the inbox cold path", () => {
   const INSTANCE_KEY = `${LOCAL}/actor#main-key`;
 
@@ -2345,7 +2272,6 @@ describe("Store calls on the inbox cold path", () => {
     const send = async (activity: unknown, path = "/inbox", options: SignOptions & { as?: TestActor } = {}) =>
       (await h.request(path, await signedInit(options.as ?? bob, path, activity, options))).status;
     const signerOf = (url: string) => t.web.signers[t.web.fetched.indexOf(url)];
-    // The hosts the Worker asked the Store about (fetchRefused), in order.
     const asked = () =>
       records.filter((r) => r.name === "fetchRefused").map((r) => (r.args[1] as { host: string }).host);
     return { t, bob, calls, records, send, signerOf, asked };
@@ -2357,11 +2283,11 @@ describe("Store calls on the inbox cold path", () => {
   ])("applies an unknown actor’s Follow to %s in three calls, its fetch signed by %s", async (path, signer) => {
     const { t, bob, calls, records, send, signerOf, asked } = await cold();
     expect(await send(follow(bob), path)).toBe(202);
-    // The gate's verdict is spent on the actor's document; its handle's WebFinger asks the Store again (NET-1).
+    // NET-1.
     expect(calls).toEqual(["inboxGate", "fetchRefused", "receiveActivity"]);
     expect(gateOf(records).prefetch?.ticket).toEqual({ host: "mastodon.example", refused: false });
     expect(asked()).toEqual(["mastodon.example"]);
-    // Mastodon's key and actor are one document, fetched once, and its handle confirmed.
+    // Mastodon's key and actor are one document, fetched once.
     expect(t.web.fetched).toEqual([bob.uri, webfingerUrl("bob", "mastodon.example")]);
     expect(signerOf(bob.uri)).toBe(signer);
     expect(await follows(t.store)).toHaveLength(1);
@@ -2406,7 +2332,6 @@ describe("Store calls on the inbox cold path", () => {
     const web = new RemoteWeb();
     const bob = await mastodonActor(web, "bob");
     const input = { username: null, actor: bob.uri, keyId: bob.keyId, now: NOW, fetches: null, target: null };
-    // The gate's own transaction would prepare the fetch; the Store drops it with the refusal.
     const prepared = await runInDurableObject(store, (_instance, state) => inboxGate.run(state.storage.sql, input));
     expect(prepared.prefetch).not.toBeNull();
     expect(await store.inboxGate(BUILD, input)).toMatchObject({ refused: "upgrade-failed", prefetch: null });
@@ -2421,7 +2346,6 @@ describe("Store calls on the inbox cold path", () => {
   it("reads the signer and the policy itself when a fresh stored key fails (a rotated key, ID-1)", async () => {
     const { t, bob, send } = await cold();
     expect(await send(follow(bob))).toBe(202);
-    // bob's key changes; the stored one is fresh, so the gate foresees no fetch.
     const rotated = await mastodonActor(t.web, "bob", { key: 1 });
     const { stub, calls, records } = countingStore(t.store);
     const h = harness(stub, {}, BUILD, { keygen: fixtureKeyGen, loader: t.web.loader });
@@ -2489,8 +2413,6 @@ describe("Store calls on the inbox cold path", () => {
     const key = { id: keyId, type: "CryptographicKey", owner: bob.uri, publicKeyPem: bob.pem };
     t.web.serve(keyId, { "@context": "https://w3id.org/security/v1", ...key });
     t.web.serve(bob.uri, { ...bob.document, publicKey: [bob.document.publicKey, key] });
-    // The key verifies; the owner's document is fetched after asking the Store about its host, and Kopje's ownership
-    // check refuses a key of another origin.
     expect(await send(follow(bob), "/inbox", { keyId })).toBe(401);
     expect(gateOf(records).prefetch?.ticket).toEqual({ host: "keys.example", refused: false });
     expect(calls).toEqual(["inboxGate", "fetchRefused"]);
@@ -2515,7 +2437,6 @@ describe("Store calls on the inbox cold path", () => {
     ]);
   });
 
-  // bob, stored with a fresh key, followed by alice, so that his statuses and boosts concern her.
   async function followedWarm() {
     const c = await cold();
     expect(await c.send(follow(c.bob))).toBe(202);
@@ -2538,8 +2459,6 @@ describe("Store calls on the inbox cold path", () => {
     expect(await sql(t.store, "SELECT uri FROM statuses WHERE uri = ?", note.id)).toHaveLength(1);
   });
 
-  // A boost of a status Kopje does not have: the Store asks for the original, then for its author, and each need
-  // carries its fetch's preparation, so the only other call is the verdict for the author's WebFinger.
   it("fetches a boosted unknown status and its author with what each need prepared, in five calls", async () => {
     const { t, bob, calls, records, send, signerOf, fetched } = await followedWarm();
     const carol = await mastodonActor(t.web, "carol", { origin: "https://other.example", key: 2 });
@@ -2548,7 +2467,6 @@ describe("Store calls on the inbox cold path", () => {
     const boost = { "@context": AS, id: activityId(MASTODON), type: "Announce", actor: bob.uri, object: note.id };
     expect(await send({ ...boost, to: [`${AS}#Public`], cc: [] })).toBe(202);
     expect(calls).toEqual(["inboxGate", "receiveActivity", "receiveActivity", "fetchRefused", "receiveActivity"]);
-    // The warm gate prepared nothing; the first need's preparation gave the request's loaders their signer.
     expect(gateOf(records).prefetch).toBeNull();
     const needs = records
       .filter((r) => r.name === "receiveActivity")

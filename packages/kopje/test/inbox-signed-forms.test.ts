@@ -2851,7 +2851,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     }
   });
 
-  // D4: the forms change the reading of no other body.
+  // The forms change the reading of no other body.
   it("change the reading of no other body of the fixtures", async () => {
     const signed = (body: unknown) => typeof (body as Json).signature === "object" && (body as Json).signature !== null;
     const bodies = [
@@ -3215,7 +3215,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       expect(after).toEqual(before);
     });
 
-    // D4.
+    // Rule (3) refuses a keyword as a key, rule (5) a type as a compact IRI and an inline definition.
     it.each([
       "Undo(Follow), its Follow typed by @type",
       "Undo(Follow) typed as a compact IRI",

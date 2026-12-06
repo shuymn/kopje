@@ -13,10 +13,8 @@ import { announce, AS, create, localStatus, mastodonNote, OTHER, type Setup, sta
 import { quoting } from "./quote-helpers";
 import { ageAccount, staleAuthorWorld } from "./stale-author-helpers";
 
-// The author of a boosted original Kopje fetches (VIS-6, NET-4), refetched first when its stored document is a day
-// old (ACCOUNT_STALE_MS, Mastodon's possibly_stale?): what each outcome of that refetch stores, and the outcomes that
-// commit after another request's. Authors are aged through accounts.fetched_at, so the clock and the sender's key stay
-// fresh and t.web.fetched holds only the fetches under test.
+// VIS-6, NET-4; Mastodon's possibly_stale? (ACCOUNT_STALE_MS). Authors are aged through accounts.fetched_at, so the
+// clock and the sender's key stay fresh and t.web.fetched holds only the fetches under test.
 
 const iso = (at: number) => new Date(at).toISOString();
 const avatar = (actor: TestActor, n: number) => `${OTHER}/system/avatars/${actor.uri.split("/").at(-1)}-${n}.png`;
@@ -33,7 +31,6 @@ const keys = (t: Setup, uri: string) =>
     uri,
   );
 
-// erin's document served again with avatar `n` (and the given key).
 function reserve(t: Setup, erin: TestActor, n: number, options: { key?: number } = {}) {
   return mastodonActor(t.web, "erin", {
     origin: OTHER,
@@ -48,7 +45,6 @@ function served(t: Setup, actor: TestActor, extra: Record<string, unknown> = {})
   return note;
 }
 
-// Whether the original `uri` is stored and wrapped by a boost row (reblog_of_id naming it).
 const boosted = async (t: Setup, uri: string) =>
   (
     await sql<{ n: number }>(
@@ -58,7 +54,6 @@ const boosted = async (t: Setup, uri: string) =>
       uri,
     )
   )[0]!.n === 1;
-// Whether a status of `uri` is stored at all.
 const stored = async (t: Setup, uri: string) => (await statuses(t.store)).some((s) => s.uri === uri);
 
 describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_stale?)", () => {
@@ -109,7 +104,7 @@ describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_
     expect(await author(t, erin.uri)).toMatchObject({ avatar_url: avatar(erin, 2), fetched_at: iso(NOW) });
   });
 
-  // A 410 at the author's URI deletes the author (test/inbox-gone.test.ts).
+  // A 410 deletes the author (test/inbox-gone.test.ts).
   it.each([404])(
     "a refresh answering %i stores neither the original nor the boost, and leaves fetched_at unchanged",
     async (status) => {
@@ -121,7 +116,6 @@ describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_
       expect(t.web.fetched).toEqual([note2.id, erin.uri]);
       expect(await statuses(t.store)).toEqual(before);
       expect((await author(t, erin.uri)).fetched_at).toBe(iso(NOW - ACCOUNT_STALE_MS));
-      // Nothing marks the failure: a later boost refetches her.
       await reserve(t, erin, 2);
       const note3 = served(t, erin);
       expect(await t.post(bob, announce(bob, note3.id))).toBe(202);
@@ -148,9 +142,8 @@ describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_
       expect(t.web.fetched).toEqual([note2.id, erin.uri]);
       expect(await boosted(t, note2.id)).toBe(true);
       expect(await author(t, erin.uri)).toEqual({ ...profile, fetched_at: iso(NOW) });
-      // Key trust is not extended by the stamp (ID-1).
+      // ID-1: key trust is not extended by the stamp.
       expect(await keys(t, erin.uri)).toEqual(stored);
-      // Not tried again for a day.
       const note3 = served(t, erin);
       expect(await t.post(bob, announce(bob, note3.id))).toBe(202);
       expect(t.web.fetched.slice(2)).toEqual([note3.id]);
@@ -214,7 +207,6 @@ describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_
       await change(t, erin);
       refresh.release();
       expect(await response).toBe(202);
-      // Nothing is added (a deletion also starts removing erin's statuses and row).
       const after = await statuses(t.store);
       expect(after.filter((s) => !before.some((b) => b.uri === s.uri))).toEqual([]);
       const row = await sql<AuthorRow>(
@@ -241,7 +233,6 @@ describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_
 
   it("a refresh keeps the address WebFinger confirms on another domain, and takes a new claim once it is confirmed", async () => {
     const { t, bob, erin } = await staleAuthorWorld();
-    // erin's host answers for her under erin.example, which names her back (federation/resolve.ts confirmHandle).
     serveWebFinger(t.web, "acct:erin@other.example", "acct:erin@erin.example", erin.uri);
     serveWebFinger(t.web, "acct:erin@erin.example", "acct:erin@erin.example", erin.uri);
     await sql(t.store, "UPDATE accounts SET domain = 'erin.example' WHERE uri = ?", erin.uri);
@@ -255,8 +246,7 @@ describe("a stale author of a fetched original (VIS-6, NET-4; Mastodon possibly_
     expect(await author(t, erin.uri)).toMatchObject({ domain: "other.example", username: "erin2" });
   });
 
-  // D9 (a), Mastodon's possibly_stale?: an invalidated author is stale however recently it was fetched. Fails if
-  // staleAccount ignores the invalidated prefix: nothing is refetched and erin stays invalidated.
+  // Mastodon's possibly_stale?: an invalidated author is stale however recently it was fetched.
   it("refreshes an invalidated author whatever its fetched_at, and a confirmed claim renames it back", async () => {
     const { t, bob, erin } = await staleAuthorWorld();
     await ageAccount(t, erin.uri, iso(NOW));
@@ -287,8 +277,6 @@ async function suspend(t: Setup, uri: string): Promise<void> {
 }
 
 describe("refreshes of one stale author by two requests (hold)", () => {
-  // A's boost reaches its refetch of erin and is held there; B's boost of another note by erin runs meanwhile, at a
-  // later clock; A is answered after B committed, at a later clock still.
   async function race(
     between: (t: Setup, erin: TestActor) => Promise<unknown>,
     options: { snapshot?: boolean; beforeB?: (t: Setup, erin: TestActor) => unknown } = {},
@@ -334,8 +322,7 @@ describe("refreshes of one stale author by two requests (hold)", () => {
     expect(await boosted(t, noteA.id)).toBe(true);
   });
 
-  // A's outcome after B's failure stamp: discarded, both statuses stored under the stored row. For a 404 this is a
-  // documented limitation (docs/mastodon-deviations.md, Accounts): it finds the row stamped and is not applied.
+  // For a 404 this is a documented limitation (docs/mastodon-deviations.md, Accounts).
   it.each([
     [
       "a 404 that commits after a failure stamp is not applied",
@@ -355,7 +342,6 @@ describe("refreshes of one stale author by two requests (hold)", () => {
     expect(await boosted(t, noteB.id)).toBe(true);
   });
 
-  // After B's 404, which writes nothing and refuses B's status, A's outcome still applies.
   it("a success that commits after a 404 applies: only the later status is stored, under the refreshed row", async () => {
     const { t, erin, noteA, noteB } = await race((t, erin) => reserve(t, erin, 2), {
       beforeB: (t, erin) => t.web.fail(erin.uri, 404),
