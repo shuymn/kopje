@@ -20,11 +20,8 @@ import { cavageByKeyId, ed25519Key } from "./key-forms-helpers";
 import { ACCESS, ADMIN_AUD, ADMIN_EMAIL, importChunks, importViaRpc, memoryIO, splitDump } from "./ops-helpers";
 import { QueueSim } from "./queue-sim";
 
-// Rolling a cutover back (docs/cutover-runbook.md, "Rolling back"), on the converted legacy dump of the global setup:
-//   - the cutover reset takes a Store with a completed import back to empty, only before publication (OPS-8);
-//   - the requests Kopje spooled during the window go to the legacy Queue, verified, in spool order, and leave
-//     nothing behind that a later cutover could replay (OPS-9). The legacy consumer's side has no
-//     test here (an OPS-9 residual).
+// OPS-8, OPS-9 (docs/cutover-runbook.md, "Rolling back"). The legacy consumer's side has no test here (an OPS-9
+// residual).
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -61,7 +58,7 @@ async function count(store: StoreStub, from: string, ...params: SqlStorageValue[
   return (await sql<{ n: number }>(store, `SELECT count(*) AS n FROM ${from}`, ...params))[0]!.n;
 }
 
-// What `kopje-admin cutover reset --yes` does: start the reset, then continue it as an import reset until it is done.
+// What `kopje-admin cutover reset --yes` does.
 async function resetToEmpty(h: ReturnType<typeof adminHarness>): Promise<Response> {
   const started = await h.post(adminClaims(), "/admin/cutover/reset", { confirm: true });
   if (started.status !== 200) {
@@ -78,7 +75,6 @@ async function resetToEmpty(h: ReturnType<typeof adminHarness>): Promise<Respons
   return started;
 }
 
-// A request to the app that settles its waitUntil work before it returns.
 async function serve(store: StoreStub, overrides: Record<string, unknown>, path: string) {
   const h = adminHarness(store, team, overrides);
   const ctx = createExecutionContext();
@@ -93,7 +89,6 @@ describe("the cutover reset after a completed import (OPS-8)", () => {
     const full = adminHarness(store, team, { MAINTENANCE: "full" });
     expect(await count(store, "statuses")).toBeGreaterThan(0);
 
-    // A verified import has no running record: import-reset cannot take it back.
     expect(await store.importReset(BUILD, authority(), "any")).toMatchObject({ ok: false, code: "import-not-found" });
 
     const reset = await resetToEmpty(full);
@@ -102,7 +97,6 @@ describe("the cutover reset after a completed import (OPS-8)", () => {
     expect(await count(store, "statuses")).toBe(0);
     expect((await store.config(BUILD)).values).toMatchObject({ domain: "kopje.test", admin_email: ADMIN_EMAIL });
 
-    // Admin access stayed usable, so the next import goes through Access.
     const again = await importViaRpc(store, inject("cutover").dump, 1 << 20, authority());
     expect(again.report).toMatchObject({ ok: true });
   });
@@ -155,15 +149,12 @@ describe("the cutover reset after a completed import (OPS-8)", () => {
   it("never publishes a Store without an import, never imports into a published one, never resets one", async () => {
     const store = await migratedStore();
     await setTeamAccess(store, team, { domain: "kopje.test" });
-    // Nothing to publish before an import: a published mark never lands on a Store an import may still begin into.
     expect(await store.publish(BUILD, authority())).toMatchObject({ ok: false, code: "not-unpublished" });
     expect(await store.cutoverStatus(BUILD)).toMatchObject({ published: null, empty: true });
 
-    // A published Store (here an empty one, as an earlier version could leave it) takes no import.
     await sql(store, "INSERT INTO kopje_state (name, value) VALUES ('published', ?)", JSON.stringify({ at: NOW }));
     const { header } = splitDump(inject("cutover").dump);
     expect(await store.importBegin(BUILD, authority(), header)).toMatchObject({ ok: false, code: "published" });
-    // Both marks at once (what that import used to leave): the reset still refuses.
     await sql(
       store,
       "INSERT INTO kopje_state (name, value) VALUES ('unpublished', ?)",
@@ -188,9 +179,7 @@ const SIGNED_SHAPE = {
   signature: 'keyId="https://remote.example/users/a#main-key",headers="(request-target) host date",signature="x"',
 };
 
-// A rollback: the maintenance worker spools into Kopje's Queue (`kopje`), Kopje's consumer journals, the drain hands
-// requests to a simulated legacy Queue (`legacy`, acknowledged by the test as the legacy consumer would) and reads the
-// legacy dead-letter queue (`legacyDlq`).
+// `kopje` is Kopje's Queue, `legacy` a simulated legacy Queue the test acknowledges, `legacyDlq` its dead-letter queue.
 async function rollback(store: StoreStub, overrides: Record<string, unknown> = {}) {
   const web = new RemoteWeb();
   const carol = await mastodonActor(web, "carol");
@@ -226,7 +215,6 @@ async function rollback(store: StoreStub, overrides: Record<string, unknown> = {
     activity: Record<string, unknown> | string | Uint8Array,
     signer: TestActor = carol,
   ) => post(path, await signedInit(signer, path, activity));
-  // Kopje's consumer, journaling or (journal: false) holding requests as in maintenance.
   const consume = (journal = true, ready = false) =>
     kopje.deliver(
       (batch) =>
@@ -241,7 +229,6 @@ async function rollback(store: StoreStub, overrides: Record<string, unknown> = {
     const response = await h.post(adminClaims(), "/admin/cutover/drain", body);
     return { status: response.status, body: await response.json() };
   };
-  // The legacy consumer acknowledging what reached it.
   const handed: LegacyInboxMessage[] = [];
   const ackLegacy = () => handed.push(...legacy.pending.splice(0).map((m) => m.body as LegacyInboxMessage));
   return {
@@ -307,22 +294,18 @@ describe("the rollback drain (OPS-9)", () => {
             actor: r.carol.uri,
             object: { id: `${r.carol.uri}/statuses/1`, type: "Tombstone" },
           };
-    // The older request arrived during maintenance and is held in Kopje's Queue with the requeue delay.
     await r.spool("/ap/users/alice/inbox", older);
     await r.consume(false);
     expect(r.kopje.pending).toHaveLength(1);
-    // Journaling starts; the newer request is journaled at once.
     await r.spool("/ap/users/alice/inbox", newer);
     await r.consume(true, true);
     expect((await store.cutoverStatus(BUILD)).journal.pending).toBe(1);
 
-    // The collection barrier: nothing is sent while Kopje's Queue holds the delayed request.
     expect((await r.drain()).body).toMatchObject({ sent: 0, waiting: "kopje-backlog" });
     expect(r.legacy.pending).toEqual([]);
     await r.consume(true);
     expect(r.kopje.pending).toEqual([]);
 
-    // The ordered lane: the older request first, the newer one only once the legacy consumer acknowledged it.
     expect((await r.drain()).body).toMatchObject({ sent: 1, waiting: null });
     expect((await r.drain()).body).toMatchObject({ sent: 0, waiting: "legacy-backlog" });
     r.ackLegacy();
@@ -357,7 +340,6 @@ describe("the rollback drain (OPS-9)", () => {
     });
     await r.consume();
     expect((await r.drain()).body).toMatchObject({ sent: 1 });
-    // The legacy consumer failed the Follow (its Accept delivery failed) and retries it: it stays in the legacy Queue.
     for (let attempt = 0; attempt < 3; attempt++) {
       expect((await r.drain()).body).toMatchObject({ sent: 0, waiting: "legacy-backlog" });
     }
@@ -395,12 +377,10 @@ describe("the rollback drain (OPS-9)", () => {
     const original = structuredClone(r.kopje.pending[0]!.body);
     await r.consume();
 
-    // Another drain holds the journal.
     await store.drainLease(BUILD, authority(), { holder: "other" });
     expect(await r.drain()).toMatchObject({ status: 409, body: { code: "drain-in-progress" } });
     await store.drainLease(BUILD, authority(), { holder: "other", release: true });
 
-    // A drain that marked the record as being sent and then died: the next one sends it again (at least once).
     await store.drainLease(BUILD, authority(), { holder: "crashed" });
     const next = (await store.journalNext(BUILD, authority(), "crashed")) as { entry: { id: string } };
     await store.journalMark(BUILD, authority(), "crashed", next.entry.id, "sending");
@@ -408,7 +388,6 @@ describe("the rollback drain (OPS-9)", () => {
     expect((await r.drain()).body).toMatchObject({ sent: 1, journal: { sending: 0, done: 1 } });
     r.ackLegacy();
 
-    // A late redelivery of the same spool message from Kopje's Queue is not journaled again.
     await r.kopje.send(original);
     await r.consume();
     expect((await store.cutoverStatus(BUILD)).journal).toMatchObject({ pending: 0, done: 1 });
@@ -420,8 +399,6 @@ describe("the rollback drain (OPS-9)", () => {
     const store = await importedStore();
     const r = await rollback(store);
     const ghost = `${ORIGIN}/ap/users/ghost`;
-    // A forged request (dave's key, carol's activity), a shared-inbox Create to a missing account then alice, and one
-    // to the missing account only.
     await r.spool("/inbox", { ...follow(r.carol.uri, 2) }, r.dave);
     await r.spool("/inbox", note(r.carol.uri, 1, [ghost, alice]));
     await r.spool("/inbox", note(r.carol.uri, 2, [ghost]));
@@ -442,7 +419,6 @@ describe("the rollback drain (OPS-9)", () => {
       done: 1,
     });
 
-    // The kept requests block the reset until the operator discards them.
     const full = adminHarness(store, team, { MAINTENANCE: "full" });
     expect(await (await full.post(adminClaims(), "/admin/cutover/reset", { confirm: true })).json()).toMatchObject({
       code: "journal-not-empty",
@@ -454,7 +430,7 @@ describe("the rollback drain (OPS-9)", () => {
   it("sets aside a draft-cavage request naming a key that is not RSA, and goes on to the next (ID-1)", async () => {
     const store = await importedStore();
     const r = await rollback(store);
-    // carol lists a key document of its own, an Ed25519 key, by reference; Fedify 2.4.5 throws on it (InvalidAccessError).
+    // Fedify 2.4.5 throws InvalidAccessError on an Ed25519 key document.
     const keyUrl = "https://mastodon.example/keys/carol";
     r.web.serve(r.carol.uri, { ...r.carol.document, publicKey: keyUrl });
     r.web.serve(keyUrl, {
@@ -482,11 +458,9 @@ describe("the rollback drain (OPS-9)", () => {
     await r.consume();
     expect((await store.cutoverStatus(BUILD)).journal).toMatchObject({ pending: 3 });
     expect(r.kopje.pending).toHaveLength(3);
-    // Nothing is sent while the Queue holds requests; the bogus ones are set aside meanwhile, still counted.
     expect((await r.drain()).body).toMatchObject({ sent: 0, unverified: 3, stopped: "journal-full" });
     await r.consume();
     expect(r.kopje.pending).toHaveLength(3);
-    // The operator discards what was kept; the rest comes in, is set aside, and the Queue empties.
     const full = adminHarness(store, team, { MAINTENANCE: "full" });
     await full.post(adminClaims(), "/admin/cutover/discard-kept", { confirm: true });
     await r.consume();
@@ -495,8 +469,7 @@ describe("the rollback drain (OPS-9)", () => {
     expect(r.handed).toEqual([]);
   });
 
-  // #1781: Kopje's inbox ignores a Follow whose id is past ACTIVITY_ID_LIMIT, but the rollback returns the instance to
-  // legacy and its rules, so the verifier hands it on (inbound.ts verifySpooledRequest); Kopje stores nothing of it.
+  // The rollback returns the instance to legacy and its rules, so the verifier hands it on.
   it("hands a Follow whose id is past ACTIVITY_ID_LIMIT to legacy, storing nothing of it", async () => {
     const store = await importedStore();
     const r = await rollback(store);
@@ -541,8 +514,7 @@ describe("the rollback drain (OPS-9)", () => {
   });
 });
 
-// The first attempt as the runbook runs it: the import token sets the domain and the Access values while the Store is
-// in bootstrap, the import runs through Access, and it is interrupted; Rollback A then resets it and drains.
+// The first attempt as docs/cutover-runbook.md runs it, then Rollback A.
 describe("Rollback A from the first attempt (OPS-9)", () => {
   it("resets an interrupted import, then journals and drains what was spooled meanwhile", async () => {
     const store = await migratedStore();
@@ -557,7 +529,6 @@ describe("Rollback A from the first attempt (OPS-9)", () => {
     if (!begun.ok) throw new Error(begun.message);
     const r = await rollback(store);
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
-    // During the import nothing is journaled: the request stays in Kopje's Queue.
     await r.consume();
     expect(r.kopje.pending).toHaveLength(1);
 
@@ -579,7 +550,6 @@ describe("Rollback A from the first attempt (OPS-9)", () => {
   });
 });
 
-// A Store configured through the token and Access, as the runbook's preparation leaves it, still without data.
 async function preparedStore(): Promise<StoreStub> {
   const store = await migratedStore();
   expect(
@@ -593,7 +563,6 @@ async function preparedStore(): Promise<StoreStub> {
   return store;
 }
 
-// The Store as the app sees it, with one call replaced.
 function withCall(store: StoreStub, name: string, call: (...args: unknown[]) => unknown): StoreStub {
   return new Proxy(store, {
     get: (target, property, receiver) =>
@@ -605,15 +574,13 @@ describe("an import stays readonly until it is published (OPS-8)", () => {
   it("refuses queue replay, deliveries and writes with MAINTENANCE=off, and publishing lets them through", async () => {
     const store = await importedStore();
     expect(await store.cutoverStatus(BUILD)).toMatchObject({ unpublished: true, published: null });
-    // The fixture's keys are wrapped with the empty KEK; the replay signs its fetches with alice's key.
+    // The fixture's keys are wrapped with the empty KEK.
     const r = await rollback(store, { MAINTENANCE: "off", USER_KEK: "" });
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
-    // Replay: the Store refuses the write, and the request stays in Kopje's Queue.
     await r.consume(false);
 
     expect(r.kopje.pending).toHaveLength(1);
     expect(await count(store, "follows f JOIN accounts a ON a.id = f.account_id WHERE a.uri = ?", r.carol.uri)).toBe(0);
-    // Deliveries and other writes are refused as in readonly.
     expect(
       String(await rejectionOf(store.claimDeliveries(BUILD, { now: NOW, limit: 1, leaseMs: 1000 } as never))),
     ).toMatch(/unpublished/);
@@ -626,7 +593,6 @@ describe("an import stays readonly until it is published (OPS-8)", () => {
       published: { at: expect.any(Number) },
     });
     await r.consume(false);
-    // The replay went through (its Accept now rings the delivery doorbell).
     expect(r.kopje.pending.map((m) => (m.body as { kind: string }).kind)).not.toContain("spool");
     expect(await count(store, "follows f JOIN accounts a ON a.id = f.account_id WHERE a.uri = ?", r.carol.uri)).toBe(1);
   });
@@ -634,7 +600,6 @@ describe("an import stays readonly until it is published (OPS-8)", () => {
   it("fetches nothing for a request it would refuse, and holds it as in maintenance rather than retrying", async () => {
     const store = await importedStore();
     const r = await rollback(store, { MAINTENANCE: "off", USER_KEK: "" });
-    // The sender's server fails: a fetch would count a retry. None is made while unpublished.
     r.web.fail(r.carol.uri, 503);
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.consume(false);
@@ -642,8 +607,7 @@ describe("an import stays readonly until it is published (OPS-8)", () => {
     expect(r.kopje.retries).toBe(0);
     expect(r.kopje.pending).toMatchObject([{ attempts: 1, body: { kind: "spool" } }]);
 
-    // The live inbox, on the instance domain (r.h.request goes to the admin hostname, WEB-6), spools it too, with
-    // nothing fetched.
+    // WEB-6: r.h.request goes to the admin hostname.
     const path = "/ap/users/alice/inbox";
     const ctx = createExecutionContext();
     const live = await r.h.app.fetch(
@@ -731,19 +695,17 @@ describe("handoff receipts outlive the journal, an import and a reset (OPS-9)", 
     await r.consume();
     expect((await r.drain()).body).toMatchObject({ sent: 1 });
     r.ackLegacy();
-    // The copy comes back after CUTOVER_ROLLBACK is removed, in maintenance and then at publication: dropped.
     const off = await rollback(store, { MAINTENANCE: "off" });
     await off.kopje.send(original);
     await off.consume(false);
     expect(off.kopje.pending).toEqual([]);
     expect(await count(store, "follows f JOIN accounts a ON a.id = f.account_id WHERE a.uri = ?", r.carol.uri)).toBe(0);
 
-    // Closing needs Kopje's Queue and its dead-letter queue empty; then the receipts go.
     await r.kopje.send({ kind: "inbound-jobs" });
     const busy = await r.h.post(adminClaims(), "/admin/cutover/close", { confirm: true });
     expect(await busy.json()).toMatchObject({ code: "queue-not-empty" });
     r.kopje.pending.splice(0);
-    // A copy of the handed-off request that exhausted its retries sits in the DLQ: closing would let a redrive replay it.
+    // Closing would let a redrive replay a copy in the DLQ.
     await r.kopjeDlq.send(original);
     expect(await (await r.h.post(adminClaims(), "/admin/cutover/close", { confirm: true })).json()).toMatchObject({
       code: "queue-not-empty",
@@ -790,7 +752,6 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.consume();
     const dlq: unknown[] = [];
-    // The legacy Queue reads empty, and its last message moves to the DLQ right after.
     const legacy = {
       send: () => Promise.resolve(),
       metrics: async () => {
@@ -829,7 +790,7 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     expect(r.legacy.pending).toEqual([]);
   });
 
-  // AR-T7 (ID-6, #1693): the drain's origin check of the id skips a null one, as the inbox's does.
+  // ID-6: the origin check skips a null id, as the inbox's does.
   it("hands on an Add without an id, as Mastodon sends it", async () => {
     const store = await importedStore();
     const r = await rollback(store);
@@ -846,10 +807,7 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     expect(r.legacy.pending.map((m) => (m.body as LegacyInboxMessage).activity)).toEqual([add]);
   });
 
-  // #1589's D24: the drain reads a FeatureRequest that names no actor, as Mastodon v4.7.5 sends it, as
-  // the inbox does: its actor is the one its signature's key id names, which must own the key. Fails if the drain
-  // reads it without the signature's key id (it would set the request aside as incomplete), or hands on one signed by
-  // a key whose owner is another actor.
+  // Mastodon v4.7.5 sends a FeatureRequest with no actor: its actor is the signature key's owner.
   it("hands on Mastodon's actor-less FeatureRequest as its signer's, and keeps one whose key another actor owns", async () => {
     const store = await importedStore();
     const r = await rollback(store);
@@ -861,7 +819,7 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
       object: alice,
       instrument: `${actor}/collections/1`,
     });
-    // A key whose id is a document of its own (GoToSocial's form): the actor its id names is not its owner.
+    // GoToSocial's form: a key whose id is a document of its own.
     const gts = await mastodonActor(r.web, "gts");
     const keyId = `${gts.uri}/main-key`;
     const key = { id: keyId, type: "CryptographicKey", owner: gts.uri, publicKeyPem: gts.pem };
@@ -881,17 +839,16 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     expect(r.handed.map((m) => [m.signerId, m.activity])).toEqual([[r.carol.uri, request(r.carol.uri)]]);
   });
 
-  // #1718: a body or a key document holding an unpaired surrogate is JSON that does not parse, as on the inbox.
   it("keeps an activity holding an unpaired surrogate or bytes not UTF-8 as invalid JSON", async () => {
     const store = await importedStore();
     const r = await rollback(store);
     const warn = vi.spyOn(console, "warn");
     try {
       await r.spool("/ap/users/alice/inbox", { ...follow(r.carol.uri, 1), junk: "\ud800" });
-      // One whose unpaired surrogate a later duplicate key hides from JSON.parse, which Mastodon's parser refuses.
+      // A later duplicate key hides the surrogate from JSON.parse; Mastodon's parser refuses it.
       const hidden = JSON.stringify({ ...follow(r.carol.uri, 2), junk: "ok" });
       await r.spool("/ap/users/alice/inbox", hidden.replace(`"junk":"ok"`, String.raw`"junk":"\ud800","junk":"ok"`));
-      // One holding bytes that are not UTF-8 (a surrogate's), which Mastodon's inbox refuses.
+      // Mastodon's inbox refuses bytes that are not UTF-8.
       const [before, after] = JSON.stringify({ ...follow(r.carol.uri, 3), junk: "MARK" }).split("MARK");
       const encoder = new TextEncoder();
       await r.spool(
@@ -924,7 +881,6 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
       expect(r.legacy.pending.map((m) => (m.body as LegacyInboxMessage).activity.id)).toEqual([
         `${r.dave.uri}#follows/1`,
       ]);
-      // A key fetch that failed for good (not transient): the drain goes on.
       expect(warn).toHaveBeenCalledWith({ event: "kopje.cutover.drain.unverified", reason: "key-unavailable" });
       expect(r.web.fetched).toContain(r.carol.uri);
     } finally {
@@ -936,14 +892,13 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     const store = await importedStore();
     const r = await rollback(store);
     const signature = { type: "RsaSignature2017", creator: `${r.carol.uri}#main-key`, signatureValue: "placeholder" };
-    // A keyword alias beside the literal type: Mastodon reads two types and applies nothing.
+    // Mastodon reads a keyword alias beside the literal type as two types and applies nothing.
     const ignored = { ...follow(r.carol.uri, 1), "@context": [ctx, { kind: "@type" }], kind: "Like", signature };
     expect(await parseActivity(new TextEncoder().encode(JSON.stringify(ignored)))).toMatchObject({
       ok: false,
       reason: "ld-context",
     });
     await r.spool("/ap/users/alice/inbox", ignored);
-    // The same Follow LD-signed in ActivityStreams' vocabulary is handed on.
     await r.spool("/ap/users/alice/inbox", { ...follow(r.carol.uri, 2), signature });
     await r.consume();
     expect((await r.drain()).body).toMatchObject({ sent: 1, unverified: 1 });
@@ -956,8 +911,7 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     const store = await importedStore();
     const r = await rollback(store);
     const signature = { type: "RsaSignature2017", creator: `${r.carol.uri}#main-key`, signatureValue: "placeholder" };
-    // Mastodon applies a retraction so given for its signer, and Kopje reads its actor as the element; any other type
-    // keeps the reading as received, which has no actor (incomplete), so the drain sets it aside.
+    // Mastodon applies a retraction so given for its signer.
     const undo = {
       "@context": ctx,
       id: `${r.carol.uri}#undo/1`,
@@ -977,10 +931,7 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     const store = await importedStore();
     const r = await rollback(store);
     const signature = { type: "RsaSignature2017", creator: `${r.carol.uri}#main-key`, signatureValue: "placeholder" };
-    // The undone Follow's type as an array the patch puts back, which undo.rb takes as no type, or as an array of one
-    // after the patch's stop with its object before the stop as an array, which the patch puts back and undo.rb raises
-    // on: refused (ld-context), and set aside. Its type so after the stop alone, which the compaction writes as
-    // `Follow`: read so, and handed on.
+    // undo.rb takes an array type as no type, and raises on an array of one after the patch's stop.
     const undo = (n: number, undone: Record<string, unknown>) => ({
       "@context": ctx,
       id: `${r.carol.uri}#undo/${n}`,
@@ -1015,9 +966,7 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     const store = await importedStore();
     const r = await rollback(store);
     const signature = { type: "RsaSignature2017", creator: `${r.carol.uri}#main-key`, signatureValue: "placeholder" };
-    // Kopje renames an absolute IRI type only in a body it can show Mastodon compacts, one without a proof, so it reads
-    // this one's type as given and its inbox applies nothing; the drain checks the same envelope, which passes, and
-    // hands the activity on as received, for the legacy instance to read as it does any type Kopje does not apply.
+    // Kopje renames an absolute IRI type only in a body it can show Mastodon compacts (one without a proof).
     const compacted = { ...follow(r.carol.uri, 1), type: "https://www.w3.org/ns/activitystreams#Follow", signature };
     const typed = { ...compacted, proof: { type: "DataIntegrityProof", proofValue: "placeholder" } };
     expect(await parseActivity(new TextEncoder().encode(JSON.stringify(typed)))).toMatchObject({
@@ -1051,7 +1000,6 @@ describe("the drain lane holds under timing faults (OPS-9)", () => {
     expect(r.kopje.pending).toHaveLength(1);
     expect((await r.drain()).body).toMatchObject({ sent: 0, waiting: null, stopped: "journal-full" });
 
-    // The remedy: a higher quota (up to the Store's ceiling).
     const raised = await rollback(store, { CUTOVER_JOURNAL_MAX_ENTRIES: "5", QUEUE: r.kopje.queue });
     await r.kopje.deliver((batch) =>
       handleQueue(
@@ -1077,11 +1025,9 @@ describe("the drain never sends past its lease, and never stays stuck (OPS-9)", 
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.consume();
     let clock = Date.now();
-    // The 'sending' mark is answered late: the Worker's clock has passed the lease when it returns.
     const late = withCall(store, "journalMark", async (...args: unknown[]) => {
       const result = await (store.journalMark as (...a: unknown[]) => Promise<unknown>)(...args);
       if (args[4] === "sending") {
-        // Past the round's deadline, inside the lease (the report is still read).
         clock += DRAIN_LEASE_MS - 30_000;
       }
       return result;
@@ -1102,7 +1048,6 @@ describe("the drain never sends past its lease, and never stays stuck (OPS-9)", 
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.consume();
     let clock = NOW;
-    // Once the lease is taken, the round's deadline is 50 ms away; the legacy Queue's reading never answers.
     const stalled = withCall(store, "drainLease", async (...args: unknown[]) => {
       const result = await (store.drainLease as (...a: unknown[]) => Promise<unknown>)(...args);
       clock = NOW + DRAIN_LEASE_MS - 60_000 - 50;
@@ -1126,7 +1071,6 @@ describe("the drain never sends past its lease, and never stays stuck (OPS-9)", 
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.consume();
     let clock = NOW;
-    // The 'sending' mark comes back past the deadline (nothing is sent), and the report then never answers.
     const late = withCall(
       withCall(store, "journalMark", async (...args: unknown[]) => {
         const result = await (store.journalMark as (...a: unknown[]) => Promise<unknown>)(...args);
@@ -1164,12 +1108,10 @@ describe("the drain never sends past its lease, and never stays stuck (OPS-9)", 
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 2));
     await r.consume();
-    // The first request asks for the escape: the Store has no stop recorded, so the round stops and reports it.
     const first = await cliDrain(r, ["--unordered", "--yes"]);
     expect(first.code, first.err).toBe(3);
     expect(first.err).toContain("journal-full");
     expect(r.legacy.pending).toEqual([]);
-    // Run again with the journal as it was at the stop: now the head goes past the barrier.
     expect((await r.drain({ accounts: r.accounts, unordered: true })).body).toMatchObject({ sent: 1 });
     expect(r.legacy.pending).toHaveLength(1);
   });
@@ -1179,7 +1121,6 @@ describe("the drain never sends past its lease, and never stays stuck (OPS-9)", 
     const r = await rollback(store);
     await r.spool("/ap/users/alice/inbox", follow(r.carol.uri, 1));
     await r.consume(false);
-    // The request stays held in Kopje's Queue: every round waits at the collection barrier.
     const result = await cliDrain(r, []);
     expect(result.code, result.err).toBe(3);
     expect(result.err).toContain("not done after 45 minutes");
@@ -1201,7 +1142,6 @@ describe("the drain never sends past its lease, and never stays stuck (OPS-9)", 
     expect((await r.drain()).body).toMatchObject({ stopped: "journal-full" });
     expect((await r.drain({ accounts: r.accounts, unordered: true })).body).toMatchObject({ sent: 1 });
     r.ackLegacy();
-    // The journal has room again: the rest comes in and drains in order; --unordered no longer changes anything.
     await r.consume();
     expect(r.kopje.pending).toEqual([]);
     expect((await r.drain({ accounts: r.accounts, unordered: true })).body).toMatchObject({ sent: 1 });
@@ -1231,7 +1171,6 @@ describe("a Queue holding only delayed messages is not empty (OPS-9)", () => {
       const other = await rollback(store, overrides);
       return (await other.drain({ accounts: other.accounts })).body;
     };
-    // The collection barrier: a delayed request in Kopje's Queue may be older than the journal's head.
     expect(await lane({ QUEUE: delayedOnly, LEGACY_QUEUE: r.legacy.queue })).toMatchObject({
       sent: 0,
       waiting: "kopje-backlog",
@@ -1240,12 +1179,10 @@ describe("a Queue holding only delayed messages is not empty (OPS-9)", () => {
     expect(r.legacy.pending).toEqual([]);
     expect((await r.drain()).body).toMatchObject({ sent: 1 });
     r.ackLegacy();
-    // A legacy retry with a delay: the next request waits for it.
     expect(await lane({ QUEUE: r.kopje.queue, LEGACY_QUEUE: delayedOnly })).toMatchObject({
       sent: 0,
       waiting: "legacy-backlog",
     });
-    // A dead-lettered legacy message stops the drain whatever its count reads.
     expect(await lane({ QUEUE: r.kopje.queue, LEGACY_QUEUE: r.legacy.queue, LEGACY_DLQ: delayedOnly })).toMatchObject({
       sent: 0,
       stopped: "legacy-dlq",
@@ -1269,7 +1206,6 @@ describe("a Queue holding only delayed messages is not empty (OPS-9)", () => {
     });
     await r.consume();
     expect((await r.drain()).body).toMatchObject({ sent: 1 });
-    // The legacy consumer retries the Follow with a delay: the Queue's count leaves it out, its bytes do not.
     await r.legacy.deliver((batch) => batch.messages.forEach((m) => m.retry({ delaySeconds: 60 })), { ready: true });
     expect(r.legacy.retries).toBe(1);
     const { backlogCount, backlogBytes } = await r.legacy.metrics();
@@ -1277,7 +1213,6 @@ describe("a Queue holding only delayed messages is not empty (OPS-9)", () => {
     expect(backlogBytes).toBeGreaterThan(0);
     expect((await r.drain()).body).toMatchObject({ sent: 0, waiting: "legacy-backlog" });
     expect(r.legacy.pending).toHaveLength(1);
-    // The delay passes and the legacy consumer acknowledges it: the Undo goes next.
     r.ackLegacy();
     expect((await r.drain()).body).toMatchObject({ sent: 1 });
     r.ackLegacy();
@@ -1340,7 +1275,6 @@ describe("a Queue holding only delayed messages is not empty (OPS-9)", () => {
   });
 });
 
-// `kopje-admin cutover drain` through the real CLI, against the app as an Access admin.
 async function cliDrain(r: Awaited<ReturnType<typeof rollback>>, extra: string[]) {
   const io = memoryIO(new Map([["pages/_worker.js", new TextEncoder().encode(inject("maintenance").source)]]));
   let clock = NOW;

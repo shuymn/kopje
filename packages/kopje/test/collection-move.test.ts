@@ -11,10 +11,6 @@ import { LOCAL, mastodonActor, type TestActor } from "./inbox-helpers";
 import { AS, followed, OTHER, type Setup, setup } from "./inbox-status-helpers";
 import { moveActivity, updated } from "./move-helpers";
 
-// A remote account whose stored document names, as its movedTo, an account Kopje does not know (accounts.move_pending,
-// migration 0125_account_move_pending): the store marks the move pending and asks for the collection sync, whose move
-// part fetches the destination one hop (domain/remote-collections.ts, federation/collections.ts).
-
 const DEST = `${OTHER}/users/dest`;
 
 type MoveState = { moved: string | null; pending: number; syncs: number };
@@ -29,7 +25,6 @@ function moveState(t: Setup, uri: string): Promise<MoveState | undefined> {
   ).then((rows) => rows[0]);
 }
 
-// The actor's document without any collection: a store of it asks for a sync only for a pending move.
 function bare(actor: TestActor, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const { following: _a, followers: _b, outbox: _c, featured: _d, featuredTags: _e, ...rest } = actor.document;
   return { ...rest, ...extra };
@@ -44,12 +39,10 @@ describe("a pending move at the store", () => {
     expect(await moveState(t, bob.uri)).toEqual({ moved: null, pending: 1, syncs: 1 });
     await sql(t.store, "DELETE FROM collection_syncs");
     await updated(t, bob, bare(bob), 1);
-    // Neither a move nor a collection: no sync is asked for, and the bit is cleared.
     expect(await moveState(t, bob.uri)).toEqual({ moved: null, pending: 0, syncs: 0 });
   });
 
-  // ID-3, NET-1: only a destination the loader would request, that a fetched document can answer by its own id, and
-  // that is not on this instance, is ever pending. The control is DEST, which each fixture differs from by one gate.
+  // ID-3, NET-1. Each fixture differs from DEST by one gate.
   it.each([
     ["an http: id", "http://other.example/users/dest"],
     ["an id with a fragment", `${DEST}#main`],
@@ -77,8 +70,6 @@ describe("a pending move at the store", () => {
 });
 
 describe("a pending move ended by a verified Move", () => {
-  // The Move sets the source's move in the statement that ends its pending one, as the bound requires: the older
-  // declaration is never resolved after it.
   it("clears the bit in the statement that sets the move", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -122,16 +113,14 @@ describe("a pending move ended without a result", () => {
   it("ends when the claim drops the sync", async () => {
     const t = await setup();
     const bobId = await pendingBob(t);
-    // The streak the pending move opens has one claim more than MAX_SYNC_ATTEMPTS (moveOpened).
+    // As above (moveOpened).
     await sql(t.store, "UPDATE collection_syncs SET attempts = ?, due_at = ?", MAX_SYNC_ATTEMPTS + 1, NOW);
     expect(await t.store.claimCollectionSync(BUILD, { now: NOW })).toBeNull();
     expect(await sql(t.store, "SELECT move_pending FROM accounts WHERE id = ?", bobId)).toEqual([{ move_pending: 0 }]);
     expect(await sql(t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
   });
 
-  // The purge's first batch deletes the account's sync, while the row stays until its last batch: the deletion's start
-  // ends the move first, so an account parked mid-purge is never pending without a sync (and a dump of it passes the
-  // import's check). 1200 statuses keep the purge past its first batch.
+  // 1200 statuses keep the purge past its first batch.
   it("ends when the account's deletion starts, before the purge deletes its sync", async () => {
     const t = await setup();
     const bobId = await pendingBob(t);
@@ -161,9 +150,6 @@ describe("a pending move ended without a result", () => {
   });
 });
 
-// A request inside the completion's own transaction (as the destination's store can make, invalidating the source's
-// handle) starts a new generation between the read of the claimed one's parts and their record: the record names the
-// claimed generation, so the new one keeps its fresh parts and stays unread.
 describe("a read's record and a request in its transaction", () => {
   it("records the parts for the claimed generation only", async () => {
     const t = await setup();
@@ -175,7 +161,6 @@ describe("a read's record and a request in its transaction", () => {
     }
     await runInDurableObject(t.store, (_instance, state) => {
       const real = state.storage.sql;
-      // The bump, right before the completion records the claimed generation's parts, after it read them.
       const bumping = {
         exec: (query: string, ...params: SqlStorageValue[]) => {
           if (query.trim().startsWith("UPDATE collection_syncs SET parts_read")) {

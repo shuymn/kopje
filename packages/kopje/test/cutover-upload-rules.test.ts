@@ -5,8 +5,7 @@ import * as images from "../src/platform/images";
 import { FILE_TOKEN } from "../src/platform/media-files";
 import { randomToken } from "../src/security/tokens";
 
-// The CLI restates the upload path's rules for `images-export` and `convert --images` (cli/lib/cutover/upload-rules.js),
-// because it cannot load src/platform/images.ts on Node. These are the same rules.
+// cli/lib/cutover/upload-rules.js restates src/platform/images.ts, which Node cannot load.
 describe("the upload rules the cutover restates", () => {
   it("have the same limits and sizing as src/platform/images.ts", () => {
     expect([rules.IMAGE_SIZE_LIMIT, rules.IMAGE_MATRIX_LIMIT, rules.FULL_EDGE, rules.SMALL_EDGE]).toEqual([

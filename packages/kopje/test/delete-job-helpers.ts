@@ -12,7 +12,6 @@ import { NOW } from "./app-helpers";
 import { LEGACY_EMPTY_KEK } from "./federation-helpers";
 import { writtenBy } from "./inbox-store-helpers";
 
-// The Delete deleteSigning gives a status to sign, which the test expects it to.
 export function signedActivity(deleted: Pick<DeletedStatus, "uri" | "actorUri" | "visibility">) {
   const signing = deleteSigning(deleted);
   if (signing.kind !== "signed") {
@@ -21,8 +20,6 @@ export function signedActivity(deleted: Pick<DeletedStatus, "uri" | "actorUri" |
   return signing.activity;
 }
 
-// The signed Delete a DELETE of `id` records, as the API's handler makes it (mastodon/statuses.ts deleteStatus):
-// prepareDelete, then signAsAuthor with the fixture key; null when the status's Delete is recorded unsigned.
 export async function deleteSignature(
   store: StoreStub,
   credential: UserCredential,
@@ -32,13 +29,12 @@ export async function deleteSignature(
     prepareDelete.run(state.storage.sql, { credential, id }),
   );
   const sign = prepared.status === "ok" && prepared.value.status === "ok" ? prepared.value.value.sign : null;
-  // The fixture key, which inbox-status-helpers' accounts hold, and seedAccount's (which hold none usable) borrow.
+  // seedAccount's accounts hold no usable key and borrow this one.
   const key = { privkey: LEGACY_EMPTY_KEK.privkey, salt: LEGACY_EMPTY_KEK.salt, pubkey: LEGACY_EMPTY_KEK.pubkey };
   return sign === null ? null : signAsAuthor(LEGACY_EMPTY_KEK.kek, { ...sign, key });
 }
 
-// deleteSignature inside a synchronous Store call, for a test that judges what a DELETE reaches rather than its proof:
-// the prepared Delete with a signature of the form signAsAuthor writes that no key made.
+// A signature of the form signAsAuthor writes that no key made.
 export function unprovenDeleteSignature(
   sql: SqlStorage,
   credential: UserCredential,
@@ -60,16 +56,11 @@ export function unprovenDeleteSignature(
       };
 }
 
-// The status-delete job of a local status or boost (inbox.ts deleteStatusBatch), driven a batch at a time, and what
-// its retraction reaches: shared by test/local-delete.test.ts and test/unboost.test.ts.
-
-// One batch of the job of `statusId` in its own transaction, with the rows it wrote.
 export async function batch(store: StoreStub, statusId: string): Promise<{ wrote: number; more: boolean }> {
   const { result, rows } = await writtenBy(store, (db) => deleteStatusBatch(db, statusId, NOW));
   return { wrote: rows, more: result };
 }
 
-// Every batch of the job, each within PURGE_BATCH; how many it took. `between` runs after each batch that left more.
 export async function batches(
   store: StoreStub,
   statusId: string,
@@ -86,8 +77,6 @@ export async function batches(
   throw new Error("the job did not end");
 }
 
-// `n` remote accounts on hosts `<prefix><i>.example`, ids `<digit>` and 17 digits, each with a personal inbox and a
-// shared one.
 export async function remoteAccountsAt(store: StoreStub, digit: string, prefix: string, n: number): Promise<string[]> {
   await sql(
     store,
@@ -102,8 +91,6 @@ export async function remoteAccountsAt(store: StoreStub, digit: string, prefix: 
   return Array.from({ length: n }, (_, i) => `${digit}${String(i + 1).padStart(17, "0")}`);
 }
 
-// The inboxes the activities of `type` (a `Delete`, an `Undo`) about `uri` go to: their rows and their targets not
-// expanded yet.
 export async function retractionInboxes(store: StoreStub, uri: string, type: "Delete" | "Undo"): Promise<Set<string>> {
   const rows = await sql<{ inbox: string }>(
     store,
@@ -118,8 +105,7 @@ export async function retractionInboxes(store: StoreStub, uri: string, type: "De
   return new Set(rows.map((row) => row.inbox));
 }
 
-// `count` retractions of `object` by `signer` still staging, each with its staging (retraction_stagings) and no row, as
-// only an import holds them: superseding one writes three rows (outbound_activities_staging_ended).
+// Only an import holds a staging retraction with no row; superseding one writes three rows.
 export async function seedStagingRetractions(
   store: StoreStub,
   count: number,
