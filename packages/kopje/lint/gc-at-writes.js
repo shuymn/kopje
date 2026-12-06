@@ -1,16 +1,12 @@
 import { packagePath } from "./paths.js";
 
-// media_attachments.gc_at is written only through src/domain/media-gc.ts (MEDIA-2, #1843): its helpers keep the
-// sweep's claim and a doom once written, whatever value a later write passes. This rule reports a string or template
-// literal elsewhere under src/ that writes the column: `gc_at =` (bare or quoted, not `==`), a tuple assignment naming
-// it, an UPSERT that sets it, a REPLACE of a media row, which rewrites every column, and an INSERT of a media row
-// without a column list. It is an author-slip check, not a proof: a column name built from separate strings, or a
-// comment between it and `=`, passes it, and the suites' statement audit (test/gc-at-audit.ts) checks the SQL
-// production builds. A read written `gc_at = ?` is reported too; compare with IS or an inequality. A template literal
-// is read with each expression as one placeholder, so `${gcAtSet("?1")}` writes nothing here. The one exception is the
-// trigger media_attachments_thumbnail_delete (src/domain/media-thumbnails.ts), which SQLite runs: its text is pinned by
-// test-node/gc-at-writes.test.ts. The root .oxlintrc.json turns the rule on for packages/kopje/src, and
-// test-node/gc-at-writes.test.ts pins the rule and that wiring.
+// media_attachments.gc_at is written only through src/domain/media-gc.ts (MEDIA-2), whose helpers keep the sweep's
+// claim and a doom once written. This reports a string or template literal elsewhere under src/ that writes the
+// column: `gc_at =` (not `==`), a tuple assignment, an UPSERT setting it, a REPLACE of a media row or an INSERT of one
+// without a column list. A read written `gc_at = ?` is reported too; compare with IS or an inequality. Each template
+// expression reads as one placeholder. An author-slip check, not a proof: the statement audit (test/gc-at-audit.ts)
+// checks the SQL production builds. The one exception is the trigger media_attachments_thumbnail_delete
+// (src/domain/media-thumbnails.ts).
 const HELPERS = "src/domain/media-gc.ts";
 const MESSAGE =
   "Write gc_at through src/domain/media-gc.ts (gcAtSet, claimSql, BACKUP_HOLD_SQL), which keeps its sentinels.";
