@@ -341,8 +341,9 @@ export const revokeHandler: ApiHandler = async (c, deps) => {
   return c.json({});
 };
 
-// Doorkeeper's TokenInfoController, from the Authorization header only (VIS-26). resource_owner_id is the account id as
-// a string: ids do not fit a JS number.
+// Doorkeeper's TokenInfoController, from the Authorization header only (VIS-26). A suspended account's token is
+// Doorkeeper's invalid_token here, not AUTH-2's 403 (AUTH-1). resource_owner_id is the account id as a string: ids do
+// not fit a JS number.
 export const tokenInfo: ApiHandler = async (c, deps) => {
   const token = bearerToken(c.req.header("authorization"));
   if (token === undefined) {

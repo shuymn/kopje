@@ -14,7 +14,8 @@ import { recordNotFound } from "./errors";
 import { feedPageQuery, pageQuery, pageResponse } from "./pagination";
 import { linkCarriesLimit, type Params, parseBoolean } from "./params";
 
-// Timelines. A limit of 0 answers the first five Timelines::*Controller with no statuses and no Link (feedPageQuery).
+// Timelines. On the five Timelines::*Controller lists (home, list, public, hashtag, link), a limit of 0 answers no
+// statuses and no Link (feedPageQuery).
 
 const STATUS_LIMIT = 20;
 const MAX_STATUS_LIMIT = 40;

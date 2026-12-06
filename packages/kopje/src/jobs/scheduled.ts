@@ -176,6 +176,7 @@ async function cronRound(env: Env, round: () => Promise<unknown>, event: string)
   }
 }
 
+// One bounded round (RES-6): at most PUBLISH_ROUND, the earliest due first.
 export async function publishScheduled(env: Env, deps: ScheduledDeps): Promise<void> {
   const objectId = deps.objectId ?? (() => crypto.randomUUID());
   const objectIds = Array.from({ length: PUBLISH_ROUND }, objectId);
@@ -190,6 +191,7 @@ export async function publishScheduled(env: Env, deps: ScheduledDeps): Promise<v
   }
 }
 
+// One bounded round of poll ends and count Updates (RES-6).
 export async function endPolls(env: Env, deps: ScheduledDeps): Promise<void> {
   const round = await callStore(() => deps.store(env).pollRound(deps.build(env), { now: deps.now() }));
   if (round.ended > 0 || round.updated > 0) {

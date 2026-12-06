@@ -123,7 +123,6 @@ function listUrl(c: ApiContext, path: string, names: readonly string[], p: Param
   return url.toString();
 }
 
-// reports_controller.rb next_path and prev_path.
 function listLinks(
   c: ApiContext,
   url: (cursor: Record<string, string>) => string,
@@ -198,7 +197,7 @@ export function actOnReport(action: ReportAction): ApiHandler {
 
 // ---- Accounts (Api::V{1,2}::Admin::AccountsController): the permission is checked before the lookup.
 
-// Each version's FILTER_PARAMS (accounts_controller.rb:18-33; v2 3-14), which with limit are its PAGINATION_PARAMS.
+// Each version's FILTER_PARAMS (accounts_controller.rb:18-33; v2 3-14).
 const V1_ACCOUNT_PARAMS = [
   "local",
   "remote",
@@ -237,8 +236,8 @@ type ParsedAccountFilter = { filter: AdminAccountFilter; names: readonly string[
 
 // AccountFilter after each controller's translated_filter_params: a blank parameter is not sent, and a sent search
 // attribute is kept even when it reads empty (by_domain=%00 is `where(domain: '')`). Fedilab sends v1's names to v2
-// (MastodonAdminService#getAccounts), which Mastodon's v2 ignores; with no v2 filter name sent, Kopje's v2 reads them
-// as v1 does without its defaults, for that client.
+// (MastodonAdminService#getAccounts), which Mastodon's v2 ignores. A deliberate departure for that client: with no v2
+// filter name sent, v2 reads them as v1 without defaults, and several of local/remote or of the states select none.
 function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
   const sent = (name: string) => {
     const value = p.get(name);
@@ -448,8 +447,7 @@ function blockRequest(p: Params): BlockRequest {
   };
 }
 
-// Newest first, limit 100 by default and at most 500 (LIMIT, MAX_LIMIT); Link next while a page is full
-// (records_continue?) and prev whenever it has items, carrying only limit (PAGINATION_PARAMS).
+// Link next while a page is full (records_continue?) and prev whenever it has items.
 export const domainBlocks: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p, DOMAIN_BLOCKS_LIMIT, MAX_DOMAIN_BLOCKS_LIMIT);
   const input = { credential: optionalCredential(c, deps), page };
@@ -485,7 +483,6 @@ export const updateDomainBlock: ApiHandler = withParams(async (c, deps, p) => {
   return domainBlockResponse(authorized(await storeCall(c, deps, (s, b) => s.updateAdminDomainBlock(b, input))), c);
 });
 
-// render_empty.
 export const deleteDomainBlock: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "" };
   const result = authorized(await storeCall(c, deps, (s, b) => s.deleteAdminDomainBlock(b, input)));
@@ -543,8 +540,7 @@ export const retention: ApiHandler = dashboardParams((c, _deps, p) => {
   return c.json([]);
 });
 
-// An ISO 8601 date, or date and time with an optional fraction and zone (none is UTC, as Ruby's DateTime.parse reads
-// it), as a whole value.
+// No zone reads as UTC, as Ruby's DateTime.parse reads it.
 const ISO_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:(Z)|([+-])(\d{2}):?(\d{2}))?)?$/i;
 

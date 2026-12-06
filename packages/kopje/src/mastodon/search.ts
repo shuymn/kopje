@@ -88,7 +88,8 @@ export const search: ApiHandler = withParams(async (c, deps, p) => {
     if (offset > 0) {
       return nothing();
     }
-    // Decided by the collection's id and the instance's domain, never by this request's host.
+    // A local collection URL answers only when R45 shows it (ResolveURLService#process_local_url), with no fetch;
+    // decided by the collection's id and the instance's domain, never by this request's host.
     if (mayNameCollection(query)) {
       const input = { credential: userCredential(c, deps), url: query, present: present(c) };
       const local = authorized(await storeCall(c, deps, (s, b) => s.resolvedCollection(b, input)));

@@ -82,7 +82,6 @@ export type BackupDeps = {
   invocationMs?: number;
   workBytes?: number;
   maxMediaPerRun?: number;
-  // Tests: throwing at a point simulates the Worker dying there (no cleanup runs, nothing is recorded).
   inject?: (point: BackupFaultPoint) => void;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -148,7 +147,6 @@ function mediaPrefix(config: BackupConfig): string {
   return `${config.prefix}media/`;
 }
 
-// The cron entry point: nothing runs while the env sets maintenance or is invalid, as for the other jobs.
 export async function scheduledBackup(env: Env, deps: BackupDeps): Promise<BackupOutcome | null> {
   if (envInMaintenance(env)) {
     return null;
@@ -414,8 +412,7 @@ class BackupJob {
     });
   }
 
-  // Releases what an earlier invocation left: the Store's freeze (by opId, which never starts a dump) and the
-  // multipart upload. Both are no-ops when already released.
+  // Releases what an earlier invocation left: the Store's freeze and the multipart upload.
   async #releaseDump(dump: DumpProgress): Promise<void> {
     await this.#store.dumpAbort(this.#build, dump.opId);
     if (dump.uploadId !== null) {

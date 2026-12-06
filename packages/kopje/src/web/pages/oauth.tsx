@@ -81,7 +81,6 @@ export const ConsentPage: FC<{
                 </dd>
               </div>
             </dl>
-            {}
             <details class="tech">
               <summary>
                 <span>{m.oauth.technicalScopes}</span>

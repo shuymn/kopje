@@ -81,6 +81,7 @@ export function markSuspendedAnswer(c: { set: (key: "suspendedAnswer", value: tr
   c.set("suspendedAnswer", true);
 }
 
+// The streaming endpoints keep their own headers (MD-8: Mastodon's streaming server, not Rails).
 function streamingPath(path: string): boolean {
   return path === "/api/v1/streaming" || path.startsWith("/api/v1/streaming/");
 }

@@ -1,5 +1,5 @@
 // Shows each server-rendered <time data-local> UTC instant again in the viewer's zone, compacted by its distance from
-// now (the shapes: DateTime in src/web/components/basics.tsx). The full form stays reachable through a visually hidden
+// now (the shapes: test-node/local-time.test.ts). The full form stays reachable through a visually hidden
 // span, title and the post's page; only textContent and title are written (Trusted Types, no policy).
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/;

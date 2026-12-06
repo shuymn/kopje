@@ -52,7 +52,8 @@ export const resendConfirmation: ApiHandler = async (c, deps) => {
 export const checkConfirmation = forUser((c) => c.json(true));
 
 // DonationCampaignsController with no campaign source answers 204 to any user, 422 without one, and 403 to a suspended
-// user's token (AUTH-1's order). Any other token past its expiry, revoked or of an earlier epoch reads as none (MD-3).
+// user's token (AUTH-1's order). Any other token past its expiry, revoked or of an earlier epoch reads as none (MD-3,
+// AUTH-2's exception).
 export const donationCampaigns: ApiHandler = async (c, deps) => {
   const value = optionalTokenCredential(c, deps);
   const check = value === null ? null : await storeCall(c, deps, (s, b) => s.checkCredential(b, value));

@@ -33,7 +33,8 @@ import type { StoreStub } from "../platform/store-client";
 
 // The media processor's upload work and rounds (docs/media-processor.md, spec/media-upload). runUpload is an upload's
 // D3-D7 in the processor's alarm (S4), on its clock: every wait from the container's start to D4 races the current
-// stage's cut (`race`), and a result that arrives at or after its cut is cleaned up when it does. Nothing is retried.
+// stage's cut (`race`; R9 chooses its timing), and a result that arrives at or after its cut is cleaned up when it
+// does. Nothing is retried.
 // The rounds (jobs/scheduled.ts): dispatch (S12, S13), the probe round and the incoming/ orphan pass. Logs carry codes
 // and stage times, never a body (DATA-5).
 

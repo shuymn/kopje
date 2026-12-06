@@ -1086,8 +1086,7 @@ export function adminRoutes({ build, store, fetch, now, doorbell, jobs, loader, 
     return reply(c, await stub(c).pitrBookmark(build(c.env), time));
   });
 
-  // Restoring rewinds every flag inside the Store, so it is refused unless the env MAINTENANCE=full holds the instance
-  // from outside.
+  // OPS-1: a restore rewinds the Store's own flags, so only env MAINTENANCE=full holds the instance.
   admin.post("/pitr/restore", async (c) => {
     const { bookmark } = await jsonBody(c);
     if (typeof bookmark !== "string" || !/^[0-9A-Za-z-]{1,256}$/.test(bookmark)) {

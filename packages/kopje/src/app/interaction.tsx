@@ -21,7 +21,8 @@ import { PRIVATE_HEADERS } from "./web-headers";
 // /authorize_interaction: where another server's follow or interact button sends a person with an account here. The GET
 // fetches, stores and follows nothing (WEB-4); the POSTs check the Origin, the form and the session's anti-forgery
 // token (WEB-1), and the look-up refuses a session without write:follows (AUTH-8) and a Store that refuses writes
-// before anything is fetched. The pages have the private pages' headers (WEB-2, WEB-3, WEB-5).
+// before anything is fetched, then fetches only through federation/resolve.ts (ID-2, NET-1, NET-3, VIS-30). The pages
+// have the private pages' headers (WEB-2, WEB-3, WEB-5).
 
 export type InteractionDeps = ApiDeps & {
   doorbell?: (env: Env) => Promise<void>;

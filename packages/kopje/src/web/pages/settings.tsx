@@ -183,7 +183,6 @@ export const SettingsPage: FC<SettingsView> = ({ chrome, account, authorizations
               </label>
               <fieldset class="pairs">
                 <legend>{m.settings.fields}</legend>
-                {}
                 <div class="field-row" aria-hidden="true">
                   <span class="flabel" id={FIELD_NAME}>
                     {m.settings.fieldName}

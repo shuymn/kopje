@@ -11,7 +11,7 @@ import { invalidTokenError } from "./errors";
 //   public    : no token is read: outside /api, whose handlers read their own credentials, and the instance reads where
 //               Mastodon reads no user (AUTH-2)
 //   anonymous : no token is required; a token sent is read only for its owner's suspension (AUTH-2,
-//               require_not_suspended!), and any other token changes nothing
+//               require_not_suspended!), and any other token changes nothing, since clients still send stale ones
 //   token     : any valid token, app tokens included
 //   scope     : a token covering the scope (any one of several) and bound to a user
 //   scope, app : an app token reads as anonymous (doorkeeper_authorize! without require_user!)
