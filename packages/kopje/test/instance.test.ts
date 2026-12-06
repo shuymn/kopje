@@ -73,7 +73,7 @@ const ACCOUNT_LIMITS = {
   profile_field_value_limit: MAX_FIELD_VALUE,
 };
 
-// Contract: the declared version is 4.6.1 and api_versions.mastodon is 11 (the reasoning is above MASTODON_VERSION in
+// Contract: the declared version is 4.6.1 and api_versions.mastodon is 12 (the reasoning is above MASTODON_VERSION in
 // src/mastodon/instance.ts). Changing these payloads changes what clients do; update this test only together with that
 // decision.
 describe("instance contract", () => {
@@ -161,7 +161,7 @@ describe("instance contract", () => {
         url: null,
         oauth: false,
       },
-      api_versions: { mastodon: 11 },
+      api_versions: { mastodon: 12 },
       wrapstodon: null,
       contact: { email: "admin@kopje.test", account: null },
       rules: RULES,
@@ -204,7 +204,7 @@ describe("instance contract", () => {
     const v2 = await (await h.request("/api/v2/instance")).json<Record<string, unknown>>();
     expect(v1.version).toBe("4.6.1");
     expect(v2.version).toBe(v1.version);
-    expect(v2.api_versions).toEqual({ mastodon: 11 });
+    expect(v2.api_versions).toEqual({ mastodon: 12 });
     expect(v1).not.toHaveProperty("api_versions");
   });
 

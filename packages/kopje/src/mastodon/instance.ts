@@ -31,7 +31,7 @@ import { avUploadActivation } from "./media-av";
 //
 // Clients choose APIs by these two numbers, so they are the highest at which every feature a client switches on is
 // one Kopje serves or one whose missing parts the client gets past:
-//   - api_versions.mastodon (v2 only, as in Mastodon) is 11. What each step up to it signals, all served: 2 grouped
+//   - api_versions.mastodon (v2 only, as in Mastodon) is 12. What each step up to it signals, all served: 2 grouped
 //     notifications (/api/v2/notifications); 3 attribution domains (update_credentials), and in the official Android
 //     app OAuth PKCE (S256); 4 delete_media and DELETE /api/v1/media/:id; 5 the blur filter action; 6 featuring
 //     hashtags (POST /api/v1/tags/:id/feature); 7 quote posts: quoted_status_id, quote_approval_policy,
@@ -43,9 +43,15 @@ import { avUploadActivation } from "./media-av";
 //     account's on its Featured tab and lets a member revoke its item, the iOS app lists them, Ice Cubes shows them on
 //     a profile and filters the two collection notification types, and Phanpy lists and opens them, resolves one by
 //     its URL, and asks for those types; 11 the avatar and header descriptions of update_credentials, and Tuba shows
-//     the display settings and writes them with PATCH /api/v1/profile. Mastodon 5.0 advertises 12, for home's exclude_*
-//     filters (served, with short or empty pages: docs/mastodon-deviations.md); it stays 11 until the clients that
-//     switch on at 12 are surveyed and the official iOS app is checked against those pages (#1969).
+//     the display settings and writes them with PATCH /api/v1/profile; 12 home's exclude_* filters (served, with short
+//     or empty pages: docs/mastodon-deviations.md), as Mastodon 5.0. Clients surveyed 2026-12-06 (#1969): only the
+//     official iOS app (mastodon-ios@93d2cddc3af7) switches anything on at 12, its home filter menu
+//     (MastodonAuthentication.swift:87-89), which sends exclude_replies, exclude_reblogs and exclude_quotes when on,
+//     never exclude_direct, with limit=100, and follows Link next past an empty page (TimelineFeedLoader.swift:653-659,
+//     1405-1406), one pull past the list's end per older page (InteractiveLoadingIndicatorRow.swift:85-105); nothing at
+//     11 or 12 in the official Android app (mastodon-android@4f503d66bb5a), Ice Cubes (IceCubesApp@98098b9c4b59),
+//     Phanpy (phanpy@261e68bf9bf2), Tusky (codeberg.org/tusky/Tusky@28a7eef0210f, which stores the value) or Elk
+//     (elk@8b6ffc779891), and no public evidence that Ivory reads it.
 //   - version is 4.6.1, the first release to advertise api_versions 11 (4.6.0 advertised 10). Ice Cubes reads it and
 //     switches on at 4.3 grouped notifications, the notification policy and the link timeline, all served, and nothing
 //     above 4.3; the official apps read only its major number; Phanpy reads it only when NodeInfo names the software
@@ -55,7 +61,7 @@ import { avUploadActivation } from "./media-av";
 // configuration.translation.enabled (false).
 
 const MASTODON_VERSION = "4.6.1";
-const API_VERSIONS = { mastodon: 11 };
+const API_VERSIONS = { mastodon: 12 };
 
 const SOURCE_URL = "https://github.com/shuymn/kopje";
 
