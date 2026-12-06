@@ -4,15 +4,11 @@ import { describe, expect, it } from "vitest";
 import { guardFixtures, inventoryDiff, ownerOf, parse, sources, walk, type Source } from "./source-scan.js";
 
 // GET /api/v1/instance/activity counts what Mastodon's ActivityTracker counts at creation
-// (domain/instance-activity.ts): each local status (a statuses row whose id allocateLocalId gives) and each local
-// account (local_accounts). A remote status takes no local id, and an import or a cutover conversion runs no Store
-// function that inserts one, so neither counts. The writers below count, as the runtime tests show: a post and a boost
-// (test/instance-activity.test.ts, "instance activity: what counts"), a registration and its first login
-// (test/setup.test.ts, "records the account's registration and its first login with the bootstrap" and the SETUP-3
-// rollbacks; test/account-invitations.test.ts, an invited account's). This inventory fails on any other function that
-// inserts a local account, or a status in the same function that calls allocateLocalId; such a writer then needs a
-// witness of its own. A status insert whose local id comes from another function (a caller, or around a savepoint
-// callback) is not seen.
+// (domain/instance-activity.ts): each local status (allocateLocalId) and each local account (local_accounts); a remote
+// status, an import and a cutover conversion count none. This inventory fails on any other function that inserts a
+// local account, or a status in the same function that calls allocateLocalId; such a writer then needs a witness of
+// its own. A status insert whose local id comes from another function (a caller, or around a savepoint callback) is
+// not seen.
 
 const SOURCES = sources("src");
 

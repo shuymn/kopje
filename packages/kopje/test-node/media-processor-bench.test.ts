@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 import { endToEnd, type Outcome } from "../bench/media-processor/outcome.mjs";
 import { billing, matrix, parseLines, timings } from "../bench/media-processor/report.mjs";
 
-// The media processor bench (bench/media-processor/, #1828 P27): a run succeeds only end to end against the fixture's
-// expected kind, its output accepted by the output verifier and its stills by design 4.10's checks (PR2 A4), every
-// run the driver made is in the denominator, and billed usage is priced per fixture by run id. The boundary matrix
-// (PR2 A3) expects of each fixture the verdict the planner's coefficients give, and reports estimate against encode.
+// The media processor bench (bench/media-processor/): a run succeeds only end to end against the fixture's expected
+// kind, its output accepted by the output verifier and its stills by the still checks; every run the driver made is in
+// the denominator, and billed usage is priced per fixture by run id. The boundary matrix expects of each fixture the
+// verdict the planner's coefficients give, and reports estimate against encode.
 const run = (fields: Record<string, unknown>) =>
   JSON.stringify({
     kind: "run",
@@ -209,8 +209,8 @@ describe("the boundary matrix", () => {
     expect([decode("h264"), decode("hevc"), tonemap, encode, audio, fixed, safety]).toEqual([
       1, 1.5, 11, 21, 40, 1500, 0.7,
     ]);
-    // The ladder (A2) and planNormalize's estimate on a rung, for a 30 fps source with audio: the output's even
-    // dimensions, each at least 2.
+    // The ladder and planNormalize's estimate on a rung, for a 30 fps source with audio: the output's even dimensions,
+    // each at least 2.
     const ladder = [
       [120, 1920, 1080, 60],
       [300, 1280, 720, 30],
