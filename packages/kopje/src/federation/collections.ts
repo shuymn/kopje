@@ -38,37 +38,16 @@ import { type FetchedStatus, fetchRemoteStatus, idOf } from "./remote-status";
 import { confirmedInput } from "./resolve";
 
 // The Worker's part of a sync of a remote account's collections (domain/remote-collections.ts): what Mastodon's
-// FetchFeaturedCollectionService, FetchFeaturedTagsCollectionService and ProcessAccountService#collection_info fetch
-// (the following, followers and outbox collections, for hide_collections and the counts), read through the safe
-// loader (NET-1) within one request's fetch budget per round (RES-6), signed by a local follower of the account or
-// else by the instance actor, and never from the signed-document cache (NET-4). Mastodon signs the featured and pin
-// fetches with local_follower, as Kopje does, but the network collections as Account.representative
-// (json_ld_helper.rb:232-235): Kopje signs them as the others (docs/mastodon-deviations.md, Accounts). The move part
-// fetches another account, the destination of a pending move, which has no recipient: as the instance actor (DATA-7),
-// as Mastodon's FetchRemoteAccountService fetches it (Account.representative), on the round's one budget. The
-// jobs/queue.ts rounds run it after the Store's inbound jobs: a round runs one phase of a sync, reading the
-// collections or fetching the listed statuses that reading left to fetch, stored or not.
-//
-// Differences from Mastodon: a collection is read only on the actor's own origin (Mastodon checks the host for the
-// featured collections only); the featured collection's first MAX_REMOTE_PINS items are read; a collection that may be
-// read later (a timeout, a 5xx, the budget) leaves that part as it was and is read again in a later round, where
-// Mastodon retries the job or, for hide_collections, reads the failure as a hidden collection (and keeps the count).
+// FetchFeaturedCollectionService, FetchFeaturedTagsCollectionService and ProcessAccountService#collection_info fetch.
+// NET-1, RES-6, NET-4; signed by a local follower of the account or else the instance actor, the move part's
+// destination as the instance actor (DATA-7). Departures: docs/mastodon-deviations.md, Accounts.
 
-// Syncs one round runs, each with its own fetch budget.
 export const COLLECTION_SYNCS_PER_ROUND = 2;
-// Pages of a featuredTags collection read at most (FetchFeaturedTagsCollectionService reads pages until it has
-// FeaturedTag::LIMIT items or there is no next page).
+// FetchFeaturedTagsCollectionService reads pages until it has FeaturedTag::LIMIT items or there is no next page.
 export const MAX_FEATURED_TAG_PAGES = 3;
-// The most documents each part of a read fetches (domain/remote-collections.ts PART_*): the featured collection and its
-// first page, the following, followers and outbox collections, and the featuredTags collection and its pages. A round
-// reads the parts not read yet in that order, and records each it reads through, so the parts together may cost more
-// than one budget. Each part alone fits a round's budget even with a redirect hop, or the RFC 9421 retry of a signed
-// fetch answered 400 or 401 (loader.ts RETRY_STATUSES), on each of its documents, checked as the module loads: a part
-// read first in its round always completes, so every round with a healthy part left makes progress. Both on one
-// document are not covered: a server that refuses draft-cavage and redirects every document may leave a part unread
-// until its attempts run out (RES-6). The document part of a refresh (D9) runs alone in its round: the account's
-// document and at most two WebFinger answers confirming its claim (resolve.ts confirmHandle). The move part fetches the
-// destination's document and the same two WebFinger answers.
+// RES-6: each part alone fits a round's budget even with a redirect hop or the RFC 9421 retry on each document (checked
+// as the module loads), so every round with a healthy part left makes progress. Both on one document are not covered:
+// a server that refuses draft-cavage and redirects every document may leave a part unread until its attempts run out.
 export const PART_DOCUMENTS = {
   moved: 3,
   featured: 2,
@@ -78,7 +57,6 @@ export const PART_DOCUMENTS = {
   collections: 3,
 } as const;
 
-// Whether each part of `parts` fits one round of `maxFetches`, a redirect or an RFC 9421 retry on each document.
 export function partsFitRound(parts: Readonly<Record<string, number>>, maxFetches: number): boolean {
   return Math.max(...Object.values(parts)) * 2 <= maxFetches;
 }
@@ -87,11 +65,8 @@ if (!partsFitRound(PART_DOCUMENTS, REQUEST_MAX_FETCHES)) {
     "each part of a collection read must fit one round of REQUEST_MAX_FETCHES, a redirect or an RFC 9421 retry each included",
   );
 }
-// The network part's documents are read under tighter caps, so that its three fit one round's fetches and bytes
-// together whatever the documents are (RES-6): one redirect, or the RFC 9421 retry, each (PART_DOCUMENTS.network × 2
-// fetches) and 512 KiB of body each (UTF-8 bytes as served; three take 1.5 MiB of REQUEST_MAX_BYTES). A document past
-// them is settled as unreadable: it gives no count, and a following or followers collection past them hides the
-// network, as any collection that cannot be read does. The other parts keep the loader's own caps.
+// RES-6: three network documents fit one round's fetches and bytes together, whatever they are. A document past them is
+// unreadable: no count, and a following or followers collection past them hides the network.
 export const NETWORK_CAPS = { documentBytes: 512 * 1024, maxRedirects: 1 } as const satisfies DocumentCaps;
 if (
   PART_DOCUMENTS.network * (1 + NETWORK_CAPS.maxRedirects) > REQUEST_MAX_FETCHES ||
@@ -102,13 +77,8 @@ if (
   );
 }
 
-// The collections part (PART_COLLECTIONS, #1589's D21) reads the featuredCollections collection and its first
-// FEATURED_COLLECTION_PAGES pages (PART_DOCUMENTS.collections documents) under COLLECTIONS_CAPS: no redirect, so the
-// loader sends a document at most twice (the signed request and, answered 400 or 401, its RFC 9421 retry), and 512 KiB
-// of body each; three such documents fit one round's fetches and bytes, checked as the module loads, so the part read
-// first in its round always completes whatever its documents are. A document past the caps or redirected is settled as
-// unreadable, as a refused one: the part completes with the collections read before it. Mastodon's pages hold 5
-// collections of at most 25 items, served without a redirect (FeaturedCollectionsController).
+// RES-6: the collections part's documents follow no redirect and fit one round together (checked as the module loads).
+// Mastodon's pages hold 5 collections of at most 25 items, served without a redirect (FeaturedCollectionsController).
 export const FEATURED_COLLECTION_PAGES = 2;
 export const COLLECTIONS_CAPS = { documentBytes: 512 * 1024, maxRedirects: 0 } as const satisfies DocumentCaps;
 if (
@@ -121,9 +91,7 @@ if (
   );
 }
 
-// The move part's actor document is read with no redirect, as Mastodon's fetch_resource (json_ld_helper.rb:242-252,
-// allow_redirects false): a destination that redirects settles with nothing. Its body keeps the loader's own cap,
-// DOCUMENT_BODY_LIMIT, Mastodon's too.
+// As Mastodon's fetch_resource (json_ld_helper.rb:242-252, allow_redirects false).
 const MOVED_CAPS = { maxRedirects: 0 } as const satisfies DocumentCaps;
 
 type Json = Record<string, unknown>;
@@ -143,8 +111,7 @@ function originOf(uri: string | null): string | null {
   }
 }
 
-// A document on `origin` (Mastodon's non_matching_uri_hosts? refusal): the object, 'transient' when fetching again may
-// succeed, or null (refused, gone, not an object, or on another origin). An embedded object is taken as it is.
+// Mastodon's non_matching_uri_hosts? refusal. An embedded object is taken as it is.
 export async function documentOn(
   value: unknown,
   origin: string | null,
@@ -164,8 +131,6 @@ export async function documentOn(
   }
 }
 
-// The names of the Hashtags among `items`, in order, appended to `names` until it holds MAX_FEATURED_TAGS; the items
-// after that are not looked at.
 function hashtagNames(items: readonly unknown[], names: string[] = []): string[] {
   for (const item of items) {
     if (names.length >= MAX_FEATURED_TAGS) {
@@ -178,9 +143,8 @@ function hashtagNames(items: readonly unknown[], names: string[] = []): string[]
   return names;
 }
 
-// ProcessAccountService#collection_info: whether the collection shows its items (a first page). An actor without the
-// collection, or whose collection is not a readable object, hides it, as Mastodon reads it; undefined when the fetch
-// may pass.
+// ProcessAccountService#collection_info: an actor without the collection, or whose collection is not a readable object,
+// hides it, as Mastodon reads it.
 function showsItems(collection: Json | "transient" | null): boolean | undefined {
   if (collection === "transient") {
     return undefined;
@@ -188,19 +152,15 @@ function showsItems(collection: Json | "transient" | null): boolean | undefined 
   return collection !== null && collection.first !== undefined && collection.first !== null;
 }
 
-// collection_info's total_items: a JSON number only (Mastodon's is_a?(Numeric)), its integer part, a negative one read
-// as 0 (AccountStat's getters show max(value, 0)); one past MAX_ACCOUNT_COUNT or not finite is not taken (null), as
-// storedCount refuses it.
+// collection_info's total_items: Mastodon's is_a?(Numeric), a negative one read as 0 (AccountStat's getters show
+// max(value, 0)).
 function totalItemsOf(collection: Json | "transient" | null): number | null {
   const total = isObject(collection) ? collection.totalItems : undefined;
   return typeof total === "number" && Number.isFinite(total) ? storedCount(Math.max(Math.trunc(total), 0)) : null;
 }
 
-// ProcessAccountService#set_fetchable_attributes!: the following, followers and outbox collections, each fetched (the
-// followers even once the following hides, as Mastodon fetches all three for their counts). hide_collections =
-// following_private? || followers_private?: hidden as soon as either collection is known to hide its items, shown when
-// both are known to show them, and unknown (null: left as it was) otherwise. The counts are each collection's
-// totalItems. settled: none of the three may be read later, so the part is read through.
+// ProcessAccountService#set_fetchable_attributes!: all three are fetched for their counts; hide_collections =
+// following_private? || followers_private?.
 async function readNetwork(
   sync: CollectionSync,
   origin: string | null,
@@ -217,10 +177,7 @@ async function readNetwork(
   };
 }
 
-// FetchFeaturedCollectionService: the first MAX_REMOTE_PINS items of the first page, null when it cannot be read, or
-// 'transient' when it may be read later.
-// Among them, Notes (or ids) of the actor's origin are its pins, and Hashtags its featured hashtags when it has no
-// featuredTags collection. The items past them are never looked at, whatever they are.
+// FetchFeaturedCollectionService.
 async function readFeatured(
   sync: CollectionSync,
   origin: string | null,
@@ -249,8 +206,7 @@ async function readFeatured(
   return { uris, hashtags: hashtagNames(items) };
 }
 
-// Phase 2: the statuses of the pending and refresh rows, fetched in order (FetchRemoteStatusService) while the budget
-// lasts; one that may be fetched later (the budget spent included) is left out, for a later round.
+// FetchRemoteStatusService.
 async function fetchPending(uris: readonly string[], loader: DocumentLoader): Promise<PinFetchesInput["fetched"]> {
   const fetched: PinFetchesInput["fetched"] = {};
   for (const uri of uris) {
@@ -262,8 +218,7 @@ async function fetchPending(uris: readonly string[], loader: DocumentLoader): Pr
   return fetched;
 }
 
-// What phase 2 hands back of the fetch of `uri`: a usable status, 'gone' for a 404 the status's own URI answered
-// (goneAt: none after a redirect, and never a 410, as Mastodon's fetch_status), or null for one that cannot be used.
+// A 404 only at the status's own URI, never a 410, as Mastodon's fetch_status.
 export function pinFetched(
   status: Exclude<FetchedStatus, { kind: "transient" }>,
   uri: string,
@@ -271,9 +226,7 @@ export function pinFetched(
   return status.kind === "ok" ? status.status : goneAt(status, uri, 404) ? "gone" : null;
 }
 
-// FetchFeaturedTagsCollectionService: the Hashtags of its pages, until MAX_FEATURED_TAGS items, a page without items,
-// or MAX_FEATURED_TAG_PAGES pages. 'transient' when a page may be read later (Mastodon retries the job), null when the
-// collection cannot be read; a later page that cannot be read at all ends it with what was read.
+// FetchFeaturedTagsCollectionService ('transient': Mastodon retries the job).
 async function readFeaturedTags(
   sync: CollectionSync,
   origin: string | null,
@@ -283,12 +236,10 @@ async function readFeaturedTags(
   if (collection === null || collection === "transient") {
     return collection;
   }
-  // The raw items read so far (the paging condition counts them), and the hashtags among them.
   let listedItems = 0;
   const names: string[] = [];
   let page: Json | "transient" | null =
     collection.first === undefined ? collection : await documentOn(collection.first, origin, loader);
-  // The page limit is checked before the next page is fetched: page MAX_FEATURED_TAG_PAGES + 1 is never asked for.
   for (let read = 1; isObject(page); read++) {
     const listed = itemsOf(page);
     if (listed === null || listed.length === 0) {
@@ -312,12 +263,8 @@ async function readFeaturedTags(
   return names;
 }
 
-// FetchFeaturedCollectionsCollectionService (collection_items with max_pages): the embedded collections of the root's
-// pages (`first`, then each `next`), in order, until MAX_REMOTE_COLLECTIONS or FEATURED_COLLECTION_PAGES pages; a
-// collection given only as a URI is skipped (Mastodon fetches it). 'transient' when a document may be read later. A
-// page that cannot be read (refused, gone, past the caps, redirected) ends the list with what was read before it.
-// complete: every page was read and the last had no next, so the stored collections the list does not name are not
-// the owner's any more.
+// FetchFeaturedCollectionsCollectionService (collection_items with max_pages); a collection given only as a URI is
+// skipped (Mastodon fetches it). complete: the stored collections the list does not name are not the owner's any more.
 async function readFeaturedCollections(
   sync: CollectionSync,
   origin: string | null,
@@ -362,9 +309,6 @@ type ReadOut = Pick<
   "parts" | "pins" | "tags" | "hideCollections" | "counts" | "collections" | "move"
 >;
 
-// The loaders of a read: `document` within the loader's own caps, `network` within NETWORK_CAPS, `collections` within
-// COLLECTIONS_CAPS, each signed by the sync's signer; `moved`, the move part's, signed by the instance actor on the
-// same budget, built only for a sync that hands a destination over.
 type ReadLoaders = {
   document: DocumentLoader;
   network: DocumentLoader;
@@ -373,11 +317,9 @@ type ReadLoaders = {
   instanceDomain: string;
 };
 
-// ProcessAccountService#moved_account's fetch (FetchRemoteAccountService with break_on_redirect, one hop): the
-// destination's document by its id, without a redirect, whose literal id must be that URL as fetched (Mastodon's
-// fetch_resource with id: true, json_ld_helper.rb:242-252: json['id'] == uri; readActor's parsed check, ID-2, holds as
-// well) and which must name no movedTo of its own (fetch_remote_actor_service.rb:33, Rails' present?), and its claim
-// confirmed by WebFinger (resolve.ts confirmedInput; no row of it is stored). A 404 or 410 deletes nothing: the fetch was made for another account.
+// ProcessAccountService#moved_account (FetchRemoteAccountService with break_on_redirect): the literal id must be the
+// URL as fetched (fetch_resource with id: true, json_ld_helper.rb:242-252; ID-2) and it names no movedTo of its own
+// (fetch_remote_actor_service.rb:33). A 404 or 410 deletes nothing: the fetch was made for another account.
 async function readMoved(movedTo: string, loaders: RemoteLoaders, instanceDomain: string): Promise<MoveOutcome> {
   const final = { kind: "failed", final: true } as const;
   const fetched = await fetchActor(movedTo, loaders.capped(MOVED_CAPS), loaders.context);
@@ -398,21 +340,18 @@ async function readMoved(movedTo: string, loaders: RemoteLoaders, instanceDomain
   return checked.outcome === "confirmed" ? { kind: "moved", document: checked.input } : final;
 }
 
-// The members of a fetched actor document by their literal spelling, as Mastodon reads `json['id']` and
-// `@json['movedTo']`.
+// As Mastodon reads `json['id']` and `@json['movedTo']`.
 function literalMembers(raw: string): Record<string, unknown> {
   const parsed = JSON.parse(raw) as unknown;
   return isObject(parsed) ? parsed : {};
 }
 
-// Each part's read, which records in `out` what it read through.
 const PART_READS: [
   number,
   (sync: CollectionSync, origin: string | null, loaders: ReadLoaders, out: ReadOut) => Promise<void>,
 ][] = [
-  // The move part, first in the claim it opens and last in every other (readCollections): four parts that keep failing
-  // never take every claim before it, and it takes no first turn from them. With nothing to fetch it costs nothing. Its
-  // bit is the Store's (move_pending), never set here.
+  // The move part, first in the claim it opens and last in every other, so parts that keep failing never take every
+  // claim before it and it takes no first turn from them. Its bit is the Store's (move_pending), never set here.
   [
     PART_MOVED,
     async (sync, _origin, loaders, out) => {
@@ -421,8 +360,7 @@ const PART_READS: [
       }
     },
   ],
-  // The featured collection: its pins, and its hashtags for an actor without a featuredTags collection (that part is
-  // read with it). One that cannot be read at all is read through: nothing changes, as with Mastodon.
+  // One that cannot be read at all is read through: nothing changes, as with Mastodon.
   [
     PART_FEATURED,
     async (sync, origin, loaders, out) => {
@@ -434,7 +372,6 @@ const PART_READS: [
       }
     },
   ],
-  // What was learned is applied in every round; the part is read through once none of its documents may be read later.
   [
     PART_NETWORK,
     async (sync, origin, loaders, out) => {
@@ -454,7 +391,6 @@ const PART_READS: [
       }
     },
   ],
-  // The featuredCollections collection; an actor without one has the part read at once, changing nothing.
   [
     PART_COLLECTIONS,
     async (sync, origin, loaders, out) => {
@@ -468,13 +404,8 @@ const PART_READS: [
   ],
 ];
 
-// Phase 1: what a round reads of one account's collections: the parts not read through yet, in the order of PART_READS,
-// starting from the one the round's attempt names. A round after one without progress starts
-// with the next unread part, so each gets a round where it goes first with the whole budget (a part that keeps failing
-// does not spend every round's budget before a healthy one) before MAX_SYNC_ATTEMPTS gives the read up. The move part
-// is outside that rotation: the streak it opens (moveOpened: pending, nothing else read through) has one claim more,
-// whose first turn is the move part's; the attempts after it rotate the other parts as a read without a move does,
-// with the move part last, so every other part keeps the full-budget first turns it has without a move.
+// A round after one without progress starts with the next unread part, so each gets a round where it goes first with
+// the whole budget before MAX_SYNC_ATTEMPTS gives the read up.
 async function readCollections(sync: CollectionSync, loaders: ReadLoaders): Promise<ReadOut> {
   const origin = originOf(sync.accountUri);
   const out: ReadOut = {
@@ -491,7 +422,6 @@ async function readCollections(sync: CollectionSync, loaders: ReadLoaders): Prom
   );
   const move = unread.filter(([part]) => part === PART_MOVED);
   const others = unread.filter(([part]) => part !== PART_MOVED);
-  // The attempt among the other parts' own: 0 for the claim the move part opens.
   const attempt = Math.max(sync.attempt, 1) - (moveOpened(sync.parts) ? 1 : 0);
   const first = others.length === 0 ? 0 : (Math.max(attempt, 1) - 1) % others.length;
   const rotated = [...others.slice(first), ...others.slice(0, first)];
@@ -501,11 +431,7 @@ async function readCollections(sync: CollectionSync, loaders: ReadLoaders): Prom
   return out;
 }
 
-// The document part (D9): the account's document, fetched as the sync's other documents are, and its claim confirmed
-// against the handle read at the claim (an invalidated one, which equals no claim). A 410 at the account's own URI
-// deletes it under the revision read at the claim, as any fetch of a stored actor does (actor-gone.ts); jobsPending:
-// its purge has a batch for a round. A failure of the fetch or of the confirmation that may pass is 'transient', for a
-// later round.
+// A 410 at the account's own URI deletes it under the revision read at the claim (actor-gone.ts).
 async function refetchDocument(
   sync: CollectionSync,
   loaders: RemoteLoaders,
@@ -526,13 +452,8 @@ async function refetchDocument(
   return { document: checked.outcome === "transient" ? "transient" : checked.input, jobsPending: false };
 }
 
-// One round: up to COLLECTION_SYNCS_PER_ROUND syncs, each claimed, its phase run and handed back. pending: another
-// waits, or a purge a document part started (refetchDocument) or a removal a pin fetch started (completePinFetches)
-// has a batch left; delivers: a read recorded deliveries (completeCollectionRead), which the jobs round rings for.
-// `progress.delivers` is set as each such read commits, `progress.pending` as each purge or removal is started, and
-// the latest answer that a sync is due is copied to it when a later call throws, so the round loses none of them
-// (queue.ts runFamilies reads them at the family's error boundary). A Store refusal (maintenance) surfaces as
-// StoreUnavailableError for the caller; a claimed sync whose round died is claimed again after its lease.
+// `progress` is set as each call that records it commits, so a later call that throws loses none (queue.ts
+// runFamilies).
 export async function syncCollectionsRound(
   env: Env,
   deps: InboxDeps,
@@ -557,7 +478,6 @@ export async function syncCollectionsRound(
         return { pending: progress.pending, delivers: progress.delivers };
       }
       if (sync === "more") {
-        // The claim spent its allowance dropping syncs; more are due.
         pending = true;
         continue;
       }
@@ -622,15 +542,12 @@ export async function syncCollectionsRound(
       }
     }
   } catch (error) {
-    // A completion's answer that work is due (a sync it asked for, such as a Move destination's) committed before the
-    // call that threw: kept for the family's error boundary, as the successful returns report it.
     progress.pending ||= pending;
     throw error;
   }
   return { pending: pending || progress.pending, delivers: progress.delivers };
 }
 
-// A round of syncCollectionsRound: whether another waits.
 export async function syncCollections(env: Env, deps: InboxDeps): Promise<boolean> {
   return (await syncCollectionsRound(env, deps)).pending;
 }
