@@ -224,7 +224,7 @@ describe("reject_media in the presented accounts (#1560)", () => {
     expect(images(await shown(w, rejected))).toEqual(DEFAULTS);
   });
 
-  // A stored domain past DNS_NAME_UTF8_BYTES after rtrim is unruled here; test/domain-suffix-walk.test.ts has the cache's.
+  // A stored domain past DNS_NAME_UTF8_BYTES after rtrim is unruled here (the cache: domain-suffix-walk).
   it("shows an over-long domain's images, independent of unrelated blocks", async () => {
     const w = await mediaWorld();
     const suffix = `big.${REJECTED}`;

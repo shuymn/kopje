@@ -37,10 +37,8 @@ import {
 } from "./reply-thread-helpers";
 import { serveNote, startWalk, walkRounds, walkRow } from "./reply-walk-helpers";
 
-// The scans of stored replies and the debts of the walks of replies collections (#1607 D12: domain/reply-walk-debts.ts
-// and reply-walks.ts), through the Worker's rounds and the Store: what a scan examines and admits, where its cursor
-// stands, what a full walk owes its root, and the order the root's next walks take it in. The Store's clock is the
-// faked Date; each walk starts past the last one's cooldown.
+// The scans of stored replies and the debts of the walks of replies collections (domain/reply-walk-debts.ts). The
+// Store's clock is the faked Date; each walk starts past the last one's cooldown.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -52,7 +50,6 @@ afterEach(() => {
 });
 
 const iso = (ms: number) => new Date(ms).toISOString();
-// The Store's time of the next walk (walkOnce moves the clock past the cooldown first).
 const nextWalkAt = () => Date.now() + REPLIES_COOLDOWN_MS + 1;
 const count = (fetched: readonly string[], uri: string) => fetched.filter((url) => url === uri).length;
 
@@ -183,7 +180,6 @@ describe("what a scan admits and owes (D12, Who is admitted; Where a scan ends)"
     ]);
     const second = await walkOnce(t, rootId, watched);
     expect(second.slice(0, 2)).toEqual([last.id, note.id]);
-    // The root's scan then admits 198 of the others and owes the 199th.
     expect(await debtsOf(t.store, rootId)).toEqual([
       { status: notes.at(-2)!.id, kind: 0, page: null, offset: 0, depth: 1, key: [2, 0, WALK_STATUSES - 1] },
     ]);
@@ -283,10 +279,8 @@ describe("debts across walks (D12, Debts; Lanes and order)", () => {
       expect(await debtsOf(t.store, rootId)).toEqual([
         expect.objectContaining({ status: u.id, kind: 0, depth: 2, key: [1, 1, 1] }),
       ]);
-      // B as U's path, then U, then the root.
       expect(await walkOnce(t, rootId, watched)).toEqual([b.id, u.id, note.id]);
       expect((await debtsOf(t.store, rootId)).map((d) => d.status)).not.toContain(u.id);
-      // Every second walk after: the walk B reads in owes U, the next fetches it.
       const later = [];
       for (let walk = 3; walk <= 8; walk++) {
         later.push(count(await walkOnce(t, rootId, watched), u.id));
@@ -429,7 +423,6 @@ describe("debts across walks (D12, Debts; Lanes and order)", () => {
     const { t, root, bob } = await threadWorld();
     const note = mastodonNote(root);
     const rootId = await threadRoot(t, root, note);
-    // The review's case, U listing 300 unstored items and each sibling holding a stored reply of its own.
     const b = servedReply(t.web, bob, note.id);
     const [bId] = await storeReplies(t, bob, [{ note: b, parentId: rootId, id: storedId(9500) }]);
     const { ids } = await storedReplies(t, bob, rootId, note.id, WALK_STATUSES - 2, { at: 9501 });
@@ -448,7 +441,6 @@ describe("debts across walks (D12, Debts; Lanes and order)", () => {
     const owed = second.find((d) => d.status === u.id);
     expect(owed).toMatchObject({ kind: 1, page: null, depth: 2, key: [2, expect.any(Number), 0] });
     expect(owed!.offset).toBeGreaterThan(0);
-    // Behind every debt of the first walk still held.
     const earlier = second.filter((d) => d.key[0] === 1);
     expect(earlier.length).toBeGreaterThan(0);
     expect(earlier.every((d) => second.indexOf(d) < second.indexOf(owed!))).toBe(true);
@@ -525,7 +517,6 @@ describe("a debt's path and depth (D12, Applying a debt; Guarantees, Depth)", ()
         const { t, rootId, note, notes, ids } = await chain(WALK_STATUSES - kind);
         await owedDebt(t.store, rootId, ids.at(-1)!, { kind, depth: WALK_STATUSES - 1 - kind, key: [1, 9, 1 - kind] });
         const steps = await walkSteps(t, rootId);
-        // Dropped at the first consideration (a Store-only step): the root's status step follows, no path recorded.
         expect(steps.slice(0, 2), `kind ${kind}`).toEqual([
           { uri: "", stage: "store" },
           { uri: note.id, stage: "status" },
@@ -548,7 +539,6 @@ describe("a debt's path and depth (D12, Applying a debt; Guarantees, Depth)", ()
     await owedDebt(t.store, rootId, ids.at(-1)!, { depth: WALK_STATUSES - 1, key: [1, 2, 1] });
     await owedDebt(t.store, rootId, qId!, { depth: 1, key: [1, 3, 1] });
     const steps = await walkSteps(t, rootId);
-    // S recorded and fetched; the deep debt closes considering, so Q is not considered: the root's status step follows.
     expect(steps.slice(0, 3)).toEqual([
       { uri: s.id, stage: "status" },
       { uri: "", stage: "store" },
@@ -608,7 +598,6 @@ describe("a debt's path and depth (D12, Applying a debt; Guarantees, Depth)", ()
         expect((await walkOnce(t, rootId, deep)).length, `walk ${walk}`).toBe(0);
         expect(await debtsOf(t.store, rootId), `walk ${walk}`).toEqual([]);
       }
-      // A walk of c2 reaches both.
       const c2Id = (await statusRow(t.store, cs[1]!.id))!.id;
       expect((await walkOnce(t, c2Id, deep)).toSorted()).toEqual([...deep].toSorted());
     },
@@ -631,9 +620,7 @@ describe("a debt's path and depth (D12, Applying a debt; Guarantees, Depth)", ()
       const watched = new Set(cs.map((c) => c.id));
       expect(await walkOnce(t, rootId, watched)).toEqual(held);
       expect(await debtsOf(t.store, rootId)).toEqual([]);
-      // c199 owes T its collection at depth WALK_STATUSES - 2, as when its path was a link shorter. c1's row debt goes
-      // first: the walk holds c1 to c199 in the owed lane and is full before a consideration could meet c199's debt,
-      // so only c199's cut can settle it.
+      // c1's row debt goes first, so only c199's cut can settle c199's debt.
       const idOf = async (c: Note) => (await statusRow(t.store, c.id))!.id;
       await owedDebt(t.store, rootId, await idOf(cs[0]!), { depth: 1, key: [1, 1, 1] });
       await owedDebt(t.store, rootId, await idOf(cs[WALK_STATUSES - 2]!), {
@@ -682,10 +669,8 @@ describe("payment and keys (D12, Debts; Keys)", () => {
         bob,
         [s, r, q].map((n) => ({ note: n, parentId: aId! })),
       );
-      // U's row debt (B its path), B's collection debt (B a path node then: passed), X's (applied: X ends invalid), A's
-      // (applied: its reading ends), S's row debt and R's and Q's collection debts (A's reading admits all three first:
-      // S's paid at its status stage, R's at the end of its reading from its start; Q's reading from its start is cut,
-      // the debt kept), and V's row debt (T's scan owes it again when the walk is full).
+      // Each debt and its outcome: U's (B its path), B's (passed), X's (invalid), A's (its reading ends), S's, R's and Q's
+      // (Q's reading cut, the debt kept), and V's (owed again when the walk is full).
       const debts: [string, Parameters<typeof owedDebt>[3]][] = [
         [uId!, { depth: 2, key: [1, 1, 1] }],
         [bId!, { kind: 1, offset: 3, depth: 1, key: [1, 2, 0] }],
@@ -722,8 +707,6 @@ describe("payment and keys (D12, Debts; Keys)", () => {
     const [uId] = await storeReplies(t, bob, [{ note: u, parentId: bId! }]);
     await owedDebt(t.store, rootId, bId!, { depth: 1, key: [1, 1, 1] });
     await owedDebt(t.store, rootId, uId!, { kind: 1, offset: 17, depth: 2, key: [1, 2, 0] });
-    // B's debt applied, B reads U into the owed lane; U's reading starts at 0, U's debt never considered, and is cut
-    // full after 197 items: U's debt, after the last one considered, keeps its key and place.
     const watched = new Set([b.id, u.id, ...items.map((item) => item.id)]);
     expect(await walkOnce(t, rootId, watched)).toEqual([
       b.id,
@@ -748,8 +731,6 @@ describe("payment and keys (D12, Debts; Keys)", () => {
     await sql(t.store, "UPDATE reply_walks SET pages = ? WHERE status_id = ?", WALK_PAGES, rootId);
     const before = t.web.fetched.length;
     await walkRounds(t, 2000);
-    // A fetched once; its reading cut at its place before a fetch, the debt re-keyed to walk 2 (A's seq 1), which no
-    // consideration of walk 2 meets.
     expect(t.web.fetched.slice(before)).toEqual([a.id, note.id]);
     expect(await debtsOf(t.store, rootId)).toEqual([
       { status: a.id, kind: 1, page: null, offset: 5, depth: 1, key: [2, 1, 0] },
@@ -783,9 +764,6 @@ describe("the hand-out's order (D12, Lanes and order)", () => {
     await owedDebt(t.store, rootId, bId!, { depth: 1, key: [1, 3, 1] });
     const status = (n: { id: string }) => ({ uri: n.id, stage: "status" });
     const store = { uri: "", stage: "store" };
-    // A, then A's scan admitting A1 (owed), fetched; A1's scan; T's debt applied: T fetched in the owed lane, then its
-    // items L1 and L2; the scans of T, L1 and L2; then B and its scan. Considering then closes, and no ordinary work
-    // is left.
     expect(await walkSteps(t, rootId)).toEqual([
       status(a),
       status(a1),
@@ -823,8 +801,6 @@ describe("the hand-out's order (D12, Lanes and order)", () => {
     await owedDebt(t.store, rootId, aId!, { depth: 1, key: [1, 1, 1] });
     const status = (n: { id: string }) => ({ uri: n.id, stage: "status" });
     const store = { uri: "", stage: "store" };
-    // A and its scan; T, L1, L2; T's scan admits S, which is fetched and admits S2, fetched; the scans of L1 and L2;
-    // S's scan admits S1, fetched; the scans of S2 and S1.
     expect(await walkSteps(t, rootId)).toEqual([
       status(a),
       store,
@@ -937,8 +913,6 @@ describe("owed work and the root (D12, Lanes and order; Guarantees)", () => {
       for (let walk = 2; walk <= 4; walk++) {
         const fetched = await walkOnce(t, rootId, watched);
         if (walk === 2) {
-          // Each owed child fetched once, under the root valid from the start, and its item before the next debt; T's
-          // status step once considering closes (the 100th debt does not fit), then the child it admits.
           expect(fetched).toEqual([
             ...children.slice(0, 99).flatMap((c, i) => [c.id, items[i]!.id]),
             note.id,
@@ -977,7 +951,6 @@ describe("owed work and the root (D12, Lanes and order; Guarantees)", () => {
       await owedDebt(t.store, rootId, uId!, { depth: 2, key: [1, 1, 1] });
       t.web.fail(note.id, 404);
       const watched = new Set([note.id, b.id, u.id]);
-      // T's debt applied, its fetch 404: kept as it was; U's debt then applied and paid.
       expect(await walkOnce(t, rootId, watched)).toEqual([note.id, b.id, u.id]);
       expect(await debtsOf(t.store, rootId)).toEqual([own]);
       for (let walk = 3; walk <= 4; walk++) {
@@ -985,9 +958,6 @@ describe("owed work and the root (D12, Lanes and order; Guarantees)", () => {
         expect(await debtsOf(t.store, rootId), `walk ${walk}`).toEqual([own]);
       }
       expect(await sql(t.store, "SELECT withdrawn FROM statuses WHERE id = ?", rootId)).toEqual([{ withdrawn: 0 }]);
-      // Served again, its first attempt answering 503: the second (T moved to the end of the walk, its seq 1) reads the
-      // page from 199, and the debt is re-keyed at the place it is cut again; T's scan then owes B, the walk being
-      // full.
       served(t.web, note, listing);
       let failing = true;
       const loader = {
@@ -1022,7 +992,6 @@ describe("owed work and the root (D12, Lanes and order; Guarantees)", () => {
     const rootId = await threadRoot(t, root, note, { items: [s.id] });
     const [pId] = await storeReplies(t, bob, [{ note: p, parentId: rootId }]);
     await storeReplies(t, bob, [{ note: s, parentId: pId! }]);
-    // S deferred on P; P admitted from T's scan and fetched; S again, its second attempt; U.
     expect(await walkOnce(t, rootId, new Set([note.id, p.id, s.id, u.id]))).toEqual([note.id, s.id, p.id, s.id, u.id]);
     expect(await statusRow(t.store, u.id)).toBeDefined();
     expect(await debtsOf(t.store, rootId)).toEqual([]);
@@ -1107,13 +1076,11 @@ describe("the shared cursor (D12, What a scan examines)", () => {
       expect(await cursorOf(t.store, nId!)).toBe(row(200));
       held.release();
       await rounds;
-      // T's scan of N went on from row 201: E2 owed to T, which had no room; nothing owed to N.
       expect(t.web.fetched.slice(before).filter((url) => watched.has(url))).toEqual([eligible[0]!.id]);
       expect(await cursorOf(t.store, nId!)).toBe(row(400));
       expect(await debtsOf(t.store, rootId)).toEqual([
         { status: eligible[1]!.id, kind: 0, page: null, offset: 0, depth: 2, key: [1, 1, 50] },
       ]);
-      // N's next walk: rows 401 to 450, then 1 to 150, admitting E3 and E1.
       expect((await walkOnce(t, nId!, watched)).toSorted()).toEqual([eligible[2]!.id, eligible[0]!.id].toSorted());
       expect(await cursorOf(t.store, nId!)).toBe(row(150));
       expect(await debtsOf(t.store, nId!)).toEqual([]);
@@ -1231,7 +1198,6 @@ describe("removals (D12, Totals; Removal)", () => {
         const total = (await sql<{ n: number }>(t.store, "SELECT count(*) AS n FROM reply_walk_debts"))[0]!.n;
         expect(total).toBeLessThanOrEqual(WALK_STATUSES * (await statuses()));
       }
-      // T1's next walk holds no debt of them, and fetches none of them.
       const watched = new Set(
         await sql<{ uri: string }>(
           t.store,
@@ -1274,7 +1240,6 @@ describe("removals (D12, Totals; Removal)", () => {
       const debts = await debtsOf(t.store, rootId);
       expect(debts.filter((d) => d.status === c.id)).toEqual([]);
       if (which === "status") {
-        // The walk went on to C's scan: its rows owed (they are not being removed), no cursor for C.
         expect(debts).toHaveLength(REPLY_SCAN_ROWS);
         expect(await cursorOf(t.store, cId)).toBeNull();
       } else {
@@ -1296,7 +1261,6 @@ describe("removals (D12, Totals; Removal)", () => {
     await withdraw(t, rootId);
     held.release();
     await rounds;
-    // C's scan ran (its cursor moved past the 200 rows it examined) and owed none of the rows it had no room for.
     expect(await cursorOf(t.store, cId)).toBe(storedId(24_000 + REPLY_SCAN_ROWS - 1));
     expect(await debtsOf(t.store, rootId)).toEqual([]);
   });
