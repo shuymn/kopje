@@ -87,7 +87,7 @@ describe("DoKvStore", () => {
       BUILD,
       () => 0,
     );
-    // The hold is read when the kernel first loads its state, which this Store has not done yet.
+    // The hold is read when the kernel first loads its state.
     expect(await stale.get(["k"])).toBeUndefined();
     expect(toStoreUnavailable(await rejectionOf(stale.set(["k"], 1)))?.reason).toBe("upgrade-failed");
   });
