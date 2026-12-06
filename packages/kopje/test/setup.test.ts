@@ -54,7 +54,6 @@ async function everyStoredText(h: SetupHarness): Promise<string> {
   });
 }
 
-// Delivers what the wizard put on the Queue to the real consumer.
 async function drainQueue(h: SetupHarness) {
   const messages = h.queue.pending.splice(0).map((stored) => ({
     id: stored.id,
@@ -98,7 +97,7 @@ describe("/setup sign-in with SETUP_TOKEN", () => {
     expect(line).toContain("SameSite=Strict");
     expect(line).toContain("Path=/");
     expect(line).not.toContain(SETUP_TOKEN);
-    // The Store keeps only the digest of the session id, and nothing of SETUP_TOKEN.
+    // The Store keeps only the digest of the session id.
     const secret = setCookies(response).values.get(SETUP) ?? "";
     const stored = await everyStoredText(h);
     expect(stored).not.toContain(secret);
@@ -149,14 +148,13 @@ describe("/setup sign-in with SETUP_TOKEN", () => {
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
       expect(response.headers.get("cache-control")).toBe("no-store");
       expect(response.headers.get("x-frame-options")).toBe("DENY");
-      // Not no-referrer: browsers would post its forms with Origin: null, which the Origin check refuses.
+      // Browsers post forms with Origin: null under no-referrer, which the Origin check refuses.
       expect(response.headers.get("referrer-policy")).toBe("same-origin");
       const csp = response.headers.get("content-security-policy") ?? "";
       expect(csp).toContain("default-src 'none'");
       expect(csp).toContain("frame-ancestors 'none'");
       expect(csp).not.toContain("script-src");
       expect(response.headers.get("access-control-allow-origin")).toBeNull();
-      // Without the site's chrome, the header names the host the page is on, and nothing links /about.
       const doc = parseHtml(await response.text());
       expect(
         query(doc, "a").filter((a) => attr(a, "href") === "/about"),
@@ -241,7 +239,7 @@ describe("/setup step 1: the domain", () => {
     expect(await (await h.request("/setup", { headers: { cookie: browser.cookie } })).text()).toContain(
       "<dt>Confirmed</dt><dd>kopje.test</dd>",
     );
-    // A draft, not configuration: federation stays closed until the bootstrap (SETUP-1).
+    // SETUP-1.
     expect((await settings(h)).domain).toBeUndefined();
     expect((await h.request("/.well-known/nodeinfo")).status).toBe(503);
   });
@@ -302,18 +300,15 @@ describe("/setup steps 4 to 6: checks", () => {
         )
       )[0]?.value;
     const first = await setupPost(h, browser.cookie, "/setup/check/images");
-    // Post/redirect/get: a reload of the page shows the outcome without running it again.
     expect(first.status).toBe(303);
     expect(first.headers.get("location")).toBe("/setup");
     expect(await pageText(h, browser.cookie)).toContain("The Images binding transformed the test image");
     expect(await charged()).toBe("1");
-    // A recheck in the same month runs, uncharged; so do concurrent ones.
     await Promise.all([
       setupPost(h, browser.cookie, "/setup/check/images"),
       setupPost(h, browser.cookie, "/setup/check/images"),
     ]);
     expect(await charged()).toBe("1");
-    // The next month charges once again.
     h.advance(32 * 24 * 60 * 60 * 1000);
     const next = new Date(NOW + 32 * 24 * 60 * 60 * 1000).toISOString().slice(0, 7);
     await setupPost(h, (await setupLogin(h)).cookie, "/setup/check/images");
@@ -369,7 +364,6 @@ describe("/setup steps 4 to 6: checks", () => {
     expect(page).toContain("The consumer received the probe");
     expect(page).toContain(`The cron last ran at ${new Date(NOW).toISOString()}`);
 
-    // A probe nobody consumed fails after two minutes, and so does a stale cron marker.
     await setupPost(h, browser.cookie, "/setup/check/queue");
     h.advance(16 * 60 * 1000);
     page = await pageText(h, browser.cookie);
@@ -389,7 +383,7 @@ describe("/setup steps 4 to 6: checks", () => {
     expect(latest?.ack).toHaveBeenCalled();
     expect(await pageText(h, browser.cookie)).toContain("The consumer received the probe");
 
-    // While the Store refuses writes (maintenance, an upgrade) the message is retried, not acked as lost.
+    // The message is retried, not acked as lost.
     await setupPost(h, browser.cookie, "/setup/check/queue");
     const pending = h.queue.pending.splice(0);
     const messages = pending.map((stored) => ({ ...stored, ack: vi.fn(), retry: vi.fn() }));
@@ -423,7 +417,6 @@ describe("/setup steps 4 to 6: checks", () => {
       [{ sbfm_definitely_automated: "allow", stale_zone_configuration: { fight_mode: true } }, "is on for this zone"],
       [{ sbfm_definitely_automated: "managed_challenge" }, "is on for this zone"],
       [{ sbfm_definitely_automated: "allow", sbfm_likely_automated: "allow" }, "Bot Fight Mode is off."],
-      // Nothing that establishes "off".
       [{}, "Could not read the setting"],
       [{ enable_js: true }, "Could not read the setting"],
       [{ fight_mode: false, stale_zone_configuration: { fight_mode: "yes" } }, "Could not read the setting"],
@@ -528,10 +521,8 @@ describe("/setup step 7: bootstrap", () => {
     ).toEqual([{ username: "owner", uri: "https://kopje.test/ap/users/owner", domain: null, email: ADMIN }]);
     expect((await h.request("/.well-known/nodeinfo")).status).toBe(200);
     expect((await h.request("/ap/users/owner", { headers: { accept: "application/activity+json" } })).status).toBe(200);
-    // The admin signs in through the Access application the wizard made.
     const admin = await signIn(h.asApi, ADMIN);
     expect(admin.session).not.toBe("");
-    // Setup sessions are gone.
     expect(await sql(h.store, "SELECT name FROM kopje_state WHERE name LIKE 'setup_session:%'")).toEqual([]);
   });
 
@@ -586,10 +577,9 @@ describe("/setup step 7: bootstrap", () => {
   for (const name of CONFIG_KEYS) {
     it(`SETUP-3: refuses when ${name} is configured already (an import or /admin/config)`, async () => {
       const { h, browser, input } = await readyForBootstrap();
-      // A domain is the host the wizard is on, so the request reaches /setup (WEB-6).
+      // WEB-6.
       const value = name === "domain" ? "kopje.test" : "x";
       await sql(h.store, "INSERT INTO instance_settings (name, value) VALUES (?, ?)", name, value);
-      // The Store refuses, whatever the Worker let through.
       expect(await h.store.bootstrapInstance(BUILD, input)).toBe("complete");
       expect(
         (await setupPost(h, browser.cookie, "/setup/admin", { username: "owner", email: ADMIN }, { csrf: "x" })).status,
@@ -614,7 +604,7 @@ describe("/setup step 7: bootstrap", () => {
     expect(await sql(h.store, "SELECT value FROM activity_counts")).toEqual([{ value: 1 }]);
   });
 
-  // AUTH-9's rule (platform/login-email.ts sameLoginEmail): the admin's email given at step 7 against step 3's.
+  // AUTH-9 (platform/login-email.ts sameLoginEmail).
   it("SETUP-3: refuses an email other than the Access admin’s by the sign-in’s rule: ASCII case only, no trim", async () => {
     const h = await setupHarness();
     const browser = await readyBrowser(h);
@@ -642,8 +632,7 @@ describe("/setup step 7: bootstrap", () => {
     expect(await sql(h.store, "SELECT username FROM accounts")).toEqual([{ username: "imported" }]);
   });
 
-  // A failure at an insert of the bootstrap's transaction (the account's last, or the login recorded after the
-  // registration's count) rolls all of it back, and a later bootstrap succeeds.
+  // The account's last insert, or the login recorded after the registration's count.
   async function failingAt(table: string) {
     const { h, browser, input } = await readyForBootstrap();
     const before = await sql(h.store, "SELECT name, value FROM kopje_state ORDER BY name");
@@ -745,7 +734,6 @@ describe("/setup after bootstrap (SETUP-2)", () => {
     );
     expect(reconciled.status).toBe(200);
     expect(h.cf.apps.map((app) => app.id)).toEqual(apps);
-    // The policies keep admitting the admin, whatever the form said.
     expect(h.cf.policies[0]).toMatchObject({ include: [{ email: { email: ADMIN } }] });
     const values = await settings(h);
     expect(values[ACCESS_SETTINGS.serviceTokenClientId]).toBe(SERVICE_TOKEN_CLIENT_ID);
