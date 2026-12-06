@@ -20,20 +20,17 @@ import { userReadOperation, userWriteOperation } from "./auth";
 import { allocateLocalId } from "./ids";
 import { ABOVE_EVERY_ID, BELOW_EVERY_ID, readWindow, singleWindow, statusCursor, windowPage } from "./windows";
 
-// Lists (Mastodon 4.5's List and ListAccount, Api::V1::ListsController, Lists::AccountsController and
-// Accounts::ListsController). A list belongs to a local account and holds accounts its owner follows or has asked to
-// follow, or the owner itself (ListAccount#validate_relationship). A member's statuses reach the list once the follow
-// is accepted: the list timeline (timelines.ts) reads the follow's state, so a request accepted later makes the
-// member active. When a follow ends, its account leaves the follower's lists (the trigger of migration
-// 0007_list_members, as Mastodon's foreign keys delete the membership with the follow). Only the owner sees or changes
-// a list: anyone else's is not found.
+// Lists (Mastodon's List and ListAccount). Members are accounts the owner follows or has requested, or the owner
+// (ListAccount#validate_relationship). The list timeline reads the follow's state, so a member is active once the
+// follow is accepted. When a follow ends, its account leaves the follower's lists (trigger of 0007_list_members). Only
+// the owner sees or changes a list: anyone else's is not found.
 
 // List::PER_ACCOUNT_LIMIT and List::TITLE_LENGTH_LIMIT.
 export const MAX_LISTS = 50;
 const MAX_LIST_TITLE = 256;
 
-// GET /api/v1/lists/:id/accounts with limit=0 answers every member (Lists::AccountsController#unlimited?). Kopje stops
-// at this many, the newest by account id, and at ANSWER_BYTES (RES-3).
+// limit=0 answers every member in Mastodon (Lists::AccountsController#unlimited?); Kopje stops here, newest by account
+// id, and at ANSWER_BYTES (RES-3).
 export const MAX_LIST_MEMBERS_ANSWERED = 1_000;
 
 const REPLIES_POLICIES = ["followed", "list", "none"] as const;
@@ -51,12 +48,10 @@ function presentList(row: ListRow): List {
   return { id: row.id, title: row.title, replies_policy: row.replies_policy, exclusive: row.exclusive === 1 };
 }
 
-// The viewer's list `id`, if it is theirs.
 export function ownList(db: Db, ownerId: string, id: string): ListRow | undefined {
   return db.first<ListRow>(`SELECT ${LIST_COLUMNS} FROM lists WHERE id = ? AND account_id = ?`, id, ownerId);
 }
 
-// GET /api/v1/lists: the viewer's lists, oldest first.
 export const listLists = userReadOperation<object, List[]>((db, _input, { accountId }) =>
   db
     .all<ListRow>(
@@ -66,14 +61,12 @@ export const listLists = userReadOperation<object, List[]>((db, _input, { accoun
     .map(presentList),
 );
 
-// GET /api/v1/lists/:id.
 export const getList = userReadOperation<{ id: string }, List | null>((db, { id }, { accountId }) => {
   const row = ownList(db, accountId, id);
   return row === undefined ? null : presentList(row);
 });
 
-// The attributes a create or an update sets; undefined leaves one as it is (on create: its default). repliesPolicy is
-// the parameter as sent, checked here.
+// undefined leaves one as it is (on create: its default). repliesPolicy is the parameter as sent, checked here.
 export type ListChanges = {
   title?: string | undefined;
   repliesPolicy?: string | undefined;
@@ -85,8 +78,8 @@ export type ListResult =
   | { status: "not_found" }
   | { status: "invalid"; errors: string[] };
 
-// List's validations, in the order Mastodon runs them (the replies_policy enum, the title, then the per-account limit
-// on create), with Rails' messages. `title` is the title the list would have.
+// In Mastodon's order (replies_policy enum, title, then the per-account limit on create), with Rails' messages. `title`
+// is the title the list would have.
 function listErrors(db: Db, ownerId: string, title: string, changes: ListChanges, creating: boolean): string[] {
   const errors: string[] = [];
   if (changes.repliesPolicy !== undefined && !(REPLIES_POLICIES as readonly string[]).includes(changes.repliesPolicy)) {
@@ -108,7 +101,7 @@ function listErrors(db: Db, ownerId: string, title: string, changes: ListChanges
   return errors;
 }
 
-// POST /api/v1/lists (List.create!): replies_policy defaults to list, exclusive to false.
+// List.create!: replies_policy defaults to list, exclusive to false.
 export const createList = userWriteOperation<ListChanges & { now: number }, ListResult>((db, input, { accountId }) => {
   const title = input.title ?? "";
   const errors = listErrors(db, accountId, title, input, true);
@@ -131,7 +124,6 @@ export const createList = userWriteOperation<ListChanges & { now: number }, List
   return { status: "ok", list: presentList(row) };
 });
 
-// PUT and PATCH /api/v1/lists/:id (List#update!): what is sent changes, the rest stays.
 export const updateList = userWriteOperation<ListChanges & { id: string }, ListResult>((db, input, { accountId }) => {
   const list = ownList(db, accountId, input.id);
   if (list === undefined) {
@@ -152,18 +144,16 @@ export const updateList = userWriteOperation<ListChanges & { id: string }, ListR
   return row === undefined ? { status: "not_found" } : { status: "ok", list: presentList(row) };
 });
 
-// DELETE /api/v1/lists/:id: the list and its members (ON DELETE CASCADE). Whether it was the viewer's.
+// Members go by ON DELETE CASCADE.
 export const deleteList = userWriteOperation<{ id: string }, boolean>(
   (db, { id }, { accountId }) => db.run("DELETE FROM lists WHERE id = ? AND account_id = ?", id, accountId) > 0,
 );
 
-// A page of an account list its owner keeps (list members, endorsements), by account id, newest first: `candidates`
-// selects (id) rows with ?1 the owner, ?2 and ?3 the exclusive bounds and ?4 the cap, in the order `order` gives;
-// `rule` (over `a` and `l`) decides which are listed. Paged, a page reads one window (windows.ts). Without a page
-// (limit=0), the answer is the whole list below `from` (none: from the newest) up to `limit`: windows one after another
-// until that many pass or the list ends, as the list is the owner's own and bounded by their follows. That answer
-// presents its accounts within ANSWER_BYTES, its first whatever its size; one cut there is `cut`, and continues
-// below its oldest.
+// An owner's account list (list members, endorsements), by account id, newest first: `candidates` selects (id) rows
+// with ?1 the owner, ?2 and ?3 the exclusive bounds and ?4 the cap; `rule` (over `a` and `l`) decides which are listed.
+// Paged, a page reads one window (windows.ts). Without a page (limit=0), windows follow one another below `from` until
+// `limit` pass or the list ends (bounded by the owner's follows). That answer presents within ANSWER_BYTES, its first
+// account whatever its size; one cut there is `cut` and continues below its oldest.
 export function ownedAccountsPage(
   db: Db,
   owner: string,
@@ -197,10 +187,8 @@ export function ownedAccountsPage(
   return { items, newest: items[0]?.id ?? null, oldest: items.at(-1)?.id ?? null, ...(cut ? { cut } : {}) };
 }
 
-// One page of an owned account list (ownedAccountsPage, paged): one window of readWindow(limit) candidates from the
-// cursor (below `from` without one), `rule` applied to those outside the window's LIMIT, the accounts admitted by
-// `admission` (an API answer's by default); and whether a continuation follows it (a row may lie past it,
-// windowPage's `more`, or it was cut by bytes).
+// One window of readWindow(limit) candidates from the cursor, `rule` applied outside the window's LIMIT, admitted by
+// `admission`; a continuation follows when a row may lie past it (windowPage's `more`) or it was cut by bytes.
 export function ownedAccountsWindow(
   db: Db,
   owner: string,
@@ -221,10 +209,8 @@ export function ownedAccountsWindow(
   return { page: presented, more: shown.more || presented.cut === true };
 }
 
-// GET /api/v1/lists/:id/accounts: the members, unavailable accounts left out (Account.without_suspended), by account
-// id, newest first, paged by the account id (paginate_by_max_id); page null answers every member (limit=0) below
-// `from`, up to MAX_LIST_MEMBERS_ANSWERED and within ANSWER_BYTES (ownedAccountsPage). A pending member is
-// listed too. Null when the list is not the viewer's.
+// Account.without_suspended; paginate_by_max_id; page null answers every member below `from`, up to
+// MAX_LIST_MEMBERS_ANSWERED and within ANSWER_BYTES. A pending member is listed too.
 export const listAccounts = userReadOperation<
   { id: string; page: PageQuery | null; from?: string | undefined; present: PresentInput },
   Page<Account> | null
@@ -245,10 +231,9 @@ export const listAccounts = userReadOperation<
 
 export type MembersResult = { status: "ok" } | { status: "not_found" } | { status: "invalid"; errors: string[] };
 
-// POST /api/v1/lists/:id/accounts (AddAccountsToListService): every id must name an account (else not found, and
-// nothing changes), and each must be the owner or an account the owner follows or has asked to follow, and not a
-// member yet; the first that is not refuses the whole request with its errors (ListAccount's validations, in order),
-// and nothing changes.
+// AddAccountsToListService: every id must name an account (else not found), and each must be the owner or an account
+// followed or requested, and not yet a member; the first that is not refuses the whole request with ListAccount's
+// errors, and nothing changes.
 export const addListAccounts = userWriteOperation<{ id: string; accounts: string[] }, MembersResult>(
   (db, input, { accountId }) => {
     const list = ownList(db, accountId, input.id);
@@ -286,8 +271,7 @@ export const addListAccounts = userWriteOperation<{ id: string; accounts: string
   },
 );
 
-// DELETE /api/v1/lists/:id/accounts (RemoveAccountsFromListService): the named members leave; an id that names no
-// account or no member is passed over.
+// RemoveAccountsFromListService: an id that names no account or no member is passed over.
 export const removeListAccounts = userWriteOperation<{ id: string; accounts: string[] }, boolean>(
   (db, input, { accountId }) => {
     const list = ownList(db, accountId, input.id);
@@ -304,8 +288,7 @@ export const removeListAccounts = userWriteOperation<{ id: string; accounts: str
   },
 );
 
-// GET /api/v1/accounts/:id/lists: the viewer's lists that hold the account, oldest first; none for an unavailable
-// account (Account#suspended?). Null when no account has the id.
+// None for an unavailable account (Account#suspended?). Null when no account has the id.
 export const accountLists = userReadOperation<{ account: string }, List[] | null>((db, input, { accountId }) => {
   const member = routeAccountId(db, input.account);
   if (member === null) {
@@ -321,15 +304,13 @@ export const accountLists = userReadOperation<{ account: string }, List[] | null
     .map(presentList);
 });
 
-// The lists `l` of `owner` that hold the account `x`: read from the owner's lists (lists_account, at most MAX_LISTS
-// through the API), each checked through the (list_id, account_id) key, so the reads do not grow with the lists of
-// other owners that hold the account.
+// Read from the owner's lists (lists_account), each checked through the (list_id, account_id) key, so the reads do not
+// grow with other owners' lists.
 export function holdingSql(owner: string, x: string): string {
   return `l.account_id = ${owner}
 		AND EXISTS (SELECT 1 FROM list_accounts lh WHERE lh.list_id = l.id AND lh.account_id = ${x})`;
 }
 
-// The ids of the lists of `ownerId` that hold `accountId`.
 export function listsHolding(db: Db, ownerId: string, accountId: string): string[] {
   return db
     .all<{ id: string }>(`SELECT l.id FROM lists l WHERE ${holdingSql("?1", "?2")}`, ownerId, accountId)

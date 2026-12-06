@@ -24,38 +24,28 @@ import { availableJoinedSql, presentedMediaRejectedSql, REACHES_FOLLOWERS_SQL } 
 import { REMOTE_FIELD_SOURCE_BYTES } from "./field-verification";
 import { actorUriSql, cutSql, USERNAME_LIMIT, usernameSql } from "./profile-bounds";
 
-// The account row as every presentation reads it (ACCOUNT_COLUMN_MAP) and a moved-to account nested in one
-// (MOVED_ACCOUNT_COLUMNS), with the bounds they rest on; accounts.ts presents them. Imports only leaves, so modules
-// that build SQL at load (status-rows.ts) can use it whatever the import order.
+// Imports only leaves, so modules that build SQL at load (status-rows.ts) can use it whatever the import order.
 
-// Fields a remote profile shows: its PropertyValue attachments (ProcessAccountService#property_values), the name as
-// plain text and the value as sanitized HTML (HTML-1, its links http(s) only, HTML-3), as Mastodon renders them.
-// Kopje's bounds (RES-2): at most MAX_REMOTE_FIELDS, names cut at 255 code units, values at FIELD_VALUE_RAW_LIMIT
-// before sanitizing, and REMOTE_FIELDS_BYTES in all. Mastodon keeps more: 50 fields
-// (ActivityPub::ProcessAccountService::MAX_PROFILE_FIELDS) and 2,047 characters of each stripped name and value
-// (Account::Field::MAX_CHARACTERS_COMPAT).
+// PropertyValue attachments (ProcessAccountService#property_values): the name as plain text, the value as sanitized
+// HTML (HTML-1, links http(s) only, HTML-3). Kopje's bounds (RES-2): at most MAX_REMOTE_FIELDS, names cut at 255 code
+// units, values at FIELD_VALUE_RAW_LIMIT before sanitizing, and REMOTE_FIELDS_BYTES in all. Mastodon keeps 50 fields
+// (MAX_PROFILE_FIELDS) and 2,047 characters of each (Account::Field::MAX_CHARACTERS_COMPAT).
 export const MAX_REMOTE_FIELDS = REMOTE_FIELD_INDEXES;
 export const FIELD_NAME_LIMIT = 255;
 export const FIELD_VALUE_RAW_LIMIT = 4096;
-// The most UTF-8 bytes of field JSON one account carries: read from SQLite (REMOTE_ATTACHMENT_SQL) and, again, shown
-// (remoteFields). An answer of N presented accounts thus carries at most N × 32 KiB of fields; an answer of many
-// (a list's members with limit=0, familiar followers) at most ANSWER_BYTES in all.
+// Applied in SQL (REMOTE_ATTACHMENT_SQL) and again when shown (remoteFields). An answer of many accounts (a list's
+// members with limit=0, familiar followers) stays within ANSWER_BYTES in all.
 export const REMOTE_FIELDS_BYTES = 32 * 1024;
 
-// A remote account's attachment as ACCOUNT_COLUMN_MAP projects it, chosen and cut in SQL so that the stored actor
-// document (up to the fetch budget, 2 MiB) never reaches the isolate: a JSON list of {name, value} entries in
-// document order, at most MAX_REMOTE_FIELDS of them, the name cut (cutSql) at FIELD_NAME_LIMIT and the value at
-// FIELD_VALUE_RAW_LIMIT code points, and only the leading entries whose JSON fits REMOTE_FIELDS_BYTES (size: the
-// list's length in bytes once each entry and the ones before it are included). The bound is in bytes because
-// escaping inflates characters up to six times. An entry counts when it is an object whose `type` is
-// 'PropertyValue' or a list holding it and whose name and value are strings; an attachment that is one object
-// counts as a list of one. SQLite counts code points where JavaScript counts code units, so remoteFields cuts again.
-// `eligibility` (ingestion only, remote-field-links.ts): each entry kept by the same filter, order, limit and window
-// (counted on the entry without it) also carries `src`, its original value before any cut, only when Mastodon would
-// read the field (ActivityPub::ProcessAccountService#property_values, 4.7.7: an object entry of the attachment, one
-// object read as a list of one, whose type is exactly the text 'PropertyValue') and that value is text of at most
-// REMOTE_FIELD_SOURCE_BYTES bytes with no NUL (so within Account::Field::MAX_CHARACTERS_COMPAT, uncut);
-// remoteFieldLink judges it.
+// Chosen and cut in SQL so the stored actor document (up to 2 MiB) never reaches the isolate: at most MAX_REMOTE_FIELDS
+// {name, value} entries in document order, name cut (cutSql) at FIELD_NAME_LIMIT and value at FIELD_VALUE_RAW_LIMIT
+// code points, only the leading entries whose JSON fits REMOTE_FIELDS_BYTES. The bound is in bytes because escaping
+// inflates characters up to six times. An entry counts when it is an object whose `type` is 'PropertyValue' or a list
+// holding it, with string name and value; one object counts as a list of one. SQLite counts code points where
+// JavaScript counts code units, so remoteFields cuts again.
+// `eligibility` (ingestion only, remote-field-links.ts): each kept entry also carries `src`, its uncut value, only when
+// Mastodon would read the field (property_values, 4.7.7: type exactly the text 'PropertyValue') and the value is text
+// of at most REMOTE_FIELD_SOURCE_BYTES with no NUL (so within MAX_CHARACTERS_COMPAT, uncut); remoteFieldLink judges it.
 export function remoteAttachmentSql({ eligibility }: { eligibility: boolean }): string {
   const value = "e.value ->> '$.value'";
   const src = eligibility
@@ -82,11 +72,10 @@ export function remoteAttachmentSql({ eligibility }: { eligibility: boolean }): 
 }
 const REMOTE_ATTACHMENT_SQL = remoteAttachmentSql({ eligibility: false });
 
-// A remote account's verification times (remote-field-links.ts, migration 0068), projected in SQL so that no stored
-// value past its bound reaches the Worker: the row's links when text of at most REMOTE_FIELD_LINKS_BYTES with no NUL
-// and valid JSON, then of its first REMOTE_VERIFIED_SHOWN entries those with an integer index from 0 to
-// REMOTE_FIELD_INDEXES - 1 and a 24-byte ISO time (isoTimeSql), as [index, time]: at most REMOTE_VERIFIED_JSON_BYTES
-// (test/status-bounds.test.ts derives it). By its key; null for a local account or a remote one with no row.
+// A remote account's verification times (migration 0068), projected so no stored value past its bound reaches the
+// Worker: the links when text of at most REMOTE_FIELD_LINKS_BYTES with no NUL and valid JSON, then of the first
+// REMOTE_VERIFIED_SHOWN entries those with an integer index below REMOTE_FIELD_INDEXES and a 24-byte ISO time, as
+// [index, time] (test/status-bounds.test.ts derives the bound). null for a local account or a remote one with no row.
 export const REMOTE_VERIFIED_JSON_BYTES = 129;
 const REMOTE_VERIFIED_SQL = `CASE WHEN a.domain IS NOT NULL THEN (SELECT CASE WHEN typeof(r.links) = 'text'
 		AND length(CAST(r.links AS BLOB)) <= ${REMOTE_FIELD_LINKS_BYTES} AND instr(CAST(r.links AS BLOB), x'00') = 0
@@ -98,11 +87,10 @@ const REMOTE_VERIFIED_SQL = `CASE WHEN a.domain IS NOT NULL THEN (SELECT CASE WH
 		WHERE rt.i BETWEEN 0 AND ${REMOTE_FIELD_INDEXES - 1} AND ${isoTimeSql("rt.t")} IS NOT NULL) END
 	FROM remote_field_links r WHERE r.account_id = a.id) END`;
 
-// RES-2: stored profile bounds: platform/stored-bounds.ts; username and actor id read projections: profile-bounds.ts;
-// fields: REMOTE_ATTACHMENT_SQL and remoteFields. The display name is read by its stored bytes (displayNameReadSql),
-// and it and the note are bounded again after decoding (presentedDisplayName, presentedNote). The image descriptions
-// and display settings are read as stored (0097's triggers bound them), and the descriptions cut again after decoding
-// (presentedProfileDescription). Maxima: the account occurrence in docs/threat-model.md, "Maxima of presented units".
+// RES-2: stored bounds: platform/stored-bounds.ts; username and actor id projections: profile-bounds.ts. The display
+// name is read by its stored bytes, and it, the note and the image descriptions are bounded again after decoding;
+// display settings are read as stored (0097's triggers bound them). Maxima: docs/threat-model.md, "Maxima of presented
+// units".
 export const ACCOUNT_COLUMN_MAP = {
   id: "a.id",
   uri: actorUriSql("a.uri"),
@@ -140,53 +128,45 @@ export const ACCOUNT_COLUMN_MAP = {
   emojis: "a.emojis",
   emoji_cache: emojiCacheSql("a.emojis", "a.domain"),
   moved_to_account_id: "a.moved_to_account_id",
-  // #1560: whether a domain block's reject_media withholds its media (audience.ts presentedMediaRejectedSql), read live.
+  // Whether a domain block's reject_media withholds its media, read live.
   media_rejected: fixedNumeric(presentedMediaRejectedSql("a")),
 } as const satisfies ColumnMap;
 
-// The local_accounts row `l` of the account `a` that ACCOUNT_COLUMN_MAP and availableJoinedSql read, sought by its key
-// whatever the Store's statistics say (RES-7).
+// Sought by its key whatever the Store's statistics say (RES-7).
 export const LOCAL_ROW_JOIN = `LEFT JOIN local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX} ON l.account_id = a.id`;
 
-// The stored time `column` when it is one as a whole (isoTimeSql), else NULL. Its bytes are judged first, from the
-// record header (octet_length), so a longer imported value is never loaded to be judged (RES-3).
+// Its bytes are judged first, from the record header (octet_length), so a longer imported value is never loaded
+// (RES-3).
 export function storedTimeSql(column: string): string {
   return `CASE WHEN octet_length(${column}) = 24 THEN ${isoTimeSql(column)} END`;
 }
 
-// The creation day of the stored time `column` (YYYY-MM-DD), which an Account's created_at and a local actor's published
-// present at its midnight UTC as Mastodon's serializers do (created_at.midnight), else NULL, so a value that is not a
-// stored time is presented as it is today.
+// Presented at midnight UTC as Mastodon's serializers do (created_at.midnight); NULL for a non-time, which is presented
+// as stored.
 function createdDaySql(column: string): string {
   return `substr(${storedTimeSql(column)}, 1, 10)`;
 }
 
-// An Account's created_at (REST::AccountSerializer#created_at): the creation day's midnight UTC (createdDaySql), else
-// the stored value. Both are 24 bytes for a stored time, so it has the stored column's bytes.
+// REST::AccountSerializer#created_at. Both forms are 24 bytes for a stored time, so it has the stored column's bytes.
 function createdAtSql(column: string): string {
   return `COALESCE(${createdDaySql(column)} || 'T00:00:00.000Z', ${column})`;
 }
 
-// The date of the account `a`'s newest status its followers reach.
 function lastStatusAtSql(a: string): string {
   return `(SELECT substr(${statusPublishedSql("s")}, 1, 10) FROM statuses s
 		WHERE s.account_id = ${a}.id AND s.visibility IN ${REACHES_FOLLOWERS_SQL} ORDER BY s.id DESC LIMIT 1)`;
 }
 
-// The account an account moved to, as it presents nested in Account#moved (docs/mastodon-deviations.md, "Accounts"):
-// its identity, counts and display settings, no note, fields or image descriptions, and of its emojis only those its
-// cut display name references, so that no target is read past what it shows (RES-3). Every text is cut in SQL by its
-// raw UTF-8 bytes (an imported value may be malformed UTF-8, which SQLite's substr counts as fewer characters), then by
-// its decoded limit in the presenter (presentMovedAccount): display_name at MOVED_DISPLAY_NAME_LIMIT code points (400
-// bytes read), username at USERNAME_LIMIT (1,020 bytes read), created_at at 24 and last_status_at at 10 (96 and 40
-// bytes read). The uri and URLs read as unset past MOVED_URL_LIMIT bytes (the statics past STATIC_URL_LIMIT, their
-// stored bound), and are shown only within MOVED_URL_LIMIT as JSON writes them; emojis are the stored snapshot
-// (ACCOUNT_EMOJIS_BYTES, 0053's trigger), shown within MOVED_EMOJIS_BYTES of JSON. A target whose domain passes
-// DOMAIN_BYTES is not read (no `moved`).
+// Account#moved (docs/mastodon-deviations.md, "Accounts"): identity, counts and display settings, no note, fields or
+// image descriptions, and only the emojis its cut display name references, so no target is read past what it shows
+// (RES-3). Every text is cut in SQL by raw UTF-8 bytes (an imported value may be malformed UTF-8, which SQLite's substr
+// counts as fewer characters), then by its decoded limit in presentMovedAccount. The uri and URLs read as unset past
+// MOVED_URL_LIMIT bytes (the statics past STATIC_URL_LIMIT); emojis are the stored snapshot (ACCOUNT_EMOJIS_BYTES),
+// shown within MOVED_EMOJIS_BYTES of JSON. A target whose domain passes DOMAIN_BYTES is not read (no `moved`).
 export const MOVED_DISPLAY_NAME_LIMIT = 100;
 export const MOVED_URL_LIMIT = 512;
 export const MOVED_EMOJIS_BYTES = 2048;
-// The decoded limits of created_at and last_status_at, in code points (an ISO time, a date).
+// In code points (an ISO time, a date).
 export const MOVED_CREATED_AT_LIMIT = 24;
 export const MOVED_LAST_STATUS_AT_LIMIT = 10;
 // A code point is at most four UTF-8 bytes.
@@ -223,11 +203,11 @@ const MOVED_COLUMN_MAP = {
   hide_collections: movedFlag("COALESCE(ml.hide_collections, m.hide_collections)"),
   emojis: "m.emojis",
   emoji_cache: emojiCacheSql("m.emojis", "m.domain"),
-  // The target's own verdict, by its stored domain (presentedMediaRejectedSql).
+  // The target's own verdict, by its stored domain.
   media_rejected: presentedMediaRejectedSql("m"),
 } as const satisfies ColumnMap;
 
-// The most UTF-8 bytes each column of MOVED_COLUMN_MAP reads (0 for a number), which its row heap rests on.
+// 0 for a number; the row heap rests on these.
 export const MOVED_ACCOUNT_CAPS: { readonly [K in keyof typeof MOVED_COLUMN_MAP]: number } = {
   id: MOVED_TO_ID_BYTES,
   uri: MOVED_URL_LIMIT,

@@ -3,38 +3,33 @@ import { isProbeProfile, type ProbeProfile } from "../platform/media-transcoder"
 import { setState } from "./kopje-state";
 import { readOperation, writeOperation } from "./operation";
 
-// The media processor's probe records (#1828 design 4.15), one set per execution profile, kept in kopje_state (not
-// dumped, so a restored or imported Store probes again):
+// The media processor's probe records, one set per execution profile, in kopje_state (not dumped, so a restored or
+// imported Store probes again):
 //
-//   media_probe:<profile>          the verdict: the Worker version (the build) it passed or failed for, the image tag
-//                                  the container reported, when (Store time), and for a pass whether Images re-encoded
-//                                  its still (imagesVerified)
-//   media_probe_attempt:<profile>  the last claim of a probe: its build, when, its claim token and the outcome
-//                                  recorded under it (neither in one an earlier release's media rebuild wrote)
+//   media_probe:<profile>          the verdict: the Worker version (build) it passed or failed for, the image tag the
+//                                  container reported, when (Store time), and for a pass imagesVerified
+//   media_probe_attempt:<profile>  the last claim: its build, when, its claim token and the outcome recorded under it
 //   media_probe_failure:<profile>  the last infrastructure failure an upload met on the profile: its build and when
 //
-// A use is admitted while its profile's verdict passed for the running build (probePassed); an infrastructure failure
-// after the pass revokes nothing and only makes the profile due for a probe again (claimProbe). One claim is shared by
-// every prober of a profile: the CLI and the cron's probe round (claimProbe, recordProbeResult), and for
-// `still@standard-1` the media rebuild under its lease (domain/media-rebuild.ts claimRebuildProbe and
-// recordRebuildProbe). Each claims through claimProbeIn, which refuses a claim for the same build within PROBE_RETRY_MS
-// of the last one when that one recorded a result, and within PROBE_CLAIM_MS when it recorded none, and records through
-// recordProbeResultIn, only under the claim it is given, so two probers never both record. A claim keeps the verdict, so
-// a probe that reaches none leaves admission as it was.
+// A use is admitted while its profile's verdict passed for the running build (probePassed); a later infrastructure
+// failure revokes nothing and only makes the profile due again. One claim is shared by every prober of a profile (the
+// CLI, the cron's probe round, and for STILL_PROFILE the media rebuild under its lease): each claims through
+// claimProbeIn, which refuses a claim for the same build within PROBE_RETRY_MS of one that recorded a result and within
+// PROBE_CLAIM_MS of one that recorded none, and records through recordProbeResultIn only under its claim, so two
+// probers never both record. A claim keeps the verdict, so a probe that reaches none leaves admission as it was.
 
-// The profiles probed, as the processor's client names them (platform/media-transcoder.ts PROBE_PROFILES).
+// As platform/media-transcoder.ts PROBE_PROFILES names them.
 export type { ProbeProfile };
 
-// The profile an upload runs on, whose pass admits video and audio uploads (design 4.15).
+// Its pass admits video and audio uploads.
 export const NORMALIZE_PROFILE: ProbeProfile = "normalize@standard-4";
-// The profile a remote still runs on, whose pass admits remote stills (remote-media.ts stillsActive).
+// Its pass admits remote stills (remote-media.ts stillsActive).
 export const STILL_PROFILE: ProbeProfile = "still@standard-1";
 
-// How soon a profile is claimed again for the same build (design 4.15), once its claim recorded a result.
+// How soon a profile is claimed again for the same build once its claim recorded a result.
 export const PROBE_RETRY_MS = 60 * 60 * 1000;
-// How long a claim that recorded no result holds the profile: a probe request's whole bound and more
-// (mastodon/media-activation.ts PROBE_ROUTE_MS, which a test holds under it), so a claim whose reply was lost, or whose
-// request ended before its probe or its record, is over by then and holds nothing longer.
+// Longer than a probe request's whole bound (mastodon/media-activation.ts PROBE_ROUTE_MS, held under it by a test), so
+// a claim whose reply was lost or whose request ended early holds nothing longer.
 export const PROBE_CLAIM_MS = 5 * 60 * 1000;
 
 export type ProbeRecord = {
@@ -68,9 +63,9 @@ export function probeName(kind: "record" | "attempt" | "failure", profile: Probe
   return `${kind === "record" ? PROBE_RECORD : kind === "attempt" ? PROBE_ATTEMPT : PROBE_FAILURE}${profile}`;
 }
 
-// The bounds of the stored values (RES-2): the build a Worker version id and the image tag as the container reported
-// it, both printable ASCII; the tag is the processor's, so the Worker keeps one past its bound as null (probeImageTag).
-// A claim token is the Store's own UUID. A stored value is read only within PROBE_VALUE_BYTES and as JSON.
+// RES-2: the build (a Worker version id) and the image tag are printable ASCII; the tag is the processor's, so the
+// Worker keeps one past its bound as null (probeImageTag). A claim token is the Store's UUID. A stored value is read
+// only within PROBE_VALUE_BYTES and as JSON.
 const PROBE_VERSION_BYTES = 64;
 const PROBE_IMAGE_TAG_BYTES = 512;
 const PROBE_CLAIM_BYTES = 64;
@@ -85,7 +80,6 @@ export function probeImageTag(tag: string | null): string | null {
   return printable(tag, PROBE_IMAGE_TAG_BYTES) ? tag : null;
 }
 
-// An object whose keys are all of `required` and some of `optional`, or null.
 function shaped(
   value: unknown,
   required: readonly string[],
@@ -102,7 +96,7 @@ function shaped(
     : null;
 }
 
-// A time the Store stamped: a safe integer, not after `now` (a later one is not trusted to suppress anything).
+// A later one is not trusted to suppress anything.
 function stamped(at: unknown, now: number): boolean {
   return Number.isSafeInteger(at) && (at as number) >= 0 && (at as number) <= now;
 }
@@ -135,7 +129,7 @@ function probeFailureValid(value: unknown, now: number): value is ProbeFailure {
   return failure !== null && printable(failure.version, PROBE_VERSION_BYTES) && stamped(failure.at, now);
 }
 
-// A stored value of kopje_state as JSON, or null when it is missing, past PROBE_VALUE_BYTES or not JSON.
+// null when missing, past PROBE_VALUE_BYTES or not JSON.
 function storedJson(db: Db, name: string): unknown {
   const value = db.first<{ value: string }>(
     "SELECT value FROM kopje_state WHERE name = ? AND length(CAST(value AS BLOB)) <= ?",
@@ -152,7 +146,7 @@ function storedJson(db: Db, name: string): unknown {
   }
 }
 
-// Writes a value its validator accepted within PROBE_VALUE_BYTES; throws otherwise, so nothing out of bounds is stored.
+// Throws otherwise, so nothing out of bounds is stored.
 function writeProbeValue(db: Db, name: string, value: unknown, valid: boolean): void {
   const text = JSON.stringify(value);
   if (!valid || new TextEncoder().encode(text).byteLength > PROBE_VALUE_BYTES) {
@@ -163,8 +157,8 @@ function writeProbeValue(db: Db, name: string, value: unknown, valid: boolean): 
 
 export type ProbeState = { record: ProbeRecord | null; attempt: ProbeAttempt | null; failure: ProbeFailure | null };
 
-// The profile's records at the Store's `now`. A stored value that is out of bounds, not JSON or dated after `now` reads
-// as none, so it never holds a probe back or admits anything.
+// A stored value out of bounds, not JSON or dated after `now` reads as none, so it never holds a probe back or admits
+// anything.
 export function probeState(db: Db, profile: ProbeProfile, now: number): ProbeState {
   const record = storedJson(db, probeName("record", profile));
   const attempt = storedJson(db, probeName("attempt", profile));
@@ -176,21 +170,18 @@ export function probeState(db: Db, profile: ProbeProfile, now: number): ProbeSta
   };
 }
 
-// Whether the profile's verdict passed for `build`: what admits its use. A later infrastructure failure does not revoke
-// it (design 4.15).
+// What admits the profile's use. A later infrastructure failure does not revoke it.
 export function probePassed(db: Db, profile: ProbeProfile, build: string, now: number): boolean {
   const { record } = probeState(db, profile, now);
   return record !== null && record.version === build && record.ok;
 }
 
-// Whether an infrastructure failure for the verdict's build came at or after it (health shows it; the probe round
-// probes again).
 export function failedSince(failure: ProbeFailure | null, record: ProbeRecord): boolean {
   return failure !== null && failure.version === record.version && failure.at >= record.at;
 }
 
-// Whether the profile needs a probe for `build`: no verdict for it, a failure, a pass Images did not verify, or an
-// infrastructure failure for the build at or after its pass.
+// No verdict for it, a failure, a pass Images did not verify, or an infrastructure failure for the build at or after
+// its pass.
 export function probeDue(state: ProbeState, build: string): boolean {
   const { record, failure } = state;
   if (record === null || record.version !== build || !record.ok || record.imagesVerified === false) {
@@ -201,22 +192,17 @@ export function probeDue(state: ProbeState, build: string): boolean {
 
 export type ProbeClaim =
   | { status: "claimed"; claim: string }
-  // The profile was claimed for this build within PROBE_RETRY_MS (a claim that recorded a result) or PROBE_CLAIM_MS
-  // (one that recorded none): no claim before `retryAt`.
   | { status: "cooldown"; retryAt: number }
-  // `due` was asked and the profile has a verified pass for this build with no failure after it.
   | { status: "not_due" };
 
-// One claim of a probe of `profile` for `build`, shared by the CLI (`due` false: on request) and the probe round (`due`
-// true: only when the profile needs one). The claim is recorded before the probe runs, with a token recordProbeResult
-// must name; it keeps the verdict, so a probe that reaches none leaves admission as it was.
+// `due` false: on request (the CLI); true: only when the profile needs one (the probe round). The claim is recorded
+// before the probe runs, with a token recordProbeResult must name.
 export const claimProbe = writeOperation.atStoreTime("now")<
   { profile: ProbeProfile; build: string; due: boolean; now: number },
   ProbeClaim
 >((db, { profile, build, due, now }) => claimProbeIn(db, profile, build, due, now));
 
-// claimProbe's decision and write, which the media rebuild's claim shares (media-rebuild.ts claimRebuildProbe), passing
-// the profile's state it has read in the same transaction as `read`.
+// Shared with media-rebuild.ts claimRebuildProbe, which passes the state it read in the same transaction as `read`.
 export function claimProbeIn(
   db: Db,
   profile: ProbeProfile,
@@ -245,12 +231,10 @@ export function claimProbeIn(
   return { status: "claimed", claim };
 }
 
-// The outcome of the probe `claim` started (design 4.15; its classification is the prober's): `pass` and `fail`
-// replace the verdict, for the claim's build, and clear the infrastructure failure the probe answers; `no-verdict`
-// leaves the verdict. Only the profile's last claim records, once: a repeat answers `recorded` and changes nothing, and
-// a claim another has replaced answers `stale`. A pass whose claim is older than an infrastructure failure for its
-// build answers `stale` too, recording nothing: the failure is the newer evidence, and the claim, with no result,
-// holds the profile only for PROBE_CLAIM_MS.
+// `pass` and `fail` replace the verdict for the claim's build and clear the failure the probe answers; `no-verdict`
+// leaves the verdict. Only the profile's last claim records, once: a repeat answers `recorded`, a replaced claim
+// `stale`. A pass whose claim is older than an infrastructure failure for its build answers `stale` too: the failure is
+// the newer evidence, and the claim holds the profile only for PROBE_CLAIM_MS.
 export type ProbeResult = {
   profile: ProbeProfile;
   claim: string;
@@ -264,8 +248,7 @@ export const recordProbeResult = writeOperation.atStoreTime("now")<
   { status: "recorded" } | { status: "stale" }
 >((db, { now, ...result }) => recordProbeResultIn(db, result, now));
 
-// recordProbeResult's decision and write, which the media rebuild's record shares (media-rebuild.ts
-// recordRebuildProbe).
+// Shared with media-rebuild.ts recordRebuildProbe.
 export function recordProbeResultIn(
   db: Db,
   { profile, claim, outcome, imagesVerified, imageTag }: ProbeResult,
@@ -297,8 +280,7 @@ export function recordProbeResultIn(
   return { status: "recorded" };
 }
 
-// An upload met an infrastructure failure on `profile` under `build` (design 4.15): recorded, so the probe round
-// probes the profile again; admission is not revoked.
+// Recorded so the probe round probes again; admission is not revoked.
 export const recordInfrastructureFailure = writeOperation.atStoreTime("now")<
   { profile: ProbeProfile; build: string; now: number },
   { status: "recorded" }
@@ -308,8 +290,6 @@ export const recordInfrastructureFailure = writeOperation.atStoreTime("now")<
   return { status: "recorded" };
 });
 
-// The profile's records as the Store holds them, at its own time (the CLI and health read them; avActivation reads the
-// normalize profile's).
 export const probeRecords = readOperation.atStoreTime("now")<
   { profile: ProbeProfile; now: number },
   ProbeState & { now: number }

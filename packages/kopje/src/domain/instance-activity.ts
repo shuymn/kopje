@@ -12,29 +12,27 @@ import { isDistributable, type Visibility } from "./audience";
 import { authorize, type Credential, type Judged, refuseSuspended, type Suspended } from "./auth";
 import { readOperation, sessionOperation, writeOperation } from "./operation";
 
-// GET /api/v1/instance/activity (Mastodon's Api::V1::Instances::ActivityController and ActivityTracker), from the
-// tables of migration 0072_activity_tracking. This module alone reads and writes them
-// (test-node/policy-boundary.test.ts):
-//   - statuses: each local public or unlisted status or boost, counted in the transaction that creates it
+// GET /api/v1/instance/activity (Mastodon's ActivityController and ActivityTracker). This module alone reads and writes
+// the tables of 0072_activity_tracking:
+//   - statuses: each local public or unlisted status or boost, counted in its creating transaction
 //     (Status#update_statistics); a deletion takes nothing back.
 //   - registrations: each local account the setup creates (User#prepare_new_user!); imports and restores count none.
-//   - logins: the local accounts with a login on a UTC day: the setup's account (prepare_new_user! records its login
-//     too) and an account's authenticated request (noteActivity, at most one Store call per token and day).
-// The admin measure active_users (domain/admin-measures.ts) reads the logins here too (activeLogins).
-// Days are UTC dates YYYY-MM-DD. Mastodon 4.5.21's sum reads week_edge_days inclusively (activity_controller.rb:34-36,
-// activity_tracker.rb:41-42), so week i holds the 7 days D-7i to D-7i+6; week 0 holds today only (activityWeeks).
+//   - logins: the local accounts with a login on a UTC day: the setup's account and an account's authenticated request
+//     (noteActivity, at most one Store call per token and day).
+// Days are UTC YYYY-MM-DD. Mastodon 4.5.21 sums week_edge_days inclusively (activity_controller.rb:34-36,
+// activity_tracker.rb:41-42), so week i holds days D-7i to D-7i+6; week 0 holds today only.
 
 export const ACTIVITY_WEEKS = 12;
 export const ACTIVITY_WINDOW_DAYS = 7;
 
-// RES-4: the rows kept are those of today and the ACTIVITY_RETENTION_DAYS before it (Mastodon's 6-month expiry),
-// and tomorrow's (a clock ahead of the Store's), today judged on the Store's clock (activityKeptDays); the cron deletes
-// the others, at most ACTIVITY_PRUNE_ROWS a table a run.
+// RES-4: today and the ACTIVITY_RETENTION_DAYS before it (Mastodon's 6-month expiry), and tomorrow (a clock ahead of
+// the Store's), on the Store's clock (activityKeptDays); the cron deletes the rest, at most ACTIVITY_PRUNE_ROWS a table
+// a run.
 export const ACTIVITY_RETENTION_DAYS = 184;
 export const ACTIVITY_PRUNE_ROWS = 500;
 
-// RES-7: the login rows a window reads (raw candidates, before COUNT(DISTINCT)): 7 days of 100 accounts. A window with
-// more counts the distinct accounts of its first ACTIVITY_LOGIN_ROWS rows by (day, account_id).
+// RES-7: raw rows a window reads before COUNT(DISTINCT): 7 days of 100 accounts. Past it, the distinct accounts of the
+// first ACTIVITY_LOGIN_ROWS rows by (day, account_id) are counted.
 export const ACTIVITY_LOGIN_ROWS = 700;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -42,8 +40,7 @@ const WEEK_MS = 7 * DAY_MS;
 
 type Kind = (typeof ACTIVITY_KINDS)[number];
 
-// Adds one to the day's count of `kind`, saturating at ACTIVITY_VALUE_MAX. A time outside the CHECK's days counts
-// nothing, so the write never fails on it.
+// Saturates at ACTIVITY_VALUE_MAX. A time outside the CHECK's days counts nothing, so the write never fails on it.
 function count(db: Db, kind: Kind, now: number): void {
   const day = utcDay(now);
   if (day === null) {
@@ -58,20 +55,19 @@ function count(db: Db, kind: Kind, now: number): void {
   );
 }
 
-// A local status or boost created with `visibility` (Status#distributable?: public or unlisted).
+// Status#distributable?: public or unlisted.
 export function countStatus(db: Db, visibility: Visibility, now: number): void {
   if (isDistributable(visibility)) {
     count(db, "statuses", now);
   }
 }
 
-// A local account created by the setup.
 export function countRegistration(db: Db, now: number): void {
   count(db, "registrations", now);
 }
 
-// A login of the local account `accountId` on the UTC day of `now`, once per account and day. An id outside the
-// CHECK's form (a converted account's) is not recorded, so the write never fails on it.
+// Once per account and day. An id outside the CHECK's form (a converted account's) is not recorded, so the write never
+// fails on it.
 export function recordLogin(db: Db, accountId: string, now: number): void {
   const day = utcDay(now);
   if (day === null || !isActivityAccountId(accountId)) {
@@ -80,7 +76,7 @@ export function recordLogin(db: Db, accountId: string, now: number): void {
   db.run("INSERT INTO activity_logins (day, account_id) VALUES (?, ?) ON CONFLICT DO NOTHING", day, accountId);
 }
 
-// activity_api_enabled read through its bound: off only when stored 'false'; no row is on (Mastodon's default).
+// Off only when stored 'false'; no row is on (Mastodon's default).
 function enabled(db: Db): boolean {
   const row = db.first<{ value: string | null }>(
     `SELECT ${settingProjectionSql("activity_api_enabled", "value")} AS value FROM instance_settings
@@ -89,8 +85,8 @@ function enabled(db: Db): boolean {
   return row?.value !== "false";
 }
 
-// One window's three values. Each sum reads at most ACTIVITY_WINDOW_DAYS rows of activity_counts by its key; the logins
-// read at most ACTIVITY_LOGIN_ROWS rows of activity_logins by its key, then count the distinct accounts among them.
+// Each sum reads at most ACTIVITY_WINDOW_DAYS rows of activity_counts by key; logins at most ACTIVITY_LOGIN_ROWS of
+// activity_logins by key.
 export const ACTIVITY_WINDOW_SQL = `SELECT
 	(SELECT SUM(value) FROM activity_counts WHERE kind = 'statuses' AND day >= ?1 AND day < ?2) AS statuses,
 	(SELECT COUNT(DISTINCT account_id) FROM (SELECT account_id FROM activity_logins
@@ -99,9 +95,9 @@ export const ACTIVITY_WINDOW_SQL = `SELECT
 
 export type ActivityWeek = { week: string; statuses: string; logins: string; registrations: string };
 
-// The 12 weeks at `now`, as ActivityController#activity: `week` the start's Unix seconds (i.weeks.ago.to_i), and
-// the counts as strings. A window ends after today at the latest: Mastodon's week 0 also names the 6 days after today,
-// which hold no key there; here an imported or restored later day is never read.
+// ActivityController#activity: `week` is the start's Unix seconds (i.weeks.ago.to_i), counts are strings. A window ends
+// after today at the latest: Mastodon's week 0 also names the 6 days after today, which hold no key there; here an
+// imported or restored later day is never read.
 export function activityWeeks(db: Db, now: number): ActivityWeek[] {
   return Array.from({ length: ACTIVITY_WEEKS }, (_, i) => {
     const start = now - i * WEEK_MS;
@@ -127,11 +123,11 @@ export function activityWeeks(db: Db, now: number): ActivityWeek[] {
 
 // ---- The answer, kept for its UTC day (Mastodon's render_with_cache keeps it a day)
 
-// The kopje_state row holding the answer: never dumped (dump-catalog.ts DUMPED_STATE), written only here.
+// Never dumped (dump-catalog.ts DUMPED_STATE), written only here.
 const ANSWER = "activity_answer";
 
-// What a kept answer is valid for: the UTC day it was made, and the publication state (store-flags.ts `published` and
-// `unpublished`), so the answer of an empty Store is not served once an import into it is verified or published.
+// Keyed also by the publication state (store-flags.ts), so an empty Store's answer is not served once an import into it
+// is verified or published.
 type AnswerKey = { day: string | null; flags: string };
 
 function answerKey(db: Db, now: number): AnswerKey {
@@ -141,10 +137,9 @@ function answerKey(db: Db, now: number): AnswerKey {
   return { day: utcDay(now), flags: JSON.stringify(flags) };
 }
 
-// The kept answer that serves a request of `key`: one of the same publication state made on the request's day or a
-// later one. A request whose time is behind the kept answer's (one delayed in the Worker) is served the newer answer
-// and never replaces it, so a day has one answer. null when there is none, it is of an earlier day or another state,
-// or the row is not one this module writes.
+// One of the same publication state made on the request's day or later. A request whose time is behind (delayed in the
+// Worker) is served the newer answer and never replaces it, so a day has one answer. null for an earlier day, another
+// state, or a row this module did not write.
 function keptAnswer(db: Db, key: AnswerKey): string | null {
   const row = db.first<{ value: SqlStorageValue }>("SELECT value FROM kopje_state WHERE name = ?", ANSWER);
   if (typeof row?.value !== "string" || key.day === null) {
@@ -163,16 +158,15 @@ function keptAnswer(db: Db, key: AnswerKey): string | null {
   }
 }
 
-// Forgets the kept answer: the setting changed (domain/instance.ts setInstanceSettings).
+// Called when the setting changes (instance.ts setInstanceSettings).
 export function forgetActivityAnswer(db: Db): void {
   db.run("DELETE FROM kopje_state WHERE name = ?", ANSWER);
 }
 
 type ActivityLookup = Suspended | { status: "disabled" } | { status: "kept"; body: string } | { status: "stale" };
 
-// The first step of a request (answerInstanceActivity): a suspended owner of the token sent is refused first (AUTH-2's
-// anonymous routes), before the setting is read and before either keep path can write; off answers 404 without reading
-// the answer or the counts.
+// A suspended owner of the token sent is refused first (AUTH-2's anonymous routes), before the setting is read or
+// either keep path can write; off answers 404 without reading anything else.
 export const instanceActivity = readOperation<{ now: number; credential: Credential | null }, ActivityLookup>(
   (db, { now, credential }) => {
     const refused = refuseSuspended(db, credential);
@@ -187,9 +181,8 @@ export const instanceActivity = readOperation<{ now: number; credential: Credent
   },
 );
 
-// The answer made and kept for the day: the first request of a UTC day, or after the setting or the publication
-// state changed. A session operation, so it is kept while the Store is readonly; a request that finds an answer kept
-// meanwhile, or a newer one, gets it. null when the setting is off.
+// Made on the first request of a UTC day, or after the setting or publication state changed. A session operation, so it
+// is kept while the Store is readonly; an answer kept meanwhile, or a newer one, wins. null when off.
 export const keepInstanceActivity = sessionOperation<{ now: number }, string | null>((db, { now }) => {
   if (!enabled(db)) {
     return null;
@@ -210,8 +203,8 @@ export const keepInstanceActivity = sessionOperation<{ now: number }, string | n
   return body;
 });
 
-// The answer when the Store refuses keepInstanceActivity (a dump's freeze): the kept one if it serves, else made
-// without keeping it. null when off.
+// When the Store refuses keepInstanceActivity (a dump's freeze): the kept one if it serves, else made without keeping
+// it.
 export const madeInstanceActivity = readOperation<{ now: number }, string | null>((db, { now }) => {
   if (!enabled(db)) {
     return null;
@@ -219,13 +212,11 @@ export const madeInstanceActivity = readOperation<{ now: number }, string | null
   return keptAnswer(db, answerKey(db, now)) ?? JSON.stringify(activityWeeks(db, now));
 });
 
-// The Store's operations this answer runs (store.ts passes its kernel).
 type ActivityKernel = Pick<StoreKernel, "execute" | "executeProbing">;
 
-// GET /api/v1/instance/activity in the Store: the JSON body, or null when the API is off; a suspended owner of the
-// token sent is refused by the first read, so nothing is kept for it. The day's kept answer is read first; otherwise
-// the answer is made and kept, or, while the Store refuses keeping it (a dump's freeze, probed with the read or met by
-// the keep when a dump began between them), made without keeping it. Other refusals stand.
+// The day's kept answer is read first; otherwise the answer is made and kept, or, while the Store refuses keeping (a
+// dump's freeze, probed with the read or met by the keep when a dump began between them), made without keeping. Other
+// refusals stand.
 export async function answerInstanceActivity(
   kernel: ActivityKernel,
   callerBuild: string,
@@ -251,15 +242,12 @@ export async function answerInstanceActivity(
   return { status: "ok", value: await kernel.execute(callerBuild, madeInstanceActivity, day) };
 }
 
-// RES-6: records the UTC day of a user's authenticated API or web request (local_accounts.active_on, migration
-// 0059_contact_and_activity), as Mastodon's UserTrackingConcern records a sign-in, for the instance's
-// usage.users.active_month (instance.ts) and NodeInfo's activeMonth and activeHalfyear (actors.ts). A session
-// operation, admitted while the Store is readonly. The day only moves forward and an equal or later stamp writes
-// nothing, so an account's row is written at most once per UTC day whichever token or isolate asks, and a delayed
-// request of an earlier day never moves it back. An invalid, expired or stale token, a suspended account and an app
-// token write nothing. Both seeks are by key (the token, then the account). The same request records the day's login
-// for GET /api/v1/instance/activity (recordLogin, one key insert, nothing when the day is recorded), whether or not
-// active_on moved. No stream turn follows it (StreamHub#written skips it).
+// RES-6: records the UTC day of a user's authenticated request (local_accounts.active_on), as Mastodon's
+// UserTrackingConcern, for usage.users.active_month and NodeInfo's active counts. A session operation, admitted while
+// the Store is readonly. The day only moves forward, so an account's row is written at most once per UTC day whichever
+// token or isolate asks, and a delayed request never moves it back. An invalid, expired or stale token, a suspended
+// account and an app token write nothing. Both seeks are by key. The same request records the day's login
+// (recordLogin), whether or not active_on moved. No stream turn follows it (StreamHub#written skips it).
 export const noteActivity = sessionOperation<{ tokenHash: string; now: number }, void>((db, { tokenHash, now }) => {
   const auth = authorize(db, { tokenHash, scope: null, now });
   if (auth.status !== "ok" || auth.viewer.accountId === null) {
@@ -275,12 +263,11 @@ export const noteActivity = sessionOperation<{ tokenHash: string; now: number },
 
 // ---- Retention (the 5-minute cron, jobs/scheduled.ts)
 
-// RES-4: the days activity rows are kept at `now`, both included: today less ACTIVITY_RETENTION_DAYS to tomorrow; null
-// when either is not a calendar day. The prune and the admin measure active_users (activeLogins) both judge them, each
-// on the Store's clock at its transaction's admission. While the Store's UTC day does not go back between its
-// transactions, a measure never reads a day before the kept days, which a prune before it may have deleted, so its
-// answer for such a day does not depend on the prune. The exception is the upper edge: a row of a day after the kept
-// days, stored before its day (an import's, a restore's), counts once its day is kept unless a prune reached it first.
+// RES-4: today less ACTIVITY_RETENTION_DAYS to tomorrow, both included; null when either is not a calendar day. The
+// prune and active_users (activeLogins) both judge them on the Store's clock at admission. While the Store's UTC day
+// does not go back, a measure never reads a day a prune before it may have deleted, so its answer does not depend on
+// the prune. Exception: a row of a day after the kept days, stored early (an import's, a restore's), counts once its
+// day is kept unless a prune reached it first.
 function activityKeptDays(now: number): { oldest: string; latest: string } | null {
   const oldest = utcDay(now - ACTIVITY_RETENTION_DAYS * DAY_MS);
   const latest = utcDay(now + DAY_MS);
@@ -289,9 +276,8 @@ function activityKeptDays(now: number): { oldest: string; latest: string } | nul
 
 type ActivityPruned = { counts: number; logins: number };
 
-// RES-4: deletes up to ACTIVITY_PRUNE_ROWS rows of each table outside the kept days (activityKeptDays at the Store's
-// time: before them, or after them, an imported or restored day), oldest first, each by its key's range. The deleted
-// rows are the cursor: a run that finds such rows deletes at least one.
+// RES-4: up to ACTIVITY_PRUNE_ROWS rows of each table outside the kept days, oldest first, each by its key's range. The
+// deleted rows are the cursor: a run that finds such rows deletes at least one.
 export const pruneActivity = writeOperation.atStoreTime("now")<{ now: number }, ActivityPruned>((db, { now }) => {
   const kept = activityKeptDays(now);
   if (kept === null) {
@@ -328,15 +314,14 @@ export const pruneActivity = writeOperation.atStoreTime("now")<{ now: number }, 
 
 // ---- The admin measure active_users (domain/admin-measures.ts)
 
-// The login rows of the days from ?1 to ?2, both included, by the primary key's range, at most ?3 of them.
+// Both days included, by the primary key's range, at most ?3 rows.
 export const ACTIVITY_LOGINS_SQL =
   "SELECT day, account_id FROM activity_logins WHERE day >= ?1 AND day <= ?2 ORDER BY day, account_id LIMIT ?3";
 
 export type ActivityLogin = { day: string; account_id: string };
 
-// The login rows of the days from `first` to `last` (YYYY-MM-DD, both included) that are kept at the Store's time
-// `storeNow` (activityKeptDays), at most `limit` of them in key order: a stored row outside the kept days (a restore's
-// backlog) is neither read nor counted toward the limit. No statement runs when no kept day is asked for.
+// Only kept days at `storeNow` (activityKeptDays): a stored row outside them (a restore's backlog) is neither read nor
+// counted toward `limit`. No statement runs when no kept day is asked for.
 export function activeLogins(db: Db, first: string, last: string, storeNow: number, limit: number): ActivityLogin[] {
   const kept = activityKeptDays(storeNow);
   if (kept === null) {
