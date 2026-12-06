@@ -2794,611 +2794,398 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 ### Media (MEDIA)
 
 - **MEDIA-1: only the owner uses an attachment.** Only the uploader may update, delete or attach an attachment, and only
-  while it is unattached or attached to the status being edited; media an edit drops stays attached to its status,
-  not shown, so only a later edit of that status may attach it again; attaching refuses anything else (422, one
-  message for every reason). _Enforced (main)_ for attaching: `mediaToAttach` in `src/domain/statuses.ts`;
-  `test/statuses.test.ts` ("attaches own unattached media", "media_ids"). An upload the sweep has selected is refused
-  by every route that would reference it, at any Store time (MEDIA-2, the sweep's claim;
-  `test/media-sweep-claim.test.ts`).
-  _Enforced (main)_ for reading, updating and deleting: `src/domain/media.ts` (an upload is
-  read or updated only by its owner while unattached; it is deleted only through its owner's status with
-  `delete_media`, by its owner while unattached and not held by a scheduled status (`deleteMedia`), or by the sweep
-  after its grace period, and a doomed or still-processing upload cannot be attached);
-  `test/media.test.ts` ("shows and updates own unattached media only", "deletes own unattached media with its R2
-  objects, and nobody else’s").
-  _Enforced (main)_ for a video or audio upload still processing or failed (#1828): its owner alone reads, updates
-  and deletes it, by the same ownership rule; another account gets 404 in every state, and nothing of the upload
-  changes. While it is processing, before its `deadline_at`, its owner's answer is 206 with `url`, `preview_url`, `meta`
-  and `blurhash` null, so no URL of an unfinished upload is shown, except its current custom thumbnail's `preview_url`,
-  `meta.small` and `blurhash`, a completed image's (#1828 PR6, `processingMedia`); once failed, or past its
-  `deadline_at` read at the Store's time, 422, a PUT writing nothing; a staging reservation (its request still holds it)
-  and a doomed one are not found; DELETE is S11, which dooms it in any other state and keeps its processing slot.
-  Attaching one refuses with `not_ready`. A completed upload's URLs are on the instance origin and http(s) (HTML-3):
-  `ownerMedia`, `updateOwnerMedia`, `deleteOwnerMedia` in `src/domain/media-processing.ts`, read through `markedRun` in
-  `src/store.ts`; `test/media-av-upload.test.ts` ("answers another account 404 in every state", "the owner's reads
-  of an upload in each state", "DELETE through the route"). The upload route makes such rows
-  (`src/mastodon/media-av.ts`; `test/media-av-upload.test.ts` ("a video or audio upload through the route (v2)")).
-  _Enforced (main)_ for custom emoji images (MEDIA-5): an emoji's image is an upload of the OAuth admin, but it is
-  never read, updated, deleted, attached, scheduled or made a profile image through the API: `liveMediaSql` excludes
-  every `custom_emojis` row (`notEmojiSql` in `src/domain/media.ts`); `test/media-reconcile.test.ts` ("keeps both emoji
-  and their files").
-  _Enforced (main)_ for a video's or audio file's custom thumbnail (#1828 PR6): it is an image upload of the owner's
-  (its own row, id and file token), and once linked (`thumbnail_of` set, current or retired) it is never the owner's
-  media: `liveMediaSql` in `src/domain/media.ts` excludes it, so GET, PUT, PATCH and DELETE by its id answer 404,
-  `media_ids` naming it are not found, and it is never an avatar or header. Only the owner links one, to their own
-  local video or audio upload processing or finished, through one keyed predicate (`thumbnailLinkSql`: the
-  thumbnail's id and file token as its reservation made them, the same account, an unattached, unscheduled, completed
-  image with a content type), on `PUT`/`PATCH /api/v1/media/:id` (`updateOwnerMedia`) and in S3 (`queueNormalize`),
-  each in one Store transaction; `test/media-thumbnails.test.ts` ("PUT's link (updateOwnerMedia's thumbnail, T3)",
-  "thumbnail rows are never the owner's media (T2, MEDIA-1)"), `test/media-thumbnail-put.test.ts`,
-  `test/media-av-thumbnails.test.ts`.
+  while it is unattached or attached to the status being edited; media an edit drops stays attached to its status, not
+  shown, so only a later edit of that status may attach it again. Attaching refuses anything else (422, one message for
+  every reason), and an upload the sweep has selected is refused by every route that would reference it (MEDIA-2).
+  - _Enforced (main)_ for attaching: `src/domain/statuses.ts`; `test/statuses.test.ts` ("attaches own unattached media",
+    "media_ids"), `test/media-sweep-claim.test.ts`.
+  - _Enforced (main)_ for reading, updating and deleting: an upload is read or updated only by its owner while
+    unattached, and deleted only through its owner's status with `delete_media`, by its owner while unattached and not
+    held by a scheduled status, or by the sweep after its grace period; a doomed or still-processing upload cannot be
+    attached. `src/domain/media.ts`; `test/media.test.ts` ("shows and updates own unattached media only", "deletes own
+    unattached media with its R2 objects, and nobody else’s").
+  - _Enforced (main)_ for a video or audio upload still processing or failed: its owner alone reads, updates and deletes
+    it, and another account gets 404 in every state. While it processes the owner's answer is 206 with no URL of the
+    unfinished upload (only a completed custom thumbnail's preview); once failed or past its deadline, 422; attaching it
+    refuses with `not_ready`. A completed upload's URLs are on the instance origin (HTML-3).
+  - `src/domain/media-processing.ts`, `src/mastodon/media-av.ts`; `test/media-av-upload.test.ts` ("answers another
+    account 404 in every state", "the owner's reads of an upload in each state", "DELETE through the route", "a video or
+    audio upload through the route (v2)").
+  - _Enforced (main)_ for custom emoji images (MEDIA-5): an emoji's image is an upload of the OAuth admin but never
+    read, updated, deleted, attached, scheduled or made a profile image through the API; `src/domain/media.ts`;
+    `test/media-reconcile.test.ts` ("keeps both emoji and their files").
+  - _Enforced (main)_ for a video's or audio file's custom thumbnail: an image upload of the owner's that, once linked
+    (current or retired), is never the owner's media: GET, PUT, PATCH and DELETE by its id answer 404, `media_ids`
+    naming it are not found, and it is never an avatar or header. Only the owner links one, to their own local video or
+    audio upload, in one Store transaction. `test/media-thumbnails.test.ts` ("PUT's link (updateOwnerMedia's thumbnail,
+    T3)", "thumbnail rows are never the owner's media (T2, MEDIA-1)"), `test/media-thumbnail-put.test.ts`,
+    `test/media-av-thumbnails.test.ts`.
 - **MEDIA-2: R2 keys are server-made.** Keys derive from server-generated ids and stored records; no filename, path
-  segment or encoded separator from a request selects or overwrites a key. Originals are not publicly readable.
-  _Enforced (main):_ `src/platform/media-files.ts` (originals at `originals/<id>`, served files at
-  `files/<token>/<variant>`; the serving route builds only `files/` keys from a token of the server's form; a card image
-  is `files/<token>/full` of a token the Worker generated and the Store accepted as held by no other owner,
-  `src/domain/card-images.ts`; a cached remote file is `remote/<token>/full` or `remote/<token>/still` of a token the
-  Store reserved in its ledger, `remote_media_objects`, before any key exists, `remoteFileKey` and `keyOfRemotePath` in
-  `src/platform/media-files.ts`, `src/domain/remote-media.ts`); the Store holds a row for every key before it is
-  written, and the sweep deletes a row only after its objects. A write started before the upload's deadline can still
-  land after the sweep, so the sweep leaves a tombstone (`media_orphans`) for each upload that never completed, and
-  reconciliation (the cron, `reconcileMedia` in `src/mastodon/media.ts`) deletes its keys again a day after the
-  deadline. Reconciliation deletes only recorded tombstones, never an object because no row names it, and neither it nor
-  the sweep runs during maintenance, a dump, an import, or before setup; tombstones are not dumped, so a restored or
-  imported Store starts with none and deletes nothing it restores. The one exception is the cache's orphan sweep, which
-  only ever lists and deletes under `remote/`, a disposable cache with no original (MEDIA-7): at most once an hour (the
-  attempt recorded as the maintenance call hands it out), outside maintenance and a restore's settle period, it lists
-  one page of at most 1,000 keys and deletes those uploaded more than a day before whose token the ledger does not hold
-  (`remoteMediaOrphans` in `src/domain/remote-media.ts`); since every token is reserved before its put, such a key is
-  one a restore or an import left behind. A remote still's key, `remote/<token>/s<attempt>` (one per attempt, #1828), of
-  a token the ledger holds is deleted once no slot names it, its attempt can no longer record on the Store's clock, and
-  it was uploaded more than `LATE_PUT_MS` (75 minutes) before; one of a token the ledger does not hold is eligible at 24
-  hours or more after its upload, as above, counted from the upload and not from the token leaving the ledger. An
-  eligible key is removed when a sweep page that lists it succeeds, with no wall-clock bound: a failed page keeps the
-  cursor and holds back the pages after it. Between restores at most one such key is written a cron tick; a restore can
-  unname at once every still recorded after its bookmark, a backlog removed at the sweep's pace. A key a slot names is
-  kept at any age (`test/remote-media-stills.test.ts` ("keeps a named key at any age, deletes an unnamed one only past
-  LATE_PUT_MS, and keeps main's rule elsewhere", "keeps a key whose attempt can still record on the Store's clock,
-  whatever its uploaded time")). A due sweep's whole budget is kept from that round's other maintenance, and its page
-  cursor moves only after the page's delete returned (`remoteMediaSwept`), so a page whose delete failed is listed again
-  an hour later and a sweep that keeps failing costs one round an hour. `test/remote-media.test.ts` ("sweeps only
-  unknown objects older than a day, once an hour"), `test/remote-media-serving.test.ts` ("serves the same type map the
-  cache stores, under remote/ only"). `test/image-bytes.test.ts` ("media keys"), `test/media.test.ts` ("serves only
-  well-formed paths of served files"), `test/media-reconcile.test.ts` ("deletes nothing from R2 for a Store that knows
-  nothing of it", "deletes nothing during maintenance, an import, or before setup", "deletes a late write of a failed
-  upload"). The media rebuild (`kopje-admin media-rebuild`, `src/mastodon/media-rebuild.ts`) builds its keys the same
-  way, from the row's id and token only, and writes only while nothing deletes media: while a verified import is
-  unpublished (the import began on an empty Store and every write has been refused since, so no deletion was ever
-  decided for a row it brought), or once the Store's readonly maintenance has lasted 20 minutes (`REBUILD_SETTLE_MS`:
-  longer than a cron invocation, at most 15 minutes, or the sweep after an API delete, at most 30 seconds after its
-  response, can still run with a batch fetched before maintenance began). Otherwise it is refused
-  (`rebuild-needs-readonly`, `rebuild-settling`); the env `MAINTENANCE` alone is not enough, since the Store records no
-  start for it, and the operator must not change it during a rebuild. In those states `delete_media`, the sweep,
-  reconciliation and an upload's cleanup are refused at their first Store write, before any R2 delete; while the
-  rebuild's lease is live they are refused whatever the flags say (operation kind `media-delete`), and so is leaving
-  maintenance. One call runs at a time under that lease, kept at the Store's clock: renewed before each row and, while
-  an R2 write is pending, every minute; R2 writes and deletes are never given up but awaited to completion, so while the
-  call and its heartbeats run the lease does not end under a write it started, and each starts only after the Store
-  confirms the lease is still the call's (once a renewal or that check fails, no further write starts, the call reports
-  `lease-overrun` and the lease is not released). Every renewal, confirmation and release names the generation of the
-  call's take and succeeds only while that generation is the live lease, so a renewal that reaches the Store late (after
-  the release, or after another call took an expired lease) changes nothing; a heartbeat that hangs is given up after 30
-  seconds and the next is sent on time. A PITR restore is refused while the lease is live, and the lease while a restore
-  is being scheduled (`pitr_restoring`); since a restore rewinds the maintenance start and the unpublished flag, the
-  Store records each restore outside its database (an R2 object named by its id, `restoreMarkerKey` in
-  `src/platform/media-files.ts`, never served) before scheduling it, and the rebuild counts readiness only from it: an
-  unpublished flag from before it is not ready, and maintenance settles from the later of its start and the restore. An
-  import reset or cutover reset never writes the maintenance flag, so they leave no stale start. Per row the other steps
-  are bounded: two R2 reads, six Images calls and five Store calls (a row whose preview facts are recorded from its
-  `small`: two R2 heads, a custom emoji's ranged read and `info()`, and two Store calls), each given up a minute before
-  the renewed 10-minute lease ends. As defence in depth the rebuild records the row before it writes the files and, once
-  both writes have completed, asks whether the row is still live, deleting the files it wrote if not. It deletes nothing
-  else. `test/media-rebuild.test.ts` ("leaves out remote, doomed and unfinished rows", "runs only where delete_media,
-  the sweep and reconciliation cannot delete media", "is refused in a writable Store and under the env maintenance
-  alone", "waits for maintenance to settle", "refuses leaving maintenance and every media-deleting write while the lease
-  is live", "awaits a pending write past the deadline", "deletes the files it wrote for a row that went while it wrote
-  them", "refuses a restore while the lease is live", "counts the settle period again from a restore"). A confirmation
-  whose reply leaves less than a minute of its grant, as the call's clock reads it after the reply, starts nothing:
-  `test/media-rebuild.test.ts` ("starts no write on a confirmation whose reply arrives once the lease may have ended").
-  Accepted residual risk: R2 cannot check the lease's generation, so a write already pending when its call's lease ended
-  (a Worker terminated mid-write, which leaves no heartbeat and no record, or one whose heartbeats were all delayed) can
-  land after a newer holder's write of the same key, for image rows as before #1828. It is bounded to a put already in
-  flight, its file lands under the capability URL of a row that existed when the rebuild started, and every such write
-  passes the checks. What an overlap leaves differs by file. A video's or audio's `full`: every write is a
-  byte-identical copy of the original the verifier accepted. A video's `small`: two writes may differ, each carrying its
-  own `{width, height, blurhash}` metadata; the next rebuild that processes the preview adopts the object stored last
-  and brings the row's metadata into agreement, or gives the row the poster when that object's size does not fit the
-  row's metadata, and a row left with the poster is processed again only by `--stills`: `test/media-rebuild-av.test.ts`
-  ("converges when an earlier holder's still put lands over the small a later call recorded"). An image's `small`
-  carries `{width, height, blurhash}` of its own encode (the hash only when one was measured from the RGBA output of the
-  same input and transformation, otherwise empty). The first rebuild call that handles the row once every put has
-  landed, and finds that metadata disagreeing with the row, records the file's edges and any measured hash in the Store
-  (`recordRebuildSmall`), with no Images call, charge or R2 write; every later call skips the row. Where the served
-  `small` carries no measured hash, the row keeps the hash it had, a preview's of the same original, as after any failed
-  RGBA output: `test/media-rebuild.test.ts` ("converges when an earlier holder's preview lands after the later call's",
-  "takes a late preview's edges but no unmeasured hash", "reconciles a preview that lands after a call passed the row").
-  A `small` without that metadata is skipped whatever the row says: an upload's (its puts settle before the row is
-  complete, so nothing overlaps them), one written before this version, or by an earlier version during the deploy; so
-  is a row that had such a `small` and no `full` when a call recorded it and lost its lease with its `full` put pending,
-  which then landed. A `small` whose metadata is not a valid set, or a row whose `meta` cannot take the facts in place
-  (not an object, more than one `small` member, or past `MEDIA_META_BYTES`), is rebuilt and charged as a row missing a
-  file, and only that `small` gets the metadata. An image's `full` is a re-encode of the same original through the same
-  checks, and its recorded size and animated flag can still be left disagreeing with it. A video or audio row
-  (`src/mastodon/media-rebuild-av.ts`, #1828) is rebuilt under the same lease and fences, one a call, within
-  `REBUILD_AV_MS` (120 s, its stages bounded at 60, 60 and 75 s). Its `files/<token>/full` is the original read once and
-  streamed through the output verifier (`avVerifier`, MEDIA-3) into the put; the last chunk is held until the verifier
-  accepted the whole stream and its kind is the row's, so a refused file never reaches R2 whole and the put fails. A
-  video's `files/<token>/small` is either an existing object adopted only after a bounded read shows a still WebP with
-  no retained metadata and a long edge of at most 640 (never overwritten with other bytes; one that fails is reported
-  and left), or a still made by the media processor through the injected `StillMaker` (its one input key is
-  `originals/<id>`; the PNG passes `verifyStill`, then Images' `encodeChecked`), put with custom metadata
-  `{width, height, blurhash}`. The Store records the still (`recordAvStill`) only after that put, and with `--stills`
-  sets the preview URL in the same call; when no still can be made (no processor, a spent budget, a refused input, a
-  meta that cannot take it) it clears the preview, `meta.small` and the blurhash (`fallbackAvRebuild`) and writes
-  nothing but the verified `full`, and a processor or Images failing for a moment stops the call with the row as it was.
-  The `still@standard-1` probe the call runs first when its record is not a pass for this build writes its input to
-  `incoming/probe-<nonce>` (`probeInputKey`, never served) and deletes it after; a copy left by a Worker that died in
-  between, or by a call that lost its lease before the delete, is removed by the `incoming/` orphan pass below. Every
-  one of these R2 writes and deletes starts only after the Store confirms the lease. `test/media-rebuild-av.test.ts`
-  ("publishes nothing the verifier refuses", "a call that loses its lease after `full`", "a call held right after its
-  still's put loses the lease", "a restored row whose preview metadata predates the small", "falls back without the
-  processor"), `test/media-processor.test.ts` ("MediaProcessor stillNow"). A video or audio upload's processing (#1828)
-  keeps its Store record in `media_processing` and its capacity in `media_av_slots` (`src/domain/media-processing.ts`).
-  _Enforced (main)_ for the Store, and for its processor and upload route in the clauses after this one: the upload's
-  input is `incoming/<id>` of the reservation's id (`incomingKey` in `src/platform/media-files.ts`). The sweep and
-  reconciliation delete it with the upload's other keys (`sweptKeys`), in chunks of `R2_DELETE_KEYS` (1,000) keys a
-  call; a failed image or emoji upload's own cleanup deletes only its original and served files (`mediaKeys`), never an
-  input. One media clock: every time stored on `media_attachments` (a reservation's time, its write deadline, `gc_at`, a
-  purge tombstone's `delete_after`) is written and compared in a Store transaction at the Store's time, for every
-  upload: the reservation, the image path's start and completion, abandonment, the owner's reads and deletions, the
-  attach check of posting and of a profile update (`liveMediaSql`), a status's or scheduled status's detach, and the
-  sweep's selection, its purge (the tombstone at `max(t, write deadline) + ORPHAN_GRACE_MS`) and reconciliation, and the
-  card-image claim's reading and writing of the tombstones it shares (`claimCardImages`); the Worker counts its own
-  deadline from its own reading, taken right before the reservation (`reserveMedia`, `reserveEmoji` answer that reading
-  plus `WRITE_WINDOW_MS`), so an emoji upload's route starts its batch of puts only while its own elapsed time since
-  then is below the window, whatever the two clocks differ by or the call took (`test/local-emojis.test.ts` ("an emoji
-  upload's write start, on the route's clock")). One path per reservation: a candidate (`avCandidate`, type `unknown`)
-  takes the image path (`startTransforms` sets `image`) or the AV path (`takeAvSlot` sets the provisional AV type),
-  whichever comes first; each refuses a reservation the other chose, a doomed one and a finished one; `completeMedia`
-  and `completeEmoji` take only an image row not doomed, and `abandonEmoji` leaves another path's reservation and its
-  files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. An emoji's reservation carries the
-  marker `{"reservation":"emoji"}` in `meta` from `reserveEmoji` on: `completeEmoji` and `abandonEmoji` act only on a
-  marked reservation (an image row with no URL, not a thumbnail and not an emoji's), and `startTransforms`,
-  `completeMedia` and `abandonMedia` refuse or keep one, so neither upload's completion or cleanup takes the other's row
-  (`test/media-processing-path.test.ts` ("the emoji reservation marker on imported and legacy rows (T13, T14, T17)")). A
-  doom (`DOOMED_AT`: the owner's delete, S10, the abandonment of a candidate or an AV-path reservation) is never revived
-  or overwritten, except by the backup hold's deferral of a doomed thumbnail child, which no reader can attach, and a
-  row without a URL is never live, so an abandoned reservation is neither shown nor attachable. The sweep's claim
-  (#1843): `expiredMedia` sets every row it returns, a doomed one aside, to `SWEPT_AT` (the epoch's second millisecond)
-  in its selection's transaction, by at most `SWEEP_BATCH` key seeks and only for a list that is not empty, before any
-  R2 delete. Every write of `gc_at` is built by `src/domain/media-gc.ts`, whose sentinels form a state machine decided
-  by equality: a claimed row moves only to `DOOMED_AT`, a doomed one nowhere, and only the backup hold, on held
-  thumbnail children, moves a doomed row (a claimed one it keeps claimed). So from the selection to the purge the row
-  stays `SWEPT_AT` or `DOOMED_AT` whatever later writes reach it and whatever Store time they read: a scheduled status's
-  detach, a status's delete or an abandonment keeps it, and a later sweep selects it again when the claim's or the
-  purge's reply, or the R2 delete, failed. Each entry refuses a selected upload at any Store time: attaching, editing,
-  scheduling and publishing (`liveMediaSql`; an unfinished AV upload still answers `not_ready`), a profile image
-  (`upload_gone`), a thumbnail link of it as the child, `completeMedia`, `completeEmoji`, `startTransforms`, and S5 and
-  S6 (after K3 and K4, where under a clock that never goes back K4 has already ended the row). The equality forms are
-  checked twice: every statement a Workers suite observes the domain code run through Db that writes `gc_at` must carry
-  one of `media-gc.ts`'s forms, the backup hold's statement only from `expiredMedia` (`test/gc-at-audit.ts`, which does
-  not see statements run on SqlStorage directly, trigger bodies or writers no suite reaches), and the lint rule
-  `gc-at-writes` (`lint/gc-at-writes.js`) reports a literal under `src/` that writes it elsewhere; the migrations' and
-  the thumbnail trigger's writes are pinned by text (`test-node/gc-at-writes.test.ts`). Stated limits: writes already
-  allowed when the sweep selects (an S5 grant issued before the claim, a put already started, an image or emoji upload
-  whose start was admitted before the selection and whose puts begin after it: its completion is refused and the purge's
-  tombstone and reconciliation take the late keys); under a backward clock, the AV steps that publish nothing (S1 to S4,
-  the poster charge, S7, S9) may still act on a claimed row, and a PUT or S3 may link a live child to a claimed parent,
-  which the trigger `media_attachments_thumbnail_delete` dooms at the purge; and a delete list an earlier build selected
-  across the deploy is unprotected until a new build selects its rows again. An imported or restored `SWEPT_AT` is read
-  as a claim. `test/media-sweep-claim.test.ts`, `test/media-thumbnails.test.ts` ("holds a doomed thumbnail the copying
-  backup run holds pending", "keeps a held claimed child claimed", "claims a full batch"), `test/gc-at-audit.test.ts`,
-  `test-node/gc-at-writes.test.ts`. The owner's delete of an upload in progress (`deleteAvUpload`) dooms only a
-  reservation on the AV path or still a candidate; one the image path took is left to `deleteMedia`'s rules. An AV write
-  deadline is `AV_WRITE_WINDOW_MS` (30 minutes) after the reservation (`writeDeadline` in `src/domain/media.ts`), and
-  the tombstone of a purged AV upload keeps that deadline. Only the staging row of the caller's `staged_at` hands the
-  caller its input to delete (`releaseStaging`'s `released`, `queueNormalize`'s `refused_cleanup_yours`); once queued,
-  nothing hands it back. A write is confirmed one at a time (`confirmAvWrite`), only under the live `start_id` of a
-  running row before its `deadline_at`, which is never past the write deadline, and the grant ends there; completion
-  (`completeAvUpload`) takes the verifier's facts only, as the verifier states them (`VideoFacts`, `AudioFacts`,
-  `isFrameRate` in `src/platform/av-bytes.ts`), under that `start_id`, and no confirmation follows it. A reservation
-  made at or before the latest restore marker is fenced (K3): it is never staged, a candidate of it never takes the
-  image path (`startTransforms` reads the marker for a candidate only; an ordinary image's start never reads it), a
-  staging row of it is deleted with its slot and a queued one fails `restored`, and the dispatch round applies K3 to a
-  row before it dispatches it again, so a restored Store starts no processing a restore forgot. The marker is read in
-  three states, none, a time or unknown (a failed read, or a marker without a non-negative safe-integer time:
-  `src/platform/restore-marker.ts`), and only where K3's answer would change an operation's reply or committed state
-  (`restoreTime`, in `withMarker`'s two passes): what every K3 outcome answers alike is decided without it, so a held
-  read holds no other operation, and an unknown marker refuses, as transient (503), just those, so a restore whose time
-  is lost is never taken for none. The `teardown_id` frees only its own processing slot (`releaseAvSlot`) and authorizes
-  nothing else. The `incoming/` orphan pass's Store steps run only in a set-up Store and checkpoint only under the live
-  claim taken after the latest restore (`incomingSweepClaim`, `incomingClassify`, `incomingSwept`), and classify as
-  orphans only `incoming/<id>` keys no attachment holds and `incoming/probe-<nonce>` copies, each uploaded more than a
-  day before. `test/media-processing-ownership.test.ts` ("table 1.1, the Store's side"),
-  `test/media-processing-precedence.test.ts` ("with the reservation at or before the restore marker (K3)", "named
-  cells"), `test/media-processing-replay.test.ts` ("table 1.4: a repeat after a lost reply"),
-  `test/media-processing-clock.test.ts` ("the reservation's time is the Store's (H1)", "one media clock: the Store's"),
-  `test/media-processing-path.test.ts` ("one path per reservation", "interleavings, each actor held", "the restore fence
-  on the image path", "an emoji upload acts on an emoji's reservation only", "the Worker's clock off the Store's"),
-  `test/card-images.test.ts` ("the claim's tombstones on the Store's clock"), `test/media-processing.test.ts` ("the
-  incoming/ orphan pass (W4)", "W13: a restore between the sweep's selection and its deletion", "the dispatch round",
-  "the completion's own facts and the text (P7, P9)"), `test/image-bytes.test.ts` ("media keys (MEDIA-2)"),
-  `test/media.test.ts` ("a failed upload deletes its own keys only, never its incoming/ input (#1828 plan 1.1)"). The
-  processor's side of an upload is _Enforced (main)_, each upload queued by the upload route (below): an upload's object
-  (`UploadUnit` in `src/media-processor.ts`) reads only its row's `incoming/<id>`, once, as the body of its one
-  `/normalize`, and writes only that row's `originals/<id>`, `files/<token>/full` and `files/<token>/small` (`runUpload`
-  in `src/jobs/media-jobs.ts`). Each final write is reauthorized on its own: S5 (`confirmAvWrite`) is asked right before
-  it under the run's `start_id`, and a refusal (the owner's delete, the deadline passed, maintenance, a restore) aborts
-  what is left. Accepted limit (W1): a write started on a grant issued before a DELETE, maintenance or the write cut
-  lands after it, one write per grant, started at most `AV_GRANT_MS` (2 s) after the grant's Store time, and is served
-  until the sweep and reconciliation remove it. Ground: such a file is reachable only through its unguessable file
-  token, which only the uploader who issued the DELETE knows, and the upload is attached to nothing. The object deletes
-  the input after its terminal step and keeps its record and alarm until that delete succeeds (the slot released on its
-  own), and the `incoming/` orphan pass (`incomingOrphans`, hourly from the cron) lists one page of at most 1,000
-  `incoming/` keys a round under the Store's claim and deletes the keys the Store classifies as orphans, probe copies
-  included, checkpointing only after the delete. `test/media-job-concurrency.test.ts` ("W1 and the per-write
-  reauthorization", "a restored live run (K3) writes nothing, and no third upload takes a slot before its S8"),
-  `test/media-job.test.ts` ("incomingOrphans (G14, W3)"), `test/media-processor-steps.test.ts` ("D8: the input is
-  deleted before the record goes (M1, MEDIA-3)"). The upload route's side is _Enforced (main)_ for the cases its route
-  tests cover (`AvUpload` in `src/mastodon/media-av.ts`); the staging gates of #1828 PR4-4 (real files through both
-  endpoints, and the runs at the envelope's edges) are pending. The route writes `incoming/<id>` only for its own
-  reservation, only after S1 (`takeAvSlot`) took that reservation's slot, and starts each R2 write (the multipart
-  create, each part, the completion) only before the staging deadline it was given (on v1 the route's cut, when
-  earlier); it writes no other key. Its cleanup is one background task per request, registered with `waitUntil` before
-  the reservation is asked for, so the answer never waits for it; it runs while the invocation lives, which after the
-  response is at most 30 s (`waitUntil`'s limit), shared by every step. Each step is awaited at most `R2_CALL_MS` (an
-  abort, a delete) or `STORE_CALL_MS` (S2, the abandonment), and a release before staging (`discard`: the abandonment,
-  then its keys' delete) at most both, 60 s in all; what is left when the invocation ends falls to the passes below. A
-  multipart create answering after the staging deadline is aborted there when it answers within `R2_CALL_MS`; one
-  answering later, or never reaching a live Worker, is left to R2's lifecycle rule for incomplete multipart uploads
-  (W8). A staging the route ends itself (a refused part, a byte past the cap, the deadline) aborts the R2 multipart
-  upload and, in order, asks S2 (`releaseStaging`), deletes the input only when S2 answers `released` within its wait
-  (its deadline read on the route's clock, whichever of the reply and the timer settles first), then abandons the
-  reservation; a later `released` deletes nothing: otherwise the reservation is no longer the route's, and the sweep,
-  reconciliation or the orphan pass owns its keys. S3 (`queueNormalize`) answering `refused_cleanup_yours` hands the
-  input back, which the cleanup deletes before abandoning the reservation; once queued the input is the processor's. A
-  completion that lands after the route's delete (an abort not yet in effect) goes with the doomed row's keys in the
-  sweep (`sweptKeys` names `incoming/<id>`), or in the `incoming/` orphan pass once the row is gone; a cleanup step left
-  unanswered falls to the same passes or R2's lifecycle rule. A documented limit, outside what the tests enforce: the
-  route has no disconnect trigger, since the Worker has no incoming `Request.signal` at the deployed compatibility date
-  (`enable_request_signal` not set); a body read the runtime rejects enters the staging's own refusal and starts its
-  cleanup, and otherwise a disconnected staging's cleanup starts at its deadline, if the invocation still lives. An
-  incomplete multipart upload is then left to the bucket's abort rule for incomplete uploads (W8; R2's default aborts
-  after seven days, and the deployed rule is read at the staging gates), and a slot that remains staging stops counting
-  at its `held_until` (the staging's deadline, at most `STAGING_MS`, 10 minutes). An S3 already in flight may still
-  commit after a disconnect: it charges one AV job and turns the slot into a processing one, which then follows the
-  processor's reclamation (its teardown, the hard hold, S12's repair of a lost dispatch), and a completed `incoming/`
-  object left before S3 goes with the reservation's sweep or the orphan pass. An S1 or S3 call that fails (thrown, or
-  its reply lost in the RPC) is asked once more (each answers the same to a repeat, table 1.4); one whose reply has not
-  arrived by its bound (v2: `STORE_CALL_MS`; v1: the route's cut) is not asked again. A second failure, such a late
-  reply, or on v1 an S10 reply not received by the give-up answers 503 and deletes nothing, leaving the dispatch round,
-  the sweep or the processor to finish or remove it. The file part ends where the image path's parser ends it (an LF or
-  CRLF before the delimiter), so no delimiter is staged. `test/media-av-upload.test.ts` ("the route's rows of 1.1 and
-  1.4", "the parts of a video or audio upload (P7, C2-M6)", "the staging of a video or audio upload (P6)", "the v1 wait
-  (P8, H1, C2-M3, r4 H1, M5, W5)", "the route's bounded waits (code review r1)", "the route's answers and its cleanup
-  (code review r2)", "M3: a staging refusal's authorized delete starts while abandonMedia is held", "M3: an S2
-  `released` received after its deadline, before the timer fires, deletes nothing"), `test/multipart-stream.test.ts`. A
-  custom emoji upload (`kopje-admin emoji add`, `src/mastodon/emoji-upload.ts`) builds its keys as every upload's, from
-  a reservation the Store records before any write (`reserveEmoji` in `src/domain/local-emojis.ts`); completion and
-  promotion are one transaction (`completeEmoji`: the row is kept, gc_at NULL, with its emoji row), and a failure
-  abandons the reservation (`abandonEmoji`, only that id and token), whose keys go only when the Store does not keep it.
-  The sweep, the purge and `profileReleaseSql` exclude emoji images, and the foreign key of `custom_emojis` refuses
-  deleting one; `test/local-emojis.test.ts` ("emoji completion"). A custom thumbnail of a video or audio upload (#1828
-  PR6) builds its keys as an image upload's, from its own reservation (`originals/<id>`, `files/<token>/{full,small}`);
-  a thumbnail made during a POST is reserved for that staging upload only (`reserveMedia`'s `thumbnailFor`, its restore
-  marker read on that branch). `updateOwnerMedia`, which retires a thumbnail, is a media-delete operation, refused while
-  the rebuild's lease is live. A current thumbnail is doomed with its parent's row (the trigger
-  `media_attachments_thumbnail_delete`, which also clears its `url`, so the rebuild never remakes it) and taken by a
-  later sweep batch. A replaced or removed one is retired: its served files are deleted by the sweep's release step from
-  its stored id and token (`releasedThumbnails`, `forgetThumbnailFiles` in `src/domain/media.ts`, never `originals/`),
-  and its original is kept `THUMBNAIL_KEEP_MS` (the 30-day PITR window plus a day) from its retirement, longer while a
-  backup holds it `pending`, so a restore to a bookmark that names it finds its original and `media-rebuild` remakes its
-  preview; a late discard of a linked thumbnail is kept (`abandonMedia`). The request discards a thumbnail no link
-  committed (`discard`, then `sweepSoon`), on POST only once the making's own writes have settled; `test/media.test.ts`
-  , `test/media-thumbnails-pitr.test.ts`, `test/media-thumbnail-put.test.ts` ("keeps the attempt and charge of a
-  thumbnail whose link is refused", "replaces a thumbnail"), `test/media-av-thumbnails.test.ts` ("answers at the end
-  while the thumbnail's R2 put is pending, and discards it only once the put settles").
+  segment or encoded separator from a request selects or overwrites a key. Originals are not publicly readable. The
+  Store holds a row for every key before it is written, and nothing deletes an object only because no row names it,
+  outside the `remote/` cache.
+  - _Enforced (main):_ originals at `originals/<id>`, served files at `files/<token>/<variant>`, an upload's input at
+    `incoming/<id>`, a card image at `files/<token>/full` of a token the Store accepted as held by no other owner, and a
+    cached remote file under `remote/<token>/` of a token reserved in the Store's ledger before any key exists; the
+    serving route builds only `files/` keys from a token of the server's form. `src/platform/media-files.ts`,
+    `src/domain/card-images.ts`, `src/domain/remote-media.ts`.
+  - `test/image-bytes.test.ts` ("media keys"), `test/media.test.ts` ("serves only well-formed paths of served files"),
+    `test/remote-media-serving.test.ts` ("serves the same type map the cache stores, under remote/ only").
+  - The sweep deletes a row only after its objects. A write started before an upload's deadline can land after the
+    sweep, so the sweep leaves a tombstone for each upload that never completed, and reconciliation deletes its keys
+    again a day after the deadline. Neither runs during maintenance, a dump, an import or before setup; tombstones are
+    not dumped, so a restored or imported Store deletes nothing it restores. `src/mastodon/media.ts`;
+    `test/media-reconcile.test.ts` ("deletes nothing from R2 for a Store that knows nothing of it", "deletes nothing
+    during maintenance, an import, or before setup", "deletes a late write of a failed upload").
+  - The exception is the cache's orphan sweep, only under `remote/`, a disposable cache (MEDIA-7): at most once an hour,
+    outside maintenance and a restore's settle period, one page of at most 1,000 keys, deleting those uploaded more than
+    a day before whose token the ledger does not hold. A remote still's key is deleted once no slot names it, its
+    attempt can no longer record, and it is older than `LATE_PUT_MS`; a key a slot names is kept at any age. A failed
+    page keeps the cursor and is listed again an hour later.
+  - `test/remote-media.test.ts` ("sweeps only unknown objects older than a day, once an hour"),
+    `test/remote-media-stills.test.ts` ("keeps a named key at any age, deletes an unnamed one only past LATE_PUT_MS, and
+    keeps main's rule elsewhere", "keeps a key whose attempt can still record on the Store's clock, whatever its
+    uploaded time").
+  - The media rebuild (`kopje-admin media-rebuild`, `src/mastodon/media-rebuild.ts`) builds keys from the row's id and
+    token only, and writes only while nothing deletes media: while a verified import is unpublished, or once the Store's
+    readonly maintenance has lasted `REBUILD_SETTLE_MS` (longer than any cron invocation or post-delete sweep that may
+    still run). The env `MAINTENANCE` alone is not enough, since the Store records no start for it.
+  - While the rebuild's lease is live, `delete_media`, the sweep, reconciliation, an upload's cleanup, a thumbnail's
+    retirement, leaving maintenance and a PITR restore are refused. Every R2 write starts only after the Store confirms
+    the lease, renewals name the take's generation so a late one changes nothing, and a confirmation leaving less than a
+    minute starts nothing. A restore is recorded outside the database (`restoreMarkerKey`), and readiness counts only
+    from it. The rebuild deletes nothing but files it wrote for a row that went meanwhile.
+  - `test/media-rebuild.test.ts` ("leaves out remote, doomed and unfinished rows", "runs only where delete_media, the
+    sweep and reconciliation cannot delete media", "is refused in a writable Store and under the env maintenance alone",
+    "waits for maintenance to settle", "refuses leaving maintenance and every media-deleting write while the lease is
+    live", "awaits a pending write past the deadline", "deletes the files it wrote for a row that went while it wrote
+    them", "refuses a restore while the lease is live", "counts the settle period again from a restore", "starts no
+    write on a confirmation whose reply arrives once the lease may have ended").
+  - Accepted residual risk: R2 cannot check the lease's generation, so a write already pending when its call's lease
+    ended (a terminated Worker, delayed heartbeats) can land after a newer holder's write of the same key. It is one put
+    in flight, under the capability URL of a row that existed when the rebuild started, and passes the checks. A video's
+    or audio's `full` is byte-identical whatever the writer; a `small` that disagrees with the row's metadata is
+    reconciled by the next rebuild call, with no Images call or R2 write; an image's `full` may leave its recorded size
+    and animated flag disagreeing.
+  - `test/media-rebuild-av.test.ts` ("converges when an earlier holder's still put lands over the small a later call
+    recorded"), `test/media-rebuild.test.ts` ("converges when an earlier holder's preview lands after the later call's",
+    "takes a late preview's edges but no unmeasured hash", "reconciles a preview that lands after a call passed the
+    row").
+  - A video or audio row is rebuilt under the same lease, one a call within `REBUILD_AV_MS`: its `full` is the original
+    streamed through the output verifier (MEDIA-3), the last chunk held until the whole stream passes; its `small` is an
+    existing object adopted only after a bounded read shows a still WebP without metadata, or a still made by the media
+    processor; with no still the preview is cleared. The probe's input copy goes under `incoming/probe-<nonce>`, never
+    served. `src/mastodon/media-rebuild-av.ts`.
+  - `test/media-rebuild-av.test.ts` ("publishes nothing the verifier refuses", "a call that loses its lease after
+    `full`", "a call held right after its still's put loses the lease", "a restored row whose preview metadata predates
+    the small", "falls back without the processor"), `test/media-processor.test.ts` ("MediaProcessor stillNow").
+  - Video and audio uploads ([media-processor.md](media-processor.md)): _Enforced (main)_ for the Store, and for its
+    processor and upload route below. The sweep and reconciliation delete an upload's `incoming/` input with its other
+    keys, in chunks of `R2_DELETE_KEYS`; a failed image or emoji upload's cleanup deletes only its own original and
+    served files, never an input. `src/domain/media-processing.ts`; `test/media.test.ts` ("a failed upload deletes its
+    own keys only, never its incoming/ input (#1828 plan 1.1)"), `test/image-bytes.test.ts` ("media keys (MEDIA-2)").
+  - One media clock: every time stored on `media_attachments` (reservation, write deadline, `gc_at`, a tombstone's
+    `delete_after`) is written and compared in a Store transaction at the Store's time; the Worker counts its own write
+    window from its own reading, so the two clocks' difference never extends it. `test/media-processing-clock.test.ts`
+    ("the reservation's time is the Store's (H1)", "one media clock: the Store's"), `test/local-emojis.test.ts` ("an
+    emoji upload's write start, on the route's clock"), `test/card-images.test.ts` ("the claim's tombstones on the
+    Store's clock").
+  - One path per reservation: a candidate takes the image path or the AV path, whichever comes first, and each refuses a
+    reservation the other chose, a doomed one and a finished one; an emoji's reservation is marked, so neither an emoji
+    nor a media upload's completion or cleanup takes the other's row. A doom is never revived, and a row without a URL
+    is never live. `test/media-processing-path.test.ts` ("one path per reservation", "interleavings, each actor held",
+    "an emoji upload acts on an emoji's reservation only", "the Worker's clock off the Store's", "the emoji reservation
+    marker on imported and legacy rows (T13, T14, T17)").
+  - The sweep's claim: its selection marks every row it returns as swept, in its own transaction before any R2 delete,
+    and from then to the purge the row stays swept or doomed whatever later writes reach it at whatever Store time;
+    attaching, editing, scheduling, publishing, a profile image, a thumbnail link, completion and AV writes all refuse
+    it. Every write of `gc_at` uses `src/domain/media-gc.ts`'s forms, checked by `lint/gc-at-writes.js`,
+    `test/gc-at-audit.ts` and `test-node/gc-at-writes.test.ts`.
+  - Its stated limits: writes already allowed at the selection (a write grant, a started put, an admitted upload start
+    whose completion is then refused) land and are taken by the purge's tombstone and reconciliation; under a backward
+    clock, AV steps that publish nothing may still act on a claimed row; a delete list an earlier build selected across
+    a deploy is unprotected until selected again. An imported or restored claim stays a claim.
+    `test/media-sweep-claim.test.ts`, `test/media-thumbnails.test.ts` ("holds a doomed thumbnail the copying backup run
+    holds pending", "keeps a held claimed child claimed", "claims a full batch"), `test/gc-at-audit.test.ts`.
+  - An AV write deadline is `AV_WRITE_WINDOW_MS` after the reservation. A write is confirmed one at a time only under
+    the live start id of a running row before its deadline, and completion takes only the verifier's facts. A
+    reservation made at or before the latest restore marker is fenced: it is never staged or processed, so a restored
+    Store starts no processing a restore forgot; an unreadable marker refuses (503) only the operations it would change.
+    The `incoming/` orphan pass classifies as orphans only inputs no attachment holds and probe copies older than a day.
+  - `test/media-processing-ownership.test.ts` ("table 1.1, the Store's side"),
+    `test/media-processing-precedence.test.ts` ("with the reservation at or before the restore marker (K3)", "named
+    cells"), `test/media-processing-replay.test.ts` ("table 1.4: a repeat after a lost reply"),
+    `test/media-processing-path.test.ts` ("the restore fence on the image path"), `test/media-processing.test.ts` ("the
+    incoming/ orphan pass (W4)", "W13: a restore between the sweep's selection and its deletion", "the dispatch round",
+    "the completion's own facts and the text (P7, P9)").
+  - The processor's side is _Enforced (main)_: an upload's object reads only its row's `incoming/<id>`, once, as the
+    body of its one operation, and writes only that row's `originals/<id>`, `files/<token>/full` and
+    `files/<token>/small`, each final write reauthorized by the Store right before it. It deletes the input after its
+    terminal step, and the hourly `incoming/` orphan pass deletes what the Store classifies as orphans.
+    `src/media-processor.ts`, `src/jobs/media-jobs.ts`.
+  - Accepted limit: a write started on a grant issued before a DELETE, maintenance or the write cut lands after it, one
+    write per grant started at most `AV_GRANT_MS` after the grant, and is served until the sweep removes it; it is
+    reachable only through its unguessable file token, known only to the uploader who deleted it, and attached to
+    nothing. `test/media-job-concurrency.test.ts` ("W1 and the per-write reauthorization", "a restored live run (K3)
+    writes nothing, and no third upload takes a slot before its S8"), `test/media-job.test.ts` ("incomingOrphans (G14,
+    W3)"), `test/media-processor-steps.test.ts` ("D8: the input is deleted before the record goes (M1, MEDIA-3)").
+  - The upload route's side is _Enforced (main)_ for the cases its route tests cover; staging with real files and at the
+    envelope's edges is not yet tested. The route writes `incoming/<id>` only for its own reservation after it took the
+    processing slot, starts each R2 write only before its staging deadline, and writes no other key. Its cleanup runs in
+    the background within `waitUntil`'s 30 s, deleting the input only when the Store hands it back; anything left falls
+    to the sweep, the orphan pass or R2's lifecycle rule for incomplete multipart uploads. `src/mastodon/media-av.ts`.
+  - A documented limit outside the tests: the Worker has no incoming `Request.signal` at the deployed compatibility
+    date, so a disconnected staging's cleanup starts at its deadline if the invocation still lives; a staging slot stops
+    counting after `STAGING_MS`, and an incomplete multipart upload waits for the bucket's abort rule (R2's default:
+    seven days). A failed slot or queue call is asked once more; after that the route answers 503 and deletes nothing.
+  - `test/media-av-upload.test.ts` ("the route's rows of 1.1 and 1.4", "the parts of a video or audio upload (P7,
+    C2-M6)", "the staging of a video or audio upload (P6)", "the v1 wait (P8, H1, C2-M3, r4 H1, M5, W5)", "the route's
+    bounded waits (code review r1)", "the route's answers and its cleanup (code review r2)", "M3: a staging refusal's
+    authorized delete starts while abandonMedia is held", "M3: an S2 `released` received after its deadline, before the
+    timer fires, deletes nothing"), `test/multipart-stream.test.ts`.
+  - A custom emoji upload (`kopje-admin emoji add`) builds its keys from a reservation the Store records before any
+    write; completion and promotion are one transaction, and a failure abandons only that reservation. The sweep, the
+    purge and profile releases exclude emoji images, and the foreign key of `custom_emojis` refuses deleting one.
+    `src/mastodon/emoji-upload.ts`, `src/domain/local-emojis.ts`; `test/local-emojis.test.ts` ("emoji completion").
+  - A custom thumbnail builds its keys as an image upload's from its own reservation. A current thumbnail is doomed with
+    its parent's row; a replaced or removed one's served files are deleted, and its original is kept `THUMBNAIL_KEEP_MS`
+    (the 30-day PITR window plus a day, longer while a backup holds it), so a restore to a bookmark that names it can
+    rebuild its preview. `test/media.test.ts`, `test/media-thumbnails-pitr.test.ts`, `test/media-thumbnail-put.test.ts`
+    ("keeps the attempt and charge of a thumbnail whose link is refused", "replaces a thumbnail"),
+    `test/media-av-thumbnails.test.ts` ("answers at the end while the thumbnail's R2 put is pending, and discards it
+    only once the put settles").
 - **MEDIA-3: served images are re-encoded.** An uploaded image, and a card image, is served only as Images output with
-  location metadata removed; if transformation fails, the upload is refused and original bytes are never served.
-  Cached remote files are not transformed; MEDIA-6 holds for them.
-  _Enforced (main):_ outputs are PNG or WebP only, for which Images documents that it discards all metadata (the binding
-  has no metadata option, and JPEG output would keep the EXIF copyright tag); production Images does not: from a PNG it
-  drops an Exif block that holds only the orientation, which it applies, but keeps one with any other field and an XMP
-  `iTXt` chunk, with or without a resize (measured on a staging instance, November 2026). Images reads the upload whole,
-  so it applies the upload's Exif orientation, and `encodeChecked` in `src/platform/images.ts`, which every upload,
-  profile image, custom emoji, media rebuild and card image passes, strips each output in place (`stripImageOutput` in
-  `src/platform/remote-media-bytes.ts`, the strip of remote images, its Exif dropped whatever its orientation) and
-  refuses one that does not walk, a byte after its end included; it then checks every output with `retainedMetadata`
-  (`src/platform/image-bytes.ts`), which refuses any EXIF, XMP, IPTC, comment, text chunk or unknown JPEG application
-  segment, and refuses the upload otherwise (500, as Mastodon answers a failed transformation). An avatar or header goes
-  through `processImage` with its role (`ProcessOptions.role`, from `storeProfileImage`): its full image is asked for
-  in the role's shape (a 400×400 cover for an avatar, Mastodon's 750,000-pixel box as a square for a header), and that
-  shape is checked on Images' output before anything is written, and so is its preview's (its static: 400×400 for an
-  avatar, the full image scaled down into a 640 square for a header); an animation whose full output is not of that
-  shape or type is made again as a still of it through `encodeChecked`, and any other output that is not of its
-  shape, the fallback's preview included, refuses the upload (500); `test/images-codec.test.ts` ("processImage of a
-  profile image"), `test/profile-images.test.ts` ("update_credentials: the avatar's and header's shape"). Kopje does
-  not count colour signalling as metadata: ICC profiles and PNG 3's `cICP`, `mDCV` and `cLLI` say how to display the
-  pixels (a colour space, a display's mastering volume, light levels), not who made the image or where, and are kept
-  only at their specified lengths (4, 24 and 8 bytes, `pngChunkKept`), so they carry nothing else. Production Images
-  converts a PNG to sRGB and writes neither `iCCP` nor `cICP` in its PNG output, so an upload is served in sRGB; the
-  allowance keeps them in cached remote images (NET-3) and in the output of a codec that writes them.
-  `test/image-bytes.test.ts` ("refuses every EXIF block", "refuses XMP, IPTC, comments"),
-  `test/remote-media-bytes.test.ts` ("stripImageOutput"),
-  `test/media.test.ts` ("re-encodes an image without its location", "refuses a failed transformation", "strips … from an
-  output", "refuses an output that does not walk", "uploads a screenshot", "a PNG's Exif orientation is applied", "keeps
-  a PNG output's colour signalling"), `test/card-image-process.test.ts` ("stores a WebP output whose EXIF Images kept").
-  Tests use Miniflare's local Images binding (sharp); the production binding's output is verified on a deployed
-  instance. The media rebuild, which makes the served files of restored or moved media from their originals, goes
-  through the same `processImage` and writes nothing for an original that fails, and never serves an original instead;
-  it refuses an original whose served type differs from the row's (its URLs name that type). A row its own account's
-  `avatar_url` or `header_url` names is built with that role, as a header when both name it (`rebuildCandidates`
-  probes the account by key; an emoji's row and a remote account's have none), and once both its files are written
-  `finishRebuild` sets that account's statics as an upload sets them, to the URL an upload of the row's token is
-  given (never the stored preview URL), and never for an emoji's row or a remote account's;
-  `test/media-rebuild.test.ts` ("builds a profile row in its account's shape, a header first", "gives a rebuilt profile
-  row its account's statics after its files are written", "rebuilds a row named as an avatar without touching the
-  account for …", "writes both statics of an animated row both images name, …").
-  `test/media-rebuild.test.ts` ("makes both files … and corrects meta", "reports a missing original and a type
-  mismatch"). The RGBA output of an upload's preview, from which its blurhash is computed, is only hashed: it is never
-  stored or served. A video's or audio file's custom thumbnail (#1828 PR6) is an image upload through the same
-  `processImage`, so it is served only as Images output (its `small` as the parent's preview, its `full` at its own
-  token), and one Images refuses refuses the request; `test/media-av-thumbnails.test.ts` ("ends the staging on …
-  while making it").
-  Custom emoji (`src/platform/emoji-image.ts`): an input is PNG, GIF or WebP by signature, below 262,144 bytes, with
-  edges of at most 1,024 read by the free `info()` before anything is charged; the published `full` is below 262,144
-  bytes (what Mastodon downloads, `CustomEmoji::LIMIT`) and `small` at most 524,288, judged before any R2 write. The
-  media rebuild applies the same checks before charging and before writing, and checks an emoji's existing files by
-  size and, in a real run, its served image's actual edges and type (`emoji-actual`); each failure is a per-row
-  problem that writes and deletes nothing. An imported emoji's image must record edges of at most 1,024 (the 0055
-  trigger checks the recorded `meta.original` only; the rebuild checks the files). `test/local-emojis.test.ts` ("emoji
-  upload"), `test/media-rebuild.test.ts` ("media rebuild of custom emoji images").
-  A served video or audio file of an upload is the stream Kopje's verifier passed for that upload's run (MEDIA-9), and
-  a video's still is Images output (`stillPreview`, WebP) of a PNG `verifyStill` passed, or none; the raw upload is
-  never served, kept or backed up. _Enforced (main)_ for the processor's side: `test/media-job.test.ts` ("runUpload
-  (P12)", "the upload's still (G2-3, C2-M4)").
+  location metadata removed; if transformation fails, the upload is refused and original bytes are never served. Cached
+  remote files are not transformed; MEDIA-6 holds for them.
+  - _Enforced (main):_ outputs are PNG or WebP only, for which Images documents that it discards all metadata;
+    production Images does not: from a PNG it keeps an Exif block with any field but orientation and an XMP `iTXt` chunk
+    (measured on a staging instance, November 2026). So every output (uploads, profile images, emoji, the rebuild, card
+    images) is stripped in place, must walk with no byte after its end, and is refused with any EXIF, XMP, IPTC,
+    comment, text chunk or unknown JPEG application segment left (500, as Mastodon answers a failed transformation).
+    `src/platform/images.ts`, `src/platform/image-bytes.ts`.
+  - Colour signalling is not metadata: ICC profiles and PNG 3's `cICP`, `mDCV` and `cLLI` say how to display the pixels,
+    not who made the image or where, and are kept only at their specified lengths. Production Images converts a PNG to
+    sRGB and writes neither `iCCP` nor `cICP`, so an upload is served in sRGB.
+  - `test/image-bytes.test.ts` ("refuses every EXIF block", "refuses XMP, IPTC, comments"),
+    `test/remote-media-bytes.test.ts` ("stripImageOutput"), `test/media.test.ts` ("re-encodes an image without its
+    location", "refuses a failed transformation", "strips … from an output", "refuses an output that does not walk",
+    "uploads a screenshot", "a PNG's Exif orientation is applied", "keeps a PNG output's colour signalling"),
+    `test/card-image-process.test.ts` ("stores a WebP output whose EXIF Images kept"). Tests use Miniflare's local
+    Images binding (sharp); the production binding is verified on a deployed instance.
+  - An avatar or header is asked for and checked in its role's shape (a 400×400 cover for an avatar, Mastodon's
+    750,000-pixel box as a square for a header), its preview too; an animation of the wrong shape is remade as a still,
+    and any other output of the wrong shape refuses the upload. `test/images-codec.test.ts` ("processImage of a profile
+    image"), `test/profile-images.test.ts` ("update_credentials: the avatar's and header's shape").
+  - The media rebuild goes through the same processing, writes nothing for an original that fails, never serves an
+    original, and refuses one whose type differs from the row's; a row its account names as avatar or header is built in
+    that role and given that account's statics. `test/media-rebuild.test.ts` ("builds a profile row in its account's
+    shape, a header first", "gives a rebuilt profile row its account's statics after its files are written", "rebuilds a
+    row named as an avatar without touching the account for …", "writes both statics of an animated row both images
+    name, …", "makes both files … and corrects meta", "reports a missing original and a type mismatch").
+  - An upload preview's RGBA output is only hashed, never stored or served. A custom thumbnail is an image upload
+    through the same processing, and one Images refuses refuses the request; `test/media-av-thumbnails.test.ts` ("ends
+    the staging on … while making it").
+  - Custom emoji: an input is PNG, GIF or WebP by signature, below 262,144 bytes, with edges of at most 1,024 checked
+    before anything is charged; the published `full` is below 262,144 bytes (Mastodon's `CustomEmoji::LIMIT`) and
+    `small` at most 524,288, judged before any R2 write. The rebuild applies the same checks and checks existing files;
+    an imported emoji's image must record edges of at most 1,024. `src/platform/emoji-image.ts`;
+    `test/local-emojis.test.ts` ("emoji upload"), `test/media-rebuild.test.ts` ("media rebuild of custom emoji images").
+  - A served video or audio file of an upload is the stream Kopje's verifier passed for that upload's run (MEDIA-9), and
+    a video's still is Images WebP output of a PNG the still verifier passed, or none; the raw upload is never served,
+    kept or backed up. _Enforced (main)_ for the processor's side: `test/media-job.test.ts` ("runUpload (P12)", "the
+    upload's still (G2-3, C2-M4)").
 - **MEDIA-4: media cannot run as instance content.** Uploads are accepted by detected type from an allowlist and served
   with their stored type and `nosniff`; HTML, SVG and other active types are never served from the instance origin.
-  _Enforced (main):_ `sniffImageType` (JPEG, PNG, GIF, WebP, AVIF by signature, and Images
-  must read the same type); `SERVED_TYPES` and `src/web/media.ts` (JPEG, PNG and WebP, `nosniff`, `sandbox` CSP);
-  while video and audio uploads are inactive (`docs/media-processor.md`), video and audio are refused; while they
-  are active, a file no image signature matches is accepted only by a signature of `sniffAvUpload`
-  (`src/platform/av-bytes.ts`: ISO BMFF, Matroska or WebM, Ogg, FLAC, WAVE, ID3, an MPEG audio or ADTS frame) in its
-  first `SNIFF_BYTES`, read before any byte is staged, and is served only as the processor's verified MP4 or MP3
-  (MEDIA-9); profile images and custom emoji stay image-only (MEDIA-5); `test/media.test.ts` ("the upload route with
-  video and audio active (P1, Q1, C2-M6)"), `test/local-emojis.test.ts` ("an emoji while video and audio uploads are
-  active"); `test/media.test.ts` ("refuses active and unsupported types by their bytes",
-  "never serves a stored object of another type"). A local file is served only under the extension its stored type
-  names among its variant's types (`VARIANT_TYPES` in `src/platform/media-files.ts`): `small` an image, `full` an image
-  or the processor's MP4 or MP3 (`SERVED_AV_TYPES`). Video and audio answer as a cached remote file does (`serveObject`
-  in `src/web/media.ts`): HEAD from the object's head, one range with 206, an unsatisfiable one with 416, several with
-  the whole file and a matching `If-None-Match` with 304, with `nosniff` and the `sandbox` CSP on each; another variant,
-  another extension or another stored type answers 404 (`test/media.test.ts` ("serves ranges of a local video"),
-  `test/image-bytes.test.ts` ("builds the paths of video and audio as full only", "maps only served files of a
-  well-formed token to a key")). A card image is only ever stored re-encoded, as a still WebP without
-  metadata that Images made from a source of an accepted signature, its output checked before it is written
-  (`src/federation/card-images.ts`; `test/card-image-process.test.ts` ("refuses a signature that is not JPEG, PNG,
-  GIF or WebP", "refuses an output of CARD_IMAGE_OUTPUT_LIMIT + 1 bytes while it is read")). A cached remote file
-  is served from a second type set, `REMOTE_SERVED_TYPES` (JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, M4A, MP3, FLAC and
-  WAV, each under one extension), by `serveRemoteMedia` in `src/web/media.ts`: only a `remote/` key of a server token,
-  and only when the stored type is in the set and is the one the path's extension names, with `nosniff`, a `sandbox`
-  CSP and no Store read; anything else answers 404. `test/remote-media-serving.test.ts` ("serves a stored file with
-  exact headers, in maintenance and with no Store read", "answers 404 for a type mismatch, an unknown key and a path
-  outside remote/", "answers ranges with 206, an unsatisfiable one with 416, and a multi-part one with the whole
-  file").
+  - _Enforced (main):_ images are JPEG, PNG, GIF, WebP or AVIF by signature, and Images must read the same type; served
+    files are JPEG, PNG and WebP with `nosniff` and a `sandbox` CSP (`src/web/media.ts`). While video and audio uploads
+    are inactive ([media-processor.md](media-processor.md)) they are refused; while active, a file is accepted by a
+    container signature in its first `SNIFF_BYTES`, before any byte is staged, and served only as the processor's
+    verified MP4 or MP3 (MEDIA-9). Profile images and custom emoji stay image-only (MEDIA-5).
+    `src/platform/av-bytes.ts`.
+  - `test/media.test.ts` ("the upload route with video and audio active (P1, Q1, C2-M6)", "refuses active and
+    unsupported types by their bytes", "never serves a stored object of another type"), `test/local-emojis.test.ts` ("an
+    emoji while video and audio uploads are active").
+  - A local file is served only under the extension its stored type names among its variant's types: `small` an image,
+    `full` an image or the processor's MP4 or MP3; anything else answers 404. Video and audio answer ranges as a cached
+    remote file does, with `nosniff` and the `sandbox` CSP. `src/platform/media-files.ts`; `test/media.test.ts` ("serves
+    ranges of a local video"), `test/image-bytes.test.ts` ("builds the paths of video and audio as full only", "maps
+    only served files of a well-formed token to a key").
+  - A card image is only stored as a still WebP without metadata that Images made from a source of an accepted
+    signature, checked before it is written: `src/federation/card-images.ts`; `test/card-image-process.test.ts`
+    ("refuses a signature that is not JPEG, PNG, GIF or WebP", "refuses an output of CARD_IMAGE_OUTPUT_LIMIT + 1 bytes
+    while it is read").
+  - A cached remote file is served from `REMOTE_SERVED_TYPES` (JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, M4A, MP3, FLAC,
+    WAV, one extension each): only a `remote/` key of a server token whose stored type is in the set and named by the
+    path's extension, with `nosniff`, a `sandbox` CSP and no Store read; anything else answers 404.
+    `test/remote-media-serving.test.ts` ("serves a stored file with exact headers, in maintenance and with no Store
+    read", "answers 404 for a type mismatch, an unknown key and a path outside remote/", "answers ranges with 206, an
+    unsatisfiable one with 416, and a multi-part one with the whole file").
 - **MEDIA-5: a custom emoji's image is never deleted, disabled emoji included.** Its media row has the emoji's id, which
   the foreign key of `custom_emojis` holds (no cascade), the 0055 image trigger requires a kept upload, and every
-  destructive or API selection excludes it (MEDIA-1, MEDIA-2). _Enforced (main):_ `src/domain/media.ts` (`notEmojiSql`),
-  migration `0055_local_custom_emojis`; `test/media-reconcile.test.ts` ("custom emoji images after every grace period")
-  , `test/migrations.test.ts` .
+  destructive or API selection excludes it (MEDIA-1, MEDIA-2). _Enforced (main):_ `src/domain/media.ts`, migration
+  `0055_local_custom_emojis`; `test/media-reconcile.test.ts` ("custom emoji images after every grace period"),
+  `test/migrations.test.ts`.
 - **MEDIA-6: a cached remote file is verified bytes.** A remote file is cached only as the bytes the Worker recognized
   by their signature and walked whole within its kind's cap (NET-3), with metadata stripped and no non-identity
   orientation; its type is the recognized one, never the remote Content-Type, and a still is remuxed from it, never
-  decoded. A video or audio file is cached only as a container the Worker recognized from its first 1 MiB (MP4 and M4A
-  without HEIF or QuickTime brands, WebM, MP3, FLAC, WAV; Ogg is not cached), exactly its declared length, its bytes as
-  served (no metadata is stripped from it, and nothing of it is decoded). _Enforced (main)_ for avatars, headers and
-  custom emoji (PNG, GIF and WebP only), attachments' icons and images (JPEG, PNG, GIF, WebP and AVIF) and attachments'
-  video and audio: the round puts only `fetchRemoteFile`'s output (`src/federation/remote-file.ts`,
-  `src/platform/remote-media-bytes.ts`, `src/platform/image-still.ts`) and the Store records only a type of the served
-  set (`src/platform/stored-bounds.ts`, migration `0077_remote_media`); `test/remote-media-bytes.test.ts` ("accepts
-  every image type with its real structure", "refuses orientation"), `test/remote-media.test.ts` ("fails a file the sink
-  or the verification refuses"), `test/remote-file.test.ts` ("refuses Ogg, a category mismatch and an image from the
-  prefix, cancelling the rest unread"). A remote video's or gifv's still (`remote/<token>/s<attempt>`, #1828) is made by
-  the media processor from the cached file, never by the Worker, which decodes nothing: its PNG is accepted by
-  `verifyStill` before any Images call, and Images' WebP by `stillWebpSize` (a still WebP, no metadata, at most
-  `STILL_LONG_EDGE` on its long edge, within `STILL_OUTPUT_LIMIT`) before any put, which writes it as `image/webp`.
-  _Enforced (main)_ for remote stills: `src/jobs/remote-stills.ts`; `test/remote-stills-round.test.ts` ("each outcome of
-  the PR5 plan's 1.4 (P19c, design 4.14)", "parks a WebP that stillWebpSize refuses, with no put", "puts the WebP at
-  remote/<token>/s<attempt> as image/webp after its admission, and the route serves it").
-- **MEDIA-7: the remote media cache is bounded and disposable.** It holds no original: every cached file can be
-  fetched again or replaced by its remote URL. _Enforced (main)_ for avatars, headers, custom emoji and attachments'
-  files and icons (`src/domain/remote-media.ts`, `src/federation/remote-media.ts`, migration `0077_remote_media`):
-  - Bytes: every object is charged in `remote_media_usage` in the transaction that changes it: a reservation of its
-    kind's file and still caps from its claim, its actual bytes once stored, and a doomed one until its delete is
-    confirmed. A claim is admitted only while the charged bytes and its reservation stay within
-    `REMOTE_MEDIA_CACHE_BYTES` (default 4 GiB), deferred otherwise, and reclamation dooms the oldest stored objects
-    once the charge and the next claim's reservations (its at most 24 due slots of lane 0 and 6 of lane 1) pass the cap
-    less 96 MiB (`LANE1_HEADROOM`), which lane 1 claims also stop at, so a round of lane 0 reservations always fits. The
-    cap is 0, which turns caching off (no claim, no reclamation), or at least 256 MiB, so that threshold is positive;
-    another value fails the configuration (`src/platform/config.ts`).
-    The audit compares the row with the ledger in chunks, and a write between its chunks to an object it has counted
-    is counted in the pass too. `test/remote-media.test.ts` ("admits a reservation exactly at the cap, defers one byte
-    past it, and charges no attempt", "reclaims the oldest stored objects past the threshold, one large victim
-    sufficing", "accepts a cap of 0 or at least 256 MiB", "reclaims nothing exactly at the threshold of the least cap",
-    "with caching off (a cap of 0) claims nothing and reclaims nothing", "keeps the usage row equal to the ledger after
-    any sequence of operations"), `test/remote-media-maintenance.test.ts` ("reports no drift for writes between the
-    audit chunks").
-  - Deletion: an object is doomed in the transaction that leaves it unused (a new URL, a failure, an ineligible slot,
-    a purge), and leaves the ledger only once its R2 delete returned. An object that may still receive a put is doomed
-    with its deletion due 75 minutes after its Store-recorded claim, longer than any cron invocation, so a put given up
-    lands before it is deleted. A delete that failed, was given up or was not confirmed leaves the object doomed and
-    charged, tried again after a backoff; one that keeps failing is tried in ever smaller groups until it is alone, so
-    it holds back neither new deletions nor the others. The deletions never tried and the retried ones come from two
-    seeks of their own partial indexes, each with its share of the batch, so no number of one hides the other. A
-    round may delete a committed delete's files before it confirms them: until then the object stays doomed and
-    charged. `test/remote-media.test.ts` ("confirms a deletion only after the delete returned", "dooms the object of a
-    partial, a failure and a release LATE_PUT_MS after its claim"), `test/remote-media-maintenance.test.ts` ("keeps an
-    object whose delete failed doomed and charged", "keeps an object whose delete was given up charged though the delete
-    landed", "deletes again an object whose delete returned but whose confirmation failed", "keeps an object doomed and
-    charged between its committed delete and the confirmation", "does not let a delete that fails every time hold back
-    the others", "put given up and landed late only once LATE_PUT_MS has passed since its claim"),
-    `test/remote-media.test.ts` ("takes a deletion never tried past DELETE_BATCH retried ones, each group by its own
-    seek, after ANALYZE and growth"), `test/remote-media-rounds.test.ts` ("records a partial when maintenance is entered
-    between the full put and the still put").
-  - Eligibility: the validity walk, the suspended accounts and a purge retire the slots that are no longer eligible
-    (NET-3), a slot whose account's stored domain (never its actor host: VIS-30) or emoji domain has a rule with
-    `reject_media` among them, which also no enqueue, claim or record admits; the rule is sought by the blocks' domain
-    index for each suffix, so a walk's reads grow with its slots, not with the blocks, and only while some block has
-    `reject_media` (`REJECT_MEDIA_BLOCKS_SQL` in `src/domain/audience.ts`, one seek of a partial index; without one,
-    the rule reads no block and rejects only a key past `DNS_NAME_UTF8_BYTES`, as the walk does).
-    `test/remote-media-reject.test.ts` ("enqueues nothing of an account, an attachment author or an emoji domain whose
+  decoded. A video or audio file is cached only as a container recognized from its first 1 MiB (Ogg is not cached),
+  exactly its declared length, its bytes as served.
+  - _Enforced (main)_ for avatars, headers and custom emoji (PNG, GIF and WebP), attachments' icons and images (JPEG,
+    PNG, GIF, WebP and AVIF) and their video and audio: the round puts only the remote file client's output, and the
+    Store records only a type of the served set. `src/federation/remote-file.ts`, `src/platform/remote-media-bytes.ts`,
+    `src/platform/stored-bounds.ts`, migration `0077_remote_media`; `test/remote-media-bytes.test.ts` ("accepts every
+    image type with its real structure", "refuses orientation"), `test/remote-media.test.ts` ("fails a file the sink or
+    the verification refuses"), `test/remote-file.test.ts` ("refuses Ogg, a category mismatch and an image from the
+    prefix, cancelling the rest unread").
+  - A remote video's or gifv's still is made by the media processor from the cached file, never by the Worker: its PNG
+    passes the still verifier before any Images call, and Images' WebP must be a still WebP without metadata within
+    `STILL_LONG_EDGE` and `STILL_OUTPUT_LIMIT` before it is put. _Enforced (main)_ for remote stills:
+    `src/jobs/remote-stills.ts`; `test/remote-stills-round.test.ts` ("each outcome of the PR5 plan's 1.4 (P19c, design
+    4.14)", "parks a WebP that stillWebpSize refuses, with no put", "puts the WebP at remote/<token>/s<attempt> as
+    image/webp after its admission, and the route serves it").
+- **MEDIA-7: the remote media cache is bounded and disposable.** It holds no original: every cached file can be fetched
+  again or replaced by its remote URL. _Enforced (main)_ for avatars, headers, custom emoji and attachments' files and
+  icons (`src/domain/remote-media.ts`, `src/federation/remote-media.ts`, migration `0077_remote_media`):
+  - Bytes: every object is charged in the transaction that changes it (its reservation from the claim, its bytes once
+    stored, a doomed one until its delete is confirmed). A claim is admitted only within `REMOTE_MEDIA_CACHE_BYTES`
+    (default 4 GiB), and reclamation dooms the oldest stored objects once the charge and the next round's reservations
+    pass the cap less `LANE1_HEADROOM`. The cap is 0 (caching off) or at least 256 MiB; another value fails the
+    configuration (`src/platform/config.ts`).
+  - `test/remote-media.test.ts` ("admits a reservation exactly at the cap, defers one byte past it, and charges no
+    attempt", "reclaims the oldest stored objects past the threshold, one large victim sufficing", "accepts a cap of 0
+    or at least 256 MiB", "reclaims nothing exactly at the threshold of the least cap", "with caching off (a cap of 0)
+    claims nothing and reclaims nothing", "keeps the usage row equal to the ledger after any sequence of operations"),
+    `test/remote-media-maintenance.test.ts` ("reports no drift for writes between the audit chunks").
+  - Deletion: an object is doomed in the transaction that leaves it unused and leaves the ledger only once its R2 delete
+    returned; one that may still receive a put is deleted no sooner than `LATE_PUT_MS` after its claim, longer than any
+    cron invocation. A delete that failed or was not confirmed leaves it doomed and charged, retried after a backoff in
+    ever smaller groups, so it holds back neither new deletions nor the others.
+  - `test/remote-media.test.ts` ("confirms a deletion only after the delete returned", "dooms the object of a partial, a
+    failure and a release LATE_PUT_MS after its claim", "takes a deletion never tried past DELETE_BATCH retried ones,
+    each group by its own seek, after ANALYZE and growth"), `test/remote-media-rounds.test.ts` ("records a partial when
+    maintenance is entered between the full put and the still put").
+  - `test/remote-media-maintenance.test.ts` ("keeps an object whose delete failed doomed and charged", "keeps an object
+    whose delete was given up charged though the delete landed", "deletes again an object whose delete returned but
+    whose confirmation failed", "keeps an object doomed and charged between its committed delete and the confirmation",
+    "does not let a delete that fails every time hold back the others", "put given up and landed late only once
+    LATE_PUT_MS has passed since its claim").
+  - Eligibility: the validity walk, the suspended accounts and a purge retire slots no longer eligible (NET-3), among
+    them a slot whose account's stored domain (never its actor host: VIS-30) or emoji domain has a rule with
+    `reject_media`, which no enqueue, claim or record admits either. The rule is sought by domain for each suffix, so a
+    walk's reads grow with its slots, not with the blocks (`src/domain/audience.ts`).
+  - `test/remote-media-reject.test.ts` ("enqueues nothing of an account, an attachment author or an emoji domain whose
     rule rejects media", "backfills nothing of a domain whose rule rejects media, in every phase", "claims nothing of a
     domain once its rule rejects media, and admits or records no claim made before it", "stores nothing of a domain
     whose rule came to reject media while the round held its fetch", "judges an account by its stored domain alone, not
-    by its actor host", "retires in the validity walk every cached file of a domain whose rule came to reject media",
-    "decides by the nearest block", "seeks the reject_media rule by domain for each slot the validity walk reads,
-    however many blocks, after ANALYZE and growth", "reads no block for the rule's walk while no block has
+    by its actor host").
+  - `test/remote-media-reject.test.ts` ("retires in the validity walk every cached file of a domain whose rule came to
+    reject media", "decides by the nearest block", "seeks the reject_media rule by domain for each slot the validity
+    walk reads, however many blocks, after ANALYZE and growth", "reads no block for the rule's walk while no block has
     reject_media, after ANALYZE and growth"), `test/domain-suffix-walk.test.ts` ("walks the literal suffixes of any
     key's bytes and answers their rule", "rejects a key past the bound in the cache and not in the presenters, with or
     without a flagged block").
-    A purge retires every slot of its account before anything else, writing nothing else of the account while a slot
-    remains, and deletes the account only after the last. A slot never outlives the row it names: an attachment an
-    edit drops has its slots retired before its row goes, the removal of a status retires its attachments' slots
-    (within the batch's rows, at most five changes a slot, an audit pass's sums included, as progress of the job,
-    from a window of 64 of its attachment rows that its completion check reads too, nothing for a local status)
-    before their rows may go, and every delete of a remote attachment row keeps one a slot still names.
-    `test/remote-media.test.ts` ("retires in the validity walk a slot whose account became unavailable or whose
-    redirect host was blocked"),
+  - A slot never outlives the row it names: a purge retires every slot of its account before deleting it, an attachment
+    an edit drops or a removed status's attachments have their slots retired before their rows go, within each batch's
+    change budget, and no delete of a remote attachment row takes one a slot still names. `test/remote-media.test.ts`
+    ("retires in the validity walk a slot whose account became unavailable or whose redirect host was blocked"),
     `test/remote-media-rounds.test.ts` ("resumes a retirement the batch budget cut short, writing nothing else first",
     "retires stored and reserved slots first, resuming over batches, and deletes the account after the last", "never
-    clears a slot through the generic reference loop"), `test/remote-attachments.test.ts` ("resets a changed URL, dooms
-    a dropped attachment’s files before its row goes", "costs SLOT_RETIRE_CHANGES, its most, to retire a pending slot
-    with its reserved object mid-audit", "retires no more slots than … changes left allow mid-audit", "keeps each …
-    batch within its rows, retiring stored and reserved files mid-audit, and resumes to the end", "reads a bounded
-    window a batch for a status with many uncached attachments before a cached one, or many uploads", "retires
-    every cached file of a deleted status before its attachment rows go, across batches", "keeps an attachment row
-    while a slot names it", "retires the cached files of an account’s unattached attachments in its purge before the
-    rows go"), `test/inbound-job-isolation.test.ts` ("advances a delete by retiring its attachments’ cached files
-    alone, batch after batch, and finishes"), `test/cascade-guard.test.ts` ("retires each logical reference to a child
-    before the child, through an index of its column").
-  - Dumps, backups and restores: the three tables are not dumped (DATA-3) and `remote/` is not backed up. After a PITR
-    restore (its marker, MEDIA-2) a round makes no write and no R2 operation for 20 minutes; then the reservations it
-    restored are doomed and every stored object is checked with a head, a missing one reset to be fetched again; the
-    orphan sweep (MEDIA-2) deletes what the restored ledger does not know. The walk's cursor belongs to its restore,
-    so a restore to a bookmark taken mid-walk starts it again; a round heads an object only when all its heads fit
-    before the record's own budget and records the prefix it completed; an object whose heads fail three times in a row
-    is handled as missing. `test/remote-media.test.ts` ("settles after a restore with no write, then dooms the restored
-    reservations and validates every variant", "starts the validation walk again for a restore to a bookmark taken
-    mid-validation", "reads the validation batch in token order through its index, past a doomed prefix, after ANALYZE
-    and growth"), `test/remote-media-maintenance.test.ts` ("records the prefix whose heads fit before the record, and
-    resumes after it", "does not let an object whose heads fail every time hold back the walk", "after a restore during
-    a held delete, confirms nothing restored and fetches the missing file again"), `src/platform/dump-catalog.ts`,
-    `test-node/schema-coverage.test.ts`.
-  - Remote stills (#1828, migration `0122_remote_media_stills`, `src/domain/remote-media-stills.ts`, the round
-    `src/jobs/remote-stills.ts`): a still is queued, in the transaction that records its video, only for a cached remote
-    video or gifv with no preview of its own while the processor is bound, `MEDIA_STILL_MONTHLY_JOBS` is positive and
-    `still@standard-1` passed for the running build (`src/federation/remote-media.ts` passes them). A claim reserves
-    `STILL_OUTPUT_LIMIT` (2 MiB) on the object, ledger and usage together with one delta, and is admitted only within
-    the cap less `LANE1_HEADROOM`, deferred otherwise; reclamation never dooms anything for a still. Each claim names a
-    fresh attempt, the still's key `remote/<token>/s<attempt>` (never a stable key), takes a unit of the month's stills
-    budget and a lease, and a video gets at most `STILL_CLAIMS` (3) between restores. The put is admitted only for the
-    lease's attempt, and the record only before the claim's `STILL_ROUND_MS`, under the same fence; it names the key on
-    the slot and moves the charge to the still's bytes. A failure or a dropped row releases the reservation. A doomed
-    video waits `LATE_PUT_MS` after its still's claim, and its deletion deletes the named key; a key no slot names is
-    never charged and is left to the sweep (MEDIA-2). Every slot writer that clears a slot clears its named still. Every
-    operation reads the restore marker where a restore changes its answer, refusing on an unknown one. The round settles
-    each failed attempt once (retry or park, design 4.14), its reservation released, and starts a put only within
-    `STILL_PUT_GRANT_MS` (2 s) of its reading before the admission and with the env's maintenance still off; a put after
-    a timely grant whose record the Store then refuses lands under a key no row names. Such a key, and any key a round
-    gave up, is never charged, kept while its attempt can still record on the Store's clock, and eligible for the sweep
-    once uploaded more than `LATE_PUT_MS` (75 minutes) before while its token is known, 24 hours or more before once it
-    is not, removed when a sweep page listing it succeeds (MEDIA-2). After a restore, validation heads a still only
-    where a stored row names one, each variant reported present, missing or unknown, and applies a result only when the
-    marker's restore and the walk's are the batch's: a named still missing, or unknown `VALIDATION_FAILURES` times,
-    takes the still-only reset, fenced on the attempt the batch named (the slot names no still, its charge is released,
-    the row is queued again with its claims back to 0, the video kept cached and playable); a still result never dooms
-    `full`; claims wait for the walk to end, and a new still is made once they resume with budget left and stills
-    active. This assumes a delete outstanding at the restore has landed or failed before validation heads the restored
-    keys, which the restore's settle period (`REMOTE_SETTLE_MS`, 20 minutes, before any maintenance) provides in
-    practice: R2 states no completion bound, and a delete landing after its head leaves the restored still answering 404
-    with no reset. `test/remote-media-stills.test.ts`, `test/remote-stills-round.test.ts`,
-    `test/remote-media-stills-pitr.test.ts`, `test/remote-media-stills-interleavings.test.ts`.
-  - Walks across rounds: each records the progress it completed, and an item that fails every time holds back
-    none behind it: the claims (a file that fails is retried later while the others are fetched), the backfill (an
-    account whose URL is refused gets no slot, and the cursor moves past accounts already processed), the audit, the
-    validation and the deletions (above), and the orphan sweep (a page checkpointed after its delete, MEDIA-2). Each
-    walk's progress is written in the same Store call as the work it records, or after it.
+    clears a slot through the generic reference loop").
+  - `test/remote-attachments.test.ts` ("resets a changed URL, dooms a dropped attachment’s files before its row goes",
+    "costs SLOT_RETIRE_CHANGES, its most, to retire a pending slot with its reserved object mid-audit", "retires no more
+    slots than … changes left allow mid-audit", "keeps each … batch within its rows, retiring stored and reserved files
+    mid-audit, and resumes to the end", "reads a bounded window a batch for a status with many uncached attachments
+    before a cached one, or many uploads").
+  - `test/remote-attachments.test.ts` ("retires every cached file of a deleted status before its attachment rows go,
+    across batches", "keeps an attachment row while a slot names it", "retires the cached files of an account’s
+    unattached attachments in its purge before the rows go"), `test/inbound-job-isolation.test.ts` ("advances a delete
+    by retiring its attachments’ cached files alone, batch after batch, and finishes"), `test/cascade-guard.test.ts`
+    ("retires each logical reference to a child before the child, through an index of its column").
+  - Dumps, backups and restores: the cache's tables are not dumped (DATA-3) and `remote/` is not backed up. After a PITR
+    restore a round makes no write and no R2 operation for `REMOTE_SETTLE_MS`; then restored reservations are doomed,
+    every stored object is checked with a head and a missing one fetched again, and the orphan sweep deletes what the
+    restored ledger does not know. An object whose heads fail three times in a row is handled as missing.
+    `src/platform/dump-catalog.ts`, `test-node/schema-coverage.test.ts`.
+  - `test/remote-media.test.ts` ("settles after a restore with no write, then dooms the restored reservations and
+    validates every variant", "starts the validation walk again for a restore to a bookmark taken mid-validation",
+    "reads the validation batch in token order through its index, past a doomed prefix, after ANALYZE and growth"),
+    `test/remote-media-maintenance.test.ts` ("records the prefix whose heads fit before the record, and resumes after
+    it", "does not let an object whose heads fail every time hold back the walk", "after a restore during a held delete,
+    confirms nothing restored and fetches the missing file again").
+  - Remote stills ([media-processor.md](media-processor.md), migration `0122_remote_media_stills`,
+    `src/domain/remote-media-stills.ts`, `src/jobs/remote-stills.ts`): a still is queued only for a cached remote video
+    or gifv without a preview, while the processor is bound, the monthly budget `MEDIA_STILL_MONTHLY_JOBS` is positive
+    and the activation probe passed. A claim reserves `STILL_OUTPUT_LIMIT` within the cap less `LANE1_HEADROOM`, and
+    reclamation never dooms anything for a still. Each claim is a fresh attempt with its own key, taking a unit of the
+    month's budget, at most `STILL_CLAIMS` a video between restores.
+  - The put and the record are fenced on the claim's attempt and deadline, and a put starts only within
+    `STILL_PUT_GRANT_MS` of its grant with maintenance off; a key a refused record leaves is never charged and goes to
+    the orphan sweep (MEDIA-2). After a restore a missing still is reset to be made again, never dooming the video. This
+    assumes a delete outstanding at the restore has finished before validation heads the key, which the settle period
+    provides in practice; R2 states no completion bound. `test/remote-media-stills.test.ts`,
+    `test/remote-stills-round.test.ts`, `test/remote-media-stills-pitr.test.ts`,
+    `test/remote-media-stills-interleavings.test.ts`.
+  - Walks across rounds record the progress they completed, written with or after the work, and an item that fails every
+    time holds back none behind it: claims, the backfill, the audit, validation, deletions and the orphan sweep.
     `test/remote-media-maintenance.test.ts` ("does not let a file that fails every time hold back the claims of the
     others", "backfills every account once though accounts change between its chunks", "keeps the time of a due sweep
     from both deletion groups", "lists a page again an hour after its orphan delete failed", "lets deletions and
     validation progress in the other rounds while the sweep fails every hour"), `test/remote-media.test.ts` ("sweeps
     only unknown objects older than a day, once an hour").
-  - Presentation reads at most one slot an account and kind, in one statement a presentation chunk, one seek each,
-    after ANALYZE and growth (RES-3): `test/remote-media-presenter.test.ts` ("reads one chunk with one statement of one
-    seek a slot, after ANALYZE and growth"), `test/answer-budgets.test.ts` ("reads them with one statement a chunk,
-    within ids × kinds × the packed cap").
-  - Emoji: one slot a (domain, url), kept while a snapshot names it within 90 days (the validity walk retires it after;
-    a sighting is recorded at most once a day), a block of its domain retiring it; a failed one is reset at a later
-    sighting a day after, within the pending limit. The backfill (coverage version 3) walks the remote accounts' and,
-    by a window of 1,000 ids a round with arrival (`created_at`) within `MEDIA_CACHE_RETENTION_DAYS` as a residual
-    condition, the remote statuses' snapshots, recording the entry it stopped at the pending limit with the identity
-    of the snapshot it walked and its domain: one an Update replaced, or whose account changed address, meanwhile is
-    walked again from its first entry.
-    `test/remote-emoji.test.ts` ("records a sighting at most once a day, and retires an emoji unseen for 90 days",
+  - Presentation reads at most one slot an account and kind, in one statement a presentation chunk (RES-3):
+    `test/remote-media-presenter.test.ts` ("reads one chunk with one statement of one seek a slot, after ANALYZE and
+    growth"), `test/answer-budgets.test.ts` ("reads them with one statement a chunk, within ids × kinds × the packed
+    cap").
+  - Emoji: one slot a (domain, url), kept while a snapshot names it within 90 days, a block of its domain retiring it; a
+    failed one is reset at a later sighting a day after, within the pending limit. The backfill walks the remote
+    accounts' and recent statuses' snapshots, resuming where the pending limit stopped it, from the first entry of a
+    snapshot changed meanwhile.
+  - `test/remote-emoji.test.ts` ("records a sighting at most once a day, and retires an emoji unseen for 90 days",
     "resets a failed emoji at a later sighting after a day, within the pending limit only", "starts again after the
     profile pass, covers emoji-only accounts and remote statuses arrived within retention", "stops inside a snapshot at
     the pending limit and resumes at the entry it stopped at", "walks a … whose … changed after the stop from its first
-    entry", "reads the statuses phase by its id window, retention a residual condition, after ANALYZE and
+    entry", "reads the statuses phase by its id window, retention a residual condition, after ANALYZE and growth").
+  - Attachments: a remote attachment's file (lane 1) and icon (lane 0) are enqueued while it arrived within
+    `MEDIA_CACHE_RETENTION_DAYS` (0 keeps every one), reset when the URL or category changes, and doomed once stored
+    longer than the retention. `test/remote-attachments.test.ts` ("enqueues nothing for an attachment that arrived
+    longer ago than the retention, unless it is 0", "dooms stored attachment files and icons past the retention, newest
+    kept, and nothing at 0", "walks the attachments shown with their statuses within the retention once the accounts are
+    done", "reads the retention walk, the attachments phase and the lane 1 walk by their indexes, after ANALYZE and
     growth").
-  - Attachments: a remote attachment's file (lane 1, by the category its type gives: an image with its still, or a
-    streamed video or audio file) and its icon (lane 0) are enqueued by the status writer while it arrived within
-    `MEDIA_CACHE_RETENTION_DAYS` (0 keeps every one), reset when the URL or the category changes, and doomed once
-    stored longer than the retention (`aged`, at most 200 a round by the stored objects' index). The backfill (coverage
-    version 3) walks, after the accounts, the remote attachments shown with their statuses by id (their arrival) within
-    the retention, then the statuses' emoji. `test/remote-attachments.test.ts` ("enqueues nothing for an attachment
-    that arrived longer ago than the retention, unless it is 0", "dooms stored attachment files and icons past the
-    retention, newest kept, and nothing at 0", "walks the attachments shown with their statuses within the retention
-    once the accounts are done", "reads the retention walk, the attachments phase and the lane 1 walk by their
-    indexes, after ANALYZE and growth").
 - **MEDIA-8: the media processor is isolated per unit of work.** One upload, still or probe per Durable Object and
   container lifetime, its container stopped and the stop confirmed before any final write; no network; one
   server-selected input read once and given as the request body; two fixed operations; a running upload finished only by
-  the invocation that started it (the start rule). _Enforced (main)_ for uploads and the activation probe: an upload's
-  object is named for its upload and file token (`u:<id>:<token>`) and the probe's for its build and profile; the
-  container starts with `enableInternet: false`; the object arms its cleanup alarm before anything else (D1), stops the
-  container before the first S5 (D4), keeps the slot until the stop is confirmed and S8 answers, keeps its record and
-  its alarm until S8 has answered and the input's bounded delete has succeeded, and drops its record by age only from
-  `V2_PROCESS_MS` + `HARD_HOLD_MS` after dispatch, with the container stopped and the input deleted (the PR4 plan's
-  table 1.3). R9's timing holds nothing: every wait while the container runs ends at a cut on the processor's clock,
-  through one race that cleans up a late result (its input and reply at the work deadline, its output's transfer and
-  multipart creations at the transfer's cut, its optional still, the poster's charge and preview at the preview's cut,
-  the activation probe at its one deadline), after which the requests are aborted, the container stopped and the job
-  failed `timeout`. `test/media-processor-steps.test.ts` ("the stop and its confirmation", "table 1.3 D3: every wait on
-  the container ends at its cut") , `test/media-job-concurrency.test.ts` ("the start rule"), `test/media-job.test.ts`
-  ("records unavailable and reports the stop unconfirmed when the container does not stop"),
-  `test/media-processor.test.ts` ("sets the alarm past the probe's deadline and destroy before the start, and ends the
-  stages at the deadline"). _Enforced (main)_ for remote stills: each runs on a fresh object named for its token and
-  attempt (`s:<token>:<attempt>`), reads `remote/<token>/full` once as the request body, and answers a still only once
-  its container is destroyed (when the destroy does not finish by its deadline it answers `pending`, the container left
-  to the object's alarm, and the round keeps the lease); its cut is the input's while the input has not drained into the
-  request body, the operation's after. The round's lease (`remote_still_lease`, `STILL_LEASE_MS` 600 s) is taken with
-  the claim and released early only by its holder on an outcome showing no start or a confirmed stop; it is an admission
-  hold, not a bound on the container: past it a destroy that keeps failing is the object's alarm's, and one more still
-  container may start (accepted, as PR4's uploads past `HARD_HOLD_MS`). `test/media-processor.test.ts` ("runs a remote
-  still on s:<token>:<attempt>, reading remote/<token>/full once, destroyed before it answers", "labels a cut
-  input-deadline while the input's body stalls, and operation-deadline once it drained", "answers by its deadline when
-  its destroy never answers, and the alarm stops the container later"), `test/remote-stills-round.test.ts` ("keeps the
-  lease past the next tick after a lost answer, then claims once it expires").
+  the invocation that started it.
+  - _Enforced (main)_ for uploads and the activation probe: an upload's object is named for its upload and file token
+    and the probe's for its build and profile; the container starts with `enableInternet: false`; the object arms its
+    cleanup alarm first, stops the container before the first final write, and keeps the slot, its record and its alarm
+    until the stop is confirmed and the input deleted. R9's timing holds nothing: every wait on the container ends at a
+    cut on the processor's clock, after which the requests are aborted, the container stopped and the job failed
+    `timeout`.
+  - `test/media-processor-steps.test.ts` ("the stop and its confirmation", "table 1.3 D3: every wait on the container
+    ends at its cut"), `test/media-job-concurrency.test.ts` ("the start rule"), `test/media-job.test.ts` ("records
+    unavailable and reports the stop unconfirmed when the container does not stop"), `test/media-processor.test.ts`
+    ("sets the alarm past the probe's deadline and destroy before the start, and ends the stages at the deadline").
+  - _Enforced (main)_ for remote stills: each runs on a fresh object named for its token and attempt, reads
+    `remote/<token>/full` once as the request body, and answers a still only once its container is destroyed (otherwise
+    `pending`, left to the object's alarm). The round's lease (`STILL_LEASE_MS`) is an admission hold, not a bound on
+    the container: past it one more still container may start while a failing destroy is retried (accepted).
+  - `test/media-processor.test.ts` ("runs a remote still on s:<token>:<attempt>, reading remote/<token>/full once,
+    destroyed before it answers", "labels a cut input-deadline while the input's body stalls, and operation-deadline
+    once it drained", "answers by its deadline when its destroy never answers, and the alarm stops the container
+    later"), `test/remote-stills-round.test.ts` ("keeps the lease past the next tick after a lost answer, then claims
+    once it expires").
 - **MEDIA-9: no processor output is published unverified.** Nothing reaches `originals/`, `files/`,
   `remote/<token>/still` or `remote/<token>/s<attempt>` unless Kopje's walker accepted the stream that is written, and
-  every stored fact comes from the walker. _Enforced (main)_ for uploads: the output streams through `avVerifier`, held
-  to the duration the container declared, into two multipart uploads whose parts are written and not completed until the
-  verifier passes the whole stream; a refusal, an early end or a length that differs from the declared one completes
-  neither, and completion (`completeAvUpload`) takes the verifier's facts. The activation probe holds its output to the
-  same verifier (`src/mastodon/media-activation.ts`). `test/media-job.test.ts` ("runUpload (P12)"),
-  `test/media-probe-run.test.ts` ("the activation probe's outcomes (P4, P5)"). _Enforced (main)_ for remote stills: the
-  PNG passes `verifyStill` before Images sees it, the WebP `stillWebpSize` before it is put, and the record takes the
-  WebP's bytes and Images' blurhash only (`src/jobs/remote-stills.ts`); `test/remote-stills-round.test.ts` .
+  every stored fact comes from the walker.
+  - _Enforced (main)_ for uploads: the output streams through the verifier, held to the duration the container declared,
+    into multipart uploads not completed until the whole stream passes; a refusal, an early end or a different length
+    completes neither, and completion takes the verifier's facts. The activation probe holds its output to the same
+    verifier (`src/mastodon/media-activation.ts`). `test/media-job.test.ts` ("runUpload (P12)"),
+    `test/media-probe-run.test.ts` ("the activation probe's outcomes (P4, P5)").
+  - _Enforced (main)_ for remote stills: the PNG passes the still verifier before Images sees it, the WebP its size and
+    shape check before it is put, and the record takes the WebP's bytes and Images' blurhash only
+    (`src/jobs/remote-stills.ts`); `test/remote-stills-round.test.ts`.
 
 ### Web Push and polls (PUSH, POLL)
 
