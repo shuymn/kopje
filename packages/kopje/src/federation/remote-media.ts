@@ -22,27 +22,14 @@ import { dnsCheckHost } from "./loader";
 import { fetchRemoteFile, type RemoteFile, type RemoteFileFailure } from "./remote-file";
 import { WEB_MEDIA_TIMEOUT_MS, WEB_PAGE_MAX_STORE_CALLS, WEB_PAGE_MAX_SUBREQUESTS } from "./web-page";
 
-// The cache of remote media, the Worker's part (domain/remote-media.ts; MEDIA-7, NET-3 in docs/threat-model.md): one
-// round per cron tick, outside the env's maintenance, on its own (jobs/scheduled.ts scheduledRemoteMedia). A round has
-// one deadline, ROUND_MS after its start, split into three allocations:
-//   - maintenance, MAINTENANCE_MS: the Store's maintenance call (which reads the restore marker: a restore younger
-//     than its settle period stops the round here, before any write or R2 operation), one R2 delete for each of the two
-//     groups of doomed objects due (never tried, retried) and one confirmation of both, the PITR validation's heads
-//     and their record, and at most one orphan sweep an hour (one R2 list of remote/, the Store's lookup, one R2
-//     delete and its checkpoint), whose whole budget is kept from the others in its round;
-//   - fetches, until FETCH_END_MS: the claim, then each claimed file fetched (federation/remote-file.ts), verified,
-//     put in the media bucket (remote/<token>/full, then remote/<token>/still), LANE0_CONCURRENCY at a time;
-//   - the finish, until ROUND_MS: records and releases only.
-// Every external operation is started only when its own budget fits what is left of its allocation (STORE_CALL_MS for
-// a Store call, R2_DELETE_MS for a delete or list, R2_HEAD_MS for a head, at most PUT_MS for a put within the file's
-// deadline), and given up at its end. A file's deadline (WEB_MEDIA_TIMEOUT_MS, Mastodon's read_deadline) covers its
-// DNS checks, hops, body and puts, and never passes the fetch allocation. What is given up may still land:
-//   - a put lands under a token the Store reserved and charged, and the token is only ever doomed with its deletion due
-//     LATE_PUT_MS after its Store-recorded claim, after any put of its invocation;
+// The cache of remote media, the Worker's part (domain/remote-media.ts; MEDIA-7, NET-3). A round's deadline is split
+// into maintenance, fetches and the finish; every external operation starts only when its own budget fits what is
+// left of its allocation, and is given up at its end. A file's deadline is Mastodon's read_deadline. What is given up
+// may still land, so:
+//   - a put lands under a token the Store reserved, doomed only LATE_PUT_MS after its claim;
 //   - a late R2 delete is idempotent: a doomed object leaves the ledger only once a delete returned in time;
-//   - a late head or list is discarded, its work left for a later round;
-//   - a late Store call counts as given up (inTime); its effects are fenced by claim and generation.
-// A put given up still holds its buffer: no claim starts while one runs (`running`).
+//   - a late head or list is discarded; a late Store call is fenced by claim and generation;
+//   - a put given up still holds its buffer, so no claim starts while one runs (`running`).
 
 const ROUND_MS = 240_000;
 export const MAINTENANCE_MS = 45_000;
@@ -52,30 +39,20 @@ export const R2_DELETE_MS = 10_000;
 const R2_HEAD_MS = 5_000;
 export const PUT_MS = 15_000;
 export const LANE0_CONCURRENCY = 3;
-// Lane 1 (attachments' files: a buffered image up to 16 MiB with its still, or a streamed video or audio up to 40 MiB)
-// runs one claim at a time, beside lane 0.
 export const LANE1_CONCURRENCY = 1;
 const CLAIMS = LANE0_CLAIMS + LANE1_CLAIMS;
-// A due orphan sweep's whole budget: its list, its lookup, its delete and its checkpoint.
 const SWEEP_MS = R2_DELETE_MS + STORE_CALL_MS + R2_DELETE_MS + STORE_CALL_MS;
-// A claim's hold outlasts twice the round that holds it.
 if (REMOTE_MEDIA_HOLD_MS < 2 * ROUND_MS) {
   throw new Error("REMOTE_MEDIA_HOLD_MS must be at least twice a remote media round");
 }
-// The sink's ceilings over a round's claims: each file at most WEB_PAGE_MAX_SUBREQUESTS (4 hops of 2 DNS lookups and a
-// request) and WEB_PAGE_MAX_STORE_CALLS policy reads before DNS (and as many after, which the sink does not charge).
 const REMOTE_MEDIA_SUBREQUESTS = CLAIMS * WEB_PAGE_MAX_SUBREQUESTS;
 const REMOTE_MEDIA_POLICY_CALLS = CLAIMS * WEB_PAGE_MAX_STORE_CALLS;
-// The round's own Store calls, derived from every call it makes: the maintenance, the deletion's confirmation, the
-// validation's record, the orphan sweep's lookup and checkpoint, the claim, and per claim two admissions (before the
-// full put and before the still put) and one record or release.
+// Every Store call the round makes: 6 fixed, and per claim two admissions and one record or release.
 export const REMOTE_MEDIA_OWN_STORE_CALLS = 6 + CLAIMS * 3;
-// R2 per round: at most 2 puts a claim, VALIDATION_HEADS heads, one list and three deletes (the doomed objects never
-// tried, those retried, the orphans).
 export const REMOTE_MEDIA_PUTS = CLAIMS * 2;
 
 export type RemoteMediaDeps = InboxDeps & {
-  // Tests only: the bucket, the tokens, and the fetch of one file.
+  // Tests only.
   bucket?: (env: Env) => R2Bucket;
   randomToken?: () => string;
   fetchRemoteFile?: typeof fetchRemoteFile;
@@ -92,28 +69,23 @@ export type RemoteMediaRound = {
   unattempted: number;
   released: number;
   lost: number;
-  // Whether the round started no further claim (a call given up still runs, or the fetch window ended).
   stopped: boolean;
 };
 
-// The puts a round gave up that are still running: each keeps its buffer, so no round starts a claim while any is.
-// Module scope: one isolate's.
+// One isolate's.
 const running = new Set<Promise<unknown>>();
 
-// The given-up puts still running, for the memory model's witnesses.
 export function outstandingRemoteMediaCalls(): number {
   return running.size;
 }
 
-// `work` within `end`, a call given up kept in `running` until it settles.
 function bounded<T>(work: () => Promise<T>, end: number, now: () => number): Promise<T> {
   return withinKept(running, work, end, now);
 }
 
 type ClaimResult = { outcome: RemoteMediaOutcome; step: string; host: string | null };
 
-// The outcome of a fetch that failed: a policy RPC error, the shared budget, or a timeout at the window's end leaves
-// the attempt unattempted (it does not count); any other failure is permanent or transient as the sink classed it.
+// A policy RPC error, the shared budget or a timeout at the window's end leaves the attempt uncounted.
 function failedOutcome(failure: RemoteFileFailure, windowEnd: number, now: number): RemoteMediaOutcome {
   if (failure.policyFailed || failure.kind === "budget" || (failure.kind === "timeout" && now >= windowEnd)) {
     return { kind: "unattempted" };
@@ -121,7 +93,6 @@ function failedOutcome(failure: RemoteFileFailure, windowEnd: number, now: numbe
   return { kind: "failed", permanent: !failure.transient };
 }
 
-// One round (above).
 export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise<RemoteMediaRound> {
   const round: RemoteMediaRound = {
     status: "unset",
@@ -149,7 +120,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
   const maintenanceEnd = start + MAINTENANCE_MS;
   const fetchEnd = start + FETCH_END_MS;
   const end = start + ROUND_MS;
-  // A Store call of the allocation ending at `until`, started only when its budget fits.
   const store = async <T>(call: (s: StoreStub) => Promise<T>, until: number): Promise<T> => {
     const by = admitted(STORE_CALL_MS, until, deps.now);
     if (by === null || envInMaintenance(env)) {
@@ -158,7 +128,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     return inTime(() => rpc(call), by, deps.now);
   };
 
-  // ---- Maintenance
   const maintained = await store(
     (s) => s.maintainRemoteMedia(build, { cap, retentionDays }) as Promise<RemoteMediaMaintenance>,
     maintenanceEnd,
@@ -178,8 +147,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     console.warn({ event: "kopje.remote_media.drift_found", ...maintained.drift });
   }
   console.log({ event: "kopje.remote_media.usage", ...maintained.usage });
-  // A due sweep's whole budget is kept from the deletions and the validation, which would otherwise spend the time it
-  // needs; each step runs on its own, so one that fails does not stop the next.
   const sweepCursor = maintained.sweep;
   const workEnd = sweepCursor === null ? maintenanceEnd : maintenanceEnd - SWEEP_MS;
   for (const step of [
@@ -196,8 +163,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     }
   }
 
-  // One R2 delete a group, each started only when its budget fits the allocation; the results of the groups tried go to
-  // the Store in one call, so a group that fails is backed off and the next group still goes.
   async function deleteDoomed(groups: RemoteMediaMaintenance["deletions"], end: number): Promise<void> {
     const results: { token: string; deleted: boolean }[] = [];
     for (const group of groups) {
@@ -222,11 +187,8 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     }
   }
 
-  // The heads of a prefix of the batch, each object started only when the heads of all its variants fit before the
-  // record's own budget, each variant reported present, missing or unknown (a head that failed or did not answer in
-  // time), the batch stopped after an object with an unknown variant or at one whose heads no longer fit: the completed
-  // prefix is recorded with the batch's restore (the Store applies nothing for another restore's batch), so the next
-  // round resumes after it.
+  // The completed prefix is recorded with the batch's restore (the Store applies nothing for another restore's batch),
+  // so the next round resumes after it.
   async function validate(
     objects: RemoteMediaMaintenance["validation"],
     restore: number | null,
@@ -282,8 +244,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     }
   }
 
-  // The orphan sweep's page: started only when its whole budget fits (else it stays due), its list, the Store's
-  // lookup, the delete of its orphans and, once that delete returned, its checkpoint (remoteMediaSwept).
   async function sweep(cursor: string): Promise<void> {
     if (admitted(SWEEP_MS, maintenanceEnd, deps.now) === null) {
       return;
@@ -309,7 +269,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     round.orphans = orphans.length;
   }
 
-  // ---- Fetches
   if (running.size > 0) {
     round.stopped = true;
     return round;
@@ -347,7 +306,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     generation: claim.generation,
     token: claim.token,
   });
-  // An admission before a put: the env's maintenance first, then the Store's write under the fence.
   const admit = async (claim: RemoteMediaClaim, hosts: string[], until: number): Promise<boolean> => {
     try {
       return (await store((s) => s.admitRemoteMedia(build, { ...fence(claim), hosts }), until)).held;
@@ -419,8 +377,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     };
   };
 
-  // A streamed video or audio file: admitted, then put as it is read (exactly its length), until the file's deadline,
-  // which also ends the stream; nothing of it is buffered past its recognition prefix.
   const storeStream = async (
     claim: RemoteMediaClaim,
     file: Extract<RemoteFile, { mode: "streamed" }>,
@@ -457,8 +413,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
     };
   };
 
-  // The Store queues a remote still with a video it records only when the processor is bound, the stills budget
-  // positive and still@standard-1 passed for this build (domain/remote-media.ts queueStill).
   const stills: StillsActivation = {
     binding: (env as Env & { MEDIA_PROCESSOR?: unknown }).MEDIA_PROCESSOR !== undefined,
     budget: config.ok ? config.config.MEDIA_STILL_MONTHLY_JOBS : 0,
@@ -467,8 +421,6 @@ export async function remoteMediaRound(env: Env, deps: RemoteMediaDeps): Promise
   const record = (claim: RemoteMediaClaim, outcome: RemoteMediaOutcome) =>
     store((s) => s.recordRemoteMedia(build, { ...fence(claim), outcome, stills }), end);
 
-  // Lane 0 (profile images, emoji, thumbnails) LANE0_CONCURRENCY at a time, and lane 1 (attachments' files) beside it,
-  // one at a time; a claim not started is released at the end.
   const queues = [
     claimed.claims.filter((claim) => claim.kind !== "attachment"),
     claimed.claims.filter((claim) => claim.kind === "attachment"),

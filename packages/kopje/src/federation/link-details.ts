@@ -9,49 +9,21 @@ import { railsBlank } from "../platform/rails-blank";
 import { CARD_URL_LIMIT, cardDimension, iframeDimension, presentedEmbedSrc } from "../platform/stored-bounds";
 import { rubyStrip } from "../platform/strip";
 
-// A link card's fields from a scanned page (platform/html-scan.ts), as Mastodon's LinkDetailsExtractor reads them from
-// OpenGraph, JSON-LD and the title (app/lib/link_details_extractor.rb, v4.5.11). Pure: the round (link-cards.ts) bounds
-// and stores what it returns. Mastodon's rules kept:
-//   - a chain of sources falls back only when a source is absent (Ruby's `||` on nil): an empty string stops it;
-//   - a meta is the first whose property or name equals the key ASCII case-insensitively (opengraph_tag), or whose
-//     name does (meta_tag), its content then; the texts are entity-decoded a second time (HTMLEntities, :317-319);
-//   - JSON-LD: each script in order, CDATA lines removed (CDATA_JUNK_PATTERN), entity-decoded, parsed; the first
-//     object of a supported @type (NewsArticle, WebPage) in the first script that holds one; its headline and
-//     description as a language-tagged value's @value too (taggedText);
-//   - URLs: blank, "null" and "undefined" refused before they are resolved against the page (valid_url_or_nil);
-//   - a language matched exactly first, its region stripped only on a miss (valid_locale_or_nil);
-//   - twitter:player (:135-157): a valid URL makes a video whose iframe src it is, when the src passes the stored
-//     rule (stored-bounds.ts presentedEmbedSrc; else a link); twitter:player:width and :height are every card's
-//     dimensions and the player's iframe dimensions;
-//   - link_type (:139-145): an article when the supported JSON-LD object's @type is NewsArticle or the first og:type
-//     is exactly article, whatever the card's type (a video may be an article);
-//   - the image (:114-119, 171-177): og:image as a valid URL (cardImageSource: https only, a declared deviation), and
-//     og:image:alt as the scan decoded it, its description ('' when absent; Mastodon decodes it no second time);
-//   - the creator (author_account, :203-205, Mastodon 4.6): fediverse:creator's content as the scan decoded it (no
-//     second decode), for the Store's judgement (domain/link-cards.ts unverifiedAuthor); null when absent.
-// Declared deviations (docs/mastodon-deviations.md, "Link previews"): a malformed JSON-LD shape (an @type lookup on an
-// array or a number, a string author) is skipped where Mastodon raises or reads a substring; a value that is not a
-// string reads as absent; JSON.parse replaces Oj; a meta value past the scan's bound reads as absent; the title is the
-// first HTML <title> anywhere, not only head's; author_url is an absolute http(s) URL or ''; the dimensions are read
-// strictly (cardDimension, iframeDimension); twitter:player:stream (embed_url) is not read.
+// A link card's fields as Mastodon 4.5.11's LinkDetailsExtractor reads them (link_details_extractor.rb). Pure: the
+// round (link-cards.ts) bounds and stores what it returns. A chain of sources falls back only when one is absent
+// (Ruby's `||` on nil), so an empty string stops it. Departures: docs/mastodon-deviations.md, "Link previews".
 
-// What the card's scan collects: the metas, the <link> elements (for an oEmbed endpoint, federation/card-oembed.ts; the
-// canonical URL is not read), the JSON-LD scripts, the title and lang; no rel=me. At most CARD_OUTPUT_MAX_UNITS UTF-16
-// code units of strings: html-scan.ts OUTPUT_MAX_UNITS less the rel=me term.
+// html-scan.ts OUTPUT_MAX_UNITS less the rel=me term.
 export const CARD_SCAN: Partial<ScanLimits> = Object.freeze({ relMe: 0 });
 export const CARD_OUTPUT_MAX_UNITS = outputMaxUnits({ ...SCAN_LIMITS, ...CARD_SCAN });
 
-// The card's fields (domain/link-cards.ts CardFields): decoded, the title stripped as Ruby's String#strip, the time in
-// the 24-byte ISO form (Date#toISOString) or null.
 export type LinkDetails = CardFields;
 
 type Json = Record<string, unknown>;
 
 const SUPPORTED_TYPES = new Set(["NewsArticle", "WebPage"]);
-// CDATA_JUNK_PATTERN (:10-18): a line holding only a CDATA opening or closing in comment style. Ruby's ^ and $ match at
-// line boundaries, and its \s* may span blank lines before it, as JavaScript's does with the m flag. removeCdataJunk
-// removes what that pattern with the m flag replaces (JavaScript's \s and line terminators), in time linear in the
-// text's length.
+// CDATA_JUNK_PATTERN (:10-18) with Ruby's ^ and $ at line boundaries and \s* spanning blank lines; removeCdataJunk
+// replaces what that pattern does with the m flag, in time linear in the text's length.
 const SPACE = /\s/;
 
 const isLineEnd = (text: string, at: number): boolean => {
@@ -67,7 +39,6 @@ function skipSpace(text: string, at: number): number {
   return end;
 }
 
-// The start of the line after the one `at` is on (past the text's end when it is the last).
 function nextLine(text: string, at: number): number {
   let end = at;
   while (end < text.length && !isLineEnd(text, end)) {
@@ -76,8 +47,6 @@ function nextLine(text: string, at: number): number {
   return end + 1;
 }
 
-// The end of the comment-style CDATA opening or closing at `at` (/*<![CDATA[*/, //<![CDATA[, /*]]>*/ or //]]>, with
-// whitespace inside as the pattern allows), or -1.
 function cdataMarkEnd(text: string, at: number): number {
   const block = text.startsWith("/*", at);
   if (!block && !text.startsWith("//", at)) {
@@ -95,8 +64,7 @@ function cdataMarkEnd(text: string, at: number): number {
   return text.startsWith("*/", close) ? close + 2 : -1;
 }
 
-// Where the line a mark ends at `end` is removed to: past the whitespace after it when that reaches the text's end,
-// else up to the last line terminator in that whitespace (the pattern's greedy \s*$); -1 when there is none.
+// The pattern's greedy \s*$.
 function junkEnd(text: string, end: number): number {
   const after = skipSpace(text, end);
   if (after === text.length) {
@@ -133,18 +101,14 @@ export function removeCdataJunk(text: string): string {
 const isObject = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
-// Ruby's truthiness: anything but absent, null and false ("" and 0 included).
+// Ruby's truthiness.
 const truthy = (value: unknown): boolean => value !== undefined && value !== null && value !== false;
-// StructuredData#text_or_language_tagged_string (:99-101, `mastodon#39190`, 4.6.0): an object whose @value and
-// @language are both truthy reads as its @value, then as `text` reads any value. Every string is truthy, and `text`
-// reads anything else as absent, the @value and the object alike, so only @language needs the test.
+// StructuredData#text_or_language_tagged_string (:99-101, 4.6.0).
 const taggedText = (value: unknown): string | null =>
   text(isObject(value) && truthy(value["@language"]) ? value["@value"] : value);
 
-// HTMLEntities :expanded's decode (:317-319; htmlentities' Decoder): only references closed by a semicolon, a numeric
-// one mapped straight to its code point (NUL, C1 and the rest, with no HTML5 replacement), a named one by its name. A
-// surrogate or a code point past U+10FFFF, on which Ruby's Integer#chr raises, is kept as written (a declared
-// deviation); the HTML5 entity table stands in for :expanded's.
+// HTMLEntities :expanded's decode (:317-319): only references closed by a semicolon, a numeric one mapped straight to
+// its code point; the HTML5 entity table stands in for :expanded's.
 const REFERENCE = /&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9.]*));/g;
 
 export function decodeEntities(value: string): string {
@@ -159,8 +123,7 @@ export function decodeEntities(value: string): string {
 
 const decode = (value: string | null): string | null => (value === null ? null : decodeEntities(value));
 
-// The first item of `value` that is an object, arrays flattened in order (first_of_hash, :95-97), else `value` itself
-// when it is an object. Iterative: a parsed script may nest deeply.
+// first_of_hash (:95-97). Iterative: a parsed script may nest deeply.
 function firstObject(value: unknown): Json | null {
   if (!Array.isArray(value)) {
     return isObject(value) ? value : null;
@@ -188,9 +151,7 @@ function firstObject(value: unknown): Json | null {
   return null;
 }
 
-// The supported object of one script's text, or null (StructuredData#json and #valid?). A text holding an unpaired
-// surrogate escape in any string token does not parse (jsonTextMalformed): Mastodon's JSON::ParserError skips a script
-// holding a lone high one, and Kopje one holding a lone low one too (docs/mastodon-deviations.md).
+// StructuredData#json and #valid?.
 function structuredObject(raw: string): Json | null {
   const source = removeCdataJunk(raw);
   if (railsBlank(source)) {
@@ -208,7 +169,6 @@ function structuredObject(raw: string): Json | null {
   }
   for (const item of Array.isArray(parsed) ? parsed : [parsed]) {
     if (isObject(item) && typeof item["@type"] === "string" && SUPPORTED_TYPES.has(item["@type"])) {
-      // An empty object is not `present?`, but a supported one holds @type.
       return item;
     }
   }
@@ -226,7 +186,7 @@ type Structured = {
   publisherName: string | null;
 };
 
-// The first script's supported object (structured_data, :251-272), read for the fields used and then dropped.
+// structured_data (:251-272).
 function structuredData(scripts: readonly string[]): Structured | null {
   for (const raw of scripts) {
     const json = structuredObject(raw);
@@ -260,14 +220,13 @@ function structuredData(scripts: readonly string[]): Structured | null {
   return null;
 }
 
-// The content of the first meta matching `key` (lowercased), or null: opengraph_tag by property or name, meta_tag by
-// name only. A meta with no content, or one past the scan's bound, ends the lookup as Mastodon's nil does.
+// opengraph_tag by property or name, meta_tag by name only; no content ends the lookup as Mastodon's nil does.
 function metaContent(metas: readonly PageMeta[], key: string, byName = false): string | null {
   const meta = metas.find((m) => m.name === key || (!byName && m.property === key));
   return meta?.content ?? null;
 }
 
-// valid_url_or_nil (:227-237): an http(s) URL resolved against the page, or null.
+// valid_url_or_nil (:227-237).
 export function validUrl(value: string | null, base: string): string | null {
   if (value === null || railsBlank(value) || value === "null" || value === "undefined") {
     return null;
@@ -280,13 +239,12 @@ export function validUrl(value: string | null, base: string): string | null {
   }
 }
 
-// A card image's source: an https URL within CARD_URL_LIMIT, else '' (Mastodon fetches http too; the stored rule,
-// cardUrlPastSql, judges the rest at record).
+// https only, unlike Mastodon; cardUrlPastSql judges the rest at record.
 export function cardImageSource(url: string | null): string {
   return url !== null && url.startsWith("https://") && url.length <= CARD_URL_LIMIT ? url : "";
 }
 
-// host_to_url (:221-225): a scheme added to a bare host.
+// host_to_url (:221-225).
 function hostToUrl(value: string | null): string | null {
   if (value === null || railsBlank(value)) {
     return null;
@@ -306,8 +264,7 @@ function validLocale(value: string | null): string | null {
   return TREND_LANGUAGES.has(code) ? code : null;
 }
 
-// An ISO 8601 date or date-time (RFC 3339 included) as Rails casts it to a time, in the 24-byte form; a time without
-// an offset is UTC (Rails' default zone). Else null, an offset past 23 hours or 59 minutes included.
+// As Rails casts an ISO 8601 date or date-time; a time without an offset is UTC (Rails' default zone).
 const ISO_DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?)?\s*(Z|z|[+-]\d{2}(?::?\d{2})?)?$/;
 
@@ -346,12 +303,10 @@ export function publishedTime(value: string | null): string | null {
   return out.length === 24 ? out : null;
 }
 
-// The card's fields of `scan`, the page at `finalUrl` (the URL after redirects, which relative URLs resolve against,
-// and the card's trend identity, which the Store judges by the stored URL rule). A title that is blank (Rails' blank?)
-// means no card: the caller judges it.
+// `finalUrl` is the URL after redirects. A blank title means no card: the caller judges it.
 export function linkDetails(scan: PageScan, finalUrl: string): LinkDetails {
   const metas = scan.metas;
-  // Each key is a lowercase literal, as the scan lowercases the metas' property and name.
+  // The scan lowercases the metas' property and name.
   const og = (key: string) => metaContent(metas, key);
   const sd = structuredData(scan.jsonLd);
   const title = decode(sd?.headline ?? og("og:title") ?? scan.title);
