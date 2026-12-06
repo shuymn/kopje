@@ -342,7 +342,7 @@ describe("plan audit baseline", () => {
     }
   });
 
-  // AC8: every row of #1468 is fixed, observed, outside the predicate, or unobserved; no pending or write entry is first
+  // Every row of #1468 is fixed, observed, outside the predicate, or unobserved; no pending or write entry is first
   // recorded at a fixed row's functions; an identity a row names is an entry of the row's group, recorded at one of the
   // row's functions (or, for a fragment, scanning by its pattern), and named by no other row.
   it("maps the rows of #1468 onto the entries", () => {

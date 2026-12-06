@@ -3,24 +3,18 @@ import { describe, expect, it } from "vitest";
 
 import { editOnce, guardFixtures, inventoryDiff, ownerOf, parse, sources, walk, type Source } from "./source-scan.js";
 
-// #1589's D26: whether a status can tag a collection, whatever the viewer, is one decision
-// (collection-presenter.ts taggableCollections: the owner available, and taggable), which the writer applies to each
-// link or tag before it takes a slot and the readers to each reference before they present or name it, so a
-// collection takes a slot only when every surface would show it to some viewer. This inventory holds the decision's
-// three callers (the writer's taggableId, the REST presenter's taggedCollectionsOf and the Note's statusFacts) and the
-// reads of the columns it judges: its own, and R's term and column map, which charge them without reading a row. A new
-// read of the columns, or a reader or writer that stops calling it, fails here.
+// Whether a status can tag a collection, whatever the viewer, is one decision (collection-presenter.ts
+// taggableCollections: the owner available, and taggable), which the writer applies before a link or tag takes a slot
+// and the readers before they present or name a reference. This inventory holds the decision's three callers
+// (taggableId, taggedCollectionsOf, statusFacts) and the reads of the columns it judges, including R's term and column
+// map. A new read of the columns, or a reader or writer that stops calling it, fails here.
 //
-// A local collection's id is built in one place (collection-presenter.ts localCollectionUri, from its owner's stored
-// actor id: #1589's D1), so every surface emits the same id. The second inventory holds every text in src/ that spells a
-// /collections path segment: that builder, the page's url (collectionUrl) and its route path, the routes' patterns, and
-// an actor's featured and tags collections, which are not a collection of #1589. A text is a string or template literal
-// (an interpolation as a placeholder), SQL string literals joined by `||` taken as one ('/' || 'collections' || '/'),
-// and a `+` chain of literals as one; an array element that is exactly `collections` is a segment too ([owner,
-// "collections", id].join("/")), where a call's argument is not (a table name: insertWithFreshId("collections", …)).
-// What it cannot see is a path built at run time from no literal of it (a character code, a value read from elsewhere,
-// the bare segment passed to a call): the dereference tests (tagged-collections.test.ts) hold every emitted id to the
-// document it names.
+// A local collection's id is built in one place (collection-presenter.ts localCollectionUri), so every surface emits
+// the same id. The second inventory holds every text in src/ that spells a /collections path segment: a string or
+// template literal (an interpolation as a placeholder), SQL string literals joined by `||`, a `+` chain of literals,
+// and an array element that is exactly `collections` (a call's argument is not: a table name). A path built at run
+// time from no literal is not seen; the dereference tests (tagged-collections.test.ts) hold every emitted id to its
+// document.
 
 const SOURCES = sources("src");
 
@@ -75,7 +69,7 @@ const BUILT = {
   "src/federation/routes.ts FEDERATION_GET_ROUTES": 2,
   "src/mastodon/routes.ts ROUTES": 9,
   "src/mastodon/collections.ts accountCollections": 1,
-  // An actor's featured and tags collections, which are not a collection of #1589.
+  // An actor's featured and tags collections, which are not the collections a status tags.
   "src/federation/federation.ts createKopjeFederation": 2,
   "src/domain/activities.ts featuredUri": 1,
   "src/domain/featured-tags.ts featuredChangeEnvelope": 1,

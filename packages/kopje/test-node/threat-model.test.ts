@@ -14,8 +14,7 @@ import { parse, walk } from "./source-scan.js";
 //   declares a test or suite whose title contains each name (with `…`, its fragments in order within one title); a
 //   name follows its file in parentheses only;
 // - each status in the entry-point table is `main: <paths>` with at least one path, or exactly `Planned (topic)`.
-// Cited test files do not have to name the invariant's id: most predate the convention, and the quoted names already
-// tie a part to its tests.
+// Cited test files need not name the invariant's id: the quoted names tie a part to its tests.
 
 const PACKAGE = new URL("../", import.meta.url);
 const ROOT = new URL("../../../", import.meta.url);
