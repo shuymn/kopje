@@ -1,6 +1,4 @@
-// Undeclared rebuilds that break a reference, each applied after its fixture. test/migrations.test.ts ('Store
-// migration runner') shows the whole-Store check refuses each; test/migration-lint.test.ts shows that declaring either
-// one unchanged fails the lint.
+// Undeclared rebuilds that break a reference (test/migrations.test.ts, test/migration-lint.test.ts).
 export const BREAK_WITNESSES = [
   {
     label: "a populated child whose parent is dropped and recreated behind an external unique index",

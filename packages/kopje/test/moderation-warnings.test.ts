@@ -12,10 +12,7 @@ import { newClient, VAPID } from "./push-helpers";
 import { type PlannedStatement, plannedSql, scansOf, staleStatistics } from "./read-helpers";
 import { community, getJson, remoteAccount, type User } from "./status-helpers";
 
-// The target's moderation_warning notifications (Mastodon 4.5.11's Admin::AccountAction#process_notification!,
-// LocalNotificationWorker, REST::NotificationSerializer, REST::NotificationGroupSerializer and
-// REST::AccountWarningSerializer; R15, R42, VIS-31): their shape in v1 and v2, who sees them, their key, removal,
-// streaming, push and the notification policy.
+// R15, R42, VIS-31; Mastodon 4.5.11's Admin::AccountAction#process_notification! and its serializers.
 
 const OWNER = "owner@example.com";
 const ADMIN_SCOPES = "read write admin:read admin:write";
@@ -34,7 +31,6 @@ type GroupedBody = {
   notification_groups: (Record<string, unknown> & { group_key: string; type: string })[];
 };
 
-// The owner (the OAuth admin), alice and bob, each signed in; `admin` is the owner's token with the admin scopes.
 async function world() {
   const h = await community(["owner", "alice", "bob"], "read write follow push", {}, { VAPID_JWK: VAPID.env });
   await setSetting(h.store, "admin_email", OWNER);
@@ -114,10 +110,8 @@ describe("moderation_warning: the entity (REST::AccountWarningSerializer)", () =
       appeal: null,
     });
     expect((await getJson(h, `/api/v1/notifications/${notification!.id}`, bob.token)).body).toEqual(notification);
-    // types[] and exclude_types[] name it.
     expect((await list(h, bob, "?types[]=moderation_warning")).map((n) => n.id)).toEqual([notification!.id]);
     expect(await list(h, bob, "?exclude_types[]=moderation_warning")).toEqual([]);
-    // A stream's notification event presents it as the list does.
     expect(await streamed(h, bob, notification!.id)).toEqual(notification);
   });
 
@@ -161,7 +155,7 @@ describe("moderation_warning: the entity (REST::AccountWarningSerializer)", () =
       sample_account_ids: [bob.id],
       moderation_warning: notification!.moderation_warning,
     });
-    // Not groupable, so grouped_types[] cannot group it; partial_avatars shows the one sample whole.
+    // Not groupable; partial_avatars shows the one sample whole.
     const grouped = await groups(h, bob, "?grouped_types[]=moderation_warning&expand_accounts=partial_avatars");
     expect(grouped.notification_groups).toMatchObject([
       { group_key: `ungrouped-${notification!.id}`, moderation_warning: notification!.moderation_warning },
@@ -185,7 +179,6 @@ describe("moderation_warning: who sees it (R42, VIS-31)", () => {
     expect((await getJson(h, `/api/v1/notifications/${notification!.id}`, alice.token)).status).toBe(404);
     expect((await getJson(h, `/api/v2/notifications/ungrouped-${notification!.id}`, alice.token)).status).toBe(404);
     expect(await streamed(h, alice, notification!.id)).toBeNull();
-    // The owner (the admin who acted) sees none of it either.
     const owner = h.users.owner;
     expect((await list(h, owner)).filter((n) => n.type === "moderation_warning")).toEqual([]);
   });
@@ -195,8 +188,7 @@ describe("moderation_warning: who sees it (R42, VIS-31)", () => {
     await warn(h, admin, bob.id, { text: "first" });
     await warn(h, admin, bob.id, { text: "second" });
     const [, second] = await warningRows(h);
-    // Unlink the second warning from its notification, then link it to alice's (sent by alice) and to one of bob's
-    // sent by alice, as a crafted dump could.
+    // As a crafted dump could.
     await sql(h.store, "DELETE FROM notifications WHERE account_warning_id = ?", Number(second!.id));
     const [kept] = await list(h, bob);
     const crafted = async (recipient: string, from: string) =>
@@ -221,7 +213,7 @@ describe("moderation_warning: who sees it (R42, VIS-31)", () => {
         recipient === bob ? [kept!.group_key] : [],
       );
       expect((await getJson(h, `/api/v1/notifications/${id}`, recipient.token)).status).toBe(404);
-      // R15 leaves it out of the counts too, so they agree with the lists.
+      // R15.
       for (const version of ["v1", "v2"]) {
         expect((await getJson(h, `/api/${version}/notifications/unread_count`, recipient.token)).body).toEqual({
           count: recipient === bob ? 1 : 0,
@@ -230,7 +222,6 @@ describe("moderation_warning: who sees it (R42, VIS-31)", () => {
       expect(await streamed(h, recipient, id)).toBeNull();
       await sql(h.store, "DELETE FROM notifications WHERE id = ?", Number(id));
     }
-    // A moderation_warning with no warning at all is left out too.
     await sql(
       h.store,
       "INSERT INTO notifications (account_id, type, from_account_id, created_at) VALUES (?, 'moderation_warning', ?, ?)",
@@ -267,7 +258,7 @@ describe("moderation_warning: its key and its removal", () => {
     expect(shown.map((n) => n.moderation_warning!.id)).toEqual(
       (await warningRows(h)).map((row) => row.id).toReversed(),
     );
-    // The warning's own key keeps a repeat of it out (notifications_account_warning).
+    // notifications_account_warning.
     await expect(
       sql(
         h.store,
@@ -343,7 +334,6 @@ describe("moderation_warning: push and the notification policy", () => {
       ),
     );
     expect(response.status).toBe(200);
-    // The warning is from its target, here a bot.
     await sql(h.store, "UPDATE accounts SET actor_type = 'Service' WHERE id = ?", bob.id);
     await warn(h, admin, bob.id);
     expect((await list(h, bob)).map((n) => n.type)).toEqual(["moderation_warning"]);
@@ -385,7 +375,6 @@ describe("moderation_warning: plans (RES-7)", () => {
     const { after } = await staleStatistics(h, {
       capture,
       grow: () =>
-        // 2,000 warnings of bob, each notified, and 2,000 notifications of other types from bob's own account.
         runInDurableObject(h.store, (_instance, state) => {
           const sql = state.storage.sql;
           sql.exec(

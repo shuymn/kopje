@@ -19,16 +19,13 @@ import { act, world, type World } from "./remote-suspension-helpers";
 import { normalized } from "./sql-text";
 import { community, remoteAccount } from "./status-helpers";
 
-// RES-7: the cron's and the moderation jobs' bounded writes seek what they write by key, with statistics taken before
-// the Store grew: the stale-vote sweep (polls.ts), a suspension's report resolution (reports.ts), its followers round
-// and its staged rows (suspension.ts).
+// RES-7.
 
 const AT = new Date(NOW).toISOString();
 
 describe("the stale-vote sweep with stale statistics (RES-7)", () => {
   const sweep = writeOperation<{ limit: number }, number>((db, { limit }) => sweepStaleVotes(db, limit));
 
-  // A stale poll of `status` at generation 1 with `old` votes of generation 0 and one current one.
   async function stalePoll(h: Awaited<ReturnType<typeof community>>, status: string, voter: string, old: number) {
     await sql(
       h.store,
@@ -62,7 +59,6 @@ describe("the stale-vote sweep with stale statistics (RES-7)", () => {
     const { before, after } = await staleStatistics(h, {
       capture: (phase) => plannedRun(h, /poll_votes/, sweep, { limit: phase === "before" ? 2 : 4 }),
       grow: async () => {
-        // The current votes of many other polls, which are not stale.
         for (let p = 0; p < 200; p++) {
           const status = String(310000000000000000n + BigInt(p));
           await sql(
@@ -88,7 +84,6 @@ describe("the stale-vote sweep with stale statistics (RES-7)", () => {
         }
       },
     });
-    // The limit holds: two of the first poll's three, then its last and the second poll's three.
     expect([before.result, after.result]).toEqual([2, 4]);
     expect(
       await sql(
@@ -158,10 +153,8 @@ describe("a suspension's report resolution with stale statistics (RES-7)", () =>
 });
 
 describe("report ids past 2^53 through both suspension jobs (VIS-29)", () => {
-  // 2 * REPORT_ROUND + 6 reports of `target` with ids from below 2^53 up, so each round's last report and the bound are
-  // past it and odd: as JS numbers 9007199254740995 and 9007199254741095 round up (the next report skipped) and the
-  // bound 9007199254741101 rounds down (the newest left out). Every seventh is last stamped after the suspension
-  // (fence-excluded).
+  // From below 2^53 up: as JS numbers 9007199254740995 and 9007199254741095 round up and 9007199254741101 rounds down.
+  // Every seventh is last stamped after the suspension.
   const BASE = 9007199254740896n;
   const COUNT = 2 * REPORT_ROUND + 6;
   async function reportsOf(w: World, target: string) {
@@ -178,7 +171,6 @@ describe("report ids past 2^53 through both suspension jobs (VIS-29)", () => {
       AT,
     );
   }
-  // Each report as [id, resolved], in id order, by its decimal id.
   const resolved = (w: World, target: string) =>
     sql<{ id: string; resolved: number }>(
       w.h.store,
@@ -191,7 +183,6 @@ describe("report ids past 2^53 through both suspension jobs (VIS-29)", () => {
     resolved: i % 7 === 3 ? 0 : 1,
   }));
 
-  // The jobs a round at a time, each in its own transaction, to their end: the report ids each round read.
   async function run(w: World, round: (db: Db, after: string) => { id: string } | null): Promise<string[]> {
     const read: string[] = [];
     for (let after = "0", i = 0; ; i++) {
@@ -231,17 +222,8 @@ describe("report ids past 2^53 through both suspension jobs (VIS-29)", () => {
   }, 60_000);
 });
 
-// RES-7 witness of a suspension's followers round beside main's statement (#1724, test/plan-witness.ts): the round
-// reads its page through reachFollowerInboxes, which judges each inbox in SQL (audience.ts reachInboxSql), where main's
-// reachFollowers read the inbox whole, by an unpinned join. main's statement is its literal baseline, by its audited
-// identity, and returns main's rows once both sides are read as the round reads them: each follow's id (the cursor) and
-// its inbox, none for a local follower (main's domain) or an inbox outside the rule (main's value, the rewrite's NULL).
-// Each page reads no more rows than main's under the plan audit's singleton statistics and after ANALYZE, and stays
-// flat as each population grows apart, each counted by its own predicate: alice's own followers (the page's key, read
-// a LIMIT at a time), the followers of the accounts on either side of her id, and remote accounts that follow no one.
-// The world holds import-shaped followers beside 4,096-byte inboxes: a local follower, inboxes outside the rule (past
-// it, a NUL inside, a BLOB, empty, none, a shared inbox past it beside a valid personal one), two sharing one inbox,
-// and a pending request. No other statement may run.
+// RES-7 witness beside main's statement (test/plan-witness.ts): each page reads no more rows than main's under singleton
+// statistics and after ANALYZE, and stays flat as each population grows apart. No other statement may run.
 describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
   const ALICE = "600000000000000001";
   const LOW = "500000000000000001";
@@ -254,8 +236,7 @@ describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
 		ORDER BY f.id LIMIT ?4`;
   const MINE = `SELECT CAST(w.id AS TEXT) AS id, CASE WHEN a.domain IS NOT NULL AND typeof(${V}) = 'text' AND length(CAST(${V} AS BLOB)) BETWEEN 1 AND ?5 AND instr(CAST(${V} AS BLOB), x'00') = 0 THEN ${V} END AS inbox FROM (SELECT f.id, f.account_id FROM main.follows f INDEXED BY follows_target WHERE f.target_account_id = ?1 AND f.state = 'accepted' AND f.id > CAST(?2 AS INTEGER) AND f.id <= CAST(?3 AS INTEGER) ORDER BY f.id LIMIT ?4) w LEFT JOIN main.accounts a INDEXED BY sqlite_autoindex_accounts_1 ON a.id = w.account_id ORDER BY w.id`;
   const ID = "faf0592983e05942";
-  // An inbox the round stages: TEXT of 1 to REACH_INBOX_BYTES UTF-8 bytes without NUL (the world holds no malformed
-  // UTF-8, whose decoded length is not its raw length; the suspension witness in admin-suspension.test.ts holds one).
+  // The world holds no malformed UTF-8; admin-suspension.test.ts's suspension witness holds one.
   const admitted = (inbox: SqlStorageValue) =>
     typeof inbox === "string" &&
     inbox.length > 0 &&
@@ -321,7 +302,6 @@ describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
     );
   const sized = (host: string, bytes: number) => `https://${host}/` + "a".repeat(bytes - `https://${host}/`.length);
 
-  // The world of `shape`; the page's cursors: alice's highest follow id (the bound) and her fifth.
   function shaped(sql: SqlStorage, shape: Shape): { bound: string; after: string } {
     local(sql, LOW, "low");
     local(sql, ALICE, "alice");
@@ -369,7 +349,6 @@ describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
     return { bound: ids.at(-1)!, after: ids[4]! };
   }
 
-  // The flow: a page from the start, which holds the import-shaped followers, and one from alice's fifth follow.
   const EXPECTED = [ID, ID];
   const flow = (sql: SqlStorage, cursors: { bound: string; after: string }) => {
     const db = new Db(sql);
@@ -399,7 +378,6 @@ describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
   it.each(STATISTICS)("%s statistics: main's rows, read in no more rows", async (statistics) => {
     const run = await measured(statistics, BASE);
     expectBeside(statistics, run, { singletonRows: true });
-    // The first page holds every import-shaped follower: only the 4,096-byte inboxes are read.
     const [first] = run.result as { id: string; inbox: string | null }[][];
     expect(first!.map((row) => row.inbox?.length ?? null)).toEqual([
       null,
@@ -420,12 +398,7 @@ describe("a suspension's followers round beside main's (#1724, RES-7)", () => {
   });
 });
 
-// RES-7 witness of a write or end round's staged rows (#1724, suspension.ts consumeStaged): the read and the delete
-// walk moderation_reach's key (job_id, inbox) from the job's own id, with no sort and no scan, and read as many rows
-// with the job's own staged rows grown tenfold and another job's grown, statistics taken before either grew. The read
-// reads its REACH_ROUND rows; the delete walks REACH_ROUND entries to its boundary (the OFFSET subquery), then reads
-// the REACH_ROUND rows it deletes twice (SQLite collects the keys of a delete whose WHERE reads its own table, then
-// deletes each by key) and the entry past them.
+// RES-7: SQLite collects the keys of a delete whose WHERE reads its own table, then deletes each by key.
 describe("a write round's staged rows with stale statistics (#1724, RES-7)", () => {
   const stageRows = (store: StoreStub, job: string, from: number, count: number) =>
     sql(
@@ -472,7 +445,6 @@ describe("a write round's staged rows with stale statistics (#1724, RES-7)", () 
         expect(plan.join(" | "), query).toContain("SEARCH moderation_reach USING PRIMARY KEY (job_id=?)");
       }
     }
-    // The rows read stay flat: the job's own rows grew tenfold, the other job's tenfold.
     expect(grown.plans.map((p) => p.rows)).toEqual(before.plans.map((p) => p.rows));
     const [read, deleted] = grown.plans.map((p) => p.rows) as [number, number];
     expect(read).toBe(REACH_ROUND);
