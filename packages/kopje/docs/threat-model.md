@@ -6742,205 +6742,161 @@ so the Store isolate's 128 MB holds them together.
 ### Operations (OPS)
 
 - **OPS-1: an accepted inbox request is never lost.** An inbox answers 202 only after the Store commits or the Queue
-  accepts the spooled request; otherwise it answers an explicit failure (413 over the cap, 503 when it cannot spool).
-  Maintenance is the maximum of the env flag and the Store flag: `readonly` admits reads and sessions and refuses other
-  writes with 503; `full` also refuses reads and sessions, except always-served routes. A body that is not
-  ActivityStreams (415) and a personal inbox of no local account (404) are refused before anything is spooled. A
-  request the Store cannot judge (its one read before verification fails as maintenance or transiently) is spooled,
-  to be judged on replay.
-  _Enforced (main):_
-  `src/app/app.ts`, `src/app/gate.ts`, `src/federation/spool.ts`, `processInbox` in `src/federation/inbox.ts`;
-  `test/gate.test.ts` ("maintenance gate", "inbox gate"). A PITR
-  restore requires env `MAINTENANCE=full`: _Enforced (main)_ (`test/admin.test.ts` ("restores
-  only under MAINTENANCE=full")). Replay that verifies the signature against the spool time and judges an author
-  proof's `expires` against it: _Enforced (main):_ `src/jobs/queue.ts`, `src/federation/inbound.ts`;
-  `test/inbox.test.ts` ("OPS-1", "judges an author's own proof's expires against the spool time"),
-  `test/gate.test.ts` ("refuses a personal inbox of nobody"). A replay reads the actor's revision when it
-  is replayed (ID-1): an `Update(Person)` whose document another store superseded answers 503, having written nothing,
-  and the replay takes the Queue's ordinary retry, within its retry budget (`test/inbox-actor-revision.test.ts`).
+  accepts the spooled request; otherwise it answers an explicit failure (413 over the cap, 503 when it cannot spool). A
+  body that is not ActivityStreams (415) and a personal inbox of no local account (404) are refused before anything is
+  spooled; a request the Store cannot judge (its one read before verification fails as maintenance or transiently) is
+  spooled, to be judged on replay. Maintenance is the maximum of the env flag and the Store flag: `readonly` admits
+  reads and sessions and refuses other writes with 503; `full` also refuses reads and sessions, except always-served
+  routes. _Enforced (main):_ `src/app/app.ts`, `src/app/gate.ts`, `src/federation/spool.ts`, `processInbox` in
+  `src/federation/inbox.ts`; `test/gate.test.ts` ("maintenance gate", "inbox gate", "refuses a personal inbox of
+  nobody").
+- A PITR restore requires env `MAINTENANCE=full`. _Enforced (main):_ `test/admin.test.ts` ("restores only under
+  MAINTENANCE=full").
+- Replay verifies the signature, and judges an author proof's `expires`, against the spool time, and reads the
+  actor's revision when it is replayed (ID-1): an `Update(Person)` whose document another store superseded answers 503
+  having written nothing, and takes the Queue's ordinary retry. _Enforced (main):_ `src/jobs/queue.ts`,
+  `src/federation/inbound.ts`; `test/inbox.test.ts` ("OPS-1", "judges an author's own proof's expires against the
+  spool time"), `test/inbox-actor-revision.test.ts`.
 - **OPS-2: no upgrade step runs under a dump freeze or an import, and no dump starts while upgrade steps run.**
-  Migrations and checks wait while either exists, and a deferral counts no attempt. The freeze also stops session
-  writes and alarm work. `dumpStart` refuses every dump while the marker exists with no hold and the schema not
-  diverged (`upgrade-in-progress`). _Enforced (main):_ `src/platform/store-kernel.ts`, `src/platform/store-flags.ts`,
-  `dumpStart` in `src/platform/store-admin.ts`; `test/dump-import.test.ts`, `test/ops-authority.test.ts` ("upgrades
-  during an import"), `test/upgrade-steps.test.ts` ("runs no step and counts nothing while a dump holds its lease",
-  "refuses a dump while steps run").
+  Migrations and checks wait while either exists, and a deferral counts no attempt. The freeze also stops session writes
+  and alarm work. `dumpStart` refuses every dump while the marker exists with no hold and the schema not diverged
+  (`upgrade-in-progress`). _Enforced (main):_ `src/platform/store-kernel.ts`, `src/platform/store-flags.ts`,
+  `src/platform/store-admin.ts`; `test/dump-import.test.ts`, `test/ops-authority.test.ts` ("upgrades during an import"),
+  `test/upgrade-steps.test.ts` ("runs no step and counts nothing while a dump holds its lease", "refuses a dump while
+  steps run").
 - **OPS-3: an unknown outcome is reconciled, not assumed.** A migration failure re-reads durable bookkeeping. An
-  upgrade step lost with its invocation is run again from the ledger and the marker, which it writes in one
-  transaction; a failed step holds whether or not its writes committed, and an outcome that cannot be read is retried.
-  Other operations that a client may retry after a lost response carry a stable idempotency key. _Enforced (main)_ for
-  migrations: `test/migrations.test.ts` ("re-reads bookkeeping"), `test/upgrade-steps.test.ts`,
-  `test/upgrade-phases.test.ts`. _Enforced (main)_ for posts, a repeat within the
-  hour (`Idempotency-Key`, `test/statuses.test.ts`, `test/scheduled-statuses.test.ts`) and for import chunks
-  (`test/dump-import.test.ts`). An `Update(Person)` answered 503 because its document was superseded (ID-1) rolled
-  back everything; a retry is a new attempt, judged afresh, which may be superseded again.
-  Deliveries: _Enforced (main):_ a claim or completion whose response is lost leaves the row
-  leased until the lease ends, then it is claimed and POSTed again (the receiver deduplicates by activity id); a
-  repeated completion is stale and records nothing twice; `test/deliveries.test.ts` ("OPS-3: a claim or completion
-  whose response is lost"), `test/delivery-post.test.ts` ("OPS-3: a lost completion"). Push: _Enforced (main):_ the
-  same leases and completions (`claimPushes`, `completePush` in `src/domain/push.ts`), so a client may get a push
-  twice; `test/push-send.test.ts` ("OPS-3: a lost completion leaves the push leased until the lease ends").
-- **OPS-5: the backup never leaves the Store frozen or a recorded backup inconsistent.**
-  - **Freeze.** The dump freeze ends as soon as the last chunk is read, before the remaining parts are uploaded, in
-    the Store transaction that checks the freeze lease by the Store's clock and records the media membership. If the
-    lease had expired, the dump is refused and taken again. On any failure the freeze is released first, by the
-    run's opId, before the stream and the upload are cleaned up, even when dumpStart's answer was lost (`dumpAbort`
-    never starts a dump). If the Worker dies, the 3-minute dump lease ends it, and the next run releases it again.
-  - **Fencing.** One invocation holds a run. The runner lease is taken, renewed and checked in the Store transaction,
-    on every save and before every upload step. Every object an invocation writes is named
-    `<run>/<attempt>`, so an invocation that lost the lease can only finish writes into its own names, never into the
-    backup the Store recorded.
-  - **Bindings.** A run is bound to its bucket and recipients, and abandoned when they change. A day at or before the
-    last successful backup's day never starts a run.
-  - **Interruptions.** An interrupted dump is restarted (age's stream state cannot be saved). Its upload, and any
-    upload under `backups/` that can be listed, is aborted. Media, index and manifest stages resume. Every request ends
-    by the invocation's deadline, a stalled response body included, with time kept for a checkpoint. Each invocation
-    encrypts at most 512 MiB of plaintext, sized to the cron's CPU limit. Media and the index wait for the next cron
-    at the budget; a dump that cannot fit fails as `dump-too-large`.
-  - **Retention.** Retention selects backups by manifest only. It deletes only the job's names under `backups/`, only
-    runs older than the newest `BACKUP_RETENTION` complete ones, and manifests first. Nothing is deleted from R2 or
-    `media/`.
-  - **Upgrades.** The scheduled backup's dump, recognised by the op id its run saved, starts only while the schema is
-    current and no upgrade marker exists: it pauses while upgrade steps run, and fails as `store-not-ready` while a
-    marker is held or the schema diverged, so no manifest records a part-applied range of migrations and retention
-    never counts one. A hold on a current schema with no marker does not stop it. Stated limit: a Store held part way
-    loses its daily backup until the hold clears even when its applied migrations end at an earlier release's
-    catalog, which could import it; `kopje-admin dump` still exports it. A dump begun before a release's Store took
-    over finishes as before: no step runs under its lease.
-
-  _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-state.ts`,
-  `dumpAbort` in `src/platform/store-admin.ts`; `test/backup.test.ts` ("backup fencing", "backup resumption",
-  "backup deadline", "backup destination and recipients", "ends the freeze as soon as the last chunk is read",
-  "releases the freeze before it cleans up the upload", "restarts a dump whose freeze ended before its last step",
-  "backup retention", "backup during an upgrade").
-
-- **OPS-4: cutover never writes the source and never goes back.** The legacy source stays read-only: every tool reads
-  files, and every route-changing step is an operator action in the runbook (`docs/cutover-runbook.md`). A write barrier
-  closes every writer of the legacy D1 before the final export (workflows and jobs, preview deployments and their
-  binding, deployment URLs, the production routes, the legacy consumer after its drain); the preflight lists the writers
-  it can see. On top of the barrier, two exports taken apart must have equal fingerprints, every row hashed whole and
-  bound to its key, `sqlite_sequence` included, and again before publication; the conversion manifest must match the
-  fingerprinted export's counts and notification counter; publication requires the independent per-row verification
-  (DATA-12) on the converted dump and on the Store's own dump. After publication, recovery uses the Store, PITR and
-  backups. _Enforced (main):_ `cli/lib/cutover/fingerprint.js`, `cli/lib/cutover/preflight.js`,
-  `docs/cutover-runbook.md`; `test-node/cutover-fingerprint.test.ts` . Gap: closing writers outside the Pages project
-  and reconciling the legacy DLQ are go/no-go checks the operator makes; the tools cannot see them.
+  upgrade step lost with its invocation runs again from the ledger and the marker, which it writes in one transaction; a
+  failed step holds whether or not its writes committed, and an outcome that cannot be read is retried. Other operations
+  a client may retry after a lost response carry a stable idempotency key. _Enforced (main)_ for migrations:
+  `test/migrations.test.ts` ("re-reads bookkeeping"), `test/upgrade-steps.test.ts`, `test/upgrade-phases.test.ts`.
+  _Enforced (main)_ for posts, a repeat within the hour (`Idempotency-Key`, `test/statuses.test.ts`,
+  `test/scheduled-statuses.test.ts`) and for import chunks (`test/dump-import.test.ts`).
+- Deliveries and pushes: a claim or completion whose response is lost leaves the row leased until the lease ends,
+  then it is claimed and sent again (a receiver deduplicates by activity id, and a client may get a push twice); a
+  repeated completion is stale and records nothing twice. _Enforced (main):_ `src/domain/push.ts`;
+  `test/deliveries.test.ts` ("OPS-3: a claim or completion whose response is lost"), `test/delivery-post.test.ts`
+  ("OPS-3: a lost completion"), `test/push-send.test.ts` ("OPS-3: a lost completion leaves the push leased until the
+  lease ends").
+- **OPS-5: the backup never leaves the Store frozen or a recorded backup inconsistent.** _Enforced (main):_
+  `src/jobs/backup.ts`, `src/platform/backup-state.ts`, `dumpAbort` in `src/platform/store-admin.ts`;
+  `test/backup.test.ts` ("backup fencing", "backup resumption", "backup deadline", "backup destination and recipients",
+  "ends the freeze as soon as the last chunk is read", "releases the freeze before it cleans up the upload", "restarts a
+  dump whose freeze ended before its last step", "backup retention", "backup during an upgrade").
+- **Freeze.** The dump freeze ends when the last chunk is read, in the Store transaction that checks the freeze lease
+  by the Store's clock and records the media membership; a dump whose lease expired is refused and taken again. On any
+  failure the freeze is released first, by the run's opId, even when `dumpStart`'s answer was lost; a dead Worker's
+  freeze ends with the 3-minute dump lease.
+- **Fencing.** One invocation holds a run: its runner lease is taken, renewed and checked in the Store transaction on
+  every save and before every upload step, and every object it writes is named `<run>/<attempt>`, so an invocation
+  that lost the lease never writes into the backup the Store recorded.
+- **Bindings.** A run is bound to its bucket and recipients, and abandoned when they change. A day at or before the
+  last successful backup's day never starts a run.
+- **Interruptions.** An interrupted dump is restarted (age's stream state cannot be saved) and its upload aborted;
+  media, index and manifest stages resume. Every request ends by the invocation's deadline, with time kept for a
+  checkpoint. Each invocation encrypts at most 512 MiB of plaintext, sized to the cron's CPU limit; a dump that cannot
+  fit fails as `dump-too-large`.
+- **Retention.** Retention selects backups by manifest only, deletes only the job's names under `backups/`, only runs
+  older than the newest `BACKUP_RETENTION` complete ones, manifests first, and nothing from R2 or `media/`.
+- **Upgrades.** The scheduled dump starts only on a current schema with no upgrade marker: it pauses while steps run
+  and fails as `store-not-ready` while a marker is held or the schema diverged, so no manifest records a part-applied
+  range of migrations. Stated limit: a Store held part way loses its daily backup until the hold clears; `kopje-admin
+      dump` still exports it.
+- **OPS-4: cutover never writes the source and never goes back.** Every tool reads files, and every route-changing step
+  is an operator action in `docs/cutover-runbook.md`. A write barrier closes every writer of the legacy D1 before the
+  final export; the preflight lists the writers it can see. Two exports taken apart must have equal fingerprints (every
+  row hashed whole and bound to its key, `sqlite_sequence` included), and again before publication; the conversion
+  manifest must match the fingerprinted export; publication requires DATA-12's verification on the converted dump and on
+  the Store's own dump. After publication, recovery uses the Store, PITR and backups. _Enforced (main):_
+  `cli/lib/cutover/fingerprint.js`, `cli/lib/cutover/preflight.js`, `docs/cutover-runbook.md`;
+  `test-node/cutover-fingerprint.test.ts`. _Gap:_ closing writers outside the Pages project and reconciling the legacy
+  DLQ are operator go/no-go checks the tools cannot see.
 - **OPS-6: the maintenance worker accepts no write but the spool.** The cutover's Pages `_worker.js` answers actor and
-  WebFinger GETs from its snapshot and spools every inbox POST (shared and personal) to Kopje's Queue through Kopje's
-  own code (`src/federation/inbox-request.ts`, `src/federation/spool.ts`): the same refusals before spooling (413, 415,
-  404 for a personal inbox of no local account by its exact username), the same message format and size limit, 202 only
-  after the Queue accepted the message, 503 when it cannot spool. Every other request, any method, is 503 with
-  `Retry-After`. It reads no legacy binding and imports no runtime module, so it runs on the legacy project's
-  compatibility settings. The spooled request keeps its URL, headers and body as received and the time it arrived, so
-  Kopje's replay verifies the signature against that time (OPS-1). _Enforced (main):_ `src/maintenance.ts`,
-  `scripts/build-maintenance.mjs`; `test/maintenance-worker.test.ts` ("refuses every other write with 503 and touches no
-  legacy binding", "refuses before spooling what Kopje refuses", "answers 503 rather than 202 when it cannot spool",
-  "spools a signed Follow … and Kopje replays it", "a request altered in the spool is refused on replay") ,
-  `test-node/cutover-maintenance.test.ts` , `test-node/maintenance-legacy-runtime.test.ts` . Admission: only requests
-  with an HTTP signature naming an https key are spooled (401 otherwise), within an optional per-IP rate limit (429) and
-  a backlog budget read from the Queue's metrics (503), which fails closed when the backlog cannot be read; Kopje's own
-  maintenance spool applies the same budget. `test/maintenance-worker.test.ts` ("the spool admits only signed requests,
-  within its budget", "admission fails closed when the backlog cannot be read").
-- **OPS-7: the maintenance snapshot serves only the real keys.** The snapshot is rendered from the converted legacy
-  export by Kopje's own Store query and Fedify dispatchers, keyed as Kopje keys its snapshots, and served by Kopje's
-  snapshot rule; `maintenance-worker` refuses unless one KEK unwraps every local key and verifies against its public key
-  (DATA-14), and every actor document publishes exactly its legacy public key, under `<actor>#main-key`, owned by that
-  actor, at that actor's path, for every local actor. The snapshot holds no private key, no email and no instance actor
-  (its key does not exist before the import; `/actor` and its WebFinger by URI or handle are 503, `src/maintenance.ts`).
-  _Enforced (main):_ `src/maintenance-render.ts`, `cli/lib/cutover/maintenance.js`; `test/maintenance-worker.test.ts`
-  ("serves byte for byte what the Store serves after the import, keys included", "answers anything it cannot tell
-  exactly with 503"), `test-node/cutover-maintenance.test.ts` ("refuses a snapshot with …", "leaves a local actor out",
-  "the snapshot is fresh when it is deployed") .
+  WebFinger GETs from its snapshot and spools every inbox POST to Kopje's Queue through Kopje's own code: the same
+  refusals before spooling, message format and size limit, 202 only once the Queue accepted, 503 when it cannot spool.
+  Every other request is 503 with `Retry-After`. It reads no legacy binding and imports no runtime module. The spooled
+  request keeps its URL, headers, body and arrival time, so replay verifies against that time (OPS-1). _Enforced
+  (main):_ `src/maintenance.ts`, `src/federation/inbox-request.ts`; `test/maintenance-worker.test.ts` ("refuses every
+  other write with 503 and touches no legacy binding", "refuses before spooling what Kopje refuses", "answers 503 rather
+  than 202 when it cannot spool", "spools a signed Follow … and Kopje replays it"),
+  `test-node/cutover-maintenance.test.ts`, `test-node/maintenance-legacy-runtime.test.ts`.
+- Admission: only requests with an HTTP signature naming an https key are spooled (401 otherwise), within an optional
+  per-IP rate limit (429) and a backlog budget read from the Queue's metrics (503), which fails closed when the
+  backlog cannot be read; Kopje's own maintenance spool applies the same budget. _Enforced (main):_
+  `test/maintenance-worker.test.ts` ("the spool admits only signed requests, within its budget", "admission fails
+  closed when the backlog cannot be read").
+- **OPS-7: the maintenance snapshot serves only the real keys.** The snapshot is rendered from the converted export by
+  Kopje's own Store query and Fedify dispatchers and served by Kopje's snapshot rule. `maintenance-worker` refuses
+  unless one KEK unwraps every local key and verifies it (DATA-14), and every local actor's document publishes exactly
+  its legacy public key, under `<actor>#main-key`, owned by that actor at its path. The snapshot holds no private key,
+  no email and no instance actor (`/actor` and its WebFinger answer 503). _Enforced (main):_
+  `src/maintenance-render.ts`, `cli/lib/cutover/maintenance.js`; `test/maintenance-worker.test.ts` ("serves byte for
+  byte what the Store serves after the import, keys included", "answers anything it cannot tell exactly with 503"),
+  `test-node/cutover-maintenance.test.ts` ("refuses a snapshot with …", "leaves a local actor out", "the snapshot is
+  fresh when it is deployed").
 - **OPS-8: nothing an import brought is written or delivered before publication, and a cutover is reset only before
-  it.** A verified import leaves the Store unpublished; the kernel gate then refuses every write operation, as in
-  readonly, whatever the env `MAINTENANCE` says: replayed inbox requests stay in the Queue, deliveries and jobs wait,
-  HTTP writes get 503 (no federation side effects). An inbound request, live or replayed, is checked against the Store's
-  write admission before any loader is made or anything fetched, so nothing is signed with an imported key, and it is
-  held as in maintenance (spooled, or requeued without counting a retry); the gate hands over no signing key while
-  writes are refused (`Store.inboxGate`; a search resolution's `Store.resolutionGate` likewise, and nothing is fetched,
-  NET-4; a post's or an edit's `Store.postMentionGate` and `Store.editMentionGate` answer the refusal before anything
-  else, read nothing more, and the post or edit is answered 503 by its write); the write's own transaction checks again.
-  A refusal that begins while a post's addresses resolve does not by itself stop them: `actorState` and `fetchRefused`
-  are reads, admitted in readonly, so the remaining addresses go on within the request's budget and the write answers
-  503; when a Store call is refused (the instance key's creation, or `full` maintenance; reading an actor loads no
-  JSON-LD context, so it makes no context-cache write) the address being resolved may finish its requests, and no later
-  address starts (`test/mention-resolution-races.test.ts`; `test/mention-resolution.test.ts` ("stops at a Store refusal
-  of the first address's actor read")). The scheduled backup's runner lease is refused in its transaction, so cron makes
-  no S3 call and takes no dump freeze (an operator's rescue dump still works). Reads and sessions pass, so imported data
-  can be read and the owner can sign in for the checks before publication. `publish` (an Access admin, or `IMPORT_TOKEN`
-  while the Store has no usable admin access, so a restore without Access completes) clears that state and sets the
-  published mark in one transaction, which also records the `Update(Person)` of each local profile a cutover conversion
-  changed (the `profile_updates` row, at most 100 distinct ids, deleted with it, so a repeated publish records none;
-  `test/cutover-profile-updates.test.ts`); it is refused while a dump holds its freeze, while a drain holds its lease or
-  the journal holds requests, and on a Store that never had a verified import, and an import never begins into a
-  published Store, so the two marks never coexist. `cutover reset` takes such a Store back to empty through the bounded
-  import reset, keeping its configuration: only an Access admin, only under env `MAINTENANCE=full`, only while
-  unpublished (never while the published mark exists, whatever else is set, never for a Store that had no import), never
-  during an import or a dump, never while the journal holds requests; once published every rollback command is refused.
-  One exemption, by its own operation kind (`media-rebuild` in `src/platform/store-kernel.ts`): the media rebuild's
-  writes, its lease, the instance's Images transformation counter and the `meta` sizes of the row it rebuilds, pass
-  readonly maintenance and an unpublished import, so the images are served at publication. They federate nothing and
-  enqueue nothing, a cutover reset removes them with the rest, an import or a dump in progress still refuses them, and
-  each checks the Access admin again in its transaction (the import token and sessions are refused). The rebuild writes
-  only in those states (after a 20-minute settle for maintenance, MEDIA-2) and under its lease, which the Store takes,
-  renews and checks at its own clock, whatever time a request carries; while the lease is live the Store refuses to
-  begin or reset an import, reset a cutover, publish or leave maintenance (`rebuild-in-progress`), and every
-  media-deleting write, so the rows cannot change under a call. `test/media-rebuild.test.ts` ("admits only the rebuild",
-  "rebuilds in a Store that is unpublished or in readonly maintenance, where other writes stay refused", "is refused
-  while a dump holds the Store", "is for the Access admin only", "has the Store check the admin again", "keeps the lease
-  until it expires", "keeps its lease by the Store clock", "fences imports, resets and publication while the lease is
-  held"). _Enforced (main):_ `src/platform/store-flags.ts` (`admitFlags`), `src/platform/store-admin.ts` (`publish`,
-  `importBegin`, `cutoverReset`), `inboxGate` (`processInbox` in `src/federation/inbox.ts`, `executeProbing` in
-  `src/platform/store-kernel.ts`), `backupClaim` in `src/store.ts`, `src/app/admin.ts`; `test/cutover-rollback.test.ts`
-  ("the cutover reset after a completed import", "an import stays readonly until it is published", "a rollback in
-  progress blocks publication") , `test/backup.test.ts` ("starts nothing while a verified import is unpublished").
+  it.** A verified import leaves the Store unpublished, and the kernel gate refuses every write operation as in
+  readonly, whatever env `MAINTENANCE` says: replayed inbox requests stay in the Queue, deliveries and jobs wait, HTTP
+  writes get 503. The scheduled backup's runner lease is refused, so cron makes no S3 call and takes no freeze. Reads
+  and sessions pass, so the owner can check the import before publication. _Enforced (main):_
+  `src/platform/store-flags.ts`, `src/platform/store-admin.ts`, `src/store.ts`, `src/app/admin.ts`;
+  `test/cutover-rollback.test.ts` ("an import stays readonly until it is published"), `test/backup.test.ts` ("starts
+  nothing while a verified import is unpublished").
+- An inbound request, live or replayed, is checked against write admission before any loader is made or anything
+  fetched, and held as in maintenance, so nothing is signed with an imported key; the Store's gates (inbox, search
+  resolution, mentions) hand over no key while writes are refused (NET-4), and the write's own transaction checks
+  again. Address resolution already under way may finish the current address's requests, and no later one starts.
+  _Enforced (main):_ `processInbox` in `src/federation/inbox.ts`, `executeProbing` in `src/platform/store-kernel.ts`;
+  `test/mention-resolution-races.test.ts`, `test/mention-resolution.test.ts` ("stops at a Store refusal of the first
+  address's actor read").
+- `publish` (an Access admin, or `IMPORT_TOKEN` while the Store has no usable admin access) clears that state and
+  sets the published mark in one transaction, recording the `Update(Person)` of each local profile the conversion
+  changed (at most 100, once). It is refused during a dump freeze, a drain's lease, with journaled requests, or
+  without a verified import; an import never begins into a published Store, so the two marks never coexist. _Enforced
+  (main):_ `test/cutover-profile-updates.test.ts`, `test/cutover-rollback.test.ts` ("a rollback in progress blocks
+  publication").
+- `cutover reset` returns an unpublished imported Store to empty through the bounded import reset, keeping its
+  configuration: only an Access admin, under env `MAINTENANCE=full`, never once published or for a Store with no
+  import, never during an import or dump, never with journaled requests. Once published every rollback command is
+  refused. _Enforced (main):_ `test/cutover-rollback.test.ts` ("the cutover reset after a completed import").
+- One exemption, by its own operation kind (`media-rebuild` in `src/platform/store-kernel.ts`): the media rebuild's
+  writes pass readonly maintenance and an unpublished import, so images are served at publication. They federate and
+  enqueue nothing, are refused during an import or dump, recheck the Access admin in their transaction, and run under
+  a lease at the Store's clock; while it is live the Store refuses import, reset, publication, leaving maintenance
+  (`rebuild-in-progress`) and every media-deleting write. _Enforced (main):_ `test/media-rebuild.test.ts` ("admits
+  only the rebuild", "is refused while a dump holds the Store", "has the Store check the admin again", "keeps its
+  lease by the Store clock", "fences imports, resets and publication while the lease is held").
 - **OPS-9: a rollback hands every spooled request to the legacy instance, in order, and leaves none to replay.** With
   `CUTOVER_ROLLBACK=journal` the Queue consumer keeps spooled requests in the Store's journal, keyed by the spool
-  message's digest, within count and byte quotas (when full the request stays in the Queue, whose backlog bounds
-  admission; refused once published or during an import). `cutover drain` hands them off through an ordered lane:
-  nothing is sent while Kopje's Queue holds any message (the collection barrier, so a request held with the requeue
-  delay cannot arrive after a newer one), and the next request only once the legacy Queue's backlog is 0 (the legacy
-  consumer acknowledged the previous one, retries included); a message in the legacy dead-letter queue stops it. A
-  backlog counts as empty only when both its message count and its byte count are 0 (Queues leaves a delayed message
-  out of the count), and every backlog reading fails closed, also on a missing or malformed field. Each request is
-  verified against its spool time without the Store (Kopje's signature and key-ownership rule) and goes to a legacy
-  local account from the operator's snapshot, never one the request alone names; one that fails for good, or has no
-  legacy recipient, is kept until the operator discards it. The drain hands on only what Kopje's inbox would read (the
-  shared activity envelope: context, id (which an `Add` or `Remove` may lack, ID-6), type, actor), reads the legacy
-  Queue before its dead-letter queue, and runs
-  alone under a Store lease; every awaited call of a round (Queue readings, Store calls, key fetches) is given up at the
-  round's deadline, after which the round sends nothing, and a send that does not finish in 10 seconds is given up;
-  either way the lease is kept until it expires. A record is marked before its send and sent again after a crash. A
-  handed-off request leaves a receipt in `kopje_state`, outside dumped, imported and reset data, consulted before
-  journaling and before any replay, until the operator closes the rollback with Kopje's Queue and its dead-letter queue
-  empty. _Enforced (main):_ `src/app/cutover.ts`, `src/federation/legacy-inbox.ts`, the journal in
+  message's digest, within count and byte quotas (when full, the request stays in the Queue; refused once published or
+  during an import). _Enforced (main):_ `src/app/cutover.ts`, `src/federation/legacy-inbox.ts`,
   `src/platform/store-admin.ts`, `verifySpooledRequest` in `src/federation/inbound.ts`; `test/cutover-rollback.test.ts`
-  ("the rollback drain": a delayed Follow before its Undo and a delayed Create before its Delete, a legacy retry holding
-  the next request, the legacy DLQ and unreadable backlogs stopping it, a concurrent drain, a crash while sending, a
-  late redelivery, recipients, a flood against the quotas; "Rollback A from the first attempt"; "handoff receipts
-  outlive the journal, an import and a reset"; "the drain lane holds under timing faults": a suspended send, a message
-  dead-lettered between the readings, activities without context or id, an `Add` without an id handed on, valid
-  requests over the quota; "a Queue holding
-  only delayed messages is not empty": a reading of 0 messages with bytes holding the barrier and the legacy lane,
-  stopping on the legacy DLQ and refusing `cutover close`, a legacy retry with a delay holding the next request, and a
-  missing or malformed field failing closed), `test/queue-sim.ts` (a message sent or retried with a delay counted in the
-  bytes only, as Queues reports it). Residuals: the legacy consumer's side of the drain (that it accepts the drained
-  requests) has no test here; delivery is at least once (a crash between the send and its record repeats one request);
-  a send given up at its timeout may still reach the legacy Queue after the lease expired, and so after a later drain's
-  send, and the legacy consumer does not deduplicate (fixing that needs a change to the legacy runtime, which this
-  cutover does not make); while the legacy routes come back, requests spooled just before and the legacy instance's
-  first direct requests can interleave, as deliveries from different servers can at any time; the order also relies on
-  the legacy Queue's backlog (its message count or its byte count) showing a message until it is acknowledged. Gap:
-  when valid requests alone exceed the journal's quota while the collection barrier waits for the rest, the drain
-  stops with `journal-full` and the operator raises `CUTOVER_JOURNAL_MAX_*` (up to the Store's ceilings) or discards
-  kept requests, with the spool rate limit on; if neither frees room (at the ceilings, with only valid requests), the
-  operator's `cutover drain --unordered --yes` sends the journal's head past the barrier (the Store accepts it only
-  after a recorded `journal-full` stop with the journal in the same state since), so the journal is never stuck
-  for good, at the cost of ordinary delivery reordering for the requests still in the Queue; there is no protocol that
-  drains a bounded journal in full order before the barrier closes.
-- **OPS-10: no accepted message is dropped by Kopje's Queue.** The consumer has a dead-letter queue in the package's and
-  the template's configuration; the runbook inspects, reconciles and redrives it. _Enforced (main):_ `wrangler.jsonc`,
-  `/deploy/wrangler.jsonc`, `/scripts/check-kopje-package.mjs`.
+  ("the rollback drain", "Rollback A from the first attempt", "handoff receipts outlive the journal, an import and a
+  reset", "the drain lane holds under timing faults", "a Queue holding only delayed messages is not empty"),
+  `test/queue-sim.ts`.
+- Order: `cutover drain` sends nothing while Kopje's Queue holds any message, and the next request only once the
+  legacy Queue's backlog is 0; a message in the legacy DLQ stops it. A backlog is empty only when its message and byte
+  counts are both 0 (Queues leaves delayed messages out of the count), and every reading fails closed, a missing or
+  malformed field included.
+- Each request is verified against its spool time without the Store (ID-1) and goes to a legacy local account from
+  the operator's snapshot, never one the request alone names; one that fails for good, or has no legacy recipient, is
+  kept until the operator discards it. The drain hands on only the shared activity envelope (context, id, type,
+  actor).
+- The drain runs alone under a Store lease; every awaited call of a round is given up at the round's deadline, after
+  which it sends nothing, and a send is given up after 10 seconds, the lease kept until it expires. A record is marked
+  before its send and sent again after a crash. A handed-off request leaves a receipt in `kopje_state`, outside
+  dumped, imported and reset data, consulted before journaling and replay until the operator closes the rollback with
+  Kopje's Queue and DLQ empty.
+- Residuals: the legacy consumer's acceptance has no test here; delivery is at least once, and a send given up at its
+  timeout may still arrive after a later drain's send, which the legacy consumer does not deduplicate; while the
+  legacy routes return, spooled and direct requests can interleave; the order relies on the legacy backlog showing a
+  message until it is acknowledged.
+- _Gap:_ valid requests alone can exceed the journal's quota while the barrier waits; the drain then stops with
+  `journal-full`, and the operator raises `CUTOVER_JOURNAL_MAX_*` (up to the Store's ceilings) or discards kept
+  requests. Failing that, `cutover drain --unordered --yes`, accepted only after a recorded `journal-full` stop with
+  the journal unchanged since, sends the head past the barrier at the cost of reordering.
+- **OPS-10: no accepted message is dropped by Kopje's Queue.** The consumer has a dead-letter queue in the package's
+  and the template's configuration; the runbook inspects, reconciles and redrives it. _Enforced (main):_
+  `wrangler.jsonc`, `/deploy/wrangler.jsonc`, `/scripts/check-kopje-package.mjs`.
 
 ## Negative cases by area
 
