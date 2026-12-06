@@ -14,8 +14,7 @@ import {
 } from "./plan-witness";
 import type { SqlRow } from "./read-helpers";
 
-// test/plan-witness.ts against itself: each guard of the side-by-side witness, met by one minimal case that fails it,
-// beside the case that passes. The world: a table t of `k` keys, two rows each, with an index on k.
+// Each guard of test/plan-witness.ts, met by one minimal case that fails it.
 
 const SELECT = "SELECT id FROM t WHERE k = ? ORDER BY id";
 const DELETE = "DELETE FROM t WHERE k = ?";
@@ -33,8 +32,6 @@ async function baselines(extra: Record<string, Baseline> = {}): Promise<Record<s
   };
 }
 
-// Runs `statements` (each with its parameters) through the witness of `entries`, expecting `expected`, under
-// `statistics`, in a world of `keys` keys.
 async function witnessed(
   entries: Record<string, Baseline>,
   expected: (ids: string[]) => string[],
@@ -109,7 +106,7 @@ describe("the sequence", () => {
       ["DELETE FROM t WHERE k = ? AND id > 0", 4],
     ]);
     expectBeside("analyzed", run);
-    // main's DELETE ran first and was rolled back: the rewrite removed the same two rows again.
+    // main's DELETE ran first and was rolled back.
     expect(run.sides.map((side) => side.mine.removed.toSorted())).toEqual([[], ['{"id":"10"}', '{"id":"9"}']]);
     expect(run.sides.map((side) => side.main.removed.toSorted())).toEqual([[], ['{"id":"10"}', '{"id":"9"}']]);
   });
@@ -150,7 +147,6 @@ describe("the sequence", () => {
       [variant, 5],
     ];
     const unguarded = await witnessed(await baselines(), () => [id, id], statements);
-    // Without its family the variant runs unpaired and the witness cannot see it.
     expectBeside("analyzed", unguarded);
     const guarded = await witnessed(await baselines(), () => [id, id], statements, { family: /^SELECT id FROM t / });
     expect(guarded.sides.map((side) => side.fault)).toEqual([undefined, undefined, "no baseline's"]);
@@ -224,7 +220,6 @@ describe("the sequence", () => {
       [PINNED, 3],
       [count, 3],
     ];
-    // Without `allowed` the stray read runs unmeasured and the witness cannot see it.
     expectBeside("analyzed", await witnessed(await baselines(), () => [id], statements));
     const allowed = await witnessed(await baselines(), () => [id], statements, { allowed: [`  ${count}\n`] });
     expectBeside("analyzed", allowed);
@@ -236,7 +231,6 @@ describe("the sequence", () => {
 
 describe("the counts", () => {
   const count = "SELECT count(*) AS n FROM t WHERE k = ?";
-  // The pinned read, then the count once per candidate key (a flow that reads per candidate).
   const perCandidate = (keys: number): [string, ...SqlStorageValue[]][] => [
     [PINNED, 3],
     ...Array.from({ length: keys }, (_, k): [string, ...SqlStorageValue[]] => [count, k]),
@@ -287,7 +281,6 @@ describe("each pair", () => {
     const fewer = "UPDATE t SET k = k WHERE k = ? AND id % 2 = 0";
     const entries = { [id]: { sql: "UPDATE t SET k = k WHERE k = ?", text: fewer } };
     const run = await witnessed(entries, () => [id], [[fewer, 3]]);
-    // Each row updated, and its index entry.
     expect([run.sides[0]!.main.written, run.sides[0]!.mine.written]).toEqual([4, 2]);
     expect(() => expectBeside("analyzed", run)).toThrow(/AND id % 2 = 0: expected 2 to be 4/);
   });
@@ -334,7 +327,6 @@ describe("each pair", () => {
     expect(extra).toBeGreaterThan(1);
     const reason = "a test of the allowance";
     expectBeside("analyzed", run, { rowAllowances: { [id]: { rows: extra, reason } } });
-    // One row short of what it reads more, or an allowance of another statement, fails as none does.
     for (const rowAllowances of [
       { [id]: { rows: extra - 1, reason } },
       { [`${id.slice(1)}0`]: { rows: extra, reason } },
@@ -347,7 +339,7 @@ describe("each pair", () => {
 
   it("compares each side as its caller reads it, and fails a rewrite whose caller answers other candidates", async () => {
     const id = await statementId(SELECT);
-    // The rewrite returns each row's key too, which its caller drops.
+    // The rewrite's caller drops the key.
     const wider = "SELECT id, k FROM t WHERE k = ? ORDER BY id";
     const ids = (rows: SqlRow[]) => rows.map((row) => row.id);
     const entries = (mine: (rows: SqlRow[]) => unknown) => ({
