@@ -36,8 +36,7 @@ export const Avatar: FC<{ src: string | null; size: AvatarSize; eager?: boolean 
     />
   );
 
-// A custom emoji: its shortcode as its text, at the 20 px its box takes. Its markup is emojiHtml's, which the
-// allowance charges (view/emoji.ts).
+// Its markup is emojiHtml's, which the allowance charges (view/emoji.ts).
 export const Emoji: FC<{ emoji: EmojiRef }> = ({ emoji }) => (
   <img
     class="emoji"
@@ -54,8 +53,6 @@ export const InlineText: FC<{ text: Inline[] }> = ({ text }) => (
   <>{text.map((part) => (typeof part === "string" ? part : <Emoji emoji={part} />))}</>
 );
 
-// An account's name, address and, for a post, its date (a link to the post when it has one). `action`: a control at
-// the row's end (the look-up result's Follow, as the profile card has it beside the avatar).
 export const Who: FC<{
   account: AuthorView;
   size: 40 | 46;
@@ -116,7 +113,6 @@ export const Who: FC<{
   );
 };
 
-// The state cue of a summary: Show while closed, Hide while open (the stylesheet hides the other).
 export const Disclosure: FC = () => {
   const { m } = useUi();
   return (
@@ -143,11 +139,8 @@ export const ContentWarning: FC<{ text: Inline[]; lang: string; children?: Child
   );
 };
 
-// The media of a post by type. `lcp`: its first image is the page's likely largest paint, loaded first; every other
-// image is lazy. Video and audio load nothing before the reader plays them (preload="none", no autoplay); a video's
-// poster is its own preview only, and a gifv loops muted with its controls. `playback` false (a page whose CSP allows
-// no media) shows video and audio as links instead.
-// `lang`: the post's language ('' unknown), which the descriptions are written in.
+// Video and audio load nothing before the reader plays them; `playback` false (a page whose CSP allows no media) shows
+// them as links instead.
 export const MediaGrid: FC<{
   items: MediaView[];
   sensitive: boolean;
@@ -160,12 +153,9 @@ export const MediaGrid: FC<{
     return null;
   }
   const nextId = usePageId("alt");
-  // A described attachment's ALT badge: a button that opens the description in a popover (light dismiss, no script).
-  // The description is text, escaped by the renderer. `id`: the popover's, which a player is named by
-  // (aria-labelledby), so its description is on the page once; an image's is its alt too (charged by the page's read,
-  // altCopyBytes).
+  // A popover (light dismiss, no script) that names its player (aria-labelledby), so the description is on the page
+  // once.
   const altBadge = (item: MediaView, id: string | undefined) => {
-    // No badge without a description (mediaView counts one of only white space as none).
     if (id === undefined) {
       return null;
     }
@@ -265,10 +255,7 @@ export const MediaGrid: FC<{
   );
 };
 
-// A poll's choices: one outlined row each, the same box in every state (kopje.css). Once the counts are shown, a row
-// holds its share as text at its end and as an SVG rect behind its text, the leading choice's in the accent's tint;
-// without shares (counts hidden, or an edit-history version, which records none) the row is the text alone. The
-// status's poll and its edit history both draw them here. No inline style: the fill's width is the rect's attribute.
+// No inline style: the fill's width is the rect's attribute.
 export const PollOptions: FC<{ options: PollOptionView[]; lang: string }> = ({ options, lang }) => {
   const { f } = useUi();
   return (
@@ -294,8 +281,7 @@ export const PollOptions: FC<{ options: PollOptionView[]; lang: string }> = ({ o
   );
 };
 
-// A poll (POLL-2): its choices, then how many took part and when it ends or that it has; an open poll whose
-// counts are hidden says when they appear.
+// POLL-2.
 const Poll: FC<{ poll: PollView; lang: string }> = ({ poll, lang }) => {
   const { m, f } = useUi();
   return (
@@ -321,9 +307,7 @@ const Poll: FC<{ poll: PollView; lang: string }> = ({ poll, lang }) => {
   );
 };
 
-// The post a post quotes: nested, with its author, date, content, media and poll, or its state as text
-// (R35: the presenter embeds only a post the viewer may see by itself). `ofPage`: the quote is of the page's own post
-// (its Quotes tab), named in one line rather than nested again.
+// R35: the presenter embeds only a post the viewer may see by itself.
 const Quote: FC<{ quote: QuoteView; playback: boolean; ofPage?: boolean }> = ({ quote, playback, ofPage = false }) => {
   const { m, f } = useUi();
   if (ofPage && quote.state === "accepted") {
@@ -377,7 +361,6 @@ const PostBody: FC<{ post: PostView; lcp: boolean; playback: boolean; quotesPage
       {post.quote === null ? null : <Quote quote={post.quote} playback={playback} ofPage={quotesPage} />}
     </>
   );
-  // The content warning hides the content until the reader opens it, with no script.
   return post.cw.length === 0 ? (
     content
   ) : (
@@ -394,9 +377,7 @@ const COUNT_ICONS: Record<CountKind, IconName> = {
   quotes: "quote",
 };
 
-// A linked count is named by its label, which contains the visible number; an unlinked one shows the number to sight
-// and the label to assistive technology.
-// `actions`: controls after the counts, at the row's end (the focal post's dialogs on the status page).
+// A linked count is named by its label, which contains the visible number.
 const Counts: FC<{ items: CountView[]; actions?: Child[] }> = ({ items, actions = [] }) => {
   const { m, f } = useUi();
   return (
@@ -422,11 +403,6 @@ const Counts: FC<{ items: CountView[]; actions?: Child[] }> = ({ items, actions 
   );
 };
 
-// `playback`: whether the page's CSP lets media play (media-src); every public page's and the embed's does.
-// `history`: the id of the page's edit-history dialog, which the focal post's "Edited" opens; without
-// one, "Edited" is text. `actions`: the focal post's further controls, after its counts (the status page's dialogs).
-// `action`: a control by the author, at the end of Who's row (the look-up result's Follow). `quotesPage`: a card of a
-// post's Quotes tab, whose quote of that post is named in one line.
 export const PostCard: FC<{
   post: PostView;
   variant: "feed" | "focal" | "embed";
@@ -499,8 +475,6 @@ export const PostCard: FC<{
   );
 };
 
-// A post too large to show on its page: a slim muted row of why it is not shown, its author's address,
-// its date and "Open post", both linking to it, rather than a card.
 export const PostStub: FC<{ stub: StubView }> = ({ stub }) => {
   const { m, f } = useUi();
   const date =
@@ -538,8 +512,6 @@ export const PostStub: FC<{ stub: StubView }> = ({ stub }) => {
   );
 };
 
-// A paged list of posts (PagedList): its items, each an <li>, then its pager. Newest first by default; an
-// oldest-first list names its links by `texts`.
 export const PostFeed: FC<{
   empty: boolean;
   emptyText: string;
@@ -569,8 +541,6 @@ export const PostFeed: FC<{
   );
 };
 
-// The posts above a status on its page: its ancestors, oldest first, as a named ordered list; nothing when there are
-// none.
 export const ThreadUp: FC<{ posts: PostView[] }> = ({ posts }) => {
   const { m } = useUi();
   return posts.length === 0 ? null : (

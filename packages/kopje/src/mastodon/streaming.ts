@@ -4,16 +4,10 @@ import { callStore } from "../platform/store-client";
 import { sha256Hex } from "../security/tokens";
 import type { ApiDeps } from "./context";
 
-// The streaming API's Worker side (Mastodon 4.5's streaming server; the sockets live in the Store, stream-hub.ts).
-// Kopje announces wss://<domain> as configuration.urls.streaming, and serves the WebSocket at /api/v1/streaming (and
-// any path below it, as Mastodon's server takes an upgrade on any path) and the health check. SSE is not served: no
-// surveyed client uses it, and a request that is not an upgrade answers 404.
-//
-// The token comes from the Authorization header, else Sec-WebSocket-Protocol (streaming/index.js accountFromRequest);
-// the subprotocol a client offered is echoed, or browsers fail the handshake. Unlike Mastodon, an access_token query
-// parameter is not read, as the REST API reads none (mastodon/access.ts): a URL reaches the platform's invocation logs,
-// and a token there would too (DATA-5). masto.js and Ice Cubes send the subprotocol. Only the token's sha256 goes to
-// the Store, which validates it.
+// The streaming API's Worker side (Mastodon 4.5's streaming server; the sockets live in the Store, stream-hub.ts). The
+// WebSocket is served at /api/v1/streaming and any path below it, as Mastodon's server takes an upgrade on any path.
+// SSE is not served: no surveyed client uses it. The token comes from the Authorization header, else
+// Sec-WebSocket-Protocol, whose offered value is echoed or browsers fail the handshake; never from the query (DATA-5).
 
 const STORE_UPGRADE = "https://store.internal/stream/upgrade";
 

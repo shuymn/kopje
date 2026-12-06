@@ -1,8 +1,8 @@
 // A Content-Type header value as RFC 9110 §8.3.1 defines it: type "/" subtype *( OWS ";" OWS parameter ). The type,
 // subtype and parameter names are case-insensitive and come back lowercased; a value may be a token or a quoted-string.
-// The one exception: an unquoted profile may be a URI (not a token), so the ActivityStreams profile is accepted unquoted
-// too. A header that does not parse is null, and so is a combined value (a ',' outside a quoted string) and a header
-// that repeats a parameter, conflicting or not: no precedence rule decides which profile counts.
+// The one exception: an unquoted profile may be a URI (not a token), so the ActivityStreams profile is accepted
+// unquoted too. A header that does not parse is null, and so is a combined value (a ',' outside a quoted string) and a
+// header that repeats a parameter, conflicting or not: no precedence rule decides which profile counts.
 export type MediaType = { essence: string; parameters: Map<string, string> };
 
 const TCHARS = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";

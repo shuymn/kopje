@@ -3,15 +3,10 @@ import { VIDEO_POSTER } from "../../platform/brand-assets";
 import { httpUrl } from "../../platform/http-url";
 import { type Link, linkTo } from "./link";
 
-// A media attachment as the pages show it (HTML-3: http(s) URLs only). `kind` is its Mastodon type; any other stored
-// type is `unknown`, shown as a link, and the type itself is never written. `preview` is the attachment's own preview
-// image, or null when it has none: the presenter stands an image's or an unknown file's url in for a missing preview,
-// which for an unknown file need be no image, so a preview equal to the url is none, and gives a video without a
-// preview image this server's VIDEO_POSTER, which a page does not show. `alt` is its description, or '' when it has
-// none (the page shows no marker for that). Sizes come from the small variant when it has one, a video's then from its
-// original. `link` opens the file itself (through linkTo: another host's is marked). An attachment withheld by a domain
-// block's reject_media (#1560, `withheld`) is a link to its http(s) remote_url, with no preview, size or poster, so the
-// browser loads none of its files and nothing under /media_proxy/; one without such a remote_url is left out.
+// A media attachment as the pages show it (HTML-3: http(s) URLs only). Any other stored type is `unknown`, shown as a
+// link, and the type itself is never written. A preview equal to the url is none, since the presenter stands an unknown
+// file's url in for a missing preview. An attachment withheld by a domain block's reject_media is a link to its http(s)
+// remote_url, so the browser loads none of its files and nothing under /media_proxy/.
 type MediaKind = "image" | "video" | "gifv" | "audio" | "unknown";
 
 export type MediaView = {
@@ -32,7 +27,6 @@ export function mediaView(media: MediaAttachment, domain: string): MediaView | n
   if (full === undefined) {
     return null;
   }
-  // A description of only white space is none.
   const alt = (media.description ?? "").trim() === "" ? "" : (media.description ?? "");
   const link = linkTo(full, domain);
   if (withheld) {
@@ -43,8 +37,7 @@ export function mediaView(media: MediaAttachment, domain: string): MediaView | n
     previewUrl === null || (previewUrl.host === domain && previewUrl.pathname === VIDEO_POSTER)
       ? undefined
       : previewUrl.href;
-  // A video or gifv with meta.small, which may be a custom thumbnail's (only its poster, #1828 PR6), is sized by its
-  // original; one without stays in the 16/9 box.
+  // meta.small may be a custom thumbnail's, so a video or gifv with one is sized by its original.
   const small = media.meta?.small;
   const original = media.meta?.original;
   const size =
@@ -64,8 +57,6 @@ export function mediaView(media: MediaAttachment, domain: string): MediaView | n
   };
 }
 
-// The image a page shows for an attachment: an image's preview, or the image itself without one; a video's poster
-// only when it has a preview of its own; none for audio or another type.
 export function shownImage(media: MediaView): string | null {
   switch (media.kind) {
     case "image":

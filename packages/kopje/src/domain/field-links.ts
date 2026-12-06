@@ -22,57 +22,17 @@ import {
   remoteLinksHeld,
 } from "./remote-field-links";
 
-// Account fields[].verified_at of local accounts (Mastodon's VerifyAccountLinksWorker and VerifyLinkService,
-// app/workers/verify_account_links_worker.rb, app/services/verify_link_service.rb, v4.5.11): the Store's part. The
-// Worker's part, a round that fetches the links, is federation/field-links.ts. State lives on local_accounts
-// (migration 0066_field_verification):
-//
-// - verified_links: the values verified, with their times, keyed by value, so a save that keeps a value (its name or
-//   position changed) keeps its time and one that changes it drops it (Mastodon's Account#fields= carry-over,
-//   app/models/account.rb:327-329). fields is never rewritten by the verification.
-// - unverified_links (migration 0076_field_link_checks): the values checked and not verified since the last save, so
-//   each value is checked once per save (Mastodon's VerifyAccountLinksWorker runs once per update, retry: false).
-// - A candidate is a value of the bounded fields (boundedLocalFieldsSql) that fieldLinkValueSql and verifiableLink
-//   accept, not yet verified, nor checked and not verified: at most LOCAL_FIELDS, each at most FIELD_LINK_VALUE_BYTES
-//   of printable ASCII.
-// - A save (account-actions.ts updateCredentials) prunes verified_links in SQL, clears unverified_links, and arms
-//   links_due_at when a candidate is left: coalesced with a pending check (Mastodon's lock until_executed), and never
-//   before the last claim's hold ends.
-// - A claim (claimFieldLinks, one per round) takes the first due account that is not held, bumps the claim token
-//   and links_attempts, and holds it for FIELD_LINK_HOLD_MS: at most one claim per account per FIELD_LINK_HOLD_MS,
-//   which also spaces the checks of an account (test/field-links.test.ts, "coalesces saves into one claim, at most one
-//   per account per hold").
-// - The fence: recordFieldLink and finishFieldLinks are writes (refused in the Store's maintenance) that apply only
-//   while the claim token, an open claim (links_attempts > 0), the credential epoch and availability (R1) are those of
-//   the claim. A suspension clears the due time and attempts in its transaction and bumps the epoch, so a round that
-//   was running writes nothing more; its remaining network steps for the claimed account may still run (Mastodon does
-//   not fence them either).
-// - Each record removes its value from the candidates durably, verified or not: both writers rebuild what they keep of
-//   their column in canonical form, limited to the current field values. With the stored entries within the trigger's
-//   rule and distinct, and the value a candidate in the same transaction, at most LOCAL_FIELDS - 1 entries precede it
-//   and the result stays within the bound (at most 2,053 bytes for unverified_links), so the bound refuses an append
-//   only for a time without its 24-byte form (a `now` past year 9999); the guard still shares the trigger's rule. A
-//   finish closes the claim and keeps its hold as the cooldown. It schedules a next check while a candidate is left (a
-//   value the round could not check: budget, deadline, a policy read; or one a save during the claim added or cleared),
-//   so a next check after a claim that could not check every value checks only the values left; a value checked and not
-//   verified is not retried until a next save. A round whose claim answers with one value's ceiling and a record's time
-//   left before its checks deadline checks at least one value (federation/field-links.ts), so a save's values are all
-//   checked within LOCAL_FIELDS such claims, each at least a hold apart. A claim that never finishes (a round that
-//   died) is claimed again after its hold, at most FIELD_LINK_MAX_ATTEMPTS times in all, then given up.
-// Remote accounts' fields (domain/remote-field-links.ts, migration 0068_remote_field_verification) share the round:
-// a claim serves them only when the local walk found no work and did not use up its allowance, and their records and
-// finish dispatch on the fence's target. Their expiry runs on every claim.
+// Account fields[].verified_at of local accounts (Mastodon v4.5.11's VerifyAccountLinksWorker and VerifyLinkService):
+// the Store's part; federation/field-links.ts fetches. A kept value keeps its time, as Mastodon's Account#fields=
+// carry-over (account.rb:327-329), and each value is checked once per save (the worker's retry: false). Writes apply
+// only under the claim's fence (token, epoch, R1); network steps already running are not fenced, as in Mastodon.
 
 export const FIELD_LINK_HOLD_MS = 5 * 60 * 1000;
-// Raw due rows one claim reads at most before it stops (RES-6: no index, local accounts are operator-sized, as the
-// unlock acceptance job's walk). Each is claimed, rescheduled to its hold, or disarmed, so every row read makes
-// progress.
+// RES-6: no index; local accounts are operator-sized.
 export const FIELD_LINK_CLAIM_WALK = 64;
 
 const DOMAIN = /^[a-z0-9.-]{1,253}$/;
 
-// The values of the bounded fields of the local account ?1 that may be verified and are neither verified nor checked
-// and not verified, in field order, distinct.
 const CANDIDATES = `SELECT v FROM (SELECT f.value ->> '$.value' AS v, f.key AS k
 		FROM local_accounts l INDEXED BY ${LOCAL_ACCOUNTS_ID_INDEX}, json_each(${boundedLocalFieldsSql("l.fields")}) f
 		WHERE l.account_id = ?1 AND f.type = 'object' AND json_type(f.value, '$.value') = 'text'
@@ -81,7 +41,6 @@ const CANDIDATES = `SELECT v FROM (SELECT f.value ->> '$.value' AS v, f.key AS k
 	WHERE ${fieldLinkValueSql("v")} AND v GLOB 'https://*'
 	GROUP BY v ORDER BY min(k)`;
 
-// The account's candidates: at most LOCAL_FIELDS strings of at most FIELD_LINK_VALUE_BYTES printable ASCII.
 function linkCandidates(db: Db, accountId: string): string[] {
   return db
     .all<{ v: string }>(CANDIDATES, accountId)
@@ -89,14 +48,9 @@ function linkCandidates(db: Db, accountId: string): string[] {
     .filter(verifiableLink);
 }
 
-// The decoded text values of the bounded fields of the row being updated, for IN: what the writers keep of their
-// column (in SQL, by bytes).
 const CURRENT_VALUES = `SELECT f.value ->> '$.value' FROM json_each(${boundedLocalFieldsSql("local_accounts.fields")}) f
 	WHERE f.type = 'object' AND json_type(f.value, '$.value') = 'text'`;
 
-// In a save's transaction, after fields are written: keeps the verified values that are still a field's value (in
-// SQL, by bytes), clears the values checked and not verified (each is checked again), then arms a check when a
-// candidate is left.
 export function armFieldLinks(db: Db, accountId: string, now: number): void {
   db.run(
     `UPDATE local_accounts SET verified_links = (SELECT CASE WHEN count(*) = 0 THEN NULL
@@ -121,16 +75,12 @@ export function armFieldLinks(db: Db, accountId: string, now: number): void {
   );
 }
 
-// A claim of the round (one a call): a local account's (target 'local', fenced by its credential epoch) or a remote
-// one's (target 'remote', domain/remote-field-links.ts, fenced by its row's generation). origin: the instance's, for
-// the round's User-Agent. givenUp and expired: accounts given up and remote checks expired by the call.
 export type FieldLinksClaim =
   | ({
       kind: "claimed";
       accountId: string;
       token: number;
-      // Local: https://<domain>/@<username>, Mastodon's short_account_url (app/lib/tag_manager.rb:26-27). Remote: the
-      // row's link_back (TagManager#url_for).
+      // Mastodon's short_account_url (tag_manager.rb:26-27); remote: TagManager#url_for.
       linkBack: string;
       values: string[];
       origin: string;
@@ -143,14 +93,6 @@ type Due = { account_id: string; hold: number | null; attempts: number };
 
 type Claimable = { epoch: number | null; next: number; username: string | null; available: number };
 
-// The first due account (links_due_at at or before `now`, then by account id) that is not held, claimed. Each due row
-// read before it is rescheduled to its hold (held), disarmed (unavailable, no candidate left, or a claim token, epoch
-// or username outside its bound: a username with a raw NUL, outside the format, or that its projection would change;
-// only the scheduling columns are written, never the row's own values), or given up (FIELD_LINK_MAX_ATTEMPTS claims
-// never finished). At most FIELD_LINK_CLAIM_WALK raw rows are read; the rest wait for a later round.
-// Then, only when the local walk found no work and did not use up its allowance (later local rows may be due),
-// the remote walk (remote-field-links.ts claimRemoteFieldLinks). Remote expiry runs first on every call. A call
-// writes at most REMOTE_LINK_EXPIRE_BATCH + FIELD_LINK_CLAIM_WALK + REMOTE_LINK_CLAIM_WALK rows.
 export const claimFieldLinks = writeOperation<{ now: number }, FieldLinksClaim>((db, { now }) => {
   let givenUp = 0;
   if (!Number.isSafeInteger(now) || now < 0) {
@@ -240,8 +182,6 @@ export type FieldLinksFence = { accountId: string; token: number } & (
   | { target: "remote"; generation: number }
 );
 
-// Whether the claim `fence` names is still the account's open claim, of its epoch (local) or generation (remote), on
-// an available account.
 function held(db: Db, fence: FieldLinksFence): boolean {
   if (typeof fence.accountId !== "string" || !Number.isSafeInteger(fence.token)) {
     return false;
@@ -265,13 +205,11 @@ function held(db: Db, fence: FieldLinksFence): boolean {
   );
 }
 
-// A value as an input names it: a string within the candidates' bound (a remote href's for a remote claim), else none.
 function boundedValue(value: unknown, limit = FIELD_LINK_VALUE_BYTES): string | null {
   return typeof value === "string" && value.length >= 1 && value.length <= limit ? value : null;
 }
 
-// What a record writes into its column: the entries whose value is a current field value, rebuilt in canonical form
-// (an imported entry may be padded or escaped), in entry order, then the new entry appended.
+// An imported entry may be padded or escaped, so entries are rebuilt in canonical form.
 const VERIFIED_APPENDED = `json_insert((SELECT json_group_array(json_array(e.value ->> '$[0]', e.value ->> '$[1]')
 			ORDER BY e.key)
 		FROM json_each(local_accounts.verified_links) e WHERE e.value ->> '$[0]' IN (${CURRENT_VALUES})),
@@ -280,11 +218,7 @@ const UNVERIFIED_APPENDED = `json_insert((SELECT json_group_array(e.value ORDER 
 		FROM json_each(local_accounts.unverified_links) e WHERE e.value IN (${CURRENT_VALUES})),
 	'$[#]', ?2)`;
 
-// The outcome of one value's check, under the claim's fence, for a value that is still a candidate: a verified one is
-// appended to verified_links with `now` as its time, one checked and not verified to unverified_links, each in SQL
-// (VERIFIED_APPENDED, UNVERIFIED_APPENDED) unless the result would pass the column's stored bound (the trigger's
-// rule, on the exact value written): then it is dropped, never refused. recorded: whether a verified time was
-// written. held: whether the fence holds (false: the round stops).
+// Dropped, never refused, when the result would pass the column's stored bound.
 export const recordFieldLink = writeOperation<
   FieldLinksFence & { value: string; verified: boolean; now: number },
   { held: boolean; recorded: boolean }
@@ -324,9 +258,6 @@ export const recordFieldLink = writeOperation<
   return { held: true, recorded: changed > 0 };
 });
 
-// Closes the claim under its fence: attempts back to 0, the hold kept as the cooldown, and a next check due (at the
-// later of `now` and the hold's end) while a candidate is left, judged from the stored state alone; else none. held:
-// whether the fence held (false: nothing was written).
 export const finishFieldLinks = writeOperation<FieldLinksFence & { now: number }, { held: boolean; pending: boolean }>(
   (db, input) => {
     if (!held(db, input)) {

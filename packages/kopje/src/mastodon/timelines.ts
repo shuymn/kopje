@@ -14,18 +14,16 @@ import { recordNotFound } from "./errors";
 import { feedPageQuery, pageQuery, pageResponse } from "./pagination";
 import { linkCarriesLimit, type Params, parseBoolean } from "./params";
 
-// Timelines: home, a list's, public, hashtag, link, an account's statuses, bookmarks and favourites. Status
-// lists default to 20 and allow up to 40, as Mastodon's; a limit of 0 answers the first five (Timelines::*Controller)
-// with no statuses and no Link (feedPageQuery).
+// Timelines. On the five Timelines::*Controller lists (home, list, public, hashtag, link), a limit of 0 answers no
+// statuses and no Link (feedPageQuery).
 
 const STATUS_LIMIT = 20;
 const MAX_STATUS_LIMIT = 40;
 // Mastodon reads at most 4 extra tags each for any[], all[] and none[].
 const MAX_EXTRA_TAGS = 4;
 
-// exclude_* read as Rails booleans (parseBoolean): false, 0, f, off, a blank value and a bare name do not exclude; 5.0
-// excludes on any value but a bare name (docs/mastodon-deviations.md, "Paged status lists with request conditions").
-// The Link keeps them, as every parameter but the cursors.
+// Rails booleans, where 5.0 excludes on any value but a bare name (docs/mastodon-deviations.md, "Paged status lists
+// with request conditions").
 export const home: ApiHandler = withParams(async (c, deps, p) => {
   const page = feedPageQuery(p, STATUS_LIMIT, MAX_STATUS_LIMIT);
   const credential = userCredential(c, deps);
@@ -41,7 +39,7 @@ export const home: ApiHandler = withParams(async (c, deps, p) => {
   return pageResponse(c, authorized(result), page.limit);
 });
 
-// A list that is not the viewer's is not found (Timelines::ListController#set_list).
+// Timelines::ListController#set_list.
 export const listTimeline: ApiHandler = withParams(async (c, deps, p) => {
   const page = feedPageQuery(p, STATUS_LIMIT, MAX_STATUS_LIMIT);
   const input = { credential: userCredential(c, deps), id: c.req.param("id") ?? "", page, present: present(c) };
@@ -95,8 +93,7 @@ export const tagTimeline: ApiHandler = withParams(async (c, deps, p) => {
   return pageResponse(c, authorized(result), page.limit);
 });
 
-// GET /api/v1/timelines/link (Api::V1::Timelines::LinkController): a link that has no timeline now, or trends off, is
-// not found (MD-5).
+// A link that has no timeline now, or trends off, is not found (MD-5).
 export const linkTimeline: ApiHandler = withParams(async (c, deps, p) => {
   const page = feedPageQuery(p, STATUS_LIMIT, MAX_STATUS_LIMIT);
   const credential = optionalCredential(c, deps);
@@ -113,10 +110,8 @@ export const linkTimeline: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(result.items);
 });
 
-// The Link header of a link timeline page (Api::V1::Timelines::BaseController#insert_pagination_headers): next at
-// max_id its oldest status and prev at min_id its newest, on every page that shows a status, keeping only `url` and
-// `limit` as sent (PERMITTED_PARAMS; a nil `limit` dropped, linkCarriesLimit). A page cut at its window or its bytes
-// links on from where it stopped, whatever it shows (Page.cut); an empty page that was not cut has neither end.
+// Api::V1::Timelines::BaseController#insert_pagination_headers, keeping only `url` and `limit` (PERMITTED_PARAMS). A
+// page cut at its window or its bytes links on from where it stopped (Page.cut).
 function linkTimelineLinks(c: ApiContext, p: Params, page: Page<unknown>): void {
   const at = (name: "max_id" | "min_id", id: string) => {
     const target = new URL("/api/v1/timelines/link", c.req.url);

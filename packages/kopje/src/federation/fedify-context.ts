@@ -1,8 +1,5 @@
-// The inline definitions Fedify 2.4.5 writes (@fedify/vocab's compact form: each class's own @context, whatever its
-// values), by name, a name with two definitions listing each: what a Fedify sender's LD-signed body, Kopje's own
-// (federation/ld-sign.ts) among them, may define inline. test/ld-signed-vocabulary.test.ts holds the table to
-// @fedify/vocab. Rule (5) of federation/ld-signed-body.ts reads an LD-signed body only where each inline definition
-// is one of these or of Mastodon's (MASTODON_CONTEXT_TERMS, MASTODON_OLM_TERMS).
+// The inline definitions Fedify 2.4.5 writes (@fedify/vocab's compact form), by name, which rule (5) of
+// federation/ld-signed-body.ts admits alongside Mastodon's.
 export const FEDIFY_CONTEXT_TERMS: Readonly<Record<string, readonly unknown[]>> = {
   Agreement: ["vf:Agreement"],
   ChatMessage: ["http://litepub.social/ns#ChatMessage"],

@@ -16,27 +16,19 @@ export type FollowsPage =
   | {
       status: "ok";
       account: Account;
-      // The account hides its network (R13): the page shows its counts and no list.
+      // R13: counts and no list.
       hidden: boolean;
-      // The members, newest follow first.
       accounts: Account[];
       paging: Paging;
     }
   | { status: "not_found" }
   | { status: "suspended" };
 
-// /@username/followers and /@username/following of a local account, as an anonymous viewer reads them (VIS-4, VIS-8,
-// R13): its accepted follows, newest first, paged both ways by follow id, of the members that are available (an
-// unavailable one, which the API lists redacted, is left out); nothing but the account when it hides its network. A
-// suspended account is gone (410), and another server's account is not found.
+// VIS-4, VIS-8, R13.
 export const webFollowsPage = pageRead<FollowsInput, FollowsPage>((db, input, site) =>
   followsPageWithin(db, input, site, WEB_PAGE_BYTES),
 );
 
-// The read, within `answerBytes` (WEB_PAGE_BYTES; tests pass less to cut pages by bytes). Admission is strict: the
-// frame, the account and one member, each at the account maximum ("Maxima of presented units"), fit WEB_PAGE_BYTES
-// (test/web-follow-lists.test.ts), so every page admits its first member, and a page cut by bytes continues from its
-// last.
 export function followsPageWithin(db: Db, input: FollowsInput, site: Site, answerBytes: number): FollowsPage {
   const { handle, direction, cursor, now } = input;
   const username = localUsername(handle, site.domain);

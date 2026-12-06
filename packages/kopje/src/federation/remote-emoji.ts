@@ -3,18 +3,10 @@ import { MAX_URL_LENGTH } from "../domain/status-text";
 import { MAX_EMOJI_TAGS } from "../platform/stored-bounds";
 import { asArray, isObject, typeIs } from "./json-shapes";
 
-// Emoji tags of a remote object (a Note, a Question, a converted object or an actor), as Mastodon 4.5.11 reads them
-// (ActivityPub::Parser::CustomEmojiParser) and Misskey 2026.10 renders them (ApRendererService#renderEmoji):
-// { type: 'Emoji', name: ':name:', icon: { type: 'Image', url } }. Which of them a snapshot keeps is the Store's to
-// decide (domain/custom-emojis.ts emojiSnapshot). A tag's id, updated and host confer nothing.
-
-// The candidates of an object's `tag`, in order: the first MAX_EMOJI_TAGS Emoji tags are examined (RES-1), and one
-// that does not parse is dropped alone.
-//   - name: a string, every ':' deleted (CustomEmojiParser#shortcode; Misskey's ApNoteService#extractEmojis), within
-//     EMOJI_SHORTCODE.
-//   - icon: an object, or the first of an array (Misskey's toSingle accepts one; its renderer emits an object).
-//   - icon.url: a string, or a Link's href, at most MAX_URL_LENGTH as received (the parse bound), then normalized by
-//     emojiHref: one that does not pass (past EMOJI_URL_LIMIT once normalized, or keeping '"' or '\') is dropped.
+// Emoji tags as Mastodon 4.5.11 reads them (CustomEmojiParser) and Misskey 2026.10 renders them
+// (ApRendererService#renderEmoji); the Store decides which a snapshot keeps. A tag's id, updated and host confer
+// nothing. RES-1: the first MAX_EMOJI_TAGS Emoji tags are examined, and one that does not parse is dropped alone.
+// Misskey's toSingle accepts an icon array (its first).
 export function emojiCandidates(tag: unknown): EmojiCandidate[] {
   const candidates: EmojiCandidate[] = [];
   let examined = 0;

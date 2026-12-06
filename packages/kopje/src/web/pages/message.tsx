@@ -4,17 +4,13 @@ import { Card, LinkButton } from "../components/basics";
 import { type Chrome, Layout, Robots } from "../components/layout";
 import { useUi } from "../ui";
 
-// A page with one message: 404 and 410 of the public pages (the same bytes for every hidden case of a page shape), the
-// sign-in, form and OAuth messages, and the error pages of app.ts, which read nothing of the Store (chrome null).
+// A page with one message; a public page's 404 is the same bytes for every hidden case of a page shape.
 export const MessagePage: FC<{
   chrome: Chrome | null;
   title: string;
-  // A sentence; an account in it is markup (in <strong>).
   message: Child;
   link?: { href: string; text: string } | undefined;
-  // More ways on, after the message (an error page's).
   actions?: Child;
-  // A public page's answer where Mastodon serves its web app's shell (app/public-pages.tsx mastodonShell).
   shell?: boolean;
 }> = ({ chrome, title, message, link, actions, shell = false }) => (
   <Layout title={title} chrome={chrome} head={<Robots shell={shell} paged={false} />}>
@@ -33,9 +29,7 @@ export const MessagePage: FC<{
 
 export type ErrorStatus = 404 | 500 | 503;
 
-// The one error page: the public pages' 404 (with the site's chrome) and app.ts's Store-free 404, 500 and 503 (without
-// it) look the same apart from the chrome's name, whose header and footer give the way on. A 500 or a 503 also offers
-// the same URL again.
+// The public pages' 404 and the Store-free error pages look the same apart from the chrome.
 export const ErrorView: FC<{ chrome: Chrome | null; status: ErrorStatus; shell?: boolean }> = ({
   chrome,
   status,

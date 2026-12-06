@@ -21,8 +21,8 @@ export type InboxDeps = {
   loader: Omit<LoaderDeps, "userAgent">;
 };
 
-// A message that asks for a jobs round (jobsRound in jobs/queue.ts). It carries nothing: the jobs and their progress
-// live in the Store, so a lost or repeated message changes nothing, and it is never retried (RES-5).
+// Carries nothing: the jobs live in the Store, so a lost or repeated message changes nothing, and it is never retried
+// (RES-5).
 export type JobsMessage = { kind: "inbound-jobs" };
 
 export async function ringDeliveries(queue: Queue): Promise<void> {
@@ -46,8 +46,7 @@ export async function requestInboundJobs(queue: Queue, delaySeconds?: number): P
   }
 }
 
-// A personal inbox of nobody is refused before anything is spooled (inbox-request.ts), when the env spools inbox
-// requests (app.ts). If the Store cannot answer, the request passes, to be spooled and checked again on replay.
+// If the Store cannot answer, the request passes, to be spooled and checked again on replay.
 export async function precheckInbox(
   env: Env,
   deps: Pick<InboxDeps, "build" | "store">,
@@ -65,12 +64,7 @@ export async function precheckInbox(
   });
 }
 
-// Inbox processing, shared by the endpoint ('live') and spool replay ('replay'). One Store read (inboxGate) comes
-// before anything is verified or fetched, and prepares the first fetch when one follows; receiveActivity is the only
-// other call in the common case, and prepares the fetch of a document it needs. A maintenance
-// refusal surfaces as StoreUnavailableError (the endpoint spools, replay requeues). A remaining job is handed to the
-// Queue ('send'), or only reported in the outcome's jobsPending ('report': the Queue consumer runs one jobs round for
-// its whole batch).
+// A maintenance refusal surfaces as StoreUnavailableError (the endpoint spools, replay requeues).
 export async function processInbox(
   env: Env,
   deps: InboxDeps,
@@ -97,12 +91,9 @@ export async function processInbox(
     fetches: fetchesFirst(parsed),
     target: parsed.ok ? parsed.target : null,
   });
-  // Before any loader or fetch: a Store that refuses writes (an unpublished import, maintenance) holds the request as
-  // in maintenance, so nothing is signed with a local key for it (OPS-8). receiveActivity is admitted again in its own
-  // transaction. A request to another host than the domain is refused here (WEB-6: the endpoint decides the host, and
-  // a spooled request keeps the URL it was sent to). The precedence differs by mode: live, another host (421), an
-  // unknown inbox (404, ID-5) and setup (503) come before the refusal, which spools; replay holds the request (requeues)
-  // while writes are refused or the domain is unset, and only then drops one for another host or an unknown inbox.
+  // OPS-8: a Store that refuses writes holds the request before any loader or fetch, so nothing is signed with a local
+  // key for it. WEB-6, ID-5: live answers another host (421), an unknown inbox (404) and setup (503) before the
+  // refusal; replay requeues while writes are refused or the domain is unset, and only then drops.
   const otherHost = gate.domain !== null && offDomain(request, gate.domain) !== null;
   if (mode === "replay") {
     if (gate.refused !== null) {
@@ -159,20 +150,18 @@ export async function processInbox(
     console.log({ event: "kopje.inbox.refused", status: outcome.status, reason: outcome.reason });
   }
   if (outcome.delivers === true) {
-    // The deliveries are durable in the Store: if this ring is lost, the delivery cron sends them.
+    // Durable in the Store: if this ring is lost, the delivery cron sends them.
     await ringDeliveries(env.QUEUE);
   }
   if (outcome.jobsPending === true && nudge === "send") {
-    // The jobs are durable in the Store: if this send fails, cron continues them.
+    // Durable in the Store: if this send fails, cron continues them.
     await requestInboundJobs(env.QUEUE);
   }
   return outcome;
 }
 
-// Durable Object code rolls out eventually consistently, so during a deploy this Worker can reach a Store of the
-// previous build, which has no inboxGate: the runtime refuses the call with a TypeError that callStore does not
-// classify. Only when the Store then answers another build is that a version mismatch (spooled, or requeued on
-// replay). Any other unclassified failure, a defect of this build included, is rethrown unchanged.
+// Durable Object code rolls out eventually consistently, so a deploy can reach a previous-build Store without
+// inboxGate (a TypeError callStore does not classify); only a Store answering another build is a version mismatch.
 async function readInboxGate(
   store: () => StoreStub,
   build: string,
@@ -188,7 +177,6 @@ async function readInboxGate(
     try {
       answered = (await callStore(() => store().version(build))).build;
     } catch (versionError) {
-      // A Store that cannot answer now is in maintenance, as for any call; anything else leaves the original error.
       throw versionError instanceof StoreUnavailableError ? versionError : error;
     }
     throw answered !== build ? new StoreUnavailableError("version-mismatch") : error;

@@ -48,49 +48,27 @@ import {
   refusedStatus,
 } from "./params";
 
-// /api/v1/media and /api/v2/media: upload, read and describe own unattached media.
-//
-// Accepted: JPEG, PNG, GIF, WebP and AVIF, by their signature (MEDIA-4), up to 16 MB and IMAGE_MATRIX_LIMIT pixels
-// (RES-1). Each is re-encoded through Images (EXIF and location removed, long edge capped, a preview made) and only the
-// re-encoded files are served; when re-encoding fails the upload is refused and nothing is served (MEDIA-3). The
-// preview's blurhash comes from Images' RGBA output of it (platform/images.ts processImage), given up RGBA_CALL_MS
-// after it starts or UPLOAD_SAVE_RESERVE_MS before the writer deadline, whichever is first: it delays the save by at
-// most RGBA_CALL_MS, and when it fails or is given up the upload is kept without one (docs/mastodon-deviations.md,
-// "Media").
-// Video and audio are refused with 422: the Images binding transforms images only, and serving an un-transcoded
-// container would publish its metadata (location included) as uploaded.
-//
-// Upload order: the Store reserves the row (authorization, the 30-attempts-per-30-minutes budget, and a check of the
-// monthly Images budgets, RES-6) before the body is read, and revalidates it and charges the budgets right before
-// Images is called (domain/media.ts), so an unauthenticated, over-budget or expired request costs no transformation. Processing is synchronous, so v2 answers 200 like v1 (Mastodon answers 200 when
-// processing finished in the request).
+// /api/v1/media and /api/v2/media: upload, read and describe own unattached images (MEDIA-3, MEDIA-4, RES-1, RES-6;
+// docs/mastodon-deviations.md, "Media"). Video and audio go to media-av.ts: the Images binding transforms images only.
+// Processing is synchronous, so v2 answers 200 like v1, as Mastodon does when processing finished in the request.
 
-// The file plus the form's other fields (description, focus, and a thumbnail, which counts toward this bound and is
-// refused): a description of MAX_MEDIA_DESCRIPTION_LENGTH four-byte code points (40,000 bytes) with its part headers
-// fits beside a file at IMAGE_SIZE_LIMIT.
+// Room for a description of MAX_MEDIA_DESCRIPTION_LENGTH four-byte code points and its part headers.
 export const MEDIA_BODY_LIMIT = IMAGE_SIZE_LIMIT + 64 * 1024;
 
 export const THUMBNAIL_MUST_BE_BLANK = "Validation failed: Thumbnail must be blank";
-// A video's or audio file's thumbnail that is not an image by its signature, or that is text (#1828 PR6 D-1, D-3).
+// Not an image by its signature, or text.
 export const THUMBNAIL_INVALID_TYPE = "Validation failed: Thumbnail content type is invalid";
-// Paperclip's less_than message for a thumbnail past IMAGE_SIZE_LIMIT (D-1: IMAGE_SIZE_LIMIT itself is taken).
+// Paperclip's less_than message (IMAGE_SIZE_LIMIT itself is taken).
 export const THUMBNAIL_TOO_LARGE = "Validation failed: Thumbnail file size must be less than 16 MB";
 export const RECEIVE_TOO_LONG = "Media processing took too long to receive. Try again.";
 export const UNAVAILABLE = "Media processing is unavailable. Try again later.";
 
-// MediaAttachment validates `thumbnail, absence: true` unless the media is audio or video (Mastodon v4.7.5
-// app/models/media_attachment.rb:195): an image refuses any thumbnail; a video or audio file takes an image, made by
-// Images as an image upload is (#1828 PR6, D26: makeThumbnail). Sent: any file part, or non-empty text (a data URI is
-// assigned through Paperclip's DataUriAdapter; other text has no handler and answers 500 there, 422 here: D-3). Empty
-// text is absent, and so is JSON null, which on a video or audio file removes its thumbnail (removal).
+// Mastodon v4.7.5 app/models/media_attachment.rb:195: an image refuses any thumbnail, a video or audio file takes one.
+// A data URI goes through Paperclip's DataUriAdapter; other text answers 500 there, 422 here.
 export function thumbnailSent(value: string | File | undefined): value is string | File {
   return value !== undefined && value !== "";
 }
 
-// The validation error of an upload or update form: the description first, then the thumbnail (read only when the
-// description passes). `playable`: the form's file is video or audio (mastodon/media-av.ts), whose thumbnail file is
-// judged by its bytes (thumbnailFileProblem) and whose text thumbnail is refused (D-3); any other file's thumbnail
-// must be blank.
 export function mediaProblem(params: Params, description: string | undefined, playable = false): string | undefined {
   const thumbnail = params.file("thumbnail") ?? params.get("thumbnail");
   const problem = !thumbnailSent(thumbnail)
@@ -103,8 +81,7 @@ export function mediaProblem(params: Params, description: string | undefined, pl
   return descriptionProblem(description) ?? problem;
 }
 
-// A video's or audio file's thumbnail file of `size` bytes whose first bytes are `head`: past IMAGE_SIZE_LIMIT, or no
-// image type by its first SIGNATURE_BYTES (MEDIA-4), refused before anything is reserved or charged.
+// Refused before anything is reserved or charged (MEDIA-4).
 export function thumbnailFileProblem(size: number, head: Uint8Array): string | undefined {
   if (size > IMAGE_SIZE_LIMIT) {
     return THUMBNAIL_TOO_LARGE;
@@ -112,8 +89,7 @@ export function thumbnailFileProblem(size: number, head: Uint8Array): string | u
   return sniffImageType(head.subarray(0, SIGNATURE_BYTES)) === null ? THUMBNAIL_INVALID_TYPE : undefined;
 }
 
-// PUT /api/v1/media/:id may carry a thumbnail of up to IMAGE_SIZE_LIMIT, and nothing else past main's bound: the text
-// limit and one part's headers (`outside`, params.ts readParams), so the allowance holds the thumbnail alone (RES-1).
+// RES-1: the allowance past main's bound holds the thumbnail alone.
 const THUMBNAIL_FILE: FileRule = {
   names: ["thumbnail"],
   maxBytes: IMAGE_SIZE_LIMIT,
@@ -123,15 +99,12 @@ const THUMBNAIL_FILE: FileRule = {
 export const TOO_LARGE = "Validation failed: File file size must be less than 16 MB";
 export const INVALID_TYPE = "Validation failed: File content type is invalid";
 export const FILE_BLANK = "Validation failed: File can't be blank";
-// The message of an image past IMAGE_MATRIX_LIMIT pixels, without its attribute.
 export const PIXELS_PROBLEM = `dimensions exceed ${IMAGE_MATRIX_LIMIT} pixels`;
 
 function mediaId(c: ApiContext): string {
   return c.req.param("id") ?? "";
 }
 
-// Whether `text` has more than `max` characters (code points): by its length when that settles it (a code point is one
-// or two UTF-16 code units), else counting no further than max + 1.
 function exceedsCharacters(text: string, max: number): boolean {
   if (text.length <= max) {
     return false;
@@ -139,30 +112,22 @@ function exceedsCharacters(text: string, max: number): boolean {
   return text.length > 2 * max || yieldsMoreThan(text, max);
 }
 
-// A local description is at most MAX_MEDIA_DESCRIPTION_LENGTH code points (MediaAttachment::MAX_DESCRIPTION_LENGTH),
-// the bound its stored value is cut at, so storedMediaDescription never shortens one this accepts.
+// MediaAttachment::MAX_DESCRIPTION_LENGTH, so storedMediaDescription never shortens one this accepts.
 export function descriptionProblem(description: string | undefined): string | undefined {
   return description !== undefined && exceedsCharacters(description, MAX_MEDIA_DESCRIPTION_LENGTH)
     ? `Validation failed: Description is too long (maximum is ${MAX_MEDIA_DESCRIPTION_LENGTH} characters)`
     : undefined;
 }
 
-// Each text field of the upload form is bounded on its own, and so is their number, so a small image cannot carry
-// megabytes of text into later processing (RES-1): the description by its own rule (descriptionProblem, which reads a
-// longer one by its length and counts no further than one code point past the limit), so every description too long
-// gets the description's message whatever its plane; the others at the longest valid description's UTF-16 length.
+// RES-1: each text field and their number are bounded, so a small image cannot carry megabytes of text.
 export const MAX_FIELD_LENGTH = 2 * MAX_MEDIA_DESCRIPTION_LENGTH;
 const MAX_FIELDS = 16;
 
-// `status`: a request the parameter parsers refuse (params.ts), else the form's 422.
 type MediaForm = { file: Uint8Array; params: Params } | { error: string; status?: 400 | 413 };
 
-// The file parameters of an upload form, with readParams' query merge (a declared name's body value wins).
 const UPLOAD_FILES = ["file", "thumbnail"];
 
-// The multipart body, bounded before it is parsed (RES-1). Only `file` and `thumbnail` are read as files.
-// Reads the body within `ms` of wall time (the reservation's deadline): a client that sends its body slowly cannot
-// keep a reservation open past it.
+// RES-1: read within the reservation's deadline, so a slow body cannot keep it open past it.
 async function readWithin(request: Request, ms: number): Promise<Uint8Array | "too-large" | "expired"> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const expired = new Promise<"expired">((resolve) => {
@@ -195,13 +160,13 @@ async function readMediaForm(request: Request, ms: number): Promise<MediaForm> {
   }
   let form: Params;
   try {
-    // Rails' last-part rule (params.ts): of repeated `file` or `thumbnail` parts, text or file, the last is read.
+    // Rails' last-part rule (params.ts).
     form = await parseBody(contentType, body, { names: UPLOAD_FILES, maxBytes: IMAGE_SIZE_LIMIT });
   } catch (error) {
     const status = refusedStatus(error);
     return status === undefined ? { error: FILE_BLANK } : refusedForm(status);
   }
-  // The query is refused before the file part, as Rack reads it first.
+  // Rack reads the query first.
   const query = readQuery(request);
   if (!query.ok) {
     return refusedForm(query.status);
@@ -214,11 +179,6 @@ async function readMediaForm(request: Request, ms: number): Promise<MediaForm> {
   return "error" in params ? params : { file: new Uint8Array(await file.arrayBuffer()), params };
 }
 
-// The upload form's parameters: `form` (the body's parts; on the video or audio path its text parts and a zero-byte
-// stand-in for each file, mastodon/media-av.ts) with the parsed `query` merged, and the form's bounds checked. The
-// bounds hold for what is sent: body fields and query parameters together, each text pair as sent (Params#sent: also
-// one a later pair or the query replaced, whatever it nested under). A thumbnail is only checked for presence and
-// refused, and a description is judged by its own rule, so neither length is bounded here (the body's is).
 export function uploadParams(query: Params, form: Params): Params | { error: string } {
   const params = form.withQuery(query, UPLOAD_FILES);
   const long = ([key, value]: ParamEntry) =>
@@ -229,11 +189,8 @@ export function uploadParams(query: Params, form: Params): Params | { error: str
   return params;
 }
 
-// `problem`: which validation error a 422 is, for a caller that names its own attribute (profile images,
-// mastodon/accounts.ts storeProfileImages).
 export type Failure = { status: number; error: string; problem?: "content_type" | "pixels" | "expired" };
 
-// What the pipeline reads of the request context: the bindings (the form is read from the request passed apart).
 export type UploadContext = { env: Env };
 
 const PROCESSING_FAILURES: Record<"unsupported" | "too_large" | "quota" | "failed", Failure> = {
@@ -251,9 +208,6 @@ export function budgetRefusal(scope: "account" | "instance"): Failure {
 
 export type UploadOutcome = { ok: true; media: MediaAttachment } | ({ ok: false } & Failure);
 
-// A reservation (domain/media.ts reserveMedia): the row's id and file token, the writer deadline, and the budgets and
-// credential every later Store call of the upload takes. `imagesRefusal`: on the active path (reserved with
-// `avCandidate`, uploads active), the Images budget an image would be refused for, or null; absent otherwise.
 export type Upload = {
   id: string;
   token: string;
@@ -263,9 +217,6 @@ export type Upload = {
   imagesRefusal?: "account" | "instance" | null;
 };
 
-// `avCandidate`: the media upload route's, with the processor bound and a positive upload budget (mastodon/media-av.ts);
-// profile images and emoji reserve without it, as before #1828. `thumbnailFor`: the staging video or audio upload a
-// thumbnail is made for (makeThumbnail), whose attempt it shares; one no longer staging answers the staging exit's 503.
 export async function reserve(
   c: UploadContext,
   deps: ApiDeps,
@@ -274,7 +225,6 @@ export async function reserve(
 ): Promise<{ ok: true; upload: Upload } | ({ ok: false } & Failure)> {
   const token = deps.randomToken();
   const config = readConfig(c.env);
-  // The app answers 503 before any route when the env is invalid, so this is the validated value.
   const monthlyTransforms = config.ok
     ? { instance: config.config.IMAGES_MONTHLY_TRANSFORMS, account: accountMonthlyTransforms(config.config) }
     : { instance: 0, account: 0 };
@@ -294,7 +244,6 @@ export async function reserve(
     return { ok: false, status: 503, error: RECEIVE_TOO_LONG };
   }
   if (reserved.status === "retry") {
-    // The file token is taken (domain/media.ts mediaTokenTaken): nothing was reserved; the client may send it again.
     return { ok: false, status: 503, error: "The upload could not be reserved; try again" };
   }
   if (reserved.status !== "ok") {
@@ -312,9 +261,6 @@ export async function reserve(
   };
 }
 
-// The image pipeline of POST /api/v{1,2}/media for a reserved upload: read the form of `request` (the request itself,
-// or the same body replayed, mastodon/media-av.ts), check its description and thumbnail, transform, write, complete; a
-// failure abandons the reservation.
 export async function receiveImageUpload(
   c: UploadContext,
   deps: ApiDeps,
@@ -335,9 +281,7 @@ export async function receiveImageUpload(
   return { ok: true, media: outcome };
 }
 
-// What the upload keeps of its writer deadline after the preview's RGBA output: the deadline check, the three R2 puts
-// (the original, at most IMAGE_SIZE_LIMIT, and both outputs) and up to two completeMedia calls must all finish before
-// it, or the upload answers 422 although only its blurhash was late.
+// Kept after the RGBA output for the deadline check, three R2 puts and two completeMedia calls.
 export const UPLOAD_SAVE_RESERVE_MS = 60_000;
 
 export const EXPIRED_MESSAGE = "Validation failed: The upload expired";
@@ -353,7 +297,6 @@ async function processUpload(
   if ("error" in form) {
     return { status: form.status ?? 422, error: form.error };
   }
-  // Checked once the form is read and before any transformation is spent.
   const problem = mediaProblem(form.params, form.params.get("description"));
   if (problem !== undefined) {
     return { status: 422, error: problem };
@@ -364,9 +307,6 @@ async function processUpload(
   });
 }
 
-// A guard giving up the work it runs at `end` on the request's clock (deps.now, its waits deps.wait when set, as the
-// upload route's are): not started at or past it, rejected with DeadlinePassed when `end` comes first, and its result
-// not used when it arrives at or past `end` (platform/deadline.ts inTime).
 function deadlineGuard(deps: Pick<ApiDeps, "now" | "wait">, end: number): CallGuard {
   return async (work) => {
     if (deps.now() >= end) {
@@ -399,12 +339,6 @@ function deadlineGuard(deps: Pick<ApiDeps, "now" | "wait">, end: number): CallGu
   };
 }
 
-// The transformation of a reserved upload's bytes: the Store revalidates the reservation and charges the
-// transformations, Images re-encodes, R2 keeps the original and the served files, and the Store completes the row.
-// With `end` (a thumbnail made during a video or audio upload's staging, makeThumbnail), each step starts only before
-// it (DeadlinePassed otherwise) and every Images call and read is given up at it (ProcessOptions guard); a step already
-// started runs to its own end, so the caller's cleanup waits for this to settle. With `role` (an avatar or header,
-// storeProfileImage), the full image takes its role's shape (processImage); an attachment and a thumbnail have none.
 async function transformReserved(
   c: UploadContext,
   deps: ApiDeps,
@@ -416,7 +350,6 @@ async function transformReserved(
   const { id, token, credential } = upload;
   const begin = <T>(step: () => Promise<T>): Promise<T> =>
     deps.now() >= end ? Promise.reject(new DeadlinePassed()) : step();
-  // The Store revalidates the reservation with the time now and charges the transformations to this month.
   const started = authorized(
     await begin(() =>
       storeCall(c, deps, (s, b) =>
@@ -441,7 +374,6 @@ async function transformReserved(
       blurhash: {
         end: Math.min(end, upload.deadline - UPLOAD_SAVE_RESERVE_MS),
         now: deps.now,
-        // The RGBA output is given up on the route's clock too, at its own shorter end.
         ...(end === Infinity ? {} : { guard: (until: number) => deadlineGuard(deps, until) }),
       },
       ...(end === Infinity ? {} : { guard }),
@@ -459,8 +391,7 @@ async function transformReserved(
   if (processed.image.blurhash === null) {
     console.warn({ event: "kopje.media.no_blurhash" });
   }
-  // The writer deadline fences the sweep: no write starts after it, and the Store refuses to complete after it, so a
-  // reservation the sweep may delete has no writer left (domain/media.ts).
+  // The writer deadline fences the sweep: no write starts after it (domain/media.ts).
   if (deps.now() >= upload.deadline) {
     return EXPIRED;
   }
@@ -488,8 +419,7 @@ async function transformReserved(
   try {
     media = await complete();
   } catch (error) {
-    // The completion may have committed and only its answer been lost: completing again is idempotent and answers
-    // with the media if it did.
+    // The completion may have committed with its answer lost: completing again is idempotent.
     if (error instanceof HTTPException) {
       throw error;
     }
@@ -498,11 +428,8 @@ async function transformReserved(
   return media ?? EXPIRED;
 }
 
-// A completed upload that is to become an avatar or header (`kind`, the shape processImage gives it), made from bytes
-// the caller has read and checked. The
-// helper owns the reservation until it answers ok, and discards it on any failure, thrown errors and a lost completion
-// answer included (discard). After ok the caller owns the upload until the Store applies it, and discards it if that
-// does not commit.
+// Owns the reservation until it answers ok and discards it on any failure; after ok the caller discards it if the
+// Store's apply does not commit.
 export async function storeProfileImage(
   c: UploadContext,
   deps: ApiDeps,
@@ -531,15 +458,8 @@ export async function storeProfileImage(
 
 export type ProfileUpload = Pick<Upload, "id" | "token" | "credential">;
 
-// A video's or audio file's custom thumbnail (#1828 PR6, D26): an image upload of the owner's, made from bytes the
-// caller has read and judged (thumbnailFileProblem) by the image pipeline, as storeProfileImage makes an avatar, and
-// linked afterwards as the upload's current thumbnail (domain/media-processing.ts queueNormalize on POST,
-// updateOwnerMedia on PUT). `parent` (POST): the staging upload it is made for, whose attempt it shares (reserveMedia's
-// thumbnailFor; fork h); without it (PUT) the reservation counts an attempt (D-4). `end` (POST): no step starts at or
-// past it, and every Images call and read gives up at it (transformReserved), so the making settles by `end` but for
-// a step already started (an R2 put, the completion). The helper owns the reservation until it answers ok and discards
-// it on any failure, a throw included, once its own writes have settled; after ok the caller owns the completed upload
-// and discards it (discard, `doom`) if no link commits.
+// Owns the reservation until it answers ok, discarding it on any failure once its own writes settle; after ok the
+// caller dooms it if no link commits.
 export async function storeThumbnail(
   c: UploadContext & AfterResponse,
   deps: ApiDeps,
@@ -559,7 +479,6 @@ export async function storeThumbnail(
   try {
     outcome = await transformReserved(c, deps, upload, bytes, { description: "", focus: undefined }, { end });
   } catch (error) {
-    // A completion that committed with both its replies lost is doomed here (discard): the sweep takes its files now.
     await discard(c, deps, upload);
     sweepSoon(c, deps);
     throw error;
@@ -571,7 +490,6 @@ export async function storeThumbnail(
   return { ok: true, upload };
 }
 
-// A failure of the image pipeline as a thumbnail's: its validation errors name the thumbnail (Paperclip's attribute).
 function thumbnailFailure(failure: Failure): Failure {
   switch (failure.problem) {
     case "content_type":
@@ -583,8 +501,7 @@ function thumbnailFailure(failure: Failure): Failure {
   }
 }
 
-// The original is kept (private, for backups) next to the served files. Keys come from the Store's id and token only.
-// Every write settles before this returns, so cleanup after a failure never races a write still in flight.
+// Every write settles before this returns, so cleanup after a failure never races a write in flight.
 export async function writeFiles(
   bucket: R2Bucket,
   id: string,
@@ -603,14 +520,8 @@ export async function writeFiles(
   }
 }
 
-// A failed or unused upload. The Store decides first: it dooms a reservation that never completed (its writer, this
-// request, has settled every write), or keeps an upload whose completion committed although its answer was lost. A
-// kept upload stays for POST /api/v{1,2}/media (`keep`: an unattached upload the client may still find, swept after
-// its grace period), and is doomed as DELETE /api/v1/media/:id dooms one for a profile image (`doom`: nobody else can
-// use it), the sweep deleting its objects. Only a doomed or
-// vanished reservation's objects are deleted here. If the Store cannot be asked, the objects stay for the sweep, which
-// deletes them with the reservation once its writer deadline has passed, or with a completed upload once its grace
-// period has (DETACHED_GRACE_MS).
+// The Store decides first: it dooms a reservation that never completed, or keeps one whose completion committed with
+// its answer lost. Only doomed or vanished objects are deleted here; the sweep takes the rest.
 export async function discard(
   c: UploadContext,
   deps: ApiDeps,
@@ -635,8 +546,6 @@ export async function discard(
   }
 }
 
-// The cleanup of a profile request that did not commit: each upload it owns is discarded in turn, then a sweep runs
-// after the response, so what was discarded, here or by storeProfileImage, goes now rather than at the next cron.
 export async function discardProfileUploads(
   c: UploadContext & AfterResponse,
   deps: ApiDeps,
@@ -648,11 +557,10 @@ export async function discardProfileUploads(
   sweepSoon(c, deps);
 }
 
-// An unfinished upload's processing failed, or passed its deadline (MediaController#check_processing).
+// MediaController#check_processing.
 const PROCESSING_ERROR = "Error processing thumbnail for uploaded media";
 
-// The owner's answer for an upload (domain/media-processing.ts OwnerMedia): 200, 206 while processing (Mastodon's
-// status_code_for_media_attachment), 422 once failed, 404 otherwise.
+// 206 while processing: Mastodon's status_code_for_media_attachment.
 function ownerAnswer(c: ApiContext, outcome: OwnerMedia): Response {
   switch (outcome.status) {
     case "ok":
@@ -666,18 +574,13 @@ function ownerAnswer(c: ApiContext, outcome: OwnerMedia): Response {
   }
 }
 
-// GET /api/v1/media/:id.
 export const getMedia: ApiHandler = async (c, deps) => {
   const credential = userCredential(c, deps);
   return ownerAnswer(c, authorized(await storeCall(c, deps, (s, b) => s.getMedia(b, { credential, id: mediaId(c) }))));
 };
 
-// PUT and PATCH /api/v1/media/:id: description and focus of own unattached media, also while it is processing.
-// Attached media is described through media_attributes[] of a status edit, as in Mastodon. A multipart body may carry
-// a thumbnail of up to IMAGE_SIZE_LIMIT (THUMBNAIL_FILE), so its token is checked before the body is read (an invalid
-// token reads no 17.8 MB body), as credentialsUpdate does (accounts.ts). A request with a thumbnail, or one removing it
-// (updateThumbnail), takes its own order; any other is answered as before #1828 PR6. An unreadable body is answered
-// after the token is checked again with the time then (withParams): it may have expired while the body arrived.
+// The token is checked before the body is read (a thumbnail may make it IMAGE_SIZE_LIMIT), as credentialsUpdate does,
+// and again for an unreadable body.
 export const updateMedia: ApiHandler = async (c, deps) => {
   if (mediaTypeOf(c.req.header("content-type")) === "multipart/form-data") {
     const value = authCredential(c, deps);
@@ -695,14 +598,12 @@ const updateWithParams = withParams(
     if (p.sentNull("thumbnail")) {
       return updateThumbnail(c, deps, p, null);
     }
-    // Any thumbnail left is absent or empty, so the description is the form's only problem.
     const description = p.get("description");
     const credential = userCredential(c, deps);
     const problem = descriptionProblem(description);
     if (problem !== undefined) {
-      // MediaController#set_media_attachment finds the media (404) before update! validates it (422): a read, so it is
-      // answered in readonly maintenance too, as an edit's target is (statuses.ts editTarget). The form's problem is
-      // answered before the upload's own state, a failed one's included (Mastodon checks the processing first).
+      // MediaController#set_media_attachment finds the media (404) before update! validates it (422): a read, answered
+      // in readonly maintenance too.
       const found = authorized(await storeCall(c, deps, (s, b) => s.getMedia(b, { credential, id: mediaId(c) })));
       return found.status === "not_found" ? recordNotFound() : mastodonError(422, problem);
     }
@@ -711,7 +612,6 @@ const updateWithParams = withParams(
       await storeCall(c, deps, (s, b) => s.updateMedia(b, { credential, id: mediaId(c), changes })),
     );
     if (outcome.status === "blank" || outcome.status === "gone") {
-      // Answers to a thumbnail, which this branch does not send.
       throw new Error("updateMedia answered a thumbnail that was not sent");
     }
     return ownerAnswer(c, outcome);
@@ -719,9 +619,7 @@ const updateWithParams = withParams(
   { files: THUMBNAIL_FILE },
 );
 
-// A Store reply not received: thrown other than as an HTTP answer of the Store's (an authorization refusal) or as the
-// Store's unavailability (maintenance, an overloaded object), both passed on. A retryable transport error is a reply
-// lost too: the call may have reached the object and committed (Durable Objects' retryable errors).
+// A Store reply not received: a retryable transport error is one too, since the call may have committed.
 const LOST: unique symbol = Symbol("lost");
 
 function transportLost(error: StoreUnavailableError): boolean {
@@ -741,17 +639,9 @@ async function replyOf<T>(call: () => Promise<T>): Promise<T | typeof LOST> {
   }
 }
 
-// A PUT or PATCH with a thumbnail (`thumbnail`: a file, or text that is not empty) or removing it (null: JSON null,
-// or the key sent without a value), in Kopje's order (#1828 PR6 plan, "PUT order"; docs/mastodon-deviations.md): the
-// upload found (404), the description, the thumbnail judged against the upload's type (an image's must be blank; a
-// video's or audio file's text is refused, D-3, and its file by size and signature), then a failed upload's 422, all
-// before anything is charged. Mastodon v4.7.5's MediaController#update answers a failed upload's 422
-// (check_processing) before `update!` validates the thumbnail (app/models/media_attachment.rb:195). Then the
-// thumbnail is made (storeThumbnail: one attempt and the Images budgets, D-4) and linked by updateOwnerMedia, its
-// link repeated once when the reply is lost (the Store keys it on the thumbnail, so a repeat after a later link
-// changes nothing); a removal is sent once, a lost reply answered 503, so it never retires a thumbnail linked after it
-// (fork g). A thumbnail no link commits is discarded, its attempt and charge kept (fork i), and the sweep run after the
-// response also releases a replaced thumbnail's served files.
+// Kopje's order (docs/mastodon-deviations.md); Mastodon v4.7.5 answers a failed upload's 422 before it validates the
+// thumbnail. A lost link reply is repeated once (keyed on the thumbnail); a removal is sent once and a lost reply
+// answers 503, so it never retires a thumbnail linked after it.
 async function updateThumbnail(
   c: ApiContext,
   deps: ApiDeps,
@@ -793,8 +683,7 @@ async function updateThumbnail(
     throw new Error("a text thumbnail is refused above");
   }
   if (thumbnail === null) {
-    // A removal that failed in any way may have committed (a lost reply, an overloaded object's error after it): the
-    // sweep runs whatever the outcome.
+    // A failed removal may have committed: the sweep runs whatever the outcome.
     try {
       const removed = await replyOf(update(null));
       return removed === LOST ? mastodonError(503, UNAVAILABLE) : updatedAnswer(c, authorized(removed));
@@ -813,7 +702,6 @@ async function updateThumbnail(
     if (linked === LOST) {
       linked = await replyOf(update(link));
     }
-    // An authorization refusal is thrown here too, so it takes the same cleanup.
     outcome = linked === LOST ? LOST : authorized(linked);
   } catch (error) {
     await discard(c, deps, made.upload);
@@ -821,15 +709,12 @@ async function updateThumbnail(
     throw error;
   }
   if (outcome === LOST || (outcome.status !== "ok" && outcome.status !== "processing")) {
-    // Only an unlinked thumbnail is doomed (a committed link makes it no upload of the owner's, discard).
     await discard(c, deps, made.upload);
   }
   sweepSoon(c, deps);
   return outcome === LOST ? mastodonError(503, UNAVAILABLE) : updatedAnswer(c, outcome);
 }
 
-// updateOwnerMedia's answer to a request with a thumbnail: the owner's view, or `blank` as Mastodon's validation, or
-// `gone` for a thumbnail that is no longer linkable (a repeat after a later link), which the client may send again.
 function updatedAnswer(c: ApiContext, outcome: UpdatedMedia): Response {
   switch (outcome.status) {
     case "blank":
@@ -841,8 +726,7 @@ function updatedAnswer(c: ApiContext, outcome: UpdatedMedia): Response {
   }
 }
 
-// DELETE /api/v1/media/:id: own unattached media, an upload still processing or failed included (S11); the sweep
-// deletes its R2 objects after the response.
+// S11: an upload still processing or failed included.
 export const deleteMedia: ApiHandler = async (c, deps) => {
   const credential = userCredential(c, deps);
   const outcome = authorized(await storeCall(c, deps, (s, b) => s.deleteMedia(b, { credential, id: mediaId(c) })));
@@ -858,11 +742,7 @@ export const deleteMedia: ApiHandler = async (c, deps) => {
 
 export type SweepDeps = { build: (env: Env) => string; store: StoreResolver };
 
-// Deletes doomed uploads: their R2 objects first, then their rows, one bounded batch (domain/media.ts). Returns how
-// many rows were deleted. In maintenance the Store refuses and the sweep waits for the next run. Then the release
-// (domain/media-thumbnails.ts): one bounded batch of retired thumbnails, their served files deleted, never their
-// originals, then marked released; a lost mark is redone by the next run, which deletes absent keys. Each runs whether
-// the other failed: the batch's failure is thrown after the release, and the release's is logged on its own.
+// Each pass runs whether the other failed; a lost release mark is redone by the next run, which deletes absent keys.
 export async function sweepMedia(env: Env, deps: SweepDeps): Promise<number> {
   const store = deps.store(env);
   const build = deps.build(env);
@@ -897,8 +777,6 @@ export async function sweepMedia(env: Env, deps: SweepDeps): Promise<number> {
   }
 }
 
-// Runs a sweep after the response (delete_media, a deleted upload or profile image), so the files go now rather than
-// at the next cron.
 export function sweepSoon(c: AfterResponse, deps: SweepDeps): void {
   afterResponse(
     c,
@@ -908,9 +786,7 @@ export function sweepSoon(c: AfterResponse, deps: SweepDeps): void {
   );
 }
 
-// Deletes the R2 keys of tombstones that fell due (domain/media.ts), one bounded batch per run (the cron), then the
-// tombstones. Nothing else: an object is never deleted because no row names it. In maintenance, a dump or an import the
-// Store refuses and the run waits. Returns how many tombstones were handled.
+// An object is never deleted because no row names it.
 export async function reconcileMedia(env: Env, deps: SweepDeps): Promise<number> {
   const store = deps.store(env);
   const build = deps.build(env);

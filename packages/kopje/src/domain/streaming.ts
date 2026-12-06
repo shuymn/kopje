@@ -17,57 +17,13 @@ import { presentStatus } from "./status-presenter";
 import { journalFull, QUIET_EDIT_SUBJECT } from "./stream-journal";
 import { homeStatus, listStatus, ownListStatus, type PublicFeed, publicStatus, tagStatus } from "./timelines";
 
-// The streaming API's operations on the Store's data (Mastodon 4.5's streaming server; the sockets themselves are
-// src/stream-hub.ts's). A write records what a stream may carry in the journal (stream_events, by a trigger of
-// migration 0026_streaming, ids only), and a turn of the hub makes each message later, one unit at a time:
-//
-//   R33 (stream membership): a message (event e, subject x) reaches a subscription (viewer V, stream k) only if the
-//   reference for (e, k) returns x to V in the transaction that makes the message, which also authorizes V's tokens
-//   and checks k's scope; the payload is that reference's presentation for V. The references:
-//     - `notification` on `user` (with a notification scope) and `user:notification`: V's notification list
-//       positioned at x (streamedNotification in notifications.ts: R15, unfiltered, kept);
-//     - `update` on `user`: home positioned at x (homeStatus in timelines.ts), for a status published within 6 hours
-//       of its arrival (Mastodon's real-time window, real-time-window.ts);
-//     - `status.update` on `user`: home positioned at x or, with a notification scope, the mention reference (V's
-//       notification read restricted to V's mention of x: mentionedStatus in notifications.ts); on
-//       `user:notification`, the mention reference alone;
-//     - `update` and `status.update` on `list:<id>`: the list's read positioned at x, which includes that the list is
-//       V's (listStatus in timelines.ts), with the same real-time window for `update`;
-//     - `update` and `status.update` on `public[:local|:remote][:media]` and `hashtag[:local]:<tag>`: the public or the
-//       hashtag's timeline positioned at x (publicStatus and tagStatus in timelines.ts: public statuses, not boosts,
-//       on `public*` not replies to others, of authors V neither blocks, mutes nor domain-blocks and who do not block
-//       V), with the same real-time window for `update`, less a status that mentions an account V blocks or mutes
-//       (Mastodon's streaming server filters these per connection; mentionsFilteredFor in audience.ts);
-//     - `conversation` on `direct`: the conversation relation, V's row x, presented as the list presents it
-//       (streamedConversation in conversations.ts, R25);
-//     - `notifications_merged` on `user` (with a notification scope) and `user:notification`: V's transition to no
-//       pending accept job (streamMerged, written by notification-requests.ts);
-//     - `announcement`, `announcement.reaction` and `announcement.delete` on `user` (with a status scope): the
-//       announcement x as it is when sent (R40: published, else its delete; announcements.ts streamedAnnouncement and
-//       streamedAnnouncementReaction), the same for every V, presented with no viewer (streamAnnouncement).
-//   Each status is presented as REST presents it to V (presentStatus).
-//
-//   R32 (stream delete): a `delete` of x (a status, or a boost of it) reaches (V, k) only if, in the transaction that
-//   first changes the status's audience, V was listening and could view x (R3), and k is `user`, or `list:<id>` when
-//   that list's read positioned at x returned x then and the list is still V's when it is sent, or, for the status
-//   itself and never a boost, a `public*` or `hashtag*` key its tombstone matches: the status was public, local or
-//   remote, with media or not, and carried the key's hashtag, as Mastodon's RemoveStatusService publishes it. The
-//   capture (streamDelete) is taken once, before that change, in bounded rows (stream_delete_viewers, migration
-//   0028_streaming_home, and stream_delete_tombstones, migration 0035_streaming_public); the unit re-checks V's tokens
-//   and the lists' owner.
-//
-// A conversation's write takes its owner's next change sequence (conversations.ts nextStreamSeq, migration
-// 0032_streaming_lists), and the mark's move journals a 'conversation' event for the owner unless one is still ahead of
-// the position (one row per owner however many changes a burst makes). Its units are the owner's newest changes above
-// what its sockets were sent (streamConversations), at the event's place in the journal.
-//
-// A unit is one subject for one viewer. Units go in a stable order (event id, then viewer account id ascending, then
-// the subject within the viewer's units: 0 for the status, then a delete's captured boosts by id), and the position
-// past a unit is persisted by compare-and-set, in the transaction that makes the unit, before its messages are sent, so
-// none is sent twice (streamUnitAdvance).
-// Delivery is at most once and live: REST is authoritative.
+// The streaming API's operations on the Store's data (Mastodon 4.5's streaming server; the sockets are
+// src/stream-hub.ts's): R32 and R33 (docs/visibility.md). A write journals ids (stream_events), and a turn of the hub
+// makes each message later, one unit (one subject for one viewer) at a time. The position past a unit is persisted by
+// compare-and-set before its messages are sent, so none is sent twice. Delivery is at most once and live: REST is
+// authoritative.
 
-// The stream names Mastodon's streaming server knows (streaming/index.js channelNameToIds), all of them served.
+// streaming/index.js channelNameToIds
 export const STREAM_NAMES: readonly string[] = [
   "user",
   "user:notification",
@@ -87,9 +43,7 @@ const PUBLIC_STREAMS: readonly string[] = STREAM_NAMES.filter(
   (name) => name === "public" || name.startsWith("public:"),
 );
 
-// A subscription's key, as the registry (stream_subscriptions) and a socket's attachment hold it: the stream's name,
-// `list:<id>` for a list, or `hashtag:<tag>` and `hashtag:local:<tag>` for a hashtag (the tag normalized as status_tags
-// holds it, normalizeTag: it has no colon, so `hashtag:local` is the hashtag #local on `hashtag`).
+// A hashtag key's tag is normalized and has no colon, so `hashtag:local` is the hashtag #local on `hashtag`.
 export function listKey(listId: string): string {
   return `list:${listId}`;
 }
@@ -117,14 +71,12 @@ function keyPublicFeed(key: string): PublicFeed | null {
     : null;
 }
 
-// Whether a key is a `public*` or `hashtag*` stream's (Mastodon's feeds that need filtering per connection).
+// Mastodon's feeds that need filtering per connection.
 export function isFeedKey(key: string): boolean {
   return keyPublicFeed(key) !== null || keyHashtag(key) !== null;
 }
 
-// What a token may stream (streaming/index.js checkScopes and channelsForUserStream): `user` and the other timelines
-// need `read:statuses`, `user:notification` and the notifications on `user` need `read:notifications` (`read`
-// covers both).
+// streaming/index.js checkScopes and channelsForUserStream
 export type StreamGrant = { statuses: boolean; notifications: boolean };
 
 function streamGrant(scopes: readonly string[]): StreamGrant {
@@ -149,10 +101,6 @@ function carriesNotifications(grant: StreamGrant, key: string): boolean {
   }
 }
 
-// Whether a subscription with the key `key` may carry an event of `kind` (the journal's: a notification inserted, a
-// status inserted, a status edited or its quote's state or quote policy changed, or a quote policy changed quietly
-// (stream-journal.ts QUIET_EDIT_SUBJECT: no mention reference), a delete captured, a merge done; or a conversation
-// changed) for a token with `grant`, before any reference is read: the streams and scopes each event goes to.
 export function mayCarry(kind: string, grant: StreamGrant, key: string): boolean {
   const timeline = key === "user" || keyList(key) !== null || isFeedKey(key);
   switch (kind) {
@@ -175,28 +123,19 @@ export function mayCarry(kind: string, grant: StreamGrant, key: string): boolean
   }
 }
 
-// A delete's capture (R32): at most this many boosts per viewer, a viewer row of at most this many bytes, and a
-// tombstone of at most this many bytes of hashtags (100 hashtags, each a subscribed key's, at most 256 bytes, quoted).
-// A row over it (only a change of these caps could make one) drops boosts, newest first, then lists, and a tombstone
-// its last hashtags, and is logged; the capture never fails the delete. Tests lower the bytes.
+// R32. A row over the caps is truncated and logged, never refused, so the capture never fails the delete. Tests lower
+// the bytes.
 export const CAPTURE_LIMITS = { boosts: 40, viewerBytes: 16 * 1024, tombstoneBytes: 27 * 1024 };
 
-// The conversation changes of one owner a conversation event sends, the newest; older ones are skipped (REST is
-// authoritative).
 export const CONVERSATIONS_PER_TURN = 20;
 
-// Journal rows pruned per call, at or below the finished position.
 export const PRUNE_BATCH = 500;
 
-// The fan-out's position: the last unit sent, as (event id, viewer account id, subject index within the viewer's
-// units), the account null once the event is done. Its INTEGERs, and every journal id, change sequence and ceiling
-// below, are read as TEXT and bound back with CAST (DATA-6), so a restored sequence past 2^53 neither stalls nor skips;
-// a change sequence or ceiling is read through CAST(… AS INTEGER) first, so a REAL one a trigger stored past 2^63 - 1
-// (conversation_statuses_removed) reads as that INTEGER rather than as text no comparison takes.
+// DATA-6: read as TEXT and bound back with CAST. A REAL ceiling a trigger stored past 2^63 - 1 is read through
+// CAST(… AS INTEGER) first, or no comparison takes it.
 export type StreamPosition = { event: string; subject: string; account: string | null };
 
-// The upgrade: the token is valid and a user's (Mastodon's accountFromToken joins users, so an app token fails), and
-// the instance is published. `since` is the journal head: a socket receives only later events.
+// Mastodon's accountFromToken joins users, so an app token fails.
 export const streamAccept = readOperation<
   { tokenHash: string; now: number },
   { status: "ok"; accountId: string; grant: StreamGrant; since: string } | { status: "unauthenticated" }
@@ -216,8 +155,7 @@ export const streamAccept = readOperation<
   };
 });
 
-// The tokens of the open sockets that are still valid and still their account's (VIS-26: a revoked or expired token,
-// or a suspended account's, is closed at the next turn).
+// VIS-26
 export const streamTokens = readOperation<
   { sockets: readonly { tokenHash: string; accountId: string }[]; now: number },
   string[]
@@ -231,30 +169,16 @@ export const streamTokens = readOperation<
   return valid;
 });
 
-// A subject of a unit: its index among the viewer's units of the event (0 for the status, then a delete's captured
-// boosts by id; for a conversation event, the change's sequence), and its id.
 export type StreamSubject = { index: string; id: string };
 
-// A journal event and, but for a delete (read a page at a time: streamDeleteUnits), the accounts that may be sent it in
-// unit order, after the position within it.
 export type StreamEvent = { id: string; kind: string; subject: string; viewers: string[] };
 
-// The journal after `position`, oldest first, at most `limit` events, each with the accounts that may be sent it in
-// unit order: for a notification, its recipient while it exists; for a merge, its recipient; for a status or a quiet
-// edit (an `edit` row whose subject is QUIET_EDIT_SUBJECT and the status id, read as the kind `quiet_edit` and the id),
-// every account listening on `user` or a list, and for an edit on `user`, `user:notification` or a list (the
-// registry's, at most 256, read once a scan), and for each, while the status is public and not a boost, every account
-// listening on a `public*` stream (read once a scan) or on a hashtag of the status (each of its hashtags, a seek of
-// stream_subscriptions_key for each of the two hashtag streams, once a scan for each status). A delete's units
-// are not read here. The event of a position within an event is read again (for its units after the position's), and a
-// finished one is not, so a full window means more may follow. Also the journal's span.
 export const streamEvents = readOperation<
   { limit: number },
   { position: StreamPosition; ceiling: string; events: StreamEvent[]; head: string; tail: string }
 >((db, { limit }) => {
   const { position, ceiling } = readCursor(db);
-  // The journal's ids span at most 4,096, so it holds at most 4,097 rows (migration 0026_streaming); a notification's
-  // recipient is read by its key, in a correlated lookup the plan cannot turn into a walk of the notifications (RES-7).
+  // RES-7: a correlated lookup the plan cannot turn into a walk of the notifications.
   const rows = db.all<{ id: string; kind: string; subject: string; recipient: string | null }>(
     `SELECT CAST(e.id AS TEXT) AS id, e.kind, e.subject,
 			CASE WHEN e.kind = 'notification'
@@ -284,7 +208,6 @@ export const streamEvents = readOperation<
   };
   let userListeners: string[] | null = null;
   let publicListeners: string[] | null = null;
-  // Cache per status within this scan's transaction; see streamEvents for read bounds.
   const fedByStatus = new Map<string, string[]>();
   const fed = (statusId: string) => {
     let found = fedByStatus.get(statusId);
@@ -350,15 +273,13 @@ export const streamEvents = readOperation<
       default:
         viewers = [];
     }
-    // Within the position's event, only the viewers after its account (these events have one unit per viewer; a
-    // conversation event's units, all its owner's, are resumed by the hub from the position's subject).
     const after = row.id === position.event ? position.account : null;
     if (after !== null) {
       viewers = viewers.filter((viewer) => viewer > after);
     }
     return { id: row.id, kind, subject, viewers };
   });
-  // Each bound its own subquery: one seek each (min and max together would scan the journal).
+  // Each bound its own subquery: min and max together would scan the journal.
   const span = db.first<{ head: string; tail: string }>(
     `SELECT CAST(coalesce((SELECT max(id) FROM stream_events), 0) AS TEXT) AS head,
 			CAST(coalesce((SELECT min(id) FROM stream_events), 0) AS TEXT) AS tail`,
@@ -366,13 +287,8 @@ export const streamEvents = readOperation<
   return { position, ceiling, events, head: span?.head ?? "0", tail: span?.tail ?? "0" };
 });
 
-// Where a page of a delete's units starts: after the unit (account, subject), or at the start.
 export type StreamUnitAfter = { account: string; subject: string } | null;
 
-// A page of a delete event's units after `after`: at most `rows` viewers' captures (stream_delete_viewers, by its key),
-// each viewer's status (subject 0) then its captured boosts oldest first, each with the lists its capture allowed, so
-// the units read at once never exceed `rows` × 41 however many viewers the capture holds; and where the next page
-// starts, or null after the last. A delete's subject indexes are at most CAPTURE_LIMITS.boosts.
 export const streamDeleteUnits = readOperation<
   { eventId: string; statusId: string; after: StreamUnitAfter; rows: number },
   { units: { viewer: string; subject: StreamSubject; lists: string[] }[]; next: StreamUnitAfter }
@@ -407,8 +323,7 @@ export const streamDeleteUnits = readOperation<
   };
 });
 
-// The events a unit sends, as Mastodon's streaming server names them; the longest is part of the largest frame a socket
-// is sent (RES-6, test/status-bounds.test.ts "bounds a stream unit's isolate peak by the most a subject presents").
+// RES-6 (test/status-bounds.test.ts "bounds a stream unit's isolate peak by the most a subject presents").
 export const STREAM_EVENT_NAMES = [
   "update",
   "status.update",
@@ -421,8 +336,6 @@ export const STREAM_EVENT_NAMES = [
   "announcement.reaction",
 ] as const;
 
-// What a unit sends: one event ("" when it sends nothing), its payload (presented once), and the streams it goes on
-// (by key), each with the scopes a socket's token needs for it; and the reference reads it made.
 export type StreamUnit = {
   grants: Record<string, StreamGrant>;
   event: (typeof STREAM_EVENT_NAMES)[number] | "";
@@ -435,18 +348,9 @@ const STATUSES: StreamGrant = { statuses: true, notifications: false };
 const NOTIFICATIONS: StreamGrant = { statuses: false, notifications: true };
 const BOTH: StreamGrant = { statuses: true, notifications: true };
 
-// One unit: the viewer's tokens checked (each one's grant, while valid), then the reference reads of the event for the
-// viewer's streams (R33), and the subject presented once if any reference returns it; for a delete, what its capture
-// allowed (R32), with each captured list still the viewer's and, for the status of the delete event `eventId`, the
-// feeds its tombstone matches. `lists` are the list ids the unit may go on: those the viewer's sockets subscribe to
-// (for a delete, of those its capture allowed); `feeds` the `public*` and `hashtag*` keys they subscribe to. Nothing
-// is sent when no token is valid. Each token is a check, and so is each reference read: home, the mention and one
-// for each list and feed (the account's keys, at most 16 in all), and the mention filter of the feeds, or a delete's
-// tombstone (UNIT_WORST in stream-hub.ts).
+// R33, R32; UNIT_WORST in stream-hub.ts counts the checks.
 export const streamUnit = readOperation(unitOf);
 
-// A unit (streamUnit), then the position moved from `from` to `to` (streamAdvance), in one transaction: the unit, or
-// null when another turn moved the position first.
 export const streamUnitAdvance = sessionOperation<
   UnitInput & { from: StreamPosition; to: StreamPosition },
   StreamUnit | null
@@ -495,8 +399,6 @@ function unitOf(
           };
     }
     case "status": {
-      // A status published more than the real-time window before it arrived (a remote post fetched late) is not
-      // streamed.
       const fresh = withinRealTimeWindow(db, subject);
       const home = fresh ? homeStatus(db, context, subject) : null;
       const listed = fresh ? listedIn(db, context, lists, subject) : [];
@@ -518,7 +420,7 @@ function unitOf(
     }
     case "edit":
     case "quiet_edit": {
-      // A quiet edit reads no mention: Mastodon's skip_notifications sends the mentioned accounts nothing.
+      // Mastodon's skip_notifications sends the mentioned accounts nothing.
       const readsMention = notified && kind === "edit";
       const home = homeStatus(db, context, subject);
       const mention = readsMention ? mentionedStatus(db, context, subject) : null;
@@ -546,9 +448,8 @@ function unitOf(
       };
     }
     case "delete": {
-      // The captured lists still the viewer's (R32: a list deleted since receives nothing).
+      // R32
       const owned = lists.filter((id) => ownList(db, accountId, id) !== undefined);
-      // The feeds the status's tombstone matches (none for a boost: the tombstone is the event's status's).
       const fedKeys = feeds.length > 0 && eventId !== undefined ? tombstoneFeeds(db, eventId, subject, feeds) : [];
       return {
         grants,
@@ -563,7 +464,6 @@ function unitOf(
       };
     }
     case "merged":
-      // No reference to read: the transition was judged when it was written (notification-requests.ts).
       return notified
         ? {
             grants,
@@ -628,9 +528,7 @@ type Fed = { keys: string[]; status: ReturnType<typeof publicStatus>; checks: nu
 
 const NOT_FED: Fed = { keys: [], status: null, checks: 0 };
 
-// The feeds (`public*` and `hashtag*` keys) among `feeds` whose read positioned at the status returns it (publicStatus,
-// tagStatus), with the status; none when the status mentions an account the viewer blocks or mutes (the per-connection
-// filter of Mastodon's streaming server, read once if any feed returned it). Each read is a check.
+// Mastodon's streaming server filters these per connection.
 function fedIn(db: Db, viewer: UserContext, feeds: readonly string[], statusId: string): Fed {
   let status: Fed["status"] = null;
   const keys = feeds.filter((key) => {
@@ -656,12 +554,10 @@ function feedStatus(db: Db, viewer: UserContext, key: string, statusId: string) 
   return hashtag === null ? null : tagStatus(db, viewer, hashtag.tag, hashtag.stream === "hashtag:local", statusId);
 }
 
-// A delete's tombstone (R32, written by streamDelete for a public status that is not a boost): whether the status was
-// local and had media, and those of its hashtags some listener subscribed to.
+// R32
 type Tombstone = { local: boolean; media: boolean; tags: string[] };
 
-// Whether a delete with the tombstone `t` goes on the feed `key` (Mastodon's RemoveStatusService#remove_from_public,
-// remove_from_media and remove_from_hashtags).
+// Mastodon's RemoveStatusService#remove_from_public, remove_from_media and remove_from_hashtags.
 function tombstoneCarries(t: Tombstone, key: string): boolean {
   const feed = keyPublicFeed(key);
   if (feed !== null) {
@@ -671,8 +567,6 @@ function tombstoneCarries(t: Tombstone, key: string): boolean {
   return hashtag !== null && t.tags.includes(hashtag.tag) && (hashtag.stream === "hashtag" || t.local);
 }
 
-// The feeds among `feeds` the tombstone of the delete event `eventId` matches, when `subject` is the event's status
-// (one read, by the tombstone's key; a boost's subject finds none).
 function tombstoneFeeds(db: Db, eventId: string, subject: string, feeds: readonly string[]): string[] {
   const row = db.first<{ local: number; media: number; tags: string }>(
     `SELECT t.local, t.media, t.tags FROM stream_delete_tombstones t
@@ -687,20 +581,7 @@ function tombstoneFeeds(db: Db, eventId: string, subject: string, feeds: readonl
   return feeds.filter((key) => tombstoneCarries(tombstone, key));
 }
 
-// R32's capture of the delete of the status (or boost) `statusId`, made once, before the first change to its audience
-// (the four sites: deleteStatus and unreblog in statuses.ts, a remote Delete when its job is created and a remote
-// Delete or Undo of a boost in inbox.ts): a 'delete' event in the journal, with one row per listening account that may
-// view the status (R3): those listening on `user` or a list, each with the boosts of it the account may view
-// (deleteAudience in audience.ts, at most CAPTURE_LIMITS.boosts), and for the status and each boost the account's
-// subscribed lists whose read positioned at it returns it (listStatus: at most 16 lists, each a narrowed read); and
-// those listening only on feeds the status's tombstone matches, without boosts (canView alone). The tombstone
-// (stream_delete_tombstones) is written for a public status that is not a boost while some account listens on a
-// `public*` stream or a hashtag of it: whether it is local and has media, and its hashtags that some account subscribes
-// to. Nothing is written when nobody listening may view it, or when the journal is full (the fan-out stalled; logged as
-// the triggers' events are).
-// The rows are at most 1 + 256 (the registry's accounts), each within CAPTURE_LIMITS.viewerBytes, and the tombstone
-// within CAPTURE_LIMITS.tombstoneBytes; a row over it is truncated and logged, never refused, so the capture never
-// fails the delete.
+// R32, R3. The capture never fails the delete.
 export function streamDelete(db: Db, statusId: string, now: number): void {
   const listening = new Map<string, string[]>();
   const feeds = new Map<string, string[]>();
@@ -734,8 +615,6 @@ export function streamDelete(db: Db, statusId: string, now: number): void {
   if (journalFull(db, "delete")) {
     return;
   }
-  // A feed's listener is sent the status's delete only (never a boost's): its boosts are not read. Every viewer in
-  // account id order, as the rows are written.
   const audience = [
     ...deleteAudience(db, statusId, [...listening.keys()].toSorted(), CAPTURE_LIMITS.boosts),
     ...fed.flatMap((accountId) => (canView(db, accountId, statusId) ? [{ accountId, boosts: [] }] : [])),
@@ -758,7 +637,6 @@ export function streamDelete(db: Db, statusId: string, now: number): void {
     );
   }
   for (const viewer of audience) {
-    // The viewer's subscribed lists that are its own, in order, each found once for the status and all its boosts.
     const owned = (listening.get(viewer.accountId) ?? []).flatMap((id) => ownList(db, viewer.accountId, id) ?? []);
     const context = listenerContext(viewer.accountId, now);
     const lists = (id: string) =>
@@ -777,9 +655,7 @@ export function streamDelete(db: Db, statusId: string, now: number): void {
   }
 }
 
-// The tombstone of the status `statusId` if it is public and not a boost (Mastodon publishes no other delete on its
-// feeds), with its hashtags that one of `keys` (the subscribed feeds) names, each at most once and read by the status's
-// key, within CAPTURE_LIMITS.tombstoneBytes (the last by name dropped while over, logged).
+// Mastodon publishes no other delete on its feeds.
 function tombstoneOf(db: Db, statusId: string, keys: readonly string[]): Tombstone | null {
   const status = db.first<{ local: number; media: number }>(
     `SELECT a.domain IS NULL AS local,
@@ -793,10 +669,6 @@ function tombstoneOf(db: Db, statusId: string, keys: readonly string[]): Tombsto
     return null;
   }
   const subscribed = new Set(keys.flatMap((key) => keyHashtag(key)?.tag ?? []));
-  // Each subscribed hashtag sought by the status's key (status_id, name), so an imported status's other hashtags are
-  // never read: at most one probe per hashtag key of the subscription registry, which bounds the names. Every
-  // subscribed hashtag the status carries is kept, so each feed that got the status gets its delete, within the
-  // byte bound below.
   const tags = db
     .all<{ name: string }>(
       `SELECT name FROM status_tags WHERE status_id = ?1 AND name IN (SELECT value FROM json_each(?2))
@@ -816,8 +688,6 @@ function tombstoneOf(db: Db, statusId: string, keys: readonly string[]): Tombsto
   return keys.some((key) => tombstoneCarries(tombstone, key)) ? tombstone : null;
 }
 
-// A viewer's capture as its row's JSON, within CAPTURE_LIMITS.viewerBytes: boosts dropped from the newest while it is
-// over, then the status's list ids (logged once).
 function captureRow(lists: string[], boosts: [string, string[]][]): { lists: string; boosts: string } {
   const kept = { lists: [...lists], boosts: [...boosts] };
   const size = () => JSON.stringify(kept.boosts).length + JSON.stringify(kept.lists).length;
@@ -840,7 +710,6 @@ function captureRow(lists: string[], boosts: [string, string[]][]): { lists: str
   return { lists: JSON.stringify(kept.lists), boosts: JSON.stringify(kept.boosts) };
 }
 
-// Moves the position from `from` to `to` if it is still at `from`: false when another turn moved it first.
 export const streamAdvance = sessionOperation<{ from: StreamPosition; to: StreamPosition }, boolean>(
   (db, { from, to }) => advance(db, from, to),
 );
@@ -860,11 +729,6 @@ function advance(db: Db, from: StreamPosition, to: StreamPosition): boolean {
   );
 }
 
-// Moves the position from `from` into the conversation event `eventId` of `owner`, before its first unit, if it is
-// still at `from`, and fixes the event's ceiling: the owner's mark now. The same write makes the trigger
-// stream_conversation_changed journal any later change of the owner in a new row (the position is at this event), so
-// the event sends changes up to the ceiling only and ends after at most CONVERSATIONS_PER_TURN units. Returns the
-// ceiling, or null when another turn moved the position first.
 export const streamEnterConversation = sessionOperation<
   { from: StreamPosition; eventId: string; owner: string },
   string | null
@@ -883,11 +747,8 @@ export const streamEnterConversation = sessionOperation<
   return row?.ceiling ?? null;
 });
 
-// Deletes at most PRUNE_BATCH rows in all at or below `upTo`, a finished event, but the newest journal row: it keeps the
-// next id above every id given (the journal has no AUTOINCREMENT counter). Journal rows go first, so the journal's span
-// shrinks as soon as the fan-out passes them; then, with what is left of the batch, the capture rows of finished
-// deletes, oldest first, viewers then tombstones (they name their event by id only, so nothing cascades). Returns how
-// many journal rows went, and whether prunable rows are left for another call.
+// Keeps the newest journal row: the journal has no AUTOINCREMENT counter. The capture rows name their event by id only,
+// so nothing cascades.
 export const streamPrune = sessionOperation<{ upTo: string }, { pruned: number; more: boolean }>((db, { upTo }) => {
   const changes = () => db.first<{ n: number }>("SELECT changes() AS n")?.n ?? 0;
   db.run(
@@ -933,10 +794,6 @@ export const streamPrune = sessionOperation<{ upTo: string }, { pruned: number; 
 
 export type StreamKeys = readonly { key: string; sockets: number }[];
 
-// The stream keys an account's open sockets subscribe to, replacing what was recorded: written on subscribe,
-// unsubscribe and close. With `direct`, the account's conversation mark, made on its first subscription from the
-// highest stream_seq of its conversations (one seek of conversations_stream), never lowered; returned as where a socket
-// that subscribes now starts (its convSeq).
 export const streamRegister = sessionOperation<{ accountId: string; keys: StreamKeys }, { convSeq: string | null }>(
   (db, { accountId, keys }) => {
     db.run("DELETE FROM stream_subscriptions WHERE account_id = ?", accountId);
@@ -959,15 +816,11 @@ export const streamRegister = sessionOperation<{ accountId: string; keys: Stream
   },
 );
 
-// Whether the list `listId` is the account's: a `list` subscription needs it (Mastodon's authorizeListAccess), and each
-// message checks it again (listStatus, or a delete's ownList).
+// Mastodon's authorizeListAccess
 export const streamListOwned = readOperation<{ accountId: string; listId: string }, boolean>(
   (db, { accountId, listId }) => ownList(db, accountId, listId) !== undefined,
 );
 
-// An owner's conversation changes above `after` (the lowest convSeq of its `direct` sockets, or the position within the
-// event) and at most `upTo` (the event's ceiling): the newest `limit`, by conversations_stream, oldest of them first,
-// so they are sent in order and each socket's convSeq rises with each. Older changes are skipped.
 export const streamConversations = readOperation<
   { accountId: string; after: string; upTo: string; limit: number },
   { id: string; seq: string }[]
@@ -985,9 +838,6 @@ export const streamConversations = readOperation<
     .toReversed(),
 );
 
-// The streaming API's `notifications_merged` for the account (notification-requests.ts calls it on its transition to
-// no pending accept job): a 'merged' event in the journal, while the account listens on `user` or `user:notification`
-// (the scope is checked when it is sent) and the journal is not full.
 export function streamMerged(db: Db, accountId: string, now: string): void {
   const listening = db.first(
     "SELECT 1 AS x FROM stream_subscriptions WHERE account_id = ? AND stream_key IN ('user', 'user:notification')",
@@ -1002,8 +852,6 @@ export function streamMerged(db: Db, accountId: string, now: string): void {
   db.run("INSERT INTO stream_events (kind, subject, created_at) VALUES ('merged', ?, ?)", accountId, now);
 }
 
-// The whole registry rebuilt from the open sockets, by the first turn after the Store starts (sockets closed while it
-// was not running left their rows).
 export const streamReconcile = sessionOperation<{ accounts: readonly { accountId: string; keys: StreamKeys }[] }, null>(
   (db, { accounts }) => {
     db.run("DELETE FROM stream_subscriptions");
@@ -1014,14 +862,12 @@ export const streamReconcile = sessionOperation<{ accounts: readonly { accountId
   },
 );
 
-// Streaming-test drain barrier: position reached the journal head, including conversation changes.
 export const streamCaughtUp = readOperation<void, boolean>((db) => {
   const position = readPosition(db);
   const head = journalHead(db);
   return head === "0" || (compareIntegers(position.event, head) >= 0 && position.account === null);
 });
 
-// The operations the hub runs for itself: their commits start no turn.
 export const STREAM_OPERATIONS: ReadonlySet<StoreOperation<never, unknown>> = new Set<StoreOperation<never, unknown>>([
   streamAdvance,
   streamEnterConversation,
@@ -1042,8 +888,6 @@ function insertKeys(db: Db, accountId: string, keys: StreamKeys): void {
   }
 }
 
-// The position, and the ceiling of the conversation event it is within (streamEnterConversation; meaningless
-// elsewhere).
 function readCursor(db: Db): { position: StreamPosition; ceiling: string } {
   const row = db.first<{ event_id: string; subject: string; account_id: string | null; ceiling: string | null }>(
     `SELECT CAST(event_id AS TEXT) AS event_id, CAST(subject AS TEXT) AS subject, account_id,

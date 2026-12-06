@@ -9,20 +9,9 @@ import {
   VARIANT_TYPES,
 } from "../platform/media-files";
 
-// GET and HEAD /media/<token>/<full|small>.<ext>: the files of local uploads, from R2.
-//
-//   - The URL is a capability: the token is 32 random bytes the Store holds (accepted risk "non-public media is
-//     readable by anyone who holds its unguessable URL"). Media of private and direct statuses is served the same way;
-//     the URL is shown only to viewers who may see the status (VIS-1), and deleting the media deletes the files.
-//   - Only files/<token>/<variant> keys can be read; originals are never served (MEDIA-2).
-//   - The type comes from the stored object and must be the one the extension names, among the types its variant is
-//     served as (VARIANT_TYPES: raster images, and for `full` the processor's MP4 and MP3); anything else is refused,
-//     never sent as stored. nosniff and a sandboxing CSP keep a file from running as instance content (MEDIA-4).
-//   - An image answers as it always has. A video or audio file answers as the remote route does (serveObject): HEAD
-//     from the object's head, one range with 206 (416 when unsatisfiable), several with the whole file, and 304 to a
-//     matching If-None-Match, which players' seeking needs.
-//
-// The Store is not consulted, so serving works in maintenance and does not load the Store.
+// GET and HEAD /media/<token>/<full|small>.<ext>: the files of local uploads, from R2, by capability URL (VIS-1); only
+// files/<token>/<variant> keys (MEDIA-2), and only a stored type the extension names (MEDIA-4). No Store read, so
+// serving works in maintenance.
 
 export const MEDIA_ROUTE = "/media/:token/:file";
 
@@ -32,11 +21,8 @@ const NOT_FOUND = () =>
     headers: { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" },
   });
 
-// GET and HEAD /media_proxy/<id>/<original|small> (#1560, VIS-30): the URLs Mastodon's MediaAttachment entity gives an
-// attachment it holds no file of, which the presenters give each attachment withheld by a domain block's reject_media
-// (domain/status-presenter.ts withheldMedia). Kopje fetches nothing for them: every request answers the plain 404,
-// without a Store, R2 or network read, so it says nothing of whether the attachment exists. Mastodon's proxy redirects
-// to a default path a stock install does not serve (docs/mastodon-deviations.md).
+// /media_proxy/<id>/<original|small> (VIS-30): every request answers the plain 404 without a Store, R2 or network read.
+// Mastodon's proxy redirects to a default path a stock install does not serve (docs/mastodon-deviations.md).
 export const MEDIA_PROXY_ROUTE = "/media_proxy/:id/:style";
 
 export function serveMediaProxy(): Response {
@@ -71,8 +57,7 @@ export async function serveMedia(c: Context<{ Bindings: Env }>): Promise<Respons
   return new Response(object.body, { headers });
 }
 
-// The headers every media answer carries. A token names one set of files for good: they are replaced only by a new
-// upload with a new token, so a file is cached as immutable.
+// A token names one set of files for good, so a file is cached as immutable.
 function mediaHeaders(object: R2Object, type: string): Headers {
   return new Headers({
     "content-type": type,
@@ -85,16 +70,8 @@ function mediaHeaders(object: R2Object, type: string): Headers {
   });
 }
 
-// GET and HEAD /media/r/<token>/<full|still>.<ext>: the cache of remote media (domain/remote-media.ts, MEDIA-7), from
-// R2, with no Store read (it works in maintenance).
-//
-//   - The URL is a capability: the token is 32 random bytes the Store drew at a claim.
-//   - Only remote/<token>/<variant> keys can be read (keyOfRemotePath).
-//   - The stored type must be one of REMOTE_SERVED_TYPES and be the one the extension names; anything else is refused
-//     (404, its body cancelled). nosniff and the sandboxing CSP keep a file inert on the instance origin (MEDIA-4).
-//   - One range (a-b, a- or -n) answers 206 with its Content-Range, an unsatisfiable one 416; a malformed or
-//     multi-part range answers 200 with the whole file. If-Range is ignored (a token's files never change); a matching
-//     If-None-Match answers 304.
+// GET and HEAD /media/r/<token>/<full|still>.<ext>: the cache of remote media (MEDIA-7), from R2 with no Store read.
+// If-Range is ignored: a token's files never change.
 
 export const REMOTE_MEDIA_ROUTE = "/media/r/:token/:file";
 
@@ -159,8 +136,6 @@ export async function serveRemoteMedia(c: Context<{ Bindings: Env }>): Promise<R
   );
 }
 
-// An object of the bucket with HEAD, ranges and conditional answers, as the remote route describes; `allowed` decides
-// whether its stored type may be served under the requested extension (refused: 404, its body cancelled).
 async function serveObject(
   c: Context<{ Bindings: Env }>,
   key: string,
@@ -236,7 +211,6 @@ function hasBody(object: R2Object): object is R2ObjectBody {
   return "body" in object;
 }
 
-// Whether the object's stored type is a served remote type and the one `extension` names.
 function typeAllowed(object: R2Object, extension: string): boolean {
   return REMOTE_SERVED_TYPES.get(object.httpMetadata?.contentType ?? "") === extension;
 }

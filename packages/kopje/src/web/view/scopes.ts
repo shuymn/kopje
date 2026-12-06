@@ -1,6 +1,4 @@
-// The permissions an app holds or asks for, in plain language by group (the consent page and settings' authorized
-// apps alike, so the two never disagree): `read` and `profile` read, `write` writes, `follow` and `push` stand alone,
-// and the admin scopes administer (src/security/scopes.ts). Each group keeps its scopes' names, in the order given.
+// One grouping for the consent page and settings' authorized apps, so the two never disagree (src/security/scopes.ts).
 
 export type ScopeGroup = "read" | "write" | "follow" | "push" | "admin";
 

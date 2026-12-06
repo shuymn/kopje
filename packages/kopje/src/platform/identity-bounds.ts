@@ -1,7 +1,6 @@
 // RES-2: the bounds of the identities Kopje stores, an actor's id and a status's uri, in UTF-8 bytes as JSON writes
-// them (escapes included), which bounds the bytes the projections measure too (profile-bounds.ts actorUriSql,
-// status-bounds.ts statusUriSql) and what an identity adds to a presented unit. Ingestion, the cutover's conversion
-// and its verification refuse an identity past them with withinIdentityBound; an identity is never cut.
+// them (escapes included), which bounds the bytes the projections measure too. Ingestion, the cutover's conversion and
+// its verification refuse an identity past them (withinIdentityBound); an identity is never cut.
 // No relative imports: the cutover runs it from the sources on Node (cli/lib/cutover/kopje-runtime.js).
 
 export const ACTOR_URI_LIMIT = 2048;
@@ -35,13 +34,10 @@ export function isRemoteUsername(value: string): boolean {
   return value.length <= REMOTE_USERNAME_LIMIT && REMOTE_USERNAME.test(value);
 }
 
-// A local account's username as its collection routes take it (federation/routes.ts): 1 to 64 ASCII letters, digits or
-// underscores. A local collection's address (collection-address.ts, which its route and a lookup by URL both read)
-// takes the same pattern.
+// A local account's username as its collection routes and a local collection's address take it.
 export const ROUTE_USERNAME = "[A-Za-z0-9_]{1,64}";
 
-// The id of a local status's object in its URI <origin>/ap/o/<id>: a uuid, or the legacy id it was migrated with. The
-// object route (federation.ts, routes.ts) and a delivery's by-reference form (domain/deliveries.ts) take this pattern.
+// The id of a local status's object in its URI <origin>/ap/o/<id>: a uuid, or the legacy id it was migrated with.
 export const LOCAL_OBJECT_ID_PATTERN = "[0-9A-Za-z-]{1,64}";
 export const LOCAL_OBJECT_ID = new RegExp(`^${LOCAL_OBJECT_ID_PATTERN}$`);
 
@@ -49,9 +45,8 @@ export function withinIdentityBound(value: string, limit: number): boolean {
   return value.length <= limit && ENCODER.encode(JSON.stringify(value)).length - 2 <= limit;
 }
 
-// Whether an actor id is one Kopje stores: a URL whose serialized form (what ingestion reads from the actor document,
-// federation/remote-actor.ts) is within ACTOR_URI_LIMIT, and whose spelling as stored is too (the cutover keeps
-// legacy's spelling, which the projection measures).
+// Whether an actor id is one Kopje stores: its serialized URL is within ACTOR_URI_LIMIT, and so is its spelling as
+// stored (the cutover keeps legacy's spelling, which the projection measures).
 export function isStorableActorId(id: string): boolean {
   let href: string;
   try {
@@ -62,10 +57,8 @@ export function isStorableActorId(id: string): boolean {
   return withinIdentityBound(href, ACTOR_URI_LIMIT) && withinIdentityBound(id, ACTOR_URI_LIMIT);
 }
 
-// ID-5: whether a local username is the instance domain, so that the account would hold the instance actor's handle
-// (federation.ts isInstanceHandle). Compared as local usernames are looked up, by SQLite's lower(), which folds ASCII
-// letters only (actors.ts LOCAL_BY_USERNAME). The cutover's conversion and verification and the Store's import and
-// config refuse such an account with it; the Store finds the one candidate with LOCAL_USERNAME_SEEK_SQL first.
+// ID-5: whether a local username is the instance domain, so the account would hold the instance actor's handle.
+// Compared as local usernames are looked up, by SQLite's lower(), which folds ASCII letters only.
 export function localUsernameIsDomain(username: string, domain: string): boolean {
   return sqliteLower(username) === sqliteLower(domain);
 }

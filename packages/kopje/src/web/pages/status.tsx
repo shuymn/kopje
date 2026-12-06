@@ -24,8 +24,6 @@ import { newestFirstPager, type PagerLinks, repliesPager } from "../view/pager";
 import { type CountKind, likelyLcp, postView, stubView } from "../view/post";
 import { statusTarget } from "../view/remote";
 
-// `thread`: the status's thread and its tab at the request's cursor. `embed`: the status's embed code,
-// the oEmbed html (mastodon/oembed.ts embedHtml).
 export type StatusView = {
   status: Status;
   parent: ParentLink | null;
@@ -37,8 +35,6 @@ export type StatusView = {
   shell: boolean;
 };
 
-// The tabs in the order the page shows them, and the count each is named by.
-// The id of the focal post's menu of further actions.
 const ACTIONS_MENU = "actions";
 
 const STATUS_TABS: readonly { kind: StatusTabKind; count: CountKind }[] = [
@@ -48,32 +44,21 @@ const STATUS_TABS: readonly { kind: StatusTabKind; count: CountKind }[] = [
   { kind: "quotes", count: "quotes" },
 ];
 
-// The cursor-less path of a status's tab: the Replies tab is the status's own path, under its author's
-// stored username; the others are below it.
 function statusTabPath(status: Status, kind: StatusTabKind): string {
   const base = `/@${status.account.username}/${status.id}`;
   return kind === "replies" ? base : `${base}/${kind}`;
 }
 
-// /@username/:id and its tabs: the status, with the author's name as the page's h1 and the parent it replies to when
-// the anonymous viewer may see it; above it its ancestors (ThreadUp), below it its tabs and the current tab's list,
-// paged both ways; its counts link to their tabs. The page's likely largest paint is the post's first attachment when
-// nothing covers it: an image is loaded first by its own element (MediaGrid), and a video's or gifv's poster, when it
-// has a real one, by a preload in the head; either is the page's one high-priority request. An edited status with
-// recorded versions has its history in a dialog after the post, which the post's "Edited" opens, and the post opens two
-// more: to open it on the viewer's server, and its embed code. The head names the status's oEmbed as Mastodon's status
-// page does (statuses/show.html.haml: api_oembed_url with the status page's URL and format json).
+// The page's likely largest paint is the post's first uncovered attachment, its one high-priority request. The head
+// names the status's oEmbed as Mastodon's status page does (statuses/show.html.haml).
 export const StatusPage: FC<StatusView> = ({ status, parent, history, site, thread, embed, shell }) => {
   const { m } = useUi();
   const { domain } = site;
   const author = status.account;
   const title = m.profile.title(displayName(author), address(author, domain));
-  // Bounded as a description, the warning as the content: the page holds it twice more in its head.
   const description = statusSummary(status);
-  // The page's emoji allowance, the status first, then the rest in document order: its ancestors, its
-  // history dialog and its tab's list.
+  // The emoji allowance in document order, the status first.
   const allowance = emojiAllowance();
-  // Its counts link to its tabs (postView, as every post of this server's).
   const post = postView(status, parent, domain, allowance);
   const ancestors = (thread?.ancestors ?? []).map((ancestor) => postView(ancestor, null, domain, allowance));
   const versions = history === null || status.edited_at === null ? null : historyView(history, domain, allowance);
@@ -82,7 +67,6 @@ export const StatusPage: FC<StatusView> = ({ status, parent, history, site, thre
   const lcp = likelyLcp(post);
   const poster = lcp !== null && (lcp.kind === "video" || lcp.kind === "gifv") ? lcp.preview : null;
   const kind = thread?.list.kind ?? "replies";
-  // A tab page with a cursor names its cursor-less page as canonical.
   const canonical = kind === "replies" ? (status.url ?? undefined) : `https://${domain}${statusTabPath(status, kind)}`;
   const remote =
     status.url === null
@@ -146,7 +130,6 @@ export const StatusPage: FC<StatusView> = ({ status, parent, history, site, thre
   );
 };
 
-// The status page's tabs, each named by its count, and the current tab's list on its page.
 const TabSection: FC<{
   status: Status;
   thread: Thread & { cursor: PageCursor };
@@ -230,8 +213,6 @@ const TabSection: FC<{
   }
 };
 
-// A list of statuses on a page (a status's replies or quotes, a hashtag's posts): the stub of a first that did not
-// fit, then the cards, each with the reply-to line of its parent link (`parentOf`), then the pager (PostFeed).
 export const StatusFeed: FC<{
   statuses: Status[];
   stub: StatusStub | null;

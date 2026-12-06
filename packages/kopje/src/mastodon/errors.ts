@@ -13,17 +13,14 @@ export function validationFailed(errors: readonly string[]): Response {
   return mastodonError(422, `Validation failed: ${errors.join(", ")}`);
 }
 
-// One error of a Rails model (ActiveModel::Error): the attribute it is on ("base" for the record), its type (a symbol
-// such as too_long, or a message string such as the "is invalid" Paperclip adds) and its message.
 export interface Problem {
   readonly attribute: string;
   readonly type: string;
   readonly description: string;
 }
 
-// ActiveModel::Error#full_message: the description alone on base, else the attribute as Rails' humanize writes it and
-// the description. No attribute of Account or Collection has a label in Mastodon's activerecord locale
-// (config/locales/activerecord.en.yml), so humanize alone names it.
+// ActiveModel::Error#full_message. No attribute of Account or Collection has a label in Mastodon's activerecord locale,
+// so humanize alone names it.
 export function fullMessage(problem: Problem): string {
   return problem.attribute === "base" ? problem.description : `${humanize(problem.attribute)} ${problem.description}`;
 }
@@ -45,9 +42,7 @@ export type ValidationBody = {
   details: Record<string, { error: string; description: string }[]>;
 };
 
-// ValidationErrorFormatter#as_json (app/lib/validation_error_formatter.rb): error is RecordInvalid's message, every full
-// message in the order added; details groups the problems by attribute in the order each was first added, each as
-// ERR_ and its type upcased.
+// ValidationErrorFormatter#as_json (app/lib/validation_error_formatter.rb).
 export function validationBody(problems: readonly Problem[]): ValidationBody {
   const details: ValidationBody["details"] = {};
   for (const { attribute, type, description } of problems) {
@@ -56,8 +51,6 @@ export function validationBody(problems: readonly Problem[]): ValidationBody {
   return { error: `Validation failed: ${problems.map(fullMessage).join(", ")}`, details };
 }
 
-// The 422 of a controller that answers with ValidationErrorFormatter: flat (update_credentials, /api/v1/profile) or
-// nested in error (collections).
 export function validationDetails(problems: readonly Problem[], form: "flat" | "nested"): Response {
   const body = validationBody(problems);
   return Response.json(form === "flat" ? body : { error: body }, { status: 422 });

@@ -23,17 +23,15 @@ import {
 } from "../security/web-push";
 import type { DeliveryDeps } from "./deliver";
 
-// The Worker's side of Web Push (domain/push.ts has the Store's). A round claims a bounded batch of due pushes and
-// sends each through the delivery sink (federation/delivery.ts), so a push has the deliveries' rules: NET-3's host
-// rules and DNS check before every POST (PUSH-2), no redirects, and one budget inside the lease. Each is encrypted for
-// its subscription's encoding and signed with VAPID (security/web-push.ts). It runs with the delivery round of the same
-// doorbell (jobs/deliver.ts); without a VAPID_JWK nothing is claimed.
+// The Worker's side of Web Push (domain/push.ts has the Store's): each push goes through the delivery sink, so it has
+// the deliveries' rules (NET-3, PUSH-2), and is encrypted and signed with VAPID (security/web-push.ts). Without
+// VAPID_JWK nothing is claimed.
 
 // Mastodon's TTL and urgency for a notification push.
 const TTL_SECONDS = 48 * 60 * 60;
 const URGENCY = "normal";
 
-// settled: each push's completion, or dropped when the last check before the POST dropped it (PUSH-3).
+// dropped: the last check before the POST dropped it (PUSH-3).
 export type PushRoundResult = {
   claimed: number;
   settled: (PushCompletion["status"] | "dropped")[];
@@ -42,9 +40,8 @@ export type PushRoundResult = {
 
 const freshToken = () => crypto.randomUUID();
 
-// Mastodon's payload (Web::NotificationSerializer), within what one push may carry (MAX_PUSH_PLAINTEXT). The body is
-// already at most 140 characters; a payload still too large loses its icon, then its title is shortened as the body
-// is. The rest is bounded (ids, type, locale, token), so that always fits.
+// Web::NotificationSerializer within MAX_PUSH_PLAINTEXT: a payload still too large loses its icon, then its title is
+// shortened as the body is.
 export function pushPayload(content: PushContent, accessToken: string): Uint8Array {
   const encode = (payload: PushContent) =>
     new TextEncoder().encode(JSON.stringify({ access_token: accessToken, ...payload }));
@@ -121,11 +118,8 @@ export async function pushRound(env: Env, deps: DeliveryDeps): Promise<PushRound
 
 type Signing = { jwk: JsonWebKey; publicKey: string; subject: string; deadline: number };
 
-// One push through the delivery sink. After the host check and right before the POST (where a delivery is signed),
-// the Store confirms the push under its lease and hands over what to send (PUSH-3, confirmPush); a push it drops is
-// not sent. The encrypted message and its headers then replace the sink's request, keeping its URL (a row's endpoint
-// never changes: a new subscription is a new row), redirect rule and abort signal. A push carries no HTTP signature, so
-// it has no RFC 9421 retry (PostTarget.retry): it is sent once whatever its answer.
+// PUSH-3: the Store confirms the push under its lease right before the POST. A push carries no HTTP signature, so it
+// has no RFC 9421 retry.
 async function sendPush(
   post: PostDeps,
   push: ClaimedPush,

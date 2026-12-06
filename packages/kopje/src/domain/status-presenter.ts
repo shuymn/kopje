@@ -81,29 +81,14 @@ import {
 } from "./status-rows";
 import { TREND_LANGUAGES } from "./trend-languages";
 
-// The Status entity as Mastodon's REST::StatusSerializer shows it. One presenter for every read path: it takes
-// a list of ids and the viewer and reads the related rows kind by kind (statuses and reblogged originals, accounts,
-// media, mentions, tags, viewer flags, polls), each in one query over json_each, so the rows read grow with the page
-// only.
-// It takes only ids the policy module (domain/audience.ts) made: VisibleStatusId, which a read rule passed for the
-// viewer, or OwnStatusId, the viewer's own, for the response to their write. A boost's original is read through the
-// read rule for the same viewer, whichever the boost's id: a boost the viewer may see stands only with an original
-// they may see, and their own boost of an original they may no longer see is shown without it (reblog: null).
-// A quote (R35, quoteReads in audience.ts) is shown one level deep, as Mastodon's REST::StatusSerializer and
-// ShallowStatusSerializer: a status's `quote` embeds the quoted status, when the viewer is shown it, as a full status
-// for the same viewer (its flags, filters, media and poll), whose own `quote` is a ShallowQuote (the state and the id
-// of the status it quotes). The quotes are read twice, for the statuses and their originals, then for the quoted
-// statuses, each one query over json_each, never along a chain. A boost shows its original's quote in its `reblog`
-// and has none of its own, as Mastodon never gives a reblog a quote (a quote row attached to a boost row is not read).
-// For a signed-in viewer every status carries `filtered` (REST::StatusSerializer, StatusRelationshipsPresenter): the
-// viewer's active filters that match it, whatever their context and action, as CustomFilter.apply_cached_filters finds
-// them (filters.ts); a boost and its original carry the same. Nothing is left out for a filter: the client decides by
-// context.
+// The Status entity as Mastodon's REST::StatusSerializer shows it, one presenter for every read path. It takes only
+// ids audience.ts made (VisibleStatusId, OwnStatusId); a boost's original goes through the read rule for the same
+// viewer. A quote (R35) is shown one level deep, as ShallowStatusSerializer, and a boost has none of its own. For a
+// signed-in viewer every status carries `filtered` (CustomFilter.apply_cached_filters); the client decides by context.
 
 type MediaSize = { width: number; height: number; size: string; aspect: number };
 
-// A playable file's own facts (Mastodon's video_metadata: ffprobe's, the verifier's for a Kopje upload): frame_rate as
-// Mastodon's string ("30/1"), duration in seconds, bitrate in bits per second.
+// Mastodon's video_metadata: frame_rate as its string ("30/1"), duration in seconds, bitrate in bits per second.
 type PlayableFacts = { frame_rate?: string; duration?: number; bitrate?: number };
 
 type MediaMeta = {
@@ -123,8 +108,7 @@ export type MediaAttachment = {
   meta: MediaMeta | null;
   description: string | null;
   blurhash: string | null;
-  // #1560: set only in a page's presentation (PresentInput.page), on an attachment withheld by a domain block's
-  // reject_media (withheldMedia), which the pages link by its remote_url (web/view/media.ts); no API answer has it.
+  // Only in a page's presentation; no API answer has it.
   withheld?: true;
 };
 
@@ -132,25 +116,21 @@ type Mention = { id: string; username: string; url: string; acct: string };
 
 type Tag = { name: string; url: string };
 
-// Mastodon's Quote, with the quoted status embedded, and ShallowQuote, with its id.
+// Mastodon's Quote and ShallowQuote.
 export type Quote = { state: ApiQuoteState; quoted_status: Status | null };
 
 export type ShallowQuote = { state: ApiQuoteState; quoted_status_id: string | null };
 
-// Mastodon's QuoteApproval (REST::StatusSerializer#quote_approval): the flags of the status's automatic and manual
-// policy, and what the policy answers the viewer. Ice Cubes decodes all three fields, and current_user only as one of
-// these four values, or drops the whole status.
+// REST::StatusSerializer#quote_approval. Ice Cubes decodes all three fields, and current_user only as one of these
+// four values, or drops the whole status.
 type QuoteApproval = {
   automatic: QuotePolicyFlag[];
   manual: QuotePolicyFlag[];
   current_user: "automatic" | "manual" | "unknown" | "denied";
 };
 
-// Mastodon's REST::PreviewCardSerializer (v4.5.11) (domain/link-cards.ts): its type, dimensions and, for a video, the
-// iframe html (CARD_IFRAME); its stored image (domain/card-images.ts) on the instance origin, with its blurhash and alt
-// text; no embed_url ('', which Mastodon's web client never reads); missing_attribution for a signed-in viewer only
-// (Mastodon 4.6, preview_card_serializer.rb:18, :32-38: true when the card's unverified author is the viewer); its
-// authors (PreviewCard#authors: one when the name or the URL is not blank) without an account.
+// REST::PreviewCardSerializer (v4.5.11); missing_attribution for a signed-in viewer only (Mastodon 4.6,
+// preview_card_serializer.rb:18, :32-38). No embed_url ('', which Mastodon's web client never reads).
 export type PreviewCard = {
   url: string;
   title: string;
@@ -173,17 +153,11 @@ export type PreviewCard = {
   authors: { name: string; url: string; account: null }[];
 };
 
-// The most JSON a presented card takes (RES-3), from the bounds of stored-bounds.ts at the worst escaping: every text
-// at its JSON bound, the url at CARD_URL_LIMIT, the author's and provider's URLs at CARD_OPTIONAL_URL_LIMIT (the
-// author's twice, in authors), mn-Mong and a time, "video", both dimensions at CARD_DIMENSION_MAX, the iframe html at
-// its src's escaped bound and both dimensions, the image URL at CARD_IMAGE_URL_BYTES, a blurhash at BLURHASH_BYTES,
-// the alt text at CARD_IMAGE_DESCRIPTION_JSON_BYTES and a signed-in viewer's missing_attribution false
-// (test/link-cards.test.ts derives it). A status shows at most one (its own, or its boost's original's), in place of
-// null: a quoted status shows none, where Mastodon's ShallowStatusSerializer shows its card
-// (docs/mastodon-deviations.md, "Link previews"), so a status with its quote stays within RES-3's budgets.
+// The most JSON a presented card takes (RES-3). A quoted status shows none, where Mastodon's ShallowStatusSerializer
+// shows its card (docs/mastodon-deviations.md, "Link previews"), so a status with its quote stays within budget.
 export const CARD_JSON_MAX = 9_927;
 
-// Mastodon's REST::StatusSerializer application (ApplicationSerializer): the app a local status was posted through.
+// REST::StatusSerializer application (ApplicationSerializer).
 type StatusApplication = { name: string; website: string | null };
 
 export type Status = {
@@ -217,8 +191,7 @@ export type Status = {
   mentions: Mention[];
   tags: Tag[];
   emojis: CustomEmoji[];
-  // The collections the status tags that R45 shows the viewer (#1589's D26, collection-presenter.ts
-  // taggedCollectionsOf); [] on a boost wrapper (its reblog shows its original's) and on every page.
+  // R45; [] on a boost wrapper and on every page.
   tagged_collections: Collection[];
   quote: Quote | ShallowQuote | null;
   quote_approval: QuoteApproval;
@@ -248,30 +221,22 @@ export type StatusRow = {
   quotes_count: number;
   quote_policy: number;
   emojis: string | null;
-  // The cached copies of the snapshot's first emoji (stored-bounds.ts emojiCacheSql), as JSON; null for none.
   emoji_cache: string | null;
   author_uri: string;
   author_username: string;
   author_domain: string | null;
   application_name: string | null;
   application_website: string | null;
-  // #1560, read live in the row's query (status-rows.ts STATUS_COLUMN_MAP): 1 while a domain block's reject_media rules
-  // the author's stored domain.
   author_media_rejected: number;
 };
 
-// viewer: the viewer (accountId null: anonymous) and the request time, which a poll's expiry is judged at.
 // A boost's favourited, reblogged and bookmarked are its own (false) by default, as Mastodon's relationship maps are
-// keyed by the boost's id. proper: its original's, as where Mastodon renders without relationships
-// (Account::Interactions#favourited? and its siblings read status.proper). streamed: as streaming's hydration overrides
-// them (StatusCacheHydrator#hydrate_reblog_payload): favourited, reblogged and filtered its original's, muted and
-// bookmarked false, pinned false on the viewer's own boost. A boost whose original the viewer may not see shows false.
+// keyed by the boost's id; proper: its original's (Account::Interactions reads status.proper); streamed: as
+// StatusCacheHydrator#hydrate_reblog_payload overrides them.
 export type PresentOptions = PresentInput & { viewer: ViewerContext; proper?: true; streamed?: true };
 
 export type PresentOwnOptions = PresentOptions & {
-  // DELETE answers with the source text (`text`) in place of `content`, for redrafting, and with the quoted status of
-  // a quote in any state when the viewer may see it (quoteReads): on the deleted status only, never on a boost's
-  // original.
+  // DELETE answers with `text` in place of `content`, for redrafting.
   source?: boolean;
 };
 
@@ -282,23 +247,14 @@ export type MediaRow = {
   preview_url: string | null;
   description: string;
   meta: string | null;
-  // null: the attachment shows no focus (status-rows.ts focusShownSql).
   focus_x: number | null;
   focus_y: number;
   blurhash: string | null;
-  // 1 when the attachment's account is remote (MEDIA_COLUMN_MAP).
   remote: number;
-  // 1 when the attachment has a file token, a file of its own (an upload's, or an import's): presentOwnMedia shows a
-  // remote one's original by the Document rules only without one.
   has_file: number;
-  // The cached copies of a remote attachment's file and icon, packed (STATUS_MEDIA_COLUMN_MAP); null for none.
   cached: string | null;
   cached_preview: string | null;
-  // #1560: the reject_media verdict of the attachment's owner when it is not its status's author
-  // (status-rows.ts ownerMediaRejectedSql); null, or absent outside STATUS_MEDIA_COLUMN_MAP, for the author's own.
   owner_media_rejected?: number | null;
-  // A local video or audio upload's current thumbnail (media-thumbnails.ts thumbnailOfSql): its preview_url, meta and
-  // blurhash as stored; null or absent without one.
   thumbnail_preview?: string | null;
   thumbnail_meta?: string | null;
   thumbnail_blurhash?: string | null;
@@ -312,30 +268,18 @@ type MentionRow = {
   uri: string;
 };
 
-// One presentation per answer (RES-3): the viewer's active filters, compiled once, and the level the shared filter text
-// allowance (MAX_FILTER_REQUEST_TEXT, filterTextLimits) cuts each matched text at, computed once over the answer's
-// candidates, so an answer presented in chunks matches each status as one presented whole would. When the
-// presentation is cut by the answer budget, the level is the candidates', a superset of what is shown.
+// One presentation per answer (RES-3): the filter text level is computed once over the candidates, so an answer
+// presented in chunks matches each status as one presented whole would.
 export type Presentation = {
   readonly options: PresentOwnOptions;
   readonly filters: ActiveFilters | null;
   readonly level: number;
-  // The filter results of each quoted status matched so far, by its id: a quoted status counts once in the level's
-  // allowance however many statuses of the answer quote it, so it is matched once (results only, no rows, are kept).
   readonly quoted: Map<string, FilterResult[]>;
-  // The same for each status of the answer, by its id: an answer that presents a status again (a grouped page's
-  // re-admission pass) matches it once.
   readonly top: Map<string, FilterResult[]>;
-  // The cut of each target's matched text (its key: a status's id, or quotedKey of a quoted status's), fixed and
-  // charged to `matched` once, when a chunk first prepares it; a later chunk preparing it again reuses the cut.
   readonly cuts: Map<string, number>;
-  // The code units of text matched against the keywords so far: the sum of `cuts`, at most MAX_FILTER_REQUEST_TEXT
-  // whatever the level's figures, since each cut is also bounded by what is left of it.
   readonly matched: { units: number };
 };
 
-// The presentation of an answer whose statuses are among `candidates` (top-level ids, boosts and quotes are followed
-// as the presenter follows them).
 export function presentation(db: Db, candidates: readonly VisibleStatusId[], options: PresentOptions): Presentation {
   return presentationOf(db, candidates, options);
 }
@@ -354,12 +298,8 @@ function presentationOf(db: Db, candidates: readonly string[], options: PresentO
   };
 }
 
-// The preparation pass of the filter text level over present()'s targets: each status (its original for a boost) and
-// each quoted status, read as ids first when they may pass the allowance. With keyword filters, each target's figure
-// is read in SQL, one seek per distinct status (filterTextUnitsSql): its stored measure, else its upper bound, so
-// no text reaches the Worker. Work is bounded by the candidate caps (a context's 8,192), not by the answer budget.
+// No text reaches the Worker: each figure is read in SQL; work is bounded by the candidate caps, not the budget.
 function textLevel(db: Db, ids: readonly string[], options: PresentOwnOptions): number {
-  // A status adds at most two targets: its quoted status and its boosted original's.
   if (3 * ids.length * MAX_FILTER_TEXT <= MAX_FILTER_REQUEST_TEXT) {
     return Infinity;
   }
@@ -371,10 +311,6 @@ function textLevel(db: Db, ids: readonly string[], options: PresentOwnOptions): 
   return filterTextLevel(targets.map(({ properId }) => (properId === undefined ? 0 : (units.get(properId) ?? 0))));
 }
 
-// A target the level shares the allowance over: `key` as hydrate prepares it (a status's id, quotedKey of a quoted
-// status's) and the status whose text it is matched on (a boost's original), undefined when there is none to read.
-// Every key a chunk of the answer prepares is among them, since a chunk's statuses are among the candidates and its
-// quoted statuses among theirs.
 type FilterTextTarget = { readonly key: string; readonly properId: string | undefined };
 
 export function filterTextTargets(db: Db, ids: readonly string[], options: PresentOwnOptions): FilterTextTarget[] {
@@ -389,15 +325,13 @@ export function filterTextTargets(db: Db, ids: readonly string[], options: Prese
   ];
 }
 
-// The figure of each status of `ids` (originals: a boost is never a target), by id, within MAX_FILTER_TEXT.
 function filterTextUnits(db: Db, ids: readonly string[]): Map<string, number> {
   return new Map(
     db.all<{ id: string; units: number }>(filterTextUnitsSql(), JSON.stringify(ids)).map((row) => [row.id, row.units]),
   );
 }
 
-// The figure of each status of ?1 (a JSON list), one seek of statuses by key each: the stored measure
-// (filter_text_units), else filterTextBoundSql; coalesce evaluates the bound only for a row without one.
+// coalesce evaluates the bound only for a row without a stored measure.
 const UNITS_SQL = `SELECT j.value AS id,
 	min(COALESCE(s.filter_text_units, ${filterTextBoundSql("s")}), ${MAX_FILTER_TEXT}) AS units
 FROM json_each(?1) j CROSS JOIN statuses s INDEXED BY ${STATUSES_ID_INDEX} ON s.id = j.value`;
@@ -405,12 +339,7 @@ export function filterTextUnitsSql(): string {
   return UNITS_SQL;
 }
 
-// Whether a status `s` (a statuses row in scope) has an input to its searchable text that is not text, after
-// SQLite's affinity: content, spoiler text or source text of another storage class (a NULL source is none), a shown
-// attachment's description (NOT NULL) of another, or a poll choice among the first MAX_REMOTE_OPTIONS (the ones
-// pollOptionsSql reads; the schema allows no more) that is not a JSON string. An imported row only: every writer
-// stores text. measureFilterText stores no measure for such a status, and filterTextBoundSql gives MAX_FILTER_TEXT.
-// Reads no text value: typeof of a bare column loads none (db/columns.ts); a poll's choices are parsed in SQLite.
+// An imported row only: every writer stores text. typeof of a bare column loads no value (db/columns.ts).
 function filterOddInputsSql(s: string): string {
   return `(typeof(${s}.content) <> 'text' OR typeof(${s}.spoiler_text) <> 'text'
 		OR typeof(${s}.source_text) NOT IN ('text', 'null')
@@ -420,13 +349,7 @@ function filterOddInputsSql(s: string): string {
 			WHERE p.status_id = ${s}.id AND p.removed = 0 AND e.key < ${MAX_REMOTE_OPTIONS} AND e.type <> 'text'))`;
 }
 
-// An upper bound of searchableText(...).length for the status `s`, from stored bytes only (octet_length loads no
-// value): MAX_FILTER_TEXT for an odd input (filterOddInputsSql); else the bytes of the spoiler text, the content and
-// the source text, the live poll's raw JSON plus 2 and each shown description plus 2, and 4 for the separators.
-// UTF-8 bytes bound the UTF-16 code units they decode to (a malformed byte decodes to one U+FFFD); the plain-text
-// functions only drop markup and decode entities, never longer than their spelling; content plus source covers either
-// branch of `source_text ?? plain(content)`; a JSON array of strings spells each choice with its quotes, at least one
-// byte per unit, and a comma between, more than the choices' \n\n joins (test/filter-text-units.test.ts, property P).
+// From stored bytes only (octet_length loads no value): UTF-8 bytes bound the UTF-16 code units they decode to.
 export function filterTextBoundSql(s: string): string {
   return `CASE WHEN ${filterOddInputsSql(s)} THEN ${MAX_FILTER_TEXT}
 	ELSE octet_length(${s}.spoiler_text) + 2 + octet_length(${s}.content) + COALESCE(octet_length(${s}.source_text), 0)
@@ -436,10 +359,7 @@ export function filterTextBoundSql(s: string): string {
 			WHERE m.id IN (${shownMediaSql(`${s}.id`)})), 0) END`;
 }
 
-// The searchable text of the original status `statusId` as it is stored now: searchableText over its row, live poll
-// and shown media as the presenter reads them; null for a boost, a missing row, or an odd input (filterOddInputsSql,
-// judged in SQL before any value is read, so no JavaScript runs on one). `now` is the poll's expiry time, which no
-// title depends on.
+// An odd input is judged in SQL before any value is read, so no JavaScript runs on one.
 export function storedSearchableText(db: Db, statusId: string, now: string): string | null {
   const json = JSON.stringify([statusId]);
   const judged = db.first<{ odd: number }>(
@@ -460,9 +380,7 @@ export function storedSearchableText(db: Db, statusId: string, now: string): str
   );
 }
 
-// Stores filter_text_units of `statusId`: its stored searchable text's length cut at MAX_FILTER_TEXT, or NULL where
-// storedSearchableText gives none. Every writer of a status's text, poll choices, or shown media's descriptions,
-// positions or attachment measures it again after those writes, in the same operation (RES-2).
+// Every writer of what it measures measures it again in the same operation (RES-2).
 export function measureFilterText(db: Db, statusId: string, now: string): void {
   const text = storedSearchableText(db, statusId, now);
   db.run(
@@ -474,10 +392,8 @@ export function measureFilterText(db: Db, statusId: string, now: string): void {
 
 type GraphRow = { id: string; reblog_of_id: string | null };
 
-// The ids of ?1 (a JSON list), each once, as `id`.
 const STATUS_KEYS = "SELECT DISTINCT value AS id FROM json_each(?1)";
 
-// The statuses of `keys` (statusesOfSql) with their columns, those for which `where` holds.
 function statusRows(db: Db, keys: string, where: string, ...params: SqlStorageValue[]): StatusRow[] {
   return db.all<StatusRow>(
     `SELECT ${selectSql(STATUS_COLUMN_MAP)} FROM ${statusesOfSql(keys)} WHERE ${where}`,
@@ -489,10 +405,7 @@ function idRows(db: Db, keys: string, where: string, ...params: SqlStorageValue[
   return db.all<GraphRow>(`SELECT s.id, s.reblog_of_id FROM ${statusesOfSql(keys)} WHERE ${where}`, ...params);
 }
 
-// The rows an answer of `ids` presents, read by `rows`: the statuses, the originals of the boosts among them that the
-// viewer may see, and the quoted statuses of both that the viewer is shown (R35), with the quotes of all of them.
-// The originals are looked up through their boosts' rows, by key, each once and apart from `ids` (own = 0), so the
-// visibility rule applies to them alone.
+// The originals are looked up apart from `ids`, so the visibility rule applies to them alone.
 function statusGraph<R extends GraphRow>(
   db: Db,
   ids: readonly string[],
@@ -531,22 +444,16 @@ function statusGraph<R extends GraphRow>(
   return { byId, quotes, quoted };
 }
 
-// statusStream's chunk target and RowMeter cap, in bytes of row heap. R (status-rows.ts), R_WINDOW, the fallback of a
-// chunk of several past its cap and the uncapped single status: "Heap at 8 MiB per answer" in docs/threat-model.md.
+// "Heap at 8 MiB per answer" in docs/threat-model.md.
 export type ChunkPlan = { readonly target: number; readonly cap: number };
 
-// Pages, contexts, search, histories and lookups: 392 KiB of heap, so a timeline's peak with the backstop fired stays
-// within half of the Store isolate (docs/threat-model.md, the peaks table, which test/status-bounds.test.ts computes).
 // Target and cap are equal: a chunk planned within the target never fires the backstop.
 export const PAGE_CHUNKS: ChunkPlan = { target: 392 * 1024, cap: 392 * 1024 };
-// Grouped notifications and admin reports, which keep the most besides their statuses: 1 MiB.
 export const LARGE_ITEM_CHUNKS: ChunkPlan = { target: 1024 * 1024, cap: 1024 * 1024 };
 
-// R is read for at most this many statuses at a time (a page's limit), and a chunk lies within one window.
 const R_WINDOW = 80;
 
-// RES-3: admit over statusStream; each status is one atomic item with its boosted original and quoted status. An id
-// with nothing to show is consumed.
+// RES-3: each status is one atomic item with its boosted original and quoted status.
 export function presentStatusesWithin(
   db: Db,
   shared: Presentation,
@@ -558,9 +465,6 @@ export function presentStatusesWithin(
   return admit(statusStream(db, shared, ids, chunks), budget, leading);
 }
 
-// The statuses of `ids` in order, each presented when reached under one presentation, undefined for an id with nothing
-// to show; past what its consumer kept it holds one chunk of rows. A ChunkPlan is metered; a number (a test comparing
-// chunked with whole presentation) reads that many at a time unmetered. Chunks do not change what is presented.
 export function* statusStream(
   db: Db,
   shared: Presentation,
@@ -594,8 +498,6 @@ function* fixedChunks(ids: readonly string[], size: number): Generator<string[]>
   }
 }
 
-// Consecutive statuses of `ids` whose R sums to at most `target`, at least one, R read a window of R_WINDOW statuses at
-// a time as the stream reaches it; a chunk never spans two windows.
 function* plannedChunks(db: Db, shared: Presentation, ids: readonly string[], target: number): Generator<string[]> {
   const filterRows = shared.filters?.filters.filter((filter) => filter.hasStatuses).length ?? 0;
   for (let next = 0; next < ids.length; next += R_WINDOW) {
@@ -638,15 +540,13 @@ export function presentStatus(db: Db, id: VisibleStatusId, options: PresentOptio
   return present(db, [id], presentationOf(db, [id], options), false)[0] ?? null;
 }
 
-// The viewer's own status, for the response to their write; a boost of an original they may not see has reblog: null.
+// A boost of an original the viewer may not see has reblog: null.
 export function presentOwnStatus(db: Db, id: OwnStatusId, options: PresentOwnOptions): Status | null {
   return present(db, [id], presentationOf(db, [id], options), true)[0] ?? null;
 }
 
 const STATUS_IDS = "SELECT DISTINCT value FROM json_each(?1)";
 
-// The shown attachments of each status of `ids` (a JSON list), at most MAX_STATUS_MEDIA, through
-// media_attachments_status (see present()), each status's by position, then each read by its key (RES-7).
 function mediaOf(db: Db, ids: string): Map<string, MediaRow[]> {
   const rows = db.all<MediaRow & { status_id: string; position: number }>(
     `SELECT ${selectSql(STATUS_MEDIA_COLUMN_MAP)} FROM media_attachments m INDEXED BY ${MEDIA_ID_INDEX}
@@ -658,7 +558,6 @@ function mediaOf(db: Db, ids: string): Map<string, MediaRow[]> {
 
 type TextRow = Pick<StatusRow, "spoiler_text" | "content" | "source_text" | "author_domain">;
 
-// The columns of searchableText as hydrate reads them, so storedSearchableText measures the same text.
 const TEXT_COLUMNS = {
   spoiler_text: STATUS_COLUMN_MAP.spoiler_text,
   content: STATUS_COLUMN_MAP.content,
@@ -666,9 +565,7 @@ const TEXT_COLUMNS = {
   author_domain: STATUS_COLUMN_MAP.author_domain,
 };
 
-// Status#searchable_text of a status: its spoiler text, its text (a local status's source, a remote one's HTML as
-// text), its poll's choices and its media descriptions (SearchConcern).
-// A status without a poll has no entry for it (compact), not an empty one.
+// Status#searchable_text (SearchConcern).
 function searchableText(row: TextRow, poll: Poll | undefined, media: readonly MediaRow[]): string {
   return [
     row.spoiler_text,
@@ -678,7 +575,6 @@ function searchableText(row: TextRow, poll: Poll | undefined, media: readonly Me
   ].join("\n\n");
 }
 
-// The statuses in the order of `ids`, undefined for an id with no row or a boost left out.
 function present(db: Db, ids: readonly string[], shared: Presentation, own: boolean): (Status | undefined)[] {
   if (ids.length === 0) {
     return [];
@@ -687,8 +583,6 @@ function present(db: Db, ids: readonly string[], shared: Presentation, own: bool
   return ids.map(at);
 }
 
-// The rows of the statuses of `ids`, read kind by kind, and the presenter of each of them: a status is presented (and
-// matched against the filters) only when asked for.
 function hydrate(
   db: Db,
   ids: readonly string[],
@@ -697,31 +591,20 @@ function hydrate(
 ): (id: string) => Status | undefined {
   const { options, filters } = shared;
   const viewerId = options.viewer.accountId;
-  // The statuses, the originals of the boosts among them that the viewer may see, the quotes of both (R35), and the
-  // quoted statuses the viewer is shown with their own quotes.
   const { byId, quotes, quoted } = statusGraph(db, ids, options, statusRows);
   const all = JSON.stringify([...byId.keys()]);
-  // A boost shows no attachments, mentions, hashtags or poll of its own, as Mastodon's reblog wrapper (its original's
-  // are in `reblog`), so they are read for the other statuses only; a legacy boost row may hold some.
+  // A boost shows none of its own, as Mastodon's reblog wrapper; a legacy boost row may hold some.
   const notBoosts = [...byId.values()].filter((row) => row.reblog_of_id === null).map((row) => row.id);
   const notBoostsJson = JSON.stringify(notBoosts);
-  // The statuses matched by filters: each status of the response, and each quoted status shown in it.
   const targets = [
     ...ids.map((id) => ({ key: id, row: byId.get(id), matched: shared.top.has(id) })),
     ...quoted.map((id) => ({ key: quotedKey(id), row: byId.get(id), matched: shared.quoted.has(id) })),
   ];
-  // The authors of the chunk's statuses, their originals and quoted statuses.
   const authors = [...new Set([...byId.values()].map((row) => row.account_id))];
   const presented = accountsOf(db, authors, presentFor(options, options.viewer.accountId), Math.max(authors.length, 1));
   const accounts = new Map(authors.flatMap(() => presented.next().value ?? []).map((account) => [account.id, account]));
-  // At most MAX_STATUS_MEDIA attachments, MAX_STATUS_MENTION_ROWS mentions and MAX_PRESENTED_TAGS hashtags of each
-  // status (each status once), cut in SQL: a converted row may hold more. Each cap reads at most that many rows of
-  // the status through an index that holds only the rows it shows: media_attachments_status (shown attachments by
-  // position), status_mentions_shown (mentions that are not silent, migration 0047) and status_tags (names). A
-  // hashtag name past its bound (tagNameSql) among the first ones read is left out rather than replaced by a later
-  // one, so a status holding one shows one fewer: a remote status stores none, and a local one (a name over 256 code
-  // units, which Mastodon also records) only when it sorts before more than MAX_PRESENTED_TAGS others. Each status's
-  // rows are put in order in JavaScript (by position, account id and name), so no query sorts the chunk's payload.
+  // Cut in SQL: a converted row may hold more. A hashtag name past its bound is left out rather than replaced, so a
+  // status holding one shows one fewer.
   const media = mediaOf(db, notBoostsJson);
   const mentions = groupBy(
     db
@@ -732,8 +615,6 @@ function hydrate(
       )
       .toSorted((a, b) => byCodePoints(a.id, b.id)),
   );
-  // The attached card of each status but a boost (one row at most, by its key).
-  // A quoted status shows none (presentCard), so only the statuses and the boosts' originals are read.
   const carded = new Set(ids.flatMap((id) => [id, byId.get(id)?.reblog_of_id ?? []].flat()));
   const cards = new Map(
     db
@@ -752,22 +633,16 @@ function hydrate(
       .toSorted((a, b) => byCodePoints(a.name, b.name)),
   );
   const flags = viewerFlags(db, viewerId, all);
-  // R36 for the viewer, of every status presented by its own row (a boost answers denied: its original's is shown).
+  // R36 (a boost answers denied: its original's is shown).
   const approvals = quoteApprovalReads(options.viewer).of(db, [...byId.keys()]);
   const polls = presentPolls(db, notBoosts, viewerId, options.viewer.now);
-  // The collections each status but a boost tags, for the viewer; none on a page, which never shows them
-  // (PresentInput.page), and none read for it.
   const tagged =
     options.page === true
       ? new Map<string, Collection[]>()
       : taggedCollectionsOf(db, notBoosts, viewerId, options.origin);
   const statusMatches =
     filters === null ? new Map<string, Set<string>>() : filterStatusMatches(db, filters, [...byId.keys()]);
-  // The text each status is matched on, cut at the presentation's level (filterTextLimits) and within what is left of
-  // the allowance: read only when a filter has keywords. A key's cut is fixed and charged once, here, after the
-  // chunk's reads (which a row cap may end and retry), so a target prepared and not presented is charged too and the
-  // charges never pass MAX_FILTER_REQUEST_TEXT; with figures at or above the texts' lengths, the remaining term never
-  // cuts below the level.
+  // A key's cut is charged once, after the chunk's reads, so the charges never pass MAX_FILTER_REQUEST_TEXT.
   const texts = new Map<string, { text: string; cut: number }>();
   if (filters !== null && filters.filters.some((filter) => filter.keywords !== null)) {
     targets.forEach(({ key, row, matched }) => {
@@ -854,13 +729,10 @@ function hydrate(
         };
       }
     }
-    // A boost shows its original's policy (Status#proper); a boost whose original the viewer may not see shows its
-    // own row's, which is always 0, and denied.
+    // A boost shows its original's policy (Status#proper).
     const proper = (row.reblog_of_id === null ? row : byId.get(row.reblog_of_id)) ?? row;
     const policy = proper.quote_policy;
     const visibility = apiVisibility(row.visibility);
-    // A boost's shape (PresentOptions): the original's flags were read with the rest (`all` holds every visible
-    // original of a boost).
     const streamedBoost = options.streamed === true && row.reblog_of_id !== null;
     const flagged = row.reblog_of_id !== null && (options.proper === true || streamedBoost) ? row.reblog_of_id : row.id;
     const viewer =
@@ -871,8 +743,6 @@ function hydrate(
             reblogged: flags.reblogged.has(flagged),
             muted: !streamedBoost && flags.muted.has(row.id),
             bookmarked: !streamedBoost && flags.bookmarked.has(flagged),
-            // Only on an own status that may be pinned (REST::StatusSerializer#pinnable?: not a boost, and
-            // public, unlisted or private), and false on an own boost streamed.
             ...(row.account_id === viewerId && row.reblog_of_id === null && !requiresMention(row.visibility)
               ? { pinned: flags.pinned.has(row.id) }
               : streamedBoost && row.account_id === viewerId
@@ -880,14 +750,12 @@ function hydrate(
                 : {}),
             filtered,
           };
-    // #1560: none while a domain block's reject_media withholds the author's media, the shortcodes kept as text.
     const emojis =
       row.author_media_rejected === 1
         ? []
         : presentEmojis(row.emojis, STATUS_EMOJIS_BYTES, emojiCacheOf(row.emoji_cache, options.origin));
     const poll = polls.get(row.id);
-    // The text bounded again after decoding ("Status text as presented" in stored-bounds.ts, RES-3); a plain text is
-    // never longer than its HTML, but its JSON may be (an entity of a control character).
+    // RES-3. A plain text is never longer than its HTML, but its JSON may be (an entity of a control character).
     const body =
       top && options.source === true
         ? { text: presentedContent(row.source_text ?? htmlToPlainText(presentedContent(row.content))) }
@@ -941,8 +809,6 @@ function hydrate(
       poll: poll === undefined ? null : withStatusEmojis(poll, emojis),
     };
   };
-  // A quoted status is presented once however many statuses of the response quote it: its presentation depends on its
-  // row, the viewer and its own matched text (quotedKey) alone.
   const embedded = new Map<string, Status | undefined>();
   const presentQuoted = (row: StatusRow): Status | undefined => {
     if (!embedded.has(row.id)) {
@@ -957,17 +823,13 @@ function hydrate(
   };
 }
 
-// A local status's application, as Mastodon shows it for an author at its default show_application (Kopje has no such
-// setting, docs/mastodon-deviations.md): null when its id names no app Kopje keeps (a boost, a status posted before
-// 0064_status_applications or through a removed app) or the app's name does not pass presentedAppName; the website
-// as stored when isAppWebsite accepts it as decoded, else null. Viewer-independent.
+// As Mastodon shows it at the default show_application, which Kopje has no setting for (docs/mastodon-deviations.md).
 function presentApplication(row: StatusRow): StatusApplication | null {
   const name = presentedAppName(row.application_name);
   const website = row.application_website;
   return name === null ? null : { name, website: website !== null && isAppWebsite(website) ? website : null };
 }
 
-// A card row as CARD_COLUMN_MAP reads it: texts and integers, each NULL past its bound.
 export type CardRow = {
   status_id: string;
   url: string | null;
@@ -993,8 +855,7 @@ export type CardRow = {
   unverified_author_account_id: string | null;
 } & { [K in Exclude<keyof typeof CARD_COLUMN_MAP, "status_id">]: unknown };
 
-// A card image's URL as presented (HTML-3): the served file of a stored token (media-files.ts mediaUrl) on the
-// instance origin, through presentedMediaUrl, within CARD_IMAGE_URL_BYTES and that plus 2 as a JSON string; else null.
+// HTML-3: a stored token's served file on the instance origin.
 function presentedCardImageUrl(origin: string, token: unknown): string | null {
   if (typeof token !== "string" || !FILE_TOKEN.test(token)) {
     return null;
@@ -1007,11 +868,8 @@ function presentedCardImageUrl(origin: string, token: unknown): string | null {
     : null;
 }
 
-// Mastodon's twitter:player iframe (link_details_extractor.rb:147-149) as its serializer's MASTODON_OEMBED sanitizing
-// leaves it (rest/preview_card_serializer.rb:26-28, sanitize_config.rb:137-155): the src escaped once (& as &amp;,
-// stored-bounds.ts embedSrcAttribute), a width or height omitted when the iframe had none, allowtransparency dropped
-// and the fixed sandbox added. The one html a card presents (HTML-3): an oEmbed video's iframe is rendered from the
-// same template, never from its markup.
+// Mastodon's twitter:player iframe (link_details_extractor.rb:147-149) as MASTODON_OEMBED sanitizing leaves it
+// (preview_card_serializer.rb:26-28, sanitize_config.rb:137-155). The one html a card presents (HTML-3).
 const CARD_IFRAME_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms";
 export function cardIframe(src: string, width: number | null, height: number | null): string {
   const size = `${width === null ? "" : ` width="${width}"`}${height === null ? "" : ` height="${height}"`}`;
@@ -1024,9 +882,7 @@ const CARD_TYPE_NAMES = {
   [CARD_TYPES.video]: "video",
 } as const;
 
-// The URL of a status's attached card where it is shown (R43, VIS-32): on a public or unlisted status, its URL as
-// presented (presentedCardUrl) when its title is not blank as decoded; else null. presentCard and the Note's Link
-// (activities.ts statusFacts) share it, so a Note lists a card only where the API shows one.
+// R43, VIS-32; the Note's Link shares it, so a Note lists a card only where the API shows one.
 export function shownCardUrl(visibility: Visibility, url: unknown, title: unknown): string | null {
   if (visibility !== "public" && visibility !== "unlisted") {
     return null;
@@ -1035,12 +891,6 @@ export function shownCardUrl(visibility: Visibility, url: unknown, title: unknow
   return shown === null || railsBlank(presentedCardText(title, CARD_TEXTS.title)) ? null : shown;
 }
 
-// A status's card as presented (not a quoted status's: see CARD_JSON_MAX): none where shownCardUrl gives no URL;
-// each text and URL judged as decoded (presentedCardText, presentedCardUrl), an optional URL refused shown as '', a
-// language outside Mastodon's locales and a time not in the ISO form as null. Its type and dimensions as read (link
-// and 0 past their bounds); a video's iframe from its src as decoded (presentedEmbedSrc), else a link without html.
-// missing_attribution only for a signed-in viewer (`viewerId`; null: anonymous or an app token), true when the card's
-// unverified author is that viewer.
 export function presentCard(
   row: Pick<StatusRow, "visibility">,
   card: CardRow | undefined,
@@ -1092,13 +942,10 @@ export function presentCard(
   };
 }
 
-// The key of a quoted status's matched text, apart from the same status's as a status of the response.
 function quotedKey(id: string): string {
   return `quoted:${id}`;
 }
 
-// Where a page links a status without showing it (a reply's parent): its url as the presenter shows it and
-// its author's acct, by key, one read for `ids`. Statuses without a row are absent.
 export type StatusLink = { url: string; acct: string };
 
 export function statusLinks(db: Db, ids: readonly VisibleStatusId[]): Map<string, StatusLink> {
@@ -1136,8 +983,6 @@ const STATUS_LINK_COLUMNS = {
   author_domain: STATUS_COLUMN_MAP.author_domain,
 };
 
-// A local status's web page is /@user/<id>; a local boost has none of its own and shows its Announce id. A remote
-// status keeps the url it came with, or its uri.
 function statusUrl(row: StatusUrlRow): string {
   if (row.author_domain !== null) {
     return row.url ?? row.uri;
@@ -1148,38 +993,14 @@ function statusUrl(row: StatusUrlRow): string {
   return `${new URL(row.author_uri).origin}/@${row.author_username}/${row.id}`;
 }
 
-// MediaAttachment as REST::MediaAttachmentSerializer shows it. URLs are emitted only when they are http(s) (HTML-3);
-// meta carries the stored dimensions (Mastodon's original and small; a playable file's only as whole pixels within
-// av-bytes.ts isEdge, isEdgeSize), a playable file's own facts in its original
-// (presentedOriginal: a video's frame rate, duration and bitrate, an audio file's duration and bitrate; `small` only
-// where a still was stored) and the focal point; a remote attachment without a file of its own shows in its original
-// what its sender declared, by the Document rules (presentedOriginal, #1896). A remote attachment's file
-// and icon are shown from the cache on `origin` when cached (remote-media.ts cachedMediaUrls and cachedImageUrls, the one
-// decision): url its cached file, else its remote url; preview_url its cached icon, else, for an image, its cached
-// file's still (or the file itself), else its remote icon, else url for an image or an unknown file; for a video or
-// gifv its cached icon, else its remote icon when that is not the file itself, else the still Kopje made of its cached
-// file (#1828 PR5), as playablePreview judges it; with that still shown and no blurhash of its own, the still's
-// blurhash. Its remote_url and preview_remote_url are its stored url and icon (null without one), as Mastodon's; a
-// local one's are null, as Mastodon's local? media. Without an origin (an edit's snapshot; an upload's own answers and a
-// scheduled post pass one only for a playable file, for its VIDEO_POSTER) nothing is read from the cache. text_url is always null (MD-6). blurhash: what storedBlurhash keeps
-// of the stored value (a local upload's is its preview's, platform/images.ts processImage, or null). A local video or
-// audio upload with a current thumbnail that thumbnailShown accepts shows it (#1828 PR6, as Mastodon's serializer and
-// populate_meta): preview_url the thumbnail's preview, meta.small its geometry, blurhash its own (null stays null);
-// its own still stays stored, shown again once the thumbnail is removed. While a domain block's reject_media rules the
-// owner's stored domain (#1560), the presenters pass presentMedia's answer without an origin to withheldMedia.
+// REST::MediaAttachmentSerializer. URLs only when http(s) (HTML-3); a remote attachment's file and icon come from the
+// cache when cached (remote-media.ts cachedMediaUrls, cachedImageUrls); text_url is always null (MD-6).
 export function presentMedia(row: MediaRow, origin: string | null = null): MediaAttachment {
   return presentMediaOf(row, origin).media;
 }
 
-// #1560, VIS-30: `media` as presented while a domain block's reject_media rules its owner's stored domain, Mastodon's
-// shape for an attachment received under the rule (MediaAttachment#needs_redownload?, REST::MediaAttachmentSerializer):
-// type unknown, so a client links remote_url and loads nothing; url and preview_url on the instance's
-// /media_proxy/<id>/original and /small, which answer 404 (web/media.ts serveMediaProxy); remote_url,
-// preview_remote_url, the description, meta and the stored blurhash as presented. The caller passes media presented
-// without an origin, so nothing derived from the cache remains (a cached still's blurhash included). The URLs are
-// built only from `id`, an id that names a path segment: a live row's (18 digits by CHECK) or a snapshot entry's that
-// editMediaSql judged safe (proxy_id); null for none, and without an origin they are null too. `page`: the
-// presentation is a page's, which links the attachment by its remote_url (`withheld`).
+// VIS-30: Mastodon's shape for an attachment received under reject_media (MediaAttachment#needs_redownload?): type
+// unknown, so a client loads nothing, and url and preview_url on /media_proxy, which answer 404.
 export function withheldMedia(
   media: MediaAttachment,
   origin: string | null,
@@ -1195,7 +1016,6 @@ export function withheldMedia(
   };
 }
 
-// presentMedia's answer, and whether it shows a thumbnail (processingMedia keeps the thumbnail's facts only then).
 export function presentMediaOf(
   row: MediaRow,
   origin: string | null = null,
@@ -1205,8 +1025,6 @@ export function presentMediaOf(
   return thumbnail === null ? { media, thumbnail: false } : { media: withThumbnail(media, thumbnail), thumbnail: true };
 }
 
-// `media` showing `thumbnail`: its preview_url, meta.small (the rest of meta kept) and blurhash (presentMediaOf, and
-// v2's 202 from S3's facts, mastodon/media-av.ts).
 export function withThumbnail(media: MediaAttachment, thumbnail: ThumbnailFacts): MediaAttachment {
   const { small: _small, ...rest } = media.meta ?? {};
   const meta: MediaMeta = { ...rest, ...(thumbnail.small === null ? {} : { small: thumbnail.small }) };
@@ -1218,12 +1036,8 @@ export function withThumbnail(media: MediaAttachment, thumbnail: ThumbnailFacts)
   };
 }
 
-// What a thumbnail shows of its parent (presentMedia, S3's facts): its preview, the preview's geometry and blurhash.
 export type ThumbnailFacts = { preview_url: string; small: MediaSize | null; blurhash: string | null };
 
-// The current thumbnail of a local video or audio row, as every surface shows it, or null: the row read with the
-// thumbnail's columns (status-rows.ts MEDIA_COLUMN_MAP, which reads them only for such a row), its preview accepted by
-// thumbnailShown.
 export function thumbnailOverlay(
   row: Pick<MediaRow, "type" | "url" | "thumbnail_preview" | "thumbnail_meta" | "thumbnail_blurhash">,
 ): ThumbnailFacts | null {
@@ -1242,22 +1056,18 @@ export function thumbnailOverlay(
   };
 }
 
-// The one decision of whether a thumbnail's stored preview is shown for its parent (#1828 PR6): REST, the Note's icon
-// and S3's facts all ask it, so no surface shows a thumbnail another refuses. The preview as presentedMediaUrl presents
-// it (http(s), within its bounds), and other than the parent's own file, both normalized (otherFile); null otherwise,
-// and the row is then shown as without a thumbnail.
+// The one decision of whether a thumbnail's stored preview is shown, so no surface shows one another refuses.
 export function thumbnailShown(preview: unknown, parentUrl: unknown): string | null {
   return distinct(presentedMediaUrl(preview), presentedMediaUrl(parentUrl), null);
 }
 
 function presentOwnMedia(row: MediaRow, origin: string | null): MediaAttachment {
-  // URLs within MEDIA_URL_LIMIT as serialized, as stored (STORED_COLUMNS in platform/stored-bounds.ts).
   const remoteUrl = presentedMediaUrl(row.url);
   const remotePreview = presentedMediaUrl(row.preview_url);
   const file = origin === null ? null : cachedMediaUrls(row.cached ?? null, origin);
   const icon = origin === null ? null : cachedImageUrls(row.cached_preview ?? null, origin);
   const url = file?.image ?? remoteUrl;
-  // A video's or gifv's own icon, cached or remote, keeps precedence over its named still (D20).
+  // A video's or gifv's own icon, cached or remote, keeps precedence over its named still.
   const preview = isVideo(row.type)
     ? (icon?.image ?? distinct(remotePreview, url, remoteUrl) ?? file?.still ?? null)
     : (icon?.image ?? (file !== null && row.type === "image" ? (file.still ?? file.image) : null) ?? remotePreview);
@@ -1275,8 +1085,7 @@ function presentOwnMedia(row: MediaRow, origin: string | null): MediaAttachment 
     id: row.id,
     type: row.type,
     url,
-    // An image is its own preview; an unknown file has none in Mastodon, but clients read one equal to the file as the
-    // file itself.
+    // An unknown file has no preview in Mastodon, but clients read one equal to the file as the file itself.
     preview_url: isPlayable(row.type) ? playablePreview(row.type, url, preview, remoteUrl, origin) : (preview ?? url),
     remote_url: remote ? remoteUrl : null,
     preview_remote_url: remote ? remotePreview : null,
@@ -1289,27 +1098,22 @@ function presentOwnMedia(row: MediaRow, origin: string | null): MediaAttachment 
 
 const isVideo = (type: string) => type === "video" || type === "gifv";
 
-// `preview` when it is an image other than the file itself (otherFile, playablePreview's rule), else null.
 function distinct(preview: string | null, url: string | null, remoteUrl: string | null): string | null {
   return otherFile(preview, url, remoteUrl) ? preview : null;
 }
 
-// Whether `preview` is a file other than the attachment's own: neither its url nor its remote url, either without its
-// fragment, which names a part of the same file.
+// A fragment names a part of the same file.
 function otherFile(preview: string | null, url: string | null, remoteUrl: string | null): preview is string {
   const file = (value: string | null) => value?.split("#", 1)[0];
   return preview !== null && file(preview) !== file(url) && file(preview) !== file(remoteUrl);
 }
 
-// A playable attachment: a video, gifv or audio file, whose own file is no image.
 export function isPlayable(type: string): boolean {
   return type === "video" || type === "gifv" || type === "audio";
 }
 
-// A playable attachment's preview_url from its preview, an image only when it is not the file itself (its url or its
-// remote url, either without its fragment, which names a part of the same file): Mastodon makes an image from every
-// video and gifv, so one without a preview image is given VIDEO_POSTER on `origin` (null without one), and audio
-// without its artwork none, as Mastodon's. Never the file itself, which a client would fetch whole as an image.
+// Mastodon makes an image from every video and gifv, so one without a preview image gets VIDEO_POSTER; never the
+// file itself, which a client would fetch whole as an image.
 export function playablePreview(
   type: string,
   url: string | null,
@@ -1323,22 +1127,17 @@ export function playablePreview(
   return type === "audio" || origin === null ? null : `${origin}${VIDEO_POSTER}`;
 }
 
-// A media description as presented, live, scheduled, federated or from an edit's snapshot (RES-3): its first
-// MAX_MEDIA_DESCRIPTION_LENGTH code points as decoded, so at most that however a stored value within
-// MEDIA_DESCRIPTION_BYTES decodes (a malformed byte to one U+FFFD); null for '' and for a value that is not a string.
+// RES-3.
 export function presentedMediaDescription(value: unknown): string | null {
   return typeof value !== "string" || value === "" ? null : cutCodePoints(value, MAX_MEDIA_DESCRIPTION_LENGTH);
 }
 
 const ENCODER = new TextEncoder();
-// What no presented media URL holds as decoded: C0 controls (NUL included), DEL, and U+FFFD, which a stored value that
-// is not well-formed UTF-8 decodes to.
+// U+FFFD is what a stored value that is not well-formed UTF-8 decodes to.
 // oxlint-disable-next-line no-control-regex
 const MEDIA_URL_REFUSED = /[\u0000-\u001f\u007f\ufffd]/;
 
-// A media URL as presented, live or from an edit's snapshot (HTML-3, RES-2), judged in order: as decoded, within
-// MEDIA_URL_LIMIT UTF-8 bytes, well-formed and without a refused character; then normalized, an http(s) URL within
-// MEDIA_URL_LIMIT bytes as serialized and MEDIA_URL_JSON_BYTES as a JSON string. Else null.
+// HTML-3, RES-2.
 export function presentedMediaUrl(value: unknown): string | null {
   if (
     typeof value !== "string" ||
@@ -1355,7 +1154,6 @@ export function presentedMediaUrl(value: unknown): string | null {
 
 type Size = { width: number; height: number };
 
-// A stored meta's keys, or none when it is not a JSON object (an imported value may be any text).
 function storedMeta(text: string | null): Record<string, unknown> {
   if (text === null) {
     return {};
@@ -1370,7 +1168,6 @@ function storedMeta(text: string | null): Record<string, unknown> {
   }
 }
 
-// Dimensions a presented size may show: positive finite width and height.
 function isSize(value: unknown): value is Size {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -1380,8 +1177,6 @@ function isSize(value: unknown): value is Size {
   return positive(width) && positive(height);
 }
 
-// A playable file's dimensions, each edge by `edge`: by default as the verifier states them and the Store bounds them
-// (av-bytes.ts isEdge).
 function isEdgeSize(value: unknown, edge: (n: unknown) => boolean = isEdge): value is Size {
   return isSize(value) && edge(value.width) && edge(value.height);
 }
@@ -1390,17 +1185,8 @@ function mediaSize({ width, height }: Size): MediaSize {
   return { width, height, size: `${width}x${height}`, aspect: width / height };
 }
 
-// The facts of a stored meta.original that may be shown, each only when it is of its kind (an imported meta holds any
-// JSON). The edges only as a pair, with size and aspect: a playable file's whole pixels, an image's or unknown file's
-// any positive finite numbers (isSize; a converted or imported row may hold edges no writer makes). A playable file's
-// frame_rate a rational as the verifier states it (av-bytes.ts isFrameRate) and bitrate a positive safe integer. For a
-// local attachment, or a remote one with a file token (only an import makes one: a newer Update of its url writes
-// another row and leaves it as it is, remote-statuses.ts writeMedia), a playable file's edges by isEdge and its
-// duration within the verifier's range (isDuration). For a remote one without (`declared`, #1896), what its sender
-// declared, as Kopje's receiver reads a Document (platform/document-dimension.ts): a playable file's edges by
-// isDocumentDimension and the duration by isDocumentDuration, whatever the type. A lone stored edge is shown as none:
-// Mastodon's web client offers zoom from one edge and computes its scale from both (media_modal.tsx,
-// zoomable_image.tsx, v4.7.5).
+// Each fact only when it is of its kind (an imported meta holds any JSON). A lone stored edge is shown as none:
+// Mastodon's web client computes zoom from both (media_modal.tsx, zoomable_image.tsx, v4.7.5).
 function presentedOriginal(type: string, original: unknown, declared: boolean): Partial<MediaSize> & PlayableFacts {
   if (typeof original !== "object" || original === null) {
     return {};
@@ -1417,23 +1203,14 @@ function presentedOriginal(type: string, original: unknown, declared: boolean): 
   };
 }
 
-// The shortest duration the verifier states: one sample at 48 kHz, its highest sample rate (av-bytes.ts); the longest is
-// AUDIO_DURATION_LIMIT, past a video's.
 const SHORTEST_DURATION = 1 / 48_000;
 
 function isDuration(value: unknown): value is number {
   return typeof value === "number" && value >= SHORTEST_DURATION && value <= AUDIO_DURATION_LIMIT;
 }
 
-// What a local attachment's Document carries of its stored meta and focus (activities.ts), whatever its type, as
-// ActivityPub::NoteSerializer's MediaAttachmentSerializer writes it (Mastodon v4.7.5, note_serializer.rb:292-330), each
-// on its own: the width and the height where meta.original has it, each only as a Document dimension
-// (isDocumentDimension, the rule Kopje's receiver reads by; docs/mastodon-deviations.md, "Media"); the duration as
-// ISO 8601 (ActiveSupport::Duration#iso8601 of the stored seconds, a Float in Mastodon, so 8 is "PT8.0S") within the
-// verifier's range (isDuration), to the millisecond (isoSeconds): a stored audio duration is the computed samples / rate
-// with up to seventeen digits, and Fedify's parse (Temporal) refuses more than nine fractional digits; and focalPoint
-// as [x, y] when the attachment shows a focus (focusX not null: status-rows.ts MEDIA_COLUMN_MAP.focus_x). `meta` is
-// read as mediaMetaSql bounds it; any other value of it gives no size and no duration.
+// ActivityPub::NoteSerializer's MediaAttachmentSerializer (Mastodon v4.7.5, note_serializer.rb:292-330); a duration
+// to the millisecond, since Fedify's parse (Temporal) refuses more than nine fractional digits.
 export type DocumentFacts = { width?: number; height?: number; duration?: string; focalPoint?: [number, number] };
 
 export function documentFacts(meta: string | null, focusX: number | null, focusY: number): DocumentFacts {
@@ -1449,7 +1226,6 @@ export function documentFacts(meta: string | null, focusX: number | null, focusY
 }
 
 // Positive seconds to the millisecond, in decimal (never an exponent), a whole number as Ruby's Float writes it: 8 is
-// "8.0", 29.963854166666668 is "29.964".
 function isoSeconds(seconds: number): string {
   const ms = Math.round(seconds * 1000);
   const fraction = String(ms % 1000)
@@ -1458,9 +1234,7 @@ function isoSeconds(seconds: number): string {
   return `${Math.floor(ms / 1000)}.${fraction === "" ? "0" : fraction}`;
 }
 
-// An upload still processing, as its owner reads it (Mastodon's not_processed?, the serializer's url nil): url,
-// preview_url, meta and blurhash null (#1828 design 4.13), its type and description as stored. With a thumbnail shown
-// (presentMediaOf's `thumbnail`, #1828 PR6 fork f), its preview_url, meta.small and blurhash stay, and only those.
+// Mastodon's not_processed?, the serializer's url nil.
 export function processingMedia(
   media: MediaAttachment,
   shown: { thumbnail: boolean } = { thumbnail: false },
@@ -1474,9 +1248,7 @@ export function processingMedia(
 
 type ViewerFlags = Record<"favourited" | "reblogged" | "bookmarked" | "pinned" | "muted", Set<string>>;
 
-// The viewer's own flags of the statuses: favourited, boosted (by a kept boost: a withdrawn one is gone), bookmarked,
-// pinned, and in a conversation they mute (each status's own thread, a boost's too, as Mastodon's muted reads the
-// status's conversation).
+// muted reads the status's conversation, as Mastodon's does.
 function viewerFlags(db: Db, viewerId: string | null, ids: string): ViewerFlags {
   if (viewerId === null) {
     return { favourited: new Set(), reblogged: new Set(), bookmarked: new Set(), pinned: new Set(), muted: new Set() };
@@ -1504,7 +1276,6 @@ function viewerFlags(db: Db, viewerId: string | null, ids: string): ViewerFlags 
 }
 
 // SQLite's BINARY order of two strings: their UTF-8 bytes, which is their code points' order (JavaScript's `<`, by
-// UTF-16 code units, orders a character past U+FFFF before U+E000 to U+FFFF).
 function byCodePoints(a: string, b: string): number {
   for (let i = 0, j = 0; i < a.length && j < b.length;) {
     const x = a.codePointAt(i)!;

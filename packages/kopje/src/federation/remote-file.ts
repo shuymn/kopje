@@ -24,23 +24,13 @@ import {
   type WebPageRefusal,
 } from "./web-page";
 
-// One remote media file (NET-3 in docs/threat-model.md), fetched through the web-page sink's media mode
-// and verified, with nothing stored: the caller writes what it returns. fetchRemoteFile:
-//   - refuses a URL the sink's rules refuse, or one on the instance's own host, before any network step;
-//   - admits every hop through `admit` (the Store's webHopRefused, a write) before and after its DNS check, the own
-//     host refused at every hop as a blocked host, unsigned, sending only the User-Agent
-//     Kopje/<version> (+https://<domain>/) (and accept-encoding: identity when streamed);
-//   - reads an image whole within its kind's cap and verifies it in place (platform/remote-media-bytes.ts), and makes
-//     a still of an animated one within its kind's still cap (platform/image-still.ts); or
-//   - streams a video or audio file of a declared length within its cap, recognized from its first
-//     RECOGNITION_PREFIX_BYTES bytes before anything is read past them, as the sink's body of known length (web-page.ts
-//     handOver), which a refusal cancels.
+// One remote media file (NET-3), fetched through the web-page sink's media mode and verified; nothing is stored here.
+// Every hop is admitted through `admit` before and after its DNS check, unsigned, the own host refused at every hop.
 // Everything is bound to the file's deadline, which a streamed body carries too.
 
 export type { RemoteFileKind };
 
-// What a kind takes in a category: read whole (an image) or streamed (video and audio), the image types it accepts,
-// the largest file and the largest still in bytes (each cap less one: files are less than the cap), or no still.
+// Each cap less one: files are less than the cap.
 export type RemoteFileRule =
   | { mode: "buffered"; types: readonly ImageType[]; maxBytes: number; stillMaxBytes: number | null }
   | { mode: "streamed"; maxBytes: number };
@@ -49,8 +39,6 @@ const PROFILE_TYPES: readonly ImageType[] = ["image/jpeg", "image/png", "image/g
 const EMOJI_TYPES: readonly ImageType[] = ["image/png", "image/gif", "image/webp"];
 const IMAGE_TYPES: readonly ImageType[] = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif"];
 
-// The kind's limits (platform/remote-media-bytes.ts remoteFileLimits) with the image types it takes: avatars and
-// headers JPEG, PNG, GIF or WebP; emoji PNG, GIF or WebP; thumbnails and attachment images any of them or AVIF.
 export function remoteFileRule(kind: RemoteFileKind, category: RemoteCategory): RemoteFileRule | null {
   const limits = remoteFileLimits(kind, category);
   if (limits === null) {
@@ -65,21 +53,18 @@ export function remoteFileRule(kind: RemoteFileKind, category: RemoteCategory): 
 
 export type RemoteFilePolicy = {
   kind: RemoteFileKind;
-  // The category the owner's current type gives (images for every kind but an attachment).
   category: RemoteCategory;
-  // The file's deadline (Date.now() epoch ms): DNS, every hop, the body and a streamed body's reading.
+  // Date.now() epoch ms: DNS, every hop, the body and a streamed body's reading.
   deadline: number;
   budget?: WebPageBudget;
   signal?: AbortSignal;
 };
 
 export type RemoteFileDeps = {
-  // Production: the Worker's global fetch (federation/web-page.ts).
   fetch: typeof fetch;
   checkHost?: (url: URL) => Promise<void>;
-  // Each hop's domain policy, true when refused: the Store's webHopRefused.
+  // True when refused.
   admit: (host: string) => Promise<boolean>;
-  // The instance's domain, which is never fetched from.
   domain: string;
   now: () => number;
 };
@@ -92,7 +77,6 @@ export type RemoteFile =
       mode: "buffered";
       type: ImageType;
       category: "image";
-      // A view of the read buffer, stripped in place.
       bytes: Uint8Array;
       width: number;
       height: number;
@@ -106,7 +90,6 @@ export type RemoteFile =
       type: MediaType;
       category: "video" | "audio";
       length: number;
-      // Exactly `length` bytes, erroring at the file's deadline.
       body: ReadableStream<Uint8Array>;
       hosts: string[];
     };
@@ -121,8 +104,8 @@ type RemoteFileFailureKind =
   | "pixels"
   | "metadata";
 
-// A failure names a closed kind, its reason and the hostname only. `transient`: trying again later may succeed (the
-// sink's classes). `policyFailed`: a domain policy RPC failed at some hop, so the attempt does not count.
+// A failure names a closed kind, its reason and the hostname only (DATA-5). `policyFailed`: a domain policy RPC
+// failed at some hop, so the attempt does not count.
 export type RemoteFileFailure = {
   ok: false;
   kind: RemoteFileFailureKind;
@@ -133,8 +116,6 @@ export type RemoteFileFailure = {
   policyFailed: boolean;
 };
 
-// The rule a remote file URL breaks before any network step: the sink's (web-page.ts webPageUrlRefusal), or the
-// instance's own host.
 export function remoteFileUrlRefusal(url: string, domain: string): WebPageRefusal | "own-host" | null {
   return remoteMediaUrlRefusal(url, domain);
 }
@@ -151,7 +132,7 @@ function permanent(
   return { ok: false, kind, ...(reason === undefined ? {} : { reason }), host, transient: false, policyFailed: false };
 }
 
-// The byte checks fetchRemoteFile runs; a test may replace one (createRemoteFileFetcher). Production code never does.
+// A test may replace one; production code never does.
 export type RemoteFileChecks = {
   recognizeMedia: typeof recognizeMedia;
   verifyRemoteImage: typeof verifyRemoteImage;
@@ -174,8 +155,7 @@ export function fetchRemoteFile(
   return getRemoteFile(url, deps, policy, CHECKS);
 }
 
-// A check that throws (a bug, never a property of the file) is a permanent failure, its body cancelled; it never
-// escapes to the caller.
+// A check that throws is a bug, never a property of the file: a permanent failure, its body cancelled.
 function guarded<T>(check: () => T, host: string, body?: ReadableStream<Uint8Array>): T | RemoteFileFailure {
   try {
     return check();

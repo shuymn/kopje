@@ -1,21 +1,10 @@
-// How a conversation (Mastodon's AccountConversation, the direct-message list) is keyed and derived from the statuses
-// stored. No imports: the cutover's converter runs this module from the sources on Node (cli/lib/cutover/kopje-runtime.js),
-// and the text of CONVERSATIONS_BACKFILL is also in migration 0009_conversations (test/migrations.test.ts checks it).
-//
-// A conversation row belongs to a local account and is keyed, as Mastodon keys it, by its thread and its participants:
-//   - the thread is statuses.thread, Mastodon's conversation_id: written once when a status is stored, and never
-//     changed. A reply to a status stored takes that status's thread; a received status that names its conversation
-//     (Mastodon's `conversation`) takes that identifier (remote-statuses.ts); otherwise a reply to a status not stored
-//     takes the uri it names (in_reply_to_uri), and any other status its own uri (the trigger statuses_thread of
-//     migration 0009). Deleting a status or a conversation changes no other status's thread;
-//   - the participants are the status's author and the accounts it mentions (not silently), less the row's owner, as
-//     a JSON array of account ids in order (AccountConversation.participants_from_status).
+// How a conversation (Mastodon's AccountConversation) is keyed and derived. No imports: the cutover's converter loads
+// this module on Node (cli/lib/cutover/kopje-runtime.js); CONVERSATIONS_BACKFILL's text is also in migration 0009.
+// Keyed as Mastodon keys it: statuses.thread (its conversation_id, written once and never changed) and the
+// participants (AccountConversation.participants_from_status).
 
-// The longest conversation identifier a received status may name, in UTF-8 bytes; a longer one, or an empty one, is
-// none. The receive path (federation/remote-status.ts) and the backfill (conversationSql) check the same.
 export const MAX_CONVERSATION_BYTES = 4096;
 
-// Whether `conversation` is an identifier a status's thread may take.
 export function isConversationId(conversation: unknown): conversation is string {
   if (typeof conversation !== "string") {
     return false;
@@ -24,35 +13,19 @@ export function isConversationId(conversation: unknown): conversation is string 
   return bytes > 0 && bytes <= MAX_CONVERSATION_BYTES;
 }
 
-// The conversation the received object `raw` (a statuses.raw expression, JSON or NULL) names, by isConversationId's
-// checks; NULL when it names none.
 export function conversationSql(raw: string): string {
   return `(CASE WHEN json_type(${raw}, '$.conversation') = 'text'
 		AND length(CAST(json_extract(${raw}, '$.conversation') AS BLOB)) BETWEEN 1 AND ${MAX_CONVERSATION_BYTES}
 		THEN json_extract(${raw}, '$.conversation') END)`;
 }
 
-// The participants of the status `s` (a statuses alias) for the owner `owner`: its author and its mentions (not
-// silent), less the owner, as a JSON array of account ids in order.
 export function participantsSql(s: string, owner: string): string {
   return `(SELECT json_group_array(p ORDER BY p) FROM (SELECT ${s}.account_id AS p
 			UNION SELECT pm.account_id FROM status_mentions pm WHERE pm.status_id = ${s}.id AND pm.silent = 0)
 		WHERE p <> ${owner})`;
 }
 
-// The threads of the statuses stored and the conversations of the direct ones, as the write path makes them, in work
-// that grows linearly with the statuses:
-//   1. the thread of every status, as the receive path gives it, from the start of each chain down: a status that
-//      replies to no status stored takes the conversation its stored object (raw) names, by the receive path's
-//      checks, else in_reply_to_uri, else its own uri; each reply below it takes its thread. A status in a cycle of
-//      replies, or below one, starts no chain and takes the same as a start would;
-//   2. each (owner, status), as Mastodon's own migration of account conversations made them: a direct status (not a
-//      boost) of a local author, for its author, and one a local account holds a mention notification of, for that
-//      account (NotifyService#push_to_conversation!);
-//   3. a conversation of each owner, thread and participants, its last status the newest, unread when that status is
-//      someone else's, numbered in the order their first status came; and its statuses.
-// Two work tables hold the steps and are dropped at the end. With no conversation made, the counter the insert left
-// goes too, so an empty Store stays empty.
+// As Mastodon's own migration of account conversations made them (NotifyService#push_to_conversation!).
 export const CONVERSATIONS_BACKFILL = `CREATE TABLE conversation_threads (
   id TEXT NOT NULL PRIMARY KEY,
   thread TEXT NOT NULL
@@ -107,8 +80,6 @@ DROP TABLE conversation_backfill_members;
 
 DELETE FROM sqlite_sequence WHERE name = 'conversations' AND seq = 0;`;
 
-// Gives every status its thread and fills the conversations of a database whose conversation tables are empty: the
-// cutover's converter, once the rows it carries are written (its inserts may come before their parents' links).
 export function backfillConversations(db: { exec(sql: string): unknown }): void {
   db.exec(CONVERSATIONS_BACKFILL);
 }

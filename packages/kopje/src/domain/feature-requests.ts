@@ -6,31 +6,13 @@ import { recordItemAdd } from "./collection-documents";
 import { storableUrl } from "./collection-presenter";
 import { isRetracted } from "./retractions";
 
-// A remote member's answer to Kopje's FeatureRequest (#1589's D23, Mastodon 4.7.5's Accept#accept_feature_request! and
-// Reject#reject_feature_request!). The request is the pending item collections.ts insertItem wrote, named by its
-// activity_uri; only the item's own account answers it (ID-6). An Accept changes only a pending item whose earlier
-// answer awaits no check (no candidate_approval_uri). Its result R ends the item revoked, with nothing sent, when the
-// member's Delete of R reached Kopje before it: as the item's first deletion (retracted_approval_uri), or as the
-// member's retraction of R (ID-7's tombstone, retractions.ts), where every other Delete is kept: one that revoked an
-// item, a later deletion (remote-featured-collections.ts revokeFeatureAuthorization), and one that named no item.
-// Otherwise the first deletion decides it:
-//   - none: accepted with R as its approval_uri, and the item's Add sent to the collection's reach;
-//   - another one: R becomes the candidate of a check (collection-checks.ts), which accepts it only if the member's
-//     server serves R under the check's claim and the member has not retracted R by then.
-// Each clears the recorded deletion. An Accept without a result Kopje can store on the member's host, with a result
-// the member already holds as another row's approval_uri, after a removal (no row), a rejection or a revocation, or
-// while a check is queued, changes nothing (Mastodon accepts the item whatever its state:
-// docs/mastodon-deviations.md, "Collections"). A Reject ends a pending or accepted item as rejected and fences a
-// check of an earlier answer: the candidate, its due time and its claim's token are cleared, so a completion of that
-// check changes nothing (collection-checks.ts CLAIMED).
+// A remote member's answer to Kopje's FeatureRequest (Mastodon 4.7.5's Accept#accept_feature_request! and
+// Reject#reject_feature_request!): only the item's own account answers it (ID-6), and the member's retraction of its
+// result holds (ID-7). Mastodon accepts the item whatever its state (docs/mastodon-deviations.md, "Collections").
 
 type Requested = { id: string; collection: string; state: number; candidate: string | null; retracted: string | null };
 
-// Our FeatureRequest `request` the actor answers (Activity#feature_request_from_object: CollectionItem.local, by
-// activity_uri and the actor as the item's account): one item of a local collection. collection_items_activity is not
-// unique (an import may give rows of any collection the same activity_uri), so at most two rows holding the id are
-// read before the actor and the collection are tested: a request Kopje wrote names one item, and an id that two rows
-// hold answers no request.
+// collection_items_activity is not unique (an import may repeat an activity_uri): an id two rows hold answers nothing.
 export function ourFeatureRequest(db: Db, actor: { id: string }, request: string | null): Requested | undefined {
   if (request === null) {
     return undefined;
@@ -49,7 +31,6 @@ export function ourFeatureRequest(db: Db, actor: { id: string }, request: string
 
 export type AcceptOutcome = "accepted" | "revoked" | "check";
 
-// The member's Accept of `item` with `result` (see the module's header): its outcome, or null when it changes nothing.
 export function acceptFeatureRequest(
   db: Db,
   actor: { id: string; uri: string },
@@ -65,7 +46,6 @@ export function acceptFeatureRequest(
   ) {
     return null;
   }
-  // Only the member's server can have said that it holds R for another of its items (collection_items_approval).
   const held = db.first(
     `SELECT 1 AS x FROM collection_items INDEXED BY collection_items_approval
 			WHERE account_id = ?1 AND approval_uri = ?2 AND id <> ?3`,
@@ -112,7 +92,6 @@ export function acceptFeatureRequest(
   return "check";
 }
 
-// The member's Reject of `item` (see the module's header): whether it changed the item.
 export function rejectFeatureRequest(db: Db, item: Requested, now: number): boolean {
   if (item.state !== COLLECTION_ITEM_STATES.pending && item.state !== COLLECTION_ITEM_STATES.accepted) {
     return false;

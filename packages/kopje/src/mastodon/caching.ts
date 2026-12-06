@@ -1,27 +1,12 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 
-// The headers of every Mastodon API answer: its Cache-Control and Vary (WEB-7) and the API's security headers
-// (WEB-5). Each route of the table (mastodon/routes.ts) declares a Caching, which mastodonApi sets as the request's
-// `caching` before anything else of the route runs; apiHeaders (registered in app/app.ts on /api/* and
-// /oauth/userinfo, after CORS and before the maintenance gate) writes the headers on the answer as it leaves, whatever
-// produced it: the handler, an early refusal, the suspended owner's 403 (AUTH-2), a gate, notFound or onError. An
-// answer of no route (none matched, or a gate answered first) carries no declaration and is private with no Vary, as
-// Mastodon's catch-all. Headers a handler set are overwritten. A CORS preflight (answered before this middleware) and
-// the streaming endpoints (MD-8: Mastodon's streaming server, not Rails) are left as they are.
-//
-// Mastodon (v4.7.5): every controller answer starts `private, no-store` (ApplicationController
-// set_cache_control_defaults); Api::BaseController declares `vary_by 'Authorization'`; cache_if_unauthenticated!
-// makes a 2xx public for 15 s and cache_even_if_authenticated! for 5 min (Api::CachingConcern); and
-// enforce_cache_control! makes an answer private again when its Vary names Authorization and the request sent a
-// non-blank Authorization header, whatever the header holds. Directives are in Rails' order (max-age first).
-// Api::BaseController's policy (Api::ContentSecurityPolicy) and the Rails defaults a browser acts on
-// (config/environments/production.rb: X-Frame-Options, Referrer-Policy; nosniff is every answer's, app/app.ts) are on
-// every API answer; X-XSS-Protection: 0 (obsolete) and Server (a product name) are not sent.
-//
-// A route Mastodon deprecates (DEPRECATED_ROUTES in mastodon/routes.ts) also declares its `Deprecation`, written on
-// every answer of the route but AUTH-2's 403: Mastodon's require_not_suspended! (Api::BaseController) answers it before
-// the controller's deprecate_api runs. That answer is marked where it is made (markSuspendedAnswer).
+// The headers of every Mastodon API answer: Cache-Control and Vary (WEB-7) and the security headers (WEB-5), written
+// from the route's declaration as the answer leaves, whatever produced it. An answer of no route is private with no
+// Vary, as Mastodon's catch-all. Mastodon v4.7.5 starts every answer `private, no-store`; cache_if_unauthenticated!
+// makes a 2xx public for 15 s and cache_even_if_authenticated! for 5 min (Api::CachingConcern), and
+// enforce_cache_control! makes it private again when Vary names Authorization and the request sent one. A deprecated
+// route's `Deprecation` is on every answer but AUTH-2's 403, which require_not_suspended! answers first.
 
 const SECURITY_HEADERS = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -34,11 +19,8 @@ const LONG_CONTROL = "max-age=300, public, stale-while-revalidate=30, stale-if-e
 const PRIVATE_CONTROL = "private, no-store";
 
 export type Caching = {
-  // The Cache-Control of a 2xx answer a shared cache may keep, and to which requests: those without an Authorization
-  // header, or every request (only a route that never reads a token; mastodonApi refuses it on any other). null:
-  // every answer is private.
+  // `everyone` only on a route that never reads a token.
   readonly shared: { readonly control: string; readonly to: "anonymous" | "everyone" } | null;
-  // The Vary of every answer of the route, errors included; null: none.
   readonly vary: string | null;
 };
 
@@ -54,20 +36,18 @@ export const ANONYMOUS_BY_LANGUAGE: Caching = {
   shared: { control: ANONYMOUS_CONTROL, to: "anonymous" },
   vary: "Authorization, Accept-Language",
 };
-// cache_even_if_authenticated! on a route that reads the token (its answer can depend on the token's owner: AUTH-2's
-// 403, or a setting): public for 5 min only to a request without Authorization, varying by it (WEB-7).
+// cache_even_if_authenticated! on a route that reads the token: public for 5 min only to a request without
+// Authorization (WEB-7).
 export const ANONYMOUS_LONG: Caching = { shared: { control: LONG_CONTROL, to: "anonymous" }, vary: "Authorization" };
 // cache_even_if_authenticated! under `vary_by ''` on a route that never reads a token (access "public"): public for
 // 5 min to every request, with no Vary.
 export const EVERYONE: Caching = { shared: { control: LONG_CONTROL, to: "everyone" }, vary: null };
 
-// caching and deprecation: the route's declarations; suspendedAnswer: the answer is AUTH-2's 403.
 export type ApiHeadersEnv = {
   Variables: { caching: Caching | undefined; deprecation: string | undefined; suspendedAnswer: true | undefined };
 };
 
-// The headers of an answer of a route declaring `caching` (undefined: no route declared one) with `status`, to a
-// request that sent a non-empty Authorization header or not. An error is never public.
+// An error is never public.
 export function cacheHeaders(
   caching: Caching | undefined,
   status: number,
@@ -89,7 +69,6 @@ export function deprecationHeader(date: string): string {
   return `@${time / 1000}`;
 }
 
-// Sets the route's declarations on the request, first in its chain (mastodon/routes.ts).
 export function declareHeaders(caching: Caching, deprecation: string | undefined) {
   return createMiddleware<ApiHeadersEnv>(async (c, next) => {
     c.set("caching", caching);
@@ -98,11 +77,11 @@ export function declareHeaders(caching: Caching, deprecation: string | undefined
   });
 }
 
-// Marks the answer AUTH-2's 403 (mastodon/access.ts, app/app.ts onError), which carries no Deprecation.
 export function markSuspendedAnswer(c: { set: (key: "suspendedAnswer", value: true) => void }): void {
   c.set("suspendedAnswer", true);
 }
 
+// The streaming endpoints keep their own headers (MD-8: Mastodon's streaming server, not Rails).
 function streamingPath(path: string): boolean {
   return path === "/api/v1/streaming" || path.startsWith("/api/v1/streaming/");
 }
@@ -126,7 +105,6 @@ export const apiHeaders = createMiddleware<ApiHeadersEnv>(async (c, next) => {
   }
 });
 
-// Sets each header, or deletes it where its value is null.
 function writeHeaders(c: Context, headers: Record<string, string | null>): void {
   for (const [name, value] of Object.entries(headers)) {
     if (value === null) {

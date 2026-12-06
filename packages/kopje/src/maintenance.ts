@@ -6,20 +6,10 @@ import { maintenanceError } from "./mastodon/errors";
 import { readBoundedBody } from "./platform/body";
 import type { Snapshot } from "./platform/store-kernel";
 
-// The cutover's maintenance worker (docs/cutover-runbook.md, step 3): a Pages `_worker.js` that replaces every route of
-// a legacy Wildebeest Pages project while its data moves to Kopje. `kopje-admin maintenance-worker` writes it from
-// this bundle and a snapshot that Kopje's own dispatchers rendered from the legacy export (src/maintenance-render.ts).
-//
-//   - Actor documents and WebFinger answers come from the snapshot, served by the rule of Kopje's own snapshot rescue
-//     path (federation/snapshot.ts): the documents, URLs and keys Kopje serves after the cutover.
-//   - Every inbox POST (shared and personal) is refused or spooled exactly as Kopje's gate does it, by Kopje's own code
-//     (federation/inbox-request.ts, federation/spool.ts), into Kopje's Queue, with the request as received and the
-//     time it arrived; Kopje replays it after the cutover and verifies its signature against that time (OPS-1).
-//   - Anything else is 503 with Retry-After. Nothing here reads or writes the legacy bindings (OPS-4): the only write
-//     is the spool message.
-//
-// The bundle runs on the legacy Pages project's own compatibility settings, so it imports no Node.js module and none
-// of the federation stack (test/maintenance-worker.test.ts checks the bundle).
+// The cutover's maintenance worker (docs/cutover-runbook.md, step 3), a Pages `_worker.js`: actor documents and
+// WebFinger from a snapshot Kopje's own dispatchers rendered, every inbox POST spooled as Kopje's gate does (OPS-1),
+// 503 for anything else, and no legacy binding touched (OPS-4). It runs on the legacy project's compatibility
+// settings, so it imports no Node.js module and none of the federation stack.
 
 export const MAINTENANCE_SNAPSHOT_FORMAT = 1;
 export { MAINTENANCE_RETRY_AFTER_SECONDS } from "./mastodon/errors";
@@ -31,7 +21,6 @@ export type MaintenanceSnapshot = {
   domain: string;
   // The local usernames as stored: a personal inbox is accepted only under one of these exact spellings (ID-5).
   inboxes: string[];
-  // Kopje snapshot keys (federation/snapshot.ts, snapshotKey) to the documents Kopje rendered for them.
   documents: Record<string, Snapshot>;
 };
 
@@ -84,7 +73,6 @@ async function answer(
     if (precheck !== "ok") {
       return new Response(null, { status: precheck === "not-found" ? 404 : 415 });
     }
-    // Flooding the spool takes a signature of the right shape, within the rate limit and the backlog budget.
     if (!hasSignatureShape(request.headers)) {
       return new Response(null, { status: 401 });
     }
@@ -120,15 +108,10 @@ async function answer(
 
 const ACTOR_PATH = /^\/ap\/users\/[^/]+$/;
 const ACCT = /^acct:([^@]+)@([^@]+)$/;
-// Actor documents and WebFinger are open to browsers, misses included, as Kopje's (app.ts).
 const OPEN = { "access-control-allow-origin": "*" };
 
-// The other answers Kopje's dispatchers give that the snapshot can tell exactly, since it holds every local actor:
-//   - WebFinger for acct:<user>@<domain> in any case: the user's answer, its subject the user as asked and the domain
-//     in lower case (Fedify's answer); an unknown user, another domain, or another URL of this origin: 404, except
-//     the instance actor's handle and URI (503: its key does not exist yet);
-//   - an actor path that is not a local actor's exact path, asked as JSON: 404, as Kopje (actor paths keep case).
-// Anything else (a foreign URL, a malformed query) is left to 503.
+// What Kopje's dispatchers answer that the snapshot can tell exactly, since it holds every local actor (a WebFinger
+// subject as asked with the domain in lower case, as Fedify answers); anything else is left to 503.
 function answerVariant(request: Request, domain: string, documents: Map<string, Snapshot>): Response | null {
   const url = new URL(request.url);
   const body = (text: string | null) => (request.method === "HEAD" ? null : text);
@@ -157,8 +140,6 @@ function answerVariant(request: Request, domain: string, documents: Map<string, 
       (key) => key.toLowerCase() === `webfinger:acct:${user}@${domain}`.toLowerCase(),
     );
     if (canonical === undefined) {
-      // The instance actor's handle (federation.ts isInstanceHandle), when no local account holds it, is answered
-      // after the import, as its URI is.
       return user === domain ? null : notFound();
     }
     const snapshot = documents.get(canonical)!;
@@ -176,7 +157,6 @@ function answerVariant(request: Request, domain: string, documents: Map<string, 
   }
 }
 
-// Kopje's own maintenance answer, Retry-After included, so the whole cutover window answers alike.
 function unavailable(status: 429 | 503 = 503): Response {
   const response = maintenanceError();
   return status === 503 ? response : new Response(response.body, { status, headers: response.headers });

@@ -1,28 +1,21 @@
 import { base64url, importJWK, SignJWT } from "jose";
 
-// Web Push cryptography with WebCrypto only: message encryption in both encodings Mastodon clients subscribe with, and
-// VAPID (RFC 8292). No maintained library runs on Workers and covers both encodings: the WebCrypto ones implement
-// aes128gcm only, and web-push (Node) needs node:crypto ECDH and its own HTTP stack.
+// Web Push with WebCrypto only: no maintained library runs on Workers and covers both encodings Mastodon clients use.
 //   - aes128gcm (`standard` true): RFC 8291 over RFC 8188, one record, a 0x02 delimiter and no padding.
 //   - aesgcm (Mastodon's default, which most clients still send): draft-ietf-webpush-encryption-04 over
-//     draft-ietf-httpbis-encryption-encoding-03, one record with a two-octet zero padding length, the salt and the
-//     sender's key carried in the Encryption and Crypto-Key headers.
-// test/web-push-crypto.test.ts pins both to the published examples (RFC 8291 Appendix A, draft-04 Appendix A).
+//     draft-ietf-httpbis-encryption-encoding-03, the salt and sender's key in the Encryption and Crypto-Key headers.
 
 export type PushEncoding = "aes128gcm" | "aesgcm";
 
-// The client's keys from its subscription: its P-256 public key (uncompressed point) and its 16-octet auth secret.
 export type ClientKeys = { p256dh: Uint8Array; auth: Uint8Array };
 
-// The sender's ephemeral ECDH key pair and the salt; fresh for every message (tests pass fixed ones).
 export type EncryptSeed = { senderKeys: CryptoKeyPair; salt: Uint8Array };
 
 export type EncryptedPush = { body: Uint8Array; salt: Uint8Array; senderPublicKey: Uint8Array };
 
 const RECORD_SIZE = 4096;
 const P256 = { name: "ECDH", namedCurve: "P-256" } as const;
-// Push services must accept 4096 octets of body (RFC 8030 §7.2). aes128gcm adds the most: an 86-octet header, the
-// delimiter and the 16-octet tag.
+// RFC 8030 §7.2; aes128gcm adds the most: an 86-octet header, the delimiter and the 16-octet tag.
 export const MAX_PUSH_PLAINTEXT = RECORD_SIZE - 86 - 1 - 16;
 export const AUTH_SECRET_LENGTH = 16;
 
@@ -53,7 +46,6 @@ async function aesGcm(key: Uint8Array, nonce: Uint8Array, plaintext: Uint8Array)
   return new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: concat(nonce) }, cek, concat(plaintext)));
 }
 
-// The client's public key as an ECDH key, or null unless it is an uncompressed point on P-256.
 export async function importClientKey(p256dh: Uint8Array): Promise<CryptoKey | null> {
   if (p256dh.length !== 65 || p256dh[0] !== 0x04) {
     return null;
@@ -102,8 +94,7 @@ export async function encryptPush(
   return { body, salt, senderPublicKey };
 }
 
-// The headers a push carries for its encoding and VAPID: RFC 8292's `vapid` scheme for aes128gcm; for aesgcm the
-// draft's `WebPush` scheme with the key in Crypto-Key next to the sender's dh, as Mastodon's legacy path sends it.
+// RFC 8292's `vapid` scheme for aes128gcm; for aesgcm the draft's `WebPush` scheme, as Mastodon's legacy path sends it.
 export function pushHeaders(
   encoding: PushEncoding,
   encrypted: EncryptedPush,
@@ -123,7 +114,6 @@ export function pushHeaders(
 // RFC 8292 allows at most 24 hours.
 export const VAPID_TOKEN_SECONDS = 12 * 60 * 60;
 
-// The VAPID JWT for one push service: aud its origin, sub the instance's https URL.
 export async function vapidToken(jwk: JsonWebKey, audience: string, subject: string, now: number): Promise<string> {
   const key = await importJWK({ ...jwk, alg: "ES256" }, "ES256");
   return new SignJWT({ aud: audience, sub: subject })
@@ -132,10 +122,8 @@ export async function vapidToken(jwk: JsonWebKey, audience: string, subject: str
     .sign(key);
 }
 
-// The access token a subscription was made with, for the payload's access_token (Mastodon sends it so a client can
-// fetch the notification). The Store keeps it only sealed (AUTH-7): AES-GCM under a key derived from VAPID_JWK's
-// private scalar, which the Store never holds, bound to the token's digest so a sealed value moved to another row does
-// not open.
+// AUTH-7: the subscription's access token is kept only sealed, under a key derived from VAPID_JWK's private scalar
+// (never in the Store), bound to the token's digest so a sealed value moved to another row does not open.
 async function tokenKey(jwk: JsonWebKey): Promise<CryptoKey> {
   const scalar = base64url.decode(jwk.d ?? "");
   const raw = await hkdf(new Uint8Array(0), scalar, text("Kopje Web Push token\0"), 16);
@@ -152,7 +140,6 @@ export async function sealPushToken(jwk: JsonWebKey, tokenHash: string, token: s
   return base64url.encode(concat(iv, new Uint8Array(sealed)));
 }
 
-// The token, or null when the value does not open with this key and digest.
 export async function openPushToken(jwk: JsonWebKey, tokenHash: string, sealed: string): Promise<string | null> {
   try {
     const bytes = base64url.decode(sealed);

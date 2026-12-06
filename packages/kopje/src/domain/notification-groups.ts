@@ -33,77 +33,38 @@ import { LARGE_ITEM_CHUNKS, presentation, type Status, statusStream } from "./st
 import { readWindow, windowOf, windowPage } from "./windows";
 
 // Grouped notifications (Mastodon 4.5's API v2: Api::V2::NotificationsController, Notifications::AccountsController,
-// NotificationGroup and Notification::Groups) and the unread counts of both versions. A notification's group is set
-// when it is written (notify in notifications.ts); a notification without one is a group of its own,
-// `ungrouped-<id>`. Every read goes through the notification rule (R15, statusReads(...).notifications), as the v1
-// list does: a group counts, samples and pages only the notifications v1 would show the viewer now, so a sender since
-// blocked or muted, or a status the viewer may no longer see, is neither shown nor counted. A notification the
-// recipient's policy filtered is left out of the walk and the counts unless include_filtered asks for it; it has no
-// group, so a group never holds one.
-//
-// Mastodon walks the notifications newest first and keeps the first of each group until it has a page of groups, then
-// reads each group's notifications up to the page's upper end (NotificationGroup.load_groups_data): its count, its
-// sample accounts and its newest, however far below the page they reach, and its oldest from the page's lower end.
-// Kopje does the same, through the group index, with three bounds (RES-7): a walk reads at most GROUP_WALK
-// notifications, skipping those of the groups it has found and those the rule hides, a group's count reads at most
-// GROUP_COUNT of them (shownWindow: candidates first, then the rule over them), and a page's group reads share one work
-// budget (GROUP_ADMISSION_CANDIDATES, listGroupedNotifications). A page ends early, with the groups found, when its
-// walk meets more than GROUP_WALK notifications of the groups it has already found or hidden (in practice a status
-// favourited by thousands within a few hours); its Link continues from the last one read, so the walk goes on in the
-// next page. A group's count, samples and newest are of the shown among its newest GROUP_COUNT notifications, shown or
-// hidden, up to the page's upper end, with the walk's find of it when they leave it out (membersOf); its oldest is the
-// first shown among its GROUP_COUNT oldest from the lower end up, else the walk's find of it (oldestOf).
-//
-// Dismissing a group and clearing remove its notifications, or all of them, as Mastodon's destroy_all and delete_all
-// do: gone from every read at once (R15), and deleted in bounded batches in the request and the job rounds
-// (removeNotifications in notifications.ts). A read of one group starts above its dismissal in the group index; the
-// walk checks each notification's group by its key.
+// NotificationGroup and Notification::Groups) and the unread counts of both versions. Every read goes through R15, so
+// a group counts, samples and pages only what v1 would show now. Mastodon reads each group up to the page's upper end
+// (NotificationGroup.load_groups_data); Kopje within GROUP_WALK, GROUP_COUNT and GROUP_ADMISSION_CANDIDATES (RES-7).
 
-// Api::V2::NotificationsController::DEFAULT_NOTIFICATIONS_COUNT_LIMIT and MAX_NOTIFICATIONS_COUNT_LIMIT, which the v1
-// controller shares.
+// Api::V2::NotificationsController's DEFAULT_ and MAX_NOTIFICATIONS_COUNT_LIMIT, which v1 shares.
 export const DEFAULT_UNREAD_LIMIT = 100;
 export const MAX_UNREAD_LIMIT = 1_000;
 
 // NotificationGroup::SAMPLE_ACCOUNTS_SIZE.
 const SAMPLE_ACCOUNTS = 8;
 
-// How many notifications, shown or hidden, a walk reads at most, for a page or an unread count (at most
-// MAX_UNREAD_LIMIT groups).
 export const GROUP_WALK = 2_000;
 
-// How many of a group's notifications, shown or hidden, its count reads at most: a larger group counts at most this
-// many.
 export const GROUP_COUNT = 400;
 
-// The work a page of groups does past its walk (RES-7), shared by its admission passes: the candidates membersOf and
-// oldestOf read (before the rule, those of groups and passes later rejected included) and the groups visited. A pass
-// visits a group only while one more visit fits, and starts each read only while its LIMIT still fits; the fallback has
-// a reserve of one more visit and VISIT_CANDIDATES, the most one visit reads. GROUP_ADMISSION_CANDIDATES is eight
-// visits at their most, about fifteen of groups of GROUP_COUNT whose oldest is shown; GROUP_ADMISSION_VISITS one pass
-// over a page of the largest limit (80, pageQuery's maxLimit).
+// RES-7.
 export const GROUP_ADMISSION_CANDIDATES = 6_400;
 export const GROUP_ADMISSION_VISITS = 80;
 
-// What one visit of a group with a key reads at most: membersOf's window and oldestOf's.
 export const VISIT_CANDIDATES = 2 * GROUP_COUNT;
 
-// oldestOf's first window: a group's oldest notification from a page's lower end up is shown, in the common case, so
-// a small window finds it; each later window is as large as all before it.
 const OLDEST_WINDOW = 8;
 
-// The work a page of groups has done: its group reads' candidates and the groups visited.
 type GroupWork = { candidates: number; visits: number };
 
-// How many of a group's own notifications, shown or hidden, a read of the group by its key walks to find its newest
-// shown one (firstOfGroup), through the group index (notifications_group): a group whose newest GROUP_DISCOVERY are all
-// hidden is not found (404), whatever a page of the list shows.
+// A group whose newest GROUP_DISCOVERY are all hidden is not found (404), whatever a page of the list shows.
 const GROUP_DISCOVERY = 20_000;
 
-// The types whose notifications show their status (REST::NotificationGroupSerializer#status_type?).
+// REST::NotificationGroupSerializer#status_type?.
 const STATUS_TYPES = new Set(["favourite", "reblog", "status", "mention", "poll", "update", "quote", "quoted_update"]);
 
-// REST::NotificationGroupSerializer. most_recent_notification_id is a number, as Mastodon renders it; the page fields
-// are present in a page of groups only.
+// REST::NotificationGroupSerializer; most_recent_notification_id is a number, as Mastodon renders it.
 type NotificationGroup = {
   group_key: string;
   notifications_count: number;
@@ -112,15 +73,11 @@ type NotificationGroup = {
   page_min_id?: string;
   page_max_id?: string;
   latest_page_notification_at?: string;
-  // NotificationFallbackConcern#fallback, for a type the read's supported_types leaves out (notification-fallback.ts).
   fallback?: NotificationFallback;
   sample_account_ids: string[];
   status_id?: string | null;
-  // An admin.report's report (REST::NotificationGroupSerializer#report_type?).
   report?: Report;
-  // A moderation_warning's warning (REST::NotificationGroupSerializer#moderation_warning_event?).
   moderation_warning?: AccountWarning;
-  // REST::NotificationGroupSerializer#collection_type?: the group's newest notification's collection.
   collection?: Collection;
 };
 
@@ -134,8 +91,6 @@ export type GroupedNotifications = {
 
 type ExpandAccounts = "full" | "partial_avatars";
 
-// The viewer's notifications the rule shows them in `scope` that match `where` (over the parameters: ?1 is the viewer,
-// ?2 the time of the read), in the order and number `tail` gives.
 function shownNotifications(
   db: Db,
   viewer: UserContext,
@@ -156,47 +111,36 @@ function shownNotifications(
 
 type Shown = ReturnType<typeof shownNotifications>[number];
 
-// A group as a walk found it: its first notification read stands for it.
 type Found = { key: string; first: Shown };
 
 type WalkInput = {
   ascending: boolean;
-  // The cursors, as the client sent them (CAST to an integer, as Mastodon's to_i).
+  // CAST to an integer, as Mastodon's to_i.
   maxId: string | null;
   minId: string | null;
   types: string[];
   excludeTypes: string[];
-  // The types grouped: null for every groupable one.
   groupedTypes: string[] | null;
-  // include_filtered (Notification.browserable).
   includeFiltered: boolean;
   limit: number;
 };
 
 type Walk = {
   groups: Found[];
-  // Whether the walk found `limit` groups.
   full: boolean;
-  // Whether the walk stopped at its limit of notifications read, before a page of groups or the end.
   cut: boolean;
-  // The id of the last notification read.
   last: string | null;
 };
 
-// The group a shown notification counts in, with `grouped` the types grouped (Notification::Groups#paginate_groups'
-// group_key_sql): its own group, or `ungrouped-<id>`.
+// Notification::Groups#paginate_groups' group_key_sql.
 function groupOf(row: Shown, grouped: readonly string[]): string {
   return row.group_key !== null && grouped.includes(row.type) ? row.group_key : `ungrouped-${row.id}`;
 }
 
-// The types grouped for a request's grouped_types[] (none sent: every groupable type).
 function groupedOf(groupedTypes: string[] | null): readonly string[] {
   return groupedTypes === null ? GROUPABLE_TYPES : GROUPABLE_TYPES.filter((type) => groupedTypes.includes(type));
 }
 
-// Walks the viewer's notifications from the cursor (newest first, or oldest first when ascending) in chunks of a page
-// and then in chunks twice as large as the last, keeping the first shown notification of each group, until `limit`
-// groups are found, the notifications run out, or GROUP_WALK are read, shown or hidden.
 function walkGroups(db: Db, viewer: UserContext, input: WalkInput): Walk {
   const grouped = groupedOf(input.groupedTypes);
   const groups = new Map<string, Found>();
@@ -247,14 +191,9 @@ function walkGroups(db: Db, viewer: UserContext, input: WalkInput): Walk {
   return { groups: [...groups.values()], full: false, cut: false, last };
 }
 
-// The ids a page's groups are read between (NotificationGroup.load_groups_data's pagination_range), both inclusive,
-// null for no end.
+// NotificationGroup.load_groups_data's pagination_range, both inclusive.
 type Range = { lower: string | null; upper: string | null };
 
-// A group's shown notifications among its newest GROUP_COUNT up to the range's upper end, with the walk's first one of
-// it in the last slot when they miss it, newest first; with no grouped key, its first one alone. Also the newest of
-// those candidates, shown or not (null for none or no key). Undefined, reading nothing, when the window's GROUP_COUNT
-// does not fit `meter`.
 function membersOf(
   db: Db,
   viewer: UserContext,
@@ -288,10 +227,7 @@ function membersOf(
   return { rows: [...rows.slice(0, GROUP_COUNT - 1), group.first].toSorted(byId), newestCandidate };
 }
 
-// The id of a group's oldest shown notification from the range's lower end up (load_groups_data's min_id), among the
-// GROUP_COUNT oldest candidates there; the group's first one read when none is shown (`found` false). The candidates
-// are read in windows from OLDEST_WINDOW up, each above the last candidate before it, until one is shown: the same
-// notification as one window of GROUP_COUNT gives. Undefined when a window does not fit `meter`.
+// load_groups_data's min_id, among GROUP_COUNT candidates.
 function oldestOf(
   db: Db,
   viewer: UserContext,
@@ -338,10 +274,8 @@ function oldestOf(
 
 type Limits = { candidates: number; visits: number };
 
-// The work a page has done, and the limits a read is checked against before it starts.
 type Meter = { work: GroupWork; limits: Limits };
 
-// Whether a read of at most `most` candidates fits the meter's limits.
 function charge(meter: Meter, most: number): boolean {
   return meter.work.candidates + most <= meter.limits.candidates;
 }
@@ -350,16 +284,12 @@ function noWork(): GroupWork {
   return { candidates: 0, visits: 0 };
 }
 
-// The admission limits of a page's passes, and of its fallback with the reserve.
 const PASS_LIMITS: Limits = { candidates: GROUP_ADMISSION_CANDIDATES, visits: GROUP_ADMISSION_VISITS };
 const FALLBACK_LIMITS: Limits = {
   candidates: GROUP_ADMISSION_CANDIDATES + VISIT_CANDIDATES,
   visits: GROUP_ADMISSION_VISITS + 1,
 };
 
-// A group as the answer holds it: its entity, the ids of its sample accounts that are shown, and its status; and what
-// admission needs to keep it in a shorter page: its position among the groups admission visited, the accounts it added
-// (whole, and partial), the newest candidate its members were read from, and whether its oldest was found shown.
 type PresentedGroup = {
   group: NotificationGroup;
   samples: string[];
@@ -371,39 +301,25 @@ type PresentedGroup = {
   oldestFound: boolean;
 };
 
-// The groups admitted into an answer, with the accounts and statuses they add, each once.
 type AdmittedGroups = {
   groups: PresentedGroup[];
-  // The groups walked: the admitted ones, and those with nothing to show before the first one left out.
   consumed: number;
-  // The groups walked up to the first one admitted, that one included.
   leading: number;
   cut: boolean;
-  // Whether admission stopped before a group because its visit would pass the limits.
   exhausted: boolean;
   accounts: Map<string, Account>;
   partial: Map<string, { account: PartialAccount; bytes: number }>;
   statuses: Map<string, Status>;
 };
 
-// The empty answer of a mode, whose JSON (keys and brackets) the budget reserves.
 function emptyAnswer(expandAccounts: ExpandAccounts): GroupedNotifications {
   return expandAccounts === "full"
     ? { accounts: [], statuses: [], notification_groups: [] }
     : { accounts: [], partial_accounts: [], statuses: [], notification_groups: [] };
 }
 
-// The groups presented (NotificationGroup.from_notifications and GroupedNotificationsPresenter) and admitted (RES-3) in
-// discovery order (`groups`, as the walk found them): each with its notifications found up to the range (membersOf,
-// read when admission reaches the group), newest first, its first one standing for it (type and status). With a
-// `range`, the page fields of each. A group counts with what it adds to the answer, each account and status once: its
-// entity, its status unless an admitted group shows it, and its sample accounts unless shown; with partial_avatars,
-// its first sample as an account (a partial account shown so far moves to the accounts), the others as partial
-// accounts unless shown either way. Admission stops at the first group that does not fit `budget`, after the first.
-// A group whose status or accounts the presenter cannot show is left out, as v1 leaves out such a notification. A
-// group of a type in `fallback` carries its fallback, of its first sample account and its report, counted with its
-// entity. Each visit and read counts in `work`; admission stops, exhausted, at a group whose visit or one of whose
-// reads would pass `limits`, that group left out.
+// NotificationGroup.from_notifications and GroupedNotificationsPresenter, admitted (RES-3) in discovery order. A group
+// the presenter cannot show is left out, as v1 leaves out such a notification.
 function admitGroups(
   db: Db,
   viewer: UserContext,
@@ -439,8 +355,6 @@ function admitGroups(
     const { rows, newestCandidate } = members;
     const newest = rows[0];
     const sampleIds = [...new Set(rows.slice(0, SAMPLE_ACCOUNTS).map((row) => row.from_account_id))];
-    // The sample accounts the group would add: whole (all of them, or the first shown with partial_avatars), and
-    // partial (the others with partial_avatars), each with its JSON bytes.
     const unknown = sampleIds.filter((id) => !admitted.accounts.has(id) && !admitted.partial.has(id));
     const partial = new Map<string, { account: PartialAccount; bytes: number }>();
     if (partialMode) {
@@ -471,7 +385,6 @@ function admitGroups(
       first.report_id === null
         ? undefined
         : presentReport(db, first.report_id, presentFor(options.present, viewer.accountId));
-    // An ungrouped notification's one sample is whole in either mode, and its warning reuses it.
     const sample = samples[0] === undefined ? undefined : (whole.get(samples[0]) ?? admitted.accounts.get(samples[0]));
     const warning = warningOf(db, first, viewer.accountId, sample);
     const collection = COLLECTION_TYPES.has(first.type)
@@ -493,7 +406,6 @@ function admitGroups(
       admitted.exhausted = true;
       return admitted;
     }
-    // fallback_title's sample_accounts.first: the group's first sample, whole in either mode for an ungrouped one.
     const fallback = options.fallback.has(first.type)
       ? notificationFallback(db, first.type, {
           accountId: samples[0]!,
@@ -520,7 +432,6 @@ function admitGroups(
       ...(warning === undefined ? {} : { moderation_warning: warning }),
       ...(collection === null ? {} : { collection }),
     };
-    // What the group adds, each with a separator.
     let size = jsonBytes(group) + 1;
     if (status !== undefined && !admitted.statuses.has(status.id)) {
       size += jsonBytes(status) + 1;
@@ -547,8 +458,6 @@ function admitGroups(
   return admitted;
 }
 
-// Adds an admitted group to `admitted` with the accounts and status it adds: a partial account it shows whole moves to
-// the accounts.
 function addGroup(admitted: AdmittedGroups, presented: PresentedGroup): void {
   for (const [id, account] of presented.whole) {
     admitted.accounts.set(id, account);
@@ -563,8 +472,6 @@ function addGroup(admitted: AdmittedGroups, presented: PresentedGroup): void {
   admitted.groups.push(presented);
 }
 
-// The answer of admitted groups, `ordered` (newest first): each array in the groups' order, each item once; with
-// partial_avatars, the first sample of each group as an account and the others as partial accounts.
 function answerOf(
   admitted: AdmittedGroups,
   ordered: readonly PresentedGroup[],
@@ -594,18 +501,14 @@ export type ListGroupedInput = {
   groupedTypes: string[] | null;
   includeFiltered: boolean;
   expandAccounts: ExpandAccounts;
-  // The types that carry a fallback (notification-fallback.ts fallbackTypes); none when left out.
   fallbackTypes?: string[];
   present: PresentInput;
 };
 
-// A page of groups, with the cursors of its Link header: next (max_id) and prev (min_id), both whenever the page found
-// a group (Api::V2::NotificationsController#next_path and #prev_path).
+// Api::V2::NotificationsController#next_path and #prev_path.
 export type GroupedPage = GroupedNotifications & { next: string | null; prev: string | null };
 
-// The range of a page (Api::V2::NotificationsController#load_grouped_notifications), with `ordered` its groups newest
-// first: between its groups' first notifications; on a last page (no more notifications), down to since_id (or the
-// oldest) or, walking up, to below max_id (or the newest). A walk cut short reaches as far as it read.
+// Api::V2::NotificationsController#load_grouped_notifications.
 function pageRange(walk: Walk, ordered: readonly Found[], ascending: boolean, page: PageQuery): Range {
   const newest = ordered[0]?.first.id ?? null;
   const oldest = ordered.at(-1)?.first.id ?? null;
@@ -620,14 +523,8 @@ function pageRange(walk: Walk, ordered: readonly Found[], ascending: boolean, pa
   return { lower: walk.cut ? walk.last : above, upper: newest };
 }
 
-// How many of the groups a pass over `read` admitted, from the first, its reads show as they would be over the range of
-// a page that ends at the last of them (pageRange, `full`), so that the page needs no read again. A shorter page keeps
-// the upper end of a page walked newest first (its first group), so its counts and samples hold, and only the oldest of
-// each group may change: it holds when the pass found one shown at or above the new lower end, since nothing of the
-// group lies between that end and it. Walked oldest first, the lower end is kept, so the oldest holds, and the members
-// hold when the newest candidate the pass read them from, shown or not, is at or below the new upper end. 0 for none.
-// The statuses stay as the pass presented them: matched against the viewer's keyword filters within the text allowance
-// of the requested page's candidates (presentation), which a page asked for with fewer groups may exceed.
+// A shorter page keeps one end of the range, so only the other end's facts may change; its statuses keep the filter
+// allowance of the requested page.
 function provenPrefix(read: Walk, admitted: AdmittedGroups, ascending: boolean): number {
   for (let kept = admitted.groups.length; kept > 0; kept--) {
     const end = BigInt(read.groups[admitted.groups[kept - 1]!.index]!.first.id);
@@ -645,7 +542,6 @@ function provenPrefix(read: Walk, admitted: AdmittedGroups, ascending: boolean):
   return 0;
 }
 
-// The admitted state of `groups` alone, as admission leaves it after them.
 function replay(groups: readonly PresentedGroup[]): AdmittedGroups {
   const admitted: AdmittedGroups = {
     groups: [],
@@ -663,29 +559,11 @@ function replay(groups: readonly PresentedGroup[]): AdmittedGroups {
   return admitted;
 }
 
-// Admission passes over a page's groups after the first, each over the range of the groups the one before kept,
-// before the page falls back to its first group alone: at most four passes in all (the first, MAX_READMISSIONS, and the
-// fallback).
+// Passes after the first over a byte-cut page; with the first and the fallback, four passes at most.
 const MAX_READMISSIONS = 2;
 
-// GET /api/v2/notifications: newest first by each group's first notification read; with min_id, the groups right
-// above it, walked oldest first (each group's oldest notification above min_id stands for it) and answered newest
-// first.
-// The answer is within STATUS_ANSWER_BYTES (RES-3): groups are admitted in discovery order (admitGroups). Cut by bytes,
-// the page is the groups up to the last one admitted, as if the walk had found those alone: its range (membersOf,
-// oldestOf) and cursors are of those groups, and the walk's continuation (a walk cut at GROUP_WALK), which lies past a
-// group left out, is dropped. Those groups are then admitted again over that range, since sampling below a lower upper
-// end can show other accounts; while they do not all fit, the last ones are dropped the same way, at most
-// MAX_READMISSIONS times. A group left out is found again by the next page.
-// Every pass shares one work budget (RES-7, PASS_LIMITS): a read starts only while the most it may read still fits. A
-// page none of whose reads would pass it answers as it would without one. When one would, the page is the groups the
-// pass admitted up to the last its reads hold for (provenPrefix), with no read again; failing that, and when a byte cut
-// follows MAX_READMISSIONS, it falls back to its groups up to its first admissible one (the first a pass admitted, else
-// the one admission stopped at, then visited whether or not it shows), over their own range, with the reserve
-// (FALLBACK_LIMITS). Only that group is visited again: the groups before it showed nothing, and whether a group shows
-// does not depend on the range (its status, report and warning are its first notification's, and R15 shows a
-// notification only from an available sender, whose account is sampled). A shorter page links on from its last
-// group's discovery position.
+// Within STATUS_ANSWER_BYTES (RES-3) and one work budget (RES-7): a page cut by bytes or work is the groups admitted,
+// as if the walk had found those alone, so a group left out is found again by the next page.
 export const listGroupedNotifications = userReadOperation<ListGroupedInput, GroupedPage>(
   (db, input, _viewer, viewer) => {
     const { page } = input;
@@ -701,15 +579,12 @@ export const listGroupedNotifications = userReadOperation<ListGroupedInput, Grou
       includeFiltered: input.includeFiltered,
       limit: page.limit,
     });
-    // One presentation of the groups' statuses; each pass presents the statuses of its own groups, each once, so a
-    // pass holds nothing of a group an earlier pass dropped.
     const statusesOf = (groups: readonly Found[]) => [
       ...new Set(groups.flatMap(({ first }) => (first.status_id === null ? [] : [first.status_id]))),
     ];
     const shared = presentation(db, statusesOf(walk.groups), { ...input.present, viewer });
     const budget = STATUS_ANSWER_BYTES - jsonBytes(emptyAnswer(input.expandAccounts));
     const options = { ...input, fallback: fallbackSet(input.fallbackTypes) };
-    // A pass over the range of `read`'s groups that visits `visited` of them.
     const admit = (read: Walk, visited: readonly Found[], limits: typeof PASS_LIMITS) => {
       const statusIds = statusesOf(visited);
       return admitGroups(
@@ -725,9 +600,7 @@ export const listGroupedNotifications = userReadOperation<ListGroupedInput, Grou
         limits,
       );
     };
-    // The page of `read`'s groups that `admitted` shows. Its ends are its groups' first notifications
-    // (pagination_max_id and pagination_since_id); a walk cut short continues from the last notification read, so the
-    // next page does not read the same ones again.
+    // pagination_max_id and pagination_since_id.
     const answer = (read: Walk, admitted: AdmittedGroups): GroupedPage => {
       const ordered = ascending ? read.groups.toReversed() : read.groups;
       const shown = ascending ? admitted.groups.toReversed() : admitted.groups;
@@ -739,7 +612,6 @@ export const listGroupedNotifications = userReadOperation<ListGroupedInput, Grou
         prev: read.cut && ascending ? read.last : newest,
       };
     };
-    // The groups up to the first admissible one, once a pass has admitted one.
     let leading: number | undefined;
     let read = walk;
     for (let round = 0; ; round++) {
@@ -763,7 +635,6 @@ export const listGroupedNotifications = userReadOperation<ListGroupedInput, Grou
           return answer(final, replay(admitted.groups.slice(0, kept)));
         }
       }
-      // With no group admitted yet, admission stopped before read.groups[consumed].
       const groups = read.groups.slice(0, leading ?? admitted.consumed + 1);
       const last = groups.at(-1);
       if (last === undefined) {
@@ -776,11 +647,7 @@ export const listGroupedNotifications = userReadOperation<ListGroupedInput, Grou
   },
 );
 
-// The shown notification a group key names (Notification.by_group_key): `ungrouped-<id>` by its id, any other key by
-// its group, the newest of it. Api::V2::NotificationsController#show reads any of the viewer's notifications, filtered
-// or not (no browserable); a filtered notification has no group, so only its `ungrouped-` key names it. A group's
-// newest shown one is found by a walk of that group's own notifications from the newest, through the group index, in
-// chunks of GROUP_WALK, as far as GROUP_DISCOVERY of them.
+// Notification.by_group_key; a filtered notification has no group, so only its `ungrouped-` key names it.
 function firstOfGroup(db: Db, viewer: UserContext, groupKey: string): Shown | undefined {
   if (groupKey.startsWith("ungrouped-")) {
     const id = groupKey.slice("ungrouped-".length);
@@ -813,8 +680,6 @@ function firstOfGroup(db: Db, viewer: UserContext, groupKey: string): Shown | un
   return undefined;
 }
 
-// GET /api/v2/notifications/:group_key: the group with its shown notifications among its newest GROUP_COUNT and the
-// one firstOfGroup found (membersOf), newest first, without page fields; null when firstOfGroup finds none.
 export const getNotificationGroup = userReadOperation<
   { groupKey: string; present: PresentInput; fallbackTypes?: string[] },
   GroupedNotifications | null
@@ -826,8 +691,7 @@ export const getNotificationGroup = userReadOperation<
   // One group, a unit (RES-3, "Maxima of presented units").
   const found = { key: groupOf(first, GROUPABLE_TYPES), first };
   const status = first.status_id === null ? [] : [first.status_id];
-  // Api::V2::NotificationsController#show renders without relationships (index passes them), so a boost the group
-  // names shows its original's flags (PresentOptions.proper).
+  // Rendered without relationships, so a boost shows its original's flags.
   const shared = presentation(db, status, { ...present, viewer, proper: true });
   const statusOf = firstUses(status, statusStream(db, shared, status));
   const options = { expandAccounts: "full", present, fallback: fallbackSet(fallbackTypes) } as const;
@@ -836,9 +700,7 @@ export const getNotificationGroup = userReadOperation<
   return answerOf(admitted, admitted.groups, "full");
 });
 
-// GET /api/v2/notifications/:group_key/accounts: the senders of the group's shown notifications, newest first, paged
-// by notification id with max_id and since_id (Notifications::AccountsController, which reads no min_id and no
-// `ungrouped-` key). A page reads a window of readWindow(limit) of the group's notifications from the cursor.
+// Notifications::AccountsController reads no min_id and no `ungrouped-` key.
 export const notificationGroupAccounts = userReadOperation<
   { groupKey: string; page: PageQuery; present: PresentInput },
   Page<Account>
@@ -872,9 +734,7 @@ export const notificationGroupAccounts = userReadOperation<
   );
 });
 
-// POST /api/v2/notifications/:group_key/dismiss: removes the viewer's notifications of the group, shown or not, as
-// Mastodon's destroy_all of by_group_key: gone from every read at once and deleted in batches (removeNotifications);
-// an `ungrouped-` key's one notification is deleted at once. Nothing for a key that names none.
+// Mastodon's destroy_all of by_group_key.
 export const dismissNotificationGroup = userWriteOperation<{ groupKey: string }, null>(
   (db, { groupKey }, { accountId, now }) => {
     if (groupKey.startsWith("ungrouped-")) {
@@ -889,7 +749,6 @@ export const dismissNotificationGroup = userWriteOperation<{ groupKey: string },
   },
 );
 
-// The viewer's notifications marker (last_read_id as stored, or null without one).
 function notificationsMarker(db: Db, accountId: string): string | null {
   return (
     db.first<{ last_read_id: string }>(
@@ -911,9 +770,6 @@ export type UnreadCountInput = {
   includeFiltered: boolean;
 };
 
-// GET /api/v1/notifications/unread_count: how many shown notifications are newer than the notifications marker's
-// last_read_id (all of them without a marker), up to `limit`, among the GROUP_WALK from the marker, shown or hidden
-// (as the grouped count's walk).
 export const unreadCount = userReadOperation<UnreadCountInput, { count: number }>((db, input, _viewer, viewer) => {
   if (input.limit === 0) {
     return { count: 0 };
@@ -947,8 +803,6 @@ export const unreadCount = userReadOperation<UnreadCountInput, { count: number }
   return { count: Math.min(shown, input.limit) };
 });
 
-// GET /api/v2/notifications/unread_count: how many groups the notifications newer than the marker make, walked oldest
-// first as a page above it, up to `limit` (and within GROUP_WALK notifications read).
 export const unreadGroupCount = userReadOperation<UnreadCountInput, { count: number }>((db, input, _viewer, viewer) => {
   const walk = walkGroups(db, viewer, {
     ascending: true,

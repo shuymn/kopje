@@ -16,7 +16,7 @@ import { newestFirstPager } from "../view/pager";
 export type FollowsView = {
   account: Account;
   direction: FollowDirection;
-  // The account hides its network: its counts and no list (R13).
+  // R13.
   hidden: boolean;
   accounts: Account[];
   cursor: PageCursor;
@@ -24,15 +24,11 @@ export type FollowsView = {
   site: Site;
 };
 
-// /@username/followers and /@username/following: the account, linked to its profile, the two lists as tabs with their
-// counts, then the members newest follow first, paged both ways; when the account hides them, the counts
-// and a line that says so.
 export const FollowsPage: FC<FollowsView> = ({ account, direction, hidden, accounts, cursor, paging, site }) => {
   const { m } = useUi();
   const { domain } = site;
   const base = followsPath(account.username, direction);
-  // A page with a cursor names its cursor-less page as canonical. No page is indexed, as Mastodon's
-  // (follower_accounts/index.html.haml, following_accounts/index.html.haml).
+  // No page is indexed, as Mastodon's (follower_accounts/index.html.haml, following_accounts/index.html.haml).
   const canonical = `https://${domain}${base}`;
   const allowance = emojiAllowance();
   const owner = authorView(account, domain, allowance);

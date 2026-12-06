@@ -16,12 +16,8 @@ import { mastodonError } from "./errors";
 import { pageQuery, pageResponse } from "./pagination";
 import { type Params, parseBoolean } from "./params";
 
-// Blocks, mutes and domain blocks (Mastodon 4.5's AccountsController#block/#unblock/#mute/#unmute, BlocksController,
-// MutesController, DomainBlocksController and DomainBlocks::PreviewsController); the Store does the work
-// (domain/blocks.ts).
+// Mastodon 4.5's block, mute and domain-block controllers; the Store does the work (domain/blocks.ts).
 
-// block, unblock and unmute take only the account: each answers its Relationship. A block that left collection jobs
-// asks for their round (the cron runs one regardless).
 function relation(call: "block" | "unblock" | "unmute"): ApiHandler {
   return async (c, deps) => {
     const input = { credential: userCredential(c, deps), target: c.req.param("id") ?? "", now: deps.now() };
@@ -40,8 +36,7 @@ export const unmute = relation("unmute");
 // The latest expiry a mute can have: ISO 8601 times compare as text only up to year 9999.
 const MAX_EXPIRY = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 
-// When a mute of `duration` seconds expires, as Mastodon reads the parameter (`params[:duration].to_i`): null for 0
-// (never); a negative duration has already expired, and a very long one ends at MAX_EXPIRY.
+// Mastodon reads `params[:duration].to_i`: 0 never expires, a negative duration has already expired.
 function muteExpiry(duration: string | undefined, now: number): string | null {
   const seconds = rubyToI(duration ?? "");
   if (seconds === 0) {
@@ -63,7 +58,6 @@ export const mute: ApiHandler = withParams(async (c, deps, p) => {
   return relationshipResponse(c, authorized(await storeCall(c, deps, (s, b) => s.mute(b, input))));
 });
 
-// GET /api/v1/blocks and /api/v1/mutes: the accounts, paged by Link headers.
 function accounts(call: "listBlocks" | "listMutes"): ApiHandler {
   return withParams(async (c, deps, p) => {
     const page = pageQuery(p);
@@ -86,8 +80,6 @@ export const domainBlocks: ApiHandler = withParams(async (c, deps, p) => {
   return pageResponse(c, result, page.limit);
 });
 
-// The `domain` parameter as a domain block stores it (`blockedDomain`); null when absent, blank as sent (railsBlank:
-// AccountDomainBlock's presence) or not a domain name.
 function domainParam(p: Params): { domain: string | null; blank: boolean } {
   const raw = p.get("domain");
   const blank = raw === undefined || railsBlank(raw);
@@ -115,9 +107,8 @@ export const unblockDomain: ApiHandler = withParams(async (c, deps, p) => {
   return c.json({});
 });
 
-// Mastodon's PreviewsController has no presence check (it normalizes whatever it is sent), so the preview does not take
-// the block's: it keeps its own rule, 400 for an absent domain or one empty once trimmed (String#trim), and counts
-// nothing for any other that is no domain.
+// Mastodon's PreviewsController has no presence check, so the preview keeps its own rule: 400 for an absent or blank
+// domain, and nothing counted for any other that is no domain.
 export const previewDomainBlock: ApiHandler = withParams(async (c, deps, p) => {
   const raw = p.get("domain");
   if (raw === undefined || raw.trim() === "") {

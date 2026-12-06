@@ -37,11 +37,7 @@ import { descriptionProblem, sweepSoon, THUMBNAIL_MUST_BE_BLANK, thumbnailSent }
 import { pageQuery, pageResponse } from "./pagination";
 import { type Params, parseBoolean } from "./params";
 
-// /api/v1/statuses: posting, editing, deleting, the per-status reads, favourite, reblog and bookmark, pins and
-// conversation mutes.
-// Requests are checked here as Mastodon's controllers and validators do; the Store authorizes and decides. A post or an
-// edit whose text names an address on another host first asks the Store's mention gate, then resolves the unknown
-// addresses it answers before the write (resolvedMentions, domain/mention-addresses.ts).
+// Requests are checked here as Mastodon's controllers and validators do; the Store authorizes and decides.
 
 const FORBIDDEN = () => mastodonError(403, "This action is not allowed");
 const REPLY_NOT_FOUND = () => mastodonError(404, "The post you are trying to reply to does not appear to exist.");
@@ -59,7 +55,6 @@ function emptyToUndefined(value: string | undefined): string | undefined {
   return value === "" ? undefined : value;
 }
 
-// A parameter Mastodon reads with `present?`: undefined when absent or blank (railsBlank).
 function presentParam(value: string | undefined): string | undefined {
   return value === undefined || railsBlank(value) ? undefined : value;
 }
@@ -81,10 +76,8 @@ function viewedResponse<T>(c: ApiContext, result: Viewed<T> | Acted<T>): Respons
   }
 }
 
-// quote_approval_policy as Api::InteractionPoliciesConcern reads it: public, followers or nobody; absent or blank
-// (`presence`) is
-// none (the author's default on posting, the status's own policy on an edit); anything else is null, which Mastodon
-// answers with ActiveRecord::RecordInvalid's "Record invalid".
+// Api::InteractionPoliciesConcern: absent or blank is none; anything else is null, which Mastodon answers with
+// "Record invalid".
 function quotePolicyOf(p: Params): QuotePolicyName | null | undefined {
   const raw = presentParam(p.get("quote_approval_policy"));
   return raw === undefined
@@ -106,11 +99,8 @@ type Composition = {
 // At most this many choices are read from a request (RES-1); more than MAX_OPTIONS is refused either way.
 const MAX_POLL_OPTIONS_READ = 100;
 
-// The poll of a request (poll[options][], poll[expires_in], poll[multiple], poll[hide_totals]), as Mastodon's status
-// params permit it (`poll: [:multiple, :hide_totals, :expires_in, options: []]`, statuses_controller.rb:152-157):
-// present when any permitted field was sent (PostStatusService#poll_attributes and UpdateStatusService#update_poll!
-// take a blank Hash as none), checked as Poll validates it. poll[options] is read only as a list: strong parameters
-// drop a scalar `poll[options]`, so `poll[options]=a` is no choice, and with no other field, no poll.
+// Mastodon's status params (statuses_controller.rb:152-157): present when any permitted field was sent. poll[options]
+// is read only as a list, as strong parameters drop a scalar.
 function pollOf(p: Params): PollInput | string | undefined {
   const options = p.list("poll[options]");
   const expiresIn = p.integer("poll[expires_in]");
@@ -128,11 +118,8 @@ function pollOf(p: Params): PollInput | string | undefined {
   return isPollInput(checked) ? checked : checked.error;
 }
 
-// What POST and PUT share: text, spoiler, sensitive, language, media and a poll, with Mastodon's request validation:
-// the number of media first (PostStatusService#validate_media!'s too_many), then the text, then the poll. Which ids
-// are usable is the Store's (statuses.ts mediaToAttach), checked after these. media_ids is read only as a list: strong
-// parameters permit `media_ids: []` and drop a scalar (statuses_controller.rb:145), so `media_ids=<id>` is no media,
-// which removes an edit's media as an absent list does. An empty entry (a form's `media_ids[]=`) is no id.
+// In Mastodon's validation order: the number of media, the text, the poll. media_ids is read only as a list, as strong
+// parameters drop a scalar (statuses_controller.rb:145).
 function composition(p: Params): Composition | string {
   const text = p.get("status") ?? "";
   const spoilerText = p.get("spoiler_text") ?? "";
@@ -140,10 +127,8 @@ function composition(p: Params): Composition | string {
   if (mediaIds.length > MAX_MEDIA_ATTACHMENTS) {
     return TOO_MANY_FILES;
   }
-  // The raw bound comes first, on the values as sent, so over-long input is refused before it is parsed. The counted
-  // length is of the pair as stored (Status#prepare_contents strips both before StatusLengthValidator); that of a blank
-  // text is the Store's (statuses.ts convertedPost, editStatus): its warning may become the text, whose URLs and
-  // mentions count as text, and only the Store knows whether an edited status quotes.
+  // RES-1: the raw bound first, on the values as sent. A blank text's counted length is the Store's: its warning may
+  // become the text.
   if (
     exceedsRawLength(text, spoilerText) ||
     (!blankText(text) && statusLength(rubyStrip(text), rubyStrip(spoilerText)) > MAX_STATUS_CHARACTERS)
@@ -165,9 +150,8 @@ function composition(p: Params): Composition | string {
   };
 }
 
-// scheduled_at as PostStatusService reads it (String#to_datetime): an ISO 8601 date, or date and time, with an
-// optional offset (none is UTC). The ISO 8601 UTC time with milliseconds the Store keeps, or null when it is not one
-// (Mastodon answers ActiveRecord::RecordInvalid's "Record invalid").
+// PostStatusService's String#to_datetime: ISO 8601 with an optional offset (none is UTC); anything else is Mastodon's
+// "Record invalid".
 const SCHEDULED_AT =
   /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
 
@@ -218,9 +202,6 @@ export function parseScheduledAt(raw: string): string | null {
   return /^\d{4}-/.test(iso) ? iso : null;
 }
 
-// Whether the text a post or an edit composes names an address on another host than the request's (the stored domain,
-// WEB-6): the text, or, when it is blank and nothing is quoted (`quoted` false; an edit's quote is the Store's to know),
-// the warning, which the Store then takes as the text (statuses.ts convertedPost, editStatus). Within the raw bound.
 function hasRemoteAddress(text: string, spoilerText: string, quoted: boolean, host: string): boolean {
   const storedSpoiler = storedText(spoilerText);
   const stored = storedText(text);
@@ -233,11 +214,8 @@ function hasRemoteAddress(text: string, spoilerText: string, quoted: boolean, ho
   );
 }
 
-// What a post's or an edit's write takes: the accounts resolved for its text's unknown addresses, the credential and
-// `now` (taken after the fetches, engineering.md; the request's own when nothing was fetched), and the request's time
-// (`requestNow`, the gate's), at which a post's schedule is judged. Without an address on another host, no gate is
-// asked. The gate's authorization failure is answered; a write refusal it answers, its `none`, or any other failure of
-// it leaves the addresses as text, and the write decides the request (503 for a refusal).
+// `now` is taken after the fetches (docs/engineering.md). A gate failure other than authorization leaves the addresses
+// as text, and the write decides.
 async function resolvedMentions(
   c: ApiContext,
   deps: ApiDeps,
@@ -292,16 +270,14 @@ export const createStatus: ApiHandler = withParams(async (c, deps, p) => {
     if (inReplyToId === undefined && quotedStatusId === undefined) {
       return refuseAfterAuth(c, deps, refused);
     }
-    // Mastodon's 404 for the status replied to or quoted comes before any 422 (domain/statuses.ts postTargetsOf); a
-    // read, so it is answered in readonly maintenance too. It authenticates as refuseAfterAuth would.
+    // Mastodon's 404 for the target comes before any 422: a read, answered in readonly maintenance too.
     const credential = userCredential(c, deps);
     const found = authorized(
       await storeCall(c, deps, (s, b) => s.postTargets(b, { credential, inReplyToId, quotedStatusId })),
     );
     return found === "ok" ? refused : found === "reply_not_found" ? REPLY_NOT_FOUND() : QUOTE_NOT_FOUND();
   }
-  // The key is stored as the sha256 of all of it, so keys of any length stay distinct (never truncated). It is
-  // unique per account (statuses_client_key), and among the account's scheduled statuses.
+  // Stored as the sha256 of all of it, so keys of any length stay distinct.
   const key = emptyToUndefined(c.req.header("idempotency-key")?.trim());
   const idempotencyKey = key === undefined ? undefined : await sha256Hex(key);
   const { resolved, credential, now, requestNow } = await resolvedMentions(
@@ -337,14 +313,9 @@ export const createStatus: ApiHandler = withParams(async (c, deps, p) => {
     now,
     present: present(c),
   };
-  // The key is resolved against statuses and scheduled statuses alike; with scheduled_at the answer is a
-  // ScheduledStatus, or a Status when the time is not in the future at the request's time (scheduleNow,
-  // domain/scheduled-statuses.ts).
   const result = authorized(
     await storeCall(c, deps, (s, b) => s.postStatus(b, { ...input, scheduledAt, resolved, scheduleNow: requestNow })),
   );
-  // The collection sync a mentioned account's store asked for, refused or scheduled posts' included, is the job
-  // rounds' (federation/collections.ts).
   if (result.jobsPending === true) {
     requestJobsSoon(c, deps);
   }
@@ -395,8 +366,7 @@ export const editStatus: ApiHandler = withParams(async (c, deps, p) => {
         : (mediaAttributes.map((a) => descriptionProblem(a.description)).find((found) => found !== undefined) ??
           (thumbnail ? THUMBNAIL_MUST_BE_BLANK : undefined));
   if (typeof composed === "string" || quotePolicy === null || problem !== undefined) {
-    // Mastodon's 404 for a status that is not the caller's own comes before any 422 (domain/statuses.ts editTarget); a
-    // read, so it is answered in readonly maintenance too. It authenticates as refuseAfterAuth would.
+    // Mastodon's 404 for another's status comes before any 422: a read, answered in readonly maintenance too.
     const credential = userCredential(c, deps);
     const found = authorized(await storeCall(c, deps, (s, b) => s.editTarget(b, { credential, id: statusId(c) })));
     return found === "ok" ? mastodonError(422, problem ?? "Validation failed") : recordNotFound();
@@ -431,15 +401,14 @@ export const editStatus: ApiHandler = withParams(async (c, deps, p) => {
     }),
   );
   const edited = authorized(result);
-  // As after a post.
   if (edited.jobsPending === true) {
     requestJobsSoon(c, deps);
   }
   return viewedResponse(c, edited);
 });
 
-// PUT and PATCH /api/v1/statuses/:id/interaction_policy (Statuses::InteractionPoliciesController#update). The policy
-// is checked in the Store, after the status is found (404) and found the viewer's own (403), as Mastodon checks it.
+// The policy is checked in the Store, after the status is found (404) and found the viewer's own (403), as Mastodon
+// checks it.
 export const updateInteractionPolicy: ApiHandler = withParams(async (c, deps, p) => {
   const quotePolicy = quotePolicyOf(p);
   const credential = userCredential(c, deps);
@@ -454,19 +423,14 @@ export const updateInteractionPolicy: ApiHandler = withParams(async (c, deps, p)
   return viewedResponse(c, authorized(result));
 });
 
-// Prepare-and-record rounds one DELETE takes at most: another round only when the Delete signed in a round is not the
-// one the Store builds when it records it, which an edit of the status cannot cause (the signed Delete names its
-// status and author alone), so a client cannot cause it in a loop.
+// Another round only when the signed Delete is not the one the Store builds, which a client cannot cause in a loop.
 const DELETE_ROUNDS = 3;
 
-// The Delete of a public or unlisted original is LD-signed here, once, with its author's key (VIS-3), before the Store
-// records it with the status's removal in one transaction, which first checks it is the Delete of the status as it is
-// then (statuses.ts deleteStatus). When it cannot be signed, nothing is written and the DELETE answers 503: the status
-// stays, so a later DELETE can still send its proven Delete.
+// VIS-3: LD-signed here once. When it cannot be signed nothing is written and the DELETE answers 503.
 async function deletion(c: ApiContext, deps: Parameters<ApiHandler>[1], deleteMedia: boolean) {
   const id = statusId(c);
-  // The credential and its time are taken anew for each Store call, after the awaits before it (the signing included),
-  // so a token that expires while the Delete is signed records nothing (docs/engineering.md).
+  // A fresh credential for each Store call, so a token that expires while the Delete is signed records nothing
+  // (docs/engineering.md).
   for (let round = 0; round < DELETE_ROUNDS; round++) {
     const prepared = authorized(
       await storeCall(c, deps, (s, b) => s.prepareDelete(b, { credential: userCredential(c, deps), id })),
@@ -511,8 +475,6 @@ export const deleteStatus: ApiHandler = withParams(async (c, deps, p) => {
   if (result instanceof Response) {
     return result;
   }
-  // delete_media doomed the status's media in the Store; its R2 objects are deleted after the response. The rest of
-  // an original's removal is its job's, whose round is asked for (the cron runs one regardless).
   if (deleteMedia && result.status === "ok") {
     sweepSoon(c, deps);
   }
@@ -530,10 +492,8 @@ export const getStatus: ApiHandler = async (c, deps) => {
   return viewedResponse(c, authorized(result));
 };
 
-// GET /api/v1/statuses?id[]= (StatusesController#index): the statuses getStatus would show, in one read. More than
-// MAX_STATUSES_BY_ID distinct ids raise Mastodon::ValidationError, which answers 422 with the class's name. id is read
-// only as a list: strong parameters permit `id: []` and drop a scalar (statuses_controller.rb:129-131), so `id=<id>`
-// asks for no status and answers [].
+// More than MAX_STATUSES_BY_ID ids raise Mastodon::ValidationError (422). id is read only as a list, as strong
+// parameters drop a scalar (statuses_controller.rb:129-131).
 export const getStatuses: ApiHandler = withParams(async (c, deps, p) => {
   const ids = [...new Set(p.list("id") ?? [])];
   if (ids.length > MAX_STATUSES_BY_ID) {
@@ -549,11 +509,8 @@ export const getStatuses: ApiHandler = withParams(async (c, deps, p) => {
 // Seconds a client waits before polling a refresh again (AsyncRefreshesConcern#add_async_refresh_header's retry).
 const REFRESH_RETRY_SECONDS = 3;
 
-// GET /api/v1/statuses/:id/context (ContextsController#show): the context, and while a refresh of the status's
-// replies runs, Mastodon-Async-Refresh naming it to every reader. A signed-in reader's read of a status the read finds
-// due starts one (domain/reply-walks.ts startRepliesRefresh) in a write call of its own, so that the context is served
-// while the Store refuses writes: none is made while the env is in maintenance, a Store refusing the write answers
-// without a header, and after a start the job rounds are asked for.
+// Mastodon-Async-Refresh names a running replies refresh to every reader. A signed-in reader's read of a due status
+// starts one in a write call of its own, so the context is still served while writes are refused.
 export const statusContext: ApiHandler = async (c, deps) => {
   const credential = optionalCredential(c, deps);
   const id = statusId(c);
@@ -630,7 +587,6 @@ export const favourite = action("favourite");
 export const unfavourite = action("unfavourite");
 export const bookmark = action("bookmark");
 export const unbookmark = action("unbookmark");
-// An unboost's Undo and the boost's removal are its job's, whose round is asked for (the cron runs one regardless).
 export const unreblog: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), id: statusId(c), now: deps.now(), present: present(c) };
   const result = authorized(await storeCall(c, deps, (s, b) => s.unreblog(b, input)));
@@ -639,7 +595,6 @@ export const unreblog: ApiHandler = async (c, deps) => {
   }
   return viewedResponse(c, result);
 };
-// Pins (Statuses::PinsController) and conversation mutes (Statuses::MutesController).
 export const pin = action("pin");
 export const unpin = action("unpin");
 export const muteConversation = action("muteConversation");
@@ -678,10 +633,7 @@ function interactors(kind: "favourited_by" | "reblogged_by"): ApiHandler {
   });
 }
 
-// GET /api/v1/statuses/:id/quotes (Statuses::QuotesController#index): a token with read:statuses, an app token read as
-// anonymous (Mastodon requires no user here); limit 20 by default, at most 40. The Link
-// header's bounds are the page's window (statusQuotes), so next is offered whenever the window was full, also for a
-// page the rule emptied.
+// An app token reads as anonymous (Mastodon requires no user here).
 export const statusQuotes: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p, 20, 40);
   const credential = optionalCredential(c, deps);
@@ -696,13 +648,10 @@ export const statusQuotes: ApiHandler = withParams(async (c, deps, p) => {
   return pageResponse(c, result.value, page.limit, result.value.candidates);
 });
 
-// Prepare-and-record rounds one revoke takes at most: another round only when the quote was accepted again between
-// its preparation and its recording (a QuoteRequest answered meanwhile), which a client cannot cause in a loop.
+// Another round only when the quote was accepted again meanwhile, which a client cannot cause in a loop.
 const REVOKE_ROUNDS = 3;
 
-// POST /api/v1/statuses/:id/quotes/:quoting_status_id/revoke (QuotesController#revoke). The stamp Delete is LD-signed
-// here, once, with the author's key, before the Store records it with the revoke in one transaction, which first
-// checks the quote still holds the authorization signed for (statuses.ts revokeQuote).
+// LD-signed here once, before the Store checks the quote still holds the authorization signed for.
 export const revokeQuote: ApiHandler = async (c, deps) => {
   const credential = userCredential(c, deps);
   const target = { id: statusId(c), quotingId: c.req.param("quoting_status_id") ?? "" };

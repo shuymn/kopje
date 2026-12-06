@@ -1,36 +1,29 @@
 import type { Page } from "./accounts";
 import { ANSWER_BYTES, STATUS_ANSWER_BYTES } from "./answer-bytes";
 
-// RES-3's budgets (answer-bytes.ts, which the Node check of the documents' figures reads).
+// RES-3's budgets.
 export { ANSWER_BYTES, STATUS_ANSWER_BYTES };
 
-// STATUS_ANSWER_BYTES for an answer that is one JSON array of status items (ARRAY_ANSWER_BYTES's rule).
 export const STATUS_ARRAY_ANSWER_BYTES = STATUS_ANSWER_BYTES - 1;
 
-// The budget of the items of an answer that is one JSON array: its brackets, less the separator its last item does
-// not take (admit counts one after every item).
 export const ARRAY_ANSWER_BYTES = ANSWER_BYTES - 1;
 
-// JSON.stringify's UTF-8 size without building its string, so measuring a multi-MB item holds no copy ("Heap at 8 MiB
-// per answer" in docs/threat-model.md). Plain presenter data: toJSON applies (a Date); no BigInt or boxed primitives.
+// JSON.stringify's UTF-8 size without building its string ("Heap at 8 MiB per answer", docs/threat-model.md). No
+// BigInt or boxed primitives.
 export function jsonBytes(value: unknown): number {
   return valueBytes(value, { marks: 0 }) ?? 0;
 }
 
-// The UTF-8 size of JSON.stringify(JSON.stringify(value)), a stream payload as stream-hub.ts encodes it, without
-// building either string (RES-6). Encoding the JSON text again escapes each `"` and `\` in it, the only characters of
-// that text it escapes (JSON.stringify writes control characters and lone surrogates as escapes, which are ASCII), and
-// adds two quotes. 0 where JSON.stringify writes nothing, as jsonBytes.
+// RES-6: encoding JSON text again escapes only its `"` and `\` (control characters and lone surrogates are already
+// ASCII escapes) and adds two quotes.
 export function encodedTwiceBytes(value: unknown): number {
   const marks = { marks: 0 };
   const bytes = valueBytes(value, marks);
   return bytes === undefined ? 0 : bytes + marks.marks + 2;
 }
 
-// The quotes and backslashes of a value's JSON text, which the same walk counts beside its bytes.
 type Marks = { marks: number };
 
-// undefined where JSON.stringify leaves the value out (an object's property) or writes null (an array's element).
 function valueBytes(value: unknown, marks: Marks): number | undefined {
   switch (typeof value) {
     case "string":
@@ -71,8 +64,6 @@ function valueBytes(value: unknown, marks: Marks): number | undefined {
   return bytes;
 }
 
-// A string as JSON: its quotes, two-character escapes, \u00XX for other control characters and lone surrogates (as
-// JSON.stringify writes them), and UTF-8 for the rest. Counts its quotes and backslashes into `marks`.
 function stringBytes(text: string, marks: Marks): number {
   let bytes = 2;
   let marked = 2;
@@ -84,7 +75,6 @@ function stringBytes(text: string, marks: Marks): number {
     } else {
       const unit = unitJsonBytes(c);
       bytes += unit;
-      // `\"` and `\\` are two marks; any other escape (a short one or \uXXXX) is one backslash.
       marked += c === 0x22 || c === 0x5c ? 2 : unit === 6 || (unit === 2 && c < 0x80) ? 1 : 0;
     }
   }
@@ -92,8 +82,6 @@ function stringBytes(text: string, marks: Marks): number {
   return bytes;
 }
 
-// One UTF-16 code unit's bytes in JSON, as JSON.stringify writes it when it is not half of a surrogate pair (a lone
-// surrogate as \uXXXX); the caller counts a pair as 4.
 export function unitJsonBytes(c: number): number {
   if (c === 0x22 || c === 0x5c || c === 0x08 || c === 0x0c || c === 0x0a || c === 0x0d || c === 0x09) {
     return 2;
@@ -104,17 +92,10 @@ export function unitJsonBytes(c: number): number {
   return c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
 }
 
-// What admit took: the items, their bytes (each with a separator), how many of the walked entries were consumed (the
-// admitted ones, and those with nothing to show before the first one left out), and whether one was left out.
 export type Admitted<T> = { items: T[]; bytes: number; consumed: number; cut: boolean };
 
-// Admission (RES-3): the items of `entries`, in traversal order, while their JSON, each with a separator, fits
-// `budget`; it stops at the first item that does not fit. Each entry is presented only when it is reached, so what is
-// held past the admitted items is the rows of one chunk (presentStatusesWithin) and one presented item. An entry
-// presented as undefined (nothing to show) is consumed.
-// `leading`: the first item is admitted whatever its size, so an answer continued from its last item moves on; every
-// atomic item is below ANSWER_BYTES. `size`: what an item takes, its JSON and separator unless the answer reserves
-// more for it (a web page's parent link, domain/web-pages/budget.ts).
+// Admission (RES-3): stops at the first item that does not fit; an entry presented as undefined is consumed.
+// `leading`: the first item is admitted whatever its size, so a continued answer moves on.
 export function admit<T>(
   entries: Iterable<T | undefined>,
   budget: number,
@@ -138,13 +119,10 @@ export function admit<T>(
   return { items, bytes, consumed, cut: false };
 }
 
-// An item of a JSON array: its JSON and one separator.
 export function itemBytes(item: unknown): number {
   return jsonBytes(item) + 1;
 }
 
-// Each key's value as `stream` presents it, presented once, in the order the answer first uses the keys: an account or
-// status shared by items (notifications, groups) is presented and matched once. Holds only what the answer used so far.
 export function firstUses<T>(keys: readonly string[], stream: Iterator<T | undefined>): (key: string) => T | undefined {
   const seen = new Map<string, T | undefined>();
   let next = 0;
@@ -157,11 +135,8 @@ export function firstUses<T>(keys: readonly string[], stream: Iterator<T | undef
   };
 }
 
-// A page of an id cursor (newest first, as windowPage gives it) whose rows are admitted, the first whatever its size
-// (admit with `leading`), in traversal order: newest first, or oldest first for min_id (`ascending`), shown newest
-// first. Uncut, it is the page as read. Cut by the budget, it is Page.cut and continues from the last admitted row in
-// traversal order: a byte-omitted row lies before any candidate-window continuation (docs/visibility.md "Read
-// bounds"), which is dropped.
+// A byte-omitted row lies before any candidate-window continuation, which is dropped (docs/visibility.md, "Read
+// bounds").
 export function admittedPage<R, T>(
   page: { rows: readonly R[]; newest: string | null; oldest: string | null; cut?: boolean },
   ascending: boolean,

@@ -2,15 +2,11 @@ import { railsBlank } from "./rails-blank";
 import { rubyToI } from "./ruby-to-i";
 import { MAX_UNTRUSTED_COUNT } from "./stored-bounds";
 
-// A remote status's `likes` or `shares` as Mastodon 4.7.5 stores its count (statuses.untrusted_favourites_count and
-// untrusted_reblogs_count, migration 0114_untrusted_counts): StatusParser#favourites_count and #reblogs_count read the
-// collection's totalItems only when the collection is a JSON object (status_parser.rb:118-124), update_counts! and
-// Create#attach_counts assign it only when it is not nil (process_status_update_service.rb:393-405, create.rb:206-216),
-// ActiveModel's BigInteger casts it, and StatusStat#clamp_untrusted_counts clamps it to 0..MAX_UNTRUSTED_COUNT
-// (test/fixtures/untrusted-counts.json, captured from Mastodon's image). So undefined when nothing is assigned (the
-// stored count stays), null when the cast is nil (a blank string, a non-finite number, an array or an object: the
-// stored count is cleared), else the count. A string is read by String#to_i, a number toward zero, true as 1 and false
-// as 0; a magnitude past Number.MAX_SAFE_INTEGER clamps as Ruby's exact integer does.
+// A remote status's `likes` or `shares` as Mastodon 4.7.5 stores its count: totalItems read only from a collection that
+// is a JSON object and assigned only when not nil, cast by ActiveModel's BigInteger and clamped to
+// 0..MAX_UNTRUSTED_COUNT (test/fixtures/untrusted-counts.json, captured from Mastodon's image). So undefined when
+// nothing is assigned (the stored count stays), null when the cast is nil (the stored count is cleared), else the
+// count.
 export function untrustedCount(collection: unknown): number | null | undefined {
   if (typeof collection !== "object" || collection === null || Array.isArray(collection)) {
     return undefined;

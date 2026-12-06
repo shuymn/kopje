@@ -1,9 +1,9 @@
 // A base64 data URI as Mastodon reads one for a profile image: Paperclip's DataUriAdapter (kt-paperclip 8.0.0
-// lib/paperclip/io_adapters/data_uri_adapter.rb:11,21, registered by Mastodon v4.7.5 config/initializers/paperclip.rb:3)
-// matches `/\Adata:([-\w]+\/[-\w\+\.]+)?;base64,(.*)/m` and decodes the rest with Base64.decode64, which is Ruby's
-// `unpack1("m")`. The declared media type is never read: the bytes' signature decides (MEDIA-4). The value is up to
-// API_BODY_LIMIT bytes of client text, so the prefix is scanned once from its start and the payload decoded in one pass,
-// both linear in it, with no pattern that backtracks over the payload (RES-2).
+// lib/paperclip/io_adapters/data_uri_adapter.rb:11,21, registered by Mastodon v4.7.5
+// config/initializers/paperclip.rb:3) matches `/\Adata:([-\w]+\/[-\w\+\.]+)?;base64,(.*)/m` and decodes the rest with
+// Base64.decode64, which is Ruby's `unpack1("m")`. The declared media type is never read: the bytes' signature decides
+// (MEDIA-4). The value is up to API_BODY_LIMIT bytes of client text, so the prefix is scanned once from its start and
+// the payload decoded in one pass, both linear in it, with no pattern that backtracks over the payload (RES-2).
 
 // A code unit of the media type's runs: `[-\w]`, and in the subtype also `+` and `.`, with Ruby's `\w` without the u
 // flag ([A-Za-z0-9_]). charCodeAt past the end is NaN, which is none.

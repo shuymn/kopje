@@ -14,19 +14,14 @@ import {
 import { readOperation } from "../operation";
 import type { PresentOptions } from "../status-presenter";
 
-// The public pages' reads: one Store call a page. Each read takes no credential, so it cannot see a
-// viewer (VIS-4): it reads as the anonymous viewer, and reads the site facts in its own transaction, so the page's
-// account, list and footer are one snapshot. Before setup has fixed the domain it answers not_set_up and reads nothing
-// else (SETUP-1).
+// The public pages' reads, one Store call a page, as the anonymous viewer (VIS-4); SETUP-1.
 
 type SiteDocuments = { privacyPolicy: boolean; termsOfService: boolean };
 
-// What every page shows around its content: the domain and the documents the footer links.
 export type Site = { domain: string; documents: SiteDocuments };
 
 type NotSetUp = { status: "not_set_up" };
 
-// A page read's answer: not_set_up, or the read's own answer with the site facts.
 export type PageAnswer<O> = NotSetUp | (O & { site: Site });
 
 function siteOf(db: Db): Site | null {
@@ -34,7 +29,6 @@ function siteOf(db: Db): Site | null {
   return domain === null ? null : { domain, documents: documentsOf(db) };
 }
 
-// A read of a public page: `run` gets the site facts, and builds the page from them.
 export function pageRead<I, O extends object>(run: (db: Db, input: I, site: Site) => O) {
   return readOperation<I, PageAnswer<O>>((db, input) => {
     const site = siteOf(db);
@@ -42,22 +36,17 @@ export function pageRead<I, O extends object>(run: (db: Db, input: I, site: Site
   });
 }
 
-// The presentation of a page: URLs on the stored domain, and the anonymous viewer at `now`.
 export function anonymous(site: Site, now: number): PresentOptions {
   return { ...pagePresent(site), viewer: contextOf(null, now) };
 }
 
-// Every page's presentation: its statuses show no tagged_collections (Present.page).
 export function pagePresent(site: Site): Present {
   return { origin: `https://${site.domain}`, viewerId: null, page: true };
 }
 
-// The site facts alone: the gate of the pages that read nothing else of the Store (a 404 for a path no page has,
-// sign-in and settings), one call as requireSetup is.
 export const webSite = pageRead<void, { status: "ok" }>(() => ({ status: "ok" }));
 
-// /about: the settings the about page shows, and the contact account as /api/v2/instance's contact.account presents
-// it (an unavailable one redacted, VIS-30); null when none is set or it is not found.
+// VIS-30
 export const webAbout = pageRead<void, { status: "ok"; about: AboutSettings; contact: Account | null }>(
   (db, _input, site) => {
     const about = aboutSettingsOf(db);
@@ -65,14 +54,12 @@ export const webAbout = pageRead<void, { status: "ok"; about: AboutSettings; con
   },
 );
 
-// /privacy-policy and /terms-of-service: the document as stored (the page sanitizes it at its sink, HTML-1), or null
-// when it is not available.
+// HTML-1: the page sanitizes it at its sink.
 export const webDocument = pageRead<
   { name: InstanceDocument },
   { status: "ok"; document: InstanceDocumentSource | null }
 >((db, { name }) => ({ status: "ok", document: documentSource(db, name) }));
 
-// `/@alice` or `/@alice@this.domain`; null for another server's account (only local profiles are served).
 export function localUsername(handle: string, domain: string): string | null {
   const name = handle.replace(/^@/, "");
   const at = name.indexOf("@");

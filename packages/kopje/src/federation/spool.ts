@@ -2,25 +2,21 @@ import { errorFields } from "../platform/error-message";
 import { toHex } from "../platform/hex";
 import { base64ToBytes, bytesToBase64 } from "../security/key-wrap";
 
-// Inbox requests received while the Store cannot take them are spooled to the Queue and answered with 202. A request
-// must fit one message (no chunking): a larger one is answered 503 and not accepted.
+// Inbox requests the Store cannot take are spooled to the Queue and answered 202; one that does not fit one message
+// (no chunking) is answered 503.
 
 export { INBOX_BODY_LIMIT } from "../platform/body";
 // Queue messages are limited to 128 KB; keep room for serialization overhead.
 export const SPOOL_MESSAGE_LIMIT = 120 * 1024;
 
-// The spool's admission budget: no new request is accepted while the Queue holds this much; the sender retries later.
-// Shared by Kopje's maintenance gate and the cutover's maintenance worker.
+// No new request is accepted while the Queue holds this much; the sender retries.
 export const SPOOL_BACKLOG_MESSAGES = 10_000;
 export const SPOOL_BACKLOG_BYTES = 256 * 1024 * 1024;
-// How long a backlog reading is trusted, per isolate.
 const BACKLOG_READING_MS = 10_000;
 
 export type Admission = { full(queue: Queue): Promise<boolean> };
 
-// The Queue's backlog, read through the binding's metrics and trusted for a few seconds per isolate. It fails closed:
-// when the occupancy cannot be read (no metrics on this runtime, or the read fails), nothing is admitted, and senders
-// retry until it can be.
+// Fails closed: when the occupancy cannot be read, nothing is admitted.
 export function createAdmission(now: () => number): Admission {
   let reading: { at: number; full: boolean } | null = null;
   return {
@@ -45,7 +41,7 @@ export function createAdmission(now: () => number): Admission {
   };
 }
 
-// Queue send options of a spool message: v8, so the deflated body travels as bytes.
+// v8, so the deflated body travels as bytes.
 export const spoolMessageOptions: QueueSendOptions = { contentType: "v8" };
 
 export type SpoolMessage = {
@@ -57,7 +53,6 @@ export type SpoolMessage = {
   spooledAt: number;
 };
 
-// The body was already read within INBOX_BODY_LIMIT (platform/body.ts).
 export async function spoolInbox(request: Request, body: Uint8Array, queue: Queue, now: number): Promise<Response> {
   const deflated = await deflate(body);
   const message: SpoolMessage = {
@@ -91,16 +86,14 @@ export async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-// The identity of a spool message: the same for every copy the maintenance requeue makes and every redelivery, so a
-// cutover rollback's handoff receipt matches each (platform/store-admin.ts).
+// The same for every copy the maintenance requeue makes and every redelivery (platform/store-admin.ts).
 export async function spoolDigest(message: SpoolMessage): Promise<string> {
   const json = JSON.stringify({ ...message, body: bytesToBase64(message.body) });
   return toHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json)));
 }
 
-// A spool message as one record of the cutover's rollback journal (inbound_spool, docs/cutover-runbook.md): the
-// message as JSON with its deflated body in base64, deflated as a whole. Nothing is lost or reinterpreted, so the
-// request can still be verified against the time it was spooled.
+// Nothing is lost or reinterpreted, so the request can still be verified against the time it was spooled
+// (docs/cutover-runbook.md).
 export async function encodeSpoolRecord(message: SpoolMessage): Promise<Uint8Array> {
   const json = JSON.stringify({ ...message, body: bytesToBase64(message.body) });
   return deflate(new TextEncoder().encode(json));
