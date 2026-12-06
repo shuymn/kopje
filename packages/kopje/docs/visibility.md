@@ -1,25 +1,18 @@
 # Visibility and audience
 
 Who may see a status or an account, what a viewer filters out, who is notified and whom an author may address are
-decided in one module: `src/domain/audience.ts`. It is plain SQL fragments, spliced into the queries that read and
-write. No read path, notification path or delivery path keeps its own copy of a rule. The threat model states the
-invariants (VIS-1 to VIS-20, VIS-22, VIS-23, VIS-25 to VIS-32, NET-2, PUSH-3); this page describes how the code applies
-them.
+decided in one module, `src/domain/audience.ts`: SQL fragments spliced into the queries that read and write. No read,
+notification or delivery path keeps its own copy of a rule. The threat model states the invariants (VIS-1 to VIS-20,
+VIS-22, VIS-23, VIS-25 to VIS-32, NET-2, PUSH-3); this page says how the code applies them.
 
 ## The viewer context
 
-`ViewerContext { accountId: string | null; now: string }` is the viewer and the time a read is judged at. `accountId`
-is null for an anonymous viewer or an app token. `now` is the request time as an ISO 8601 UTC string, the form
-`mutes.expires_at` is stored in. Only the auth wrappers in `src/domain/auth.ts` build one:
-
-- `userReadOperation`, `userWriteOperation` and the other guarded wrappers pass it to the operation after the
-  credential is checked, in the same transaction;
-- `optionalUserReadOperation` passes it for routes whose token is optional. The time is the credential's, or the
-  request time in the input when the request has no token.
-
-An operation binds the context's fields as parameters of its query and passes their placeholders to the fragments.
-Every fragment that depends on the viewer's choices takes the viewer and the time together, so a rule that depends on
-time (a mute's expiry) cannot be applied without it.
+`ViewerContext { accountId: string | null; now: string }`: `accountId` is null for an anonymous viewer or an app token,
+and `now` is the request time as an ISO 8601 UTC string, the form `mutes.expires_at` is stored in. Only the auth
+wrappers in `src/domain/auth.ts` build one, after the credential check and in the same transaction
+(`optionalUserReadOperation`: the credential's time, or the request time when there is no token). Every fragment that
+depends on the viewer's choices takes the viewer and the time together, so a rule that depends on time (a mute's
+expiry) cannot be applied without it.
 
 ## The predicates
 
@@ -45,7 +38,7 @@ Accounts (always over an account id, never over a status or a follow row):
 | `trendableStatusSql(s, now, langs)`                                        | R41: the status row `s` may trend at `now`: a public original that is not a reply, without a content warning and not sensitive, in a language Mastodon supports (`langs`), published by `now`, by an available and discoverable author anyone may see (R2 with no viewer), quoting nothing or a status its quote lets through that is present, public, plain and by an available, discoverable author. |
 | `findableBySql(x, viewer)`                                                 | R14: the viewer finds `x` by account search or search resolution: available, and not on a domain the viewer blocks. It reads no move: search resolution answers a moved account.                                                                                                                                                                                                                       |
 | `accountSearchListedSql(a, viewer, domain, username)`                      | R14 for account search's own results: `findableBySql`, and the account of the accounts row `a` has not moved (`movedRowSql`) unless `domain` and `username` are its exact address (both NULL: none).                                                                                                                                                                                                   |
-| `movedRowSql(a)`                                                           | The account of the accounts row `a` has moved: its `moved_to_account_id` names a stored account the presenter shows (`movedTargetShownSql`). R39, account search and the link timeline read it.                                                                                                                                                                                                        |
+| `movedRowSql(a)`                                                           | The account of the accounts row `a` has moved: its `moved_to_account_id` names a stored account the presenter shows (`movedTargetShownSql`).                                                                                                                                                                                                                                                           |
 | `linkFeedAuthorSql(s)`                                                     | R8 on the link timeline: the author of the status row `s` is discoverable and has not moved (`movedRowSql`).                                                                                                                                                                                                                                                                                           |
 | `mentionableBySql(x, author)`                                              | R17: the author may mention or address `x`: available, and the author blocks neither it nor its domain.                                                                                                                                                                                                                                                                                                |
 | `followableBySql(x, viewer)`                                               | R21: the viewer may follow `x`: available, someone else, has not moved (`moved_to_account_id` IS NULL, or naming no account the presenter shows as `moved`: `movedTargetShownSql`), no block either way, no domain block by the viewer.                                                                                                                                                                |
@@ -56,7 +49,7 @@ Statuses:
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `visibleSql(s, viewer)`, `canView(db, viewer, id)` | R2 (`StatusPolicy#show?`): an available author; a withdrawn status (`statuses.withdrawn`: its `Delete` or `Undo` is recorded, or its own URI answered 404 to a pin sync's or a replies walk's fetch, and its removal runs) is seen by nobody, its author included, as Mastodon's kept scope leaves out a discarded status; the author sees all else of their own; an author who blocks the viewer hides everything from them; public and unlisted are seen by everyone else but a remote account on a domain the author blocks, private by accepted followers and the mentioned, direct and limited by the mentioned only (silent mentions included). It has no time. |
 | `viewableSql(s, viewer)`                           | R3: visible, and so is a reblogged original.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `listableSql(s, viewer, now)`                      | R8 (`StatusFilter`): viewable, and the viewer filters neither the author nor a reblogged original's author. Feeds, context, bookmarks, favourites and search.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `listableSql(s, viewer, now)`                      | R8 (`StatusFilter`): viewable, and the viewer filters neither the author nor a reblogged original's author.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `homeFilterSql(s, viewer, now)`                    | R9, what home hides for the viewer's choices (`FeedManager#filter_from_home`): what the list rule hides, and a status or boosted original that mentions (not silently) an account the viewer blocks or mutes. The viewer's own statuses pass. Home membership and the follow's options (boosts, replies, languages) stay in the home query.                                                                                                                                                                                                                                                                                                                           |
 
 Annual reports:
@@ -78,201 +71,152 @@ Collections:
 | `mayFeatureSql(owner, member)`         | R45 (`AccountPolicy#feature?`): the member's `featureApprovalSql` answer to the owner is `automatic` or `manual`. A remote member that consents is added `pending` and asked with a `FeatureRequest`.                                                                                                                                                                                                                                                                                                                      |
 | `inCollectionsSql(i, c, viewer)`       | R45: the item `i` is the viewer's, in any state, and its collection `c` is found (the viewer's own memberships).                                                                                                                                                                                                                                                                                                                                                                                                           |
 
-Home (`homeTimeline` in `src/domain/timelines.ts`, R9 with `FeedManager#filter_from_home`) has the viewer's own
-statuses, the public, unlisted and private statuses of the accounts the viewer follows (accepted), and their direct
-and limited statuses that mention the viewer. Of these, a status that is not the viewer's also needs the follow's
-options: a boost needs `show_reblogs`, a post in a language needs the follow's languages (if any) to include it, and a
-reply (`in_reply_to_uri` set) passes only when its conversation partner (`in_reply_to_account_id`, carried through
-self-replies) is known and is the author, the viewer or an account the viewer follows. A reply whose partner is
-unknown is left out: its parent was never stored (the partner is written with the parent), it continues such a reply,
-or the partner's account was purged (the purge clears the partner and ends every follow of that account, so no
-follow would let the reply through anyway, and a reply home left out stays out). A reply whose parent is deleted keeps
-its partner. Then `homeFilterSql` applies. A status that is not the viewer's is also left out when its author is in one
-of the viewer's exclusive lists, a pending member included (`EXCLUSIVE_MEMBERS` in `timelines.ts`: Mastodon's
-`FeedManager#filter_from_home` answers `:skip_home` for an author in `crutches_exclusive_list_users`). It is home's
-own filter, not part of `homeFilterSql`: Mastodon's `FeedInsertWorker#notify?` refuses only `:filter`, so an exclusive
-member's post still notifies a follower with `notify` on, as the post notification rule below has it.
+Home (`homeTimeline` in `src/domain/timelines.ts`, R9, Mastodon's `FeedManager#filter_from_home`) has the viewer's own
+statuses, the public, unlisted and private statuses of the accounts the viewer follows (accepted), and their direct and
+limited statuses that mention the viewer. A status that is not the viewer's also needs the follow's options: a boost
+needs `show_reblogs`, a post in a language needs the follow's languages (if any) to include it, and a reply passes only
+when its conversation partner (`in_reply_to_account_id`, carried through self-replies) is known and is the author, the
+viewer or an account the viewer follows. A reply whose partner is unknown is left out (its parent was never stored, or
+the partner was purged, which also ends every follow of it); a reply whose parent is deleted keeps its partner. Then
+`homeFilterSql` applies. A status whose author is in one of the viewer's exclusive lists, a pending member included, is
+also left out (`EXCLUSIVE_MEMBERS` in `timelines.ts`, Mastodon's `:skip_home`). That is home's own filter, not part of
+`homeFilterSql`: Mastodon's `FeedInsertWorker#notify?` refuses only `:filter`, so an exclusive member's post still
+notifies a follower with `notify` on.
 
-Home also has the public statuses, not boosts, that carry a hashtag the viewer follows (`tag_follows`, migration
-`0016_tags`), whoever wrote them: Mastodon's `FanOutOnWriteService#deliver_to_hashtag_followers!` puts a broadcastable
-status into its hashtag followers' home feeds, and `FeedManager#filter_from_tags?` leaves out a status whose author or
-active mention the viewer blocks or mutes, whose author blocks the viewer, or whose author's domain the viewer blocks:
-`homeFilterSql` for such a status. None of the follow's options nor the exclusive lists apply to them, as Mastodon's
-`:tags` filter checks neither; a status that home has by more than one way is shown once. Kopje has no silenced
-accounts, the third condition of Mastodon's `broadcastable?`. As home is read, a followed hashtag's statuses from before
-the follow are shown too, and they leave home when the follow ends (Mastodon's `TagUnmergeWorker`).
+Home also has the public statuses, not boosts, that carry a hashtag the viewer follows (`tag_follows`), whoever wrote
+them (Mastodon's `FanOutOnWriteService#deliver_to_hashtag_followers!`), under `homeFilterSql` (Mastodon's
+`FeedManager#filter_from_tags?`) and none of the follow's options nor the exclusive lists; a status home has by more
+than one way is shown once. A followed hashtag's statuses from before the follow are shown too, and they leave home
+when the follow ends (Mastodon's `TagUnmergeWorker`).
 
-Home reads each followed hashtag's public statuses as a stream, through the partial index `status_tags_public`, so a
-hashtag's unlisted, private, direct and limited statuses are never read; an account follows at most
-`MAX_FOLLOWED_TAGS` (100) hashtags, Kopje's cap where Mastodon has none, so the streams of a page are bounded.
-Home and a list's timeline merge streams into one candidate window (see "Read bounds" below): for each account home
-shows (for a list, each active member), its public, unlisted and private statuses from the cursor through the partial
-index `statuses_feed`; home adds the viewer's own statuses, whatever their visibility, the direct and limited statuses
-that mention the viewer, as a stream per followed account of the viewer's mentions by that account, through the
-partial index `status_mentions_requires_mention` of the mentions in direct and limited statuses by recipient and
-author (`status_mentions.requires_mention` and `author_id`, which the writers of `status_mentions` copy from the status,
-migration `0008_status_mentions_requires_mention`), and the followed hashtags' streams. An account the rule rejects as
-a whole (unavailable, blocking the viewer, filtered by them) has no stream. The rule, the follow's options,
-`homeFilterSql` and, on home, the request's `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and `exclude_replies`
-then apply to the window's candidates. Mastodon filters home as statuses arrive, and 5.0 applies the `exclude_*` to its
-cached feed within the cursor range; Kopje filters it as it is read, so a page whose window holds fewer than `limit`
-candidates they pass is short or empty, and, when the window was cut and byte admission did not cut the page, its link
-in the direction of travel (`next`, or `prev` for `min_id`) moves on past the window. A followed account's direct and
-limited statuses to others are never read, and neither are the viewer's mentions in public, unlisted and private
-statuses or by accounts they do not follow. The number of streams is the number of accounts the viewer follows (a list's
-active members are among them): the viewer's own choice, not data others control, and not a hard bound. The follow API
-has Mastodon's `FollowLimitValidator` as an admission rule on the viewer's own follows: a new follow or request is
-refused (422) once the viewer has 7,500 accepted follows, or past that 1.1 times their followers
-(`test/follow-limit.test.ts`). Pending requests do not count and may all be accepted later, authorizing a request or a
-Move's follower transfer is not limited, and the ratio grows with followers, so the rule keeps the windows near 7,500
-only for an account that follows through the API and has few followers.
+Home and a list's timeline merge streams into one candidate window ("Read bounds"): each account home shows (for a
+list, each active member) through the partial index `statuses_feed`; home adds the viewer's own statuses, the direct and
+limited statuses that mention the viewer as a stream per followed account through the partial index
+`status_mentions_requires_mention` (`status_mentions.requires_mention` and `author_id`, which the writers of
+`status_mentions` copy from the status), and each followed hashtag's public statuses through the partial index
+`status_tags_public`. So a followed account's direct and limited statuses to others, the viewer's mentions in public,
+unlisted and private statuses or by accounts they do not follow, and a hashtag's non-public statuses are never read. An
+account the rule rejects as a whole (unavailable, blocking the viewer, filtered by them) has no stream. The rule, the
+follow's options, `homeFilterSql` and, on home, `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and
+`exclude_replies` apply to the window's candidates; Mastodon filters home as statuses arrive, Kopje as it is read, so a
+page may come back short or empty. An account follows at most `MAX_FOLLOWED_TAGS` hashtags (Mastodon has no cap). The
+number of account streams is not hard-bounded: it is the viewer's own follows, limited by Mastodon's
+`FollowLimitValidator` as an admission rule (a new follow or request is refused with 422 once the viewer has 7,500
+accepted follows, or past that 1.1 times their followers); pending requests, authorizing a request and a Move's follower
+transfer are not limited.
 
 A list (`src/domain/lists.ts`) belongs to a local account and holds the owner or accounts the owner follows or has asked
 to follow (Mastodon's `ListAccount#validate_relationship`). A member leaves the owner's lists when that follow ends,
-whatever ends it: the trigger `list_members_follow_ended` of migration `0007_list_members` deletes the rows with the
-follow, as Mastodon's foreign keys from `list_accounts` to `follows` and `follow_requests` do. A request accepted later
-keeps its row. A list's timeline (`listTimeline` in `src/domain/timelines.ts`, Mastodon's `ListFeed` as
-`FanOutOnWriteService#deliver_to_lists` and `FeedManager#filter` with `timeline_type` `:list` fill it) has the public,
-unlisted and private statuses and boosts of its active members: the owner, when a member, and the members the owner
-follows (accepted). A member with a pending request contributes nothing until the request is accepted. Of these, a
-status that is not the owner's needs the follow's options as in home (`show_reblogs`, languages), and a reply passes
-when its partner is known and is the author or the owner, or by the list's `replies_policy`
-(`FeedManager#filter_from_list?` with the list's `crutches_following`): `followed`, any reply of the owner's own and one
-to an account the owner follows; `list`, one to a member of the list (pending included); `none`, nothing more. Then
-`homeFilterSql` applies for the owner. Exclusive does not change the list's own timeline. Only the owner reads or
-changes a list; to anyone else it is not found.
+whatever ends it (the trigger `list_members_follow_ended`); a request accepted later keeps its row. A list's timeline
+(`listTimeline`, Mastodon's `ListFeed`) has the public, unlisted and private statuses and boosts of its active members:
+the owner, when a member, and the members the owner follows (accepted); a pending member contributes nothing. A status
+that is not the owner's needs the follow's options as in home, and a reply passes when its partner is known and is the
+author or the owner, or by the list's `replies_policy` (`FeedManager#filter_from_list?`): `followed`, any reply of the
+owner's own and one to an account the owner follows; `list`, one to a member of the list (pending included); `none`,
+nothing more. Then `homeFilterSql` applies for the owner. Exclusive does not change the list's own timeline. Only the
+owner reads or changes a list; to anyone else it is not found.
 
-Conversations (`src/domain/conversations.ts`, Mastodon's `AccountConversation` and `Api::V1::ConversationsController`)
-are written when a direct status is stored, never worked out when read (R25). A local author's own direct status joins
-the author's conversation (`FanOutOnWriteService#deliver_to_conversation!`), read; a direct status a local account is
-notified of as a mention joins that account's (`NotifyService#push_to_conversation!`, called from `notify`), unread. So
-the notification rule (R15) decides who receives one: a status from an account the owner blocks or mutes with
-notifications adds nothing, and a limited status (a silent recipient) is not a direct message. A conversation is keyed
-by its owner, its thread and its participants (`src/domain/conversation-rows.ts`): the participants are the status's
-author and its mentions (not silent) less the owner; the thread is `statuses.thread`, Mastodon's `conversation_id`,
-written once when a status is stored and never changed: a reply to a status stored takes that status's thread; a
-received status that names its conversation (Mastodon's `conversation`, which `ActivityPub::Activity::Create` reads)
-takes that identifier, so the statuses of a thread delivered out of order share it; otherwise a reply to a status not
-stored takes the uri it names (`in_reply_to_uri`), and any other status its own uri (the trigger `statuses_thread`).
-Any identifier is taken, whatever its origin, as Mastodon takes it: a sender can only group its own statuses with
-others, and a conversation is also keyed by its participants, the sender among them. Deleting a status or a conversation
-changes no other status's thread, so a later reply joins the thread its parent was stored in. Migration
-`0009_conversations` gives the statuses already stored theirs by the same rule, from the start of each reply chain down
-(a status in a cycle of replies, or below one, takes what a start would), reading the conversation a received status
-named from the object it keeps (`raw`), with the same checks as the receive path. A status leaves its conversations
-however it is deleted (a delete, an inbound `Delete`, a purge): its `conversation_statuses` rows cascade, and the
-trigger `conversation_statuses_removed` of migration `0009_conversations` moves the last status back to the newest left,
-or deletes the conversation when none is left (`AccountConversation.remove_status`). A block ends the blocker's
-conversations with the blocked account (`AfterBlockService#clear_conversations!`). The list reads only the owner's rows,
-newest last status first, through the `(account_id, last_status_id)` index; anyone else's conversation is not found,
-read, marked or deleted. Mastodon renders a conversation's last status with no read rule; Kopje shows it only when the
-owner may still see it (`statusReads` under `visible`, R2) and it is not a boost, and otherwise shows `last_status:
-null`, as Mastodon does for a last status it can no longer load: so a last status whose author is suspended or blocks
-the owner is not shown, while the conversation and its participants stay. Mastodon never puts a boost in a conversation,
-and no writer of Kopje's links one (`addToConversation`), so only a restored row names one, as its last status or as a
-link the trigger moves the last status back to; the read shows it as null (RES-3). The participants are presented as
-accounts are elsewhere (an unavailable one redacted); with nobody else in it, the owner's own account.
+Conversations (`src/domain/conversations.ts`, Mastodon's `AccountConversation`) are written when a direct status is
+stored, never worked out when read (R25). A local author's own direct status joins the author's conversation, read; a
+direct status a local account is notified of as a mention joins that account's, unread (Mastodon's
+`NotifyService#push_to_conversation!`). So R15 decides who receives one, and a limited status (a silent recipient) is
+not a direct message. A conversation is keyed by its owner, its thread and its participants
+(`src/domain/conversation-rows.ts`): the participants are the author and its mentions (not silent) less the owner; the
+thread is `statuses.thread`, Mastodon's `conversation_id`, written once when a status is stored and never changed (the
+trigger `statuses_thread`): a reply to a stored status takes its thread; a received status that names its conversation
+takes that identifier, whatever its origin, as Mastodon does (a sender can only group its own statuses with others, and
+the participants key includes the sender); otherwise a reply takes the uri it names and any other status its own uri.
+Deleting a status or a conversation changes no other status's thread. A status leaves its conversations however it is
+deleted: its `conversation_statuses` rows cascade, and the trigger `conversation_statuses_removed` moves the last status
+back to the newest left, or deletes the conversation when none is left. A block ends the blocker's conversations with
+the blocked account (`AfterBlockService#clear_conversations!`). Only the owner's rows are read, marked or deleted, newest
+last status first, through the `(account_id, last_status_id)` index. Mastodon renders a conversation's last status with
+no read rule; Kopje shows it only when the owner may still see it (R2) and it is not a boost (only a restored row links
+one, RES-3), and otherwise shows `last_status: null`, keeping the conversation and its participants. The participants
+are presented as accounts are elsewhere; with nobody else in it, the owner's own account.
 
 Notifications: `shownSql(r, type, from, status, now, admin, warning, item, collection)` is R15, one rule for writing
-(`notify`), listing and reading notifications, and for sending their pushes (`domain/push.ts`, judged again at the time
-of sending). The sender is not the recipient (but for the end of the recipient's own poll and a `moderation_warning`,
-whose sender is its recipient: `NotifyService::DropCondition#drop?` exempts both from its from-self check), is
-available, is neither blocked (either way), muted with notifications nor domain-blocked by the recipient, and the
-recipient may see the status. A reblog notification also needs the sender's boost to be visible to the recipient. A
-mention is left out when its status mentions or replies to an account the recipient blocks or mutes with notifications.
-A post notification (`status`) is shown only for a status that is not a reply, or is one in the author's own
-conversation (its partner is the author; an unknown partner does not count), and only when `homeFilterSql` passes for
-it, as Mastodon's `FeedInsertWorker` notifies only of what home shows: so a sender the recipient mutes, with or without
-notifications, sends none. A report notification (`admin.report`) is shown only while its recipient is the OAuth admin
-(R37; `shownSql`'s `admin`, `adminAccountIdOnce`), and goes with its report. A `moderation_warning` is shown only when
-it is from its recipient and names (`warning`) a warning of that recipient (R42); it goes with its warning. An
-`added_to_collection` (about an item, `item`) and a `collection_update` (about a collection, `collection`) are shown
-while their collection is the sender's and R45 shows it to the recipient (`collectionShownSql`: the sender's
-availability and direct blocks are terms of R15 already, so the arm adds that the sender does not domain-block the
-recipient); each goes with its item or collection (migration `0107_collection_notifications`).
+(`notify`), listing and reading notifications, and for sending their pushes (`domain/push.ts`, judged again at sending).
+The sender is not the recipient (but for the end of the recipient's own poll and a `moderation_warning`, as
+`NotifyService::DropCondition#drop?` exempts both), is available, is neither blocked (either way), muted with
+notifications nor domain-blocked by the recipient, and the recipient may see the status. A reblog notification also
+needs the sender's boost to be visible to the recipient. A mention is left out when its status mentions or replies to
+an account the recipient blocks or mutes with notifications. A post notification (`status`) is shown only for a status
+that is not a reply, or is one whose partner is the author (an unknown partner does not count), and only when
+`homeFilterSql` passes, as Mastodon's `FeedInsertWorker` notifies only of what home shows. An `admin.report` is shown
+only while its recipient is the OAuth admin (R37, `adminAccountIdOnce`), and goes with its report. A
+`moderation_warning` is shown only when it is from its recipient and names a warning of that recipient (R42); it goes
+with its warning. An `added_to_collection` (`item`) and a `collection_update` (`collection`) are shown while their
+collection is the sender's and R45 shows it to the recipient (the arm adds only that the sender does not domain-block
+the recipient, as R15 already has the rest); each goes with its item or collection.
 
-R15 also has a policy part, the recipient's notification policy (`notificationPolicySql`, Mastodon's
-`NotifyService::DropCondition#drop?` and `FilterCondition#filter?`, migrations `0020_notification_policies` and
-`0095_notification_policy_bots`), which `notify` applies as it writes: for each of its conditions the recipient chooses
-accept, filter or drop (`notification_policies`, Mastodon's defaults without a row: private mentions and limited
-accounts filtered, the rest, bots included, accepted). The conditions are a sender the recipient does not follow; a
-sender that has not followed the recipient for three days (a follow counts from its acceptance, when Mastodon creates
-the `Follow`; one accepted before Kopje 0.10.0 counts from its request); an account younger than 30 days the recipient
-does not follow; a mention in a direct status from an account the recipient does not follow that answers none of the
-recipient's private mentions of the sender (the walk up the thread reads the parent and at most 100 statuses above it,
-as Mastodon's);
-a notification its writer marks limited from an account the recipient does not follow: a mention a remote
-`Create` tags without addressing its recipient (not in `to` or `cc`, and not delivered to the recipient's own inbox;
-Mastodon's `silenced` option, `notifyCreated` in `src/domain/remote-statuses.ts`), never one an edit adds; and a sender
-whose actor type is `Application` or `Service` (`BOT_ACTOR_TYPES`, the list the account entity's `bot` reads) the
-recipient does not follow. Only mentions, boosts, favourites, follows and follow requests are filterable, and a sender
-the recipient accepted a request from (`notification_permissions`) is always accepted. A condition chosen as drop drops
-the notification (nothing is written); otherwise one chosen as filter filters it: it is written with
-`notifications.filtered` set and no group, is not pushed, does not join a conversation, and a mention opens or updates
-its sender's request (`notification_requests`). Kopje has no silenced accounts and no staff role. Every read of
-notifications leaves a filtered one out unless the request asks for filtered ones (`include_filtered`, or `account_id`
-in v1, as Mastodon's `Notification.browserable`): `statusReads(...).notifications` takes `includeFiltered` and otherwise
-adds the term `n.filtered = 0`, which reads the partial index `notifications_unfiltered` of the unfiltered rows, so no
-list or count reads a filtered notification; a read by id (v1, and `ungrouped-<id>` in v2, as Mastodon's `show`) shows
-one. The push target leaves them out too (`UNFILTERED_SQL`). Accepting a request records the permission and unfilters
-the sender's filtered notifications, adding its direct mentions to the recipient's conversations, as Mastodon's
-`UnfilterNotificationsWorker` does; dismissing one, or several at once, deletes them; both walk the sender's
-notifications in bounded batches (`src/domain/notification-requests.ts`), the first in the request and the rest with the
-inbound jobs. Requests, the policy and permissions are their recipient's alone: only their owner reads or answers them.
+R15's policy part is the recipient's notification policy (`notificationPolicySql`, Mastodon's
+`NotifyService::DropCondition#drop?` and `FilterCondition#filter?`), which `notify` applies as it writes: for each
+condition the recipient chooses accept, filter or drop (`notification_policies`; without a row, Mastodon's defaults:
+private mentions and limited accounts filtered, the rest, bots included, accepted). The conditions are a sender the
+recipient does not follow; a sender that has not followed the recipient for three days (from the follow's acceptance;
+one accepted before Kopje 0.10.0 counts from its request); an account younger than 30 days the recipient does not
+follow; a mention in a direct status from an account the recipient does not follow that answers none of the recipient's
+private mentions of the sender (the walk up reads the parent and at most 100 statuses above it, as Mastodon's); a
+notification its writer marks limited from an account the recipient does not follow (a mention a remote `Create` tags
+without addressing its recipient, Mastodon's `silenced` option, `notifyCreated` in `src/domain/remote-statuses.ts`;
+never one an edit adds); and a sender whose actor type is in `BOT_ACTOR_TYPES` the recipient does not follow. Only
+mentions, boosts, favourites, follows and follow requests are filterable, and a sender the recipient accepted a request
+from (`notification_permissions`) is always accepted. Drop writes nothing; filter writes the notification with
+`notifications.filtered` set and no group, does not push it or join a conversation, and a mention opens or updates its
+sender's request (`notification_requests`). Every read leaves a filtered notification out unless the request asks for
+them (`include_filtered`, or `account_id` in v1, as Mastodon's `Notification.browserable`): `statusReads(...)
+.notifications` otherwise adds `n.filtered = 0`, which reads the partial index `notifications_unfiltered`; a read by id
+(v1, and `ungrouped-<id>` in v2) shows one. The push target leaves them out too (`UNFILTERED_SQL`). Accepting a request
+records the permission and unfilters the sender's notifications, adding its direct mentions to conversations
+(Mastodon's `UnfilterNotificationsWorker`); dismissing deletes them; both walk in bounded batches
+(`src/domain/notification-requests.ts`), the first in the request and the rest with the inbound jobs. Requests, the
+policy and permissions are read and answered by their owner only.
 
-A remote status's mentions and post notifications are written when it is delivered, or when Kopje fetches it, on any
-path, within the real-time window (published at most six hours before it arrived; `withinRealTimeWindow` in
-`src/domain/real-time-window.ts`, the window the streaming `update` event uses); a fetched status's limited condition
-counts only its `to` and `cc`. A status that arrives again notifies no one. Mastodon's update fan-out (`notifyEdited`
-in `src/domain/update-fan-out.ts`) notifies the local quoted account of the status's accepted quote and each active
-local mention, each when it has no kept notification (the mentions without the limited condition), then the local
-boosters and quoters: on a significant remote edit (text, spoiler text, media or poll), on a remote `Update` of the same
-version that resets its accepted quote (a new approval stamp, not its legacy form alone; a pending quote's new stamp
-notifies at its decision instead), on the quote state changes Mastodon broadcasts (a stamp's `Delete` that revokes the
-accepted quote it approved, not the other quotes its batches reject or revoke; the `Delete` of a local quote's stamp;
-the revoke API; an `Accept` of a local quote's request, not its `Reject` nor an accepted `QuoteRequest`; a
-verification round's decision that moves the quote's state when the work's first verification is a same-version
-`Update`'s that reset nothing or a relayed `Delete`'s recheck, or follows a failure that may pass, not a `Create`'s or
-a newer `Update`'s), and on every accepted local edit, one that changes only the quote policy through
-`PUT /api/v1/statuses/:id` included (not through `/interaction_policy`). So a quote or mention notification the policy
-dropped or this rule refused at the time, or one its recipient dismissed or cleared, is notified then.
+A remote status's mentions and post notifications are written when it is delivered or fetched, on any path, within the
+real-time window (`withinRealTimeWindow` in `src/domain/real-time-window.ts`); a fetched status's limited condition
+counts only its `to` and `cc`. A status that arrives again notifies no one. Mastodon's update fan-out (`notifyEdited` in
+`src/domain/update-fan-out.ts`) notifies the local quoted account of the status's accepted quote and each active local
+mention, each when it has no kept notification (the mentions without the limited condition), then the local boosters
+and quoters: on a significant remote edit (text, spoiler text, media or poll), on a remote `Update` of the same version
+that resets its accepted quote (a new approval stamp, not its legacy form alone; a pending quote's new stamp notifies at
+its decision instead), on the quote state changes Mastodon broadcasts (a stamp's `Delete` that revokes the accepted
+quote it approved, not the other quotes its batches reject or revoke; the `Delete` of a local quote's stamp; the revoke
+API; an `Accept` of a local quote's request, not its `Reject` nor an accepted `QuoteRequest`; a verification round's
+decision that moves the quote's state when the work's first verification is a same-version `Update`'s that reset
+nothing or a relayed `Delete`'s recheck, or follows a failure that may pass, not a `Create`'s or a newer `Update`'s), and
+on every accepted local edit, one that changes only the quote policy through `PUT /api/v1/statuses/:id` included (not
+through `/interaction_policy`). So a quote or mention notification refused or dropped at the time, or dismissed or
+cleared since, is notified then.
 
-R15 also hides what its recipient cleared or dismissed (migration `0023_notification_clears`). Clearing
-(`POST /api/v1/notifications/clear` and its v2 form, Mastodon's `delete_all`) records the highest id of the recipient's
-notifications at the time (`notification_clears`), and dismissing a group
-(`POST /api/v2/notifications/:group_key/dismiss`, `destroy_all` of `by_group_key`) the highest id of that group's
-(`notification_dismissals`); a later one raises it. From then on, no reader shows a notification of the recipient at or
-below the clear, or of the group at or below its dismissal: `statusReads(...).notifications` (the lists, a notification
-by id, the grouped reads, both unread counts) takes the higher of the cursor and the clear (and, for a read of one
-group, its dismissal) as the lower bound on the id (`keptFloorSql`), a constant over key lookups, so the index walk
-starts above what is hidden and never reads it; a read of every group checks each notification's group dismissal by its
-key. The push target and an accepted request's job check both by key (`keptSql`), so a cleared notification is not
-pushed, unfiltered or added to a conversation. A notification written later has a higher id (notification ids are never
-reused) and shows as usual; `notify` does not join a group with no notification above them (a dismissed group is not
-remembered, as when its rows were deleted). A notification whose natural key a hidden row still holds replaces that row
-(`notify` deletes it first), so it is not lost to the conflict. The hidden rows are then deleted in bounded batches,
-newest first (`removeNotifications` in `src/domain/notifications.ts`), the first in the request and the rest with the
-inbound jobs; the record goes with the last of them. An `ungrouped-<id>` key and a single dismissal
-(`POST /api/v1/notifications/:id/dismiss`) delete their one notification at once.
+R15 also hides what its recipient cleared or dismissed. Clearing (`POST /api/v1/notifications/clear` and its v2 form)
+records the highest id of the recipient's notifications (`notification_clears`), and dismissing a group
+(`POST /api/v2/notifications/:group_key/dismiss`) the highest id of that group's (`notification_dismissals`); a later
+one raises it. No reader then shows a notification at or below the clear, or of the group at or below its dismissal:
+`statusReads(...).notifications` takes the higher of the cursor and the clear (and, for one group, its dismissal) as the
+lower bound on the id (`keptFloorSql`), a constant over key lookups, so the index walk never reads what is hidden; a
+read of every group checks each notification's group dismissal by key. The push target and an accepted request's job
+check both by key (`keptSql`). Notification ids are never reused, so a later notification shows as usual; `notify` does
+not join a group with no notification above them, and a new notification whose natural key a hidden row holds deletes
+that row first. The hidden rows are deleted in bounded batches, newest first (`removeNotifications` in
+`src/domain/notifications.ts`), the first in the request and the rest with the inbound jobs; the record goes with the
+last of them. An `ungrouped-<id>` key and `POST /api/v1/notifications/:id/dismiss` delete their one notification at
+once.
 
 An account becomes unavailable when its deletion starts: a remote actor's `Delete` writes `accounts.deleted_at` in the
-transaction that writes its purge job (`deleteActor` in `src/domain/inbox.ts`), before the purge's batches remove its
-relationships, notifications and statuses, so none of them is shown while they are removed. Blocks and mutes of the
-account go last, once nothing they filter (its statuses, mentions of it, replies to it, its notifications) is left. The
-row goes with the purge's last batch; until then the actor's own activities are ignored, its document is not stored
-again, and no boost of its statuses is accepted nor any status of it fetched (its tombstone, `isDeletedActor`).
-`availableSql` finds a deleted account through the partial index `accounts_deleted`, which holds only such accounts, so
-for any other account the rule reads its `local_accounts` row alone. A local account is never marked (the schema refuses
-it), so `availableLocalSql` needs only that row.
+transaction that writes its purge job (`deleteActor` in `src/domain/inbox.ts`), so nothing the purge's batches still
+have to remove is shown. Blocks and mutes of the account go last, once nothing they filter is left. The row goes with
+the last batch; until then the actor's own activities are ignored, its document is not stored again, and no boost of its
+statuses is accepted nor any status of it fetched (`isDeletedActor`). `availableSql` finds a deleted account through the
+partial index `accounts_deleted`, so for any other account the rule reads its `local_accounts` row alone. A local
+account is never marked (the schema refuses it), so `availableLocalSql` needs only that row.
 
 A remote account is a viewer when it acts on a local status: an inbound `Like` (a favourite, a Misskey reaction or an
-`EmojiReact`) or `Announce` is stored only if the actor may see the status by itself (`canView`, through `mayInteract`
-in `src/domain/inbox.ts`; an `Announce` must also wrap a public or unlisted status or the actor's own, VIS-6). So an
-author who blocks the actor, or blocks its domain, refuses both, and so does a private, direct or limited status the
-actor is not in the audience of. Mastodon 4.5's `ActivityPub::Activity::Like` checks no read rule, and its `Announce`
-only `announceable?`, leaving it to `NotifyService` to filter the author's notification. Kopje refuses the interaction
-itself (VIS-13, VIS-15). A reply is a status of the actor's own: it is stored whatever the author of its parent blocks,
-as Mastodon stores it, and that author's blocks keep it out of their lists and notifications (R7, R15).
+`EmojiReact`) or `Announce` is stored only if the actor may see the status by itself (`canView` through `mayInteract` in
+`src/domain/inbox.ts`; an `Announce` must also wrap a public or unlisted status or the actor's own, VIS-6). Mastodon 4.5
+checks no read rule there and leaves it to `NotifyService`; Kopje refuses the interaction (VIS-13, VIS-15). A reply is a
+status of the actor's own: it is stored whatever the parent's author blocks, as Mastodon does, and that author's blocks
+keep it out of their lists and notifications (R7, R15).
 
 A received status's visibility is read from its addressing as Mastodon's `StatusParser#visibility` and
 `Announce#visibility_from_audience` read it (`interpretAddressing` in `src/domain/audience.ts`, `boostVisibility` in
@@ -291,7 +235,7 @@ collection's flag, and a value that is not a string `unsupported_policy`
 ([mastodon-deviations.md](mastodon-deviations.md), Remote collections).
 
 A quote (R35, VIS-27; Mastodon 4.5's `REST::BaseQuoteSerializer` and `StatusFilter#filter_state_for_quote`) is shown
-with the status that makes it, and never widens what that status's rule passed: the quoted status is judged on its own
+with the status that makes it and never widens what that status's rule passed: the quoted status is judged on its own
 by R2 for the same viewer. `quoteReads(viewer).of` in `src/domain/audience.ts` is the only read of `quotes` for a
 client. For each status it gives the quote's state and, when the viewer is shown it, the quoted status:
 
@@ -304,60 +248,51 @@ client. For each status it gives the quote's state and, when the viewer is shown
   quoted status (R2), with no status; for a signed-in viewer, `blocked_domain` when they block its author's domain,
   `blocked_account` when they block its author, and `muted_account` when they mute its author (while the mute applies),
   each with the status for the client to fold; `accepted` otherwise. A quoted status that is gone has made its quote
-  `deleted` already (the detach in `quotes.ts` and `inbox.ts`).
+  `deleted` already.
 
-The presenter embeds the quoted status as a full status for the same viewer (its own flags, `filtered`, media and
-poll), whose own `quote` is a ShallowQuote (the state and the id of the status it quotes, from the same rule), never a
-second embedded status; a boost shows its original's quote in its `reblog` and none of its own (Mastodon gives a reblog
-no quote; one a converted row attaches to a boost is not read). Feeds neither include nor exclude a status
-for its quote: the state tells the client what to hide. `GET /api/v1/statuses/:id/quotes` lists the statuses that
-quote a status the viewer may see by itself (R3), by their accepted quotes, under R8 for anyone but the quoted author,
-and R2 for the quoted author, who may see the quotes of accounts they block or mute (Mastodon skips `StatusFilter`
-for them).
+The presenter embeds the quoted status as a full status for the same viewer, whose own `quote` is a ShallowQuote (the
+state and the id of the status it quotes), never a second embedded status; a boost shows its original's quote in its
+`reblog` and none of its own. Feeds neither include nor exclude a status for its quote: the state tells the client what
+to hide. `GET /api/v1/statuses/:id/quotes` lists the accepted quotes of a status the viewer may see by itself (R3),
+under R8 for anyone but the quoted author and R2 for the quoted author (Mastodon skips `StatusFilter` for them).
 
-Who may quote a status is R36. Its policy part, `quotePolicySql` in `src/domain/audience.ts`, is Mastodon's
-`Status#quote_policy_for_account`: a status's quote policy (`statuses.quote_policy`, Mastodon's bit flags, automatic
-approval in the high 16 bits and manual approval in the low ones, each of `unsupported_policy`, `public`, `followers`
-and `following`) answers a quoter `automatic` when its automatic half allows public, or followers and the quoter
-follows the author (an accepted follow), or following and the author follows the quoter; `manual` when its manual half
-allows the same; `unknown` when either half sets `unsupported_policy`; and `denied` otherwise, and to an anonymous
-viewer. It judges the policy alone. The rest of R36, `mayQuoteSql` (Mastodon's `StatusPolicy#quote?` with `Quote`'s
-validations), judges the quoter: the status is not a boost, the quoter may see it by itself (R3, so an author who
-blocks the quoter or its domain refuses), the quoter blocks neither its author nor the author's domain, and either it
-is the quoter's own and neither direct nor limited, or it is public or unlisted and its policy does not answer
-`denied`. An inbound QuoteRequest for a local status is decided by `mayQuoteSql` alone, read in the inbox's final
-Store round (`answerQuoteRequest` in `src/domain/quotes.ts`): an object that is not a local, available author's public
-or unlisted original gets no answer at all, so no answer confirms that a private status exists; a refusal is a
-`Reject`; an acceptance is the approval (Kopje stores no manual policy of its own), and adds the quoted author as a
-silent mention of the quoting status, so the author may always see the quote (Mastodon's `Quote#ensure_quoted_access`).
-A local status gets its policy when it is posted, scheduled, edited or given one through `interaction_policy`: its
-author's choice, or their `default_quote_policy`, and nobody (0) for a status that is not public or unlisted
-(`storedQuotePolicy`, Mastodon's `Status#downgrade_quote_policy`); statuses stored before quote policies existed
-keep 0. A remote status gets the policy its Note states (`interactionPolicy.canQuote`, `remoteQuotePolicy` in
-`src/domain/remote-statuses.ts`, 0 when it states none) when it is first stored and on every `Update` of it, never from
-a `Create` of a status already stored; remote statuses stored before Kopje read policies keep 0 until such an `Update`.
-Every status shows its policy as `quote_approval` (a boost its original's), with `current_user` R36 for the viewer
-(`quoteApprovalReads`): `denied` whenever R36 refuses, `automatic` for the viewer's own status, and otherwise what the
-policy answers them. This is stricter than Mastodon, which answers by the policy alone, so a client never offers a quote
-that the post would refuse. Notes advertise the automatic half (`interactionPolicy.canQuote`); that is advisory to
-receivers (FEP-044f), and only the quoted author's answer approves a quote (VIS-28).
+Who may quote a status is R36. Its policy part, `quotePolicySql`, is Mastodon's `Status#quote_policy_for_account`: a
+status's `statuses.quote_policy` (Mastodon's bit flags, automatic approval in the high 16 bits and manual approval in
+the low ones, each of `unsupported_policy`, `public`, `followers` and `following`) answers a quoter `automatic` when its
+automatic half allows public, or followers and the quoter follows the author (accepted), or following and the author
+follows the quoter; `manual` when its manual half allows the same; `unknown` when either half sets
+`unsupported_policy`; and `denied` otherwise, and to an anonymous viewer. The rest of R36, `mayQuoteSql` (Mastodon's
+`StatusPolicy#quote?` with `Quote`'s validations), judges the quoter: the status is not a boost, the quoter may see it
+by itself (R3), the quoter blocks neither its author nor the author's domain, and either it is the quoter's own and
+neither direct nor limited, or it is public or unlisted and its policy does not answer `denied`. An inbound
+QuoteRequest for a local status is decided by `mayQuoteSql` alone, in the inbox's final Store round
+(`answerQuoteRequest` in `src/domain/quotes.ts`): an object that is not a local, available author's public or unlisted
+original gets no answer at all, so no answer confirms that a private status exists; a refusal is a `Reject`; an
+acceptance is the approval (Kopje stores no manual policy of its own) and adds the quoted author as a silent mention of
+the quoting status (Mastodon's `Quote#ensure_quoted_access`). A local status gets its policy when it is posted,
+scheduled, edited or given one through `interaction_policy`: its author's choice or `default_quote_policy`, and 0 for a
+status that is not public or unlisted (`storedQuotePolicy`, Mastodon's `Status#downgrade_quote_policy`). A remote status
+gets the policy its Note states (`interactionPolicy.canQuote`, `remoteQuotePolicy`, 0 when it states none) when first
+stored and on every `Update`, never from a `Create` of a status already stored. Every status shows its policy as
+`quote_approval` (a boost its original's), with `current_user` by `quoteApprovalReads`: `denied` whenever R36 refuses,
+`automatic` for the viewer's own status, and otherwise what the policy answers. This is stricter than Mastodon, which
+answers by the policy alone, so a client never offers a quote the post would refuse. A Note's
+`interactionPolicy.canQuote` is advisory to receivers (FEP-044f); only the quoted author's answer approves a quote
+(VIS-28).
 
-A local quote (`quoted_status_id` on `POST /api/v1/statuses`, rechecked at scheduled publication) is authorized by
-R36 in the writing transaction (`preparePost` in `src/domain/statuses.ts`). Refusal returns Mastodon's 404 without
-confirming an invisible status. The quoted author is a silent recipient who can always see the quote, including a
-private one. Local targets are accepted immediately; remote targets wait for their author's `Accept` (VIS-28).
-Quoting one's own private status makes the quote private; a direct quote of another author's status must mention them.
-R35 shows the stored state to every viewer and embeds the target only when the viewer may see it independently.
+A local quote (`quoted_status_id` on `POST /api/v1/statuses`, rechecked at scheduled publication) is authorized by R36
+in the writing transaction (`preparePost` in `src/domain/statuses.ts`); refusal returns Mastodon's 404. The quoted author
+is a silent recipient. Local targets are accepted immediately; remote targets wait for their author's `Accept`
+(VIS-28). Quoting one's own private status makes the quote private; a direct quote of another author's status must
+mention them.
 
-The domain term of R2 applies only to a remote viewer, as Mastodon's `author_blocking_domain?` does: whether the viewer
-is remote does not depend on the status, so SQLite evaluates it once per query (one row for a local viewer, none for
-an anonymous one), and the domain block is looked up only for a remote viewer. Nothing serves a status to a remote
-account as a viewer otherwise: the object endpoint and the outbox serve public and unlisted statuses to anyone, signed
-or not (R4).
+The domain term of R2 applies only to a remote viewer, as Mastodon's `author_blocking_domain?` does: it does not depend
+on the status, so SQLite evaluates it once per query, and the domain block is looked up only for a remote viewer. The
+object endpoint and the outbox serve public and unlisted statuses to anyone, signed or not (R4).
 
 Visibility sets are generated from `isDistributable` and `requiresMention`: `DISTRIBUTABLE_SQL` (public, unlisted),
-`REQUIRES_MENTION_SQL` (direct, limited) and `REACHES_FOLLOWERS_SQL` (public, unlisted, private, the list of the
-partial index `statuses_feed`, which SQLite uses only for the same list). SQL elsewhere writes `visibility IN
+`REQUIRES_MENTION_SQL` (direct, limited) and `REACHES_FOLLOWERS_SQL` (public, unlisted, private: the list of the partial
+index `statuses_feed`, which SQLite uses only for the same list). SQL elsewhere writes `visibility IN
 ${DISTRIBUTABLE_SQL}`, never the literals.
 
 ## The rules as the module implements them
