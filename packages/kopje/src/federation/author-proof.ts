@@ -10,6 +10,7 @@ import { actorProjection, handOff, preloadedContextLoader } from "./remote-actor
 //   - Fedify covers a Mastodon signature's `expires` but compares it with no clock, so it is judged here (OPS-1).
 //   - RES-1: before any verifier, a fedifyBoth* body costs the profile matching and one shallow copy without
 //     `signature`; then one verifyObject, no verifyJsonLd and no load but the actor's document.
+//   - RES-2: signatureValue and proofValue are bounded before the actor's document is read or Fedify decodes either.
 
 type Json = Record<string, unknown>;
 
