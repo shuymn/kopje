@@ -1,15 +1,33 @@
 # frozen_string_literal: true
 
-# What Mastodon applies from each entry, with its readers: ActivityPub::ProcessActivityService#call (compaction,
-# patch_for_forwarding!, ActivityPub::Activity.factory and #perform) run in the reference release's web container on
-# the body as received, from a remote `bob` (the entries' actor) to a local account named on the command line (the
-# JSON starts at the first line that is `[`: Sidekiq may log its connection to stdout before it):
+# What Mastodon applies from each entry, with its readers: ActivityPub::ProcessActivityService#call (compaction, 4.7's
+# patch_for_forwarding! where the release has it, ActivityPub::Activity.factory and #perform) run in the reference
+# release's web container on the body as received, from a remote `bob` (the entries' actor) to a local account named on
+# the command line. Its input is compact-in.mjs's output over forms.mjs's entries, and carried-contexts.rb,
+# expectations.rb and inbox-check.rb run before it, so that each context Mastodon would fetch is served from the copy
+# the input carries and none is fetched or cached. Every HTTP request a handler makes (Request#perform) fails as a connection error,
+# with no network use, and is recorded as the entry's `fetched` URLs. Each error the job raises (stage effects), each
+# error Mastodon's inbox raises on the body before it would queue the job (effects-inbox, recorded as `inbox`:
+# inbox-check.rb), and each entry's fetches
+# (effects-fetch) are held to expected-errors.json; a mismatch, or a context asked for that the input does not carry,
+# makes the run exit 1 with no JSON. The runner's output is written to a file first, so that its exit status is the
+# command's, and the JSON is taken from it after (it starts at the first line that is `[`: Sidekiq may log its
+# connection to stdout before it). From packages/kopje, with M2's web container (the local Mastodon v5.0.0 stack):
 #
-#   docker compose exec -T web bin/rails runner "$(cat effects.rb)" <username> < forms.json | sed -n '/^\[$/,$p' \
-#     > effects.json
+#   node test/fixtures/ld-signed/forms.mjs > forms-in.json
+#   node test/fixtures/ld-signed/compact-in.mjs effects --signer https://mastodon.example/users/bob forms-in.json \
+#     > effects-in.json
+#   docker exec -i kmv-m2-web-1 bin/rails runner "$(cat test/fixtures/ld-signed/carried-contexts.rb \
+#     test/fixtures/ld-signed/expectations.rb test/fixtures/ld-signed/inbox-check.rb \
+#     test/fixtures/ld-signed/effects.rb)" <username> \
+#     < effects-in.json > effects-run.txt && sed -n '/^\[$/,$p' effects-run.txt > effects-read.json
 #
-# Nothing is kept: each entry runs in its own transaction, rolled back, with Sidekiq's jobs held in memory and dropped
-# (what they would do later, notifications and fetches, is not observed). The entries' local references (kopje.test)
+# No record is kept: each entry runs in its own transaction, rolled back, with Sidekiq's jobs held in memory and dropped
+# (what they would do later, notifications and fetches, is not observed), and the trends' registration of a status, a
+# tag or a link (Redis counters outside the transaction) made a no-op. What the run still leaves outside the database's
+# transaction, all of it accepted: Postgres sequences moved on, and in Redis the locks the handlers take and release,
+# delete_upon_arrival keys (each expiring), unlinks of cache keys of statuses that no longer exist, a stoplight entry,
+# and sidekiq-unique-jobs digests of the jobs held in memory, which never run. The entries' local references (kopje.test)
 # are rewritten to records made inside that transaction: the local account, its statuses local-1 and local-2, and its
 # follow request to bob (follows/1; for an entry named for an accepted follow, its follow of bob); bob's own statuses
 # (deleted, pinned, and quoting, whose quote of local-1 is pending), bob2 and, for an Undo, his follow of the local
@@ -21,11 +39,25 @@
 # his display name, fields, the emojis read from his tags or his status's, whether he is locked or discoverable, follows
 # and follow requests, favourites, blocks, reblogs, pins, featured tags, reports, quotes and the seeded quotes whose
 # state changed, removed statuses, follows and follow requests (his, and the local account's of him), and any error the
-# job would raise (Sidekiq then retries it). effects.json is this over forms.json's entries, run on Mastodon 4.7.7 as
-# alice.
+# job would raise (Sidekiq then retries it), `inbox` and `fetched` (above), and `reference`, the release that applied
+# it. effects.json holds v5.0.0's
+# rows, run as M2's local account quoter, and the rows v4.7.7 wrote, run as alice, for the 154 forms it was run over.
 
 require 'sidekiq/testing'
 Sidekiq::Testing.fake!
+Trends.define_singleton_method(:register!) { |*| nil }
+[Trends::Tags, Trends::Statuses, Trends::Links].each { |trend| trend.define_method(:register) { |*| nil } }
+
+# Every HTTP request a handler makes, recorded and failed as a connection error, as one to a host that does not resolve.
+FETCHED = []
+Request.prepend(Module.new do
+  def perform
+    FETCHED << @url.to_s
+    raise HTTP::ConnectionError, "not served in the capture: #{@url}"
+  end
+end)
+
+InboxCheck.read_from(Rails.root.join('app/controllers/activitypub/inboxes_controller.rb').to_s)
 
 # The emojis Mastodon's readers take from a tag (Create#process_emoji, ProcessAccountService#process_emoji), recorded
 # as each sets its image, which then fails to download here, so none is stored.
@@ -105,9 +137,15 @@ def effect(bob, before) # rubocop:disable Metrics/AbcSize
   }.reject { |_, v| v.nil? || v == [] || v == 0 }
 end
 
-entries = JSON.parse($stdin.read)
+input = JSON.parse($stdin.read)
+CarriedContexts.install(input['contexts'], input.fetch('absent'))
+RELEASE = "mastodon-#{Mastodon::Version}"
+Expected.install(input, RELEASE)
+Expected.select('effects', 'effects-inbox', 'effects-fetch')
+entries = input['entries']
 results = entries.map do |entry|
-  result = { name: entry['name'], sender: entry['sender'] }.compact
+  result = { name: entry['name'], sender: entry['sender'], reference: RELEASE }.compact
+  FETCHED.clear
   ActiveRecord::Base.transaction do
     local = Account.find_local!(username)
     bob = remote_account('bob')
@@ -145,19 +183,35 @@ results = entries.map do |entry|
       quote_states: Quote.pluck(:id, :state).to_h,
       requests: FollowRequest.where(target_account: bob).pluck(:id),
     }
+    inbox = nil
+    begin
+      InboxCheck.new(body).unknown_affected_account?
+    rescue StandardError => e
+      inbox = e
+      result[:inbox] = "#{e.class}: #{e.message[0, 120]}"
+    end
+    Expected.check('effects-inbox', entry['name'], inbox)
+    error = nil
     begin
       ActivityPub::ProcessActivityService.new.call(body, bob)
     rescue StandardError => e
+      error = e
       result[:error] = "#{e.class}: #{e.message[0, 120]}"
     end
-    # The local records' URIs are written back as the entries name them.
+    Expected.check('effects', entry['name'], error)
+    Expected.check('effects-fetch', entry['name'], FETCHED.dup)
+    result[:fetched] = FETCHED.dup unless FETCHED.empty?
+    # The local records' URIs are written back as the entries name them, and the local account's handle as alice.
     result[:effect] = JSON.parse(JSON.generate(effect(bob, before))
                                      .gsub(tag.uri_for(local1), "#{LOCAL}/ap/o/local-1")
-                                     .gsub(tag.uri_for(local2), "#{LOCAL}/ap/o/local-2"))
+                                     .gsub(tag.uri_for(local2), "#{LOCAL}/ap/o/local-2")
+                                     .gsub("\"#{local.acct}\"", '"alice"'))
     Sidekiq::Worker.clear_all
     EMOJIS.clear
     raise ActiveRecord::Rollback
   end
   result
 end
+CarriedContexts.check!
+Expected.check!
 puts JSON.pretty_generate(results)

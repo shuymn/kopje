@@ -1,90 +1,133 @@
 [
   {
     "name": "type as a one-element array",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
   },
   {
     "name": "type as a compact IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "type as an absolute IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "actor as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "Follow object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "follows": ["alice"]
+    }
   },
   {
     "name": "Block object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "local_requests_removed": 1,
+      "blocks": ["alice"]
+    }
   },
   {
     "name": "Like object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
   },
   {
     "name": "EmojiReact object as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Announce object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/activities/9",
+          "text": "",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "reblog_of": "https://kopje.test/ap/o/local-1",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
   },
   {
     "name": "Delete object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "inbox": "TypeError: no implicit conversion of String into Integer",
+    "effect": {
+      "removed_statuses": ["https://mastodon.example/users/bob/statuses/deleted"]
+    }
   },
   {
     "name": "Add object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
-  },
-  {
-    "name": "Remove object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "pins": ["https://mastodon.example/users/bob/statuses/pinned"]
     }
   },
   {
-    "name": "QuoteRequest object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
+    "name": "Remove object as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {}
+  },
+  {
+    "name": "QuoteRequest object as a one-element array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "quote_changes": [
+        {
+          "status": "https://mastodon.example/users/bob/statuses/quoting",
+          "state": "accepted"
+        }
+      ]
+    }
   },
   {
     "name": "Undo object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "removed_follows": 1
+    }
   },
   {
     "name": "Undo object type as an IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "removed_follows": 1
     }
   },
   {
     "name": "Reject object as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "local_requests_removed": 1
+    }
   },
   {
     "name": "Accept object type as an IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_requests_removed": 1,
       "local_follows": ["alice"]
@@ -92,28 +135,38 @@
   },
   {
     "name": "Add target as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
-  },
-  {
-    "name": "Remove target as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "pins": ["https://mastodon.example/users/bob/statuses/pinned"]
     }
   },
   {
+    "name": "Remove target as a one-element array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
     "name": "Move target as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
+    "reference": "mastodon-5.0.0",
+    "error": "HTTP::ConnectionError: not served in the capture: https://mastodon.example/users/bob2",
+    "fetched": ["https://mastodon.example/users/bob2"],
     "effect": {}
   },
   {
     "name": "QuoteRequest instrument as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "quote_changes": [
+        {
+          "status": "https://mastodon.example/users/bob/statuses/quoting",
+          "state": "accepted"
+        }
+      ]
+    }
   },
   {
     "name": "Note type as an IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -130,11 +183,12 @@
   },
   {
     "name": "content as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
           "uri": "https://mastodon.example/users/bob/statuses/26",
-          "text": "[\"<p>text</p>\"]",
+          "text": "<p>text</p>",
           "spoiler": "",
           "sensitive": false,
           "visibility": "public",
@@ -146,12 +200,13 @@
   },
   {
     "name": "summary as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
           "uri": "https://mastodon.example/users/bob/statuses/28",
           "text": "<p>note 28</p>",
-          "spoiler": "[\"warning\"]",
+          "spoiler": "warning",
           "sensitive": false,
           "visibility": "public",
           "mentions": [],
@@ -162,11 +217,12 @@
   },
   {
     "name": "name as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
           "uri": "https://mastodon.example/users/bob/statuses/30",
-          "text": "<h2>[\"Title\"]</h2>\n\n<p>https://mastodon.example/@bob/30</p>",
+          "text": "<h2>Title</h2>\n\n<p>https://mastodon.example/@bob/30</p>",
           "spoiler": "",
           "sensitive": false,
           "visibility": "public",
@@ -178,11 +234,26 @@
   },
   {
     "name": "inReplyTo as a one-element array",
-    "error": "TypeError: no implicit conversion of String into Integer",
-    "effect": {}
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/32",
+          "text": "<p>note 32</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "reply_to": "https://kopje.test/ap/o/local-1",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
   },
   {
     "name": "sensitive as a one-element array",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/1.png"],
     "effect": {
       "statuses": [
         {
@@ -199,6 +270,7 @@
   },
   {
     "name": "Mention type as an IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -215,23 +287,13 @@
   },
   {
     "name": "Question with one option",
-    "effect": {
-      "statuses": [
-        {
-          "uri": "https://mastodon.example/users/bob/statuses/38",
-          "text": "<p>poll</p>",
-          "spoiler": "",
-          "sensitive": false,
-          "visibility": "public",
-          "poll": ["Only"],
-          "mentions": [],
-          "media": 0
-        }
-      ]
-    }
+    "reference": "mastodon-5.0.0",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
   },
   {
     "name": "Flag object as a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "reports": [
         {
@@ -243,6 +305,7 @@
   },
   {
     "name": "more than 1,000 values",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -521,6 +584,7 @@
   },
   {
     "name": "a proof in the data-integrity context",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -538,6 +602,8 @@
   },
   {
     "name": "sensitive left undefined",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/2.png"],
     "effect": {
       "statuses": [
         {
@@ -554,6 +620,7 @@
   },
   {
     "name": "interactionPolicy left undefined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -570,6 +637,7 @@
   },
   {
     "name": "quote untyped",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -586,6 +654,7 @@
   },
   {
     "name": "quoteUrl defined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -602,6 +671,7 @@
   },
   {
     "name": "@base after ActivityStreams",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -618,6 +688,7 @@
   },
   {
     "name": "@base before ActivityStreams",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -634,15 +705,18 @@
   },
   {
     "name": "a keyword alias beside the literal type",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "an alias of object beside the literal one",
+    "reference": "mastodon-5.0.0",
     "error": "TypeError: no implicit conversion of String into Integer",
     "effect": {}
   },
   {
     "name": "an alias of to with to redefined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -659,32 +733,38 @@
   },
   {
     "name": "an as:object key holding an object",
+    "reference": "mastodon-5.0.0",
     "error": "TypeError: no implicit conversion of String into Integer",
     "effect": {}
   },
   {
     "name": "an absolute IRI key holding an object",
+    "reference": "mastodon-5.0.0",
     "error": "TypeError: no implicit conversion of String into Integer",
     "effect": {}
   },
   {
     "name": "@id and @type in place of id and type",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "@type beside type",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "@id beside id",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "@value in content",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -701,6 +781,7 @@
   },
   {
     "name": "@nest in a status",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -717,6 +798,7 @@
   },
   {
     "name": "@id in inReplyTo",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -734,6 +816,7 @@
   },
   {
     "name": "@id in a Mention's href",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -750,38 +833,45 @@
   },
   {
     "name": "@id in a Follow's object",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "follows": ["alice"]
     }
   },
   {
     "name": "@id in an Undo's object",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "@id in an Accept's result",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "@graph in the body",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "@included in the body",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "@reverse in the body",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "an inline to",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -798,6 +888,7 @@
   },
   {
     "name": "a null tag",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -814,6 +905,7 @@
   },
   {
     "name": "a redefined as",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -830,20 +922,24 @@
   },
   {
     "name": "a redefined QuoteRequest",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "a redefined Like",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "a prefix naming the ActivityStreams namespace",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "a scoped definition",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -860,6 +956,7 @@
   },
   {
     "name": "a prefix chain",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -876,6 +973,7 @@
   },
   {
     "name": "@vocab set",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -892,6 +990,7 @@
   },
   {
     "name": "@language set",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -908,6 +1007,7 @@
   },
   {
     "name": "@propagate before ActivityStreams",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -924,32 +1024,38 @@
   },
   {
     "name": "schema.org after ActivityStreams",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "identity/v1 after ActivityStreams",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "a null context entry",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "an unknown context URL",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "a nested context array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "a context in the object",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -966,6 +1072,7 @@
   },
   {
     "name": "a context in a tag entry",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -982,6 +1089,7 @@
   },
   {
     "name": "a context in a proof of the object",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -998,6 +1106,7 @@
   },
   {
     "name": "Misskey's context",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1014,6 +1123,7 @@
   },
   {
     "name": "Mastodon 4.4 and 4.5's forwarded context",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1030,6 +1140,7 @@
   },
   {
     "name": "Mastodon 4.6's forwarded context",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1046,6 +1157,7 @@
   },
   {
     "name": "Mastodon 4.7's forwarded context",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1062,6 +1174,7 @@
   },
   {
     "name": "a name outside the vocabulary with a key of its own",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1078,6 +1191,7 @@
   },
   {
     "name": "an inline prefix named https",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1094,34 +1208,40 @@
   },
   {
     "name": "Update(Person) whose embedded inbox is [null]",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "a null in an array before a one-element array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "follows": ["alice"]
     }
   },
   {
     "name": "Reject of an accepted follow, its object's type as:Follow",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Reject of an accepted follow, its object's type the absolute IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Undo object type as the absolute IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "removed_follows": 1
     }
   },
   {
     "name": "Accept object type as the absolute IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_requests_removed": 1,
       "local_follows": ["alice"]
@@ -1129,18 +1249,21 @@
   },
   {
     "name": "Reject typed as:Reject, of an accepted follow",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Undo typed as:Undo",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "removed_follows": 1
     }
   },
   {
     "name": "Block typed as:Block, by an accepted follow's target",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1,
       "blocks": ["alice"]
@@ -1148,24 +1271,28 @@
   },
   {
     "name": "Delete typed as:Delete",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "removed_statuses": ["https://mastodon.example/users/bob/statuses/deleted"]
     }
   },
   {
     "name": "Reject of an accepted follow, its object typed as the QuoteRequest IRI",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Reject of an accepted follow, its object typed QuoteRequest",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Accept of a follow request, its object typed QuoteRequest",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_requests_removed": 1,
       "local_follows": ["alice"]
@@ -1173,162 +1300,192 @@
   },
   {
     "name": "Undo of a block, both typed as IRIs",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, past the value limit as received",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, past the value limit once compacted",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a proof in the data-integrity context",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a type that is not a string",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a language map member that is not a string",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with an IRI over a prefix only full_context defines",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with an array in an array",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, under an inline context",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, with @graph in its signature",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a null id",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a null type",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a null in a type array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a type over the toot prefix",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a type over the schema prefix",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a proof typed by a number",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a proof of a number tagged with a language",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a proof whose id is null",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, under the ActivityStreams context repeated past the value limit",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with numbers as list members past the value limit once compacted",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with IRIs as lists past the value limit once compacted",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a proof of plain names",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a number where an IRI is expected",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a null type in a language map array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a null id in a language map array",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "blocks": ["alice"]
     }
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a type naming id",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a type naming type",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Undo of a block, both typed as IRIs, with a language map tagged id and type",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "QuoteRequest, its type left undefined",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Accept of our quote request, its object's type left undefined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "quote_changes": [
         {
@@ -1340,6 +1497,8 @@
   },
   {
     "name": "Note, its extension members and tag types left undefined",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/3.png"],
     "effect": {
       "statuses": [
         {
@@ -1356,6 +1515,7 @@
   },
   {
     "name": "Question, its votersCount left undefined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1373,21 +1533,30 @@
   },
   {
     "name": "Delete by an atomUri left undefined",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "Add of a Hashtag, its type left undefined",
+    "reference": "mastodon-5.0.0",
     "error": "NoMethodError: undefined method 'start_with?' for nil",
     "effect": {}
   },
   {
     "name": "Update(Person), its extension members and types left undefined",
+    "reference": "mastodon-5.0.0",
+    "fetched": [
+      "https://mastodon.example/users/bob/outbox",
+      "https://mastodon.example/users/bob/following",
+      "https://mastodon.example/users/bob/followers"
+    ],
     "effect": {
       "display_name": "Bob renamed"
     }
   },
   {
     "name": "QuoteRequest, its type defined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "quote_changes": [
         {
@@ -1399,6 +1568,7 @@
   },
   {
     "name": "Accept of our quote request, its object's type defined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "quote_changes": [
         {
@@ -1410,6 +1580,8 @@
   },
   {
     "name": "Note, its extension members and tag types defined",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/3.png", "https://mastodon.example/emoji/kopje.png"],
     "effect": {
       "statuses": [
         {
@@ -1449,6 +1621,7 @@
   },
   {
     "name": "Question, its votersCount defined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1467,18 +1640,27 @@
   },
   {
     "name": "Delete by an atomUri defined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "removed_statuses": ["https://mastodon.example/users/bob/statuses/deleted"]
     }
   },
   {
     "name": "Add of a Hashtag, its type defined",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "featured_tags": ["kopje"]
     }
   },
   {
     "name": "Update(Person), its extension members and types defined",
+    "reference": "mastodon-5.0.0",
+    "fetched": [
+      "https://mastodon.example/users/bob/outbox",
+      "https://mastodon.example/users/bob/following",
+      "https://mastodon.example/users/bob/followers",
+      "https://mastodon.example/emoji/bob.png"
+    ],
     "effect": {
       "display_name": "Bob renamed",
       "fields": ["Site"],
@@ -1489,22 +1671,27 @@
   },
   {
     "name": "QuoteRequest, its type left undefined, with a proof of a null value",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "QuoteRequest, its type left undefined, with a proof of a language alone",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "QuoteRequest, its type left undefined, with a proof of an empty set",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "QuoteRequest, its type left undefined, with a proof of an array of a null value",
+    "reference": "mastodon-5.0.0",
     "effect": {}
   },
   {
     "name": "QuoteRequest, its type left undefined, with a proof of plain names",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "quote_changes": [
         {
@@ -1516,6 +1703,7 @@
   },
   {
     "name": "Note, its quote given as true",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1543,6 +1731,7 @@
   },
   {
     "name": "Note, its automaticApproval given as an array of true",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1559,6 +1748,7 @@
   },
   {
     "name": "Question, its closed given as an object",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1576,6 +1766,8 @@
   },
   {
     "name": "Note, its sensitive typed @id, given an IRI",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/4.png"],
     "effect": {
       "statuses": [
         {
@@ -1592,6 +1784,8 @@
   },
   {
     "name": "Note, its sensitive typed @id, given false",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/4.png"],
     "effect": {
       "statuses": [
         {
@@ -1608,6 +1802,8 @@
   },
   {
     "name": "Note, its sensitive typed as a boolean, given false",
+    "reference": "mastodon-5.0.0",
+    "fetched": ["https://mastodon.example/media/4.png"],
     "effect": {
       "statuses": [
         {
@@ -1623,7 +1819,508 @@
     }
   },
   {
+    "name": "Undo of a block, both typed as absolute IRIs, under Mastodon's inline context",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, under Mastodon's inline context, its quote an IRI",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, under Fedify's inline context",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, under Mastodon's inline context, its quote over a prefix only full_context defines",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, under an inline definition no sender writes",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an array in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with arrays in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an array in an array under a list",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a proof of plain names",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with two proofs of plain names",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a proof whose creator is over a prefix only full_context defines",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a proof whose @id is over a prefix only full_context defines",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a number where an IRI is expected",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a boolean where an IRI is expected",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a number among the IRIs of to",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a number as an id",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a number as its actor",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a number as its block's object",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a blank node as an id",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference as an id",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with IRIs of other schemes",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an id of another scheme",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference as its block's id",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an IRI whose scheme is a prefix of full_context",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an IRI over the wf prefix",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a keyword-like id",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a blank node of no label",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a blank node whose label holds _:",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an empty id",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a network-path reference",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an IRI holding whitespace",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference of a dot segment",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a type naming id",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a type naming type",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map given as an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map given as a string",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map of a tag to an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map given as a number",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map given as an array holding a node",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map member that is not a string",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map of a tag to an array in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a language map of an upper-case tag to an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, within the value limit once compacted",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, past the value limit once compacted",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with IRIs whose schemes are names of full_context",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with IRIs of an authority",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as an array in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as a one-element array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its actor as an array in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment before a fragment",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with 400 numbers where an IRI is expected",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot fragment",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot query",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment before a query",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object in an array after an empty one",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object in an array before an empty one",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object in an array beside a null",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as an array in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its actor in an array beside a null",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object after two IRIs in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as the public collection beside a null",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as the public collection in an array in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as the public collection in an array in an array after an empty array in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as a node of the public collection in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as an IRI of another scheme in an array in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object in an array beside a null after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with a type in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block typed as absolute IRIs, with its actor under the toot namespace in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block typed as absolute IRIs, with its actor as a node under the toot namespace in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as a one-element array before a stop and its type in an array after it",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's type in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's type in a one-element array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's types in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's type as an empty array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's type as an empty array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as the public collection after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as an IRI of another scheme after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's actor under the toot namespace in an array after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's id under the ActivityStreams namespace after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as the public collection after a number in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block of the public collection after an IRI of another scheme beside a null",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's object as the public collection after a stop, beside a key \"0\"",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's actor as a one-element array after an array of an IRI",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block typed as absolute IRIs, with its actor as an IRI of a mixed-case scheme in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block typed as absolute IRIs, with its actor as the toot namespace in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with an instrument holding the public collection after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its actor as a one-element array after a number in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's actor as an array of null and its object as a node of a null actor after a stop",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as absolute IRIs, with its block's actor as null after a number in an array",
+    "reference": "mastodon-5.0.0",
+    "effect": {}
+  },
+  {
     "name": "@base after ActivityStreams, unsigned",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1640,12 +2337,14 @@
   },
   {
     "name": "a keyword alias beside the literal type, unsigned",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "favourites": ["https://kopje.test/ap/o/local-1"]
     }
   },
   {
     "name": "an alias of to with to redefined, unsigned",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "statuses": [
         {
@@ -1662,12 +2361,14 @@
   },
   {
     "name": "Reject of an accepted follow, its object's type as:Follow, unsigned",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Accept object type as an IRI, unsigned",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_requests_removed": 1,
       "local_follows": ["alice"]
@@ -1675,12 +2376,1855 @@
   },
   {
     "name": "Reject of an accepted follow, its object typed QuoteRequest, unsigned",
+    "reference": "mastodon-5.0.0",
     "effect": {
       "local_follows_removed": 1
     }
   },
   {
     "name": "Accept of a follow request, its object typed QuoteRequest, unsigned",
+    "reference": "mastodon-5.0.0",
+    "effect": {
+      "local_requests_removed": 1,
+      "local_follows": ["alice"]
+    }
+  },
+  {
+    "name": "type as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "type as a compact IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "type as an absolute IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "actor as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "Follow object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Block object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Like object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "EmojiReact object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Announce object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Delete object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Add object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Remove object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {
+      "pins": ["https://mastodon.example/users/bob/statuses/pinned"]
+    }
+  },
+  {
+    "name": "QuoteRequest object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Undo object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Undo object type as an IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "removed_follows": 1
+    }
+  },
+  {
+    "name": "Reject object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Accept object type as an IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_requests_removed": 1,
+      "local_follows": ["alice"]
+    }
+  },
+  {
+    "name": "Add target as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Remove target as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {
+      "pins": ["https://mastodon.example/users/bob/statuses/pinned"]
+    }
+  },
+  {
+    "name": "Move target as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "QuoteRequest instrument as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "Note type as an IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/24",
+          "text": "<p>note 24</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "content as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/26",
+          "text": "[\"<p>text</p>\"]",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "summary as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/28",
+          "text": "<p>note 28</p>",
+          "spoiler": "[\"warning\"]",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "name as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/30",
+          "text": "<h2>[\"Title\"]</h2>\n\n<p>https://mastodon.example/@bob/30</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "inReplyTo as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "sensitive as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/34",
+          "text": "<p>note 34</p>",
+          "spoiler": "",
+          "sensitive": true,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "Mention type as an IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/36",
+          "text": "<p>note 36</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": ["alice"],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Question with one option",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/38",
+          "text": "<p>poll</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "poll": ["Only"],
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Flag object as a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "reports": [
+        {
+          "target": "alice",
+          "statuses": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "more than 1,000 values",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/41",
+          "text": "<p>note 41</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0,
+          "tags": [
+            "t0",
+            "t1",
+            "t2",
+            "t3",
+            "t4",
+            "t5",
+            "t6",
+            "t7",
+            "t8",
+            "t9",
+            "t10",
+            "t11",
+            "t12",
+            "t13",
+            "t14",
+            "t15",
+            "t16",
+            "t17",
+            "t18",
+            "t19",
+            "t20",
+            "t21",
+            "t22",
+            "t23",
+            "t24",
+            "t25",
+            "t26",
+            "t27",
+            "t28",
+            "t29",
+            "t30",
+            "t31",
+            "t32",
+            "t33",
+            "t34",
+            "t35",
+            "t36",
+            "t37",
+            "t38",
+            "t39",
+            "t40",
+            "t41",
+            "t42",
+            "t43",
+            "t44",
+            "t45",
+            "t46",
+            "t47",
+            "t48",
+            "t49",
+            "t50",
+            "t51",
+            "t52",
+            "t53",
+            "t54",
+            "t55",
+            "t56",
+            "t57",
+            "t58",
+            "t59",
+            "t60",
+            "t61",
+            "t62",
+            "t63",
+            "t64",
+            "t65",
+            "t66",
+            "t67",
+            "t68",
+            "t69",
+            "t70",
+            "t71",
+            "t72",
+            "t73",
+            "t74",
+            "t75",
+            "t76",
+            "t77",
+            "t78",
+            "t79",
+            "t80",
+            "t81",
+            "t82",
+            "t83",
+            "t84",
+            "t85",
+            "t86",
+            "t87",
+            "t88",
+            "t89",
+            "t90",
+            "t91",
+            "t92",
+            "t93",
+            "t94",
+            "t95",
+            "t96",
+            "t97",
+            "t98",
+            "t99",
+            "t100",
+            "t101",
+            "t102",
+            "t103",
+            "t104",
+            "t105",
+            "t106",
+            "t107",
+            "t108",
+            "t109",
+            "t110",
+            "t111",
+            "t112",
+            "t113",
+            "t114",
+            "t115",
+            "t116",
+            "t117",
+            "t118",
+            "t119",
+            "t120",
+            "t121",
+            "t122",
+            "t123",
+            "t124",
+            "t125",
+            "t126",
+            "t127",
+            "t128",
+            "t129",
+            "t130",
+            "t131",
+            "t132",
+            "t133",
+            "t134",
+            "t135",
+            "t136",
+            "t137",
+            "t138",
+            "t139",
+            "t140",
+            "t141",
+            "t142",
+            "t143",
+            "t144",
+            "t145",
+            "t146",
+            "t147",
+            "t148",
+            "t149",
+            "t150",
+            "t151",
+            "t152",
+            "t153",
+            "t154",
+            "t155",
+            "t156",
+            "t157",
+            "t158",
+            "t159",
+            "t160",
+            "t161",
+            "t162",
+            "t163",
+            "t164",
+            "t165",
+            "t166",
+            "t167",
+            "t168",
+            "t169",
+            "t170",
+            "t171",
+            "t172",
+            "t173",
+            "t174",
+            "t175",
+            "t176",
+            "t177",
+            "t178",
+            "t179",
+            "t180",
+            "t181",
+            "t182",
+            "t183",
+            "t184",
+            "t185",
+            "t186",
+            "t187",
+            "t188",
+            "t189",
+            "t190",
+            "t191",
+            "t192",
+            "t193",
+            "t194",
+            "t195",
+            "t196",
+            "t197",
+            "t198",
+            "t199",
+            "t200",
+            "t201",
+            "t202",
+            "t203",
+            "t204",
+            "t205",
+            "t206",
+            "t207",
+            "t208",
+            "t209",
+            "t210",
+            "t211",
+            "t212",
+            "t213",
+            "t214",
+            "t215",
+            "t216",
+            "t217",
+            "t218",
+            "t219",
+            "t220",
+            "t221",
+            "t222",
+            "t223",
+            "t224",
+            "t225",
+            "t226",
+            "t227",
+            "t228",
+            "t229",
+            "t230",
+            "t231",
+            "t232",
+            "t233",
+            "t234",
+            "t235",
+            "t236",
+            "t237",
+            "t238",
+            "t239",
+            "t240",
+            "t241",
+            "t242",
+            "t243",
+            "t244",
+            "t245",
+            "t246",
+            "t247",
+            "t248",
+            "t249",
+            "t250",
+            "t251",
+            "t252",
+            "t253",
+            "t254",
+            "t255",
+            "t256",
+            "t257",
+            "t258",
+            "t259"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "a proof in the data-integrity context",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/43",
+          "text": "<p>poll</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "poll": ["Only"],
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "sensitive left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/45",
+          "text": "<p>note 45</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "interactionPolicy left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/47",
+          "text": "<p>note 47</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "quote untyped",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/49",
+          "text": "<p>note 49</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "quoteUrl defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/51",
+          "text": "<p>note 51</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@base after ActivityStreams",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/53",
+          "text": "<p>note 53</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "direct",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@base before ActivityStreams",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/55",
+          "text": "<p>note 55</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "direct",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a keyword alias beside the literal type",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "an alias of object beside the literal one",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "an alias of to with to redefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/59",
+          "text": "<p>note 59</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "private",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "an as:object key holding an object",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "an absolute IRI key holding an object",
+    "reference": "mastodon-4.7.7",
+    "error": "TypeError: no implicit conversion of String into Integer",
+    "effect": {}
+  },
+  {
+    "name": "@id and @type in place of id and type",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "@type beside type",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "@id beside id",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "@value in content",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/66",
+          "text": "<p>text</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@nest in a status",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/68",
+          "text": "<p>note 68</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": ["alice"],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@id in inReplyTo",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/70",
+          "text": "<p>note 70</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "reply_to": "https://kopje.test/ap/o/local-1",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@id in a Mention's href",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/72",
+          "text": "<p>note 72</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": ["alice"],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@id in a Follow's object",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "follows": ["alice"]
+    }
+  },
+  {
+    "name": "@id in an Undo's object",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "@id in an Accept's result",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "@graph in the body",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "@included in the body",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "@reverse in the body",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "an inline to",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/80",
+          "text": "<p>note 80</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "direct",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a null tag",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/82",
+          "text": "<p>note 82</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a redefined as",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/84",
+          "text": "<p>note 84</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a redefined QuoteRequest",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "a redefined Like",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "a prefix naming the ActivityStreams namespace",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "a scoped definition",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/89",
+          "text": "<p>note 89</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a prefix chain",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/91",
+          "text": "<p>note 91</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@vocab set",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/93",
+          "text": "<p>note 93</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@language set",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/95",
+          "text": "<p>note 95</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "@propagate before ActivityStreams",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/97",
+          "text": "<p>note 97</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "schema.org after ActivityStreams",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "identity/v1 after ActivityStreams",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "a null context entry",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "an unknown context URL",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "a nested context array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "a context in the object",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/104",
+          "text": "<p>note 104</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a context in a tag entry",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/106",
+          "text": "<p>note 106</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a context in a proof of the object",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/108",
+          "text": "<p>note 108</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Misskey's context",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/110",
+          "text": "<p>note 110</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Mastodon 4.4 and 4.5's forwarded context",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/112",
+          "text": "<p>note 112</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Mastodon 4.6's forwarded context",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/114",
+          "text": "<p>note 114</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Mastodon 4.7's forwarded context",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/116",
+          "text": "<p>note 116</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a name outside the vocabulary with a key of its own",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/118",
+          "text": "<p>note 118</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "an inline prefix named https",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/120",
+          "text": "<p>note 120</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Update(Person) whose embedded inbox is [null]",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "a null in an array before a one-element array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "follows": ["alice"]
+    }
+  },
+  {
+    "name": "Reject of an accepted follow, its object's type as:Follow",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Reject of an accepted follow, its object's type the absolute IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Undo object type as the absolute IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "removed_follows": 1
+    }
+  },
+  {
+    "name": "Accept object type as the absolute IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_requests_removed": 1,
+      "local_follows": ["alice"]
+    }
+  },
+  {
+    "name": "Reject typed as:Reject, of an accepted follow",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Undo typed as:Undo",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "removed_follows": 1
+    }
+  },
+  {
+    "name": "Block typed as:Block, by an accepted follow's target",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1,
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Delete typed as:Delete",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "removed_statuses": ["https://mastodon.example/users/bob/statuses/deleted"]
+    }
+  },
+  {
+    "name": "Reject of an accepted follow, its object typed as the QuoteRequest IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Reject of an accepted follow, its object typed QuoteRequest",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Accept of a follow request, its object typed QuoteRequest",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_requests_removed": 1,
+      "local_follows": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, past the value limit as received",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, past the value limit once compacted",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a proof in the data-integrity context",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a type that is not a string",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a language map member that is not a string",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with an IRI over a prefix only full_context defines",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with an array in an array",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, under an inline context",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with @graph in its signature",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a null id",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a null type",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a null in a type array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a type over the toot prefix",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a type over the schema prefix",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a proof typed by a number",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a proof of a number tagged with a language",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a proof whose id is null",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, under the ActivityStreams context repeated past the value limit",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with numbers as list members past the value limit once compacted",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with IRIs as lists past the value limit once compacted",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a proof of plain names",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a number where an IRI is expected",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a null type in a language map array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a null id in a language map array",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "blocks": ["alice"]
+    }
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a type naming id",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a type naming type",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Undo of a block, both typed as IRIs, with a language map tagged id and type",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "QuoteRequest, its type left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Accept of our quote request, its object's type left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "quote_changes": [
+        {
+          "status": "https://kopje.test/ap/o/local-2",
+          "state": "accepted"
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its extension members and tag types left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/165",
+          "text": "<p>note 165</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "Question, its votersCount left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/167",
+          "text": "<p>poll</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "poll": ["Yes", "No"],
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Delete by an atomUri left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "Add of a Hashtag, its type left undefined",
+    "reference": "mastodon-4.7.7",
+    "error": "NoMethodError: undefined method 'start_with?' for nil",
+    "effect": {}
+  },
+  {
+    "name": "Update(Person), its extension members and types left undefined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "display_name": "Bob renamed"
+    }
+  },
+  {
+    "name": "QuoteRequest, its type defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "quote_changes": [
+        {
+          "status": "https://mastodon.example/users/bob/statuses/quoting",
+          "state": "accepted"
+        }
+      ]
+    }
+  },
+  {
+    "name": "Accept of our quote request, its object's type defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "quote_changes": [
+        {
+          "status": "https://kopje.test/ap/o/local-2",
+          "state": "accepted"
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its extension members and tag types defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/174",
+          "text": "<p>note 174</p>",
+          "spoiler": "",
+          "sensitive": true,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1,
+          "quote": {
+            "uri": "https://kopje.test/ap/o/local-1",
+            "state": "pending"
+          },
+          "tags": ["kopje"],
+          "conversation": "tag:mastodon.example,2026-11-16:objectId=1:objectType=Conversation",
+          "quote_policy": 131076,
+          "media_meta": [
+            {
+              "blurhash": "UBL_:rOpGG-oBUNG,qRj2so|=eE1w^n4S5NH",
+              "focus": {
+                "x": 0.5,
+                "y": -0.5
+              }
+            }
+          ]
+        }
+      ],
+      "quotes": [
+        {
+          "status": "https://mastodon.example/users/bob/statuses/174",
+          "state": "pending"
+        }
+      ],
+      "emojis": ["kopje"]
+    }
+  },
+  {
+    "name": "Question, its votersCount defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/176",
+          "text": "<p>poll</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "poll": ["Yes", "No"],
+          "mentions": [],
+          "media": 0,
+          "voters": 3
+        }
+      ]
+    }
+  },
+  {
+    "name": "Delete by an atomUri defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "removed_statuses": ["https://mastodon.example/users/bob/statuses/deleted"]
+    }
+  },
+  {
+    "name": "Add of a Hashtag, its type defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "featured_tags": ["kopje"]
+    }
+  },
+  {
+    "name": "Update(Person), its extension members and types defined",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "display_name": "Bob renamed",
+      "fields": ["Site"],
+      "emojis": ["bob"],
+      "locked": true,
+      "discoverable": true
+    }
+  },
+  {
+    "name": "QuoteRequest, its type left undefined, with a proof of a null value",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "QuoteRequest, its type left undefined, with a proof of a language alone",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "QuoteRequest, its type left undefined, with a proof of an empty set",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "QuoteRequest, its type left undefined, with a proof of an array of a null value",
+    "reference": "mastodon-4.7.7",
+    "effect": {}
+  },
+  {
+    "name": "QuoteRequest, its type left undefined, with a proof of plain names",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "quote_changes": [
+        {
+          "status": "https://mastodon.example/users/bob/statuses/quoting",
+          "state": "accepted"
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its quote given as true",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/186",
+          "text": "<p>note 186</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0,
+          "quote": {
+            "uri": "https://kopje.test/ap/o/local-1",
+            "state": "pending",
+            "legacy": true
+          }
+        }
+      ],
+      "quotes": [
+        {
+          "status": "https://mastodon.example/users/bob/statuses/186",
+          "state": "pending"
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its automaticApproval given as an array of true",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/188",
+          "text": "<p>note 188</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Question, its closed given as an object",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/190",
+          "text": "<p>poll</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "poll": ["Yes", "No"],
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its sensitive typed @id, given an IRI",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/192",
+          "text": "<p>note 192</p>",
+          "spoiler": "",
+          "sensitive": true,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its sensitive typed @id, given false",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/194",
+          "text": "<p>note 194</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "Note, its sensitive typed as a boolean, given false",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/196",
+          "text": "<p>note 196</p>",
+          "spoiler": "",
+          "sensitive": true,
+          "visibility": "public",
+          "mentions": [],
+          "media": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "@base after ActivityStreams, unsigned",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/53",
+          "text": "<p>note 53</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "a keyword alias beside the literal type, unsigned",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "favourites": ["https://kopje.test/ap/o/local-1"]
+    }
+  },
+  {
+    "name": "an alias of to with to redefined, unsigned",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "statuses": [
+        {
+          "uri": "https://mastodon.example/users/bob/statuses/59",
+          "text": "<p>note 59</p>",
+          "spoiler": "",
+          "sensitive": false,
+          "visibility": "public",
+          "mentions": [],
+          "media": 0
+        }
+      ]
+    }
+  },
+  {
+    "name": "Reject of an accepted follow, its object's type as:Follow, unsigned",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Accept object type as an IRI, unsigned",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_requests_removed": 1,
+      "local_follows": ["alice"]
+    }
+  },
+  {
+    "name": "Reject of an accepted follow, its object typed QuoteRequest, unsigned",
+    "reference": "mastodon-4.7.7",
+    "effect": {
+      "local_follows_removed": 1
+    }
+  },
+  {
+    "name": "Accept of a follow request, its object typed QuoteRequest, unsigned",
+    "reference": "mastodon-4.7.7",
     "effect": {
       "local_requests_removed": 1,
       "local_follows": ["alice"]

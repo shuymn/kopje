@@ -4,9 +4,8 @@
 //
 //   node test/fixtures/ld-signed/forms.mjs > forms-in.json
 //
-// compact-offline.rb reads each with no network as compact.rb read it in a running web container, but the nine that
-// name a context Mastodon does not preload (data-integrity/v1, an unknown URL). The signature is a placeholder:
-// Mastodon compacts a body whose signature is an object before it verifies anything. The sender is bob on
+// compact.rb reads each with no network (compact-in.mjs carries the contexts Mastodon would fetch). The signature is a
+// placeholder: Mastodon compacts a body whose signature is an object before it verifies anything. The sender is bob on
 // mastodon.example; alice is local (kopje.test), and LOCAL_STATUS stands for a local status of hers, which the tests
 // replace with one they create.
 
