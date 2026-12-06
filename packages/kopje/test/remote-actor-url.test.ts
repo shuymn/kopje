@@ -18,20 +18,15 @@ import { LOCAL, MASTODON, mastodonActor, signedInit, type TestActor } from "./in
 import { accountId, AS, DAVE_URI, followed, nextId, OTHER, type Setup, setup } from "./inbox-status-helpers";
 import { getJson, remoteAccount } from "./status-helpers";
 
-// #1734 (AU): an actor's profile URL is read from its document's literal `url` (remote-actor.ts profileUrl), never
-// from Fedify's object (`url` is not in FEDIFY_MEMBERS), and chosen as Mastodon 4.7.5 chooses it: one candidate by
-// the mimeType and first-string rules, then that candidate checked against the actor id's host and the stored bound;
-// an ineligible one is none, and no later candidate is tried. A remote account without one shows its actor id
-// (accounts.ts accountUrl), as Mastodon stores `url || @uri`.
+// An actor's profile URL is read from its document's literal `url` (remote-actor.ts profileUrl) and chosen as
+// Mastodon 4.7.5 chooses it; an account without one shows its actor id, as Mastodon stores `url || @uri`.
 
 type Row = (typeof urls.rows)[number];
 
 const A = "https://actor.example/users/a";
 const ORIGIN = "https://kopje.test";
 
-// The categories of docs/mastodon-deviations.md each listed row falls in: a host the URL parser reads otherwise than
-// Addressable (Kopje keeps a URL Mastodon refuses), a URL it does not parse, one past PROFILE_URL_LIMIT serialized,
-// and a value on which Mastodon raises (and stores no account).
+// The categories of docs/mastodon-deviations.md each listed row falls in.
 function differenceOf(row: Row, kopje: string | null): string | null {
   const mastodon = row.mastodon as { url?: string | null; raises?: string };
   if (mastodon.raises !== undefined) {
@@ -51,8 +46,7 @@ function differenceOf(row: Row, kopje: string | null): string | null {
 }
 
 describe("the candidate Mastodon 4.7.5 chooses (#1734)", () => {
-  // AU1: test/fixtures/profile-url/urls.json is ProcessAccountService#url as the 4.7.5 image runs it (capture.rb). Each
-  // row agrees, as the URL parser serializes Mastodon's URL, or is a listed difference of the kind it names.
+  // test/fixtures/profile-url/urls.json is ProcessAccountService#url as the 4.7.5 image runs it (capture.rb).
   it("keeps Mastodon's URL for each form, or the listed difference", () => {
     expect([urls.ruby, urls.addressable]).toEqual(["4.0.9", "2.9.2"]);
     const differences: unknown[] = [];
@@ -75,8 +69,6 @@ describe("the candidate Mastodon 4.7.5 chooses (#1734)", () => {
     expect(kept.map((row) => row.value)).toEqual(["https://act\tor.example/@a"]);
   });
 
-  // §3 G5's forms: the first candidate on another host is none, and no later one on the actor's host is taken; a
-  // non-HTML Link before an HTML one is passed over.
   it("never takes a later candidate once the chosen one is refused", () => {
     const id = new URL(A);
     const html = (href: string) => ({ type: "Link", mimeType: "text/html", href });
@@ -93,8 +85,7 @@ describe("the candidate Mastodon 4.7.5 chooses (#1734)", () => {
     expect(profileUrl("https://actor.example/@a", new URL("https://actor.example./users/a"))).toBeNull();
   });
 
-  // ID-1: the document's url never reaches Fedify, so no value of it refuses the actor (Fedify fails the whole actor on
-  // a Link whose href is a number or whose nameMap holds one, test/remote-actor-view.test.ts).
+  // ID-1: the document's url never reaches Fedify, which fails a whole actor on a Link it cannot decode.
   it("reads every form from the JSON, the actor read whole", async () => {
     for (const row of urls.rows.filter((r) => r.uri === A)) {
       const document = {
@@ -111,7 +102,6 @@ describe("the candidate Mastodon 4.7.5 chooses (#1734)", () => {
   });
 });
 
-// An HTML Link to `href`, and Links of other media types.
 const html = (href: string) => ({ type: "Link", mimeType: "text/html", href });
 const png = (href: string) => ({ type: "Link", mimeType: "image/png", href });
 const OWN = `${MASTODON}/@profile`;
@@ -137,11 +127,9 @@ const FORMS: [string, (uri: string) => unknown, string | null][] = [
   ["longest", () => `${MASTODON}/${"x".repeat(PROFILE_URL_LIMIT - MASTODON.length - 1)}`, "longest"],
 ];
 
-// The stored url a form expects, `longest` spelled out.
 const expected = (form: (typeof FORMS)[number]) =>
   form[2] === "longest" ? `${MASTODON}/${"x".repeat(PROFILE_URL_LIMIT - MASTODON.length - 1)}` : form[2];
 
-// The account's stored url and the url the API shows for it.
 async function urlOf(t: Setup, uri: string): Promise<{ stored: string | null; shown: string }> {
   const id = (await accountId(t.store, uri))!;
   const [row] = await sql<{ url: string | null }>(t.store, "SELECT url FROM accounts WHERE id = ?", id);
@@ -150,13 +138,11 @@ async function urlOf(t: Setup, uri: string): Promise<{ stored: string | null; sh
   return { stored: row!.url, shown: answer.body.url };
 }
 
-// The outcome a form expects: its stored url, and that url or the actor id shown.
 const outcome = (form: (typeof FORMS)[number], uri: string) => ({
   stored: expected(form),
   shown: expected(form) ?? uri,
 });
 
-// An Update(Person) of `actor` embedding `object`.
 const updateOf = (actor: TestActor, object: unknown) => ({
   "@context": AS,
   id: `${actor.uri}#updates/${nextId()}`,
@@ -166,7 +152,6 @@ const updateOf = (actor: TestActor, object: unknown) => ({
 });
 
 describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () => {
-  // AU1, fetched: a search resolve fetches the document (federation/resolve.ts fetchActor).
   it("stores the chosen URL of a fetched actor, and shows the actor id without one", async () => {
     const t = await setup();
     for (const form of FORMS) {
@@ -185,7 +170,6 @@ describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () =
     }
   }, 60_000);
 
-  // AU1, embedded: an Update(Person) embedding the actor (inbound.ts readEmbeddedActor), live and at replay.
   it("stores the chosen URL of an embedded actor, live and replayed", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -203,7 +187,6 @@ describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () =
       expect(stored?.display_name, form[0]).toBe(form[0]);
       expect(await urlOf(t, bob.uri), form[0]).toEqual(outcome(form, bob.uri));
     }
-    // A spooled request's replay reads the embedded actor as live.
     for (const form of [FORMS[0]!, FORMS[2]!]) {
       const update = updateOf(bob, { ...bob.document, url: form[1](bob.uri) });
       const init = await signedInit(bob, "/inbox", update);
@@ -224,8 +207,6 @@ describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () =
     }
   }, 60_000);
 
-  // AU2: the key's document fetched for a signature (its keys a day old) is stored as any fetched one, and replaces a
-  // URL an earlier release stored on another host; a later document without an eligible URL leaves none.
   it("replaces a stored URL at the next store of a fetched document", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -251,9 +232,6 @@ describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () =
     expect(await urlOf(t, bob.uri)).toEqual({ stored: null, shown: bob.uri });
   });
 
-  // AU2: an actor whose url Fedify cannot decode (which refused it whole while Fedify read the url) is stored, and its
-  // key verifies its signatures; another key's signature, an Update embedding another actor, and a suspended actor's
-  // Update change nothing.
   it("verifies such an actor's signature by its key alone, and applies only its own document", async () => {
     const t = await setup();
     const unreadable = { type: "Link", href: `${MASTODON}/@erin`, nameMap: { en: 5 } };
@@ -264,13 +242,12 @@ describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () =
     expect(await accountId(t.store, erin.uri)).toBeUndefined();
     expect(await t.post(erin, { ...follow, object: DAVE_URI })).toBe(202);
     expect(await urlOf(t, erin.uri)).toEqual({ stored: `${MASTODON}/@erin`, shown: `${MASTODON}/@erin` });
-    // mallory's Update embedding erin's document under erin's id applies to neither.
     await followed(t, mallory);
     const forged = updateOf(mallory, { ...erin.document, url: `${MASTODON}/@forged` });
     expect(await t.post(mallory, forged)).toBe(202);
     expect(await urlOf(t, erin.uri)).toEqual({ stored: `${MASTODON}/@erin`, shown: `${MASTODON}/@erin` });
     expect((await urlOf(t, mallory.uri)).stored).toBe(`${MASTODON}/@mallory`);
-    // Suspended, erin's Update changes no profile (R38): the url stays.
+    // R38: suspended, erin's Update changes no profile.
     const id = (await accountId(t.store, erin.uri))!;
     await runInDurableObject(t.store, (_instance, state) =>
       state.storage.transactionSync(() => suspendRemote(new Db(state.storage.sql), id, null, NOW)),
@@ -280,11 +257,8 @@ describe("each path that stores an actor's document (#1734, ID-1, HTML-3)", () =
   });
 });
 
-// #1734: what Mastodon's url_for gives such an account (`url || @uri`) wherever an account's url is shown; the account
-// entity, mentions, link cards and notification fallbacks have their own tests (account-answer-bytes, link-cards,
-// notification-fallback).
+// Mastodon's url_for gives such an account `url || @uri` wherever an account's url is shown.
 describe("a remote account without a profile URL, wherever its url is shown (#1734)", () => {
-  // Without a usable url: none, an imported empty or non-http(s) one, or one past PROFILE_URL_LIMIT once serialized.
   it("is linked by its actor id in the account, announcements, a report's target page and its tagged page", async () => {
     const h = await announcementHarness(["alice"]);
     const carol = await remoteAccount(h.store, "carol");
