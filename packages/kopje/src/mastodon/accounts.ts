@@ -61,12 +61,10 @@ import { pageQuery, pageResponse, unlimitedResponse } from "./pagination";
 import { limitParam, mediaTypeOf, offsetParam, type Params, parseBoolean, readParams } from "./params";
 import { MAX_SEARCH_OFFSET, resolveQuery, searchParams } from "./search";
 
-// /api/v1/accounts: credentials, lookup, search, relationships, follow, follower lists, notes and endorsements.
-
 export const verifyCredentials: ApiHandler = withParams(async (c, deps, p) => {
   // allow_nonfunctional (Mastodon 5.0) lets an app read a user who cannot use the API yet; every user AUTH-2 lets
-  // through is functional (domain/accounts.ts CredentialState), so a well-formed value changes nothing. An app token without a user is
-  // refused 422 either way, as Mastodon refuses it.
+  // through is functional (domain/accounts.ts CredentialState), so a well-formed value changes nothing. An app token
+  // without a user is refused 422 either way, as Mastodon refuses it.
   void p.get("allow_nonfunctional");
   const credential = userCredential(c, deps);
   const account = authorized(
@@ -77,23 +75,19 @@ export const verifyCredentials: ApiHandler = withParams(async (c, deps, p) => {
 
 const VISIBILITIES: readonly string[] = ["public", "unlisted", "private", "direct"];
 const LANGUAGE = /^[a-z]{2,3}$/;
-// ActiveModel's inclusion error on `attribute`.
 function notIncluded(attribute: string): Problem {
   return { attribute, type: "inclusion", description: "is not included in the list" };
 }
 
-// ActiveModel's too_long error on `attribute`.
 function tooLong(attribute: string, maximum: number): Problem {
   return { attribute, type: "too_long", description: `is too long (maximum is ${maximum} characters)` };
 }
 
-// The validation problems of a form's avatar and header files (profileFiles), by image.
 export type ImageProblems = Readonly<Record<ProfileImage, readonly Problem[]>>;
 
 const NO_IMAGE_PROBLEMS: ImageProblems = { avatar: [], header: [] };
 
-// The changes both update_credentials and the profile update ask for (Mastodon's account_params), and the validation
-// problems with them, as Mastodon validates them: Account::Avatar's (the file's, then its description's) and
+// Mastodon's account_params, validated in Mastodon's order: Account::Avatar's (the file's, then its description's) and
 // Account::Header's, Account::AttributionDomains', then the display name's, the note's and the fields'
 // (app/models/account.rb:33-50, 131-134).
 function accountChanges(p: Params, images: ImageProblems): { changes: CredentialChanges; problems: Problem[] } {
@@ -191,10 +185,8 @@ function accountChanges(p: Params, images: ImageProblems): { changes: Credential
   return { changes, problems };
 }
 
-// The changes update_credentials asks for: accountChanges and its source[...] (Mastodon's user_params), with their
-// validation problems, the form's image files' (profileFiles) among them. Shared by the API and the settings page
-// (app/web.tsx), which posts the same names. Avatar and header come through the media pipeline on the settings page
-// only.
+// accountChanges and its source[...] (Mastodon's user_params). Shared by the API and the settings page (app/web.tsx),
+// which posts the same names.
 export function credentialChanges(
   p: Params,
   images: ImageProblems = NO_IMAGE_PROBLEMS,
@@ -228,8 +220,8 @@ export function credentialChanges(
   return { changes, problems };
 }
 
-// The changes the profile update asks for (Api::V1::ProfilesController#account_params): accountChanges and the display
-// settings, which only it sets. source[...] is neither read nor validated, as there.
+// Api::V1::ProfilesController#account_params: accountChanges and the display settings, which only it sets. source[...]
+// is neither read nor validated, as there.
 function profileChanges(p: Params, images: ImageProblems): { changes: CredentialChanges; problems: Problem[] } {
   const { changes, problems } = accountChanges(p, images);
   changes.showFeatured = parseBoolean(p.get("show_featured"));
@@ -332,13 +324,12 @@ export async function profileFiles(
   return { images, problems };
 }
 
-// A base error, as an unsaved Account answers an expired upload.
+// As an unsaved Account answers an expired upload.
 export const UPLOAD_EXPIRED: Problem = { attribute: "base", type: "invalid", description: "The upload expired" };
 
-// Each image through the upload pipeline (mastodon/media.ts storeProfileImage), in turn, its bytes read only then; the
-// uploads made so far are passed to `owned` as they complete, so the caller can discard them if the request fails. A
-// validation failure is its problems: the content type's as profileFiles reports it, the pixel limit as the image's
-// invalid, an expired upload as UPLOAD_EXPIRED.
+// Each image in turn, its bytes read only then; the uploads made so far are passed to `owned` as they complete, so the
+// caller can discard them if the request fails. A validation failure is its problems: the content type's as
+// profileFiles reports it, the pixel limit as the image's invalid, an expired upload as UPLOAD_EXPIRED.
 export async function storeProfileImages(
   c: UploadContext,
   deps: ApiDeps,
@@ -375,10 +366,10 @@ function profileFailure(kind: ProfileImage, failure: Failure): Failure | Problem
   }
 }
 
-// PATCH /api/v1/accounts/update_credentials and PATCH or PUT /api/v1/profile: `changesOf` takes the changes from the
-// parameters, `call` applies them and presents the account. A multipart body may carry the avatar and header files, so
-// its token is checked before the body is read (an invalid or under-scoped token reads no 17.9 MB body); text, then
-// images, are validated before anything is reserved, and the Store applies everything in one transaction.
+// `changesOf` takes the changes from the parameters, `call` applies them and presents the account. A multipart body may
+// carry the avatar and header files, so its token is checked before the body is read (an invalid or under-scoped token
+// reads no 17.9 MB body); text, then images, are validated before anything is reserved, and the Store applies
+// everything in one transaction.
 function credentialsUpdate<A>(
   changesOf: (p: Params, images: ImageProblems) => { changes: CredentialChanges; problems: Problem[] },
   call: (
@@ -434,7 +425,6 @@ function credentialsUpdate<A>(
       }
       committed = true;
       if (owned.length > 0) {
-        // The replaced images' uploads go with the sweep.
         sweepSoon(c, deps);
       }
       if (result.accepting) {
@@ -451,18 +441,16 @@ function credentialsUpdate<A>(
 
 export const updateCredentials = credentialsUpdate(credentialChanges, (s, b, input) => s.updateCredentials(b, input));
 
-// The profile update, answered with the Profile (REST::ProfileSerializer).
+// REST::ProfileSerializer.
 export const updateProfile = credentialsUpdate(profileChanges, (s, b, input) => s.updateProfile(b, input));
 
-// GET /api/v1/profile.
 export const getProfile: ApiHandler = async (c, deps) => {
   const credential = userCredential(c, deps);
   const profile = authorized(await storeCall(c, deps, (s, b) => s.profile(b, { credential, present: present(c) })));
   return profile === null ? recordNotFound() : c.json(profile);
 };
 
-// DELETE /api/v1/profile/avatar and /api/v1/profile/header: the account shows the default image again and other
-// servers receive the Update; the removed image's files go with the sweep after the response.
+// Other servers receive the Update; the removed image's files go with the sweep after the response.
 function removeProfileImage(kind: ProfileImage): ApiHandler {
   return async (c, deps) => {
     const credential = userCredential(c, deps);
@@ -492,8 +480,8 @@ export const getAccount: ApiHandler = async (c, deps) => {
   return account === null ? recordNotFound() : c.json(account);
 };
 
-// GET /api/v1/accounts?id[]= (AccountsController#index): the accounts getAccount would show, in one read. More than
-// DEFAULT_ACCOUNTS_LIMIT distinct ids raise Mastodon::ValidationError, which answers 422 with the class's name.
+// More than DEFAULT_ACCOUNTS_LIMIT distinct ids raise Mastodon::ValidationError, which answers 422 with the class's
+// name.
 export const getAccounts: ApiHandler = withParams(async (c, deps, p) => {
   const ids = [...new Set(p.getAll("id"))];
   if (ids.length > MAX_ACCOUNTS_BY_ID) {
@@ -505,9 +493,9 @@ export const getAccounts: ApiHandler = withParams(async (c, deps, p) => {
   );
 });
 
-// POST /api/v1/accounts (AccountsController#create): Kopje has no open registration, so it answers as Mastodon does
-// with registrations closed, after Mastodon's checks in their order: the token (doorkeeper_authorize! :write,
-// :'write:accounts'), then an app token (require_client_credentials!), then check_enabled_registrations's `forbidden`.
+// Kopje has no open registration, so it answers as Mastodon does with registrations closed, after Mastodon's checks in
+// their order: the token (doorkeeper_authorize! :write, :'write:accounts'), then an app token
+// (require_client_credentials!), then check_enabled_registrations's `forbidden`.
 export const register: ApiHandler = async (c, deps) => {
   const value = tokenCredential(c, deps);
   const viewer = authorized(await storeCall(c, deps, (s, b) => s.checkCredential(b, value)));
@@ -520,8 +508,7 @@ export const register: ApiHandler = async (c, deps) => {
   return mastodonError(403, "Forbidden");
 };
 
-// acct (Rails' params[:acct], the last value the query gives) is "user" or "user@domain"; the instance's own host means
-// a local account.
+// acct (Rails' params[:acct], the last value the query gives); the instance's own host means a local account.
 export const lookupAccount: ApiHandler = async (c, deps) => {
   // ResolveAccountService: stripped as Ruby strips (rubyStrip), then one leading @ dropped.
   const acct = rubyStrip(c.req.queries("acct")?.at(-1) ?? "").replace(/^@/, "");
@@ -637,13 +624,11 @@ export const unfollow: ApiHandler = async (c, deps) => {
   return relationshipResponse(c, authorized(await storeCall(c, deps, (s, b) => s.unfollow(b, input))));
 };
 
-// POST /api/v1/accounts/:id/remove_from_followers (RemoveFromFollowersService).
 export const removeFromFollowers: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), target: c.req.param("id") ?? "", now: deps.now() };
   return relationshipResponse(c, authorized(await storeCall(c, deps, (s, b) => s.removeFromFollowers(b, input))));
 };
 
-// POST /api/v1/accounts/:id/note (Accounts::NotesController): the viewer's private note, `comment`.
 export const note: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     credential: userCredential(c, deps),
@@ -655,7 +640,6 @@ export const note: ApiHandler = withParams(async (c, deps, p) => {
   return result.status === "invalid" ? validationFailed(result.errors) : relationshipResponse(c, result);
 });
 
-// POST /api/v1/accounts/:id/endorse and /pin, /unendorse and /unpin (Accounts::EndorsementsController).
 export const endorse: ApiHandler = async (c, deps) => {
   const input = { credential: userCredential(c, deps), target: c.req.param("id") ?? "", now: deps.now() };
   const result = authorized(await storeCall(c, deps, (s, b) => s.endorse(b, input)));
@@ -667,9 +651,8 @@ export const unendorse: ApiHandler = async (c, deps) => {
   return relationshipResponse(c, authorized(await storeCall(c, deps, (s, b) => s.unendorse(b, input))));
 };
 
-// GET /api/v1/endorsements (EndorsementsController): the viewer's, 40 by default and at most 80 with Link headers, or
-// every one at once with limit=0, without them. Kopje's limit=0 answer stops at MAX_ENDORSEMENTS_ANSWERED and
-// ANSWER_BYTES (8 MiB, RES-3); one cut by the bytes links next to the rest (unlimitedResponse).
+// Every one at once with limit=0, without Link headers. Kopje's limit=0 answer stops at MAX_ENDORSEMENTS_ANSWERED and
+// ANSWER_BYTES (RES-3); one cut by the bytes links next to the rest (unlimitedResponse).
 export const endorsements: ApiHandler = withParams(async (c, deps, p) => {
   const query = pageQuery(p);
   const page = p.get("limit") === "0" ? null : query;
@@ -678,10 +661,9 @@ export const endorsements: ApiHandler = withParams(async (c, deps, p) => {
   return page === null ? unlimitedResponse(c, result) : pageResponse(c, result, page.limit);
 });
 
-// GET /api/v1/directory (Api::V1::DirectoriesController#show, domain/directory.ts). Parameters as Mastodon reads them:
-// `order` new or active (the default; Kopje reads any other value as active, where Mastodon fails), `local` as a
-// Rails boolean, `offset` (a negative or unreadable one is 0), and `limit` as limit_param (the absolute value, at
-// most 80; 0 or an unreadable one answers no accounts).
+// Api::V1::DirectoriesController#show: `order` new or active (the default; Kopje reads any other value as active, where
+// Mastodon fails), `local` as a Rails boolean, `offset` (a negative or unreadable one is 0), and `limit` as limit_param
+// (the absolute value, at most 80; 0 or an unreadable one answers no accounts).
 export const directory: ApiHandler = withParams(async (c, deps, p) => {
   const credential = optionalTokenCredential(c, deps);
   const input = {
@@ -697,7 +679,6 @@ export const directory: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(accounts);
 });
 
-// GET /api/v1/accounts/:id/endorsements (Accounts::EndorsementsController#index): public.
 export const accountEndorsements: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p);
   const input = {
@@ -737,7 +718,7 @@ function followList(direction: "followers" | "following"): ApiHandler {
 export const followers = followList("followers");
 export const following = followList("following");
 
-// /api/v1/follow_requests: the viewer's pending followers, and the decision on one of them (VIS-9).
+// VIS-9.
 export const followRequests: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p);
   const credential = userCredential(c, deps);

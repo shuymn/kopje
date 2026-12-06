@@ -63,7 +63,7 @@ const OBJECT_INDEX = /^-?\d+\]$/;
 // A key Rails' strong parameters read as an index of nested attributes (Parameters.nested_attribute?).
 const INDEX = /^-?\d+$/;
 
-// The value objects(name, { files }) reads for a listed field sent as a file part: presence only, never the file.
+// Presence only, never the file.
 export const SENT_FILE = "(file)";
 
 // `files`: fields of the objects whose file parts are read, as SENT_FILE, at their place in the body. `nulls:
@@ -82,9 +82,9 @@ function integerText([, text, json]: ParamEntry): string {
   return typeof json === "number" ? String(rubyNumberToI(json)) : text;
 }
 
-// The entry Rails' `params[name]` holds: the last of `name` (Rack assigns a repeated plain name, so the last wins),
-// which is the query's for a top-level key the query sent, else the body's (withQuery). Read without the accessors,
-// which the parameter conformance check counts as the handler's reads.
+// Rails' `params[name]`: the last of `name` (Rack assigns a repeated plain name, so the last wins), which is the
+// query's for a top-level key the query sent (withQuery). Read without the accessors, which the parameter conformance
+// check counts as the handler's reads.
 function selected(entries: readonly ParamEntry[], name: string): ParamEntry | undefined {
   return entries.findLast(([key]) => key === name);
 }
@@ -95,7 +95,6 @@ export class Params {
   constructor(
     readonly entries: readonly ParamEntry[],
     readonly files: ReadonlyMap<string, File> = new Map(),
-    // The object prefixes the parameters hold, empty JSON objects included (sentObject).
     readonly objectPrefixes: ReadonlySet<string> = new Set(),
     // The names sent as an empty array (list): JSON `[]`, or a form's `name[]` without `=`, which deep munge empties.
     readonly emptyLists: ReadonlySet<string> = new Set(),
@@ -139,19 +138,17 @@ export class Params {
     );
   }
 
-  // Rails' `params[name]` (selected): a JSON number as JSON writes it, a JSON null as blank (sentNull).
+  // A JSON number as JSON writes it, a JSON null as blank (sentNull).
   get(name: string): string | undefined {
     return selected(this.entries, name)?.[1];
   }
 
-  // Rails' `params[name]` (selected) as an integer parameter reads it (integerText).
   integer(name: string): string | undefined {
     const entry = selected(this.entries, name);
     return entry === undefined ? undefined : integerText(entry);
   }
 
-  // A declared file parameter whose effective value is a file (readParams' typed selection): then get(name) is
-  // undefined, and the other way round.
+  // A declared file parameter whose effective value is a file: then get(name) is undefined, and the other way round.
   file(name: string): File | undefined {
     return this.files.get(name);
   }
@@ -162,7 +159,7 @@ export class Params {
     return selected(this.entries, name)?.[2] === null;
   }
 
-  // Whether `name` or `name[]` was sent at all, even with no value: an explicitly empty list is not an absent one.
+  // Even with no value: an explicitly empty list is not an absent one.
   has(name: string): boolean {
     return this.entries.some(([key]) => key === name || key === `${name}[]`);
   }
@@ -246,12 +243,10 @@ export class Params {
     return values.length === 0 ? undefined : values;
   }
 
-  // Values of `name[]` and of a repeated `name`.
   getAll(name: string): string[] {
     return this.entries.filter(([key]) => key === name || key === `${name}[]`).map(([, value]) => value);
   }
 
-  // getAll, each value as integer parameters read it (integerText).
   getAllIntegers(name: string): string[] {
     return this.entries.filter(([key]) => key === name || key === `${name}[]`).map(integerText);
   }
@@ -303,20 +298,18 @@ function treeObjects(tree: RailsParam<Leaf>, { files, nulls }: ObjectOptions): R
 
 export type ParamsResult = { ok: true; params: Params } | { ok: false; status: 400 | 413 };
 
-// A refusal while parsing: past a size bound (413), or a parameter Rack or Rails refuses (400).
+// Past a size bound (413), or a parameter Rack or Rails refuses (400).
 class ParamsRefused extends Error {
   constructor(readonly status: 400 | 413) {
     super(status === 413 ? "parameters past their bound" : "parameters refused");
   }
 }
 
-// The status of a refusal thrown while reading parameters (parseBody), or undefined for any other error.
 export function refusedStatus(error: unknown): 400 | 413 | undefined {
   return error instanceof ParamsRefused ? error.status : undefined;
 }
 
-// A fresh budget of MAX_PARAM_PATHS paths and PARAM_PATH_BUDGET code units (RES-1): it refuses (413) before the key
-// that would pass either is built.
+// RES-1: refuses (413) before the key that would pass either bound is built.
 function budget(): Charge {
   let paths = 0;
   let units = 0;
@@ -329,11 +322,9 @@ function budget(): Charge {
   };
 }
 
-// A pair of a query or form body: its key as Rack nests it, and its name and value as Rails reads them (undefined
-// where the bytes are not UTF-8).
+// Its key as Rack nests it, and its name and value as Rails reads them (undefined where the bytes are not UTF-8).
 type FormPair = { rackKey: string; name: string | undefined; value: Leaf | null | undefined };
 
-// Rack's and Rails' refusals (platform/rails-params.ts) as this module's (400).
 function refusing<T>(read: () => T): T {
   try {
     return read();
@@ -342,8 +333,7 @@ function refusing<T>(read: () => T): T {
   }
 }
 
-// The pairs of a query or a urlencoded body (`pairs` refuses at a bad `%` or past Rack's limits), and the UTF-8 bytes
-// of their keys and values.
+// `pairs` refuses at a bad `%` or past Rack's limits.
 function textPairs(input: string | Uint8Array): { pairs: FormPair[]; text: number } {
   let text = 0;
   const decoded = refusing(() => pairs(input)).map(({ key, value }): FormPair => {
@@ -353,12 +343,10 @@ function textPairs(input: string | Uint8Array): { pairs: FormPair[]; text: numbe
   return { pairs: decoded, text };
 }
 
-// One source's parameters and the UTF-8 bytes of its text as sent.
 type Source = { params: Params; formText: number };
 
-// The parameters of one source's pairs, in order, as Rack and then Rails nest them, each on a budget of its own:
-// refused (400) where either refuses (Rails: a key, or the value of a key with a top-level name, that is not UTF-8),
-// and read back as form names (formParams). Each text pair is also kept as sent (Params#sent).
+// As Rack and then Rails nest them, each on a budget of its own: refused (400) where either refuses (Rails: a key, or
+// the value of a key with a top-level name, that is not UTF-8). Each text pair is also kept as sent (Params#sent).
 function formSource(input: { pairs: FormPair[]; text: number }, declared: ReadonlySet<string>): Source {
   return refusing(() => {
     const rack = new ParamHash();
@@ -421,8 +409,6 @@ function formParams(tree: ParamHash<Leaf>, declared: ReadonlySet<string>, sent: 
   return new Params(entries, files, objects, empty, tree, sent);
 }
 
-// The query of `request` as Rack and Rails read it (formSource), with the UTF-8 bytes of its pairs, or the status of
-// its refusal.
 function querySource(request: Request): Source | { status: 400 | 413 } {
   try {
     return formSource(textPairs(new URL(request.url).search.slice(1)), new Set());
@@ -435,7 +421,6 @@ function querySource(request: Request): Source | { status: 400 | 413 } {
   }
 }
 
-// The query's parameters (querySource), or the status of its refusal.
 export function readQuery(request: Request): ParamsResult {
   const query = querySource(request);
   return "params" in query ? { ok: true, params: query.params } : { ok: false, status: query.status };
@@ -445,8 +430,8 @@ export function mediaTypeOf(contentType: string | undefined): string | undefined
   return contentType?.split(";")[0]?.trim().toLowerCase();
 }
 
-// The body limit of a request: a file route's multipart body may carry its files besides the text. The rule is
-// chosen from Content-Type before any byte is read.
+// A file route's multipart body may carry its files besides the text. The rule is chosen from Content-Type before any
+// byte is read.
 export function bodyLimit(contentType: string, options: ReadOptions = {}): number {
   const limit = options.limit ?? API_BODY_LIMIT;
   const files = options.files;
@@ -455,8 +440,7 @@ export function bodyLimit(contentType: string, options: ReadOptions = {}): numbe
     : limit;
 }
 
-// The query is read first, as Rack reads it before the body; with bodyOnly its shape is still checked, but none of its
-// values is read.
+// Rack reads the query before the body; with bodyOnly its shape is still checked, but none of its values is read.
 export async function readParams(request: Request, options: ReadOptions = {}): Promise<ParamsResult> {
   const read = querySource(request);
   if (!("params" in read)) {
@@ -506,7 +490,7 @@ export async function parseBody(contentType: string, body: Uint8Array, files?: F
   return (await parseCounted(contentType, body, files)).params;
 }
 
-// parseBody, with the UTF-8 bytes of every text pair's name and value of a non-JSON body (null for JSON).
+// With the UTF-8 bytes of every text pair's name and value of a non-JSON body (null for JSON).
 async function parseCounted(
   contentType: string,
   body: Uint8Array,
@@ -536,7 +520,7 @@ async function parseCounted(
     let text = 0;
     let files = 0;
     const parts: FormPair[] = [];
-    // FormData's entries are typed as strings by the runtime types; a file part is a File.
+    // The runtime types FormData's entries as strings; a file part is a File.
     for (const [key, value] of form.entries() as Iterable<[string, Leaf]>) {
       text += typeof value === "string" ? utf8Length(key) + utf8Length(value) : 0;
       files += typeof value === "string" ? 0 : 1;
@@ -573,7 +557,6 @@ type Flattening = {
   entries: ParamEntry[];
   objects: Set<string>;
   empty: Set<string>;
-  // Charges one generated key before its string is built (budget).
   charge: Charge;
 };
 

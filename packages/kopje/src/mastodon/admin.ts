@@ -86,9 +86,8 @@ const afterGate =
 // Mastodon::NotPermittedError rescue).
 export const notAllowed = afterGate(() => mastodonError(403, NOT_ALLOWED));
 
-// A route whose before_action finds the record by id before the policy runs (set_domain_allow,
-// set_ip_block, set_email_domain_block, set_canonical_email_block): RecordNotFound, since Kopje stores no domain
-// allows, IP blocks, email domain blocks or canonical email blocks.
+// A route whose before_action finds the record by id before the policy runs (set_domain_allow, set_ip_block,
+// set_email_domain_block, set_canonical_email_block): RecordNotFound, since Kopje stores none of these.
 export const recordNotFound = afterGate(notFound);
 
 // GET /api/v1/admin/trends/{tags,statuses,links} (Api::V1::Admin::Trends::*Controller#index): past the gate, the public
@@ -111,7 +110,6 @@ function railsTrue(value: string | null | undefined): boolean {
 // cursor, in the sorted order Rails' URL helpers write them.
 const REPORT_PAGINATION_PARAMS = ["limit", "resolved", "unresolved", "account_id", "target_account_id"];
 
-// The array parameters a Link URL carries (v2's role_ids[]).
 const ARRAY_PARAMS = new Set(["role_ids"]);
 
 // An array parameter as Mastodon permits it in both forms (`name` and `name[]`) and reads it (Array(value)): every
@@ -146,8 +144,7 @@ function listUrl(c: ApiContext, path: string, names: readonly string[], p: Param
   return url.toString();
 }
 
-// The Link header of a list page: next (max_id) when there is more, prev (min_id) whenever the page has items
-// (next_path and prev_path).
+// next (max_id) when there is more, prev (min_id) whenever the page has items (next_path and prev_path).
 function listLinks(
   c: ApiContext,
   url: (cursor: Record<string, string>) => string,
@@ -174,7 +171,7 @@ function reportState(resolved: boolean, unresolved: boolean): AdminReportFilter[
   return resolved && unresolved ? "all" : resolved ? "resolved" : "unresolved";
 }
 
-// GET /api/v1/admin/reports (reports_controller.rb:92-98 next_path/prev_path); paging: listLinks and listAdminReports.
+// reports_controller.rb:92-98 next_path/prev_path.
 export const reports: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p, ADMIN_REPORTS_LIMIT, MAX_ADMIN_REPORTS_LIMIT);
   const input = {
@@ -192,13 +189,11 @@ export const reports: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(result.items);
 });
 
-// GET /api/v1/admin/reports/:id.
 export const report: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "", present: present(c) };
   return reportResponse(authorized(await storeCall(c, deps, (s, b) => s.adminReport(b, input))), c);
 };
 
-// PUT and PATCH /api/v1/admin/reports/:id: category and rule_ids[].
 export const updateReport: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     id: c.req.param("id") ?? "",
@@ -211,7 +206,6 @@ export const updateReport: ApiHandler = withParams(async (c, deps, p) => {
   return reportResponse(authorized(await storeCall(c, deps, (s, b) => s.updateAdminReport(b, input))), c);
 });
 
-// POST /api/v1/admin/reports/:id/assign_to_self, unassign, resolve and reopen.
 export function actOnReport(action: ReportAction): ApiHandler {
   return async (c, deps) => {
     const input = {
@@ -264,18 +258,18 @@ const TOO_BROAD = "search term too broad; add a filter or a longer prefix";
 
 type ParsedAccountFilter = { filter: AdminAccountFilter; names: readonly string[] } | { error: string };
 
-// The request's filter as AccountFilter reads it after each controller's translated_filter_params, with the names the
-// Link URLs carry. A parameter sent blank (railsBlank) is not sent (`value.present?`); a search attribute that is sent
-// is then read as AccountFilter reads it (`text`), and kept even when that leaves it empty: by_domain=%00 is
-// `where(domain: '')`, never no condition. v1 lists local accounts that are active
-// unless told otherwise: remote selects remote accounts (whatever local says), the last of the states sent wins, and
-// staff selects the staff. v2 has no defaults, and reads origin, status, permissions=staff and role_ids[].
+// The filter as AccountFilter reads it after each controller's translated_filter_params, with the names the Link URLs
+// carry. A parameter sent blank (railsBlank) is not sent (`value.present?`); a search attribute that is sent is then
+// read as AccountFilter reads it (`text`), and kept even when that leaves it empty: by_domain=%00 is `where(domain:
+// '')`, never no condition. v1 lists local accounts that are active unless told otherwise: remote selects remote
+// accounts (whatever local says), the last of the states sent wins, and staff selects the staff. v2 has no defaults,
+// and reads origin, status, permissions=staff and role_ids[].
 //
-// Fedilab sends v1's names to v2 (MastodonAdminService#getAccounts; its "all" sends local, remote and all five
-// states), which Mastodon's v2 ignores, listing every account. When no v2 filter name (origin, status, permissions,
-// role_ids) is sent, v2 reads them as v1 would, except that it keeps no default: exactly one of local and remote gives
-// the origin, exactly one of the five states gives the status (several give none, as Fedilab's "all" means), and staff
-// gives the staff. A deliberate difference from Mastodon, for the one client that sends these names to v2.
+// Fedilab sends v1's names to v2 (MastodonAdminService#getAccounts; its "all" sends local, remote and all five states),
+// which Mastodon's v2 ignores, listing every account. When no v2 filter name (origin, status, permissions, role_ids) is
+// sent, v2 reads them as v1 would, except that it keeps no default: exactly one of local and remote gives the origin,
+// exactly one of the five states gives the status (several give none, as Fedilab's "all" means), and staff gives the
+// staff. A deliberate difference from Mastodon, for the one client that sends these names to v2.
 function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
   const sent = (name: string) => {
     const value = p.get(name);
@@ -346,8 +340,8 @@ function accountFilter(version: 1 | 2, p: Params): ParsedAccountFilter {
   };
 }
 
-// GET /api/v1/admin/accounts and /api/v2/admin/accounts. An unknown origin or status is answered 400 after the gate
-// and before the policy (set_accounts runs before index's authorize), so to the OAuth admin only.
+// An unknown origin or status is answered 400 after the gate and before the policy (set_accounts runs before index's
+// authorize), so to the OAuth admin only.
 export function adminAccounts(version: 1 | 2): ApiHandler {
   return withParams(async (c, deps, p) => {
     const parsed = accountFilter(version, p);
@@ -387,13 +381,11 @@ function accountResponse(result: AccountAnswer, c: ApiContext): Response {
   }
 }
 
-// GET /api/v1/admin/accounts/:id.
 export const adminAccount: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "", present: present(c) };
   return accountResponse(authorized(await storeCall(c, deps, (s, b) => s.adminAccount(b, input))), c);
 };
 
-// POST /api/v1/admin/accounts/:id/{enable,unsilence,unsensitive,approve,reject}.
 export function actOnAccount(action: AdminAccountAction): ApiHandler {
   return async (c, deps) => {
     const input = {
@@ -406,11 +398,10 @@ export function actOnAccount(action: AdminAccountAction): ApiHandler {
   };
 }
 
-// POST /api/v1/admin/accounts/:account_id/action (Api::V1::Admin::AccountActionsController#create): type, report_id,
-// warning_preset_id, text and send_email_notification, as form fields (Fedilab) or JSON. A type, report_id or
+// Api::V1::Admin::AccountActionsController#create, as form fields (Fedilab) or JSON. A type, report_id or
 // warning_preset_id sent blank (railsBlank) is not sent (`present?`); text is as sent, empty when absent
 // (text_for_warning's compact.join). No email is sent: send_email_notification decides whether a local target is warned
-// (domain/admin-accounts.ts). Answers an empty object (render_empty) once the action is done.
+// (domain/admin-accounts.ts). Answers an empty object (render_empty).
 export const accountAction: ApiHandler = withParams(async (c, deps, p) => {
   const sent = (name: string) => {
     const value = p.get(name);
@@ -437,7 +428,6 @@ export const accountAction: ApiHandler = withParams(async (c, deps, p) => {
   }
 });
 
-// POST /api/v1/admin/accounts/:id/unsuspend.
 export const unsuspendAccount: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "", present: present(c) };
   return accountResponse(authorized(await storeCall(c, deps, (s, b) => s.unsuspendAdminAccount(b, input))), c);
@@ -496,8 +486,8 @@ function blockRequest(p: Params): BlockRequest {
   };
 }
 
-// GET /api/v1/admin/domain_blocks: newest first, limit 100 by default and at most 500 (LIMIT, MAX_LIMIT); Link next
-// while a page is full (records_continue?) and prev whenever it has items, carrying only limit (PAGINATION_PARAMS).
+// Newest first, limit 100 by default and at most 500 (LIMIT, MAX_LIMIT); Link next while a page is full
+// (records_continue?) and prev whenever it has items, carrying only limit (PAGINATION_PARAMS).
 export const domainBlocks: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p, DOMAIN_BLOCKS_LIMIT, MAX_DOMAIN_BLOCKS_LIMIT);
   const input = { credential: optionalCredential(c, deps), page };
@@ -510,13 +500,12 @@ export const domainBlocks: ApiHandler = withParams(async (c, deps, p) => {
   return c.json(await Promise.all(blocks.map(domainBlockEntity)));
 });
 
-// GET /api/v1/admin/domain_blocks/:id.
 export const domainBlock: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "" };
   return domainBlockResponse(authorized(await storeCall(c, deps, (s, b) => s.adminDomainBlock(b, input))), c);
 };
 
-// POST /api/v1/admin/domain_blocks: as a form (Fedilab) or JSON (Fediblockhole's add_block, __init__.py:627-649).
+// As a form (Fedilab) or JSON (Fediblockhole's add_block, __init__.py:627-649).
 export const createDomainBlock: ApiHandler = withParams(async (c, deps, p) => {
   const domain = p.get("domain");
   const input = {
@@ -527,22 +516,21 @@ export const createDomainBlock: ApiHandler = withParams(async (c, deps, p) => {
   return domainBlockResponse(authorized(await storeCall(c, deps, (s, b) => s.createAdminDomainBlock(b, input))), c);
 });
 
-// PUT and PATCH /api/v1/admin/domain_blocks/:id. Fediblockhole's update_known_block sends the whole block, its domain
-// included (__init__.py:606-624), which, as in Mastodon, does not change.
+// Fediblockhole's update_known_block sends the whole block, its domain included (__init__.py:606-624), which, as in
+// Mastodon, does not change.
 export const updateDomainBlock: ApiHandler = withParams(async (c, deps, p) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "", ...blockRequest(p) };
   return domainBlockResponse(authorized(await storeCall(c, deps, (s, b) => s.updateAdminDomainBlock(b, input))), c);
 });
 
-// DELETE /api/v1/admin/domain_blocks/:id: an empty object (render_empty).
+// render_empty.
 export const deleteDomainBlock: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps), id: c.req.param("id") ?? "" };
   const result = authorized(await storeCall(c, deps, (s, b) => s.deleteAdminDomainBlock(b, input)));
   return domainBlockResponse(result, c, {});
 };
 
-// GET /api/v1/admin/domain_allows: no allow exists without limited federation mode, so the OAuth admin's list is
-// empty. Its :id answers it 404 and its create 403 (recordNotFound, notAllowed).
+// No allow exists without limited federation mode, so the OAuth admin's list is empty.
 export const domainAllows: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps) };
   authorized(await storeCall(c, deps, (s, b) => s.adminFederationGranted(b, input)));
@@ -560,8 +548,8 @@ async function dashboardGranted(c: ApiContext, deps: ApiDeps): Promise<void> {
   authorized(await storeCall(c, deps, (s, b) => s.adminDashboardGranted(b, input)));
 }
 
-// A metric handler given the OAuth admin's parameters: dashboardGranted refuses every other caller before the body is
-// parsed (withParams), so no other caller's body, a malformed one included, is read.
+// dashboardGranted refuses every other caller before the body is parsed (withParams), so no other caller's body, a
+// malformed one included, is read.
 function dashboardParams(
   handler: (c: ApiContext, deps: ApiDeps, p: Params) => Response | Promise<Response>,
 ): ApiHandler {

@@ -37,8 +37,6 @@ import { descriptionProblem, sweepSoon, THUMBNAIL_MUST_BE_BLANK, thumbnailSent }
 import { pageQuery, pageResponse } from "./pagination";
 import { type Params, parseBoolean } from "./params";
 
-// /api/v1/statuses: posting, editing, deleting, the per-status reads, favourite, reblog and bookmark, pins and
-// conversation mutes.
 // Requests are checked here as Mastodon's controllers and validators do; the Store authorizes and decides. A post or an
 // edit whose text names an address on another host first asks the Store's mention gate, then resolves the unknown
 // addresses it answers before the write (resolvedMentions, domain/mention-addresses.ts).
@@ -59,7 +57,7 @@ function emptyToUndefined(value: string | undefined): string | undefined {
   return value === "" ? undefined : value;
 }
 
-// A parameter Mastodon reads with `present?`: undefined when absent or blank (railsBlank).
+// Read with `present?`.
 function presentParam(value: string | undefined): string | undefined {
   return value === undefined || railsBlank(value) ? undefined : value;
 }
@@ -81,10 +79,9 @@ function viewedResponse<T>(c: ApiContext, result: Viewed<T> | Acted<T>): Respons
   }
 }
 
-// quote_approval_policy as Api::InteractionPoliciesConcern reads it: public, followers or nobody; absent or blank
-// (`presence`) is
-// none (the author's default on posting, the status's own policy on an edit); anything else is null, which Mastodon
-// answers with ActiveRecord::RecordInvalid's "Record invalid".
+// As Api::InteractionPoliciesConcern reads it: absent or blank (`presence`) is none (the author's default on posting,
+// the status's own policy on an edit); anything else is null, which Mastodon answers with ActiveRecord::RecordInvalid's
+// "Record invalid".
 function quotePolicyOf(p: Params): QuotePolicyName | null | undefined {
   const raw = presentParam(p.get("quote_approval_policy"));
   return raw === undefined
@@ -106,11 +103,11 @@ type Composition = {
 // At most this many choices are read from a request (RES-1); more than MAX_OPTIONS is refused either way.
 const MAX_POLL_OPTIONS_READ = 100;
 
-// The poll of a request (poll[options][], poll[expires_in], poll[multiple], poll[hide_totals]), as Mastodon's status
-// params permit it (`poll: [:multiple, :hide_totals, :expires_in, options: []]`, statuses_controller.rb:152-157):
-// present when any permitted field was sent (PostStatusService#poll_attributes and UpdateStatusService#update_poll!
-// take a blank Hash as none), checked as Poll validates it. poll[options] is read only as a list: strong parameters
-// drop a scalar `poll[options]`, so `poll[options]=a` is no choice, and with no other field, no poll.
+// As Mastodon's status params permit it (`poll: [:multiple, :hide_totals, :expires_in, options: []]`,
+// statuses_controller.rb:152-157): present when any permitted field was sent (PostStatusService#poll_attributes and
+// UpdateStatusService#update_poll! take a blank Hash as none), checked as Poll validates it. poll[options] is read only
+// as a list: strong parameters drop a scalar `poll[options]`, so `poll[options]=a` is no choice, and with no other
+// field, no poll.
 function pollOf(p: Params): PollInput | string | undefined {
   const options = p.list("poll[options]");
   const expiresIn = p.integer("poll[expires_in]");
@@ -128,11 +125,11 @@ function pollOf(p: Params): PollInput | string | undefined {
   return isPollInput(checked) ? checked : checked.error;
 }
 
-// What POST and PUT share: text, spoiler, sensitive, language, media and a poll, with Mastodon's request validation:
-// the number of media first (PostStatusService#validate_media!'s too_many), then the text, then the poll. Which ids
-// are usable is the Store's (statuses.ts mediaToAttach), checked after these. media_ids is read only as a list: strong
-// parameters permit `media_ids: []` and drop a scalar (statuses_controller.rb:145), so `media_ids=<id>` is no media,
-// which removes an edit's media as an absent list does. An empty entry (a form's `media_ids[]=`) is no id.
+// What POST and PUT share, in Mastodon's validation order: the number of media first
+// (PostStatusService#validate_media!'s too_many), then the text, then the poll. Which ids are usable is the Store's
+// (statuses.ts mediaToAttach). media_ids is read only as a list: strong parameters drop a scalar
+// (statuses_controller.rb:145), so `media_ids=<id>` is no media, which removes an edit's media as an absent list does.
+// An empty entry (a form's `media_ids[]=`) is no id.
 function composition(p: Params): Composition | string {
   const text = p.get("status") ?? "";
   const spoilerText = p.get("spoiler_text") ?? "";
@@ -233,11 +230,10 @@ function hasRemoteAddress(text: string, spoilerText: string, quoted: boolean, ho
   );
 }
 
-// What a post's or an edit's write takes: the accounts resolved for its text's unknown addresses, the credential and
-// `now` (taken after the fetches, engineering.md; the request's own when nothing was fetched), and the request's time
-// (`requestNow`, the gate's), at which a post's schedule is judged. Without an address on another host, no gate is
-// asked. The gate's authorization failure is answered; a write refusal it answers, its `none`, or any other failure of
-// it leaves the addresses as text, and the write decides the request (503 for a refusal).
+// `now` is taken after the fetches (engineering.md; the request's own when nothing was fetched), and `requestNow` (the
+// gate's) is when a post's schedule is judged. Without an address on another host, no gate is asked. The gate's
+// authorization failure is answered; a write refusal it answers, its `none`, or any other failure of it leaves the
+// addresses as text, and the write decides the request (503 for a refusal).
 async function resolvedMentions(
   c: ApiContext,
   deps: ApiDeps,
@@ -431,15 +427,14 @@ export const editStatus: ApiHandler = withParams(async (c, deps, p) => {
     }),
   );
   const edited = authorized(result);
-  // As after a post.
   if (edited.jobsPending === true) {
     requestJobsSoon(c, deps);
   }
   return viewedResponse(c, edited);
 });
 
-// PUT and PATCH /api/v1/statuses/:id/interaction_policy (Statuses::InteractionPoliciesController#update). The policy
-// is checked in the Store, after the status is found (404) and found the viewer's own (403), as Mastodon checks it.
+// The policy is checked in the Store, after the status is found (404) and found the viewer's own (403), as Mastodon
+// checks it.
 export const updateInteractionPolicy: ApiHandler = withParams(async (c, deps, p) => {
   const quotePolicy = quotePolicyOf(p);
   const credential = userCredential(c, deps);
@@ -530,10 +525,8 @@ export const getStatus: ApiHandler = async (c, deps) => {
   return viewedResponse(c, authorized(result));
 };
 
-// GET /api/v1/statuses?id[]= (StatusesController#index): the statuses getStatus would show, in one read. More than
-// MAX_STATUSES_BY_ID distinct ids raise Mastodon::ValidationError, which answers 422 with the class's name. id is read
-// only as a list: strong parameters permit `id: []` and drop a scalar (statuses_controller.rb:129-131), so `id=<id>`
-// asks for no status and answers [].
+// More than MAX_STATUSES_BY_ID distinct ids raise Mastodon::ValidationError, which answers 422 with the class's name.
+// id is read only as a list: strong parameters drop a scalar (statuses_controller.rb:129-131), so `id=<id>` answers [].
 export const getStatuses: ApiHandler = withParams(async (c, deps, p) => {
   const ids = [...new Set(p.list("id") ?? [])];
   if (ids.length > MAX_STATUSES_BY_ID) {
@@ -549,11 +542,10 @@ export const getStatuses: ApiHandler = withParams(async (c, deps, p) => {
 // Seconds a client waits before polling a refresh again (AsyncRefreshesConcern#add_async_refresh_header's retry).
 const REFRESH_RETRY_SECONDS = 3;
 
-// GET /api/v1/statuses/:id/context (ContextsController#show): the context, and while a refresh of the status's
-// replies runs, Mastodon-Async-Refresh naming it to every reader. A signed-in reader's read of a status the read finds
-// due starts one (domain/reply-walks.ts startRepliesRefresh) in a write call of its own, so that the context is served
-// while the Store refuses writes: none is made while the env is in maintenance, a Store refusing the write answers
-// without a header, and after a start the job rounds are asked for.
+// While a refresh of the status's replies runs, Mastodon-Async-Refresh names it to every reader. A signed-in reader's
+// read of a status found due starts one (domain/reply-walks.ts startRepliesRefresh) in a write call of its own, so the
+// context is served while the Store refuses writes: none is made while the env is in maintenance, a Store refusing the
+// write answers without a header, and after a start the job rounds are asked for.
 export const statusContext: ApiHandler = async (c, deps) => {
   const credential = optionalCredential(c, deps);
   const id = statusId(c);
@@ -639,7 +631,6 @@ export const unreblog: ApiHandler = async (c, deps) => {
   }
   return viewedResponse(c, result);
 };
-// Pins (Statuses::PinsController) and conversation mutes (Statuses::MutesController).
 export const pin = action("pin");
 export const unpin = action("unpin");
 export const muteConversation = action("muteConversation");
@@ -678,10 +669,8 @@ function interactors(kind: "favourited_by" | "reblogged_by"): ApiHandler {
   });
 }
 
-// GET /api/v1/statuses/:id/quotes (Statuses::QuotesController#index): a token with read:statuses, an app token read as
-// anonymous (Mastodon requires no user here); limit 20 by default, at most 40. The Link
-// header's bounds are the page's window (statusQuotes), so next is offered whenever the window was full, also for a
-// page the rule emptied.
+// An app token reads as anonymous (Mastodon requires no user here). The Link header's bounds are the page's window
+// (statusQuotes), so next is offered whenever the window was full, also for a page the rule emptied.
 export const statusQuotes: ApiHandler = withParams(async (c, deps, p) => {
   const page = pageQuery(p, 20, 40);
   const credential = optionalCredential(c, deps);
@@ -700,9 +689,8 @@ export const statusQuotes: ApiHandler = withParams(async (c, deps, p) => {
 // its preparation and its recording (a QuoteRequest answered meanwhile), which a client cannot cause in a loop.
 const REVOKE_ROUNDS = 3;
 
-// POST /api/v1/statuses/:id/quotes/:quoting_status_id/revoke (QuotesController#revoke). The stamp Delete is LD-signed
-// here, once, with the author's key, before the Store records it with the revoke in one transaction, which first
-// checks the quote still holds the authorization signed for (statuses.ts revokeQuote).
+// The stamp Delete is LD-signed here, once, with the author's key, before the Store records it with the revoke in one
+// transaction, which first checks the quote still holds the authorization signed for (statuses.ts revokeQuote).
 export const revokeQuote: ApiHandler = async (c, deps) => {
   const credential = userCredential(c, deps);
   const target = { id: statusId(c), quotingId: c.req.param("quoting_status_id") ?? "" };

@@ -16,47 +16,39 @@ import {
 } from "../platform/media-transcoder";
 import type { StoreStub } from "../platform/store-client";
 
-// The activation probe of the media processor's normalize@standard-4 profile (#1828 design 4.15; the PR4 plan's
-// "Probe outcomes"), shared by the probe round (jobs/media-jobs.ts) and the probe command (app/admin.ts), and the
-// container control both it and an upload's work drive (media-processor.ts).
+// The activation probe of the media processor's normalize@standard-4 profile, shared by the probe round
+// (jobs/media-jobs.ts) and the probe command (app/admin.ts), and the container control both it and an upload's work
+// drive (media-processor.ts).
 
-// The container of one unit of work, as the Durable Object drives it: started and ready by `by` (null: not ready,
-// `wrong` when it answered readiness with a status the server never gives, `incompatible` when its /healthz names
-// another protocol or none, which a probe takes as the build's), the
-// adapter (media-processor.ts normalize), and the stop, true once confirmed (destroy() answered and it no longer runs).
+// Started and ready by `by` (null: not ready, `wrong` when it answered readiness with a status the server never gives,
+// `incompatible` when its /healthz names another protocol or none, which a probe takes as the build's), the adapter
+// (media-processor.ts normalize), and the stop, true once confirmed (destroy() answered and it no longer runs).
 export type ContainerControl = {
   ready: (by: number) => Promise<Fetcher | "wrong" | "incompatible" | null>;
   normalize: (port: Fetcher, job: NormalizeJob) => Promise<NormalizeResult>;
   stop: () => Promise<boolean>;
 };
 
-// The PNG's dimensions from its IHDR, which verifyStill has walked.
+// verifyStill has walked the IHDR.
 export function pngSize(png: Uint8Array): Size {
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
-// ---- The activation probe of normalize@standard-4 (design 4.15; the PR4 plan's "Probe outcomes")
+// ---- The activation probe of normalize@standard-4
 
 // A probe answers `fail` only on positive evidence that the build is wrong, and `no-verdict` on anything else (an
-// existing pass kept, health unchanged). The evidence, exhaustively: /healthz answered 404 (a build without the server)
-// or 405, or a complete reply without this protocol's version (media-processor.ts NORMALIZE_PROTOCOL); a route of the
-// protocol answered 404, or its method 405 (TranscoderUnavailable `evidence`, judged by the status); a 200 that breaks
-// the reply's contract (its headers, kind or length, a body longer than declared among it); output bytes the verifier
-// refuses as it receives them, or a complete file whose declared duration disagrees with it; a still verifyStill
-// refuses; Images refusing that verified still as input (stillEncodes `refused`). Every other answer (any code the
-// server answers, envelope, encode_failed, internal, truncated and no_output among them; a video answered without a
-// still; busy, a timeout, a lost connection, a readiness body that could not be read, a body cut short or one whose
-// source failed before the verifier refused it; Images' own output failing its checks) says nothing of the build. An
-// ordinary upload keeps A5: its input's failures are its outcome (jobs/media-jobs.ts).
+// existing pass kept, health unchanged); the evidence is listed in docs/media-processor.md's outcome table and judged
+// by TranscoderUnavailable `evidence`, the verifier, verifyStill and stillEncodes `refused`. An ordinary upload keeps
+// A5: its input's failures are its outcome (jobs/media-jobs.ts).
 
 // The packaged clip's envelope (container/probe.mp4: 192x144 H.264 at 15 fps for 2 s, with AAC): planVideo's estimate
 // (container/server/plan.go) is 1500 + 192·144·30·1.0/1e6 + 192·144·30·21/1e6 + 2·40 = 1,598.25 ms, which fits
 // estimateSafety (0.7) of an encode time of 2,284 ms and no less (plan_test.go TestProbeClipEnvelope holds the two
 // equal).
 export const PROBE_ENVELOPE_MS = 2_284;
-// The clip's way in before the encode (its 23,696-byte body received, then ffprobe twice): not in plan.go's arithmetic, so a
-// starting value that the den-test runs measure, as T_FINISH (Kopje-Input-Ms and Kopje-Probe-Ms).
+// The clip's way in before the encode (its 23,696-byte body received, then ffprobe twice): not in plan.go's arithmetic,
+// so a starting value that the den-test runs measure, as T_FINISH (Kopje-Input-Ms and Kopje-Probe-Ms).
 const PROBE_STAGES_MS = 1_000;
 // The probe's still reserve: room for contention, within G13's 5 s and server's still_ms < work_ms.
 const PROBE_STILL_MS = 5_000;
@@ -67,11 +59,9 @@ export const PROBE_FLOOR_MS = 2 * (PROBE_ENVELOPE_MS + PROBE_STAGES_MS);
 // the container's owner has confirmed its stop (probeFinish).
 export type ProbeStage = ProbeVerdict | { outcome: "still"; png: Uint8Array };
 
-// The container work of one probe (on the profile's object, its single owner, media-processor.ts), on the probe's copy
-// of the clip at `key`, read once: the container ready, normalize with the work deadline (sent only with
-// PROBE_FLOOR_MS left), the output through the verifier held to the declared duration, and the still through
-// verifyStill. It never stops the container: the owner does, outside this work, so a late answer here touches no later
-// probe's container.
+// On the profile's object, its single owner (media-processor.ts), on the probe's copy of the clip at `key`, read once.
+// The work deadline is sent only with PROBE_FLOOR_MS left. It never stops the container: the owner does, outside this
+// work, so a late answer here touches no later probe's container.
 export async function probeWork(
   deps: Pick<ContainerControl, "ready" | "normalize"> & { bucket: Pick<R2Bucket, "get">; now: () => number },
   key: string,
@@ -136,9 +126,8 @@ export async function probeWork(
   }
 }
 
-// The probe's output through avVerifier by one reader: each chunk counted against `length` before the verifier takes
-// it, so a body longer than declared is refused (length) at its first extra byte; a refusal of the bytes received ends
-// the read as soon as the verifier makes it. Either way the source is cancelled, without waiting for its end.
+// Each chunk is counted against `length` before the verifier takes it, so a body longer than declared is refused at its
+// first extra byte. Either way the source is cancelled, without waiting for its end.
 async function readOutput(
   file: ReadableStream<Uint8Array>,
   type: AvType,
@@ -187,9 +176,8 @@ async function readOutput(
   }
 }
 
-// The probe's verdict once its container work settled and its owner tried the stop (`stopped`): the verified still
-// through Images (stillEncodes) by `deadline`, only after a confirmed stop. `pass` with imagesVerified false when Images
-// answered 9422.
+// The verified still goes through Images only after a confirmed stop (`stopped`). `pass` with imagesVerified false when
+// Images answered 9422.
 export async function probeFinish(
   stage: ProbeStage,
   stopped: boolean,
@@ -211,11 +199,9 @@ export async function probeFinish(
   }
 }
 
-// The verdict of a `still@standard-1` probe, one classifier for every prober (the probe command's still check and the
-// media rebuild's probe, mastodon/media-rebuild-av.ts), from the container's answer (`out`) and, for a still
-// verifyStill accepted, Images' answer on it (imagesVerdict): `fail` on the container's evidence of the build
-// (StillOutcome `evidence`) or a PNG verifyStill refuses, no-verdict for every other failure of the container (its
-// refusal of the clip among them); the `still` stage, its PNG, when the still is verified and Images is to be asked.
+// One classifier for every prober (the probe command's still check and the media rebuild's probe): `fail` on the
+// container's evidence of the build (StillOutcome `evidence`) or a PNG verifyStill refuses, no-verdict for every other
+// failure of the container; the `still` stage when the still is verified and Images is to be asked.
 export function stillProbeVerdict(out: StillOutcome): ProbeStage {
   if (!out.ok) {
     return { outcome: out.evidence !== undefined ? "fail" : "no-verdict", reason: out.failure };
@@ -239,14 +225,12 @@ type ProbeStore = Pick<StoreStub, "claimMediaProbe" | "recordMediaProbeResult">;
 
 // The probes run on an HTTP request (the CLI's) as well as in the cron, where no alarm or cron limit bounds them, so
 // the request has one deadline, PROBE_ROUTE_MS from its arrival (app/admin.ts, before the credential is checked), and
-// each of its steps ends at the earlier of that deadline and its own bound (probeSteps): reading the request body at
-// most PROBE_BODY_MS, a Store call (the credential check, the claim, the record) at most
-// PROBE_STORE_MS, the still check's Images at most what is left of STILL_CHECK_MS, the clip's
-// copy put or delete in R2 at most PROBE_COPY_MS (a copy whose delete never answers is the orphan pass's; one whose put
-// answers late is deleted then), and the call to the probe object at most its own deadline and destroy
-// (media-processor.ts PROBE_MS, 210 s, and DESTROY_MS, 30 s) plus 5 s for its way there and back, PROBE_CALL_MS. The
-// bounds add up to the deadline, 290 s: 10 s under the 300 s the CLI's fetch (Node's Undici, headersTimeout) waits for
-// the response's headers.
+// each step ends at the earlier of that deadline and its own bound (probeSteps): PROBE_BODY_MS, PROBE_STORE_MS per
+// Store call, what is left of STILL_CHECK_MS for the still check's Images, PROBE_COPY_MS for the copy's put or delete
+// (a copy whose delete never answers is the orphan pass's; one whose put answers late is deleted then), and
+// PROBE_CALL_MS for the probe object (media-processor.ts PROBE_MS and DESTROY_MS plus 5 s there and back). The bounds
+// add up to 290 s: 10 s under the 300 s the CLI's fetch (Node's Undici, headersTimeout) waits for the response's
+// headers.
 export const PROBE_COPY_MS = 5_000;
 export const PROBE_CALL_MS = 245_000;
 export const PROBE_STORE_MS = 10_000;
@@ -263,12 +247,11 @@ type Wait = (ms: number) => Promise<void>;
 const timerWait: Wait = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 export const OVER: unique symbol = Symbol("over");
 
-// The steps of one probe request, each started by `start` only before `end` and ending at its cut, the earlier of `end`
-// and its start plus its own bound `ms`: its value, or OVER when the cut passes first or it settles, answering or
-// rejecting, at or past the cut (just past it, before the timer fires, too: so a late answer starts no later step; a
-// rejection before the cut passes on). A write the step issued may still commit after its cut (the record, under its
-// claim's fence); the request only does not take its answer. `cleanup` starts even past `end` and takes what settles
-// (the copy's delete, which may still settle, is handed to `retain`).
+// Each step is started by `start` only before `end` and ends at its cut, the earlier of `end` and its start plus `ms`:
+// its value, or OVER when the cut passes first or it settles at or past the cut (just past it, before the timer fires,
+// too: so a late answer starts no later step; a rejection before the cut passes on). A write the step issued may still
+// commit after its cut (the record, under its claim's fence). `cleanup` starts even past `end` and takes what settles
+// (the copy's delete is handed to `retain`).
 export function probeSteps(
   end: number,
   now: () => number,
@@ -304,8 +287,7 @@ export function probeSteps(
 }
 type Step = ReturnType<typeof probeSteps>;
 
-// The probe copy's put of `input` at `key`, bounded: false when it did not answer in time, and the copy it may still
-// make is deleted once it does.
+// false when it did not answer in time; the copy it may still make is deleted once it does.
 async function putCopy(
   step: Step,
   bucket: Pick<R2Bucket, "put" | "delete">,
@@ -328,7 +310,7 @@ async function putCopy(
   return false;
 }
 
-// The probe copy's delete, bounded; one that fails or does not answer is left to the orphan pass.
+// One that fails or does not answer is left to the orphan pass.
 async function dropCopy(step: Step, bucket: Pick<R2Bucket, "delete">, key: string): Promise<void> {
   try {
     if ((await step(() => bucket.delete(key), PROBE_COPY_MS, { cleanup: true })) === OVER) {
@@ -358,19 +340,18 @@ type ProbeDeps = {
   wait?: Wait;
   now?: () => number;
   end?: number;
-  // Keeps work the request does not wait for alive past its response (waitUntil).
   retain?: (work: Promise<unknown>) => void;
 };
 
-// One activation probe of normalize@standard-4 for `build`: one claim (shared by the CLI and the round; `due` for the
-// round), the clip copied to incoming/probe-<nonce>, the probe on the profile's object, the copy deleted, and the
-// verdict recorded under the claim, each step ending by `end` (probeSteps; PROBE_ROUTE_MS from now when not given). A
-// probe that throws reaches no verdict; a copy a dead Worker left is the orphan pass's.
+// One claim (shared by the CLI and the round; `due` for the round), the clip copied to incoming/probe-<nonce>, the
+// probe on the profile's object, the copy deleted, and the verdict recorded under the claim, each step ending by `end`
+// (PROBE_ROUTE_MS from now when not given). A probe that throws reaches no verdict; a copy a dead Worker left is the
+// orphan pass's.
 export function activationProbe(deps: ProbeDeps & { processor: UploadProcessor }, due: boolean): Promise<ProbeRun> {
   return claimedProbe(deps, NORMALIZE_PROFILE, due, (step, retain) => {
     const key = probeInputKey(toHex(crypto.getRandomValues(new Uint8Array(16))));
-    // The probe and the copy's delete after it, kept alive by `retain` too: a client that goes before the teardown
-    // leaves the delete running (within waitUntil's grace).
+    // Kept alive by `retain` too: a client that goes before the teardown leaves the delete running (within waitUntil's
+    // grace).
     const probed = (async (): Promise<ProbeVerdict & { image?: string | null }> => {
       try {
         if (!(await putCopy(step, deps.bucket, key, deps.processor.probeInput, retain))) {
@@ -390,10 +371,8 @@ export function activationProbe(deps: ProbeDeps & { processor: UploadProcessor }
   });
 }
 
-// One activation probe of still@standard-1 for `build`, as activationProbe's: the same claim (`due` for the round), the
-// still check (stillCheck: the clip's copy, a still on the profile's object, verifyStill and Images) and its verdict
-// recorded under the claim, so the probe round, the CLI and the media rebuild share one attempt, cooldown and
-// classifier (media-probes.ts claimProbeIn). Its pass for the running build is what admits remote stills.
+// As activationProbe's, so the probe round, the CLI and the media rebuild share one attempt, cooldown and classifier
+// (media-probes.ts claimProbeIn). Its pass for the running build is what admits remote stills.
 export function stillActivationProbe(
   deps: ProbeDeps & { stills: Pick<StillMaker, "probe" | "probeInput">; images: ImageCodec },
   due: boolean,
@@ -412,8 +391,7 @@ export function stillActivationProbe(
   );
 }
 
-// The claim of `profile`, the probe `run` under it, and its verdict recorded under the claim; a probe the object refused
-// before it started (NOT_STARTED) records nothing.
+// A probe the object refused before it started (NOT_STARTED) records nothing.
 async function claimedProbe(
   deps: ProbeDeps,
   profile: ProbeProfile,
@@ -466,14 +444,9 @@ async function claimedProbe(
 // The most the check gives its still: the rebuild's still stage (STILL_CALL_MS in media-processor.ts).
 const STILL_CHECK_MS = 75_000;
 
-// The still profile's check: the packaged clip copied to incoming/probe-<nonce>, a still of it on the profile's object
-// (stills.probe), verifyStill, and Images (stillEncodes); the copy deleted, each step ending by `end` (probeSteps). It
-// records nothing itself: stillActivationProbe records its verdict under the profile's claim. As the activation probe,
-// `fail` only on evidence of the build: the container's answers showing it does not
-// speak the protocol (StillOutcome `evidence`: its /healthz, a 404 on /still or a 405, a 200 breaking the reply),
-// verifyStill refusing the PNG, or Images refusing it as input; `pass` with imagesVerified false when Images answered
-// 9422; `no-verdict` for anything else (the container's refusal of the clip, every other code, and Images' own output
-// failing its checks among them).
+// The packaged clip copied to incoming/probe-<nonce>, a still of it on the profile's object, verifyStill, and Images
+// (stillEncodes); the copy deleted, each step ending by `end` (probeSteps). It records nothing itself:
+// stillActivationProbe records its verdict under the profile's claim. Verdicts as stillProbeVerdict and imagesVerdict.
 export async function stillCheck(deps: {
   bucket: Pick<R2Bucket, "put" | "delete">;
   stills: Pick<StillMaker, "probe" | "probeInput">;
@@ -487,7 +460,7 @@ export async function stillCheck(deps: {
   const step = probeSteps(deps.end ?? deps.now() + PROBE_ROUTE_MS, deps.now, deps.wait, retain);
   const key = probeInputKey(toHex(crypto.getRandomValues(new Uint8Array(16))));
   const deadline = deps.now() + STILL_CHECK_MS;
-  // The check and the copy's delete after it, kept alive by `retain` too (as activationProbe's).
+  // Kept alive by `retain` too.
   const checked = stillCheckWork(deps, step, retain, key, deadline);
   retain(checked);
   return checked;
