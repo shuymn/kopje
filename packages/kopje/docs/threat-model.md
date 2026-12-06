@@ -16,20 +16,15 @@ Each part of an invariant carries one of three statuses:
 
 A **Gap** note (`_Gap:_`) names a part that no test pins yet; that part does not count as enforced.
 
-`test-node/threat-model.test.ts` holds the document to this contract:
+`test-node/threat-model.test.ts` checks this contract:
 
-- `_..._` emphasis is reserved for a status (`_Enforced (main)_`, `_Planned (topic)_`, `_Retired_`, each optionally
-  followed by `:` or `.`) and for Gap notes; every invariant has a status, and no text names a branch.
-- A status runs from its mark to the next status mark of the same invariant. Every _Enforced (main)_ part cites at
-  least one file that exists: a path in a code span, relative to `packages/kopje` (from the repository root when it
-  starts with `packages/` or `/`), a bare configuration file of the package (`wrangler.jsonc`, `package.json`,
-  `vitest.config.ts`), or a migration by name (`0011_scheduled_statuses`). A part kept by configuration alone cites
-  that file.
-- Test names follow their file in parentheses: `test/a.test.ts` ("name", "other name"). Each name is a contiguous part
-  of one title the file declares (the literal first argument of `it`, `test` or `describe`, after any `.each(...)` or
-  other chain), so a name may shorten a title but never joins two. `…` stands for text a parameter or interpolation
-  supplies: the parts around it appear in that order within one title. A name that is empty or only `…` is refused.
-- In the entry-point table, each status is `main: <paths>` with at least one path, or exactly `Planned (topic)`.
+- `_..._` emphasis is reserved for statuses and Gap notes, and no text names a branch.
+- A status runs to the next status mark of the same invariant. An _Enforced (main)_ part cites at least one existing
+  file: a path in a code span, relative to `packages/kopje` (from the repository root when it starts with `packages/` or
+  `/`), a bare configuration file of the package (`wrangler.jsonc`), or a migration by name (`0011_scheduled_statuses`).
+- Test names follow their file in parentheses, `test/a.test.ts` ("name", "other name"), each a contiguous part of one
+  title the file declares; `…` stands for interpolated text.
+- In the entry-point table, each status is `main: <paths>` or exactly `Planned (topic)`.
 
 Planned topics: the KV sweep (expired signed-fetch cache rows: NET-4, RES-4) and restore (DATA-8).
 
@@ -140,11 +135,11 @@ against their own instance. TLS is assumed between all parties.
     draft-cavage request naming a key that is not RSA").
   - The key's owner is the actor whose document lists the key by id and key material, and the key names no other owner.
     An actor's keys are the RSA or Ed25519 keys embedded among the first `MAX_PUBLIC_KEYS` entries of `publicKey` and of
-    `assertionMethod` (FEP-521a `Multikey`), each with an id on its origin; a referenced key is not fetched. Fedify
-    parses only a projection of actor and key documents, also those it loads while verifying; leaving members out never
-    adds a key or changes the id. _Enforced (main):_ `src/federation/remote-actor.ts`; `test/inbox-key-forms.test.ts`
-    ("the keys of an actor's document", "a key replaced under the same id"), `test/remote-actor-view.test.ts` ("hands
-    Fedify only the inventory"), `test/remote-actor-images.test.ts` ("verifies a key document served at the key's URL"),
+    `assertionMethod` (FEP-521a `Multikey`), each with an id on its origin; a referenced key is not fetched. What Fedify
+    parses of actor and key documents never adds a key or changes an id. _Enforced (main):_
+    `src/federation/remote-actor.ts`; `test/inbox-key-forms.test.ts` ("the keys of an actor's document", "a key replaced
+    under the same id"), `test/remote-actor-view.test.ts` ("hands Fedify only the inventory"),
+    `test/remote-actor-images.test.ts` ("verifies a key document served at the key's URL"),
     `test/remote-actor-url.test.ts` ("verifies such an actor's signature by its key alone, and applies only its own
     document").
   - A stored key (`remote_keys`) is trusted for 24 hours after its document was fetched; after that, or when its
@@ -171,10 +166,8 @@ against their own instance. TLS is assumed between all parties.
     LD-signed activity Kopje's inbox ignores").
   - Actor documents are fenced by revision. Keys and inboxes are replaced only by a document fetched after the last one
     stored; the profile, handle and `movedTo` also by the actor's own `Update(Person)` embedding its document, which
-    never writes keys, inboxes or a key's freshness. Every store issues a new `accounts.document_revision`, and a writer
-    that fetches a whole document stores only while the revision it read before the fetch holds; a superseded
-    `Update(Person)` or `Move` target answers 503. A writer that stores an author only while no row exists checks that
-    absence in the storing transaction and issues a revision too.
+    never writes keys, inboxes or a key's freshness. A document fetched before another store of the actor committed is
+    not stored; a superseded `Update(Person)` or `Move` target answers 503.
   - The same fence guards deletion: a stored remote actor whose own URI answers 410 with no redirect (ID-2) to one of
     those fetches is deleted as by its `Delete` (ID-7) only while its revision holds; a 404, a redirected or stale 410,
     and a 410 for a local or never-stored actor delete nothing. A key-gone signature by the actor's own stored key
@@ -187,12 +180,20 @@ against their own instance. TLS is assumed between all parties.
   - A second exception is a `Delete` another server relays under its own key (Mastodon forwards an author's status
     `Delete` and a quoted author's stamp revocation). Its signer must own its key, and it applies as its `actor`'s only
     with that actor's own proof (RsaSignature2017 or FEP-8b32), verified in the Worker against a key the actor's current
-    document embeds, fetched anew, never from a cache. A proof counts only on a body in a sender profile of
-    `src/federation/author-proof.ts` (literal JSON, Fedify's preloaded contexts; `mldsa44-jcs-2024` is in none) whose
-    `Delete` has exactly the literal id, one actor and one object. Any other form is a proof that does not verify: a
-    relay from Misskey, or from a Mastodon release whose context differs, is dropped (202); an author's own `Delete` in
-    such a form applies but forwards nothing. A Mastodon signature's `expires` is judged at inbox arrival (the spool
-    time on replay, OPS-1).
+    document embeds, fetched anew, never from a cache. A Mastodon signature's `expires` is judged at inbox arrival (the
+    spool time on replay, OPS-1).
+  - A proof counts only on a body in a sender profile (`PROFILES` in `src/federation/author-proof.ts`; literal JSON,
+    Fedify's preloaded contexts) whose `Delete` has exactly the literal id, one actor and one object. The profiles:
+    Mastodon's status `Delete` (4.4 to 4.7) and stamp `Delete` (4.5.10 to 4.7), signed by `LinkedDataSignature#sign!`;
+    Kopje's own status and stamp `Delete`; either as a Mastodon 4.4 to 4.7 holding a boost or quote forwards it,
+    compacted under its `full_context`; and a `Delete` Fedify 2.4.5 or 2.4.6 signs with one `eddsa-jcs-2022` FEP-8b32
+    proof, alone (`fedifyProof*`) or followed by an RsaSignature2017 over the body and the proof (`fedifyBoth*`).
+    `mldsa44-jcs-2024` is in none. Any other form is a proof that does not verify: a relay from Misskey, or from a
+    Mastodon release whose context differs, is dropped (202); an author's own `Delete` in such a form applies but
+    forwards nothing.
+  - In `fedifyBoth*` the RsaSignature2017 is only matched to Fedify's shape, never verified, nor its `creator` compared
+    with the actor: the body is proven by its proof alone, verified over the body without `signature`, as Mastodon 5.0
+    accepts a valid proof whatever the LD signature holds (FEP-8b32; `process_activity_service.rb:54-59,66-72,114`).
   - A proven relay acts on a stored public or unlisted original (never a boost) whose author is the actor and whose uri
     has the actor's origin, as the actor's own `Delete` (VIS-3); on a feature authorization as the member's own `Delete`
     (ID-6); on anything else of the actor's origin at most as a stamp; never on an actor. A relay without a proof
@@ -240,8 +241,8 @@ against their own instance. TLS is assumed between all parties.
     `test/instance-actor-handle.test.ts`).
   - _Enforced (main)_ for statuses, favourites and boosts: a remote object must have its actor's origin and name no
     other author, and only its stored author updates or deletes it; the one other removal is a 404 at a remote
-    original's own URI to a pin sync's or replies walk's fetch (ID-7), as Mastodon's `fetch_status`, which skips a local
-    author's row. `src/domain/remote-statuses.ts`, `src/domain/inbox.ts`, `src/domain/remote-removal.ts`;
+    original's own URI to a pin sync's or replies walk's fetch (ID-7), as Mastodon's `fetch_status`; that removal skips
+    a local author's row. `src/domain/remote-statuses.ts`, `src/domain/inbox.ts`, `src/domain/remote-removal.ts`;
     `test/inbox-statuses.test.ts` ("nobody remote updates a local one (ID-3)", "nothing of anyone else’s (ID-6, ID-3)").
   - A status matched by an object's `atomUri` (as Mastodon matches one) keeps the rule: a `Create` or `Update` whose
     `atomUri` names another author's status, a local one included, is refused, and a `Delete` or `Undo` takes the
@@ -326,56 +327,54 @@ against their own instance. TLS is assumed between all parties.
     status is attached only when it is the reported account's original and passes R34, a named collection only when it
     is the reported account's. Nothing is fetched. `src/domain/reports.ts`; `test/inbox.test.ts` ("Flag: the actor is
     the reporter"), `test/inbox-flag.test.ts`.
-  - _Enforced (main)_ for remote collections (FEP-7aa9): an `Add`, `Remove` or `Update` acts only on the actor's own
-    collections (on its origin, `attributedTo` the actor), an item on its collection's origin and its authorization on
-    its member's; a search stores a fetched `FeaturedCollection` only for its stored attributed account. A `Delete` of a
+  - For remote collections (FEP-7aa9): an `Add`, `Remove` or `Update` acts only on the actor's own collections (on its
+    origin, `attributedTo` the actor), an item on its collection's origin and its authorization on its member's; a
+    search stores a fetched `FeaturedCollection` only for its stored attributed account. A `Delete` of a
     `FeatureAuthorization` is the member's alone, revokes the member's item only while it names the current
     authorization, and is kept as the member's retraction (ID-7). A sync applies a listing only when no change committed
     after its claim, so an older listing never undoes a later one.
-  - `src/domain/remote-featured-collections.ts`; `test/inbox-collections.test.ts`, `test/collection-sync.test.ts`
-    ("refuses a collection of another host or another owner, and cuts a long name and description", "applies a read
-    claimed after the owner's change"), `test/remote-collections-api.test.ts` ("stores nothing for a collection whose
-    owner Kopje does not store, or that its owner does not attribute").
+  - _Enforced (main):_ `src/domain/remote-featured-collections.ts`; `test/inbox-collections.test.ts`,
+    `test/collection-sync.test.ts` ("refuses a collection of another host or another owner, and cuts a long name and
+    description", "applies a read claimed after the owner's change"), `test/remote-collections-api.test.ts` ("stores
+    nothing for a collection whose owner Kopje does not store, or that its owner does not attribute").
   - A new or changed item (its member and authorization) is pending and queued for a check, which accepts it only when
     the fetch under its claim found the authorization served for the collection and member and no other item of the
     member holds it verified. An authorization the member retracted by the check's completion revokes the item whatever
     the fetch found, since a Mastodon server serves a withdrawn authorization from cache for up to 30 seconds
     (`feature_authorizations_controller.rb:12`). A 4xx other than 401, 408 and 429 rejects; a transient failure retries.
-    A completion applies only under its claim's token. A rejected or revoked item is deleted 24 hours after its last
-    change.
+    A rejected or revoked item is deleted 24 hours after its last change.
   - _Enforced (main):_ `src/domain/collection-checks.ts`; `test/remote-featured-collections.test.ts` ("revokes an item
     whose authorization its member deleted before the owner listed it, though still served", "rejects on a 4xx other
     than 401, 408 and 429, and retries those and a 5xx", "accepts only an authorization naming the item's member as its
     target, on that member's server"), `test/feature-lifecycle.test.ts` ("accepts O's item whose authorization X's item
     lists first").
-  - _Enforced (main)_ for a remote member of a local collection: its item is added pending and its `FeatureRequest`
-    names the item's request (`activity_uri`). An `Accept` or `Reject` applies only from the item's account, an
-    `Accept`'s `result` only as a URL on the member's origin; a request id several items hold (only an import writes
-    one) answers nothing. A received `Delete` of an authorization is never overridden by a later positive answer. An
-    `Accept` changes only a pending item awaiting no check, by the deletions recorded before it; a result the member
-    holds as another item's authorization changes nothing. A `Reject` ends a pending or accepted item. A `Delete` of the
-    current authorization revokes the item (sending `Remove` if accepted); at the member's retraction cap the item ends
-    revoked.
-  - `src/domain/feature-requests.ts`; `test/federation-feature-requests.test.ts` ("decides the Accept by the deletions
-    that came before it, in every order", "revokes an accepted item at the member's retraction cap, keeping no
-    retraction", "reads at most two rows holding a request's id, and answers none that several rows hold"),
+  - For a remote member of a local collection: its item is added pending and its `FeatureRequest` names the item's
+    request (`activity_uri`). An `Accept` or `Reject` applies only from the item's account, an `Accept`'s `result` only
+    as a URL on the member's origin; a request id several items hold (only an import writes one) answers nothing. A
+    received `Delete` of an authorization is never overridden by a later positive answer. An `Accept` changes only a
+    pending item awaiting no check, by the deletions recorded before it; a result the member holds as another item's
+    authorization changes nothing. A `Reject` ends a pending or accepted item. A `Delete` of the current authorization
+    revokes the item (sending `Remove` if accepted); at the member's retraction cap the item ends revoked.
+  - _Enforced (main):_ `src/domain/feature-requests.ts`; `test/federation-feature-requests.test.ts` ("decides the Accept
+    by the deletions that came before it, in every order", "revokes an accepted item at the member's retraction cap,
+    keeping no retraction", "reads at most two rows holding a request's id, and answers none that several rows hold"),
     `test/feature-lifecycle.test.ts` ("never accepts B, served from R's cache, at Delete(A), Delete(B) and then
     Accept(B)").
   - Agreement with the member's server at quiescence has the exceptions F1-F5 (Accepted risks). A change to these rules
     changes `test/feature-model.ts` with it.
-  - _Enforced (main)_ for a local member of a remote collection: a `FeatureRequest` is answered only when its object is
-    a local account available to every read, by exact actor id (a suspended member's is ignored, R38), its id is on its
-    actor's origin, and its instrument is the actor's own collection, stored or fetched once under `COLLECTIONS_CAPS`. A
-    fetched instrument applies only while no collection of that uri is stored, the owner has not retracted it (ID-7),
-    and the owner holds fewer than `MAX_STORED_COLLECTIONS` (else a `Reject`). With no row, the consent rule (R45) gives
-    an accepted row in a live slot (local members' rows first) and an `Accept`, else a `Reject`; an accepted row answers
+  - For a local member of a remote collection: a `FeatureRequest` is answered only when its object is a local account
+    available to every read, by exact actor id (a suspended member's is ignored, R38), its id is on its actor's origin,
+    and its instrument is the actor's own collection, stored or fetched once under `COLLECTIONS_CAPS`. A fetched
+    instrument applies only while no collection of that uri is stored, the owner has not retracted it (ID-7), and the
+    owner holds fewer than `MAX_STORED_COLLECTIONS` (else a `Reject`). With no row, the consent rule (R45) gives an
+    accepted row in a live slot (local members' rows first) and an `Accept`, else a `Reject`; an accepted row answers
     `Accept` with no new check (the row is the consent, ID-9; Mastodon re-checks, `feature_request.rb:14-18`); a revoked
     row a `Reject`. Each answer names its request and goes to the owner's personal inbox (RES-4).
-  - `src/domain/feature-answers.ts`; `test/federation-feature-requests.test.ts` ("answers each request by the row's
-    state, naming the request it answers, an accepted row with no policy check", "refuses a request by consent, and
-    ignores a foreign id or an instrument not the actor's", "refuses a request whose new instrument the owner's held
-    collections leave no room for"), `test/collection-sync.test.ts` ("refuses a request when local members' rows hold
-    every live slot").
+  - _Enforced (main):_ `src/domain/feature-answers.ts`; `test/federation-feature-requests.test.ts` ("answers each
+    request by the row's state, naming the request it answers, an accepted row with no policy check", "refuses a request
+    by consent, and ignores a foreign id or an instrument not the actor's", "refuses a request whose new instrument the
+    owner's held collections leave no room for"), `test/collection-sync.test.ts` ("refuses a request when local members'
+    rows hold every live slot").
   - Who else sees the row follows the owner's listings (R45): an `Add` or a listing shows it; only an untruncated read
     that omits it (unless the row changed at or after the read's claim), or the owner's `Remove` of its item, hides it.
     Visibility is eventual: a lost `Add` or `Remove` stands until a read covers the item, and a truncated listing keeps
@@ -392,8 +391,8 @@ against their own instance. TLS is assumed between all parties.
     … listing an authorization served in this owner's collection", "revokes with the member's LD-signed Delete to the
     owner and the member's followers", "sends the block's Delete to the owner's personal inbox alone").
   - Against a Mastodon v4.7.5 owner, grant preservation (ID-9), no unilateral end, corrective revocation and observed
-    visibility hold with the exceptions F3, F7 and F8 (Accepted risks): `spec/collection-consent/` checks them in every
-    order of its scenarios. _Enforced (main):_ `test-node/collection-consent-spec/`,
+    visibility hold with the exceptions F3 (its PR 6 form), F7 and F8 (Accepted risks): `spec/collection-consent/`
+    checks them in every order of its scenarios. _Enforced (main):_ `test-node/collection-consent-spec/`,
     `test/collection-consent-replay.test.ts`.
 - **ID-7: replay changes nothing twice.** A repeated activity creates no second relationship, counter change,
   notification, push or outbound intent (natural keys), except the answers each copy is owed: a repeated
@@ -443,18 +442,19 @@ against their own instance. TLS is assumed between all parties.
   - _Enforced (main):_ `src/domain/inbox.ts`; `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts` ("keeps a
     Block with a pair-shaped id undone", "changes nothing when a Block takes a new id at the retraction cap"),
     `test/follow-lifecycle.test.ts`. A change to a follow-lifecycle rule here changes `test/follow-model.ts` with it.
-  - _Enforced (main)_ for statuses, favourites and boosts: each exists once per natural key (a status's uri; one
-    favourite and one boost per account and status), and a `Delete` or `Undo` that arrives first keeps it from
-    appearing. An `Update` replaces the content only if its `updated` is newer than the last accepted
-    (`statuses.remote_version`, stored as written, compared unclamped). One with an equal version, or none for a
-    never-edited status, still refreshes the poll and quote policy, records a changed stamp of the same quoted status,
-    and lets the rounds verify a kept quote again (Mastodon's `handle_implicit_update!`); an older one, or none for an
-    edited status, changes nothing (`process_status_update_service.rb:32-34`). An `Update` dated more than 5 minutes
-    ahead of the Worker's clock (the replay's time on replay) is ignored and answered 202
-    (`docs/mastodon-deviations.md`, "Retractions and edits of remote statuses"); a deleted status takes no `Update`.
-  - `src/domain/quotes.ts`; `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and Delete", "ignores
-    an Update that is not newer"), `test/inbox-statuses-edge.test.ts` ("ID-7: the Update watermark", "leaves nothing for
-    every order of Create, Update and Delete", "ID-7: an Update that names no version, of an edited status").
+  - For statuses, favourites and boosts: each exists once per natural key (a status's uri; one favourite and one boost
+    per account and status), and a `Delete` or `Undo` that arrives first keeps it from appearing. An `Update` replaces
+    the content only if its `updated` is newer than the last accepted (`statuses.remote_version`, stored as written,
+    compared unclamped). One with an equal version, or none for a never-edited status, still refreshes the poll and
+    quote policy, records a changed stamp of the same quoted status, and lets the rounds verify a kept quote again
+    (Mastodon's `handle_implicit_update!`); an older one, or none for an edited status, changes nothing
+    (`process_status_update_service.rb:32-34`). An `Update` dated more than 5 minutes ahead of the Worker's clock (the
+    replay's time on replay) is ignored and answered 202 (`docs/mastodon-deviations.md`, "Retractions and edits of
+    remote statuses"); a status whose `Delete` was recorded takes no `Update`.
+  - _Enforced (main):_ `src/domain/quotes.ts`; `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and
+    Delete", "ignores an Update that is not newer"), `test/inbox-statuses-edge.test.ts` ("ID-7: the Update watermark",
+    "leaves nothing for every order of Create, Update and Delete", "ID-7: an Update that names no version, of an edited
+    status").
   - A status Kopje fetches again (search, `/authorize_interaction`, a signed-in poll read, a pin sync, a replies walk)
     and stores under the document's id is applied as its author's `Update` under these rules, as Mastodon's
     `FetchRemoteStatusService`, and one not stored as its `Create`, taken only from its `id` (ID-2); a pin sync applies
@@ -550,16 +550,17 @@ against their own instance. TLS is assumed between all parties.
     hides it, since Mastodon applies an `Accept` to the item of that exact request whatever it listed
     (`activity.rb:163`). Capacity evicts no local member's accepted row: a live slot never takes one, and the stored
     bound evicts only the oldest retired row (F8).
-  - _Enforced (main):_ migration `0118_feature_grant_guard`'s triggers refuse a delete of such a row, or of the
-    collection holding one, without that evidence: the row's state, the owner's `deleted_at`, or a `kopje_state` mark
-    that the `Remove`'s delete or a reset step writes and removes inside its own transaction. Each probe names its
-    index, so stale statistics do not widen it (RES-7).
-  - `src/domain/remote-featured-collections.ts`, `src/domain/collections.ts`, `src/platform/store-admin.ts`;
-    `test/feature-grant-guard.test.ts` ("refuses a delete of a local member's accepted row in a remote collection with
-    no evidence", "refuses a delete of the collection holding it, whose cascade the item trigger cannot see", "lets the
-    rows and the collection go under an import reset's mark", "reads as many rows at each delete with 1,000 unrelated
-    local members joined after the statistics as with 25"), `test/ops-reset-bound.test.ts` ("deletes a local member's
-    accepted row in a remote collection across repeated calls, leaving no mark").
+  - Migration `0118_feature_grant_guard`'s triggers refuse a delete of such a row, or of the collection holding one,
+    without that evidence: the row's state, the owner's `deleted_at`, or a `kopje_state` mark that the `Remove`'s delete
+    or a reset step writes and removes inside its own transaction. Each probe names its index, so stale statistics do
+    not widen it (RES-7).
+  - _Enforced (main):_ migration `0118_feature_grant_guard`, `src/domain/remote-featured-collections.ts`,
+    `src/domain/collections.ts`, `src/platform/store-admin.ts`; `test/feature-grant-guard.test.ts` ("refuses a delete of
+    a local member's accepted row in a remote collection with no evidence", "refuses a delete of the collection holding
+    it, whose cascade the item trigger cannot see", "lets the rows and the collection go under an import reset's mark",
+    "reads as many rows at each delete with 1,000 unrelated local members joined after the statistics as with 25"),
+    `test/ops-reset-bound.test.ts` ("deletes a local member's accepted row in a remote collection across repeated calls,
+    leaving no mark").
   - _Enforced (main):_ `test/collection-sync.test.ts` ("keeps a collection holding a local member's row that a complete
     read omits, until the cleanup of the row"), `test/federation-feature-requests.test.ts` ("deletes a held collection
     on its Remove whatever its stored creation time, leaving no mark", "ends alice's membership of the Move target's
@@ -604,9 +605,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - Outbound, each silent recipient gets its own copy at its personal inbox naming only itself in `to` (no Mention),
     because Misskey derives `visibleUsers` from `to` and `cc` only; the copy everyone else gets never names a silent
     recipient. A recipient with no personal inbox gets nothing, never a copy at a shared inbox: the copy is kept as
-    `gave_up` `no personal inbox` for the operator and logged without identifiers. The exception is the signed `Delete`
-    of a public or unlisted status (VIS-3), sent byte for byte to every target since it names no recipient (`to` is
-    Public alone); such an inbox may get the same bytes more than once.
+    `gave_up` `no personal inbox` for the operator and logged without identifiers. A personal copy never replaces the
+    neutral copy for an inbox. The exception is the signed `Delete` of a public or unlisted status (VIS-3), sent byte
+    for byte to every target since it names no recipient (`to` is Public alone); such an inbox may get the same bytes
+    more than once.
   - _Enforced (main):_ `src/domain/deliveries.ts`; `test/delivery-regressions.test.ts` ("sends each silent recipient a
     copy addressed to them alone", "never names a silent recipient in the copy for the followers"),
     `test/delivery-verify.test.ts` ("sends nothing to a silent recipient without a personal inbox"),
@@ -619,11 +621,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `test/statuses.test.ts` ("records Create, Update and Delete for the original audience only").
   - The `Delete` of a local public or unlisted original is LD-signed with its author's key (RsaSignature2017,
     `#main-key`; Mastodon's `always_sign` with `Status#sign?`) and addressed as Mastodon's `DeleteSerializer`, `to`
-    Public alone, so a booster or quoter may forward it with the author's proof. The Worker signs it once and the Store
-    records it only if it is exactly the activity the Store builds from its own snapshot then; otherwise the Worker
-    retries, at most three times, then answers 503. A token that expires while it is signed records nothing. It is
-    recorded immutable and sent byte for byte; its targets come from the status's addressing, never from the signed
-    body.
+    Public alone, so a booster or quoter may forward it with the author's proof. The Store records it only if it is
+    exactly the activity the Store builds from its own snapshot. A token that expires while it is signed records
+    nothing. It is recorded immutable and sent byte for byte; its targets come from the status's addressing, never from
+    the signed body.
   - Staging reads that stored addressing only on an immutable intent and only within its validator's bounds (Public, the
     signer's followers, or a non-silent mention's stored actor id, at most 202 entries); anything else places every
     addressed account by a personal copy, which never reaches anyone VIS-2 keeps out. Copies are placed by account id,
@@ -635,17 +636,18 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `kopje.delivery.delete_unsigned` (a 503 would leave it undeletable); one recorded unsigned by an earlier release
     stays unsigned. _Enforced (main):_ `src/domain/statuses.ts`, `src/domain/deliveries.ts`, `src/mastodon/statuses.ts`;
     `test/signed-delete.test.ts`.
-  - _Enforced (main)_ for delivery: a `Delete` or `Undo` also reaches every inbox that received the object or may still
-    receive it (receipts, and the rows and unexpanded targets of earlier activities about it, leased ones included), and
-    no other. A local original's `DELETE` records its `Delete` over a snapshot taken before the hide (visibility, the
-    first `MAX_DELETE_NAMED` named mentions); its job stages targets from every mention and, for a public or unlisted
-    status, its remote boosters, accepted quoters, parent's remote author and poll voters, then records an
-    `Undo(Announce)` for each local boost with the boost's targets, before deleting the boosts and receipts. No producer
-    records content about a withdrawn status, and in each lane earlier content goes before the `Delete`.
-  - `src/domain/deliveries.ts`; `test/local-delete.test.ts`, `test/deliveries.test.ts` ("VIS-3, VIS-7: a silent
-    recipient", "VIS-3: a Delete reaches the inboxes that received the status"), `test/delivery-regressions.test.ts`
-    ("sends a Delete to inboxes whose Create is still leased", "retires the receipts of local boosts"),
-    `test/delivery-verify.test.ts` ("boosts that cascade with their original", "retraction targets in every state").
+  - For delivery: a `Delete` or `Undo` also reaches every inbox that received the object or may still receive it
+    (receipts, and the rows and unexpanded targets of earlier activities about it, leased ones included), and no other.
+    A local original's `DELETE` records its `Delete` over a snapshot taken before the hide (visibility, the first
+    `MAX_DELETE_NAMED` named mentions); it reaches every mention and, for a public or unlisted status, its remote
+    boosters, accepted quoters, parent's remote author and poll voters, and each local boost's targets get its
+    `Undo(Announce)`. No producer records content about a withdrawn status, and in each lane earlier content goes before
+    the `Delete`.
+  - _Enforced (main):_ `src/domain/deliveries.ts`; `test/local-delete.test.ts`, `test/deliveries.test.ts` ("VIS-3,
+    VIS-7: a silent recipient", "VIS-3: a Delete reaches the inboxes that received the status"),
+    `test/delivery-regressions.test.ts` ("sends a Delete to inboxes whose Create is still leased", "retires the receipts
+    of local boosts"), `test/delivery-verify.test.ts` ("boosts that cascade with their original", "retraction targets in
+    every state").
   - _Gap (accepted):_ a reach row removed before the staging reads it (a booster's `Undo`, a quote's retirement, a
     purge) leaves its inbox without the `Delete` when nothing else names it; Mastodon's `RemovalWorker` has a narrower
     race (`status_reach_finder.rb:70`). A server that only fetched the status is never reached, and an imported status
@@ -657,24 +659,25 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `Create` or `Update`. An `Update` supersedes only earlier `Update`s. Misskey ignores `Update` of a Note, so edits do
     not reach Misskey users. _Enforced (main):_ `test/delivery-verify.test.ts` ("a destination that never received the
     Create").
-  - A local unboost records its `Undo` with no targets and hides the boost; its job stages the targets (receipts,
-    earlier activities' rows and targets, the booster's followers then) before deleting them. _Gap (accepted):_ a
-    follower who unfollows or changes inbox before the staging and has no delivery evidence misses the `Undo`, as does a
-    server that learned of the boost only from the outbox. _Enforced (main):_ `test/unboost.test.ts`.
+  - A local unboost records its `Undo` with no targets and hides the boost; the `Undo` reaches its receipts, earlier
+    activities' targets and the booster's followers at staging. _Gap (accepted):_ a follower who unfollows or changes
+    inbox before the staging and has no delivery evidence misses the `Undo`, as does a server that learned of the boost
+    only from the outbox. _Enforced (main):_ `test/unboost.test.ts`.
   - A remote author's proven `Delete` (ID-1) of its own public or unlisted original, sent by its server or relayed, is
-    forwarded as received (a relayed one less its `signature`, which its proof does not cover,
-    `src/federation/author-proof.ts`) by each local account holding a kept boost of it that is not direct or limited, or
-    a local quote of it whose quoting status is not withdrawn (`quotes.withdrawn`, migration `0091_live_local_quotes`).
-    The body is at most `FORWARD_BODY_MAX` bytes with no number JSON cannot carry; one immutable intent per owner, at
-    most `MAX_FORWARD_OWNERS` owners (boosters first, then the owners of the first `MAX_FORWARD_QUOTES` quoting
-    statuses: a policy cap), signed by the owner in its own lanes (NET-2), recorded in the `Delete`'s first transaction.
-  - The forward is staged before any of its evidence goes: the original's job, its author's purge and a quoting status's
-    own deletion each wait while it is unstaged. It reaches each share's receipts and earlier activities' rows and
-    targets and, for a share that resolves, the owner's followers by shared inbox; a direct or limited quote reaches
-    only the inboxes its `Create` was delivered to, so no server that never received such a quote learns of it. In each
-    lane the `Announce` or `Create` goes before the forward and the forward before the boost's `Undo`. A forward is
-    superseded by nothing and supersedes nothing. Its shared-inbox fallback (NET-2) moves a row only when the row names
-    exactly one recipient with a personal inbox on that origin; otherwise it gives up visibly.
+    forwarded as received (a relayed one in a `fedifyBoth*` profile less its `signature`, which its proof does not cover
+    and the relaying server could have altered; the author's own keeps it; `src/federation/author-proof.ts`) by each
+    local account holding a kept boost of it that is not direct or limited, or a local quote of it whose quoting status
+    is not withdrawn (`quotes.withdrawn`, migration `0091_live_local_quotes`). The body is at most `FORWARD_BODY_MAX`
+    bytes with no number JSON cannot carry; one immutable intent per owner, at most `MAX_FORWARD_OWNERS` owners
+    (boosters first, then the owners of the first `MAX_FORWARD_QUOTES` quoting statuses: a policy cap), signed by the
+    owner in its own lanes (NET-2), recorded in the `Delete`'s first transaction.
+  - The forward's targets are taken before any evidence of the share is deleted. It reaches each share's receipts and
+    earlier activities' rows and targets and, for a share that resolves, the owner's followers by shared inbox; a direct
+    or limited quote reaches only the inboxes its `Create` was delivered to, so no server that never received such a
+    quote learns of it. In each lane the `Announce` or `Create` goes before the forward and the forward before the
+    boost's `Undo`. A forward is superseded by nothing and supersedes nothing. Its shared-inbox fallback (NET-2) moves a
+    row only when the row names exactly one recipient with a personal inbox on that origin; otherwise it gives up
+    visibly.
   - _Gap (accepted):_ a server that has the boost or quote only from the outbox or a fetch is not reached, nor are a
     quoting status's poll voters; an inbox whose `Create` of a direct or limited quote is still in flight at staging is
     not reached. _Enforced (main):_ `src/domain/inbox.ts`, `src/domain/audience.ts`, `src/domain/deliveries.ts`;
@@ -701,17 +704,17 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     ActivityPub `Accept` it serves the Note. A profile page lists only the account's public and unlisted statuses.
     _Enforced (main):_ `src/domain/web-pages/`; `test/web-pages.test.ts` ("answers the same 404 for private, direct,
     limited, boosts, remote, another author and nothing", "hides the statuses of a suspended account").
-  - _Enforced (main)_ for public pages: every page reads as an anonymous viewer whatever session the browser holds (its
-    Store call carries no credential and its routes read no cookie). A hidden parent, ancestor, reply, boost, quote or
-    tagged post leaves no id, URL or text in the page, and every hidden or unknown path of a page's shape answers the
-    same 404 bytes, `noindex` decided by the path alone (`docs/web-pages.md`, "Robots"). Each list pages both ways by
-    the ids of its read's candidates, the API's own cursor, or a boundary derived from the request alone
-    (`docs/visibility.md`, "Read bounds"), so a status hidden by its visibility never supplies a cursor; a pager may
-    move on by the id of an unavailable row, as the API's `Link` header does (RES-7), showing nothing else of it.
-  - `src/app/public-pages.tsx`; `test-node/web-pages-boundary.test.ts` ("keeps the page reads anonymous and the web
-    layer off the Store"), `test/web-read-seam.test.ts` ("serves the same page with and without a session", "links only
-    the parents an anonymous viewer may see", "answers the same 404 bytes for every hidden or unknown page"),
-    `test/policy-endpoints.test.ts`.
+  - For public pages: every page reads as an anonymous viewer whatever session the browser holds (its Store call carries
+    no credential and its routes read no cookie). A hidden parent, ancestor, reply, boost, quote or tagged post leaves
+    no id, URL or text in the page, and every hidden or unknown path of a page's shape answers the same 404 bytes,
+    `noindex` decided by the path alone (`docs/web-pages.md`, "Robots"). Each list pages both ways by the ids of its
+    read's candidates, the API's own cursor, or a boundary derived from the request alone (`docs/visibility.md`, "Read
+    bounds"), so a status hidden by its visibility never supplies a cursor; a pager may move on by the id of an
+    unavailable row, as the API's `Link` header does (RES-7), showing nothing else of it.
+  - _Enforced (main):_ `src/app/public-pages.tsx`; `test-node/web-pages-boundary.test.ts` ("keeps the page reads
+    anonymous and the web layer off the Store"), `test/web-read-seam.test.ts` ("serves the same page with and without a
+    session", "links only the parents an anonymous viewer may see", "answers the same 404 bytes for every hidden or
+    unknown page"), `test/policy-endpoints.test.ts`.
   - What each page lists: the profile's tabs (posts with boosts both visible (VIS-6) and pins; posts and replies; media;
     tagged); `/tags/:name`, the hashtag's local public statuses by the anonymous hashtag timeline's rule; the follow
     lists (VIS-8); the Featured tab, featured hashtags and the endorsements R28 lists (VIS-19); a local collection's
@@ -764,16 +767,17 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - A profile's posts tab shows a boost only while an anonymous viewer may see the boost and its original (VIS-4).
     _Enforced (main):_ `src/domain/web-pages/profile.ts`; `test/web-profile-tabs.test.ts`, `test/web-read-seam.test.ts`
     ("stubs a boost by its original, local or remote").
-  - _Enforced (main)_ for inbound boosts: an `Announce` is stored only for an original that is public, unlisted or the
-    booster's own, decided before anything is stored, so a boost of a private, direct, limited or unfetchable object
-    stores nothing; a stale author is refreshed first, a gone one refuses the original, and an embedded copy of someone
-    else's object is fetched, never trusted. A boost of an unlisted original stays out of the public timelines. The
-    boost's `to` and `cc` accounts are its silent recipients, so the audience rule decides who sees the wrapper, and a
-    reblog notification is shown only while its recipient may see the boost and the original.
-  - `test/inbox-statuses.test.ts` ("VIS-6: a boost of an unlisted object stays out of the public timelines"),
-    `test/inbox-stale-authors.test.ts` ("VIS-6: a private original by a stale author stores no status or boost; the
-    author is refreshed"), `test/inbox-statuses-edge.test.ts` ("notifies a local author of a private boost only if they
-    may see the boost", "hides an already written notification once its recipient may no longer see the boost").
+  - For inbound boosts: an `Announce` is stored only for an original that is public, unlisted or the booster's own,
+    decided before anything is stored, so a boost of a private, direct, limited or unfetchable object stores nothing; a
+    stale author is refreshed first, a gone one refuses the original, and an embedded copy of someone else's object is
+    fetched, never trusted. A boost of an unlisted original stays out of the public timelines. The boost's `to` and `cc`
+    accounts are its silent recipients, so the audience rule decides who sees the wrapper, and a reblog notification is
+    shown only while its recipient may see the boost and the original.
+  - _Enforced (main):_ `test/inbox-statuses.test.ts` ("VIS-6: a boost of an unlisted object stays out of the public
+    timelines"), `test/inbox-stale-authors.test.ts` ("VIS-6: a private original by a stale author stores no status or
+    boost; the author is refreshed"), `test/inbox-statuses-edge.test.ts` ("notifies a local author of a private boost
+    only if they may see the boost", "hides an already written notification once its recipient may no longer see the
+    boost").
 - **VIS-7: silent recipients see, but are not mentioned.** A silent mention grants VIS-1 access only. It never appears
   in `mentions` and never produces a mention notification. _Enforced (main):_ `src/domain/status-presenter.ts`,
   `src/domain/notifications.ts`; `test/visibility.test.ts` ("none for a silent recipient").
@@ -846,9 +850,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   - The trends (R41) count only public originals of available accounts (and, for links, their public boosts by available
     boosters, MD-5), through public-only indexes (`status_cards_public_link`, `statuses_public_boosts`) with
     `visibility = 'public'` and `reblog_of_id IS NULL` checked live, so unlisted, private, direct and limited activity
-    changes no score, history or card. `status_cards.public` is set by migration `0071_link_trends`'s triggers, imports
-    included. A trending status passes the anonymous public timeline's rule and then R8; a link's timeline answers only
-    while the link is listed and allowed, through the same index.
+    changes no score, history or card. `status_cards.public` is 1 only on an attached card with a final URL whose status
+    is public (migration `0071_link_trends`'s triggers, imports included). A trending status passes the anonymous public
+    timeline's rule and then R8; a link's timeline answers only while the link is listed and allowed, through the same
+    index.
   - _Enforced (main):_ `src/domain/trends.ts`, `src/domain/timelines.ts`; `test/link-timeline.test.ts`,
     `test/trends-round.test.ts`, `test/trend-links-round.test.ts` ("who counts", "what unlisted activity cannot change",
     "a remote delete’s hide step"), `test/trend-dump.test.ts` ("link trends in dumps"), `test/policy-endpoints.test.ts`
@@ -938,11 +943,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   belongs to a local account; to anyone else it is not found, read, marked or deleted (Mastodon's
   `AccountConversation.where(account: current_account)`). It is written when a direct status is stored, for its local
   author and each local account the notification rule lets it notify (VIS-10, VIS-13, VIS-14), and a trigger removes a
-  status from it however the status is deleted. It is keyed by the thread each status is stored with; a received
-  status's named `conversation` is taken whatever its origin (Mastodon's `conversation_from_uri`), which lets a sender
-  group only its own statuses. Its last status shows only while VIS-1 lets the owner see it and it is not a boost, else
-  null; a block ends the blocker's conversations with the blocked account. Dismissing a conversation and a block's walk
-  are accepted costs of a local user's action on their own data (RES-7).
+  status from it however the status is deleted.
+  - It is keyed by the thread each status is stored with; a received status's named `conversation` is taken whatever its
+    origin (Mastodon's `conversation_from_uri`), which lets a sender group only its own statuses within a conversation
+    it is a participant of. Its last status shows only while VIS-1 lets the owner see it and it is not a boost, else
+    null; a block ends the blocker's conversations with the blocked account. Dismissing a conversation and a block's
+    walk are accepted costs of a local user's action on their own data (RES-7).
   - _Enforced (main):_ `src/domain/conversations.ts`, `src/domain/conversation-rows.ts`, migration `0009_conversations`;
     `test/conversations.test.ts`, `test/migrations.test.ts`, `test/policy-endpoints.test.ts`,
     `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`.
@@ -999,19 +1005,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   not. A filtered notification is written only if R15 lets it through, left out of every list and count unless its owner
   asks (`include_filtered`, `account_id`), judged by R15 again at each read, never pushed (PUSH-3), and a filtered
   private mention joins no conversation until accepted. A read that shows it presents `filtered: true`
-  (`REST::NotificationSerializer`); nothing else carries `filtered`. Nothing is federated: the sender cannot tell a
-  filtered or dropped notification from a shown one.
+  (`REST::NotificationSerializer`), and only a stored integer 1 reads as filtered; nothing else carries `filtered`.
+  Nothing is federated: the sender cannot tell a filtered or dropped notification from a shown one.
   - _Enforced (main):_ `src/domain/audience.ts`, `src/domain/notifications.ts`, `src/domain/notification-groups.ts`,
     `src/domain/push.ts`, migrations `0020_notification_policies` and `0095_notification_policy_bots`;
     `test/notification-policy.test.ts`, `test/inbox-statuses.test.ts` ("a mention a remote Create tags but does not
     address"), `test/streaming/streaming.test.ts`, `test/policy-endpoints.test.ts`, `test/policy-writes.test.ts`.
   - A request (`NotificationRequest`) names the sender, how many of its mentions were filtered (at most 100) and the
     last one's status, shown only while the owner may see it (R2); it, the policy and its permissions are read and
-    answered only by their owner. Blocking the sender deletes the pair's request and permission (Mastodon's
-    `AfterBlockService`); a domain block keeps the permissions, unusable while it lasts (R15). The costs are bounded
-    (RES-6, RES-7): lists read the partial index of unfiltered notifications, so filtered ones cost a sender nothing;
-    answering a request walks at most 2,000 notifications in the request and the rest in job rounds; a remote sender's
-    purge deletes its requests, permissions and jobs.
+    answered only by their owner, and anyone else's request is not found. Blocking the sender deletes the pair's request
+    and permission (Mastodon's `AfterBlockService`); a domain block keeps the permissions, unusable while it lasts
+    (R15). The costs are bounded (RES-6, RES-7): lists read the partial index of unfiltered notifications, so filtered
+    ones cost a sender nothing; answering a request walks at most 2,000 notifications in the request and the rest in job
+    rounds; a remote sender's purge deletes its requests, permissions and jobs.
   - _Enforced (main):_ `src/domain/notification-requests.ts`, `src/domain/inbox.ts`; `test/notification-policy.test.ts`
     ("dismisses in bulk a sender with more filtered notifications than the request’s batches; the job rounds delete the
     rest"), `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/notification-policy-dump.test.ts`,
@@ -1098,14 +1104,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     recorded id answers 404 for good. A revoked quote may be accepted again by a later request with a new id, as
     Mastodon does; the author's lasting tools are the policy and blocks. _Enforced (main):_
     `src/domain/federation-reads.ts`.
-  - A revoke records, in one transaction and only while the quote still holds the id its `Delete` was signed for, the
-    quoted author's LD-signed `Delete`, delivered byte for byte to the quoter and the receipts and audiences of both
-    statuses, then a `Reject` of every live request the quoting author had answered, in the same lane. A broadcast
-    change runs the quoting status's update fan-out in its own savepoint, so a failing fan-out is logged
-    (`kopje.quote.fan_out.failed`) and undoes nothing. Accepted risk: a receiver that applies an `Accept` and a `Reject`
-    concurrently (Mastodon 4.5.11 checks `pending?` in memory) may keep the quote. _Enforced (main):_
-    `src/domain/statuses.ts`, `src/domain/deliveries.ts`; `test/edit-fan-out.test.ts` ("…and still revokes when the
-    fan-out fails part way, keeping none of its notifications, and logs it").
+  - A revoke sends the quoted author's LD-signed `Delete`, for the id the quote still holds, byte for byte to the quoter
+    and the receipts and audiences of both statuses, then a `Reject` of every live request the quoting author had
+    answered, in the same lane. A failing update fan-out of the quoting status is logged (`kopje.quote.fan_out.failed`)
+    and undoes nothing. Accepted risk: a receiver that applies an `Accept` and a `Reject` concurrently (Mastodon 4.5.11
+    checks `pending?` in memory) may keep the quote. _Enforced (main):_ `src/domain/statuses.ts`,
+    `src/domain/deliveries.ts`; `test/edit-fan-out.test.ts` ("…and still revokes when the fan-out fails part way,
+    keeping none of its notifications, and logs it").
   - A local user's quote is accepted only by R36 at posting (a local quoted status) or by the quoted author's `Accept`
     of Kopje's QuoteRequest: one compare-and-set on a pending quote, with a stamp on that author's origin that they
     neither revoked nor retracted and no other local quote holds (a unique index). A `Reject`, or the author's `Delete`
@@ -1158,11 +1163,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     suspension `Update` (R1); one confirmed before the commit may still go (VIS-30). The suspension clears pending
     profile link checks (NET-3). _Enforced (main):_ `src/domain/suspension.ts`, `src/domain/deliveries.ts`, migration
     `0034_admin_suspension`; `test/admin-suspension.test.ts`, `test/cascade-guard.test.ts`.
-  - The report fence uses no caller clock: every write to a report stamps it with the moderation log id of the action
-    that caused it (`reports.last_action_id`), log ids being given in commit order. A suspension freezes the newest
-    report id and its own log id (`moderation_jobs.action_bound`), and its job resolves only reports filed up to the
-    first, unresolved and stamped at or below the second; a job with no known bound resolves none. _Enforced (main):_
-    migration `0042_report_action_fence`; `test/admin-suspension.test.ts` ("the report fence").
+  - A suspension resolves only the reports filed before it and untouched by a later moderation action, judged by commit
+    order, not by a clock; a job with no known bound resolves none. _Enforced (main):_ migration
+    `0042_report_action_fence`; `test/admin-suspension.test.ts` ("the report fence").
   - A remote report (an inbound `Flag`) is shown the same way, its statuses while they pass the remote reporter rule;
     its `status_ids` are metadata the admin alone sees (R15, R37). A report notifies the OAuth admin (`admin.report`)
     when no other report of the account is unresolved; R15 shows, streams and pushes it only while its recipient is the
@@ -1221,11 +1224,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     `test/remote-media-reject-presenter.test.ts`, `test/web-reject-media.test.ts`,
     `test/streaming/reject-media.test.ts`.
   - The OAuth admin manages blocks through the admin API (VIS-29). Each change into or out of `suspend` resets the
-    domain job, whose bounded rounds mark covered accounts, sever their follows both ways and clear stale marks; the
-    admin's `active` and `suspended` lists answer 503 while it runs. _Enforced (main):_
-    `src/domain/admin-domain-blocks.ts`; `test/admin-domain-blocks-replay.test.ts`, `test/policy-oracle.test.ts`,
-    `test/instance-moderation.test.ts`. A change to an R38 rule here or in `docs/visibility.md` changes
-    `test/instance-moderation-model.ts` with it.
+    domain job, which applies it to the covered accounts and their follows in bounded rounds (RES-7); the admin's
+    `active` and `suspended` lists answer 503 while it runs. _Enforced (main):_ `src/domain/admin-domain-blocks.ts`;
+    `test/admin-domain-blocks-replay.test.ts`, `test/policy-oracle.test.ts`, `test/instance-moderation.test.ts`. A
+    change to an R38 rule here or in `docs/visibility.md` changes `test/instance-moderation-model.ts` with it.
   - Each staged delivery target records the recipients behind it: up to 16 account ids and their actor hosts, or `many`.
     A reader takes stored ids only as TEXT within `PROVENANCE_BYTES` holding a JSON array of at most 16 values; any
     other value (only an import leaves one) reads as none. A row that is not a retraction is dropped when its sender is
@@ -1340,11 +1342,12 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     search"), `test/collection-url-spelling.test.ts`.
   - The configured domain is read only from the Store's own SQLite handle, which only `src/store.ts` registers; over any
     other handle the read throws. `lint/store-sql-registration.js` and `lint/layering.js` enforce who may register or
-    view the handle under `src/` (a module outside `src/` that production code imports is outside the rule; none reaches
-    the registrar today). Only code holding the Store's handle, writing the setting, or patching `Db.prototype` or a
-    builtin can make it answer another. _Enforced (main):_ `src/domain/instance-domain.ts`, `src/db/sql.ts`;
-    `test/instance-domain.test.ts`, `test/status-rows.test.ts` ("decides the tagged collections over an observed handle
-    as the Store does"), `test-node/store-sql-registration.test.ts`.
+    view the handle under `src/` (a module outside `src/` that production code imports is outside the rule);
+    `src/store.ts` and the test harness (`test/`, `test-node/`) are trusted. Only code holding the Store's handle,
+    writing the setting, or patching `Db.prototype` or a builtin can make it answer another. _Enforced (main):_
+    `src/domain/instance-domain.ts`, `src/db/sql.ts`; `test/instance-domain.test.ts`, `test/status-rows.test.ts`
+    ("decides the tagged collections over an observed handle as the Store does"),
+    `test-node/store-sql-registration.test.ts`.
   - A local status's ActivityPub forms name each collection it can tag by its id alone, under the `featured_collections`
     terms, so no collection's name, description or members travel in its activities. This bounds the wire, not who
     learns of the collection: its id names the owner, and a server whose user the owner blocks may still fetch it with
