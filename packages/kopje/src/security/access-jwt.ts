@@ -1,9 +1,8 @@
 import { createRemoteJWKSet, customFetch, errors, type JWTPayload, jwtVerify } from "jose";
 
-// Verifies the Cf-Access-Jwt-Assertion header that Cloudflare Access adds in front of /oauth/authorize and /admin/*,
-// with jose.
-// The Worker verifies it itself: with static assets bundled, ctx.access is not available. The team domain and AUD
-// come from instance_settings (written by /setup), never from env.
+// Verifies the Cf-Access-Jwt-Assertion header Cloudflare Access adds in front of /oauth/authorize and /admin/*. The
+// Worker verifies it itself because ctx.access is unavailable with static assets bundled. The team domain and AUD come
+// from instance_settings, never from env.
 
 export type AccessSettings = { teamDomain: string; aud: string };
 
@@ -11,9 +10,8 @@ export type AccessDeps = { fetch: typeof fetch; now: () => number };
 
 export type AccessResult = { ok: true; email: string } | { ok: false; reason: string };
 
-// Who a verified token speaks for: a person (email) or a service token (common_name, its client id). subject is the
-// sub claim as the token carries it, undefined when it has none: Cloudflare documents an empty string for a service
-// token, and Access has issued service tokens without the claim since 2026-11.
+// A person (email) or a service token (common_name, its client id). subject is the raw sub claim, undefined when
+// absent: Cloudflare documents an empty string for a service token, and Access issues some without the claim.
 export type AccessIdentity = { email: string | null; commonName: string | null; subject: unknown };
 
 export type AccessClaimsResult = ({ ok: true } & AccessIdentity) | { ok: false; reason: string };
@@ -52,7 +50,7 @@ function keySet(host: string, deps: AccessDeps): ReturnType<typeof createRemoteJ
   return set;
 }
 
-// Verifies signature, issuer, audience and expiry, and returns the identity claims for the caller's own policy.
+// Verifies signature, issuer, audience and expiry; the caller applies its own policy to the claims.
 export async function verifyAccessClaims(
   token: string | undefined,
   settings: AccessSettings,

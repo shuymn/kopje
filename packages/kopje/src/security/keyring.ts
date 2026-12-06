@@ -2,8 +2,7 @@ import { signRequest } from "@fedify/fedify";
 
 import { importPrivateKey, importPublicKeyPem, RSA_ALGORITHM, unwrapPkcs8, type WrappedKey } from "./key-wrap";
 
-// An actor whose private key this instance holds: a local user or the instance actor. The wrapped key and the
-// authoritative public key come from the Store as stored.
+// A local user or the instance actor. The wrapped key and the authoritative public key come from the Store as stored.
 export type KeyOwner = WrappedKey & { keyId: URL; pubkey: string };
 
 // How an outgoing request is signed as one actor, as Mastodon 4.7's Request#perform signs it: `sign` with draft-cavage

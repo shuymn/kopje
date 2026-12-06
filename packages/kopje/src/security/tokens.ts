@@ -7,7 +7,6 @@ import { base64url } from "jose";
 
 export type TokenGenerator = () => string;
 
-// 32 random bytes as base64url (43 characters).
 export const randomToken: TokenGenerator = () => base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
 
 export async function sha256Hex(text: string): Promise<string> {
@@ -15,7 +14,7 @@ export async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// The PKCE S256 transform: base64url(sha256(verifier)) without padding (RFC 7636 §4.2).
+// PKCE S256 (RFC 7636 §4.2).
 export async function pkceChallenge(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   return base64url.encode(new Uint8Array(digest));

@@ -7,7 +7,6 @@ import { base64url, importJWK, SignJWT } from "jose";
 //   - aesgcm (Mastodon's default, which most clients still send): draft-ietf-webpush-encryption-04 over
 //     draft-ietf-httpbis-encryption-encoding-03, one record with a two-octet zero padding length, the salt and the
 //     sender's key carried in the Encryption and Crypto-Key headers.
-// test/web-push-crypto.test.ts pins both to the published examples (RFC 8291 Appendix A, draft-04 Appendix A).
 
 export type PushEncoding = "aes128gcm" | "aesgcm";
 
@@ -152,7 +151,6 @@ export async function sealPushToken(jwk: JsonWebKey, tokenHash: string, token: s
   return base64url.encode(concat(iv, new Uint8Array(sealed)));
 }
 
-// The token, or null when the value does not open with this key and digest.
 export async function openPushToken(jwk: JsonWebKey, tokenHash: string, sealed: string): Promise<string | null> {
   try {
     const bytes = base64url.decode(sealed);

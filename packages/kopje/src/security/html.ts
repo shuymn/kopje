@@ -14,7 +14,7 @@ import sanitizeHtml from "sanitize-html";
 //
 // sanitize-html reads with htmlparser2, a tokenizer rather than an HTML5 tree builder. Its output is safe however a
 // browser parses it because it only ever emits allowlisted tags with double-quoted, escaped attribute values and
-// escapes all other text; the vector suites (test/html.test.ts) check that with parse5, the spec parser.
+// escapes all other text; the vector suites check that with parse5, the spec parser.
 
 // Raw cap before sanitizing (RES-1). A longer input is cut first; the sanitizer copes with the cut markup. Stored HTML
 // sanitized again is cut at STORED_HTML_LIMIT instead.
@@ -79,14 +79,12 @@ function filtered(attribs: Attributes, extra: Attributes = {}): Attributes {
   return { ...kept, ...langOf(attribs), ...extra };
 }
 
-// The element's lang, as MASTODON_STRICT keeps it on every element.
 function langOf(attribs: Attributes): Attributes {
   return attribs.lang === undefined ? {} : { lang: attribs.lang };
 }
 
-// An anchor's attributes as the sanitizer reads them (entity references decoded), before they are filtered: what a
-// link card's capture judges (federation/remote-status.ts). Anchors inside the elements dropped with their content
-// are not seen.
+// An anchor's attributes as the sanitizer reads them (entity references decoded), before filtering. Anchors inside
+// the elements dropped with their content are not seen.
 export type RawAnchor = Readonly<Attributes>;
 
 // allowedEmptyAttributes is missing from @types/sanitize-html.
@@ -204,16 +202,16 @@ export function sanitizeRemoteHtml(html: string, onAnchor?: (anchor: RawAnchor) 
   return sanitizedWith(html, onAnchor === undefined ? OPTIONS : capturing(onAnchor), REMOTE_HTML_RAW_LIMIT);
 }
 
-// Stored HTML sanitized again at a sink (web/safe-html.ts): sanitizeRemoteHtml, cut at STORED_HTML_LIMIT.
+// sanitizeRemoteHtml cut at STORED_HTML_LIMIT, for stored HTML sanitized again at a sink.
 export function sanitizeStoredHtml(html: string): string {
   return sanitizedWith(html, OPTIONS, STORED_HTML_LIMIT);
 }
 
 // sanitizeStoredHtml with `filter` applied to each run of text the sanitizer keeps. sanitize-html (2.18) passes a run
-// already escaped (`&`, `<` and `>`) and writes what the filter returns as it is, unescaped (`textFilter`; pinned by
-// test/web-emoji.test.ts), so the filter returns markup: it keeps the escaped text it is given and escapes whatever
-// it adds. A text node comes in runs split at its character references and tags; text inside the elements dropped
-// with their content and attribute values never reach the filter.
+// already escaped (`&`, `<` and `>`) and writes what the filter returns unescaped (`textFilter`), so the filter
+// returns markup: it keeps the escaped text it is given and escapes whatever it adds. A text node comes in runs split
+// at its character references and tags; text inside the elements dropped with their content and attribute values
+// never reach the filter.
 export function sanitizeStoredHtmlFiltered(html: string, filter: (escaped: string) => string): string {
   return sanitizedWith(html, { ...OPTIONS, textFilter: (text) => filter(text) }, STORED_HTML_LIMIT);
 }
@@ -233,7 +231,7 @@ function sanitizedWith(html: string, options: Options, limit: number): string {
 // RES-2: a remote account's bio, as stored and shown, is at most this many UTF-8 bytes as a JSON string (escapes and
 // quotes included), so one presented account has a known size (account-columns.ts ACCOUNT_COLUMN_MAP). Realistic bios
 // stay far below it: Mastodon's 500 characters, Misskey's 1,500 and Pleroma's or GoToSocial's 5,000 characters of
-// Japanese with a link and a hashtag every 100 render to at most about 28 KB (test/account-answer-bytes.test.ts).
+// Japanese with a link and a hashtag every 100 render to at most about 28 KB.
 export const REMOTE_BIO_BYTES = 64 * 1024;
 
 const ENCODER = new TextEncoder();
@@ -247,8 +245,7 @@ export function jsonStringBytes(text: string): number {
 // RES-2: a status's content (a remote status's sanitized HTML, a local one's rendered text), as stored and shown, is
 // at most this many UTF-8 bytes as a JSON string, and its content warning at most SPOILER_BYTES, so one presented
 // status has a known size (domain/status-bounds.ts). Realistic posts stay far below them: Misskey's 3,000 characters
-// and Pleroma's, Akkoma's or GoToSocial's 5,000 of Japanese with links, mentions and hashtags take at most about 35 KB
-// (test/status-bounds.test.ts).
+// and Pleroma's, Akkoma's or GoToSocial's 5,000 of Japanese with links, mentions and hashtags take at most about 35 KB.
 export const STATUS_CONTENT_BYTES = 128 * 1024;
 export const SPOILER_BYTES = 16 * 1024;
 
@@ -256,8 +253,7 @@ export const SPOILER_BYTES = 16 * 1024;
 // stored value, so none is cut. Sanitizing lengthens its input past REMOTE_HTML_RAW_LIMIT (`"` in an attribute value
 // written `&quot;`, `&` in text `&amp;`), and a cut inside an attribute drops its element and all after it. A value
 // within B UTF-8 bytes as a JSON string is at most B - 2 code units, so the largest stored bound admits each: status
-// content and its edits, bios, and presented field values (domain/account-columns.ts REMOTE_FIELDS_BYTES; checked by
-// test/html.test.ts).
+// content and its edits, bios, and presented field values (domain/account-columns.ts REMOTE_FIELDS_BYTES).
 export const STORED_HTML_LIMIT = Math.max(STATUS_CONTENT_BYTES, REMOTE_BIO_BYTES);
 
 // Sanitized remote HTML (HTML-1) that `fits`: sanitizeRemoteHtml's output when it fits, else the sanitized form of a
@@ -286,7 +282,6 @@ function sanitizeRemoteFitting(
   return best;
 }
 
-// Sanitized remote HTML within `bytes` as a JSON string (sanitizeRemoteFitting).
 function sanitizeRemoteWithin(html: string, bytes: number, onAnchor?: (anchor: RawAnchor) => void): string {
   return sanitizeRemoteFitting(html, (sanitized) => jsonStringBytes(sanitized) <= bytes, onAnchor);
 }
@@ -298,12 +293,12 @@ export function sanitizeRemoteCodePoints(html: string, points: number): string {
   return sanitizeRemoteFitting(html, (sanitized) => [...sanitized].length <= points);
 }
 
-// RES-2: a remote bio within REMOTE_BIO_BYTES; shared with the cutover's conversion and verification.
+// RES-2; the cutover's conversion and verification call it too.
 export function sanitizeRemoteBio(html: string): string {
   return sanitizeRemoteWithin(html, REMOTE_BIO_BYTES);
 }
 
-// RES-2: remote status content within STATUS_CONTENT_BYTES; shared with the cutover's conversion and verification.
+// RES-2; the cutover's conversion and verification call it too.
 export function sanitizeRemoteContent(html: string, onAnchor?: (anchor: RawAnchor) => void): string {
   return sanitizeRemoteWithin(html, STATUS_CONTENT_BYTES, onAnchor);
 }
@@ -349,7 +344,6 @@ const TEXT_OPTIONS: sanitizeHtml.IOptions = {
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
 
-// sanitizeHtml's text with TEXT_OPTIONS, its entities decoded.
 function htmlText(html: string): string {
   return sanitizeHtml(html, TEXT_OPTIONS).replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity);
 }
@@ -382,13 +376,12 @@ const IFRAME_ATTRIBUTE_CHARS = 512;
 export type IframeAttributes = { src?: string | null; width?: string | null; height?: string | null };
 
 // The decoded src, width and height of the one iframe of `html` (an oEmbed video's), or null unless `html` holds
-// exactly one of MASTODON_OEMBED's elements and it is an iframe. It reads with htmlparser2's streaming Parser,
-// the parser sanitize-html uses, with sanitize-html's parser options (entities decoded, names lowercased), so the
-// elements it counts are those sanitize-html would see; no sanitized output is built. An attribute's first occurrence
-// wins, as sanitize-html's attribs do. The caller judges the src and dimensions (stored-bounds.ts presentedEmbedSrc,
-// iframeDimension), as sanitize-html's allowedSchemesByTag (http, https) and allowProtocolRelative false would, more
-// strictly. Memory: the input, the parser's transient slices of it (each at most its length) and at most three
-// captured values of IFRAME_ATTRIBUTE_CHARS units; text and other attributes are not kept.
+// exactly one of MASTODON_OEMBED's elements and it is an iframe. It reads with htmlparser2's streaming Parser and
+// sanitize-html's parser options (entities decoded, names lowercased), so it counts the elements sanitize-html would
+// see. An attribute's first occurrence wins, as in sanitize-html. The caller judges the src and dimensions
+// (stored-bounds.ts presentedEmbedSrc, iframeDimension) more strictly than sanitize-html's allowedSchemesByTag (http,
+// https) and allowProtocolRelative false would. Memory: the input, the parser's transient slices of it and at most
+// three captured values of IFRAME_ATTRIBUTE_CHARS units.
 export function oembedIframe(html: string): IframeAttributes | null {
   const seen: { elements: number; iframe: IframeAttributes | null; capturing: IframeAttributes | null } = {
     elements: 0,

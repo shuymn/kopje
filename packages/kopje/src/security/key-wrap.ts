@@ -81,7 +81,6 @@ export async function exportPublicKeyPem(publicKey: CryptoKey): Promise<string> 
   return `${PEM_HEADER}\n${bytesToBase64(spki)}\n${PEM_FOOTER}`;
 }
 
-// A new key pair, wrapped with the KEK in the legacy format.
 export async function generateWrappedKey(
   kek: string,
   keygen: KeyGen = generateRsaKeyPair,
