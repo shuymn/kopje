@@ -91,7 +91,6 @@ export const VISIT_CANDIDATES = 2 * GROUP_COUNT;
 // a small window finds it; each later window is as large as all before it.
 const OLDEST_WINDOW = 8;
 
-// The work a page of groups has done: its group reads' candidates and the groups visited.
 type GroupWork = { candidates: number; visits: number };
 
 // How many of a group's own notifications, shown or hidden, a read of the group by its key walks to find its newest
@@ -341,7 +340,6 @@ type Limits = { candidates: number; visits: number };
 // The work a page has done, and the limits a read is checked against before it starts.
 type Meter = { work: GroupWork; limits: Limits };
 
-// Whether a read of at most `most` candidates fits the meter's limits.
 function charge(meter: Meter, most: number): boolean {
   return meter.work.candidates + most <= meter.limits.candidates;
 }
@@ -889,7 +887,6 @@ export const dismissNotificationGroup = userWriteOperation<{ groupKey: string },
   },
 );
 
-// The viewer's notifications marker (last_read_id as stored, or null without one).
 function notificationsMarker(db: Db, accountId: string): string | null {
   return (
     db.first<{ last_read_id: string }>(

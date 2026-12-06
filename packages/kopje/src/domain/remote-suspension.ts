@@ -19,11 +19,11 @@ import { logAction } from "./moderation-log";
 import { actionBound, reportBound, resolveSuspensionReports } from "./reports";
 import { RowBudget } from "./row-budget";
 
-// The instance suspension of remote accounts (R38, VIS-30), migration 0045_remote_suspension: of one account
-// (Mastodon's Admin::AccountAction with type suspend and SuspendAccountService#reject_remote_follows!,
-// UnsuspendAccountService for the unsuspension), and of the accounts an instance domain block covers
-// (BlockDomainService with DeleteAccountService's severing; the blocks are instance-domain-blocks.ts's). The OAuth
-// admin suspends and unsuspends an account through the Mastodon admin API (admin-accounts.ts).
+// The instance suspension of remote accounts (R38, VIS-30): of one account (Mastodon's Admin::AccountAction with type
+// suspend and SuspendAccountService#reject_remote_follows!, UnsuspendAccountService for the unsuspension), and of the
+// accounts an instance domain block covers (BlockDomainService with DeleteAccountService's severing; the blocks are
+// instance-domain-blocks.ts's). The OAuth admin suspends and unsuspends an account through the Mastodon admin API
+// (admin-accounts.ts).
 //
 // Each decision commits in one bounded transaction that resets its job's row: the reset is the job's generation, and
 // each round first requires the condition the job's kind and mode name, read live, so a later decision ends or
@@ -50,12 +50,12 @@ import { RowBudget } from "./row-budget";
 //   - clear: the suspended accounts by id (accounts_suspended, which holds every mark, whatever the account's domain is
 //     now), CLEAR_ROUND a round; a mark no block covers any more is cleared.
 //   - mark (only while a suspend block exists): every account by id, MARK_WINDOW a round (the predicate per remote
-// account, MARK_ACCOUNTS covered ones at most); a covered account not individually suspended is marked if it is not
-// yet, and severed both ways up to the follow bound, marked or not, so a follow made while an earlier block was lifted
-// is severed too. An individually suspended account is skipped: its local follows are kept. No account is stored or
-// moves into a covered domain (remote-actors.ts upsertRemoteActor), so the walk after the last reset finds every
-// covered account; marks and severing then agree with the blocks whatever the order of transitions and rounds. A
-// permitted refresh of a marked account clears its stale mark (upsertRemoteActor).
+//     account, MARK_ACCOUNTS covered ones at most); a covered account not individually suspended is marked if it is not
+//     yet, and severed both ways up to the follow bound, marked or not, so a follow made while an earlier block was
+//     lifted is severed too. An individually suspended account is skipped: its local follows are kept. No account is
+//     stored or moves into a covered domain (remote-actors.ts upsertRemoteActor), so the walk after the last reset
+//     finds every covered account; marks and severing then agree with the blocks whatever the order of transitions and
+//     rounds. A permitted refresh of a marked account clears its stale mark (upsertRemoteActor).
 //
 // Severing an account (sever): out, its follows of local accounts (follows_pair, by target), then in, local
 // accounts' follows of it (follows_target, by state and id), each up to the follow bound; mode 'account' severs out
@@ -83,17 +83,16 @@ import { RowBudget } from "./row-budget";
 
 // Follows a severing round reads at most.
 export const SEVER_ROUND = 100;
-// Rows the final step of ending a follow writes at most, its preparatory steps done, with the job's own update: 40
-// for the follow and its bookkeeping, which write 9 at most: the follow, its follow and follow_request notifications
-// (one each at most, notifications_natural; no push delivery left), the two counts, the retraction, the activity's
-// intent and its one chunk (one target: the remote account's current personal inbox; no earlier receivers), the earlier
+// Rows the final step of ending a follow writes at most, its preparatory steps done, with the job's own update: 40 for
+// the follow and its bookkeeping, which write 9 at most: the follow, its follow and follow_request notifications (one
+// each at most, notifications_natural; no push delivery left), the two counts, the retraction, the activity's intent
+// and its one chunk (one target: the remote account's current personal inbox; no earlier receivers), the earlier
 // activities left to supersede (none), and the job's update; 1 for the follow delete's triggers, which for a local
 // follower remove its pin of the account (account_pins_follow_ended) and, its list memberships of the account already
 // deleted in preparatory steps, no list row (list_members_follow_ended); 1 for the follow's held handshake, which its
-// delete cascades to (migration 0088_handshake_replays, one at most); and 3 × EXPANSION_STEP for the expansion
-// that recording the activity runs (deliveries.ts enqueueActivity), which may expand any activity's pending targets:
-// up to EXPANSION_STEP deliveries, each from a chunk of its own at worst, whose cursor update and delete are two more
-// rows.
+// delete cascades to (one at most); and 3 × EXPANSION_STEP for the expansion that recording the activity runs
+// (deliveries.ts enqueueActivity), which may expand any activity's pending targets: up to EXPANSION_STEP deliveries,
+// each from a chunk of its own at worst, whose cursor update and delete are two more rows.
 export const SEVER_ROWS = 40 + 1 + 1 + 3 * EXPANSION_STEP;
 // Suspended accounts a clearing round reads at most: each clear is one row, so a round writes CLEAR_ROUND + 1.
 export const CLEAR_ROUND = 500;
@@ -208,8 +207,6 @@ export function unsuspendRemote(db: Db, accountId: string): "lifted" | "converte
 export function domainJobRunning(db: Db): boolean {
   return db.first("SELECT 1 AS x FROM remote_moderation_jobs WHERE kind = 'domain' AND subject = ''") !== undefined;
 }
-
-// ---- Rounds
 
 // The remote account `a` the domain job severs: covered by a suspend block, and not individually suspended.
 function severableSql(a: string): string {

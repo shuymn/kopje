@@ -42,13 +42,12 @@ export const END_FOLLOW_NOTIFICATIONS_SQL =
 // domain/push.ts checks this rule again, at its own time, before each is sent (PUSH-3).
 // The recipient's notification policy (notification-requests.ts) drops or filters what it chooses when it is written:
 // a filtered notification is kept apart from the lists, counts and pushes until its request is accepted.
-// A favourite, a boost or a follow also records the group it joins in the API v2's grouped notifications
-// (group_key, which v1 shows too); notification-groups.ts reads them. An admin.report names its report (report_id) and
-// is the OAuth admin's alone (R37; reports.ts notifies it). A moderation_warning names its warning (account_warning_id)
-// and is its target's alone, sent by the target itself (R42; admin-accounts.ts notifies it). An added_to_collection
-// names the member's item (collection_item_id) and a collection_update the collection (collection_id), each sent by the
-// collection's owner and gone with what it names (migration 0107_collection_notifications; collections.ts notifies
-// them).
+// A favourite, a boost or a follow also records the group it joins in the API v2's grouped notifications (group_key,
+// which v1 shows too); notification-groups.ts reads them. An admin.report names its report (report_id) and is the OAuth
+// admin's alone (R37; reports.ts notifies it). A moderation_warning names its warning (account_warning_id) and is its
+// target's alone, sent by the target itself (R42; admin-accounts.ts notifies it). An added_to_collection names the
+// member's item (collection_item_id) and a collection_update the collection (collection_id), each sent by the
+// collection's owner and gone with what it names (collections.ts notifies them).
 
 export type NotificationType =
   | "mention"
@@ -95,9 +94,7 @@ export type NotifyInput = {
   type: NotificationType;
   fromId: string;
   statusId: string | null;
-  // The report of an admin.report.
   reportId?: string;
-  // The warning of a moderation_warning.
   accountWarningId?: string;
   // The item of an added_to_collection, and the collection of a collection_update (Notification#target_collection).
   collectionItemId?: string;
@@ -111,16 +108,15 @@ export type NotifyInput = {
 
 // Writes a notification if the rule lets it through (notifiedSql: R15, and not in a conversation the recipient mutes,
 // R31) and the recipient's policy does not drop it (notificationPolicySql, NotifyService#drop?). A notification the
-// policy filters (NotifyService#filter?) is written with `filtered` set and no group (Notification#set_group_key!
-// skips it): it is not pushed, does not join a conversation, and a mention opens or updates the request of its sender
-// (update_notification_request!, app/services/notify_service.rb:229-256); every read leaves it out unless asked.
-// The natural key makes a repeat a no-op, except for `update`, `quoted_update` and `collection_update`: every edit
-// notifies again, so the previous one is replaced (and gets a newer id; LocalNotificationWorker). The replacement is
-// judged first: an edit the rule refuses (its conversation muted since) leaves the previous one as it is, as a mute
-// keeps the notifications written before it. An edit is never filtered or dropped by the policy. An admin.report is
-// keyed by its report too (migrations 0040 and 0041), so each report notifies once, as LocalNotificationWorker keys it
-// by its activity; a moderation_warning by its warning (0062 and 0063); an added_to_collection by its item and a
-// collection_update by its collection (0107).
+// policy filters (NotifyService#filter?) is written with `filtered` set and no group (Notification#set_group_key! skips
+// it): it is not pushed, does not join a conversation, and a mention opens or updates the request of its sender
+// (update_notification_request!, app/services/notify_service.rb:229-256); every read leaves it out unless asked. The
+// natural key makes a repeat a no-op, except for `update`, `quoted_update` and `collection_update`: every edit notifies
+// again, so the previous one is replaced (and gets a newer id; LocalNotificationWorker). The replacement is judged
+// first: an edit the rule refuses (its conversation muted since) leaves the previous one as it is, as a mute keeps the
+// notifications written before it. An edit is never filtered or dropped by the policy. An admin.report is keyed by its
+// report too, so each report notifies once, as LocalNotificationWorker keys it by its activity; a moderation_warning by
+// its warning; an added_to_collection by its item and a collection_update by its collection.
 export function notify(db: Db, input: NotifyInput): void {
   const now = new Date(input.now).toISOString();
   // The OAuth admin, for R37 in the rule (shownSql); only an admin.report needs it.
@@ -162,7 +158,7 @@ export function notify(db: Db, input: NotifyInput): void {
       return;
     }
     // The previous one by its collection and recipient (LocalNotificationWorker's recipient, activity and type: a row
-    // naming a collection is a collection_update), the key notifications_collection holds unique (0107).
+    // naming a collection is a collection_update), the key notifications_collection holds unique.
     db.run(
       `DELETE FROM notifications INDEXED BY notifications_collection WHERE collection_id = ?2 AND account_id = ?1`,
       input.recipientId,
@@ -203,8 +199,8 @@ export function notify(db: Db, input: NotifyInput): void {
     collectionItemId,
     collectionId,
   );
-  // Each new row's id as TEXT, bound back with CAST (DATA-6). Collection keys the triggers of 0107 would refuse are
-  // not written (notificationCollectionKeysPastBoundSql).
+  // Each new row's id as TEXT, bound back with CAST (DATA-6). Collection keys the triggers would refuse are not
+  // written (notificationCollectionKeysPastBoundSql).
   const inserted = db.all<{ id: string }>(
     `INSERT INTO notifications (account_id, type, from_account_id, status_id, report_id, account_warning_id,
 			collection_item_id, collection_id, created_at, group_key, filtered)
@@ -319,7 +315,7 @@ export function pushWantedSql(p: string, t: string, n: string, now: string): str
 
 // One push per subscription of the recipient that wants notification `id`, due at once, within the room the backlog
 // has left: however many subscriptions want it, the total never passes MAX_PUSH_BACKLOG. No index reaches an account's
-// subscriptions: walking its tokens costs every token it holds, so the join is left to the statistics (#1481).
+// subscriptions: walking its tokens costs every token it holds, so the join is left to the statistics.
 function queuePushes(db: Db, id: string, now: number): void {
   const waiting =
     db.first<{ n: number }>("SELECT count(*) AS n FROM (SELECT 1 FROM push_deliveries LIMIT ?)", MAX_PUSH_BACKLOG)?.n ??
@@ -355,8 +351,8 @@ type NotificationRow = {
 };
 
 // The columns of a notification row besides status_id, which StatusReads.notifications selects first. `filtered` has
-// INTEGER affinity but no CHECK (migration 0020_notification_policies), so an imported row may hold any value: only
-// integer 1 reads as filtered, as a scalar, so no stored value of another type or size is read out.
+// INTEGER affinity but no CHECK, so an imported row may hold any value: only integer 1 reads as filtered, as a scalar,
+// so no stored value of another type or size is read out.
 export const NOTIFICATION_COLUMNS = {
   id: "CAST(n.id AS TEXT)",
   type: "n.type",

@@ -30,7 +30,7 @@ import { readOperation, sessionOperation, writeOperation } from "./operation";
 // What the instance endpoints show, from instance_settings (the only settings store) and cached counters. The public
 // settings are data, not configuration (platform/access-settings.ts CONFIG_KEYS): dumped and imported, erased by a
 // reset, written only by the Access admin (setInstanceSettings), and bounded as stored (platform/stored-bounds.ts
-// INSTANCE_SETTING_BOUNDS, migration 0049_instance_bounds), so reads take them as stored.
+// INSTANCE_SETTING_BOUNDS), so reads take them as stored.
 
 // Mastodon's REST::RuleSerializer: a hint (default "") and the rule's translations by language. Kopje stores no
 // translations, so they are always {}.
@@ -64,8 +64,8 @@ type InstanceUsage = InstanceSettings & {
   // The account contact_username names, presented (an unavailable one redacted, VIS-30); null when none is set or
   // it names no account.
   contactAccount: Account | null;
-  // Whether video and audio uploads are active (#1828 design 4.13), read only when the Worker passes an activation:
-  // its binding and a positive MEDIA_UPLOAD_MONTHLY_JOBS (media-processing.ts isActive); false otherwise.
+  // Whether video and audio uploads are active, read only when the Worker passes an activation: its binding and a
+  // positive MEDIA_UPLOAD_MONTHLY_JOBS (media-processing.ts isActive); false otherwise.
   avUploads: boolean;
 };
 

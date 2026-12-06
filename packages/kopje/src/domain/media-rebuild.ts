@@ -56,11 +56,11 @@ import { mediaRebuildOperation, readOperation } from "./operation";
 export const REBUILD_PAGE = 50;
 export const SCAN_WINDOW = 500;
 
-// emoji: the row is a custom emoji's image (migration 0055_local_custom_emojis), which the rebuild holds to the emoji
-// limits too (mastodon/media-rebuild.ts, platform/emoji-image.ts). av: for a video or audio row (#1828: its served
-// file is the media processor's verified output, content_type video/mp4 or audio/mpeg), its kind, whether it has a
-// preview, the preview's geometry in meta.small (as stored, any JSON value) and its blurhash; null for any other row.
-// A JSON value of meta as json_extract returns it (an object or array comes back as its JSON text).
+// emoji: the row is a custom emoji's image, which the rebuild holds to the emoji limits too (mastodon/media-rebuild.ts,
+// platform/emoji-image.ts). av: for a video or audio row (its served file is the media processor's verified output,
+// content_type video/mp4 or audio/mpeg), its kind, whether it has a preview, the preview's geometry in meta.small (as
+// stored, any JSON value) and its blurhash; null for any other row. A JSON value of meta as json_extract returns it (an
+// object or array comes back as its JSON text).
 type StoredScalar = string | number | null;
 export type RebuildAv = {
   kind: "video" | "audio";
@@ -81,8 +81,8 @@ export type RebuildRow = {
   emoji: boolean;
   role: ImageRole | null;
   av: RebuildAv | null;
-  // The row's preview facts as an image's `small` is compared with them (#1835, mastodon/media-rebuild.ts): `small`
-  // its meta.small edges, only when meta has one `small` member, that member one `width` and one `height`, each a JSON
+  // The row's preview facts as an image's `small` is compared with them (mastodon/media-rebuild.ts): `small` its
+  // meta.small edges, only when meta has one `small` member, that member one `width` and one `height`, each a JSON
   // integer (PREVIEW_COMPARABLE_SQL), else null; `blurhash` as stored.
   preview: { small: Size | null; blurhash: string | null };
 };
@@ -353,10 +353,9 @@ export type RebuildCharge =
 
 // Charges one rebuilt row's transformations to the instance's budget of the month `now` is in, before Images is called,
 // as its writer charged them (RES-6): TRANSFORMS_PER_EMOJI for a custom emoji's image, TRANSFORMS_PER_UPLOAD for any
-// other row (its preview's RGBA too; a video row's still and its RGBA, or the RGBA of an adopted still). The kind is the
-// Store's (a primary-key probe of custom_emojis), not the caller's. With `uploads` (a video row's still made by the
-// media processor, #1828 design 4.12), one upload unit is charged too, against that limit (MEDIA_UPLOAD_MONTHLY_JOBS):
-// both or neither.
+// other row (its preview's RGBA too; a video row's still and its RGBA, or the RGBA of an adopted still). The kind is
+// the Store's (a primary-key probe of custom_emojis), not the caller's. With `uploads` (a video row's still made by the
+// media processor), one upload unit is charged too, against that limit (MEDIA_UPLOAD_MONTHLY_JOBS): both or neither.
 export const chargeRebuild = mediaRebuildOperation.atStoreTime("now")<
   { authority: ImportAuthority; holder: string; id: string; limit: number; uploads?: number; now: number },
   RebuildCharge
@@ -435,14 +434,14 @@ export const recordRebuild = mediaRebuildOperation.atStoreTime("now")<
   return changed === 0 ? { status: "gone" } : { status: "ok" };
 });
 
-// Records the facts an image row's served `small` carries (#1835, mastodon/media-rebuild.ts): meta.small its edges and,
-// when given, the blurhash measured from it, as storedBlurhash keeps it (null keeps the stored one). Nothing else of
-// meta changes, no account is touched (the statics follow from `full` and the token, FINISH_REBUILD_SQL) and nothing is
+// Records the facts an image row's served `small` carries (mastodon/media-rebuild.ts): meta.small its edges and, when
+// given, the blurhash measured from it, as storedBlurhash keeps it (null keeps the stored one). Nothing else of meta
+// changes, no account is touched (the statics follow from `full` and the token, FINISH_REBUILD_SQL) and nothing is
 // written to R2. The row must still be eligible with the same token and not a video or audio row (AV_SQL, as the
 // listing tells them). A meta that is not an object, that has more than one `small` member (its readers would differ,
-// PREVIEW_COMPARABLE_SQL), or that the preview would take past MEDIA_META_BYTES is not written: "meta" while the row
-// is there, "gone" once it is not. It takes no content type, and reads no restore marker: the lease it checks was
-// taken under the restore's fences (rebuildLease), as finishRebuild's.
+// PREVIEW_COMPARABLE_SQL), or that the preview would take past MEDIA_META_BYTES is not written: "meta" while the row is
+// there, "gone" once it is not. It takes no content type, and reads no restore marker: the lease it checks was taken
+// under the restore's fences (rebuildLease), as finishRebuild's.
 export const recordRebuildSmall = mediaRebuildOperation.atStoreTime("now")<
   {
     authority: ImportAuthority;
@@ -544,7 +543,7 @@ export const finishRebuild = mediaRebuildOperation.atStoreTime("now")<
   return { status: "ok" };
 });
 
-// ---- Video and audio rows (#1828 design 4.16, mastodon/media-rebuild-av.ts)
+// ---- Video and audio rows (mastodon/media-rebuild-av.ts)
 
 // Records the still of a video row once its `small` exists in R2: meta.small its geometry and the blurhash as given
 // (null is stored as null: the still's metadata says it has none). `publish` (`--stills`) also sets the row's
@@ -630,10 +629,10 @@ export const fallbackAvRebuild = mediaRebuildOperation.atStoreTime("now")<
   return changed === 0 ? { status: "gone" } : { status: "ok" };
 });
 
-// The rebuild's own probe of `still@standard-1` (design 4.15), under its lease, over the shared probe records and their
-// one claim (domain/media-probes.ts claimProbeIn, recordProbeResultIn): the claim, its cooldown and its record are the
-// generic probe's, so a rebuild in maintenance and the probe round after it never both record, and each cools down as
-// the other's claim says.
+// The rebuild's own probe of `still@standard-1`, under its lease, over the shared probe records and their one claim
+// (domain/media-probes.ts claimProbeIn, recordProbeResultIn): the claim, its cooldown and its record are the generic
+// probe's, so a rebuild in maintenance and the probe round after it never both record, and each cools down as the
+// other's claim says.
 const STILL_PROFILE: ProbeProfile = "still@standard-1";
 
 export type RebuildProbeClaim =

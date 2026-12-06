@@ -179,7 +179,6 @@ function presentScheduled(
   };
 }
 
-// The viewer's scheduled status `id`, if it is theirs.
 function ownScheduled(db: Db, viewerId: string, id: string): ScheduledRow | undefined {
   return db.first<ScheduledRow>(
     `SELECT ${COLUMNS} FROM scheduled_statuses ss WHERE ss.id = ?1 AND ${scheduledOwnSql("ss", "?2")}`,
@@ -749,15 +748,14 @@ export type Publication =
       reason: "unavailable" | "params" | "reply_not_found" | "quote_not_found" | "invalid" | "unexpected_mentions";
     };
 
-// Publishes the scheduled status `id` if it is still due: deletes it and, in the same transaction, posts it through
-// the path of an immediate post (preparePost, writePost), with its held media, so it is published once however many
-// runs or retries reach it. As PublishScheduledStatusWorker, a post that no longer passes (the status replied to is
-// gone or hidden, the status quoted is gone or R36 no longer lets the author quote it, its text is blank without media,
-// its media is gone, it would mention an account its allowed_mentions does not list, its account is suspended) is
-// dropped: deleted without a status,
-// its media detached. The status is created at the time of publication (PostStatusService does not take the scheduled
-// time), and its Idempotency-Key carries over while it has not expired, so a client repeating the request within the
-// key's hour is answered with it, until an hour after the publication.
+// Publishes the scheduled status `id` if it is still due: deletes it and, in the same transaction, posts it through the
+// path of an immediate post (preparePost, writePost), with its held media, so it is published once however many runs or
+// retries reach it. As PublishScheduledStatusWorker, a post that no longer passes (the status replied to is gone or
+// hidden, the status quoted is gone or R36 no longer lets the author quote it, its text is blank without media, its
+// media is gone, it would mention an account its allowed_mentions does not list, its account is suspended) is dropped:
+// deleted without a status, its media detached. The status is created at the time of publication (PostStatusService
+// does not take the scheduled time), and its Idempotency-Key carries over while it has not expired, so a client
+// repeating the request within the key's hour is answered with it, until an hour after the publication.
 export const publishScheduled = writeOperation.atStoreTime("storeNow")<
   { id: string; now: number; storeNow: number; objectId: string },
   Publication
@@ -819,7 +817,7 @@ function publish(db: Db, id: string, row: PublishRow, now: number, storeNow: num
     },
     prepared,
   );
-  // AC5 (RES-3): never refused for its size, since changes after scheduling are not checked again (trialPost).
+  // RES-3: never refused for its size, since changes after scheduling are not checked again (trialPost).
   for (const activity of activities) {
     recordOutbound(db, row.account_id, activity, input.now);
   }

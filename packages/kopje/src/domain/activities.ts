@@ -58,10 +58,10 @@ import { CARD_COLUMN_MAP, MEDIA_COLUMN_MAP } from "./status-rows";
 //
 // where followers means the signer's followers and accounts are the addressed accounts (silent recipients included,
 // local ones too; delivery skips local recipients). An addressed account named in to/cc is delivered to by its shared
-// inbox, a silent recipient by its personal inbox, and the recipient of an activity without to (a Like, Follow,
-// Accept, Reject, Block or their Undo) by its shared inbox when it has one (deliveries.ts). Update and Delete are addressed
-// and delivered to the audience the status already had and never wider: visibility cannot change, and a mention
-// removed by an edit stays as a silent mention. Delete carries a Tombstone, not the content.
+// inbox, a silent recipient by its personal inbox, and the recipient of an activity without to (a Like, Follow, Accept,
+// Reject, Block or their Undo) by its shared inbox when it has one (deliveries.ts). Update and Delete are addressed and
+// delivered to the audience the status already had and never wider: visibility cannot change, and a mention removed by
+// an edit stays as a silent mention. Delete carries a Tombstone, not the content.
 
 const AS_CONTEXT = "https://www.w3.org/ns/activitystreams";
 
@@ -193,8 +193,8 @@ export type StatusFacts = {
   quote: NoteQuote | null;
   tags: { name: string; href: string }[];
   // blurhash: as storedBlurhash keeps it. facts: its width, height, duration and focalPoint, each where it has one
-  // (status-presenter.ts documentFacts). icon: a local video or audio upload's current
-  // thumbnail as status-presenter.ts thumbnailShown accepts it (#1828 PR6), whose blurhash is then the attachment's.
+  // (status-presenter.ts documentFacts). icon: a local video or audio upload's current thumbnail as status-presenter.ts
+  // thumbnailShown accepts it, whose blurhash is then the attachment's.
   media: {
     url: string | null;
     content_type: string | null;
@@ -211,7 +211,7 @@ export type StatusFacts = {
   poll: PollFacts | null;
   // The URL of the card the status shows (status-presenter.ts shownCardUrl), which the Note lists as a Link.
   cardUrl: string | null;
-  // The ids of the collections the status tags (#1589's D26), in collection-id order, which the Note names.
+  // The ids of the collections the status tags, in collection-id order, which the Note names.
   collections: string[];
 };
 
@@ -350,11 +350,11 @@ export function statusFacts(
     statusId,
   );
   // The collections the status tags that a status can tag whatever the viewer (taggableCollections, as the REST
-  // presenter and the writer read them), with no viewer (a1: the Note names each by its id alone, so no collection's
+  // presenter and the writer read them), with no viewer (the Note names each by its id alone, so no collection's
   // content travels in the status's activities): its references by the primary key's prefix (at most
   // MAX_TAGGED_COLLECTIONS, the trigger's bound), each collection and its owner by key, in collection-id order, each by
-  // its id (collectionUri), so a Note never names a collection its writer would not have stored. The instance's domain
-  // (#1589's D3), not the author's, is read only for a remote one, inside taggableCollections.
+  // its id (collectionUri), so a Note never names a collection its writer would not have stored. The instance's domain,
+  // not the author's, is read only for a remote one, inside taggableCollections.
   const collections = taggableCollections(db, {
     from: `status_collections r CROSS JOIN collections c INDEXED BY ${COLLECTIONS_ID_INDEX} ON c.id = r.collection_id
 			CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = c.account_id`,
@@ -464,7 +464,7 @@ export function noteOf(facts: StatusFacts, attachments = attachmentsOf(facts)): 
       // After Mentions and Hashtags, as ActivityPub::NoteSerializer#virtual_tags orders them (note_serializer.rb:142).
       ...facts.emojis,
       // Then the tagged collections (note_serializer.rb:143), each by its id alone, where Mastodon embeds it whole:
-      // Mastodon reads only the id (a1).
+      // Mastodon reads only the id.
       ...facts.collections.map((id) => ({ type: "FeaturedCollection", id })),
     ],
     ...(facts.poll === null ? {} : questionOf(facts.poll)),
@@ -850,14 +850,12 @@ export function undoAnnounceActivity(input: AnnounceInput) {
   } satisfies OutboundEnvelope;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Follows (Mastodon's FollowService, UnfollowService, AuthorizeFollowService and RejectFollowService). Each goes to
 // the other side's shared inbox, or its personal inbox without one (audienceTargets). A follow's id is
 // `<actor>#follows/<edge id>`. Accept and Reject are named after the Follow they answer:
 // `<actor>#accepts/follows/<sha256 of the Follow's id>`, so two generations of one follow get two answers and a
 // replayed Follow names the same one; a Follow without an id (migrated rows) falls back to the edge id, as Mastodon's
 // `#accepts/follows/<id>`.
-// ---------------------------------------------------------------------------------------------------------------
 
 export type FollowActivityInput = { followUri: string; actorUri: string; targetUri: string; targetId: string };
 
@@ -932,12 +930,10 @@ export function followAnswerActivity(kind: "Accept" | "Reject", input: FollowAns
   } satisfies OutboundEnvelope;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Quote requests and stamps (FEP-044f, Mastodon 4.5's AcceptQuoteRequestSerializer, RejectQuoteRequestSerializer and
 // DeleteQuoteAuthorizationSerializer). An answer goes to the requester only, as a Follow's does, and names the request
 // by its id (with its actor, object and instrument by id, never the inlined Note). An Accept's delivery subject is the
 // stamp it grants (deliveries.ts subjectOf), so the stamp's Delete supersedes it while it waits.
-// ---------------------------------------------------------------------------------------------------------------
 
 const QUOTE_REQUEST_CONTEXT = [AS_CONTEXT, { QuoteRequest: "https://w3id.org/fep/044f#QuoteRequest" }] as const;
 
@@ -956,7 +952,7 @@ export type QuoteRequestRef = {
 
 // Mastodon's QuoteRequestSerializer: only to the quoted author, with the quoting Note inlined. Its id
 // (quoteRequestUri), which an Accept or Reject names, is also its delivery subject (deliveries.ts subjectOf), so an
-// edit or the status's Delete cannot drop it while it waits (test/quote-authoring.test.ts concurrency table, row 5).
+// edit or the status's Delete cannot drop it while it waits.
 export function quoteRequestActivity(facts: StatusFacts, quoted: { uri: string; authorId: string }): OutboundEnvelope {
   const attachments = attachmentsOf(facts);
   const [as, terms] = contextOf(facts, attachments);
@@ -1038,12 +1034,10 @@ export function stampDeleteActivity(authorUri: string, stamp: string): Record<st
   };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Blocks (Mastodon's BlockService and UnblockService): a Block of a remote account, and its Undo, go to the blocked
 // account only, by its shared inbox or its personal inbox without one (audienceTargets), as a Follow does. A block's
 // id is `<actor>#blocks/<blocks.id>`, as Mastodon names it; a block without a stored uri (migrated rows) gets the id
 // this instance would have given it.
-// ---------------------------------------------------------------------------------------------------------------
 
 export type BlockActivityInput = { blockUri: string; actorUri: string; targetUri: string; targetId: string };
 
@@ -1078,12 +1072,10 @@ export function undoBlockActivity(input: BlockActivityInput) {
   } satisfies OutboundEnvelope;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Reports (Mastodon's ReportService#forward_to_origin! and #forward_to_replied_to!, app/services/report_service.rb:53-67):
 // a Flag of the reported account and statuses (ActivityPub::FlagSerializer, app/serializers/activitypub/
 // flag_serializer.rb:3-26), from the instance actor (Account.representative, report_service.rb:98-100), so the
 // reporter is not named. It has no to: it goes to each forwarded server's inbox as a Follow does (audienceTargets).
-// ---------------------------------------------------------------------------------------------------------------
 
 // The instance actor (federation.ts serves it at /actor).
 export function instanceActorUri(domain: string): string {
@@ -1113,13 +1105,11 @@ export function flagActivity(input: {
   } satisfies OutboundEnvelope;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Pins (Mastodon's Api::V1::Statuses::PinsController): pinning a status adds its uri to the actor's featured
 // collection, unpinning removes it, each told to the actor's followers (ActivityPub::AddSerializer and
 // RemoveSerializer, sent by ActivityPub::RawDistributionWorker to followers.inboxes). Neither is content (R23): it
 // carries a uri only, and goes to every accepted remote follower, as Mastodon sends it. Mastodon's carries no id;
 // Kopje names each `<actor>#featured/<local id>`.
-// ---------------------------------------------------------------------------------------------------------------
 
 // StatusPinValidator::PIN_LIMIT: a local account pins at most this many statuses (status-actions.ts), so its featured
 // collection holds at most this many.
@@ -1144,10 +1134,8 @@ export function featuredActivity(type: "Add" | "Remove", input: { id: string; ac
   } satisfies OutboundEnvelope;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Local objects served over ActivityPub (VIS-4): the Note of a public or unlisted local status, and the outbox. Both
 // come from statusFacts and noteOf, the data of the outbound Create, so the served object and the delivered one agree.
-// ---------------------------------------------------------------------------------------------------------------
 
 // Public, unlisted, local, and not by a suspended account. Anything else answers as missing.
 export const SERVABLE = `s.visibility IN ${DISTRIBUTABLE_SQL} AND ${availableLocalSql("l")}`;
@@ -1157,8 +1145,7 @@ export const SERVABLE = `s.visibility IN ${DISTRIBUTABLE_SQL} AND ${availableLoc
 // they keep answering, without showing more than the status they belong to (VIS-4): a remote proxy moves to the
 // original only when that status is public and the original is https; an image is shown only with a servable status.
 // Anything else is not found.
-// location: where a remote proxy moves; image: the Image document. Both null: not found. (One shape, so the RPC type
-// stays simple.)
+// location: where a remote proxy moves; image: the Image document. Both null: not found.
 export type LegacyObject = { location: string | null; image: string | null };
 
 export const getLegacyObject = readOperation<{ uuid: string; origin: string }, LegacyObject>((db, { uuid, origin }) => {
