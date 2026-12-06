@@ -18,7 +18,7 @@ A **Gap** note (`_Gap:_`) names a part that no test pins yet; that part does not
 
 `test-node/threat-model.test.ts` checks this contract:
 
-- `_..._` emphasis is reserved for statuses and Gap notes, and no text names a branch.
+- `_..._` emphasis is reserved for statuses and Gap notes, every invariant has a status, and no text names a branch.
 - A status runs to the next status mark of the same invariant. An _Enforced (main)_ part cites at least one existing
   file: a path in a code span, relative to `packages/kopje` (from the repository root when it starts with `packages/` or
   `/`), a bare configuration file of the package (`wrangler.jsonc`), or a migration by name (`0011_scheduled_statuses`).
@@ -1104,7 +1104,8 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
     recorded id answers 404 for good. A revoked quote may be accepted again by a later request with a new id, as
     Mastodon does; the author's lasting tools are the policy and blocks. _Enforced (main):_
     `src/domain/federation-reads.ts`.
-  - A revoke sends the quoted author's LD-signed `Delete`, for the id the quote still holds, byte for byte to the quoter
+  - A revoke records, in one transaction and only while the quote still holds the id its `Delete` was signed for
+    (else nothing, `stale`), the quoted author's LD-signed `Delete`, sent byte for byte to the quoter
     and the receipts and audiences of both statuses, then a `Reject` of every live request the quoting author had
     answered, in the same lane. A failing update fan-out of the quoting status is logged (`kopje.quote.fan_out.failed`)
     and undoes nothing. Accepted risk: a receiver that applies an `Accept` and a `Reject` concurrently (Mastodon 4.5.11
