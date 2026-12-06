@@ -39,10 +39,9 @@ to your Kopje Worker's admin API, like the other `kopje-admin` commands.
 the whole time, so none is lost; reads and the API answer 503 with `Retry-After: 600` throughout, from the maintenance
 worker and then from Kopje.
 
-The step durations above add up to 15–35 minutes for steps 3 to 9. The design's target of 10–17 minutes holds only
-for a small database, a short legacy backlog and an instant domain move; the rehearsal measures steps 5 and 6 on the
-real data, and step 7's allowance depends on how the domain moves (a Worker route is immediate; a custom domain waits
-for its certificate). Plan the window with the rehearsal's numbers, and keep:
+The step durations above add up to 15–35 minutes for steps 3 to 9. The rehearsal measures steps 5 and 6 on the real
+data, and step 7's allowance depends on how the domain moves (a Worker route is immediate; a custom domain waits for
+its certificate). Plan the window with the rehearsal's numbers, and keep:
 
 - the limit of 30 minutes since step 3: past it, continue only if what remains is certain to finish before 45;
 - 45 minutes or more: roll back (before step 9 only).
@@ -132,10 +131,8 @@ kopje-admin fingerprint sequence-file <work>/seq.json > "<dir>/sqlite_sequence.s
 
 `kopje-admin fingerprint export <dir>` refuses an export whose notification counter is missing (`sequence-missing`).
 
-`wrangler d1 export` asks whether to make the database unavailable during the export, and answers yes itself when it
-does not run in a terminal (see [the write barrier](#the-write-barrier)). For `sqlite_sequence` it writes no
-`CREATE TABLE` but a `DELETE FROM sqlite_sequence;` before the counter rows: the tools accept that statement as D1
-writes it, so leave the file as it is.
+For `sqlite_sequence`, `wrangler d1 export` writes no `CREATE TABLE` but a `DELETE FROM sqlite_sequence;` before the
+counter rows: the tools accept that statement as D1 writes it, so leave the file as it is.
 
 ## Before the cutover
 
@@ -406,15 +403,13 @@ kopje-admin maintenance-worker-check <work>/export-b --domain <domain> --worker 
     `stale`, generate the worker from `<work>/export-b`, deploy it as in step 3, and continue.
 - The import runs through Access (the token was retired in the preparation); an interrupted one is reset with
   `kopje-admin import-reset <work>/out/kopje.dump --yes`.
-- The originals go to `originals/<media id>` in `<media-bucket>`, where Kopje keeps every original; nothing serves
-  them. **Go:** the block prints `put <n> originals` with `n` equal to `images.originals` in the manifest. It stops at
-  the first `wrangler` that fails, or when the number put differs from what the conversion wrote (no originals passes
-  only when none were written); it runs in bash also when pasted into zsh. Run the whole block again
-  (a put replaces the same key). Do not import before it passes: a row whose original is not in R2 has nothing to
-  rebuild its files from (`media-rebuild` reports such rows as `original-missing`). The images' served files are made
-  from these originals by `kopje-admin media-rebuild` in step 8; until then the moved avatars, headers and attachments
-  answer 404. A rollback leaves the originals in the bucket; a later conversion with the same `images.json` and base
-  time writes the same keys again.
+- The originals go to `originals/<media id>` in `<media-bucket>`, where Kopje keeps every original; nothing serves them.
+  **Go:** the block prints `put <n> originals` with `n` equal to `images.originals` in the manifest; otherwise run the
+  whole block again (a put replaces the same key). Do not import before it passes: a row whose original is not in R2 has
+  nothing to rebuild its files from (`media-rebuild` reports such rows as `original-missing`). The images' served files
+  are made from these originals by `kopje-admin media-rebuild` in step 8; until then the moved avatars, headers and
+  attachments answer 404. A rollback leaves the originals in the bucket; a later conversion with the same `images.json`
+  and base time writes the same keys again.
 - **Rollback:** before the import is verified, Rollback A; after, Rollback B.
 
 ### 7. Put Kopje on the domain in full maintenance (1–10 min)
@@ -451,20 +446,13 @@ went to R2 in step 6), so they are served at publication:
 kopje-admin media-rebuild
 ```
 
-It re-encodes each such original as an upload is, writes `files/<token>/{full,small}`, corrects the row's sizes in
-`meta` (the conversion took them from the image header, which ignores EXIF rotation) and records its preview's blurhash;
-rows whose files exist are skipped, so it can be run again. The exception is a row whose preview an earlier rebuild
-wrote and whose recorded size or blurhash disagrees with it: that row takes the preview's values without re-encoding or
-charging, and counts as `built`. A preview with unreadable rebuild metadata, or a row whose `meta` cannot take the
-preview's values (not a JSON object, more than one `small` member, or past 1,024 bytes with them), is re-encoded and
-charged as a missing file. Its writes are the only ones the unpublished Store admits,
-and only for the Access admin. It runs only while the Store refuses other writes, as here (an unpublished import needs
-no wait), so nothing deletes media meanwhile, and one call at a time under a lease: while a call holds it the Store
-refuses `import`, `import-reset`, `cutover reset`, `publish` and leaving maintenance (`rebuild-in-progress`; wait until
-the command has finished, at most until the 10-minute lease expires). Do not change `MAINTENANCE` while it runs. Each
-image counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two), and none against the
-account shares. Because it changes `meta` and the blurhash, a dump taken after it differs from the conversion there:
-step 6's `verify-conversion` runs before it.
+It works as in a restore ([backup.md](backup.md), restore step 6), and also corrects each row's sizes in `meta` (the
+conversion took them from the image header, which ignores EXIF rotation). Its writes are the only ones the unpublished
+Store admits, and only for the Access admin; an unpublished import needs no 20-minute wait. While a call holds its lease
+the Store refuses `import`, `import-reset`, `cutover reset`, `publish` and leaving maintenance (`rebuild-in-progress`;
+wait until the command has finished, at most until the 10-minute lease expires). Do not change `MAINTENANCE` while it
+runs. Because it changes `meta` and the blurhash, a dump taken after it differs from the conversion there: step 6's
+`verify-conversion` runs before it.
 
 ```sh
 kopje-admin health
@@ -568,8 +556,8 @@ them, and a later cutover cannot replay them. Everything below runs through Acce
   first. The Queue's message count leaves delayed messages out, so the Queue counts as empty only when its byte count
   is 0 too. The drain waits meanwhile, up to 45 minutes per run.
 - **One at a time.** The next request goes only when the legacy Queue's backlog is empty (no message and no bytes,
-  which a retry waiting out its delay still shows): the legacy consumer has
-  acknowledged the previous one, retries included, so nothing overtakes a request it is still retrying. A request in
+  which a retry waiting out its delay still shows): the legacy consumer has acknowledged the previous one, retries
+  included, so nothing overtakes a request it is still retrying. A request in
   the legacy dead-letter queue stops the drain (`legacy-dlq`) until you reconcile it: decide, redrive or purge the DLQ.
 - **Verified, to a legacy account.** Each request is verified against the time it was spooled, by Kopje's rule, and goes
   to a legacy local account from the maintenance worker's snapshot, never one named only by the request. One that fails
@@ -582,13 +570,11 @@ them, and a later cutover cannot replay them. Everything below runs through Acce
   (`unverified`): Kopje's inbox would ignore it, so the legacy instance does not get it either.
 - **Fail closed.** A Queue backlog that cannot be read stops the drain (`metrics-unavailable`); a key that cannot be
   fetched now stops it (`key-unavailable`; run it again). The legacy Queue is read before its dead-letter queue.
-- **One drain at a time.** A drain holds a lease for its round, and sends nothing once too little of it is left for a
-  send to finish inside it (`lease-expiring`), however long an earlier step took. Every call of the round (a Queue
-  reading, a Store call, a key fetch) is given up at the round's deadline, and the round then stops (`lease-expiring`).
-  A send to the legacy Queue that does not finish in 10 seconds is given up (`legacy-queue-timeout`); after either, the
-  lease is kept until it expires (5 minutes), so no other drain sends meanwhile; the request is sent again by a later
-  round. A send given up this way may still reach the legacy Queue later, and the legacy consumer does not deduplicate:
-  the legacy instance may then process a request twice, or out of order with the one after it.
+- **One drain at a time.** A drain holds a lease for its round and stops (`lease-expiring`) when too little of it is
+  left. A send to the legacy Queue that does not finish in 10 seconds is given up (`legacy-queue-timeout`); after
+  either, the lease is kept until it expires (5 minutes), and a later round sends the request again. A send given up
+  this way may still reach the legacy Queue later, and the legacy consumer does not deduplicate: the legacy instance
+  may then process a request twice, or out of order with the one after it.
 - **At least once.** A request is marked as being sent before the send; a drain interrupted between the two sends it
   again, so the legacy instance may process it twice (a second Accept, a second notification).
 - **Receipts.** A handed-off request leaves a receipt outside the Store's data, so no copy of it is journaled or

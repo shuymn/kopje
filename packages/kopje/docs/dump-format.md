@@ -1,8 +1,7 @@
 # Kopje Store dump format, version 1
 
-One format serves the scheduled backup ([backup.md](backup.md)), the cutover import from legacy Wildebeest, and
-restore drills. A dump is a UTF-8 text file that is also a valid SQLite script for a database that already has the
-Kopje schema.
+One format serves the scheduled backup ([backup.md](backup.md)), the cutover import from legacy Wildebeest, and restore
+drills. A dump is a UTF-8 text file that is also a valid SQLite script for a database that already has the Kopje schema.
 `src/platform/dump-format.ts` (Store) and `cli/lib/format.js` (CLI) implement it, and the cutover converter writes its
 dump with the Store's own catalog and literals (`src/platform/dump-catalog.ts` and `dump-literals.ts`).
 
@@ -62,8 +61,6 @@ dump with the Store's own catalog and literals (`src/platform/dump-catalog.ts` a
   - All tables are included except `kopje_migrations`, `media_orphans`, `card_images`, `remote_media`,
     `remote_media_objects`, `remote_media_usage`, `remote_media_stills`, `backup_media`, `reply_walk*`, `stream_*`,
     `_cf_*`, and `sqlite_*` other than `sqlite_sequence`.
-    The moderation log (`admin_actions`, migration `0029_admin_reports`) is included like any other table: a
-    restored Store keeps who did what, and its ids, so the log keeps pruning its oldest rows.
   - Columns are in declaration order.
   - `key` is the primary key.
   - `order` is `rowid` for rowid tables, and `key` (with the primary key columns) for WITHOUT ROWID tables and
@@ -229,10 +226,7 @@ including a retained URI, fails with `favourite_likes: more than 4 Like ids for 
 `UNIQUE constraint failed: favourite_likes.uri`, and a longer one with `like_id_within_4096_json_bytes`.
 
 `follows.uri` and `blocks.uri` carry any value a dump or a legacy database holds, with no length bound beyond the
-row limit. Past 4,096 bytes the only sources are an import, the cutover, an inbound `Follow` or `Block` that a release
-before the inbox bounded their ids stored (at most the 1 MiB inbox body), and a local follow or block whose id was
-generated from a restored local actor uri past about 4,066 bytes. Only an import stores a value that is not valid
-UTF-8, or a BLOB.
+row limit. Only an import stores a value that is not valid UTF-8, or a BLOB.
 
 The custom emoji an object tagged are `statuses.emojis`, `status_edits.emojis` and `accounts.emojis` (migration
 `0053_custom_emoji_snapshots`): NULL for none, or a JSON array of 1 to 64 `[shortcode, url]` pairs in tag order. A
@@ -315,14 +309,12 @@ restores as it is and presents no `moved`. A file built from legacy data writes 
 
 Pending moves (migration `0125_account_move_pending`): `accounts.move_pending` is the integer 0 or 1, and 1 only on a
 remote row whose `moved_to_account_id` is NULL; anything else fails with `accounts: move_pending past its stored bound`.
-1 means the account's move is work left to its collection sync: its stored document names, as its `movedTo`, an
-account Kopje did not hold when the document was stored, which the sync's next read claim takes without a fetch if it
-was stored since, and fetches otherwise. A dump whose
-account is pending without a `collection_syncs` row of an unread generation (`generation` above `read_through`), or
-whose stored document names no destination the sync may fetch, fails verification with `move-pending-invalid`; a valid
-one restores with its sync and lease as dumped, and the restored Store's next claim of that sync resumes or gives it
-up. A dump taken before 0125 has no such column: after its upgrade, every row reads 0, and no destination is fetched
-until that actor's document is stored again. A file built from legacy data leaves it at 0.
+1 means the account's `movedTo` is work left to its collection sync. A dump whose account is pending without a
+`collection_syncs` row of an unread generation (`generation` above `read_through`), or whose stored document names no
+destination the sync may fetch, fails verification with `move-pending-invalid`; a valid one restores with its sync and
+lease as dumped, and the restored Store's next claim of that sync resumes or gives it up. A dump taken before 0125 has
+no such column: after its upgrade, every row reads 0, and no destination is fetched until that actor's document is
+stored again. A file built from legacy data leaves it at 0.
 
 Static images (migration `0061_account_static_images`): `accounts.avatar_static_url` and `header_static_url` are NULL
 (the static image is the image itself), or text of at most 512 UTF-8 bytes without NUL, only on a local row whose
@@ -458,8 +450,7 @@ Link trends (migration `0071_link_trends`): a `status_cards` row also holds `lin
 identity) and `public` (0 or 1). `public` = 1 only on an attached row with a non-empty `final_url` whose status (the
 `statuses` row restored before it) is `public`; a pending row, a row without a final URL and one under an unlisted,
 private, direct or limited status hold 0, and 0 on a row that would qualify is allowed (it only hides). A card stored
-before 0071 (a Store upgraded in place, or a dump taken before 0071 restored into a Store at its own migrations, which
-then upgrades) takes the defaults (unknown, no final URL, not public) and never trends. `reblog_of_id` is linked
+before 0071 takes the defaults (unknown, no final URL, not public) and never trends. `reblog_of_id` is linked
 after the rows, so a card on a boost may hold 1; trends read a status's card only while the status is a public
 original, so it never counts. `trend_links` rows hold a `url` by the same rule, a `domain` of 3 to 253 bytes of
 `a-z`, `0-9`, `-` and `.` (two labels at least, none empty), a `language` NULL or 2 to 7 ASCII letters and hyphens,
@@ -612,8 +603,8 @@ NUL), and `collection_ids` (migration `0103_collections`: NULL, or compact JSON 
 which name no row by foreign key). A chunk past these fails with `report_status_ids_within_100_ids_and_2101_bytes`,
 `report_uri_within_4096_json_bytes`, `report_comment_within_20000_bytes`, `reports: collection_ids past its stored
 bound` or `UNIQUE constraint failed: reports.uri, reports.target_account_id`. A dump taken before 0103 has no
-`collection_ids`: every report then reads NULL. `sqlite_sequence` carries the report id counter,
-so a restored Store never gives a report id twice.
+`collection_ids`: every report then reads NULL. `sqlite_sequence` carries the report id counter, so a restored Store
+never gives a report id twice.
 
 ### Body order
 
@@ -708,9 +699,9 @@ you have checked it.
   the body within them.
 - `kopje-admin import` refuses to resume an import whose saved chunk limits exceed these bounds (an import begun by an
   earlier version), with `import-chunks-outdated`, before sending anything: run `import-reset` and import again.
-- While an import record exists, every domain operation is refused and schema upgrades wait. `GET /admin/config`
-  shows the target's own configuration, which the record holds. A failed verification
-  needs `reset` and a new import. Verification or reset schedules any upgrade that waited.
+- While an import record exists, every domain operation is refused and schema upgrades wait. `GET /admin/config` shows
+  the target's own configuration, which the record holds. A failed verification needs `reset` and a new import.
+  Verification or reset schedules any upgrade that waited.
 - After verification, a receipt with the import's id, digests and report stays until the next import begins. A
   client whose verify response was lost reads the outcome there.
 
@@ -728,16 +719,15 @@ bytes it receives:
   them in body order, a step per call that stops after the row that brings the rewritten bytes to 1 MiB or after 2,000
   links; the quote count correction (below) starts in the call that applies the last of them. A link that cannot be
   applied (its value breaks a constraint) is refused at verify; the import then needs a reset.
-- The import inserts every row, so the triggers that write on an insert run. One changes a dumped value: each
-  accepted `quotes` row adds 1 to its quoted status's `quotes_count` (`quotes_count_inserted`), which the dumped
-  `statuses` row already holds. After the links, verify takes that 1 off again for each accepted quote, the dumped
-  value standing: a step per call reads at most 2,000 quotes in `status_id` order and stops after the status row that
-  brings the rewritten bytes to 1 MiB, and the checksums start once a step finds no quote left. A verification that an
-  earlier version began starts its checksums again once the correction starts. The other triggers leave the dumped
-  rows as they are: their writes match the values a Store keeps (`quotes_withdrawn_inserted`,
-  `statuses_last_status_stored`), their WHEN is false for every stored row (`statuses_thread`) or while the tables a
-  later one fills are still empty (`reject_replays_follow_stored`), or they write `stream_events`, which no dump holds.
-  `test/import-triggers.test.ts` keeps the list of such triggers with these reasons.
+- The import inserts every row, so the triggers that write on an insert run. One changes a dumped value: each accepted
+  `quotes` row adds 1 to its quoted status's `quotes_count` (`quotes_count_inserted`), which the dumped `statuses` row
+  already holds. After the links, verify takes that 1 off again for each accepted quote, the dumped value standing: a
+  step per call reads at most 2,000 quotes in `status_id` order and stops after the status row that brings the rewritten
+  bytes to 1 MiB, and the checksums start once a step finds no quote left. The other triggers leave the dumped rows as
+  they are: their writes match the values a Store keeps (`quotes_withdrawn_inserted`, `statuses_last_status_stored`),
+  their WHEN is false for every stored row (`statuses_thread`) or while the tables a later one fills are still empty
+  (`reject_replays_follow_stored`), or they write `stream_events`, which no dump holds. `test/import-triggers.test.ts`
+  keeps the list of such triggers with these reasons.
 - Verify refuses a boost of a boost: a status whose `reblog_of_id` names a status that has a `reblog_of_id` itself.
   No Kopje writer starts such a chain, and a deletion or purge that meets one cannot remove it (its job parks: RES-6
   in [threat-model.md](threat-model.md)). The check runs on each `statuses` row the checksum scan reads, once every
