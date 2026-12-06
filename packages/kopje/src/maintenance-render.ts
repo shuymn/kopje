@@ -55,11 +55,8 @@ export {
   STATUS_CONTENT_BYTES,
 } from "./security/html";
 
-// Renders the cutover's maintenance snapshot (src/maintenance-worker.ts) with Kopje's own code: the local actors are
-// read from the converted Store database by the Store's own query (domain/actors.ts, localActorOf), and their actor
-// documents and WebFinger answers are rendered by the Worker's own dispatchers (federation/routes.ts, fetchFederation),
-// keyed as the Worker keys its snapshots (federation/snapshot.ts). `kopje-admin maintenance-worker` runs this bundle on
-// Node; test/maintenance-worker.test.ts checks that a real Store serves the same bytes after the import.
+// Renders the cutover's maintenance snapshot with Kopje's own code; test/maintenance-worker.test.ts checks that a real
+// Store serves the same bytes after the import.
 
 // Over any synchronous SQLite (the CLI passes node:sqlite).
 export type SqlRunner = (query: string, params: unknown[]) => Record<string, SqlStorageValue>[];
@@ -129,8 +126,6 @@ export async function renderMaintenanceSnapshot({
   return { format: MAINTENANCE_SNAPSHOT_FORMAT, domain, inboxes: usernames, documents };
 }
 
-// The Store as the dispatchers see it while rendering: the local actors (case-insensitively, as getLocalActor), no
-// keys. Anything else would need data the snapshot does not have, and fails.
 function snapshotStore(actors: LocalActor[]): StoreStub {
   const byName = new Map(actors.map((actor) => [actor.username.toLowerCase(), actor]));
   const calls: Record<string, (build: string, input: { username: string }) => Promise<unknown>> = {

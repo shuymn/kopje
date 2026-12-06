@@ -107,14 +107,9 @@ import * as tagPages from "./domain/web-pages/tags";
 import * as webSession from "./domain/web-session";
 import type { OperationInput, StoreOperation } from "./platform/store-kernel";
 
-// The Store's RPC methods that run one domain operation and nothing else: each entry names the method and its
-// operation, and the Store defines one method per entry (store.ts), typed by StoreRpc: the caller's build, then the
-// operation's input (OperationInput: less the field the Store's clock fills), none for an operation that takes none.
-// A method with logic of its own (streams, rescue RPCs, backups, gates, retries) is written in store.ts; a name in both
-// places refuses to load (defineRpc). How a request talks to the Store, and when a call stays separate for its timing,
-// is said in docs/engineering.md, "How a request talks to the Store".
+// The Store's RPC methods that run one domain operation and nothing else; the Store defines one method per entry
+// (store.ts, defineRpc). docs/engineering.md, "How a request talks to the Store".
 export const STORE_RPC = {
-  // GET /admin/health shows it to Access only.
   oauthAdmin: oauthAdminStatus,
 
   setAccountEmail,
@@ -149,13 +144,12 @@ export const STORE_RPC = {
   chargeSetupTransform: setup.chargeSetupTransform,
   bootstrapInstance: setup.bootstrapInstance,
 
-  // The families of job rounds, each its own Store call and error boundary (jobsRound in jobs/queue.ts, RES-5).
+  // Job rounds, each its own Store call and error boundary (RES-5).
   runInboundJobs: inbox.runInboundJobs,
   runDomainBlockCleanups: blocks.runDomainBlockCleanups,
 
   runNotificationRequestJobs: notificationRequests.runNotificationRequestJobs,
 
-  // In one transaction.
   runModerationJobs,
 
   runCollectionJobs,
@@ -186,7 +180,6 @@ export const STORE_RPC = {
   recordFieldLink: fieldLinks.recordFieldLink,
   finishFieldLinks: fieldLinks.finishFieldLinks,
 
-  // Link card hops: the domain policy admits them as a write (webHopRefused).
   claimCards: linkCards.claimCards,
   recordCard: linkCards.recordCard,
 
@@ -195,8 +188,7 @@ export const STORE_RPC = {
   startCardImage: cardImages.startCardImage,
   recordCardImage: cardImages.recordCardImage,
 
-  // Remote media, each at the Store's own time, so every safety window (LATE_PUT_MS after a claim) is measured from a
-  // Store-recorded time. The maintenance is the Store's own method (it reads the restore marker).
+  // At the Store's own time, so every safety window is measured on its clock.
   confirmRemoteMediaDeleted: remoteMedia.confirmRemoteMediaDeleted,
   remoteMediaOrphans: remoteMedia.remoteMediaOrphans,
   remoteMediaSwept: remoteMedia.remoteMediaSwept,
@@ -206,20 +198,17 @@ export const STORE_RPC = {
 
   remoteKey: inbox.getRemoteKey,
 
-  // The revision a search resolution reads before it fetches an actor's document, with that fetch's policy verdict.
   actorState: inbox.getActorState,
 
-  // A stored actor whose own URI answered 410 is deleted under the revision read before that fetch.
   actorGone: inbox.actorGone,
 
-  // R38 (inboxGate reads it before an inbound request is verified): advisory, as the writes decide.
+  // R38: advisory, as the writes decide.
   fetchRefused: instanceDomainBlocks.fetchRefused,
 
   // NET-3: each hop of the cron's web page rounds is admitted as a write.
   webHopRefused: instanceDomainBlocks.webHopRefused,
   inboxOwnerExists: inbox.inboxOwnerExists,
 
-  // Rescue snapshots' rescue read is the Store's own method, rescueSnapshot.
   kvGet,
   kvSet,
   kvDelete,
@@ -228,7 +217,7 @@ export const STORE_RPC = {
   instanceDomain: getInstanceDomain,
   localActor: getLocalActor,
 
-  // DATA-7 (actors.ts fetchSignerOf).
+  // DATA-7.
   fetchSigner: getFetchSigner,
   localKey: getLocalKey,
   instanceActorKey: getInstanceActorKey,
@@ -241,7 +230,6 @@ export const STORE_RPC = {
   featuredTagsCollection: featuredTagsOfActor,
   nodeInfoUsage: getNodeInfoUsage,
 
-  // One call a request, the setup check included.
   apSite: federationReads.apSite,
   apNodeInfo: federationReads.apNodeInfo,
   apQuoteAuthorization: federationReads.apQuoteAuthorization,
@@ -254,9 +242,7 @@ export const STORE_RPC = {
 
   registerApp: oauth.registerApp,
 
-  // Protected operations take the request's credential and validate it in their own transaction (domain/auth.ts).
-  // checkCredential() only validates; checkNotSuspended() judges an anonymous route's token; checkAdminCredential() is
-  // the admin API's gate alone.
+  // Protected operations validate the request's credential in their own transaction (domain/auth.ts).
   checkCredential,
   checkNotSuspended,
   checkAdminCredential,
@@ -283,7 +269,6 @@ export const STORE_RPC = {
   revokeAuthorization: webSession.revokeAuthorization,
   revokeOtherSessions: webSession.revokeOtherSessions,
 
-  // One call a page, the site facts included.
   webSite: sitePages.webSite,
   webAbout: sitePages.webAbout,
   webDocument: sitePages.webDocument,
@@ -402,7 +387,6 @@ export const STORE_RPC = {
   removeListAccounts: lists.removeListAccounts,
   accountLists: lists.accountLists,
 
-  // The cron's cleanup of collections is pruneCollectionItems.
   accountCollections: collections.accountCollections,
   inCollections: collections.inCollections,
   showCollection: collections.showCollection,
@@ -423,8 +407,6 @@ export const STORE_RPC = {
   getMarkers: markers.getMarkers,
   saveMarkers: markers.saveMarkers,
 
-  // A read that may find the poll due for a refresh, the refresh's reservation before the Worker's fetch, and the
-  // refresh that applies what it fetched (remote-statuses.ts).
   getPoll: polls.getPoll,
   reservePollRefresh: polls.reservePollRefresh,
   refreshPoll,
@@ -530,9 +512,7 @@ export const STORE_RPC = {
   releasedThumbnails: media.releasedThumbnails,
   forgetThumbnailFiles: media.forgetThumbnailFiles,
 
-  // The media rebuild's lease is taken by the Store's own method (mediaRebuildLease). Each runs at the Store's own
-  // time, never a time the caller sends, so the lease and the fences that read it (store-admin.ts, store-flags.ts)
-  // share one clock.
+  // At the Store's own time, so the lease and the fences that read it share one clock.
   mediaRebuildCandidates: mediaRebuild.rebuildCandidates,
   mediaRebuildRowLive: mediaRebuild.rebuildRowLive,
   chargeMediaRebuild: mediaRebuild.chargeRebuild,
@@ -544,15 +524,14 @@ export const STORE_RPC = {
   claimMediaRebuildProbe: mediaRebuild.claimRebuildProbe,
   recordMediaRebuildProbe: mediaRebuild.recordRebuildProbe,
 
-  // Each at the Store's own time. The media processor's upload operations are the Store's own methods (store.ts), which
-  // read the restore marker first.
+  // At the Store's own time.
   claimMediaProbe: mediaProbes.claimProbe,
   recordMediaProbeResult: mediaProbes.recordProbeResult,
   recordMediaInfrastructureFailure: mediaProbes.recordInfrastructureFailure,
   mediaProbeRecords: mediaProbes.probeRecords,
   avActivation,
 
-  // Each emoji write at the Store's own time, so the writer deadline is judged on one clock.
+  // At the Store's own time, so the writer deadline is judged on one clock.
   reserveEmoji: localEmojis.reserveEmoji,
   completeEmoji: localEmojis.completeEmoji,
   abandonEmoji: localEmojis.abandonEmoji,
@@ -560,7 +539,7 @@ export const STORE_RPC = {
   adminEmojis: localEmojis.adminEmojis,
   customEmojis: localEmojis.customEmojis,
 
-  // The Access admin's announcement writes run at the Store's own time.
+  // At the Store's own time.
   listAnnouncements: announcements.listAnnouncements,
   dismissAnnouncement: announcements.dismissAnnouncement,
   reactToAnnouncement: announcements.reactToAnnouncement,
@@ -590,10 +569,8 @@ export const STORE_RPC = {
 
   search,
 
-  // Stores what the Worker fetched, as inbound activities are stored.
   resolveSearch,
 
-  // Stores what the Worker fetched as search resolution does and shows it as an anonymous viewer would.
   resolveInteraction: interaction.resolveInteraction,
   webFollow: interaction.webFollow,
 
@@ -623,9 +600,7 @@ type RpcMethod<Op extends StoreOperation<never, unknown>> = [OperationInput<Op>]
 
 export type StoreRpc = { [K in keyof Registry]: RpcMethod<Registry[K]> };
 
-// Named as the entry (the RPC name, which Durable Object RPC and stack traces show). Throws when a name is already a
-// method of the prototype or of what it inherits, so a registry entry never shadows a hand-written method or is
-// shadowed by one.
+// Throws when a name is already a method, so an entry never shadows a hand-written method or is shadowed by one.
 export function defineRpc<T extends object>(
   prototype: T,
   registry: Readonly<Record<string, StoreOperation<never, unknown>>>,

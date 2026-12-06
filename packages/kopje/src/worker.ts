@@ -35,7 +35,7 @@ const inboxDeps = {
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
   queue: (batch, env) => handleQueue(batch, env, { ...inboxDeps, delivery }),
-  // Every 5 minutes. Each round is a no-op in maintenance, by design, and each runs on its own.
+  // Every 5 minutes; each round is a no-op in maintenance and runs on its own.
   scheduled: (_controller, env, ctx) => {
     ctx.waitUntil(scheduledFieldLinks(env, inboxDeps));
     ctx.waitUntil(scheduledLinkCards(env, inboxDeps));
