@@ -558,8 +558,8 @@ function encodeStill(codec: ImageCodec, png: Uint8Array, preview: Size, guard: C
 }
 
 // The preview of a video from the media processor's PNG still (verified by av-bytes.ts verifyStill): a still WebP
-// within SMALL_EDGE and its blurhash, given up as an upload's is. A failure of the WebP is classified as processImage's;
-// one of the RGBA output only leaves the blurhash null.
+// within SMALL_EDGE and its blurhash, given up as an upload's is. A failure of the WebP is classified as
+// processImage's; one of the RGBA output only leaves the blurhash null.
 export async function stillPreview(
   codec: ImageCodec,
   png: Uint8Array,

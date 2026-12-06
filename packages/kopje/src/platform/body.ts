@@ -39,15 +39,12 @@ export async function readBoundedBody(message: Request | Response, limit: number
   return body;
 }
 
-// A body's first `limit` bytes, for a reader that uses a prefix (federation/web-page.ts) rather than refusing what is
-// longer. One buffer of limit + 1 bytes is filled in place (a BYOB reader on a byte stream, as native fetch bodies are)
-// or by copying each chunk's remaining room (any other stream), so no chunk is retained; the one byte past the limit
-// tells an exact-cap body (limitReached false) from a longer one, which is then cancelled. `observed` (at most
-// limit + 1) is what was read, after workerd's own Content-Encoding decoding; Content-Length is never consulted. Each
-// read goes through `guard` (a deadline or abort race); when it rejects, the stream is cancelled and the rejection
-// passes on. `start`, in place of `guard`: each read is started inside it, so a read it refuses is never started. Peak memory: the buffer, the returned copy of at most `limit` bytes and, on the copying path, the
-// incoming chunk. `copy: false` returns a view over the buffer instead of the copy (a card image's 8 MiB body,
-// federation/card-images.ts): the buffer is then the caller's, and stays alive while the view does.
+// A body's first `limit` bytes, for a reader that uses a prefix rather than refusing what is longer. One buffer of
+// limit + 1 bytes is filled in place (BYOB on a byte stream) or by copying, so no chunk is retained; the byte past the
+// limit tells an exact-cap body from a longer one, which is then cancelled. `observed` counts bytes after workerd's
+// Content-Encoding decoding; Content-Length is never consulted. Each read goes through `guard` (a rejection cancels the
+// stream and passes on), or is started inside `start`, so a read it refuses never starts. `copy: false` returns a view
+// over the buffer, which is then the caller's.
 export type BodyPrefix = { bytes: Uint8Array; limitReached: boolean; observed: number };
 
 // A read handed to a guard that may give up on it: its rejection, when the stream is then cancelled under it, is

@@ -122,11 +122,11 @@ const LINK_RANGE = `name >= '${LINK_PREFIX}' AND name < 'import_link;'`;
 // chunk; this bounds what a step holds in memory per link.
 export const MAX_LINK_STATEMENT_BYTES = 64 * 1024;
 
-// The tables of this Store's schema declared AUTOINCREMENT, read from the live schema: SQLite keeps a sqlite_sequence row
-// for these only, so a dump's row naming any other table is refused. SQLite does not report the keyword, so it is read
-// from each CREATE TABLE, comments left out, where the grammar allows it: right after PRIMARY KEY, its order and its
-// conflict clause. A string or a quoted identifier spelling that phrase would be misread; the migrations hold none, and
-// the schema is the Store's own (a dump cannot run DDL).
+// The tables of this Store's schema declared AUTOINCREMENT, read from the live schema: SQLite keeps a sqlite_sequence
+// row for these only, so a dump's row naming any other table is refused. SQLite does not report the keyword, so it is
+// read from each CREATE TABLE, comments left out, where the grammar allows it: right after PRIMARY KEY, its order and
+// its conflict clause. A string or a quoted identifier spelling that phrase would be misread; the migrations hold none,
+// and the schema is the Store's own (a dump cannot run DDL).
 const AUTOINCREMENT = /\bPRIMARY\s+KEY(?:\s+(?:ASC|DESC))?(?:\s+ON\s+CONFLICT\s+\w+)?\s+AUTOINCREMENT\b/i;
 
 export function autoincrementTables(sql: SqlStorage): Set<string> {
@@ -202,8 +202,8 @@ export function applyStatements(sql: SqlStorage, statements: readonly ParsedStat
 }
 
 // A boost of a boost is refused at verification: no Kopje writer starts such a chain, and a deletion or purge that
-// meets one cannot remove it, so its job parks (RES-6). Checked on each statuses row the checksum scan reads, once every
-// staged link is applied: one seek per boost.
+// meets one cannot remove it, so its job parks (RES-6). Checked on each statuses row the checksum scan reads, once
+// every staged link is applied: one seek per boost.
 export class BoostChainCheck {
   constructor(private readonly sql: SqlStorage) {}
 
@@ -331,7 +331,8 @@ export function applyStagedLinks(
 // only in a Store without quotes). correctQuoteCounts takes it off again before the checksums start, bounded by maxRows
 // and maxBytes as applyStagedLinks is. The walk is pinned to the primary key's index, so it seeks to its cursor under
 // any statistics (a rowid range scans from the start under singleton statistics). The cursor is the key's canonical
-// literal, bound back exactly, and no stored id is decoded (DATA-6). Returns QUOTE_COUNTS_DONE once every quote is read.
+// literal, bound back exactly, and no stored id is decoded (DATA-6). Returns QUOTE_COUNTS_DONE once every quote is
+// read.
 export function correctQuoteCounts(
   sql: SqlStorage,
   tables: readonly TableSpec[],

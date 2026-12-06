@@ -100,8 +100,8 @@ type UpgradePlan = { build: string; ledger: string | null; scoped: boolean; chec
 type StepRecord = { build: string; phase: "apply" | "verify"; name: string; attempts: number };
 
 // Persisted by the bookmark step and cleared only by the finish. Any isolate that finds it refuses every operation
-// while files remain unapplied and is readonly once they are applied (refusalOf). A marker written by an earlier release
-// has neither plan nor step: the next step checks every table.
+// while files remain unapplied and is readonly once they are applied (refusalOf). A marker written by an earlier
+// release has neither plan nor step: the next step checks every table.
 type UpgradeMarker = {
   build: string;
   bookmark: string;
@@ -115,8 +115,8 @@ type KernelState = { schema: SchemaState; hold: Hold | null; upgrading: UpgradeM
 // Upgrade phases, in order. A failure in each is reported with its own reason.
 export type UpgradePhase = "bookmark" | "apply" | "verify";
 
-// Where a test may inject a fault into an upgrade step: inside a phase's transaction ("bookmark" before the bookmark
-// is asked for), after a reservation's transaction and its recovery wake-up ("reserved"), after a step's transaction and
+// Where a test may inject a fault into an upgrade step: inside a phase's transaction ("bookmark" before the bookmark is
+// asked for), after a reservation's transaction and its recovery wake-up ("reserved"), after a step's transaction and
 // its successor or deletion of the alarm ("step-end"), and before a hold is recorded ("hold").
 export type UpgradeInjection = UpgradePhase | "reserved" | "step-end" | "hold";
 
@@ -149,8 +149,8 @@ export type UpgradeResult =
 // What retryUpgrade answers: done when nothing is left to run, otherwise the upgrade continues in the alarm.
 export type RetryResult = { ok: true; done: boolean } | { ok: false; reason: "schema-diverged"; detail: string };
 
-// Who writes the alarm slot through #wake: a request that loads the state cold (or health), the end of a dump's lease or
-// an import, and kopje-admin upgrade retry.
+// Who writes the alarm slot through #wake: a request that loads the state cold (or health), the end of a dump's lease
+// or an import, and kopje-admin upgrade retry.
 type WakeEntry = "request" | "lease" | "retry";
 
 export type StoreHealth = {
@@ -475,10 +475,10 @@ export class StoreKernel {
     this.#ctx.abort("restoring PITR bookmark");
   }
 
-  // One step of the upgrade, in an alarm invocation of its own (docs/upgrade.md, "What happens on deploy"). The platform
-  // runs one alarm handler at a time per object, so steps never overlap. A step's writes, its progress in the marker and
-  // the next wake-up commit together (no yield between), so a lost invocation loses all of them or none. The state is
-  // read from storage, never this isolate's cache, so a delivery after a failure judges what is stored.
+  // One step of the upgrade, in an alarm invocation of its own (docs/upgrade.md, "What happens on deploy"). The
+  // platform runs one alarm handler at a time per object, so steps never overlap. A step's writes, its progress in the
+  // marker and the next wake-up commit together (no yield between), so a lost invocation loses all of them or none. The
+  // state is read from storage, never this isolate's cache, so a delivery after a failure judges what is stored.
   async upgrade(): Promise<UpgradeResult> {
     const expected = await this.#expectedMigrations();
     this.#state = undefined;
@@ -568,8 +568,8 @@ export class StoreKernel {
     return this.#fail(expected, null, "bookmark", errorMessage(failure), failure);
   }
 
-  // A file or one table's check. The reservation counts the attempt and is flushed before the step runs, with a recovery
-  // wake-up in case the invocation is lost; the step's own transaction clears it.
+  // A file or one table's check. The reservation counts the attempt and is flushed before the step runs, with a
+  // recovery wake-up in case the invocation is lost; the step's own transaction clears it.
   async #countedStep(
     expected: ExpectedMigration[],
     marker: UpgradeMarker,
@@ -978,8 +978,8 @@ export class StoreKernel {
   }
 }
 
-// What a counted step's transaction leaves: the schema after it, the marker it wrote (null once it finished the upgrade),
-// and a failed check's problem (nothing written).
+// What a counted step's transaction leaves: the schema after it, the marker it wrote (null once it finished the
+// upgrade), and a failed check's problem (nothing written).
 type StepOutcome = { schema: SchemaState; marker: UpgradeMarker | null; problem: string | null };
 
 // The tables to check, in the order the upgrade checks them (REFERENCING_TABLES_SQL): every table that declares a

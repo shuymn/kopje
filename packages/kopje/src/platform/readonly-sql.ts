@@ -30,7 +30,7 @@ const FORBIDDEN = new Set([
 
 // A token outside comments: a word (upper-cased; at most 256 characters, so a longer one is split), one punctuation
 // character (every character that starts no other token, non-ASCII ones included), or 'other' (a string, a quoted
-// identifier or a number). at is its offset in the SQL. test/migration-sql.ts lints migrations with these tokens.
+// identifier or a number). at is its offset in the SQL.
 export type SqlToken = { kind: "word" | "punct" | "other"; text: string; at: number };
 
 // The tokens of sql, or why it cannot be tokenized (an unterminated comment, string or quoted identifier).

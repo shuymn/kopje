@@ -38,7 +38,7 @@ type DumpRecord = {
 // (a record written by an earlier version too), the status_id literal it continues after, or QUOTE_COUNTS_DONE.
 type VerifyProgress = { position: ScanPosition; results: TableResult[]; quoteCounts?: string | undefined };
 
-// resetting: the imported rows are being deleted (StoreAdmin.importReset); nothing else continues the import.
+// resetting: the imported rows are being deleted; nothing else continues the import.
 type ImportState = "receiving" | "finished" | "failed" | "resetting";
 
 export type ImportRecord = {
@@ -56,7 +56,7 @@ export type ImportRecord = {
   bodyHash: string; // saved Sha256 state over all chunk bytes
   trailer: DumpTrailer | null;
   verify: VerifyProgress | null;
-  // Set when verification failed; the import then needs a reset (deleteAll) and a new import.
+  // Set when verification failed; the import then needs a reset and a new import.
   report: VerifyReport | null;
   // The Store's own configuration rows, moved out of instance_settings for the import and written back after it.
   bootstrap: { name: string; value: string }[];
@@ -147,13 +147,11 @@ export type OperatorGate = {
 
 type GateName = "maintenance" | "dump" | "import" | "unpublished" | "media_rebuild_lease";
 
-// The other records are parsed in JS as readFlags parses them. The import's record is read as JSON null (an absent
-// flag, as readFlags reads it) or as present: a record JSON.parse refuses refuses every operation as an import in
-// progress, where readFlags threw. A lease record is left out only when SQLite reads its lease end as JSON.parse does
-// and that end is the JSON integer 0, a lease that has ended for any Store time: it is text with no NUL in
-// json_valid's RFC 8259 form, it names its lease end's key once and holds no \u escape (so no other spelling of that
-// key can follow, which JSON.parse would take and SQLite would not). No JSON function reads any other record, so
-// nothing SQLite's JSON parser refuses (nesting deeper than its limit) fails the read.
+// The other records are parsed in JS as readFlags parses them. The import's record is read only as present or as JSON
+// null, so one JSON.parse refuses refuses every operation as an import in progress. A lease record is left out only
+// when it is text with no NUL in json_valid's RFC 8259 form, names its lease end's key once and holds no \u escape (so
+// SQLite and JSON.parse read the same end), and that end is the integer 0. No JSON function reads any other record, so
+// SQLite's JSON parser limits fail no read.
 const GATE_SQL = `SELECT name, CASE WHEN name <> 'import' THEN value
 		WHEN typeof(value) = 'text' AND trim(value, ' ' || char(9, 10, 13)) = 'null' THEN 'null' END AS value
 	FROM (SELECT name, value, CASE name WHEN 'dump' THEN 'leaseUntil' WHEN 'media_rebuild_lease' THEN 'until' END AS lease
@@ -206,8 +204,8 @@ export function forgetDomainCount(sql: SqlStorage): void {
 }
 
 // The media rebuild's lease (domain/media-rebuild.ts), { holder, until } at the Store's time: one rebuild call at a
-// time. While it is live the Store refuses media-deleting writes (admitFlags), leaving its maintenance, and beginning or
-// resetting an import, resetting a cutover or publishing (store-admin.ts).
+// time. While it is live the Store refuses media-deleting writes (admitFlags), leaving its maintenance, and beginning
+// or resetting an import, resetting a cutover or publishing (store-admin.ts).
 export const REBUILD_LEASE = "media_rebuild_lease";
 
 // Set while a PITR restore is being scheduled (store-kernel.ts restoreBookmark), so no media rebuild takes its lease;

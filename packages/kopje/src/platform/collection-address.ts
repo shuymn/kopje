@@ -4,10 +4,9 @@ import { ROUTE_USERNAME } from "./identity-bounds";
 import { railsFormat } from "./rails-format";
 import { railsFormatParam } from "./rails-format-param";
 
-// A local collection's URLs (#1589's D1, D3), the one parser of them: its two addresses, as its routes read a request's
-// URL, which the routes take the collection they serve from, and a lookup by URL (domain/collections.ts
-// namedCollection) the collection a URL names, so a URL on the instance's domain names a local collection exactly when
-// its GET serves it; and its id, on any host. A fragment is never part of a request, and neither address reads it.
+// A local collection's URLs, the one parser of them: its two addresses, which its routes and a lookup by URL both read,
+// so a URL on the instance's domain names a local collection exactly when its GET serves it; and its id, on any host.
+// A fragment is never part of a request, and neither address reads it.
 
 // A local collection's id as localCollectionUri builds it, `<actor id>/collections/<id>`, ends with its 18 digits: the
 // key a lookup by that id reads its one candidate by, whatever the host and the actor id (the lookup then compares the

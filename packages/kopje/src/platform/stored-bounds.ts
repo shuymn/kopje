@@ -1958,8 +1958,9 @@ export function statusEditedSql(s: string): string {
 
 // ---- Account counts (accounts.followers_count, following_count, statuses_count)
 //
-// No CHECK or trigger: adding one would rewrite every account. Writers store storedCount's values (docs/threat-model.md,
-// "account counts"), and every read that presents, ranks or sums a count takes presentedCountSql.
+// No CHECK or trigger: adding one would rewrite every account. Writers store storedCount's values
+// (docs/threat-model.md, "account counts"), and every read that presents, ranks or sums a count takes
+// presentedCountSql.
 
 // 16 decimal digits, presented as at most 16 JSON bytes.
 export const MAX_ACCOUNT_COUNT = Number.MAX_SAFE_INTEGER;

@@ -204,11 +204,9 @@ function jpegMetadata(bytes: Uint8Array): RetainedMetadata | null {
 }
 
 // PNG chunks a re-encoded image may keep: structure, transparency, colour (gAMA, cHRM, sRGB, iCCP, and PNG 3's cICP,
-// mDCV and cLLI), pixel density and animation (APNG). Anything else counts as metadata. Colour signalling describes
-// how to display the pixels (a colour space, a display's mastering volume, light levels), not who made the image or
-// where, and PNG 3 gives cICP precedence over iCCP and sRGB, so dropping it would change the colours shown. Production
-// Images converts a PNG to sRGB and writes neither iCCP nor cICP (platform/images.ts), so keeping them matters for
-// cached remote images (remote-media-bytes.ts) and for a codec that writes them, not for an upload's served files.
+// mDCV and cLLI), pixel density and animation (APNG); anything else counts as metadata. Colour chunks say how to
+// display the pixels, not who made the image, and PNG 3 gives cICP precedence over iCCP and sRGB, so dropping them
+// would change the colours shown.
 const PNG_CHUNKS: ReadonlySet<string> = new Set([
   "IHDR",
   "PLTE",
@@ -335,8 +333,7 @@ export const VP8X_ANIMATION = 0x02;
 
 // Whether a re-encoded file holds more than one frame, or may: a WebP with the VP8X animation flag or an ANIM or ANMF
 // chunk (RFC 9649 section 2.7), a PNG with an acTL chunk anywhere (APNG). A file the walkers cannot walk, a short
-// VP8X, and any other type count as animated (fail closed: a preview is refused, and a served image only gets its
-// preview as a still). The walk reads only lengths and tags, so its work is linear in the output (RES-2).
+// VP8X, and any other type count as animated (fail closed).
 export function isAnimated(bytes: Uint8Array, type: string): boolean {
   switch (type) {
     case "image/png":
