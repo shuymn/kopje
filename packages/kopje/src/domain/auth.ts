@@ -112,7 +112,6 @@ export function authorize(db: Db, credential: Credential): AuthFailure | { statu
 
 export type UserContext = ViewerContext & { readonly accountId: string };
 
-// The only place a ViewerContext is made: the viewer a credential names (or none), judged at its request time, another
 export function contextOf<A extends string | null>(
   accountId: A,
   now: number,
@@ -280,7 +279,7 @@ export const ADMIN_PERMISSIONS: number =
 // UserRole#collection_limit of every role (Mastodon's default, user_role.rb:8): Kopje has no role editor.
 export const COLLECTION_LIMIT = 10;
 
-// A role as Mastodon's REST::RoleSerializer presents it (permissions is a string).
+// REST::RoleSerializer; permissions is a string.
 export type Role = {
   id: string;
   name: string;

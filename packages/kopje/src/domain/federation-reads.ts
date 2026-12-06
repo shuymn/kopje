@@ -31,7 +31,7 @@ export const apNodeInfo = federationRead<{ now: number }, { usage: NodeInfoUsage
   usage: nodeInfoUsageOf(db, now),
 }));
 
-// A quote stamp (VIS-28).
+// VIS-28.
 export const apQuoteAuthorization = federationRead<
   { username: string; authorizationId: string },
   { stamp: QuoteAuthorization | null }

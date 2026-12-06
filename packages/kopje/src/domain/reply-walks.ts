@@ -63,11 +63,9 @@ import {
 } from "./reply-walk-reads";
 import { viewable } from "./statuses";
 
-// Walks of remote replies collections (Mastodon 4.7.5's ActivityPub::FetchAllRepliesWorker and
-// FetchAllRepliesService), one document a step, every decision here in the step's transaction (DATA-7, RES-6). Only
-// statuses linked to the root are stored (ID-2). A node's own 404 removes its status, the root's nothing, as
-// FetchAllRepliesWorker hands the root's body to FetchReplyWorker. Collection items are ids only: an embedded object is
-// never taken as a status.
+// Walks of remote replies collections (Mastodon 4.7.5's FetchAllRepliesWorker), a document a step (DATA-7, RES-6). Only
+// statuses linked to the root are stored, and a collection item is an id, never an embedded status (ID-2). A node's own
+// 404 removes its status, the root's nothing, as Mastodon hands the root's body to FetchReplyWorker.
 
 // Mastodon's FetchAllRepliesWorker takes 1,000 (docs/mastodon-deviations.md).
 export const WALK_STATUSES = 200;

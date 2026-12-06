@@ -703,6 +703,7 @@ function publish(db: Db, id: string, row: PublishRow, now: number, storeNow: num
   if (input === null) {
     return { status: "dropped", reason: "invalid" };
   }
+  // Judged again at publication, the quote included (R36).
   const prepared = preparePost(db, row.account_id, input, id, storeNow);
   if (!isPrepared(prepared)) {
     return { status: "dropped", reason: prepared.status };

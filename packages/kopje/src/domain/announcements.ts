@@ -696,7 +696,6 @@ export const updateAnnouncement = writeOperation.atStoreTime("now")<
       return contented;
     }
   }
-  // The text is bound only when the change names one: a stored value is kept in SQL, never read and bound again.
   const at = iso(now);
   db.run(
     `UPDATE announcements SET text = CASE WHEN ?1 THEN ?2 ELSE text END, starts_at = ?3, ends_at = ?4,

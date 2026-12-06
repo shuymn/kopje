@@ -19,12 +19,8 @@ import { logAction } from "./moderation-log";
 import { actionBound, reportBound, resolveSuspensionReports } from "./reports";
 import { RowBudget } from "./row-budget";
 
-// The instance suspension of remote accounts (R38, VIS-30): of one account (Mastodon's Admin::AccountAction suspend,
-// SuspendAccountService#reject_remote_follows!, UnsuspendAccountService) and of the accounts a domain block covers
-// (BlockDomainService with DeleteAccountService's severing). Jobs, rounds and bounds: docs/visibility.md, "Instance
-// domain blocks". Each decision resets its job's row and each round reads the job's condition live, so a later
-// decision ends or redirects the job. A severed follow's Reject goes to the follower's personal inbox alone, as
-// Mastodon's reject_remote_follows! and DeleteAccountService send it to inbox_url.
+// The instance suspension of remote accounts (R1, R38, VIS-30); jobs, rounds and bounds: docs/visibility.md, "Instance
+// domain blocks". A severed follow's Reject goes to the follower's own inbox, as Mastodon sends it to inbox_url.
 
 export const SEVER_ROUND = 100;
 export const SEVER_ROWS = 40 + 1 + 1 + 3 * EXPANSION_STEP;

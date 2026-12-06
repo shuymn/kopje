@@ -19,7 +19,7 @@ export const FALLBACK_TYPES = [
 
 export type NotificationFallback = { title: string; summary: string; description: null };
 
-// RES-3.
+// RES-3; the origin it measures is within DOMAIN_BYTES by WEB-6.
 export const FALLBACK_JSON_MAX = 28_521;
 
 // needs_fallback?: Array#include? matches an element, String#include? a substring (supported_types sent as a scalar).

@@ -37,7 +37,7 @@ import { mediaRebuildOperation, readOperation } from "./operation";
 export const REBUILD_PAGE = 50;
 export const SCAN_WINDOW = 500;
 
-// A JSON value of meta as json_extract returns it (an object or array comes back as its JSON text).
+// json_extract returns an object or array as its JSON text.
 type StoredScalar = string | number | null;
 export type RebuildAv = {
   kind: "video" | "audio";
@@ -67,7 +67,7 @@ export function avMetaFits(av: Pick<RebuildAv, "metaBytes">, small: Size): boole
 const AV_SQL = `COALESCE((type = 'video' AND content_type = 'video/mp4')
 	OR (type = 'audio' AND content_type = 'audio/mpeg'), 0)`;
 
-// The members of meta named `small` (json_each decodes escaped names, as JSON.parse does).
+// json_each decodes escaped names, as JSON.parse does.
 const SMALL_MEMBERS_SQL = `(SELECT count(*) FROM json_each(meta) WHERE key = 'small')`;
 
 // SQLite's JSON functions take a duplicated name's first member and JSON.parse its last, so a duplicated `small`,

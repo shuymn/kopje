@@ -6,7 +6,7 @@ import { EVERYONE_ROLE, OWNER_ROLE, type Role } from "./auth";
 
 // REST::Admin::AccountSerializer (app/serializers/rest/admin/account_serializer.rb:3-87), in its order. A remote
 // account has no User, so its user fields are null (app/models/account.rb:173-191); an invalidated handle shows the
-// '! <id>' Mastodon's invalidate_username! stores.
+// '! <id>' Mastodon's invalidate_username! stores; suspended is unavailability (R1).
 export type AdminAccount = {
   id: string;
   username: string;

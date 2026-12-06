@@ -116,7 +116,7 @@ type Mention = { id: string; username: string; url: string; acct: string };
 
 type Tag = { name: string; url: string };
 
-// Mastodon's Quote, with the quoted status embedded, and ShallowQuote, with its id.
+// Mastodon's Quote and ShallowQuote.
 export type Quote = { state: ApiQuoteState; quoted_status: Status | null };
 
 export type ShallowQuote = { state: ApiQuoteState; quoted_status_id: string | null };
@@ -157,7 +157,7 @@ export type PreviewCard = {
 // shows its card (docs/mastodon-deviations.md, "Link previews"), so a status with its quote stays within budget.
 export const CARD_JSON_MAX = 9_927;
 
-// Mastodon's REST::StatusSerializer application (ApplicationSerializer): the app a local status was posted through.
+// REST::StatusSerializer application (ApplicationSerializer).
 type StatusApplication = { name: string; website: string | null };
 
 export type Status = {
@@ -540,7 +540,7 @@ export function presentStatus(db: Db, id: VisibleStatusId, options: PresentOptio
   return present(db, [id], presentationOf(db, [id], options), false)[0] ?? null;
 }
 
-// The viewer's own status, for the response to their write; a boost of an original they may not see has reblog: null.
+// A boost of an original the viewer may not see has reblog: null.
 export function presentOwnStatus(db: Db, id: OwnStatusId, options: PresentOwnOptions): Status | null {
   return present(db, [id], presentationOf(db, [id], options), true)[0] ?? null;
 }
@@ -558,7 +558,6 @@ function mediaOf(db: Db, ids: string): Map<string, MediaRow[]> {
 
 type TextRow = Pick<StatusRow, "spoiler_text" | "content" | "source_text" | "author_domain">;
 
-// The columns of searchableText as hydrate reads them, so storedSearchableText measures the same text.
 const TEXT_COLUMNS = {
   spoiler_text: STATUS_COLUMN_MAP.spoiler_text,
   content: STATUS_COLUMN_MAP.content,
@@ -567,7 +566,6 @@ const TEXT_COLUMNS = {
 };
 
 // Status#searchable_text (SearchConcern).
-// A status without a poll has no entry for it (compact), not an empty one.
 function searchableText(row: TextRow, poll: Poll | undefined, media: readonly MediaRow[]): string {
   return [
     row.spoiler_text,

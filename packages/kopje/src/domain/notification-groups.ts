@@ -61,7 +61,7 @@ type GroupWork = { candidates: number; visits: number };
 // A group whose newest GROUP_DISCOVERY are all hidden is not found (404), whatever a page of the list shows.
 const GROUP_DISCOVERY = 20_000;
 
-// The types whose notifications show their status (REST::NotificationGroupSerializer#status_type?).
+// REST::NotificationGroupSerializer#status_type?.
 const STATUS_TYPES = new Set(["favourite", "reblog", "status", "mention", "poll", "update", "quote", "quoted_update"]);
 
 // REST::NotificationGroupSerializer; most_recent_notification_id is a number, as Mastodon renders it.
@@ -115,7 +115,7 @@ type Found = { key: string; first: Shown };
 
 type WalkInput = {
   ascending: boolean;
-  // The cursors, as the client sent them (CAST to an integer, as Mastodon's to_i).
+  // CAST to an integer, as Mastodon's to_i.
   maxId: string | null;
   minId: string | null;
   types: string[];
@@ -559,6 +559,7 @@ function replay(groups: readonly PresentedGroup[]): AdmittedGroups {
   return admitted;
 }
 
+// Passes after the first over a byte-cut page; with the first and the fallback, four passes at most.
 const MAX_READMISSIONS = 2;
 
 // Within STATUS_ANSWER_BYTES (RES-3) and one work budget (RES-7): a page cut by bytes or work is the groups admitted,

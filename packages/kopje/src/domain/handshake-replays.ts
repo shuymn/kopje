@@ -147,7 +147,7 @@ const RECHECK_REJECT = `UPDATE reject_replays SET check_at = ${recheckAtSql("?2"
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const ENCODER = new TextEncoder();
 
-// A decoded non-UTF-8 identity, hashed or signed, would name another Follow (DATA-5).
+// A decoded non-UTF-8 identity, hashed or signed, would name another Follow (ID-7); its throw logs no fields (DATA-5).
 function exactText(bytes: ArrayBuffer): string | null {
   let text: string;
   try {

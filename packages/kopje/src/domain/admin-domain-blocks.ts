@@ -17,7 +17,7 @@ import {
 } from "./instance-domain-blocks";
 import { logAction } from "./moderation-log";
 
-// The Mastodon admin API's domain blocks (R37, VIS-29, VIS-30; Api::V1::Admin::DomainBlocksController of Mastodon
+// The Mastodon admin API's domain blocks (R37, R38, VIS-29, VIS-30; Api::V1::Admin::DomainBlocksController of Mastodon
 // 4.5.11). Departures, each a 422: docs/mastodon-deviations.md.
 
 export const DOMAIN_BLOCKS_LIMIT = 100;
