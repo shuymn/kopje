@@ -1889,515 +1889,439 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 
 - **AUTH-1: authorization happens inside the operation.** Token validity, expiry, revocation, scope and account
   suspension are checked in the same Store transaction as the operation they authorize, in Mastodon's order
-  (`Api::BaseController#require_not_suspended!` runs before Doorkeeper's checks, and Doorkeeper 5.9.9 finds expired
-  and revoked rows by value): a token row the Store holds whose owner is suspended answers 403 `Your login is currently
-  disabled` on every API route that reads a token (all but the five `public` instance reads of AUTH-2), expired or of an
-  earlier epoch alike, so its holder learns of the suspension, as on
-  Mastodon; then an expired row or one of an earlier epoch is invalid (401); then the scope. A row the Store no longer
-  holds is no credential: a revoked token is deleted at once, an expired one by the cron's sweep (`sweepOAuth`), and a
-  suspension's tokens job deletes the account's tokens, so the 403 lasts until then, where Mastodon answers it for the
-  whole suspension ([mastodon-deviations.md](mastodon-deviations.md), "Expired and revoked tokens on routes that need
-  none"). The streaming API answers every refusal 401, as Mastodon's streaming server answers a suspended user's
-  token; OAuth introspection, `token/info`, the setup pages and web sessions treat a suspended owner's token as any
-  invalid one. _Enforced (main):_ `authorize`, `userReadOperation` and `userWriteOperation` in `src/domain/auth.ts`;
-  `test/store-auth.test.ts`, `test/oauth.test.ts` ("refuses a token that survived the suspension"),
-  `test/suspended-tokens.test.ts`.
-- **AUTH-2: every API route declares its access.** Each Mastodon API route is `public`, `anonymous`, `token` (any valid
-  token, app tokens included) or a required user scope, or any one of several
-  (`GET /api/v1/accounts/verify_credentials`: `profile` or `read:accounts`); one helper decides scope coverage (parents
-  cover children, `follow` expands to its split scopes, nothing else is implied: `read` does not cover `profile`, which
-  covers nothing else). _Enforced (main):_ `src/mastodon/routes.ts`, `src/security/scopes.ts`; `test/scopes.test.ts`,
-  `test/vectors.test.ts` ("Mastodon's scope hierarchy"), `test/oauth.test.ts` ("scopes on routes"). An `anonymous` route
-  (app registration, custom emoji, oEmbed, the public account reads, peer search and the instance's activity, languages,
-  translation languages, privacy policy and terms of service; fourteen routes) needs no token, and a token sent is read
-  only for its owner's suspension, as Mastodon's `Api::BaseController#require_not_suspended!` reads it: every answer to
-  a request whose token's owner is suspended (AUTH-1's order) is 403 `Your login is currently disabled`, an early 4xx
-  and an error's answer included, with none of the answer's headers; it carries the API's `private, no-store`, and since
-  every route that judges the owner varies by `Authorization` and answers a token only privately, no cache serves the
-  suspended owner's token a stored answer (WEB-7; `test/suspended-tokens.test.ts` ("drops the replaced answer's
-  headers"), `test/api-caching.test.ts` ("a token-reading instance route varies by Authorization")). The token holder
-  learns of the suspension, as on Mastodon; any other token (unknown, expired or stale of an available owner, an app
-  token) changes nothing, and no activity is recorded (RES-6). The judgment precedes every Store write such a request
-  can make: app registration judges it in the transaction that inserts the app (`registerApp`), and
-  `GET /api/v1/instance/activity` in the read that runs before either path that keeps the day's answer
-  (`instanceActivity`). The hot reads (custom emoji and the public account reads) judge it in their one operation
-  (`refuseSuspended` in `src/domain/auth.ts`); every other answer is judged after the handler by the access middleware
-  with one Store call (`checkNotSuspended`, `src/mastodon/access.ts`), and each of those routes only reads, so a handler
-  that adds a write to one judges in its operation. `public` (no token read) is left to the OAuth endpoints and
-  `/.well-known`, outside Mastodon's API controllers, whose handlers read their own credentials, and to five reads where
-  Mastodon reads no user: `GET /api/v1/instance`, `/api/v2/instance`, `/api/v1/instance/rules`, `/api/v1/instance/peers`
-  and `/api/v1/instance/extended_description`, whose controllers override `current_user` to read one only in limited
-  federation mode, which Kopje does not have, so a suspended owner's token gets there what no token gets, as on
-  Mastodon. _Enforced (main):_ `test/suspended-tokens.test.ts`, `test/mastodon-access.test.ts` ("reads a sent token on
-  every /api route but the five instance reads"). A route may also be `optional`: no token reads as anonymous, and a
-  token sent must be valid; such a route may declare no scope (`GET /api/v1/tags/:id`: any valid token, app tokens read
-  as anonymous), and a `token` route may still require a user (`GET /api/v1/announcements`: any user token, whatever its
-  scopes; app tokens 422: `tokenUserReadOperation` in `src/domain/auth.ts`, which `announcements.listAnnouncements`
-  declares); `test/tags.test.ts`, `test/announcements.test.ts`. One exception: `GET /api/v1/donation_campaigns` and
-  `POST /api/v1/accounts/:account_id/email_subscriptions`, which answer as Mastodon with the feature off (MD-3), are
-  optional routes on which a token that is not valid (unknown, revoked, past its expiry, or of an earlier epoch with its
-  owner available) reads as anonymous, as an app token does. Mastodon's `Api::BaseController` reads the owner of an
-  expired or revoked token there too; Kopje does not ([mastodon-deviations.md](mastodon-deviations.md), "Expired and
-  revoked tokens on routes that need none"). A held token whose owner is suspended answers 403, expired or of an earlier
-  epoch alike, since suspension is checked first (AUTH-1). Its limits: the Store still validates a sent token inside the
-  operation that answers (AUTH-1); the only tokens that change an answer are a user's valid token on donation campaigns
-  (204) and, on both, a held token of a suspended account (403 `Your login is currently disabled`); the handlers write
-  nothing of their own and show nothing of the token's owner (a successful authenticated donation request keeps the
-  ordinary activity recording of the access middleware, RES-6). _Enforced (main):_ `donationCampaigns` and
-  `emailSubscription` in `src/mastodon/placeholders.ts`, `checkCredential` (`src/domain/auth.ts`) and
-  `emailSubscriptionTarget` (`src/domain/accounts.ts`); `test/placeholders.test.ts` ("answers an expired or revoked
-  token as no token on the feature-off routes") , and `test/mastodon-access.test.ts` . _Enforced (main):_ the admin
-  API's routes are `admin` routes with admin scopes: no token answers 403 `Forbidden` at the route, and a token sent
-  passes the admin gate before it must be valid and cover the route's scope (Mastodon's `Admin::PermissionsConcern`,
-  then `authorize_if_got_token!`); who may act is decided in the Store (VIS-29); `test/mastodon-access.test.ts` compares
-  them with Mastodon's optional-token routes, setting aside only each admin route's role policy, and checks that they
-  are exactly the routes Mastodon guards with `require_moderator_or_admin_permissions`, and `test/admin-api.test.ts`
-  ("admin routes").
+  (`Api::BaseController#require_not_suspended!` before Doorkeeper 5.9.9, which finds expired and revoked rows by value).
+  - A held token whose owner is suspended answers 403 `Your login is currently disabled` on every route that reads a
+    token (all but AUTH-2's five `public` instance reads), expired or of an earlier epoch alike, so its holder learns of
+    the suspension; then an expired or earlier-epoch row is invalid (401); then the scope.
+  - A row the Store no longer holds is no credential: revocation deletes it at once, expiry at the cron's sweep, a
+    suspension through its tokens job, so the 403 lasts only until then
+    ([mastodon-deviations.md](mastodon-deviations.md), "Expired and revoked tokens on routes that need none").
+  - The streaming API answers every refusal 401, as Mastodon's streaming server does; introspection, `token/info`, the
+    setup pages and web sessions treat a suspended owner's token as any invalid one. _Enforced (main):_
+    `src/domain/auth.ts`; `test/store-auth.test.ts`, `test/oauth.test.ts` ("refuses a token that survived the
+    suspension"), `test/suspended-tokens.test.ts`.
+- **AUTH-2: every API route declares its access.** Each Mastodon API route is `public`, `anonymous`, `optional`, `token`
+  (any valid token, app tokens included), `admin`, a required user scope, or any one of several
+  (`GET /api/v1/accounts/verify_credentials`: `profile` or `read:accounts`).
+  - One helper decides scope coverage: parents cover children, `follow` expands to its split scopes, nothing else is
+    implied (`read` does not cover `profile`, which covers nothing else). _Enforced (main):_ `src/mastodon/routes.ts`,
+    `src/security/scopes.ts`; `test/scopes.test.ts`, `test/vectors.test.ts` ("Mastodon's scope hierarchy"),
+    `test/oauth.test.ts` ("scopes on routes").
+  - An `anonymous` route (app registration, custom emoji, oEmbed, the public account reads, peer search, the instance's
+    activity, languages, translation languages, privacy policy and terms of service) needs no token, and reads a sent
+    one only for its owner's suspension, as `require_not_suspended!` does.
+  - For a suspended owner's token every answer is 403 `Your login is currently disabled`, early 4xx and errors included,
+    without the replaced answer's headers, `private, no-store` and varying by `Authorization` (WEB-7). Any other token
+    changes nothing and records no activity (RES-6). The judgment precedes every Store write such a request can make.
+    `src/mastodon/access.ts`; `test/suspended-tokens.test.ts` ("drops the replaced answer's headers"),
+    `test/api-caching.test.ts` ("a token-reading instance route varies by Authorization").
+  - `public` (no token read) is left to the OAuth endpoints, `/.well-known` and five reads where Mastodon reads no user:
+    `GET /api/v1/instance`, `/api/v2/instance`, `/api/v1/instance/rules`, `/api/v1/instance/peers` and
+    `/api/v1/instance/extended_description`, whose controllers read one only in limited federation mode, which Kopje
+    does not have. _Enforced (main):_ `test/suspended-tokens.test.ts`, `test/mastodon-access.test.ts` ("reads a sent
+    token on every /api route but the five instance reads").
+  - An `optional` route reads no token as anonymous, and a sent token must be valid; it may declare no scope
+    (`GET /api/v1/tags/:id`: app tokens read as anonymous), and a `token` route may still require a user
+    (`GET /api/v1/announcements`: app tokens 422); `src/domain/auth.ts`; `test/tags.test.ts`,
+    `test/announcements.test.ts`.
+  - The exception: `GET /api/v1/donation_campaigns` and `POST /api/v1/accounts/:account_id/email_subscriptions`,
+    answered as Mastodon with the feature off (MD-3), read a token that is not valid (unknown, revoked, expired, or of
+    an earlier epoch with its owner available) as anonymous, where Mastodon reads the owner of an expired or revoked one
+    ([mastodon-deviations.md](mastodon-deviations.md), "Expired and revoked tokens on routes that need none").
+  - On those two routes only a user's valid token on donation campaigns (204) and a suspended owner's held token (403,
+    AUTH-1) change the answer; the handlers write nothing of their own and show nothing of the owner. _Enforced (main):_
+    `src/mastodon/placeholders.ts`, `src/domain/accounts.ts`; `test/placeholders.test.ts` ("answers an expired or
+    revoked token as no token on the feature-off routes"), `test/mastodon-access.test.ts`.
+  - The admin API's routes are `admin` routes with admin scopes: no token answers 403 `Forbidden`, and a sent token
+    passes the admin gate before it must be valid and cover the scope (Mastodon's `Admin::PermissionsConcern`, then
+    `authorize_if_got_token!`); they are exactly the routes Mastodon guards with
+    `require_moderator_or_admin_permissions`, and who may act is VIS-29. _Enforced (main):_
+    `test/mastodon-access.test.ts`, `test/admin-api.test.ts` ("admin routes").
 - **AUTH-3: OAuth follows the supported contract.** _Enforced (main):_ `src/app/authorize.tsx`, `src/mastodon/oauth.ts`,
-  `src/domain/oauth.ts`; `test/oauth.test.ts`, `test/vectors.test.ts`. - Grants: authorization code and client
-  credentials. Codes expire after 10 minutes and are single-use. PKCE is optional and S256 only; a bound code needs the
-  matching verifier, and a failed exchange burns the code. - Redirect URIs match a registered string exactly, including
-  denial and error paths. Client and redirect URI errors stay on the page; later errors go to the verified callback with
-  a unique `state` of at most 2,000 characters; a repeated or longer `state` is omitted. Out-of-band errors stay on the
-  page. - Repeated scalar OAuth parameters (query and body together) are rejected; documented array parameters are not.
+  `src/domain/oauth.ts`; `test/oauth.test.ts`, `test/vectors.test.ts`.
+  - Grants: authorization code and client credentials. Codes expire after 10 minutes and are single-use. PKCE is
+    optional and S256 only; a bound code needs the matching verifier, and a failed exchange burns the code.
+  - Redirect URIs match a registered string exactly, denial and error paths included. Client and redirect URI errors
+    stay on the page, as do out-of-band errors; later errors go to the verified callback with a unique `state` of at
+    most 2,000 characters, and a repeated or longer `state` is omitted.
+  - Repeated scalar OAuth parameters (query and body together) are rejected; documented array parameters are not.
   - Client authentication failures answer 401 `invalid_client`; a client can revoke only its own tokens.
-  - Every authorization answer goes in the query, whatever `response_mode` says (`docs/mastodon-deviations.md`,
-    OAuth); `test/oauth.test.ts` ("response_mode and lang").
-  - Token info and introspection (RFC 7662) answer only from `authorize()`, read no parameter from the URL, and
-    never say why a token is inactive. Introspection requires client authentication, which sees only that client's
-    tokens, or a valid bearer token, which sees only other tokens of its own client and never itself; `inspectToken`
-    and `introspectToken` in `src/domain/oauth.ts`; `test/oauth.test.ts` ("token info", "introspect").
+  - Every authorization answer goes in the query, whatever `response_mode` says
+    ([mastodon-deviations.md](mastodon-deviations.md), OAuth); `test/oauth.test.ts` ("response_mode and lang").
+  - Token info and introspection (RFC 7662) answer only from the Store's token check, read no parameter from the URL,
+    and never say why a token is inactive. Introspection requires client authentication, which sees only that client's
+    tokens, or a valid bearer token, which sees only other tokens of its own client; `test/oauth.test.ts` ("token info",
+    "introspect").
 - **AUTH-4: Access JWTs are verified with jose.** RS256 only; issuer, audience and `exp` required; at most 60 s clock
   tolerance; a fetched key set used for at most 7 days. Sign-in requires an email claim. _Enforced (main):_
   `src/security/access-jwt.ts`; `test/oauth.test.ts` ("Access assertion").
-- **AUTH-5: admin authority comes only from the target's own configuration.** _Enforced (main):_
-  `src/app/admin.ts`, `src/platform/store-admin.ts`, `src/platform/access-settings.ts`; `test/ops-authority.test.ts`,
-  `test/admin.test.ts`, `test/dump-import.test.ts`. - Configuration is every name `/admin/config` accepts: `domain`,
-  `access_aud`, `access_team_domain`, `access_admin_aud`, `admin_email`, `access_service_token_client_id`. A verified
-  import restores the target's values exactly; an imported value never replaces them and an absent name stays absent. -
-  An admin is an identity whose email matches the configured `admin_email` by the sign-in's rule (AUTH-9), or a service
-  token with no email, a `sub` that is `""` or absent, and `common_name` equal to the configured client id. Cloudflare
-  documents a service token's `sub` as `""` and a person's as their id; Access has been observed (2026-11) to leave it
-  out of a service token's JWT. Access also names an mTLS client certificate in `common_name`, and a certificate's JWT
-  is reported (not documented) to carry that name in `sub` as well, so a non-empty `sub` is refused whatever the
-  `common_name`. No claim marks a service token positively, so the admin application's policies admit only the admin's
-  email and that service token (setup creates them so); a certificate rule under the admin AUD would rest on the
-  reported claim alone. - `IMPORT_TOKEN` only
-  begins an import into an empty Store without usable admin access, or configures the Store while admin access is not
-  usable. The Store checks this, not only the Worker. - A token import continues only with the one-time session
-  credential `begin` returned; the Store keeps its SHA-256 only. An unverified token import idle for 15 minutes may be
-  reset with `IMPORT_TOKEN`; an Access import never. In the cutover the token only configures the Store (domain and
-  Access values) and is deleted before the import, which runs through Access; it begins one import into an empty Store
-  and nothing after it (`test/cutover-token.test.ts`). - Secrets are compared as fixed-size SHA-256 digests, in time
-  independent of their contents and lengths: `constantTimeEqual` in `src/security/tokens.ts` and `sessionMatches` in
-  `src/platform/store-admin.ts`; `test/ops-authority.test.ts` ("constantTimeEqual"). - The OAuth admin of the Mastodon
-  admin API (VIS-29) is not an admin here: it never holds an `ImportAuthority`, and `/api/v1/admin/*` is outside the
-  Access application's `/admin` path. Its diagnostic state (why there is or is not an OAuth admin, and a suspended
-  match's username) is shown only to Access, as `oauthAdmin` in `GET /admin/health`. _Enforced (main):_
-  `src/app/admin.ts`; `test/admin-api.test.ts` ("GET /admin/health: oauthAdmin"). Which account it is, while it is one,
-  is public, as Mastodon shows it: that account's `roles` holds the Owner's badge (id, name and color, no permissions)
-  wherever it is presented, and every other local account's holds none (`presentAccount` in `src/domain/accounts.ts`,
-  read once per operation through `adminAccountIdOnce`; `test/account-entity-fields.test.ts`). The instance's contact
-  account is configured apart and need not be it. The operations that repair the OAuth admin, setting an account's email
-  and unsuspending an account, are Access-only. _Enforced (main)_ for setting an email (`POST /admin/accounts/email`,
-  `setAccountEmail` in `src/domain/admin-accounts.ts`, checked with `accessAdminRefusal` in its transaction, refusing an
-  email that another local account's matches by that rule;
-  `test/admin-reports.test.ts` ("set-email"), `test/cli.test.ts`). _Enforced (main)_ for unsuspending
-  (`POST /admin/accounts/unsuspend` and `kopje-admin account unsuspend <username>`, `unsuspendAccount` in
-  `src/domain/admin-accounts.ts`, checked with `accessAdminRefusal` in its transaction, the same unsuspension as the
-  admin API's, its credential epoch kept, logged with the Access identity; `test/admin-suspension.test.ts` ("POST
-  /admin/accounts/unsuspend"), `test/cli.test.ts`). It is how a suspended OAuth admin is recovered: no OAuth admin can
-  unsuspend it. Custom emoji writes (`/admin/emojis`, `kopje-admin emoji`) are Access-only, checked with
-  `accessAdminRefusal` in the Store transaction and logged with the Access identity (`CustomEmoji` targets); the import
-  token and import sessions never reach them; `test/local-emojis.test.ts` ("is refused for the import token and import
-  sessions"). Announcement writes (`/admin/announcements`, `kopje-admin announcement`: create, change, publish,
-  unpublish, delete) are Access-only, checked with `accessAdminRefusal` in the Store transaction and logged with the
-  Access identity (`Announcement` targets, with the text's first 200 code units); the import token and import sessions
-  never reach them; `src/domain/announcements.ts`; `test/admin-announcements.test.ts` ("is refused for the import token
-  and import sessions", "answers announcement-not-found and refuses every authority but Access").
-  Trends reviews and lists (`/admin/trends`, `kopje-admin trends`) are the same: the import token and import sessions
-  never reach them, and `src/domain/trends.ts` refuses every authority but Access in the transaction
-  (`test/admin-trends.test.ts` ("refuses anyone but the Access admin")).
-  Account invitations (`/admin/invitations`, `kopje-admin invitation`: list, add, remove) are the same: Access-only,
-  checked with `accessAdminRefusal` in the Store transaction and logged with the Access identity (`AccountInvitation`
-  targets); the import token and import sessions never reach them. They are data, not configuration: a dump carries
-  them and an import replaces them (AUTH-9); `src/domain/account-invitations.ts`; `test/account-invitations.test.ts`
-  ("refuses every authority but the Access admin, writing nothing"), `test/cli.test.ts`.
+- **AUTH-5: admin authority comes only from the target's own configuration.** Configuration is every name
+  `/admin/config` accepts: `domain`, `access_aud`, `access_team_domain`, `access_admin_aud`, `admin_email`,
+  `access_service_token_client_id`. A verified import restores the target's values exactly; an imported value never
+  replaces them and an absent name stays absent. _Enforced (main):_ `src/app/admin.ts`, `src/platform/store-admin.ts`,
+  `src/platform/access-settings.ts`; `test/ops-authority.test.ts`, `test/admin.test.ts`, `test/dump-import.test.ts`.
+  - An admin is an identity whose email matches `admin_email` by the sign-in's rule (AUTH-9), or a service token: no
+    email, a `sub` that is `""` or absent, and `common_name` equal to the configured client id.
+  - A non-empty `sub` is refused whatever the `common_name`: Cloudflare documents a service token's `sub` as `""`
+    (observed absent, 2026-11), and an mTLS client certificate's JWT is reported (not documented) to carry its
+    `common_name` in `sub` too. No claim marks a service token positively, so the admin application's policies admit
+    only the admin's email and that service token, as setup creates them.
+  - `IMPORT_TOKEN` only begins an import into an empty Store without usable admin access, or configures the Store while
+    admin access is not usable; the Store checks this, not only the Worker.
+  - A token import continues only with the one-time session credential `begin` returned, of which the Store keeps the
+    SHA-256. An unverified token import idle for 15 minutes may be reset with `IMPORT_TOKEN`; an Access import never. In
+    the cutover the token only configures the Store and is deleted before the import, which runs through Access
+    (`test/cutover-token.test.ts`).
+  - Secrets are compared as fixed-size SHA-256 digests, in time independent of their contents and lengths:
+    `src/security/tokens.ts`, `src/platform/store-admin.ts`; `test/ops-authority.test.ts` ("constantTimeEqual").
+  - The OAuth admin of the Mastodon admin API (VIS-29) is not an admin here: it never holds an `ImportAuthority`, and
+    `/api/v1/admin/*` is outside the Access application's `/admin` path. Why there is or is not one is shown only to
+    Access. _Enforced (main):_ `src/app/admin.ts`; `test/admin-api.test.ts` ("GET /admin/health: oauthAdmin").
+  - Which account it is, is public, as Mastodon shows it: that account's `roles` holds the Owner's badge (id, name and
+    color, no permissions), every other local account's none; `src/domain/accounts.ts`;
+    `test/account-entity-fields.test.ts`. The instance's contact account is configured apart.
+  - Setting an account's email and unsuspending an account, which repair the OAuth admin, are Access-only. _Enforced
+    (main)_ for setting an email, refusing one another local account matches: `src/domain/admin-accounts.ts`;
+    `test/admin-reports.test.ts` ("set-email"), `test/cli.test.ts`.
+  - _Enforced (main)_ for unsuspending, the admin API's unsuspension with its credential epoch kept, logged with the
+    Access identity; it is how a suspended OAuth admin is recovered: `src/domain/admin-accounts.ts`;
+    `test/admin-suspension.test.ts` ("POST /admin/accounts/unsuspend"), `test/cli.test.ts`.
+  - _Enforced (main):_ custom emoji, announcement, trends and invitation writes (`/admin/emojis`,
+    `/admin/announcements`, `/admin/trends`, `/admin/invitations` and their `kopje-admin` commands) are Access-only,
+    refused to the import token and import sessions in the Store transaction, and logged with the Access identity;
+    `src/domain/announcements.ts`, `src/domain/trends.ts`, `src/domain/account-invitations.ts`.
+  - Tests: `test/local-emojis.test.ts` ("is refused for the import token and import sessions"),
+    `test/admin-announcements.test.ts` ("is refused for the import token and import sessions", "answers
+    announcement-not-found and refuses every authority but Access"), `test/admin-trends.test.ts` ("refuses anyone but
+    the Access admin"), `test/account-invitations.test.ts` ("refuses every authority but the Access admin, writing
+    nothing"), `test/cli.test.ts`. Invitations are data, not configuration: a dump carries them and an import replaces
+    them (AUTH-9).
 - **AUTH-6: a user acts only on what that user may touch.** User operations take the acting account from the validated
   viewer, never from the body or path, and check ownership or VIS-1 access to every referenced resource in the same
-  transaction. Admin, setup and federation operations use their own named rules (AUTH-5, SETUP-2, ID-6), and the
-  Mastodon admin API's operations VIS-29. _Enforced (main)_ for accounts and OAuth: `src/domain/accounts.ts`,
-  `src/domain/oauth.ts`; `test/oauth.test.ts` ("does not revoke a token of another client"). _Enforced (main)_ for
-  statuses and notifications:
-  `test/statuses.test.ts` ("cannot edit someone else's status", "gives the source for editing to the author only"),
-  `test/notifications.test.ts` ("only the viewer’s own notifications"). _Enforced (main)_ for scheduled statuses: every
-  read and change of `scheduled_statuses` is the owner's (`scheduledOwnSql`, R26, all in
-  `src/domain/scheduled-statuses.ts`, which `test-node/policy-boundary.test.ts` keeps alone in touching the table), so
-  another account's is not found (404), and the media a scheduled status holds is the poster's own, checked as for a
-  post; publication runs as the scheduled status's owner and through the checks of a post (`preparePost`), and an
-  account suspended meanwhile publishes nothing; `test/scheduled-statuses.test.ts` ("never shows or changes another
-  account's scheduled status", "nothing leaks before publication"). _Enforced (main)_ for a status's app: the app a post
-  records is the validated credential's client (a scheduled status's, taken when it was scheduled), never a field of the
-  body (`postStatus` in `src/domain/scheduled-statuses.ts`; `test/statuses.test.ts` ("ignores an application or
-  application_id the request sends")).
-  _Enforced (main)_ for annual reports: every read and change of `annual_reports` is the owner's (`annualReportOwnSql`,
-  R44, all in `src/domain/annual-reports.ts`, which `test-node/policy-boundary.test.ts` keeps alone in touching the
-  table), and `state` and `generate` read and write the caller's own year only, so another account's report answers as
-  one that does not exist; `test/annual-reports.test.ts` ("shows the owner's report of a year, read or not, and no one
-  else's", "marks the owner's report read at the Store's time, which the list then leaves out").
+  transaction. Admin, setup and federation operations use their own rules (AUTH-5, SETUP-2, ID-6), the Mastodon admin
+  API VIS-29.
+  - _Enforced (main)_ for accounts and OAuth: `src/domain/accounts.ts`, `src/domain/oauth.ts`; `test/oauth.test.ts`
+    ("does not revoke a token of another client"). _Enforced (main)_ for statuses and notifications:
+    `test/statuses.test.ts` ("cannot edit someone else's status", "gives the source for editing to the author only"),
+    `test/notifications.test.ts` ("only the viewer’s own notifications").
+  - _Enforced (main)_ for scheduled statuses: every read and change of `scheduled_statuses` is the owner's (R26), so
+    another account's is not found (404); its media is the poster's own; publication runs as the owner through a post's
+    checks, and an account suspended meanwhile publishes nothing. `src/domain/scheduled-statuses.ts`, kept alone on the
+    table by `test-node/policy-boundary.test.ts`; `test/scheduled-statuses.test.ts` ("never shows or changes another
+    account's scheduled status", "nothing leaks before publication").
+  - _Enforced (main)_ for a status's app: the app a post records is the validated credential's client (a scheduled
+    status's, taken when scheduled), never a field of the body; `src/domain/scheduled-statuses.ts`;
+    `test/statuses.test.ts` ("ignores an application or application_id the request sends").
+  - _Enforced (main)_ for annual reports: every read and change of `annual_reports` is the owner's (R44) and of the
+    caller's own year, so another account's report answers as one that does not exist; `src/domain/annual-reports.ts`,
+    `test-node/policy-boundary.test.ts`; `test/annual-reports.test.ts` ("shows the owner's report of a year, read or
+    not, and no one else's", "marks the owner's report read at the Store's time, which the list then leaves out").
 - **AUTH-7: opaque credentials are unguessable and stored as digests.** Client ids and secrets, codes and access tokens
   are 32 random bytes. Codes and access tokens are stored and looked up only by their full SHA-256, at token info and
-  introspection too, so a lookup reveals no prefix; a hit and a miss do not take the same time, and what keeps a token
-  from being found by trying is its entropy, not the client authentication (app registration is anonymous).
-  _Enforced (main):_ `src/security/tokens.ts`, `src/domain/oauth.ts`; `test/oauth.test.ts` ("stores only digests of
-  tokens and codes").
-  A Web Push subscription also keeps the access token it was made with, for the payload's `access_token` (Mastodon's),
-  only sealed: AES-GCM under a key derived from `VAPID_JWK`, which the Store never holds, bound to the token's digest.
-  _Enforced (main):_ `sealPushToken` in `src/security/web-push.ts`; `test/web-push-crypto.test.ts` ("opens a sealed
-  token only with its key and digest (AUTH-7)").
-- **AUTH-8: a web session is an OAuth token of the web UI, and nothing else.** The web UI is an ordinary OAuth client
-  of the instance: `/login` sends the browser to `/oauth/authorize` (Access, WEB-1) with a PKCE S256 challenge. The
-  Store keeps the attempt (state, challenge, return path, and the digest of the session cookie the request carried)
-  under the digest of an opaque id the Worker minted; the browser's 10-minute `__Host-` login cookie holds only that id,
-  and nothing else from the browser is trusted for the attempt. Attempts are keyed per browser, expire after 10
-  minutes and are pruned as new ones come; `/login` is limited to 10 per minute per client IP (the Rate Limiting
-  binding), so no shared cap or counter exists that an anonymous party could fill to lock anyone out. The callback
-  consumes the attempt (once) and the code, which must be bound to the attempt's challenge; a state that is not the
-  attempt's leaves both in place. A session is an access token of the web
-  client (AUTH-1, AUTH-7) with a fixed lifetime of 7 days, held in an opaque `__Host-` cookie (HttpOnly, Secure,
-  SameSite=Lax, Path=/). Session values are minted only by the server at the callback, never taken from a URL; a
-  callback without the login cookie, with another state, or with a code bound to another challenge starts nothing
-  (session fixation, login CSRF), and a stale callback leaves the newer login cookie in place. Sessions of one browser
-  and one account form a family: a new session deletes the family's live one and every session the browser presented,
-  and a session of another account, or a family that records no account, ends the family and starts its own, so a
-  retired session cannot sign it out; sign-out deletes the presented and the live session and ends the family, so a
-  sign-in started before it installs nothing.
-  Every retired session is a deleted token row, refused by cookie and as a bearer token alike; suspension, expiry and
-  "sign out other sessions" end sessions too. An attempt records its family when it starts, and an ended family's record
-  outlives every attempt naming it, so expiry and the sweep cannot lift the fence. "Sign out other sessions" ends their
-  families and deletes the web client's unexchanged codes for the user in the same transaction, so their sign-ins in
-  flight install nothing. Only a signed-in browser's sign-out (Origin and form token, WEB-4) can end
-  a family. Authorizations and sessions are listed and revoked only by a session of the web client, for the viewer's
-  own tokens (AUTH-6). _Enforced (main):_ `src/domain/web-session.ts`, `src/web/session.ts`,
-  `src/app/web.tsx`; `test/web-session.test.ts` ("signs in through Access and sets an opaque, HttpOnly, Secure,
-  SameSite session cookie", "refuses a callback without the login cookie, or with another state", "uses a code once",
-  "consumes a sign-in attempt once", "keeps one session per browser", "trusts nothing but the attempt id from the
-  login cookie", "leaves the newer sign-in in place when a stale
-  callback arrives", "installs nothing from a callback that arrives after sign-out", "signs out the newer session when
-  sign-out carries the session it replaced", "keeps the sign-out fence when the session expires and is swept",
-  "fences the sign-ins in flight of the sessions \"sign out other sessions\" ends", "retires every replaced or
-  signed-out session for cookies and bearer use alike", "lets no anonymous flood of sign-ins or failed callbacks lock
-  out the owner", "expires a session after its lifetime", "does not take an API token for a session", "signs out, and
-  the cookie authenticates nothing afterwards", "signs out the other sessions only", "lists the authorized apps and
-  revokes one"). The remote-interaction follow: _Enforced (main):_ the web client's scopes include `write:follows`; a
-  session issued without it signs in again rather than gaining it, keeping its cookie through the sign-in so the
-  callback retires it as it replaces it (the old token then fails as a cookie and as a bearer token); a session that is
-  gone is dropped. `WEB_SCOPES` in `src/domain/web-session.ts`, `src/app/interaction.tsx`; `test/interaction.test.ts`
-  ("sends a session without write:follows to sign in again before fetching anything, and retires it", "starts a family
-  of its own when the upgrade signs in another account", "never reuses a family recorded without its account", "drops a
-  revoked, expired or suspended session", "sends a session without write:follows, or none, to sign in and back to the
-  look-up").
+  introspection too, so a lookup reveals no prefix; a hit and a miss differ in time, and what keeps a token from being
+  found by trying is its entropy (app registration is anonymous). _Enforced (main):_ `src/security/tokens.ts`,
+  `src/domain/oauth.ts`; `test/oauth.test.ts` ("stores only digests of tokens and codes").
+  - A Web Push subscription keeps the access token it was made with, for the payload's `access_token` (Mastodon's), only
+    sealed: AES-GCM under a key derived from `VAPID_JWK`, which the Store never holds, bound to the token's digest.
+    _Enforced (main):_ `src/security/web-push.ts`; `test/web-push-crypto.test.ts` ("opens a sealed token only with its
+    key and digest (AUTH-7)").
+- **AUTH-8: a web session is an OAuth token of the web UI, and nothing else.** The web UI is an ordinary OAuth client:
+  `/login` sends the browser to `/oauth/authorize` (Access, WEB-1) with a PKCE S256 challenge. A session is an access
+  token of the web client (AUTH-1, AUTH-7) with a fixed lifetime of 7 days, in an opaque `__Host-` cookie (HttpOnly,
+  Secure, SameSite=Lax, Path=/), minted only by the server at the callback, never taken from a URL.
+  - The Store keeps the attempt (state, challenge, return path, the digest of the presented session cookie) under the
+    digest of an opaque id; the browser's 10-minute `__Host-` login cookie holds only that id, and nothing else from the
+    browser is trusted for it. Attempts are keyed per browser, expire after 10 minutes and are pruned; `/login` is
+    limited to 10 per minute per client IP, so no shared cap exists that an anonymous party could fill to lock anyone
+    out.
+  - The callback consumes the attempt once and the code, which must be bound to the attempt's challenge. A callback
+    without the login cookie, with another state, or with a code bound to another challenge starts nothing (session
+    fixation, login CSRF), and a stale callback leaves the newer login cookie in place.
+  - Sessions of one browser and one account form a family: a new session deletes the family's live one and every session
+    the browser presented; a session of another account, or a family that records no account, ends the family and starts
+    its own, so a retired session cannot sign it out. Sign-out deletes the presented and the live session and ends the
+    family, so a sign-in started before it installs nothing.
+  - Every retired session is a deleted token row, refused by cookie and as a bearer token alike; suspension, expiry and
+    "sign out other sessions" end sessions too. An ended family's record outlives every attempt naming it, so expiry and
+    the sweep cannot lift the fence. "Sign out other sessions" also deletes the web client's unexchanged codes for the
+    user, so their sign-ins in flight install nothing.
+  - Only a signed-in browser's sign-out (Origin and form token, WEB-4) can end a family. Authorizations and sessions are
+    listed and revoked only by a session of the web client, for the viewer's own tokens (AUTH-6). _Enforced (main):_
+    `src/domain/web-session.ts`, `src/web/session.ts`, `src/app/web.tsx`.
+  - `test/web-session.test.ts` ("signs in through Access and sets an opaque, HttpOnly, Secure, SameSite session cookie",
+    "refuses a callback without the login cookie, or with another state", "uses a code once", "consumes a sign-in
+    attempt once", "keeps one session per browser", "trusts nothing but the attempt id from the login cookie", "leaves
+    the newer sign-in in place when a stale callback arrives", "installs nothing from a callback that arrives after
+    sign-out", "signs out the newer session when sign-out carries the session it replaced").
+  - `test/web-session.test.ts` ("keeps the sign-out fence when the session expires and is swept", "fences the sign-ins
+    in flight of the sessions \"sign out other sessions\" ends", "retires every replaced or signed-out session for
+    cookies and bearer use alike", "lets no anonymous flood of sign-ins or failed callbacks lock out the owner",
+    "expires a session after its lifetime", "does not take an API token for a session", "signs out, and the cookie
+    authenticates nothing afterwards", "signs out the other sessions only", "lists the authorized apps and revokes
+    one").
+  - The remote-interaction follow: _Enforced (main):_ the web client's scopes include `write:follows`; a session issued
+    without it signs in again rather than gaining it, and the callback retires it as it replaces it; a session that is
+    gone is dropped. `src/domain/web-session.ts`, `src/app/interaction.tsx`; `test/interaction.test.ts` ("sends a
+    session without write:follows to sign in again before fetching anything, and retires it", "starts a family of its
+    own when the upgrade signs in another account", "never reuses a family recorded without its account", "drops a
+    revoked, expired or suspended session", "sends a session without write:follows, or none, to sign in and back to the
+    look-up").
 - **AUTH-9: an account is made only by setup or by its invited identity's own sign-in.** Registration through the API
   stays closed (MD-1), and passing the sign-in application's Access policy makes no account. The Access admin invites an
   email with a username (at most 10 pending; an email or username a local account or another invitation has is refused).
-  Every stage that matches an email uses the sign-in's one rule, SQLite's `lower()` (ASCII case only, no trim;
-  `loginEmailMatchSql` in SQL and `sameLoginEmail` in code, both in `src/platform/login-email.ts`): the sign-in, the
-  invitations, the OAuth admin's match and set-email (VIS-29), the Access admin (AUTH-5) and setup's admin email checks.
-  A Unicode case variant is another email, and the account takes the invitation's email. An identity that two local
-  accounts match (`local_accounts.email` is unique only byte for byte, so an import can hold emails that differ in ASCII
-  case) signs in to neither. The approval `POST /oauth/authorize` of an identity with no account, after the Access
-  assertion (AUTH-4) and the `Origin` (WEB-1) are verified, reads the identity's account or invitation in one Store
-  read, makes the key pair, and makes the account in one Store transaction that checks again that the identity has no
-  account and exactly one invitation and that the username is free, then removes the invitation; the consent page writes
-  nothing. Making an account is a write: under the env's `MAINTENANCE` (which the Store does not see) it is refused
-  before the key is made, and under the Store's own flag where it writes (OPS-1, the maximum of both), while existing
-  accounts still sign in. An identity that has an account by the read or by that transaction (an overlapping first
-  sign-in) is signed in to it: one identity makes one account. The account is made by the same code as the setup's admin
-  (`insertLocalAccount`). _Enforced (main):_ `src/app/authorize.tsx`, `createInvitedAccount` in
-  `src/domain/account-invitations.ts`, `insertLocalAccount` in `src/domain/setup.ts`; `test/account-invitations.test.ts`
-  ("refuses an identity without an invitation, and keeps registration through the API closed", "refuses an invited email
-  without a valid Access assertion, making nothing", "refuses a decision posted from another origin, making nothing
-  (WEB-1)", "refuses, writing nothing, when a local account took the username after the invitation", "makes one account
-  when two first sign-ins of the same identity overlap", "matches an email by ASCII case only, as the login does, and
-  gives the account the invitation’s spelling", "signs in to the account another first sign-in made after its code found
-  none", "makes no account under maintenance, from the env or the Store, while an existing account signs in", "rolls the
-  whole account back when its last write fails, and works on the next sign-in"); `test/login-email.test.ts`,
-  `test/oauth.test.ts` ("refuses an identity that two local accounts match, picking neither"). An invitation in a
-  restored dump is honoured like one the admin added; the dump could add a local account with any email anyway (R8), and
-  the person must still pass Access.
+  - Every stage that matches an email uses the sign-in's one rule, SQLite's `lower()` (ASCII case only, no trim;
+    `src/platform/login-email.ts`): the sign-in, the invitations, the OAuth admin's match and set-email (VIS-29), the
+    Access admin (AUTH-5) and setup's admin email checks. A Unicode case variant is another email, and the account takes
+    the invitation's email. An identity that two local accounts match (an import can hold emails that differ in ASCII
+    case) signs in to neither.
+  - The approval `POST /oauth/authorize` of an identity with no account, after the Access assertion (AUTH-4) and the
+    `Origin` (WEB-1), makes the account in one Store transaction that checks again that the identity has no account and
+    exactly one invitation and that the username is free, then removes the invitation; the consent page writes nothing.
+    An identity that has an account by then is signed in to it: one identity makes one account.
+  - Making an account is a write: under the env's or the Store's maintenance (OPS-1) it is refused before the key is
+    made, while existing accounts still sign in. The account is made by the same code as the setup's admin. _Enforced
+    (main):_ `src/app/authorize.tsx`, `src/domain/account-invitations.ts`, `src/domain/setup.ts`;
+    `test/login-email.test.ts`, `test/oauth.test.ts` ("refuses an identity that two local accounts match, picking
+    neither").
+  - `test/account-invitations.test.ts` ("refuses an identity without an invitation, and keeps registration through the
+    API closed", "refuses an invited email without a valid Access assertion, making nothing", "refuses a decision posted
+    from another origin, making nothing (WEB-1)", "refuses, writing nothing, when a local account took the username
+    after the invitation", "makes one account when two first sign-ins of the same identity overlap").
+  - `test/account-invitations.test.ts` ("matches an email by ASCII case only, as the login does, and gives the account
+    the invitation’s spelling", "signs in to the account another first sign-in made after its code found none", "makes
+    no account under maintenance, from the env or the Store, while an existing account signs in", "rolls the whole
+    account back when its last write fails, and works on the next sign-in").
+  - An invitation in a restored dump is honoured like one the admin added; the dump could add a local account with any
+    email anyway (R8), and the person must still pass Access.
 
 ### Web (WEB)
 
 - **WEB-1: the consent decision cannot be forged cross-site.** Both methods of `/oauth/authorize` answer only on the
-  instance domain, read from the Store with the Access settings and compared with the request URL's host (no header is
-  read; setup and `/admin/config` store the domain as one canonical host, [dump-format.md](dump-format.md)): on any
-  other host the Worker answers on (its workers.dev address, another route, a port) they give WEB-6's answer (301 for
-  the GET, 421 for the POST, which checks its `Origin` and reads its form first; both answer 503 first while Access is
-  not configured), never a redirect to the client, before the Access assertion is verified, so the consent page names
-  the instance domain and the instance origin is the request's. `GET /oauth/authorize` issues nothing. The `POST`
-  requires a valid Access identity, an `Origin` equal to the instance origin (missing, `null` or foreign answers 403),
-  and `decision=approve`; the Store revalidates client, redirect URI, scopes and account when it writes the code.
-  _Enforced (main):_ `src/app/authorize.tsx`, `authorizeContext` and `issueCode` in `src/domain/oauth.ts`,
-  `normalizeDomain` in `setConfig` (`src/platform/store-admin.ts`); `test/oauth.test.ts` ("moves the consent page to the
-  instance domain, before
-  verifying Access (WEB-1, WEB-6)", "refuses a decision posted on another host, issuing nothing (WEB-1, WEB-6)", "judges
-  the host by the request URL, never by a Host header (WEB-1)", "shows the consent page when the domain was configured
-  by hand in another spelling (WEB-1)", "refuses a decision posted from another origin, a null origin or none (WEB-1)",
-  "refuses an account suspended between the consent page and approval"), `test/ops-authority.test.ts` ("stores the
-  domain as setup does, lowercase and IDNA to ASCII, and refuses a value that is not a domain").
-- **WEB-2: Kopje's HTML pages cannot be framed, scripted or cached.** The consent and code pages and the messages of
-  `/oauth/authorize` send the private pages' headers (`PRIVATE_HEADERS`, the web UI pages' policy below), and render
-  every value escaped. The consent page alone has no `form-action` (`CONSENT_HEADERS`), as Mastodon's authorization
-  pages have none: browsers check `form-action` on every redirect of a form submission, and the decision's 302 to the
-  app's redirect URI may lead on to origins and schemes Kopje cannot know. A missing `form-action` cannot be used to
-  post elsewhere: the page holds only Kopje's own form, which posts to this origin, no script and no user HTML.
-  _Enforced (main):_ `src/app/authorize.tsx`, `src/app/web-headers.ts`, `src/web/pages/oauth.tsx`;
-  `test/oauth-pages.test.ts` ("send the consent page without form-action, its form carrying the verified redirect URI")
-  , `browser/pages.spec.ts` ("consent: approving follows the app's redirect on to …", and the control "consent: under
-  form-action self, the redirect to the app is blocked"), `test/oauth.test.ts` ("logs in through Access and calls the
-  API with the token") . The error pages a browser's page request gets for 404, 500 and 503 (`src/app/error-pages.tsx`,
-  chosen in `src/app/negotiation.ts`): the public pages' headers for 404, the private pages' with `Vary: Accept` for 500
-  and 503; only page routes and paths outside the document namespaces negotiate; `test/error-pages.test.ts`. Web UI
-  pages: _Enforced (main):_ a CSP of `default-src 'none'` with only `style-src 'self'` (the stylesheet is a static
-  asset), `img-src 'self' https:`, `form-action 'self'` (none on the consent page, above), `base-uri 'none'` and
-  `frame-ancestors 'none'` (no script source at all), `X-Frame-Options: DENY`; pages of a signed-in user and the sign-in
-  flow send `Cache-Control: no-store` and `Referrer-Policy: same-origin`; public pages may be kept 60 s and vary with
-  `Accept`. Public pages, with the L1 bundle or without, and the embed add `media-src 'self' https:`, so a post's video
-  and audio play inline from where their images load; they ask for nothing before they are played (`preload="none"`, no
-  autoplay), and no other page's CSP has `media-src` (`/authorize_interaction` shows a found post's video and audio as
-  links). `src/app/web-headers.ts`; `test/web-pages.test.ts` ("sends a CSP naming only the L1 bundle … and none on the
-  others"), `test/web-session.test.ts` ("is never cached, framed or opened to other origins"),
-  `test/web-read-seam.test.ts` ("preloads the fingerprinted stylesheet each page links, and keeps the CSP and caching").
-  The one exception is the embed page, `/@username/:id/embed`, which oEmbed names for other sites to frame, as
-  Mastodon's: it sends neither `frame-ancestors` nor `X-Frame-Options`, its CSP allows exactly one script (`script-src`
-  naming `/assets/embed-status.js`, which only answers the embedding page's height request), and it may be kept 180 s.
-  It shows only the status its status page shows (VIS-4), has no form and no signed-in state, and links open outside the
-  frame; its 404 is the ordinary framing-denied page. `src/app/public-pages.tsx`; `test/oembed.test.ts` ("may be framed
-  by any site", "leaves every other page unframable"). `/setup`: _Enforced (main):_ the same CSP,
-  `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and `Cache-Control: no-store` on every page. Not
-  `no-referrer`: under it browsers post a same-origin form with `Origin: null`, which WEB-1's Origin check refuses;
-  `same-origin` still sends no referrer to other origins; `src/app/setup.tsx`; `test/setup.test.ts` ("WEB-2, WEB-3,
-  WEB-5: is never cached, framed, scripted or opened to other origins"). Remote interaction: _Enforced (main):_
-  `/authorize_interaction` uses the web UI's script-free CSP and sends `Cache-Control: no-store` on its form, result and
-  POST responses, signed in or not. `src/app/interaction.tsx`; `test/interaction.test.ts` ("renders the look-up form,
-  prefilled and with the session’s token", "refuses a missing, null or foreign Origin and a missing or wrong token,
-  writing and fetching nothing"). Public pages that load the L1 bundle ([web-pages.md](web-pages.md)): _Enforced
-  (main):_ the profile tabs, the status page's tabs and the hashtag page link one deferred script, and their CSP adds
-  exactly `script-src` with that file's URL (never `'self'`, inline or `unsafe-*`) and
-  `require-trusted-types-for 'script'; trusted-types 'none'`; the page's `<script>` and its CSP come from the same build
-  value (`L1_SCRIPT`), set together by one route helper. The bundle writes no HTML, script or script URL, and is served
-  directly (no redirect) as JavaScript with `nosniff`. Their 404 and 410 pages and every other page keep the script-free
-  CSP. `src/app/web-headers.ts`, `src/app/public-pages.tsx`, `scripts/build-assets.mjs`; `test/web-pages.test.ts`
-  ("sends a CSP naming only the L1 bundle"), `test/web-interaction-tabs.test.ts` ("mark every page noindex, with the
-  tab’s cursor-less URL canonical, and load the L1 bundle"), `test-node/client-assets.test.ts` ("is committed as the
-  bytes a rebuild gives"), `test-node/stylesheet.test.ts` ("serves the fingerprinted assets as immutable"). The copy
-  control: _Enforced (main):_ every public page reads, links and submits its forms without script, and the bundle's one
-  control is the copy button of a handle, a status URL or embed code ([web-pages.md](web-pages.md)): rendered `hidden`
-  with its value and its result texts in `data-*` attributes from the catalogue, shown by the bundle only where the
-  Clipboard API exists, it calls `navigator.clipboard.writeText` and writes the result into its field's `role="status"`
-  element as text (`textContent`), so the bundle holds no UI text, fetches nothing and needs no Trusted Types policy.
-  The handoff pages (WEB-4) are script-free, so their copy button stays hidden. Its other DOM writes are the local times
-  (`src/client/local-time.ts`: elements, text and `title` built with `createElement` and `textContent`, no HTML sink)
-  and focus: when a dialog opened from a closed popover closes, it focuses the popover's trigger (`focus()` only;
-  `src/client/dialogs.ts`, browser job). `src/client/copy.ts`, `src/web/components/remote.tsx`; `test-node/copy.test.ts`
-  ("shows each control and copies its value, writing the page’s result text, again on every click", "writes the page’s
-  failure text when the clipboard refuses", "leaves the controls hidden without the Clipboard API, and a control without
-  a status element"), `test-node/client-assets.test.ts` ("holds no UI text of the catalogue"), and the browser job under
-  the production CSP.
-- **WEB-3: CORS is open only where no ambient credential exists.** Wildcard CORS without credentials applies to
-  `/api/*`, `/oauth/token`, `/oauth/revoke`, `/oauth/userinfo` (bearer tokens), and for GET to the public documents
-  `/.well-known/*`, `/nodeinfo/*` and local actor documents (`/ap/users/:username`), as Mastodon opens them, only.
-  `/oauth/authorize`, `/admin/*`, `/setup` and the web UI send no CORS headers; the profile page `/@:username`, which
-  Mastodon opens, is open only in its ActivityPub form (the actor document), not as HTML. The API exposes `Link` and
-  `Mastodon-Async-Refresh` to scripts, the headers of Mastodon's list Kopje sends. _Enforced (main):_ CORS is added on
-  those paths only (`API_CORS_PATHS` and `DOCUMENT_CORS_PATHS` in `src/app/app.ts`); `test/oauth.test.ts` ("opens the
-  API and token endpoints to browser clients, errors included") , `test/federation.test.ts` ("documents open to
-  browsers", "opens the profile page only as the actor document, not as HTML"), `test/async-refreshes.test.ts` ("exposes
-  the header to browser clients"); UI routes send none even for a request with a foreign `Origin`
-  (`test/web-pages.test.ts`, `test/web-session.test.ts`), nor does `/setup`, preflight included (`test/setup.test.ts`).
-  _Gap:_ no test sends `/admin/*` a foreign `Origin`.
+  instance domain, compared with the request URL's host (no header is read; the domain is stored as one canonical host,
+  [dump-format.md](dump-format.md)). On any other host they give WEB-6's answer before the Access assertion is verified,
+  never a redirect to the client, so the consent page names the instance domain.
+  - `GET /oauth/authorize` issues nothing. The `POST` requires a valid Access identity, an `Origin` equal to the
+    instance origin (missing, `null` or foreign answers 403) and `decision=approve`; the Store revalidates client,
+    redirect URI, scopes and account when it writes the code. _Enforced (main):_ `src/app/authorize.tsx`,
+    `src/domain/oauth.ts`, `src/platform/store-admin.ts`; `test/ops-authority.test.ts` ("stores the domain as setup
+    does, lowercase and IDNA to ASCII, and refuses a value that is not a domain").
+  - `test/oauth.test.ts` ("moves the consent page to the instance domain, before verifying Access (WEB-1, WEB-6)",
+    "refuses a decision posted on another host, issuing nothing (WEB-1, WEB-6)", "judges the host by the request URL,
+    never by a Host header (WEB-1)", "shows the consent page when the domain was configured by hand in another spelling
+    (WEB-1)", "refuses a decision posted from another origin, a null origin or none (WEB-1)", "refuses an account
+    suspended between the consent page and approval").
+- **WEB-2: Kopje's HTML pages cannot be framed, scripted or cached.** Every value is rendered escaped. Web UI pages send
+  a CSP of `default-src 'none'` with only `style-src 'self'`, `img-src 'self' https:`, `form-action 'self'`,
+  `base-uri 'none'` and `frame-ancestors 'none'` (no script source), and `X-Frame-Options: DENY`.
+  - Pages of a signed-in user and the sign-in flow send `Cache-Control: no-store` and `Referrer-Policy: same-origin`;
+    public pages may be kept 60 s and vary with `Accept`. Not `no-referrer`: under it browsers post a same-origin form
+    with `Origin: null`, which WEB-1's check refuses. _Enforced (main):_ `src/app/web-headers.ts`;
+    `test/web-session.test.ts` ("is never cached, framed or opened to other origins"), `test/web-read-seam.test.ts`
+    ("preloads the fingerprinted stylesheet each page links, and keeps the CSP and caching").
+  - Public pages and the embed add `media-src 'self' https:` for inline video and audio, which request nothing before
+    they are played (`preload="none"`, no autoplay); no other page's CSP has it. `test/web-pages.test.ts` ("sends a CSP
+    naming only the L1 bundle … and none on the others").
+  - The consent page alone has no `form-action`, as Mastodon's authorization pages: browsers check it on every redirect
+    of a form submission, and the decision's 302 may lead on to origins and schemes Kopje cannot know. The page holds
+    only Kopje's own form, posting to this origin, no script and no user HTML. _Enforced (main):_
+    `src/app/authorize.tsx`, `src/web/pages/oauth.tsx`; `test/oauth-pages.test.ts` ("send the consent page without
+    form-action, its form carrying the verified redirect URI"), `browser/pages.spec.ts` ("consent: approving follows the
+    app's redirect on to …", "consent: under form-action self, the redirect to the app is blocked"),
+    `test/oauth.test.ts` ("logs in through Access and calls the API with the token").
+  - A browser's 404, 500 and 503 pages send the public pages' headers for 404 and the private pages' with `Vary: Accept`
+    otherwise; only page routes and paths outside the document namespaces negotiate. `src/app/error-pages.tsx`;
+    `test/error-pages.test.ts`.
+  - The embed page, `/@username/:id/embed`, which oEmbed names for other sites to frame as Mastodon's, sends neither
+    `frame-ancestors` nor `X-Frame-Options`, allows exactly one script (`/assets/embed-status.js`, which only answers
+    the embedding page's height request) and may be kept 180 s. It shows only what its status page shows (VIS-4), with
+    no form or signed-in state. _Enforced (main):_ `src/app/public-pages.tsx`; `test/oembed.test.ts` ("may be framed by
+    any site", "leaves every other page unframable").
+  - `/setup`: _Enforced (main):_ the same CSP, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and
+    `Cache-Control: no-store` on every page; `src/app/setup.tsx`; `test/setup.test.ts` ("WEB-2, WEB-3, WEB-5: is never
+    cached, framed, scripted or opened to other origins").
+  - `/authorize_interaction`: _Enforced (main):_ the web UI's script-free CSP and `Cache-Control: no-store` on every
+    answer, signed in or not; `src/app/interaction.tsx`; `test/interaction.test.ts` ("renders the look-up form,
+    prefilled and with the session’s token", "refuses a missing, null or foreign Origin and a missing or wrong token,
+    writing and fetching nothing").
+  - Public pages with the L1 bundle ([web-pages.md](web-pages.md)): _Enforced (main):_ their CSP adds exactly
+    `script-src` with the bundle's URL (never `'self'`, inline or `unsafe-*`) and
+    `require-trusted-types-for 'script'; trusted-types 'none'`, from the same build value as the page's `<script>`. The
+    bundle writes no HTML, script or script URL, and is served directly as JavaScript with `nosniff`; their 404 and 410
+    pages keep the script-free CSP. `src/app/public-pages.tsx`, `scripts/build-assets.mjs`.
+  - `test/web-pages.test.ts` ("sends a CSP naming only the L1 bundle"), `test/web-interaction-tabs.test.ts` ("mark every
+    page noindex, with the tab’s cursor-less URL canonical, and load the L1 bundle"), `test-node/client-assets.test.ts`
+    ("is committed as the bytes a rebuild gives"), `test-node/stylesheet.test.ts` ("serves the fingerprinted assets as
+    immutable").
+  - The copy control: _Enforced (main):_ every public page works without script. The bundle's controls copy a handle,
+    status URL or embed code with `navigator.clipboard.writeText`, writing the catalogue's result text from `data-*`
+    attributes as `textContent`, so it holds no UI text, fetches nothing and needs no Trusted Types policy. Its other
+    DOM writes are local times (`createElement`, `textContent`) and `focus()`. `src/client/copy.ts`,
+    `src/client/local-time.ts`, `src/client/dialogs.ts`.
+  - `test-node/copy.test.ts` ("shows each control and copies its value, writing the page’s result text, again on every
+    click", "writes the page’s failure text when the clipboard refuses", "leaves the controls hidden without the
+    Clipboard API, and a control without a status element"), `test-node/client-assets.test.ts` ("holds no UI text of the
+    catalogue"), and the browser job under the production CSP.
+- **WEB-3: CORS is open only where no ambient credential exists.** Wildcard CORS without credentials applies only to
+  `/api/*`, `/oauth/token`, `/oauth/revoke`, `/oauth/userinfo` (bearer tokens), and for GET to `/.well-known/*`,
+  `/nodeinfo/*` and local actor documents, as Mastodon opens them. `/oauth/authorize`, `/admin/*`, `/setup` and the web
+  UI send none; the profile page is open only as the actor document, not as HTML. The API exposes `Link` and
+  `Mastodon-Async-Refresh`.
+  - _Enforced (main):_ `src/app/app.ts`; `test/oauth.test.ts` ("opens the API and token endpoints to browser clients,
+    errors included"), `test/federation.test.ts` ("documents open to browsers", "opens the profile page only as the
+    actor document, not as HTML"), `test/async-refreshes.test.ts` ("exposes the header to browser clients"); no CORS on
+    UI routes for a foreign `Origin` (`test/web-pages.test.ts`, `test/web-session.test.ts`), nor on `/setup`, preflight
+    included (`test/setup.test.ts`). _Gap:_ no test sends `/admin/*` a foreign `Origin`.
 - **WEB-4: the web UI applies WEB-1 to every state change.** Each form that changes state checks `Origin` and its
-  session; a return or redirect target is a validated local path. _Enforced (main):_ every POST (profile, avatar,
-  header, revoking an app, signing out other sessions, sign-out) first requires `Origin` equal to the instance origin
-  (missing, `null` and foreign answer 403 before the body is read), then the session and an anti-forgery token derived
-  from it (SHA-256 of the session token under its own context, compared in constant time). The only redirect targets are
-  fixed local paths and the sign-in's return path, which must start with exactly one `/`, contain no backslash,
-  whitespace, control character, `.` or `..` segment, or percent-encoded slash, backslash, dot, control or `%`, and
-  resolve to the instance origin as a path of the same form (so normalization cannot turn it into `//host`); anything
-  else becomes `/settings`. A legacy permalink moves to the author's stored username, not the request's text.
-  `src/web/session.ts`, `src/app/web.tsx`; `test/web-session.test.ts` ("refuses a missing, null or foreign Origin on
-  every form", "refuses a missing or wrong anti-forgery token on every form", "accepts only local paths (WEB-4: unsafe
-  return path)", "returns after sign-in only to a validated local path", "trusts nothing but the attempt id from the
-  login cookie"), `test/web-images.test.ts` ("refuses a foreign, null or missing Origin and a wrong token before any
-  transformation"). `/setup`: _Enforced (main):_ every POST, sign-in with `SETUP_TOKEN` included, first requires
-  `Origin` equal to the instance origin; every other POST then requires the session that authorizes it (the setup
-  session, or after bootstrap the admin's web session) and an anti-forgery token derived from it under a context of its
-  own (`kopje-setup-csrf`). The only redirect target is `/setup`. `test/setup.test.ts` ("WEB-1, WEB-4: refuse a missing,
-  null or foreign Origin on every form", "WEB-4: refuse a missing or wrong anti-forgery token on every form", "WEB-1:
-  refuses a sign-in posted from another origin, a null origin or none"). `/authorize_interaction`: _Enforced (main):_ a
-  GET fetches, stores and follows nothing, signed in or not. The look-up and the follow are POSTs checked as above (a
-  foreign `Origin` before the body is read). A session that is gone or lacks `write:follows`, or a Store that refuses
-  writes (503), is refused before anything is fetched, and judged again after the fetch in the transaction that stores
-  it. Resolution goes through the resolver and the outbound loader (ID-2, NET-1, NET-3, VIS-30), and what it shows
-  follows VIS-4. The target is kept across sign-in in the server-side attempt, never in the return path, and every
-  redirect stays local. Following goes through the follow service; replies, favourites and boosts stay in clients.
-  `src/app/interaction.tsx`, `src/domain/interaction.ts`, `src/domain/web-session.ts`, `src/app/web.tsx`;
-  `test/interaction.test.ts` ("renders the look-up form", "keeps a URL target with an encoded slash through sign-in",
-  "stores no target that is not a bounded URL or address", "refuses a missing, null or foreign Origin and a missing or
-  wrong token, writing and fetching nothing", "refuses a missing, null or foreign Origin and a missing or wrong token,
-  writing and waking nothing", "refuses a session revoked while the target was fetched", "refuses a session that expires
-  while the target is fetched", "answers 503 before any fetch while the Store refuses writes", "answers the Origin
-  before reading the body", "keeps an encoded-slash target through a cancelled sign-in", "finds this instance’s accounts
-  and posts by address, profile URL and permalink", "tells apart followed, already requested, refused and not found").
-  Following from the viewer's server: _Enforced (main):_ the follow and interact dialogs on a profile or status page
-  hold a same-origin GET form to its handoff page (`/@user/interact`, `/@user/:id/interact`), which answers 200: a page
-  that names the destination host and links to `https://<host>/authorize_interaction?uri=<target>`, never a redirect to
-  that host. The host must be a DNS name of at least two LDH labels, at most 253 ASCII octets after IDNA and 63 in each
-  label, with no IP literal, credentials, port, path, query or fragment (`serverDomain` in
-  `src/platform/domain-name.ts`); anything else answers 400 with the form again, the same bytes whatever was given. The
-  target is read as its page reads it, so anything an anonymous viewer may not see, a suspended account included, is the
-  ordinary 404 (VIS-4): the account's ActivityPub actor URI for following, the status's URI for interaction,
-  percent-encoded as the `uri` value. The page reads no session, fetches, stores and signs in nothing, is script-free
-  with the web UI's CSP (`form-action 'self'` stays), and sends `Cache-Control: private, no-cache`: no shared cache
-  keeps it, and the browser revalidates it but may keep it for its back button. It still shows the address to search
-  for, for servers whose interaction path is another. `src/app/public-pages.tsx`, `src/domain/web-pages/interact.ts`,
-  `src/web/pages/handoff.tsx`; `test/web-handoff.test.ts` ("render the dialog’s form without a server: script-free,
-  never kept by a shared cache", "link to the server’s /authorize_interaction with the read’s actor or status URI,
-  writing and fetching nothing", "refuse every server that is not a bounded DNS name with the same 400 bytes, showing
-  nothing given", "answer the ordinary 404 for every target its page would not show, a suspended account’s included",
-  "read no session: the same answer with and without one").
+  session; a return or redirect target is a validated local path.
+  - _Enforced (main):_ every POST first requires `Origin` equal to the instance origin (missing, `null` and foreign
+    answer 403 before the body is read), then the session and an anti-forgery token derived from it (SHA-256 of the
+    session token under its own context, compared in constant time). `src/web/session.ts`, `src/app/web.tsx`;
+    `test/web-images.test.ts` ("refuses a foreign, null or missing Origin and a wrong token before any transformation").
+  - The only redirect targets are fixed local paths and the sign-in's return path, which must start with exactly one `/`
+    and contain no backslash, whitespace, control character, `.` or `..` segment, or percent-encoded slash, backslash,
+    dot, control or `%`, and resolve to a same-origin path of the same form, so normalization cannot make `//host`;
+    anything else becomes `/settings`. A legacy permalink moves to the author's stored username.
+  - `test/web-session.test.ts` ("refuses a missing, null or foreign Origin on every form", "refuses a missing or wrong
+    anti-forgery token on every form", "accepts only local paths (WEB-4: unsafe return path)", "returns after sign-in
+    only to a validated local path", "trusts nothing but the attempt id from the login cookie").
+  - `/setup`: _Enforced (main):_ every POST, the `SETUP_TOKEN` sign-in included, first requires the instance `Origin`;
+    every other POST then requires its authorizing session (SETUP-2) and a token derived from it under its own context.
+    The only redirect target is `/setup`. `test/setup.test.ts` ("WEB-1, WEB-4: refuse a missing, null or foreign Origin
+    on every form", "WEB-4: refuse a missing or wrong anti-forgery token on every form", "WEB-1: refuses a sign-in
+    posted from another origin, a null origin or none").
+  - `/authorize_interaction`: _Enforced (main):_ a GET fetches, stores and follows nothing. The look-up and the follow
+    are POSTs checked as above. A session that is gone or lacks `write:follows`, or a Store refusing writes (503), is
+    refused before any fetch and judged again where the result is stored. Resolution goes through ID-2, NET-1, NET-3 and
+    VIS-30, and what it shows follows VIS-4. The target survives sign-in in the server-side attempt, never the return
+    path; following goes through the follow service.
+  - `src/app/interaction.tsx`, `src/domain/interaction.ts`; `test/interaction.test.ts` ("renders the look-up form",
+    "keeps a URL target with an encoded slash through sign-in", "stores no target that is not a bounded URL or address",
+    "refuses a missing, null or foreign Origin and a missing or wrong token, writing and fetching nothing", "refuses a
+    missing, null or foreign Origin and a missing or wrong token, writing and waking nothing", "refuses a session
+    revoked while the target was fetched").
+  - `test/interaction.test.ts` ("refuses a session that expires while the target is fetched", "answers 503 before any
+    fetch while the Store refuses writes", "answers the Origin before reading the body", "keeps an encoded-slash target
+    through a cancelled sign-in", "finds this instance’s accounts and posts by address, profile URL and permalink",
+    "tells apart followed, already requested, refused and not found").
+  - Following from the viewer's server: _Enforced (main):_ a profile's or status's handoff page (`/@user/interact`,
+    `/@user/:id/interact`) answers 200 with a link to `https://<host>/authorize_interaction?uri=<target>`, never a
+    redirect. The host must be a DNS name of at least two LDH labels, at most 253 ASCII octets after IDNA and 63 per
+    label, with no IP literal, credentials, port, path, query or fragment; anything else answers the same 400 bytes.
+    `src/platform/domain-name.ts`, `src/domain/web-pages/interact.ts`.
+  - The target is read as its page reads it, so what an anonymous viewer may not see is the ordinary 404 (VIS-4). The
+    page reads no session, fetches, stores and signs in nothing, is script-free and sends
+    `Cache-Control: private, no-cache`. `test/web-handoff.test.ts` ("render the dialog’s form without a server:
+    script-free, never kept by a shared cache", "link to the server’s /authorize_interaction with the read’s actor or
+    status URI, writing and fetching nothing", "refuse every server that is not a bounded DNS name with the same 400
+    bytes, showing nothing given", "answer the ordinary 404 for every target its page would not show, a suspended
+    account’s included", "read no session: the same answer with and without one").
 - **WEB-5: responses declare their type.** API and federation responses carry their exact JSON media type and
-  `X-Content-Type-Options: nosniff`. _Enforced (main):_ one middleware sets `nosniff`
-  on every response (API, federation, inbox, media, errors and maintenance answers), and API and federation bodies
-  are written by Hono's `c.json` and Fedify with their JSON types; `src/app/app.ts`; `test/inbox-statuses.test.ts`
-  ("WEB-5: responses declare their type"). API answers also carry Mastodon's API policy, `Content-Security-Policy:
-  default-src 'none'; frame-ancestors 'none'; form-action 'none'`, `X-Frame-Options: DENY` and `Referrer-Policy:
-  same-origin`, so a browser that opens one runs, frames and leaks nothing: every answer under `/api/*` (streaming
-  excepted, MD-8) and of `/oauth/userinfo`, errors, gates and AUTH-2's 403 included; a CORS preflight is answered
-  before them (`apiHeaders` in `src/mastodon/caching.ts`; `test/api-headers.test.ts` ("every API answer carries the
-  API's security headers", "a preflight, streaming and the answers outside the API carry none")).
-  Web UI pages: _Enforced (main):_ `text/html; charset=UTF-8` and `nosniff` on every page and error page; static
-  assets get `nosniff` from `public/_headers`;
-  `test/web-pages.test.ts`, `test/web-session.test.ts`, `test/error-pages.test.ts`, `test-node/stylesheet.test.ts`.
+  `X-Content-Type-Options: nosniff`. _Enforced (main):_ one middleware sets `nosniff` on every response;
+  `src/app/app.ts`; `test/inbox-statuses.test.ts` ("WEB-5: responses declare their type").
+  - API answers also carry Mastodon's API policy,
+    `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; form-action 'none'`, `X-Frame-Options: DENY`
+    and `Referrer-Policy: same-origin`: every answer under `/api/*` (streaming excepted, MD-8) and of `/oauth/userinfo`,
+    errors and gates included; a CORS preflight is answered before them. `src/mastodon/caching.ts`;
+    `test/api-headers.test.ts` ("every API answer carries the API's security headers", "a preflight, streaming and the
+    answers outside the API carry none").
+  - Web UI pages: _Enforced (main):_ `text/html; charset=UTF-8` and `nosniff` on every page and error page; static
+    assets get `nosniff` from `public/_headers`; `test/web-pages.test.ts`, `test/web-session.test.ts`,
+    `test/error-pages.test.ts`, `test-node/stylesheet.test.ts`.
 - **WEB-6: after setup, nothing is served, accepted or issued on another host.** Once setup has fixed the domain, a
-  request whose URL host is not the stored domain (the Worker's workers.dev address, another route, a port; no header is
-  read) gets no content, sets no cookie, writes nothing and issues no code or token: GET and HEAD get a 301 to the same
-  path and query on `https://<domain>` (`no-store`, so a later domain change is not shadowed), any other method 421
-  Misdirected Request. Before setup nothing changes (`/setup` judges the host itself, SETUP-1). The decision is made by
-  the request's first Store read that answers the domain: the setup gate, the inbox gate and the self-gated federation
-  reads (SETUP-1), the public pages' and the web UI's page reads, and `authorizeContext` (WEB-1); every other route (the
-  Mastodon API, `/setup` after setup) gets one `instanceDomain` read first. Answered on any host, without the check:
-  `/health`; the admin API (which authenticates itself and which the CLI reaches on its own admin hostname,
-  [cutover-runbook.md](cutover-runbook.md)); media's capability URLs, the media proxy's 404 (`/media_proxy/:id/:style`)
-  and `/` (a relative redirect to `/about`), which read no Store; a request no route serves (its plain 404, without a
-  Store read); and the static assets, which the platform serves before the Worker. What comes before the host's answer:
-  the env's maintenance and configuration 503s; a CORS preflight on an API or document path (204, as Mastodon's
-  `Rack::Cors` answers before its host authorization); `/oauth/authorize`'s own checks (WEB-1); an inbox POST's body,
-  read within `INBOX_BODY_LIMIT` (1 MiB) with its 413 and 415, and in spool mode the spool itself (202). The spool's
-  replay (`handleQueue` in `src/jobs/queue.ts`) hands the request to the legacy instance without a host check while a
-  cutover is rolled back (`CUTOVER_ROLLBACK`, the rollback journal), and requeues it while the env is in maintenance;
-  then the inbox gate's read requeues it while the Store refuses writes or has no domain, and otherwise drops it for its
-  host (logged as `kopje.inbox.refused`, 421) before any signature is verified, any signed fetch is made or any activity
-  is applied. A Store refusal's snapshot rescue serves a snapshot only on the domain the snapshot records
-  (`saveSnapshot` writes it in the same transaction as the domain it was rendered on); a row without a recorded domain
-  is judged by the stored domain, read through the `config()` rescue RPC (which needs no matching build), never inferred
-  from the row; on another host the rescue gives the answer above, and without a domain (the call fails, none is set)
-  the row is not served (503). The cron, the Queue's other work and the Store have no request host. _Enforced (main):_
-  `offDomain` and `decidesHost` in `src/platform/instance-host.ts`, the middleware in `src/app/app.ts`,
-  `src/federation/setup-gate.ts`, `src/federation/routes.ts`, `processInbox` in `src/federation/inbox.ts`,
-  `rescueFromSnapshot` in `src/federation/snapshot.ts`, `saveSnapshot` in `src/domain/snapshot.ts`, `siteGate` in
-  `src/app/web.tsx`, `src/app/public-pages.tsx`, `src/app/authorize.tsx`; `test/instance-host.test.ts` ("moves a GET or
-  HEAD on another host to the same path and query on the domain", "answers 421 to any other method on another host,
-  writing nothing", "keeps the domain's own spellings: case, the default port, and the Host header", "answers the health
-  check, the admin API, media and paths no route serves on any host", "changes nothing before setup has fixed the
-  domain", "reads the domain once more only where the route does not read it", "drops a spooled inbox request to another
-  host at replay, applying nothing", "serves a rescued snapshot only on the domain it records, or a legacy one on the
-  stored domain"), `test/media-proxy-route.test.ts` ("answers 404 to GET and HEAD of /media_proxy on any host without a
-  Store, R2 or network read").
-- **WEB-7: no cache hands one caller's API answer to a caller whose answer differs.** Every answer under `/api/*` (the
-  streaming endpoints excepted, which keep Mastodon's streaming server's headers, MD-8) and of `/oauth/userinfo`
-  carries `Cache-Control: private, no-store`, errors, maintenance and gate answers included, but a 2xx answer the
-  route table declares public; a CORS preflight is answered before it and carries none. The answer of every route that
-  reads the bearer token (any access but `public`, AUTH-2), which can depend on the token through sign-in, a setting
-  (the domain-block list under `show_domain_blocks` and `show_domain_blocks_rationale`) or the owner's suspension
-  (AUTH-2's 403), is public only to a request without an `Authorization` header and carries `Vary: Authorization`
-  (with `Accept-Language` where the content reads it); a request with any `Authorization` header, whatever it holds,
-  is answered `private, no-store`, as Mastodon's `enforce_cache_control!` answers it. Only a route that never reads a
-  token may be public to every request, without `Vary`, and the route table refuses any other at registration. The
-  API reads no cookie. A cache that honours `Vary` and `private` or `no-store` (RFC 9111; Cloudflare's Workers cache,
-  were it enabled) therefore never serves a stored answer to a caller it does not fit. _Enforced (main):_
-  `src/mastodon/caching.ts`, `src/mastodon/routes.ts`, `src/app/app.ts`; `test/api-caching.test.ts` ("an
-  authenticated read is private", "the app registration is private", "an error answer is private", "a refused token
-  is private and varies by Authorization", "a thrown error is private", "an unavailable Store's answer is private", "a
-  maintenance answer is private", "an unknown API path is private", "an off-domain answer stays private", "userinfo
-  is private", "an anonymous public read", "any Authorization header makes it private", "trending statuses vary by
-  language", "an everyone read", "a token-reading instance route varies by Authorization", "the block list varies by
-  Authorization under every setting", "a preflight carries no Cache-Control", "streaming keeps its own headers", "only
-  routes that never read a token declare EVERYONE", "decides every declaration, status class and Authorization"),
-  `test/suspended-tokens.test.ts` ("drops the replaced answer's headers").
+  request whose URL host is not it (no header is read) gets no content, sets no cookie, writes nothing and issues no
+  code or token: GET and HEAD get a 301 to the same path and query on `https://<domain>` (`no-store`, so a later domain
+  change is not shadowed), any other method 421. Before setup nothing changes (SETUP-1).
+  - The request's first Store read that answers the domain decides; a route with none reads it once first.
+    `src/platform/instance-host.ts`, `src/app/app.ts`.
+  - Answered on any host: `/health`; the admin API, which authenticates itself and which the CLI reaches on its own
+    hostname ([cutover-runbook.md](cutover-runbook.md)); media's capability URLs, the media proxy's 404 and `/`, which
+    read no Store; a request no route serves; and the static assets.
+  - Answered before the host: the env's maintenance and configuration 503s; a CORS preflight on an API or document path
+    (204, as Mastodon's `Rack::Cors` answers before its host authorization); `/oauth/authorize`'s checks (WEB-1); an
+    inbox POST's body within `INBOX_BODY_LIMIT`, and in spool mode the spool (202).
+  - A spooled inbox request goes to the legacy instance while a cutover is rolled back, waits out maintenance, and is
+    otherwise dropped for its host (`kopje.inbox.refused`, 421) before any signature, signed fetch or activity.
+  - A snapshot rescue serves only on the domain the snapshot records, or for a row without one the stored domain, never
+    inferred from the row; without a domain the row is not served (503). The cron, the Queue's other work and the Store
+    have no request host. _Enforced (main):_ `src/federation/inbox.ts`, `src/federation/snapshot.ts`,
+    `src/domain/snapshot.ts`; `test/media-proxy-route.test.ts` ("answers 404 to GET and HEAD of /media_proxy on any host
+    without a Store, R2 or network read").
+  - `test/instance-host.test.ts` ("moves a GET or HEAD on another host to the same path and query on the domain",
+    "answers 421 to any other method on another host, writing nothing", "keeps the domain's own spellings: case, the
+    default port, and the Host header", "answers the health check, the admin API, media and paths no route serves on any
+    host", "changes nothing before setup has fixed the domain", "reads the domain once more only where the route does
+    not read it", "drops a spooled inbox request to another host at replay, applying nothing", "serves a rescued
+    snapshot only on the domain it records, or a legacy one on the stored domain").
+- **WEB-7: no cache hands one caller's API answer to a caller whose answer differs.** Every answer under `/api/*`
+  (streaming excepted, MD-8) and of `/oauth/userinfo` carries `Cache-Control: private, no-store`, errors, maintenance
+  and gate answers included, but a 2xx answer the route table declares public; a CORS preflight carries none.
+  - A route that reads the bearer token (any access but `public`, AUTH-2) may be public only to a request without an
+    `Authorization` header, with `Vary: Authorization` (and `Accept-Language` where read); any `Authorization` header
+    makes it `private, no-store`, as Mastodon's `enforce_cache_control!`. Only a route that never reads a token may be
+    public to every request, and the route table refuses any other. The API reads no cookie, so a cache that honours RFC
+    9111 never serves a caller an answer that does not fit.
+  - _Enforced (main):_ `src/mastodon/caching.ts`, `src/mastodon/routes.ts`; `test/suspended-tokens.test.ts` ("drops the
+    replaced answer's headers"); `test/api-caching.test.ts` ("an authenticated read is private", "the app registration
+    is private", "an error answer is private", "a refused token is private and varies by Authorization", "a thrown error
+    is private", "an unavailable Store's answer is private", "a maintenance answer is private", "an unknown API path is
+    private", "an off-domain answer stays private", "userinfo is private").
+  - `test/api-caching.test.ts` ("an anonymous public read", "any Authorization header makes it private", "trending
+    statuses vary by language", "an everyone read", "a token-reading instance route varies by Authorization", "the block
+    list varies by Authorization under every setting", "a preflight carries no Cache-Control", "streaming keeps its own
+    headers", "only routes that never read a token declare EVERYONE", "decides every declaration, status class and
+    Authorization").
 
 ### Setup (SETUP)
 
 - **SETUP-1: nothing is published before setup.** Federation paths answer 503 until `/setup` has fixed the domain;
-  sign-in answers 503 until Access is configured. _Enforced (main):_ `src/federation/setup-gate.ts`; for the
-  federation GETs in `SELF_GATED_ROUTES` (`src/federation/routes.ts`: NodeInfo, `/actor/outbox`, quote stamps,
-  `/emojis/:id` and a local account's collection documents), which the gate passes, the request's one Store read,
-  which answers `not_set_up` before reading anything else (`federationRead` in `src/domain/federation-reads.ts`);
-  `src/app/authorize.tsx`; `test/app.test.ts` ("answers 503 on federation routes until setup has fixed the domain"),
-  `test/federation-store-calls.test.ts` ("answers the setup 503 from the one read before setup"),
-  `test/oauth.test.ts` ("answers 503 until Access is configured"). The wizard's steps before the bootstrap write only a
-  draft in the setup session, so nothing is published until SETUP-3 commits; `test/setup.test.ts` ("confirms the host
-  the request came to, and refuses workers.dev, IP addresses and ports").
-- **SETUP-2: `SETUP_TOKEN` only bootstraps.** `/setup` changes require `SETUP_TOKEN`, compared as fixed-size digests.
-  Once the domain and admin exist, the token cannot change the domain, the admin or the Access configuration.
-  _Enforced (main):_ the Worker compares the token with `constantTimeEqual` (AUTH-5; it must be at
-  least 32 characters) and opens a setup session: an opaque id in a `__Host-` cookie (HttpOnly, Secure,
-  SameSite=Strict) for at most an hour, of which the Store keeps only the SHA-256. Every setup operation authorizes in
-  its own transaction: a live setup session only while nothing is bootstrapped (any configuration row or local account
-  counts), the admin's web session (a web-client token of the account whose email is `admin_email`) only afterwards.
-  After bootstrap no setup session opens, and those left authorize nothing; the admin may see the status, run the
-  checks and reconcile the Access applications (keeping `admin_email` and the domain), never change the domain or the
-  admin. Access reconciliations are coordinated by the Store, which is the authority on time: a run reserves the
-  instance-wide reconciliation (the next revision and a lease with a deadline the Store issues) before its first
-  Cloudflare call, and renews it at a checkpoint before every write; a checkpoint refuses a run that was superseded or
-  whose authority ended at the operation's own time (bootstrap ended the setup session; the admin's web session
-  expired, was signed out or suspended). Immediately before each Cloudflare request the Worker compares its clock with
-  the last deadline it was given and sends nothing with less than 15 s left; every request is aborted at the deadline
-  and after 10 s at most. A reservation is superseded only 30 s after its deadline. What is guaranteed: no request of a
-  run is in flight once a newer run may reserve, and no request is dispatched after a stale checkpoint answer, as long
-  as the Worker's and the Store's clocks differ by less than the 30 s grace minus the 10 s request bound. A
-  superseded run's late failure is recorded and shown, without changing the newer run's outcome. Before any write
-  the run checks that the team is the selected account's organization (`auth_domain`), and it changes only objects
-  whose ids it recorded or a single checked object of its name (adopting or recreating is an explicit recovery
-  choice). `test/setup-access.test.ts` ("a run paused before its reservation makes no external write after bootstrap",
-  "a run whose checkpoint answer arrives after its lease dispatches nothing; the next waits out the grace", "stops at
-  the next checkpoint when the admin’s session expires during the run", "refuses a team that is not the selected
-  account’s organization, before any write", "refuses a reusable policy attached to other applications").
-  `src/domain/setup.ts`, `src/app/setup.tsx`; `test/setup.test.ts` ("a reused setup token opens nothing", "a setup
-  session opened before bootstrap cannot change the domain, the admin or Access", "shows the status to the admin, runs
-  the checks, and reconciles Access with a new token", "refuses a signed-in user who is not the admin", "AUTH-5: refuses
-  when SETUP_TOKEN is unset or shorter than 32 characters").
-- **SETUP-3: bootstrap happens once.** The domain and the first admin are written in one Store transaction that fails if
-  either exists, so concurrent requests cannot create two. _Enforced (main):_ `bootstrapInstance`
-  writes the domain, the Access configuration, `admin_email` and the admin's local account together, refuses once any
-  configuration row or local account exists, while a reconciliation runs or is unresolved (a failure, or a lease that
-  ran out without an outcome), or when the session's Access outcome is not the latest completed revision; it ends
-  every setup session. `src/domain/setup.ts`;
-  `test/setup.test.ts` ("SETUP-3: concurrent bootstraps create one admin", "SETUP-3: refuses when … is configured
-  already", "SETUP-3: refuses when a local account exists already", "SETUP-3: writes the domain, the Access
-  configuration and the admin together", "SETUP-3: a failure at the last insert rolls the whole bootstrap back"),
-  `test/setup-access.test.ts` ("only the latest completed run bootstraps", "bootstrap waits while a run is in progress",
-  "a failure after external write … of 4 leaves the state unresolved").
+  sign-in answers 503 until Access is configured. The wizard's steps before the bootstrap write only a draft in the
+  setup session. _Enforced (main):_ `src/federation/setup-gate.ts`, `src/domain/federation-reads.ts` (the self-gated
+  federation reads), `src/app/authorize.tsx`; `test/app.test.ts` ("answers 503 on federation routes until setup has
+  fixed the domain"), `test/federation-store-calls.test.ts` ("answers the setup 503 from the one read before setup"),
+  `test/oauth.test.ts` ("answers 503 until Access is configured"), `test/setup.test.ts` ("confirms the host the request
+  came to, and refuses workers.dev, IP addresses and ports").
+- **SETUP-2: `SETUP_TOKEN` only bootstraps.** `/setup` changes require `SETUP_TOKEN` (at least 32 characters), compared
+  as fixed-size digests (AUTH-5). Once the domain and admin exist, the token cannot change the domain, the admin or the
+  Access configuration.
+  - _Enforced (main):_ the token opens a setup session: an opaque id in a `__Host-` cookie (HttpOnly, Secure,
+    SameSite=Strict) for at most an hour, of which the Store keeps only the SHA-256. Each setup operation authorizes in
+    its own transaction: a setup session only while nothing is bootstrapped (any configuration row or local account
+    counts), the admin's web session only afterwards.
+  - After bootstrap the admin may see the status, run the checks and reconcile the Access applications (keeping
+    `admin_email` and the domain), never change the domain or the admin. `src/domain/setup.ts`, `src/app/setup.tsx`;
+    `test/setup.test.ts` ("a reused setup token opens nothing", "a setup session opened before bootstrap cannot change
+    the domain, the admin or Access", "shows the status to the admin, runs the checks, and reconciles Access with a new
+    token", "refuses a signed-in user who is not the admin", "AUTH-5: refuses when SETUP_TOKEN is unset or shorter than
+    32 characters").
+  - A reconciliation reserves a lease with a Store-issued deadline before its first Cloudflare call and renews it at a
+    checkpoint before every write; a checkpoint refuses a superseded run or one whose authority ended. The Worker sends
+    nothing with less than 15 s left, aborts each request at the deadline or after 10 s, and a reservation is superseded
+    only 30 s after its deadline.
+  - So no request of a run is in flight once a newer run may reserve, as long as the Worker's and the Store's clocks
+    differ by less than the 30 s grace minus the 10 s request bound. Before any write the run checks that the team is
+    the selected account's organization, and it changes only objects whose ids it recorded or a single checked object of
+    its name.
+  - `test/setup-access.test.ts` ("a run paused before its reservation makes no external write after bootstrap", "a run
+    whose checkpoint answer arrives after its lease dispatches nothing; the next waits out the grace", "stops at the
+    next checkpoint when the admin’s session expires during the run", "refuses a team that is not the selected account’s
+    organization, before any write", "refuses a reusable policy attached to other applications").
+- **SETUP-3: bootstrap happens once.** The domain, the Access configuration, `admin_email` and the first admin's account
+  are written in one Store transaction that fails if any configuration row or local account exists, so concurrent
+  requests cannot create two. It also refuses while a reconciliation runs or is unresolved, or when the session's Access
+  outcome is not the latest completed revision, and ends every setup session.
+  - _Enforced (main):_ `src/domain/setup.ts`; `test/setup.test.ts` ("SETUP-3: concurrent bootstraps create one admin",
+    "SETUP-3: refuses when … is configured already", "SETUP-3: refuses when a local account exists already", "SETUP-3:
+    writes the domain, the Access configuration and the admin together", "SETUP-3: a failure at the last insert rolls
+    the whole bootstrap back"), `test/setup-access.test.ts` ("only the latest completed run bootstraps", "bootstrap
+    waits while a run is in progress", "a failure after external write … of 4 leaves the state unresolved").
 - **SETUP-4: the Cloudflare API token is transient.** It is used only within the request that received it and is never
-  stored, logged or returned. _Enforced (main):_ it is read from the form of one POST, sent only to
-  `api.cloudflare.com` as a bearer token, never rendered (token fields are never filled), never put in a cookie or
-  redirect; redirects are refused, not followed. A failure is reported as a fixed category with the step, the HTTP
-  status and the API's validated numeric error codes; no text of the API's answer or of a thrown error is rendered,
-  and an unexpected error is logged with `errorFields()` only (DATA-5). Only the API's answers (team, AUD tags,
-  account id) reach the Store. `src/platform/cloudflare-api.ts`, `src/app/setup.tsx`;
-  `test/setup-access.test.ts` ("SETUP-4: uses the API token in its own request only, and never stores, logs, renders
-  or redirects it", "shows no fragment of the token for an echoed error across a truncation boundary, a
-  thrown name or a redirect").
+  stored, logged or returned. _Enforced (main):_ it is read from one POST's form and sent only to `api.cloudflare.com`
+  as a bearer token, never rendered, put in a cookie or redirect; redirects are refused. A failure is reported as a
+  fixed category with the step, the HTTP status and the API's validated numeric error codes, no text of the answer or a
+  thrown error (DATA-5).
+  - `src/platform/cloudflare-api.ts`, `src/app/setup.tsx`; `test/setup-access.test.ts` ("SETUP-4: uses the API token in
+    its own request only, and never stores, logs, renders or redirects it", "shows no fragment of the token for an
+    echoed error across a truncation boundary, a thrown name or a redirect").
 
 ### Network (NET)
 
