@@ -3,10 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { avVerifier, verifyStill } from "../../src/platform/av-bytes";
 
-// The output verifier on fresh output of the image the CI container job built (scripts/container-smoke.sh writes the
-// outputs and their list at $AV_FRESH_LIST, then runs this suite alone: vitest.av-fresh.config.ts, the files through
-// its AV_FRESH binding). An ffmpeg bump or a change to args.go or mp4strip.go that writes something the verifier
-// refuses fails the job. Each output is held to its input's duration where the list gives one.
+// The output verifier on the CI container job's fresh output (scripts/container-smoke.sh, vitest.av-fresh.config.ts).
 const fresh = (env as unknown as { AV_FRESH: Fetcher }).AV_FRESH;
 
 // As test-node/av-fixtures.ts serves the list.
