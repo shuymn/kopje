@@ -11,19 +11,16 @@ import { sanitizeRemoteHtml } from "../src/security/html";
 import { seedFollows, sql } from "./api-helpers";
 import { ALICE, setup, type Setup } from "./inbox-status-helpers";
 
-// A remote account's profile fields are projected bounded (REMOTE_ATTACHMENT_SQL): a row carries at most what the
-// presenter shows, whatever the size of the stored actor document (RES-2), and shows the same fields as the whole
-// attachment does.
+// RES-2: REMOTE_ATTACHMENT_SQL.
 
 const DOMAIN = "fields.example";
-// A field at both character limits that escapes to six bytes a character in JSON: the projection's worst case.
+// Six JSON bytes a character: the projection's worst case.
 const ESCAPED = { type: "PropertyValue", name: "\u0001".repeat(255), value: "\u0001".repeat(4096) };
 
 const field = (name: string, value: string) => ({ type: "PropertyValue", name, value });
-// Fields within every input bound whose values sanitizing grows fivefold (`&` to `&amp;`): the output's worst case.
+// Sanitizing grows `&` fivefold to `&amp;`: the output's worst case.
 const AMPERSANDS = Array.from({ length: MAX_REMOTE_FIELDS }, () => field("n".repeat(255), "&".repeat(4096)));
 
-// The bytes of a presented account's field names and values once serialized as JSON: what remoteFields bounds.
 const fieldBytes = (fields: readonly { name: string; value: string }[]) =>
   fields.reduce((sum, f) => sum + utf8Length(JSON.stringify(f.name)) + utf8Length(JSON.stringify(f.value)), 0);
 
@@ -42,7 +39,6 @@ async function storeAttachment(t: Setup, ids: readonly string[], attachment: unk
   );
 }
 
-// The projected attachment of each account, and its length in UTF-8 bytes.
 async function projected(t: Setup, ids: readonly string[]): Promise<{ attachment: string; bytes: number }[]> {
   return sql<{ attachment: string; bytes: number }>(
     t.store,
@@ -52,7 +48,7 @@ async function projected(t: Setup, ids: readonly string[]): Promise<{ attachment
   );
 }
 
-// The fields as the presenter showed them from the whole stored attachment, before the projection was bounded.
+// As the presenter showed them before the projection was bounded.
 function wholeFields(attachment: string | null): Field[] {
   const parsed = attachment === null ? [] : (JSON.parse(attachment) as unknown);
   const fields: Field[] = [];
@@ -68,7 +64,7 @@ function wholeFields(attachment: string | null): Field[] {
     if (!types.includes("PropertyValue") || typeof name !== "string" || typeof value !== "string") {
       continue;
     }
-    // Account::Field#sanitize: stripped (Ruby's String#strip), then cut.
+    // Mastodon's Account::Field#sanitize: Ruby's String#strip, then cut.
     fields.push({
       name: rubyStrip(name).slice(0, 255),
       value: sanitizeRemoteHtml(rubyStrip(value).slice(0, 4096)),
@@ -78,7 +74,6 @@ function wholeFields(attachment: string | null): Field[] {
   return fields;
 }
 
-// The account's fields as the API shows them from the bounded projection, and from the whole attachment.
 async function bothWays(t: Setup, id: string): Promise<{ bounded: Field[]; whole: Field[] }> {
   const [row] = await sql<{ whole: string | null }>(
     t.store,
@@ -94,7 +89,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
     const t = await setup();
     const ids = await remoteFollowers(t, 80);
     const huge = "x".repeat(512 * 1024);
-    // Thousands of fields for half, a few huge values for the other half; each document is about 1.5 MiB.
+    // Each document is about 1.5 MiB.
     const many = Array.from({ length: 9_000 }, (_, i) => field(`name-${i}-${"n".repeat(160)}`, "v"));
     await storeAttachment(t, ids.slice(0, 40), many);
     await storeAttachment(t, ids.slice(40), [field(huge, huge), field("b", huge), field("c", huge)]);
@@ -121,7 +116,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
     for (const row of rows) {
       expect(row.bytes).toBeLessThanOrEqual(REMOTE_FIELDS_BYTES);
     }
-    // The huge values are cut to 255 and 4,096 characters before they leave SQLite.
+    // Cut to 255 and 4,096 characters before they leave SQLite.
     const [cut] = JSON.parse(rows.find((row) => row.attachment.includes('"b"'))!.attachment) as {
       name: string;
       value: string;
@@ -163,7 +158,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
     const t = await setup();
     const [id] = await remoteFollowers(t, 1);
     await storeAttachment(t, [id!], AMPERSANDS);
-    // The read keeps seven fields (30,619 bytes); sanitized, one is 20,739 bytes and two would pass the budget.
+    // Seven fields (30,619 bytes); sanitized, one is 20,739 bytes and two would pass the budget.
     expect(JSON.parse((await projected(t, [id!]))[0]!.attachment)).toHaveLength(7);
     const { bounded, whole } = await bothWays(t, id!);
     expect(bounded).toEqual(whole.slice(0, 1));
@@ -188,7 +183,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
     });
     const body = await response.text();
     const accounts = JSON.parse(body) as { fields: { name: string; value: string }[] }[];
-    // Each member counts its seven projected fields, about 30 KiB, so the answer stops short and links on (RES-3).
+    // RES-3: about 30 KiB a member, so the answer stops short and links on.
     expect(accounts.length).toBeGreaterThan(200);
     expect(accounts.length).toBeLessThan(MAX_LIST_MEMBERS_ANSWERED);
     expect(response.headers.get("link")).toContain('rel="next"');
@@ -221,7 +216,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
     const t = await setup();
     const [small, large, escapedSmall, escapedLarge] = await remoteFollowers(t, 4);
     const fields = (count: number) => Array.from({ length: count }, (_, i) => field(`f${i % 10}`, `<p>v${i % 10}</p>`));
-    // 2,751 bytes of JSON each, so the byte budget binds before MAX_REMOTE_FIELDS: eleven fit.
+    // 2,751 bytes of JSON each: eleven fit.
     const escaped = (count: number) =>
       Array.from({ length: count }, () => field("\u0001".repeat(255), "\u0001".repeat(200)));
     await storeAttachment(t, [small!], fields(20));
@@ -248,7 +243,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
         { type: "IdentityProof", name: "skip", signatureValue: "x" },
       ],
     );
-    // A Mastodon profile at its local limits: four fields of 255 characters, the values rendered with links.
+    // A Mastodon profile at its local limits.
     const link = (i: number) =>
       `<a href="https://example.com/${i}" target="_blank" rel="nofollow noopener me" translate="no">` +
       `<span class="invisible">https://</span><span class="">example.com/${i}</span><span class="invisible"></span></a>`;
@@ -284,18 +279,14 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
       deep = [deep];
     }
     const cases: unknown[] = [
-      // More than MAX_REMOTE_FIELDS.
       Array.from({ length: MAX_REMOTE_FIELDS + 4 }, (_, i) => field(`f${i}`, `v${i}`)),
-      // Names and values at and past the limits; astral characters (SQLite counts code points, JavaScript code
-      // units).
+      // SQLite counts code points, JavaScript code units.
       [
         ...[-1, 0, 1].map((d) => field("n".repeat(255 + d), "v".repeat(4096 + d))),
         field(astral, astral),
         field("a", "🦬".repeat(4096)),
       ],
-      // One object rather than a list.
       field("Only", "one"),
-      // type as a list, as an object, missing; non-string names and values; non-object and deep entries.
       [
         { type: ["PropertyValue", "Other"], name: "listed", value: "yes" },
         { type: { x: "PropertyValue" }, name: "object type", value: "no" },
@@ -312,7 +303,6 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
         null,
         field("", ""),
       ],
-      // A deep attachment, no attachment at all, and an empty one.
       deep,
       undefined,
       [],
@@ -349,7 +339,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
       [within!],
       [field("A\u0000B", "ok"), field("name", "x\u0000y\u0000"), field("\u0000", "\u0000")],
     );
-    // Past the byte limits: a 102-character name of 302 bytes, and an ASCII value past 4,096 characters.
+    // A 102-character name of 302 bytes, and an ASCII value past 4,096 characters.
     await storeAttachment(t, [past!], [field(`A\u0000${"界".repeat(100)}`, `v\u0000${"v".repeat(5000)}`)]);
     const [w, p] = await projected(t, [within!, past!]);
     expect(JSON.parse(w!.attachment)).toEqual([
@@ -357,7 +347,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
       { name: "name", value: "x\u0000y\u0000" },
       { name: "\u0000", value: "\u0000" },
     ]);
-    // Shown stripped as Account::Field#sanitize strips (Ruby's String#strip removes a NUL at either end, not inside).
+    // Ruby's String#strip removes a NUL at either end, not inside.
     const shown = await bothWays(t, within!);
     expect(shown.bounded.map((f) => [f.name, f.value])).toEqual([
       ["A\u0000B", "ok"],
@@ -367,7 +357,7 @@ describe("remote profile fields are projected bounded (RES-2)", () => {
     expect(shown.bounded).toEqual(shown.whole);
     const api = await t.api<{ fields: { name: string }[] }>(`/api/v1/accounts/${within!}`);
     expect(api.body.fields.map((f) => f.name)).toEqual(["A\u0000B", "name", ""]);
-    // SQLite's substr stops at the NUL: each string comes out as what precedes it.
+    // SQLite's substr stops at the NUL.
     expect(JSON.parse(p!.attachment)).toEqual([{ name: "A", value: "v" }]);
     const cut = await bothWays(t, past!);
     expect(cut.bounded).toEqual([{ name: "A", value: "v", verified_at: null }]);

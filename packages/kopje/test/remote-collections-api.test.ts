@@ -23,10 +23,7 @@ import { mastodonActor } from "./inbox-helpers";
 import { ALICE, ALICE_URI, AS, OTHER, type Setup, setup } from "./inbox-status-helpers";
 import { jobsRung } from "./move-helpers";
 
-// 5-T8: remote accounts' collections (#1589's PR 5) through the Mastodon API: presented as stored, R45 showing only
-// their accepted members; a local account listed in one is left out of its in_collections (its membership is #1589's
-// PR 6); and search with resolve=true finds one by a fetch of a FeaturedCollection whose owner Kopje stores, a stored
-// one as stored (ResolveURLService#process_url, FetchRemoteFeaturedCollectionService).
+// R45; Mastodon's ResolveURLService#process_url and FetchRemoteFeaturedCollectionService.
 
 type Presented = {
   id: string;
@@ -43,8 +40,6 @@ type Found = { accounts: unknown[]; statuses: unknown[]; hashtags: unknown[]; co
 const search = async (t: Setup, q: string, extra = "") =>
   (await t.api<Found>(`/api/v2/search?resolve=true&q=${encodeURIComponent(q)}${extra}`)).body;
 
-// An owner stored with one collection of two members: one whose authorization its server serves (accepted by the
-// check round), one whose it does not (rejected), and alice, a local account (not stored).
 async function world() {
   const t = await setup();
   const owner = await featuredOwner(t.web, "owner", COLLECTIONS_ONLY);
@@ -115,7 +110,7 @@ describe("remote collections through the API (5-T8)", () => {
     };
     expect(await createdAt()).toEqual(Object.values(PUBLISHED).map(([, shown]) => shown));
 
-    // A revision of the first (another authorization, another published) keeps its created_at.
+    // A revision keeps its created_at.
     const revised = {
       ...entries[0]!,
       featureAuthorization: `${entries[0]!.featureAuthorization}/b`,
@@ -147,7 +142,7 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     expect(t.web.fetched).toContain(listed.id);
     expect((await search(t, listed.id, "&type=collections")).collections.map((c) => c.uri)).toEqual([listed.id]);
     expect((await search(t, listed.id, "&type=accounts")).collections).toEqual([]);
-    // As Mastodon's: a fetch that fails finds nothing, stored or not (process_url_from_db finds no collection).
+    // As Mastodon's: process_url_from_db finds no collection after a failed fetch.
     t.web.fail(listed.id, 503);
     expect((await search(t, listed.id)).collections).toEqual([]);
   });
@@ -162,13 +157,10 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     t.queue.pending.length = 0;
     const found = await search(t, fetched.id);
     expect(found.collections.map((c) => [c.uri, c.account_id, c.items])).toEqual([[fetched.id, ownerId, []]]);
-    // Applied as its owner's: its item queued for its check, no sync requested, and a jobs round asked to run the
-    // check, due now.
     expect(await items(t, fetched.id)).toMatchObject([{ uri: entry.id, state: PENDING, check_due_at: NOW }]);
     expect(await sql(t.store, "SELECT account_id FROM collection_syncs")).toEqual([]);
     expect(jobsRung(t.queue)).toBe(true);
 
-    // Its page, whose alternate names it.
     const other = collection(owner, []);
     const page = `${owner.uri.replace("/users/", "/@")}/collections/page`;
     t.web.serve(other.id, { "@context": AS, ...other });
@@ -179,10 +171,9 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     );
     t.queue.pending.length = 0;
     expect((await search(t, page, "&type=collections")).collections.map((c) => c.uri)).toEqual([other.id]);
-    // No item queued, no round asked.
     expect(jobsRung(t.queue)).toBe(false);
 
-    // A stored collection reached through a page is answered as stored, its fetched document not applied.
+    // Its fetched document is not applied.
     const renamed = `${page}-renamed`;
     t.web.serve(fetched.id, { "@context": AS, ...fetched, name: "renamed", orderedItems: [] });
     t.web.serveRaw(
@@ -194,8 +185,7 @@ describe("search with resolve=true of a remote collection (5-T8)", () => {
     expect(await items(t, fetched.id)).toMatchObject([{ uri: entry.id }]);
   });
 
-  // Mastodon 4.7.7 answers 403 to the whole search (CollectionPolicy#show?, owner.unavailable?); Kopje answers an empty
-  // result (docs/mastodon-deviations.md, Search).
+  // Mastodon 4.7.7 answers 403 to the whole search (CollectionPolicy#show?); docs/mastodon-deviations.md, Search.
   it("answers an empty result for a stored collection whose owner is suspended, the collection kept", async () => {
     const { t, listed, ownerId } = await world();
     t.web.serve(listed.id, { "@context": AS, ...listed });
