@@ -402,6 +402,22 @@ describe("the instance's cap (RES-6)", () => {
     expect(await servers(h)).toHaveLength(2);
   });
 
+  // bob's socket listed (79,104), carol's upgrade raises the instance's charge to 158,208 with no turn after it. Her
+  // error reply (2,160) passes a cap of 158,208 + 2,159, so it closes her socket unsent: the cached charge never
+  // understates.
+  it("charges an upgrade before its first reply", async () => {
+    const h = await community(["bob", "carol"]);
+    const logs = spyLogs();
+    await opened(h, h.users.bob, ["public:local"]);
+    STREAM_OUTPUT.instanceBytes = 2 * FRESH + REPLY - 1;
+    const inbox = await connect(h, h.users.carol.token);
+    inbox.send({ type: "subscribe", stream: "kopje-unknown" });
+    await expect(inbox.next()).rejects.toThrow("the socket closed (1013)");
+    expect(outputLogs(logs.log, logs.warn)["kopje.stream.output_closed"]).toMatchObject([
+      { scope: "instance", frames: 0, charged: 0, need: REPLY, instance: 2 * FRESH },
+    ]);
+  });
+
   // At the derived caps, unlowered: instanceBytes, 16 MiB (16,777,216), holds 212 fresh sockets (16,770,048), fewer than
   // socketsPerInstance (256), and the 213th upgrade (16,849,152) answers 503. Once a socket's client closes and the
   // socket leaves, its charge returns and the next upgrade is accepted.

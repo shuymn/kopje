@@ -11,8 +11,10 @@ import { ImageCodecError } from "../src/platform/images";
 import type { LogLevel } from "../src/platform/log";
 import type { StoreStub } from "../src/platform/store-client";
 import { type MaintenanceReason, storeMaintenanceError, toStoreUnavailable } from "../src/platform/store-errors";
+import { pkceChallenge } from "../src/security/tokens";
 import { StreamHub } from "../src/stream-hub";
 import { adminClaims, adminHarness, adminTeam, setTeamAccess } from "./access-helpers";
+import { authorizationCode, bearer, exchange, form, registerApp, withAlice } from "./api-helpers";
 import { harness, inboxDeps } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
 import { BUILD, freshStore, migratedStore, testKernel, upgradeAll } from "./helpers";
@@ -273,6 +275,30 @@ describe("log redaction", () => {
         },
       ],
     ]);
+  });
+
+  it("logs no code or access token it issues or authenticates", async () => {
+    const verifier = "a".repeat(20) + "-._~" + "B".repeat(30);
+    const h = await withAlice();
+    const logs = captureLogs();
+    const app = await registerApp(h);
+    const code = await authorizationCode(h, app, { codeChallenge: await pkceChallenge(verifier) });
+    const exchanged = await exchange(h, app, code, { code_verifier: verifier });
+    expect(exchanged.status).toBe(200);
+    const { access_token: userToken } = await exchanged.json<{ access_token: string }>();
+    const issued = await h.request(
+      "/oauth/token",
+      form({ grant_type: "client_credentials", client_id: app.client_id, client_secret: app.client_secret }),
+    );
+    expect(issued.status).toBe(200);
+    const { access_token: appToken } = await issued.json<{ access_token: string }>();
+    expect((await h.request("/api/v1/accounts/verify_credentials", bearer(userToken))).status).toBe(200);
+    expect((await h.request("/api/v1/apps/verify_credentials", bearer(appToken))).status).toBe(200);
+    expect((await exchange(h, app, code, { code_verifier: verifier })).status).toBe(400);
+    const text = logs.lines.join("\n");
+    for (const secret of [code, userToken, appToken]) {
+      expect(text).not.toContain(secret);
+    }
   });
 
   it("logs a failed image transformation without the codec message", async () => {
