@@ -11,30 +11,26 @@ states the rules every page follows.
   one such file, the L1 bundle, built from `src/client/` by `scripts/build-assets.mjs` and published under a
   fingerprinted name (`/assets/kopje.<hash>.js`) beside the stylesheet's; what its pages' CSP allows is WEB-2 in
   [threat-model.md](threat-model.md).
-- **One stylesheet, served minified.** All pages share `src/web/kopje.css`, plain CSS with native nesting (a nested
-  selector names its parent with `&`) and `light-dark()` and no preprocessor. `scripts/build-assets.mjs` publishes it
-  as `/assets/kopje.<hash>.css` with its comments and whitespace removed by the pinned esbuild and nothing else
-  rewritten; the browser job checks that Chromium reads the same rules from both, and the budget of 16 KiB raw and
-  5 KiB gzip applies to the served file (`test-node/stylesheet.test.ts`). Comments explaining a rule stay in the source.
+- **One stylesheet, served minified.** All pages share `src/web/kopje.css`, plain CSS with native nesting and
+  `light-dark()` and no preprocessor, published by `scripts/build-assets.mjs` as `/assets/kopje.<hash>.css` with only
+  comments and whitespace removed. The served file's budget is 16 KiB raw and 5 KiB gzip
+  (`test-node/stylesheet.test.ts`).
 - **Icons and default images under `/assets`.** Every page head links the favicon (`favicon.ico`, 16, 32 and 48 px),
   `favicon-192.png` and `apple-touch-icon.png`, named in `src/platform/brand-assets.ts` with the default avatar,
-  header and thumbnail and the plain poster the client API gives a video without a preview image (which the pages do
-  not show). There is no web manifest, since the pages' CSP has no `manifest-src`. These files keep stable
-  names and are revalidated rather than immutable, so new bytes are seen on the next request; a changed icon takes a
-  new file name, because browsers keep favicons in a cache of their own. They ship without metadata
+  header and thumbnail and the plain video poster. There is no web manifest, since the pages' CSP has no
+  `manifest-src`. These files keep stable names and are revalidated rather than immutable; a changed icon takes a new
+  file name, because browsers keep favicons in a cache of their own. They ship without metadata
   (`test-node/static-assets.test.ts`).
 - **Current browsers only.** Pages may use current HTML and CSS, such as `<dialog>` opened with
   `command="show-modal"`, without fallbacks for older browsers.
 - **English UI, ready for translation.** Kopje's own text comes from the string catalogue (`STRINGS` in
   `src/web/strings.ts`), and `lint/web-strings.js` holds `src/web/**/*.tsx` to it, except `src/web/setup-pages.tsx`; the
-  routes in `src/app/` are outside its scope. The setup wizard and the instance status page after it, with the check
-  results and messages `src/app/setup.tsx` writes, are inline English. A form's validation or upload failure is shown in
-  the English of the Mastodon API's error, such as an image form posted without a file or with media processing
-  unavailable. Text with numbers or names is a function of its arguments, and dates and numbers are formatted with
-  `Intl`. The page's `lang` is the UI language, and user-written content carries its own `lang`: a post's language where
-  it has one, and `lang=""` (unknown) where it has none, so the text does not take the UI language's glyphs and
-  hyphenation. An account records no language, so its name, bio and fields, and an edit history's versions, are always
-  `lang=""`. Remote HTML inside them keeps the `lang` its elements declare (HTML-1).
+  routes in `src/app/` and the setup pages are inline English. A form's validation or upload failure is shown in the
+  English of the Mastodon API's error. Text with numbers or names is a function of its arguments, and dates and numbers
+  are formatted with `Intl`. The page's `lang` is the UI language, and user-written content carries its own `lang`: a
+  post's language where it has one, and `lang=""` (unknown) where it has none, so the text does not take the UI
+  language's glyphs and hyphenation. An account records no language, so its name, bio and fields, and an edit history's
+  versions, are always `lang=""`. Remote HTML inside them keeps the `lang` its elements declare (HTML-1).
 - **No text that describes the page.** Pages do not explain what they show or leave out (for example "showing only
   …"). Headings, labels and navigation names are allowed; other UI text states an action, a result or a condition for
   acting. The edit history's notice that older versions are left out is the one exception (VIS-4).
@@ -121,11 +117,9 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   Revoking an app and signing out the other sessions (which those devices cannot undo) are `.danger`; signing out and
   leaving setup are default. An icon alone is `.btn.icon`, 44 px square (browser job). The ALT badge and a quiet link
   are components of their own, not button kinds.
-- Every class the stylesheet styles is named by a literal in a class expression of the source (a `class` or
-  `className` attribute or property, or a class map one reads, such as `ALERT_CLASS`), or is one of the sanitized
-  content's own classes (`test-node/stylesheet.test.ts`), counted as whole whitespace-separated tokens of a complete
-  literal: no rule is left for markup that is gone, a stray or joined string keeps none alive, and no class is built
-  from a value.
+- Every class the stylesheet styles is named whole by a literal in a class expression of the source, or is one of the
+  sanitized content's own classes (`test-node/stylesheet.test.ts`): no rule is left for markup that is gone, and no
+  class is built from a value.
 - A paged list is `PagedList`: the empty line, the list, then `Pager`, built on `LinkButton`, showing only the sides
   offered (`rel="prev"` and `rel="next"`), the older one at the row's end. `src/web/view/pager.ts` decides them; the
   side past a read's far end is offered only where a row may lie, never for a full page alone
@@ -243,10 +237,9 @@ exception for frame, landmarks and chrome, and still uses the tokens. Where a ru
   never drops a stored field. A text control's `maxlength`, which counts UTF-16 code units, admits every value the
   server accepts (twice its limit in code points; for the bio, whose limit counts a link as 23 characters, the raw
   bound the server refuses past); the server refuses a longer one with its message, or cuts a field to its limit
-  (browser job). The profile form is read with the API's body limit, which a bio of that length needs once form-encoded.
-  Each image card holds, after its upload form, a form that posts the image's description alone, so it changes nothing
-  else. A textarea shows its value whole, a leading newline included, and the route counts a description with the CRLF
-  line breaks a browser submits read as LF.
+  (browser job). Each image card holds, after its upload form, a form that posts the image's description alone. A
+  textarea shows its value whole, a leading newline included, and the route counts a description's CRLF line breaks
+  as LF.
 - An app's consent page names its website by host (the whole URL in hidden text), the account in full and the
   permissions in plain language by group, the scopes' own names behind a "Technical scopes" disclosure, and admin
   ones in a fail (danger) alert: amber reads as "go" on this site. Settings' authorized apps name the same groups

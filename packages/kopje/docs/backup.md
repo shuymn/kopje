@@ -96,7 +96,8 @@ changes, a new run starts, and a new bucket or a new key gets a full copy of the
 - **Media** copying and the **media index** continue at the next cron. An index too large for a whole invocation
   (over a million originals) fails as `index-too-large`.
 - **The dump** cannot be split or resumed: **the largest supported dump is 512 MiB.** A larger one fails as
-  `dump-too-large`, and the instance keeps serving. The database size is in `kopje-admin capacity`.
+  `dump-too-large`, and the instance keeps serving. The database size is in `kopje-admin capacity`. A larger dump needs
+  a resumable dump format, which is not built.
 
 The wall time is mostly upload: 11 minutes at 10 MB/s is about 6.5 GB.
 
