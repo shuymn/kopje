@@ -3,8 +3,8 @@ import type { RowCheck } from "../platform/store-dump";
 import { fetchableMove, namedMove } from "./collection-requests";
 import { actorUriSql } from "./profile-bounds";
 
-// Import verification (`move-pending-invalid`): accounts.move_pending is a state the Store's writers never leave without
-// an unread collection sync whose stored document names a destination the sync may fetch.
+// Import verification (`move-pending-invalid`): the Store's writers never leave accounts.move_pending set without an
+// unread collection sync whose stored document names a destination the sync may fetch.
 export function pendingMoveCheck(sql: SqlStorage, domain: string | null): RowCheck {
   const origin = domain === null ? "" : `https://${domain}`;
   return (spec, row) => {

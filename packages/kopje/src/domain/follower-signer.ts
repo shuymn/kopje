@@ -1,7 +1,8 @@
 import type { Db } from "../db/sql";
 import { availableLocalSql } from "./audience";
 
-// DATA-7. Both are ids, so fetchSignerOf checks the follow and the follower's standing again rather than trusting a name.
+// DATA-7. Both are ids, so fetchSignerOf checks the follow and the follower's standing again rather than trusting a
+// name.
 export type FollowerSigner = { follower: string; of: string };
 
 // Mastodon's local_follower, walked from the local accounts so the account's remote followers are never read.

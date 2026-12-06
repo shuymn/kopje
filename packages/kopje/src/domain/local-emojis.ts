@@ -21,9 +21,9 @@ import { DOOMED_AT, gcAtSet, SWEPT_AT } from "./media-gc";
 import { logAction } from "./moderation-log";
 import { mediaDeleteOperation, readOperation, writeOperation } from "./operation";
 
-// Local custom emoji: the Access admin's uploads and changes, and the public lists. An emoji's image is an upload of the
-// OAuth admin, reserved, re-encoded by the Worker, then completed with its emoji row in one transaction, gc_at NULL, so
-// a completed emoji image never carries a gc_at (MEDIA-2, MEDIA-5). Every write checks the Access admin (AUTH-5).
+// Local custom emoji: the Access admin's uploads and changes, and the public lists. An emoji's image is an upload of
+// the OAuth admin, completed with its emoji row in one transaction, gc_at NULL, so a completed emoji image never
+// carries a gc_at (MEDIA-2, MEDIA-5). Every write checks the Access admin (AUTH-5).
 
 export type AdminEmoji = {
   id: string;
