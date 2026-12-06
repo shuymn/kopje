@@ -6511,293 +6511,233 @@ so the Store isolate's 128 MB holds them together.
 ### Data and keys (DATA)
 
 - **DATA-1: private keys stay wrapped outside cryptographic use.** Actor and instance keys are stored wrapped with
-  `USER_KEK` in the legacy format. They are unwrapped per call in the Worker, only to sign and for the health key check,
-  are never cached, and never appear in responses or logs. The Store hands them over wrapped only, `inboxGate`, a
-  `receiveActivity` need and `resolutionGate` included (their fetch preparation), and the Worker unwraps such a key on
-  the request's first fetch, or never. _Enforced (main):_ `src/security/key-wrap.ts`, `src/security/keyring.ts`;
-  `test/keyring.test.ts`, `test/health-keys.test.ts`.
-- **DATA-2: VAPID keys are never regenerated implicitly.** `VAPID_JWK` is a secret that Kopje only reads; an invalid
-  value, one without its private scalar included, is a misconfiguration, and without one Web Push is unavailable
-  rather than keyed anew. _Enforced (main):_ `src/platform/vapid.ts`, `src/platform/config.ts`, `src/mastodon/push.ts`;
-  `test/instance.test.ts` ("refuses an invalid VAPID_JWK as misconfiguration"), `test/push.test.ts` ("DATA-2: without a
-  VAPID_JWK, push is unavailable and no key is made", "refuses a VAPID_JWK without its private key as
-  misconfiguration (DATA-2)").
+  `USER_KEK` in the legacy format. The Worker unwraps a key per call, only to sign and for the health key check, never
+  caches it, and never puts it in a response or a log. The Store hands keys over wrapped only, the gates' fetch
+  preparation included, and the Worker unwraps such a key on the request's first fetch, or never. _Enforced (main):_
+  `src/security/key-wrap.ts`, `src/security/keyring.ts`; `test/keyring.test.ts`, `test/health-keys.test.ts`.
+- **DATA-2: VAPID keys are never regenerated implicitly.** `VAPID_JWK` is a secret Kopje only reads. An invalid value,
+  or one without its private scalar, is a misconfiguration; without one, Web Push is unavailable rather than keyed anew.
+  _Enforced (main):_ `src/platform/vapid.ts`, `src/platform/config.ts`, `src/mastodon/push.ts`; `test/instance.test.ts`
+  ("refuses an invalid VAPID_JWK as misconfiguration"), `test/push.test.ts` ("DATA-2: without a VAPID_JWK, push is
+  unavailable and no key is made", "refuses a VAPID_JWK without its private key as misconfiguration (DATA-2)").
 - **DATA-3: dumps are exact and verified.** A dump keeps exact bytes and storage classes. Import accepts only exact
   template statements with bound literals, into an empty Store with the same schema, and verification recomputes the
-  digests from the imported rows. Of `kopje_state` it restores only the names the dump declares, which must be among
-  the Store's (`last_local_id`, `profile_updates`); of `sqlite_sequence`, only counters of the tables the schema
-  declares AUTOINCREMENT (RES-6; `test/import-bounds.test.ts`). _Enforced (main):_ `src/platform/store-dump.ts`,
-  `src/platform/store-import.ts`, `docs/dump-format.md`; `test/dump-import.test.ts`, `test/ops-regressions.test.ts`,
-  `test/dump-format.test.ts`. Media tombstones (`media_orphans`) are left out of dumps (`src/platform/dump-catalog.ts`):
-  they name R2 objects to delete, which a restored Store must not act on. So are card images (`card_images`): they
-  have no original to restore from, so a restored Store shows its cards without images (`status_cards` keeps the
-  links, which name no row) and fetches an image again for a new record (`test/card-image-dump.test.ts` ("are left out
-  with their tombstones, the links kept, and the cards shown without them")). So is the Store record of video and audio
-  processing (`media_processing`, `media_av_slots`; #1828): a job, a staging or a slot names a container and an input
-  of the Store it was made on, so an imported Store starts with none (`test/media-processing.test.ts` ("the dump
-  (DATA-3)")). A custom thumbnail's link (`media_attachments.thumbnail_of`, #1828 PR6) is dumped with its row, unlike
-  `media_processing`, and an import checks every current link once every row is in (`ThumbnailLinkCheck` in
-  `src/platform/store-import.ts`: the parent exists, of the same account, local, video or audio; refused
-  `thumbnail-link-invalid`), a replaced one being allowed to name a parent the sweep removed
-  (`test/dump-import.test.ts` ("thumbnails (0123_media_thumbnails)")). So is the remote media cache
-  (`remote_media`, `remote_media_objects`, `remote_media_usage`, `remote_media_stills`; MEDIA-7): a restored or
-  imported Store starts it empty, presents the remote URLs, fills it again from the backfill, and its orphan sweep
-  deletes the files under `remote/` it does not know (`test-node/schema-coverage.test.ts`,
-  `test/remote-media-stills.test.ts` ("leaves out the stills, the lease and the stills counter")).
-  The instance activity's tables are dumped and restored as stored, held to the CHECKs of `0072_activity_tracking`,
-  and a restore counts nothing (`test/instance-activity.test.ts` ("round-trip as stored…")); its kept answer is not
-  dumped.
-  Each import call's work is bounded by what it
-  writes, not by the bytes it receives, so a large instance imports within the Durable Object's CPU limit: a chunk by
-  statements and bytes, and links, which rewrite whole rows, are staged and applied in verify steps bounded by the
-  bytes they rewrite, as is a reset's unlinking (`docs/dump-format.md`, "Bounded work"); `test/dump-import.test.ts`
-  ("import work per call"), `test/ops-reset-bound.test.ts`, `test/dump-format.test.ts`.
+  digests from the imported rows. _Enforced (main):_ `src/platform/store-dump.ts`, `src/platform/store-import.ts`,
+  `docs/dump-format.md`; `test/dump-import.test.ts`, `test/ops-regressions.test.ts`, `test/dump-format.test.ts`.
+- Of `kopje_state` an import restores only the names the dump declares that the Store has (`last_local_id`,
+  `profile_updates`), and of `sqlite_sequence` only the counters of tables the schema declares AUTOINCREMENT (RES-6).
+  _Enforced (main):_ `test/import-bounds.test.ts`.
+- Left out of dumps (`src/platform/dump-catalog.ts`), so a restored Store starts without them: media tombstones
+  (`media_orphans`, which name R2 objects to delete); card images (`card_images`, which have no original; cards show
+  without images until fetched anew); video and audio processing (`media_processing`, `media_av_slots`, which name the
+  old Store's containers and inputs); the remote media cache (MEDIA-7; the backfill refills it and its orphan sweep
+  deletes unknown files under `remote/`); the instance activity's kept answer. _Enforced (main):_
+  `test/card-image-dump.test.ts` ("are left out with their tombstones, the links kept, and the cards shown without
+  them"), `test/media-processing.test.ts` ("the dump (DATA-3)"), `test/remote-media-stills.test.ts` ("leaves out the
+  stills, the lease and the stills counter"), `test-node/schema-coverage.test.ts`.
+- A custom thumbnail's link (`media_attachments.thumbnail_of`) is dumped with its row. Once every row is in, the
+  import checks each current link (`ThumbnailLinkCheck`: the parent exists, of the same account, local, video or
+  audio; else `thumbnail-link-invalid`); a replaced link may name a parent the sweep removed. The instance activity's
+  tables are restored as stored, held to the CHECKs of `0072_activity_tracking`, and a restore counts nothing.
+  _Enforced (main):_ `test/dump-import.test.ts` ("thumbnails (0123_media_thumbnails)"),
+  `test/instance-activity.test.ts` ("round-trip as stored…").
+- Each import call's work is bounded by what it writes, not by the bytes it receives, so a large instance imports
+  within the Durable Object's CPU limit (`docs/dump-format.md`, "Bounded work"). _Enforced (main):_
+  `test/dump-import.test.ts` ("import work per call"), `test/ops-reset-bound.test.ts`.
 - **DATA-4: backups leave Cloudflare only encrypted.** Dump chunks, R2 originals, media indexes and manifests are
-  age-encrypted (typage, `age-encryption`) to the run's pinned recipients before upload; the identity never reaches
-  Cloudflare. A media copy counts only for the bucket and recipients it was made under, so a key change re-encrypts
-  everything. _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-crypto.ts`; `test/backup.test.ts` ("writes
-  the dump, the originals the dump references", "abandons a run whose recipients changed") .
+  age-encrypted (`age-encryption`) to the run's pinned recipients before upload; the identity never reaches Cloudflare.
+  A media copy counts only for the bucket and recipients it was made under, so a key change re-encrypts everything.
+  _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-crypto.ts`; `test/backup.test.ts` ("writes the dump, the
+  originals the dump references", "abandons a run whose recipients changed").
 - **DATA-5: logs carry no secrets or content.** Log entries are structured events. They never include request bodies,
-  post content, tokens, keys, Access assertions or URLs with credentials. A log entry never includes text that a request
-  supplied: errors are logged by class, standard error name and known Store reason, and requests by standard method
-  (else `OTHER`), route template and status. Diagnostic
-  detail produced inside the Store from no request input is allowed, such as the raw SQLite or migration error in
-  `kopje.store.upgrade.failed`, which reaches only logs and the admin health report, and the migration and table names
-  `kopje.store.upgrade.step` and `kopje.store.upgrade.failed` take from the Store's own schema. Tests inject marker
-  values into errors and assert they are absent. _Enforced (main):_ `errorFields` in
-  `src/platform/error-message.ts`, used by `app.onError` (`src/app/app.ts`), the admin API's error handler, the queue
-  and spool handlers, the snapshot saver and the Store kernel and admin; `test/log-redaction.test.ts`;
-  the log-events lint rule (`packages/kopje/lint/log-events.js`, a syntactic check of every log call's shape and
-  fields). Access failures log only jose's error code, and the CLI never prints secrets (`test/cli.test.ts`).
-  `kopje.stream.output_closed`, `kopje.stream.output_near` and `kopje.stream.output_refused` carry the scope and counts
-  only (frames, charges, caps, listed, closing and unknown sockets), never an account, a token or a stream
-  (`test/streaming/output.test.ts` ("logs the scope and counts only")). A forward
-  that is not recorded logs `kopje.inbox.forward_skipped` with its reason and size, and one past its owners' or quotes'
-  cap `kopje.inbox.forward_capped` with the caps it passed, and a job bound that is no list of forwards
-  `kopje.inbox.forward_bound_invalid` with its size (the intents it names are left staging, as RES-6 says), never
-  the body or an identity. A job's failed or stalled batch logs `kopje.jobs.item.failed` and its parking
-  `kopje.jobs.item.parked` with the family, the outcome, the count and the error's class only, never the job's key (an
-  actor's URI, a status id, an activity id, a stamp, an account or a group key) or the error's message, and an unlock
-  acceptance's failed authorization logs `kopje.jobs.step.failed` with its family and the error's class only
-  (`test/inbound-job-isolation.test.ts` ("parks a permanently failing first job"), `test/family-job-isolation.test.ts`
-  ("parks a permanently failing first item"), `test/unlock-accepts.test.ts` ("passes over its request")). Platform
-  telemetry, which Kopje does not write, is not covered by the rule above and is not assumed to be free of secrets. The
-  shipped `observability` block keeps Kopje's events for 7 days, readable by every member and API token
-  with Workers Observability access on the account. It turns the platform's invocation logs off: they record request
-  headers verbatim except a few the platform masks (`Authorization` is masked), so a streaming subprotocol token
-  (VIS-26) would be stored, as would request paths such as `/media/<token>/<file>`. It leaves traces off: spans would
-  record SQL text, R2 keys, push endpoints and outbound URLs. On an instance using the shipped block, either exists
-  only if it opts in, under the conditions of the Accepted risks below (docs/observability.md); an instance whose config
-  predates the block stores invocation logs until it applies the block (CHANGELOG.md, Instance changes). It sets
-  `redact_query_string`, which removes incoming request query strings from stored invocation logs (observed on a
-  deployment; for traces it is not verified, docs/observability.md). Kopje's own events are kept to the rule above by
-  the tests it cites, on the paths they cover, not by construction. _Enforced (main):_ `wrangler.jsonc`,
-  `/deploy/wrangler.jsonc`; `test-node/wrangler-configs.test.ts` ("pins the observability block", "leaves
-  observability out of the maintenance worker config").
-  The media processor's runner, probes and rounds log codes, stages and times, never a container's or R2's response
-  body, and record a failure by its cause only: `test/media-job.test.ts` ("keeps a container's or R2's body out of the
-  log and the recorded failure (DATA-5)").
-- **DATA-6: ids stay strings end to end.** Ids never pass through JS numbers. INTEGER edge and notification ids are read
-  with `CAST(id AS TEXT)` and compared with `CAST(? AS INTEGER)`. 18-digit TEXT status ids compare as TEXT; a shorter
-  client cursor is zero-padded first. _Enforced (main)_ for edges: `listFollows` in `src/domain/accounts.ts`;
-  `test/accounts.test.ts` ("edge ids beyond 2^53", "keeps 18-digit ids exact"). _Enforced (main)_
-  for status cursors: `statusCursor` in `src/domain/windows.ts` (_Gap: untested_). _Enforced (main)_ for
-  forwards: their intent ids are TEXT in the job's `bound` (`{"forwards": [...]}`) and sought with
-  `CAST(? AS INTEGER)`, beside an intent with the largest id there is, and their references are 18-digit TEXT status
-  ids (`recordForwards` in `src/domain/inbox.ts`; `test/forward-delete.test.ts` ("plans no scan of a large table",
-  "keeps the ids as TEXT from the envelope through both readers")). _Enforced (main)_ for the Store's other INTEGER
-  ids, fences and epochs: the moderation log's ids and the report fence (`logAction` in `src/domain/moderation-log.ts`,
-  `actionBound` and `resolveSuspensionReports` in `src/domain/reports.ts`), credential epochs
-  (`src/domain/suspension.ts`, `consumeCode` in `src/domain/oauth.ts`), push subscription ids (the tokens round,
-  `completePush` in `src/domain/push.ts`), the inserted notification's id passed to push selection, the doorbell's
-  marks (`outboundSince` in `src/domain/deliveries.ts`), a new conversation's id and streaming sequence, instance
-  domain block ids, favourite and Like ids (`src/domain/inbox.ts`), the streaming journal's ids, the fan-out's position,
-  a conversation event's ceiling and the sockets' change sequences (`src/domain/streaming.ts`, `src/stream-hub.ts`,
-  ordered in the Worker by `compareIntegers`), remote media slot ids (`src/domain/remote-media.ts`: a due slot past the
-  objects' bound of 2^53 - 1 is dropped by the claim), poll generations (`src/domain/polls.ts`), remote collection
-  generations (`src/domain/remote-collections.ts`) and account invitation rowids. A requested INTEGER key past 2^63 - 1
-  names no row (`isIntegerKey` in `src/domain/ids.ts`), and an increment past it, of a credential epoch by a suspension,
-  of a conversation streaming mark by a conversation write, of a poll's generation by its reset or of a collection
-  sync's by a request, throws and rolls back (`requireExactIncrement`); the trigger `conversation_statuses_removed`,
-  which moves the mark in SQL when a conversation's last status goes, refuses the same increment with the same message
-  and rolls the delete back (migration `0090_exact_conversation_seq`); `test/integer-ids.test.ts`,
-  `test/streaming/integer-ids.test.ts`, `test/migrations.test.ts` ("0090_exact_conversation_seq") and
-  `test/inbox-reactions.test.ts` ("DATA-6: favourite and Like ids past 2^53"). _Gap_: the push entity's `id` and a push
-  payload's `notification_id` are JSON numbers, as Mastodon serialises them (`StoredSubscription` and `PushContent` in
-  `src/domain/push.ts`), so an id past 2^53 is shown rounded there; the Store's own reads of these ids stay exact.
-- **DATA-7: the instance key signs only recipient-neutral fetches and the instance actor's own activities.** Fetches
-  without a specific recipient are signed by the instance actor; fetches for a personal inbox by the recipient's key;
-  fetches on a remote account's behalf (a sync of its featured, featuredTags, following, followers and outbox
-  collections in the background job rounds, and the pinned status an `Add` names) by the key of a local account that
-  follows it, else by the instance actor, never by a personal inbox's recipient: Mastodon's `local_follower` for the
-  featured and pin fetches (the following, followers and outbox fetches differ:
-  [mastodon-deviations.md](mastodon-deviations.md), Accounts). The follower is named by its account id and the remote
-  account's, and its key is chosen only while it is available and still follows the remote account, which is checked
-  again then; otherwise the instance actor signs (`localFollower` in `src/domain/follower-signer.ts`,
-  `fetchSignerOf` in `src/domain/actors.ts`, the one home of this rule, read by `fetchSigner` and by the fetch
-  preparation of `inboxGate`, of a `receiveActivity` need, of `resolutionGate` (a search resolution, the instance
-  actor), of `postMentionGate` and `editMentionGate` (a post's or an edit's mention resolution, the instance actor) and
-  of `reservePollRefresh`; `src/federation/collections.ts`, `receiveInbound` in `src/federation/inbound.ts`). The move
-  part of that sync
-  fetches another account, the destination a stored document's `movedTo` names, for no recipient: the instance actor
-  signs it and the WebFinger requests that confirm its handle go unsigned, while the source's collections keep the
-  follower's key (`readMoved` in `src/federation/collections.ts`; `test/collection-move-fetch.test.ts`). A replies
-  walk's fetches (its statuses, their collections and pages, and their authors) have no recipient: the instance actor
-  signs them, as
-  Mastodon's representative signs them, but for the WebFinger lookup that confirms an author's handle, unsigned as every
-  WebFinger request (`JsonLdHelper#fetch_resource_without_id_validation`; `src/federation/replies.ts`;
-  `test/reply-walk-rounds.test.ts` ("signed by the instance actor")).
-  A signed-in read of a remote poll refreshes it from its post's document, fetched as the instance actor for a public
-  or unlisted post, which then tells its server nothing about who read it, and by the reader's key for a private,
-  direct or limited one, which its server reaches only with the reader's access; a fetch refused by the remote or by
-  the domain policy is not sent again by the other signer (`reservePollRefresh` in `src/domain/polls.ts`, whose answer
-  prepares the fetch; [mastodon-deviations.md](mastodon-deviations.md), "Polls").
-  A signer is judged when it is chosen: a suspension or unfollow committed after the Store answer that chose it costs
-  at most that request's fetches, and the next Store round refuses what they bring (`test/quote-requests.test.ts`);
-  activities by their author's key. The instance key never signs an activity attributed to a user: the one activity it
-  signs is a forwarded report's `Flag`, whose actor is the instance actor (Mastodon's `Account.representative`).
-  _Enforced (main)_ for fetches: `src/federation/federation.ts`; `test/signed-fetch.test.ts` ("signed fetches", "the
-  signer of a fetch"), `test/remote-collections.test.ts`,
-  `test/poll-refresh.test.ts` ("signs a public or unlisted post's fetch as the instance actor, another's as the
-  reader", "a refused fetch answers the stored poll and waits a minute").
-  Activities: _Enforced (main):_ a delivery is signed with the key of its lane's account, its RFC 9421 retry included,
-  unwrapped once per round (`src/jobs/deliver.ts`); `test/delivery-post.test.ts` ("signs the activity with its author
-  key", "confirms the row again right before the retry and sends the body it returns, signed by the author").
-  _Enforced (main):_ an intent recorded with `signedBy: 'instance'` (only `flagActivity` in `src/domain/activities.ts`
-  makes one, with the
-  instance actor as its actor) is signed with the instance key, which the delivery round loads through
-  `instanceActorKey` (`src/federation/federation.ts`, the race-safe initialization signed fetches and `/actor` use),
-  creating it if nothing has yet (`deliveryRound` in `src/jobs/deliver.ts`); `test/reports.test.ts` ("posts the Flag
-  signed with the instance actor’s key", "creates the instance actor’s key when no fetch has yet").
+  post content, tokens, keys, Access assertions, URLs with credentials, or any text a request supplied: errors are
+  logged by class, standard error name and known Store reason, and requests by standard method (else `OTHER`), route
+  template and status. Detail the Store produces from no request input is allowed, such as the raw SQLite or migration
+  error and the schema's own migration and table names in `kopje.store.upgrade.failed` and `kopje.store.upgrade.step`.
+  The tests keep Kopje's events to this on the paths they cover, by injecting marker values and asserting them absent;
+  it does not hold by construction. _Enforced (main):_ `errorFields` in `src/platform/error-message.ts`;
+  `test/log-redaction.test.ts`; `packages/kopje/lint/log-events.js` (a syntactic check of each log call's shape and
+  fields).
+- Access failures log only jose's error code, and the CLI never prints secrets (`test/cli.test.ts`). Stream output
+  events carry the scope and counts only, never an account, a token or a stream. Forward events carry a reason, sizes
+  and caps, never the body or an identity. Job events carry the family, outcome, count and the error's class, never
+  the job's key or the error's message. The media processor logs codes, stages and times, never a container's or R2's
+  body, and records a failure by its cause only. _Enforced (main):_ `test/streaming/output.test.ts` ("logs the scope
+  and counts only"), `test/inbound-job-isolation.test.ts` ("parks a permanently failing first job"),
+  `test/family-job-isolation.test.ts` ("parks a permanently failing first item"), `test/unlock-accepts.test.ts`
+  ("passes over its request"), `test/media-job.test.ts` ("keeps a container's or R2's body out of the log and the
+  recorded failure (DATA-5)").
+- Platform telemetry, which Kopje does not write, is outside this rule. The shipped `observability` block keeps
+  Kopje's events for 7 days, readable by every member and API token with Workers Observability access on the account,
+  and sets `redact_query_string`. It turns invocation logs off, since they record request headers verbatim but for a
+  few the platform masks (a streaming subprotocol token, VIS-26) and paths such as `/media/<token>/<file>`. It leaves
+  traces off, since spans record SQL text, R2 keys, push endpoints and outbound URLs. Turning either on takes the
+  Accepted risks below (`docs/observability.md`); an instance whose config predates the block stores invocation logs
+  until it applies it. _Enforced (main):_ `wrangler.jsonc`, `/deploy/wrangler.jsonc`;
+  `test-node/wrangler-configs.test.ts` ("pins the observability block", "leaves observability out of the maintenance
+  worker config").
+- **DATA-6: ids stay strings end to end.** Ids never pass through JS numbers. INTEGER ids are read with `CAST(id AS
+    TEXT)` and compared with `CAST(? AS INTEGER)`; 18-digit TEXT status ids compare as TEXT, a shorter client cursor
+  zero-padded first.
+- Edges: _Enforced (main):_ `listFollows` in `src/domain/accounts.ts`; `test/accounts.test.ts` ("edge ids beyond
+  2^53", "keeps 18-digit ids exact").
+- Status cursors: _Enforced (main):_ `statusCursor` in `src/domain/windows.ts` (_Gap: untested_).
+- Forwards: their intent ids are TEXT in the job's `bound` and sought with `CAST(? AS INTEGER)`, and their references
+  are 18-digit TEXT status ids. _Enforced (main):_ `recordForwards` in `src/domain/inbox.ts`;
+  `test/forward-delete.test.ts` ("plans no scan of a large table", "keeps the ids as TEXT from the envelope through
+  both readers").
+- The Store's other INTEGER ids, fences, epochs, generations and sequences (moderation log and reports, credential
+  epochs, push subscriptions and notifications, delivery marks, conversations and streaming, domain blocks, favourites
+  and Likes, remote media slots, polls, remote collections, invitations), ordered in the Worker by `compareIntegers`.
+  A requested key past 2^63 - 1 names no row (`isIntegerKey`), and an increment past it throws and rolls back
+  (`requireExactIncrement`), as does the trigger `conversation_statuses_removed`. _Enforced (main):_
+  `src/domain/ids.ts`, migration `0090_exact_conversation_seq`; `test/integer-ids.test.ts`,
+  `test/streaming/integer-ids.test.ts`, `test/migrations.test.ts` ("0090_exact_conversation_seq"),
+  `test/inbox-reactions.test.ts` ("DATA-6: favourite and Like ids past 2^53").
+- _Gap_: the push entity's `id` and a push payload's `notification_id` are JSON numbers, as Mastodon serialises them
+  (`src/domain/push.ts`), so an id past 2^53 is shown rounded there; the Store's own reads stay exact.
+- **DATA-7: the instance key signs only recipient-neutral fetches and the instance actor's own activities.** It never
+  signs an activity attributed to a user. The fetch rule's one home is `fetchSignerOf` in `src/domain/actors.ts`.
+- A fetch without a specific recipient is signed by the instance actor, and one for a personal inbox by the
+  recipient's key. A fetch on a remote account's behalf (a sync of its collections, the pinned status an `Add` names)
+  is signed by a local account that follows it, else by the instance actor, never by a personal inbox's recipient:
+  Mastodon's `local_follower` for the featured and pin fetches ([mastodon-deviations.md](mastodon-deviations.md),
+  Accounts, for the others). The follower's key is used only while it is available and still follows, checked again
+  then. _Enforced (main):_ `src/domain/follower-signer.ts`, `src/federation/federation.ts`;
+  `test/signed-fetch.test.ts` ("signed fetches", "the signer of a fetch"), `test/remote-collections.test.ts`.
+- The sync's move part fetches the destination a stored `movedTo` names as the instance actor, with unsigned
+  WebFinger, while the source's collections keep the follower's key. _Enforced (main):_
+  `src/federation/collections.ts`; `test/collection-move-fetch.test.ts`.
+- A replies walk has no recipient: the instance actor signs its fetches, as Mastodon's representative does, and its
+  WebFinger lookups go unsigned (`JsonLdHelper#fetch_resource_without_id_validation`). _Enforced (main):_
+  `src/federation/replies.ts`; `test/reply-walk-rounds.test.ts` ("signed by the instance actor").
+- A signed-in read of a remote poll refreshes it as the instance actor for a public or unlisted post, which tells its
+  server nothing about the reader, and by the reader's key for any other; a fetch refused by the remote or the domain
+  policy is not sent again by the other signer ([mastodon-deviations.md](mastodon-deviations.md), "Polls"). _Enforced
+  (main):_ `src/domain/polls.ts`; `test/poll-refresh.test.ts` ("signs a public or unlisted post's fetch as the
+  instance actor, another's as the reader", "a refused fetch answers the stored poll and waits a minute").
+- A signer is judged when it is chosen: a suspension or unfollow committed after that costs at most that request's
+  fetches, and the next Store round refuses what they bring. _Enforced (main):_ `test/quote-requests.test.ts`.
+- An activity is signed by its author's key: a delivery with its lane account's key, its RFC 9421 retry included.
+  _Enforced (main):_ `src/jobs/deliver.ts`; `test/delivery-post.test.ts` ("signs the activity with its author key",
+  "confirms the row again right before the retry and sends the body it returns, signed by the author").
+- The one activity the instance key signs is a forwarded report's `Flag`, whose actor is the instance actor
+  (Mastodon's `Account.representative`): only `flagActivity` in `src/domain/activities.ts` records an intent
+  `signedBy: 'instance'`, and the delivery round creates the instance key if nothing has yet. _Enforced (main):_
+  `src/jobs/deliver.ts`; `test/reports.test.ts` ("posts the Flag signed with the instance actor’s key", "creates the
+  instance actor’s key when no fetch has yet").
 - **DATA-9: backup credentials stay out of the Store, logs and reports, and are scoped.** The S3 key is a Worker
   secret, read apart from the main config so a bad backup setting stops only the backup. Config issues name the
-  variable, never its value. Failures are recorded and logged as fixed reason codes (`s3-<op>-<status|timeout>`,
-  Store refusal codes), never an error message, a response body, a URL or a signature. The Store keeps only keys,
-  upload ids, fingerprints, sizes and digests. The documented policy grants put under the prefix, delete and abort only
-  under `backups/` (never `media/`), and prefix-conditioned listing; multipart listing, which cannot be
-  prefix-conditioned, is optional (`docs/backup.md`). _Enforced (main):_
-  `src/platform/backup-config.ts`, `src/platform/s3.ts`, `failureReason` in `src/jobs/backup.ts`;
-  `test/backup.test.ts` ("never logs, saves or reports a secret", "refuses invalid settings without naming their
-  values"). The S3 test double verifies every SigV4 signature with an independent implementation checked against AWS's
-  published examples ("SigV4 (independent vectors)", "a wrong signing region is refused").
+  variable, never its value. Failures are recorded and logged as fixed reason codes (`s3-<op>-<status|timeout>`, Store
+  refusal codes), never a message, a response body, a URL or a signature. The Store keeps only keys, upload ids,
+  fingerprints, sizes and digests. The documented policy (`docs/backup.md`) grants put under the prefix, delete and
+  abort only under `backups/` (never `media/`), and prefix-conditioned listing. _Enforced (main):_
+  `src/platform/backup-config.ts`, `src/platform/s3.ts`, `src/jobs/backup.ts`; `test/backup.test.ts` ("never logs, saves
+  or reports a secret", "refuses invalid settings without naming their values", "SigV4 (independent vectors)", "a wrong
+  signing region is refused").
 - **DATA-10: a backup is complete only with its manifest, and restore checks the whole restore set.** The manifest is
-  written last. It carries the size and SHA-256 (before and after encryption) of the dump and of the run's media index,
-  with the schema and Kopje versions. The index is complete, not incremental: it lists every original the dump
-  references, with its object and digests, or why it is missing (`pending`, `absent`). The membership is replaced in
-  the Store transaction that completes the dump, while its freeze still holds, so it is exactly the dump's, also after
-  a restarted dump. Retention can therefore delete
-  older backups without losing the integrity evidence for originals they copied. The Store keeps the cumulative index
-  (`backup_media`, one row per original, pruned to what the last success needs), so the job never reads objects back.
-  The SHA-256 of the encrypted manifest is recorded outside the bucket (Store state, health, Workers Logs), because
-  age encryption to a public key gives no authenticity. Restore authenticates before it uses anything
-  (`docs/backup.md`): the manifest against the recorded digest, then the dump and the index against the manifest with
-  `kopje-admin backup-verify` (index-only before any media is downloaded). `backup-verify` stops at the first mismatch
-  and rejects any index entry whose source is not exactly `originals/<18-digit id>` or whose object is not under its
-  run's `media/` prefix. The runbook builds local paths only from validated ids, in a new directory. It reports
-  incomplete media coverage with exit code 3. The import re-checks the dump's own trailer. _Enforced (main):_
-  `src/jobs/backup.ts`, `src/platform/backup-state.ts`, `verifyBackup` in `cli/lib/commands.js`; `test/backup.test.ts`
-  ("verifies the whole restore set after retention removed the backup that copied an original", "reports incomplete
-  media coverage", "verifies the index alone before any media is downloaded", "rejects index entries that name anything
-  but originals/<id>", "a restarted dump replaces the membership", "round-trips"). Gap: comparing `manifestSha256` is a
-  manual step of the restore runbook (DATA-8).
+  written last, with the size and SHA-256 (before and after encryption) of the dump and of the run's media index, and
+  the schema and Kopje versions. The index lists every original the dump references, with its object and digests or why
+  it is missing (`pending`, `absent`), and is replaced in the transaction that completes the dump, so it is exactly the
+  dump's; retention can therefore delete older backups without losing the evidence for originals they copied. _Enforced
+  (main):_ `src/jobs/backup.ts`, `src/platform/backup-state.ts`; `test/backup.test.ts` ("verifies the whole restore set
+  after retention removed the backup that copied an original", "a restarted dump replaces the membership",
+  "round-trips").
+- Restore authenticates before it uses anything (`docs/backup.md`). Age encryption to a public key gives no
+  authenticity, so the encrypted manifest's SHA-256 is recorded outside the bucket (Store state, health, Workers
+  Logs). `kopje-admin backup-verify` checks the dump and the index against the manifest (the index alone before any
+  media is downloaded), stops at the first mismatch, rejects an entry whose source is not exactly `originals/<18-digit
+      id>` or whose object is outside its run's `media/` prefix, and exits 3 on incomplete media coverage. The runbook
+  builds local paths only from validated ids, and the import re-checks the dump's trailer. _Enforced (main):_
+  `verifyBackup` in `cli/lib/commands.js`; `test/backup.test.ts` ("reports incomplete media coverage", "verifies the
+  index alone before any media is downloaded", "rejects index entries that name anything but originals/<id>"). _Gap:_
+  comparing `manifestSha256` is a manual step of the restore runbook (DATA-8).
 - **DATA-8: a restore has selected authority.** Restore uses a manifest the operator selected by digest, checks schema
   version, domain and every referenced component before use, and before leaving maintenance invalidates OAuth grants
-  restored from the checkpoint and reconciles suspension and admin state. _Planned (restore):_ a restore is the
-  runbook in `docs/backup.md`: the operator compares the manifest's digest by hand (DATA-10), and the import requires an
-  empty Store of the same schema (DATA-3). Nothing yet invalidates the OAuth grants a restored dump brings back or
-  reconciles suspension and admin state before publication.
+  restored from the checkpoint and reconciles suspension and admin state. _Planned (restore):_ a restore is the runbook
+  in `docs/backup.md`: the operator compares the manifest's digest by hand (DATA-10), and the import requires an empty
+  Store of the same schema (DATA-3). Nothing yet invalidates restored OAuth grants or reconciles suspension and admin
+  state before publication.
 - **DATA-11: the conversion runs on the operator's machine and never writes the source.** `kopje-admin convert` and
   `verify-conversion` read export files only and make no network request; bridging the legacy schema runs the canonical
-  migrations on a local copy, never on the legacy D1. Nothing from the export runs as written: a strict grammar accepts
-  only validated `CREATE TABLE` (never `AS SELECT`; its default, check and generated expressions must equal the
-  canonical ones before it runs, in an empty scratch database; bookkeeping tables never get the export's DDL),
-  `INSERT ... VALUES` of literal values, decoded within nesting and size bounds and bound, and D1's
-  `DELETE FROM sqlite_sequence` reset, exactly so, once, before that table's rows, which runs nowhere; any other
-  statement, `INSERT ... SELECT` or function in `VALUES` stops with a fixed code. Columns are compared by name; the only
-  variance accepted is a column nullable in the export where the canonical one is `NOT NULL`, and then a `NULL` in it
-  stops the load (`null-in-not-null-column`); rows always go into the canonical schema by column name.
-  Outputs are created exclusively under temporary names with mode 0600 and published with `link(2)`, so no existing
-  file or symbolic link is followed or reused. _Enforced (main):_
+  migrations on a local copy, never on the legacy D1. Outputs are created exclusively under temporary names with mode
+  0600 and published with `link(2)`, so no existing file or symbolic link is followed or reused. _Enforced (main):_
   `cli/lib/cutover/sql-script.js`, `cli/lib/cutover/legacy-load.js`, `cli/lib/cutover/run.js`;
   `test-node/cutover-safety.test.ts` ("the export grammar", "outputs"), `test-node/cutover-load.test.ts`.
+- Nothing from the export runs as written. A strict grammar accepts only `CREATE TABLE` whose default, check and
+  generated expressions equal the canonical ones (never `AS SELECT`; bookkeeping tables never get the export's DDL),
+  `INSERT ... VALUES` of literal values decoded within nesting and size bounds and bound, and D1's one `DELETE FROM
+      sqlite_sequence` reset, exactly so, before that table's rows, which runs nowhere. Any other statement stops with a
+  fixed code.
+- Columns are compared by name, and rows go into the canonical schema by name. The one variance accepted is a column
+  nullable in the export where the canonical one is `NOT NULL`; a `NULL` in it stops the load
+  (`null-in-not-null-column`).
 - **DATA-12: a conversion is verified independently, record by record.** The expected records come from the legacy data
   by a code path that shares no mapping with the converter (`verify-expect.js`), with audiences from the addressing
   captured before the bridge; the actual records come from a Kopje dump, the converted one or one taken from the Store
-  after the import (`verify-actual.js`). Records are compared as exact values keyed by AP URIs: content, source, raw,
-  edits, attachments, profiles, keys, recipients per status, reply links, remote proxy aliases, the notification
-  counter, relationships with their preferences, list policies, settings and client scopes. Missing content, content
-  rewritten to the same length, a dropped relationship, a removed or added recipient, a widened visibility, a dropped
-  reply link and any count difference FAIL, as does HTML cut by the sanitizer unless accepted. The sanitizer the two
-  sides share is pinned by a hand-written expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the
-  check fails on damage") , `test-node/cutover-safety.test.ts` ("HTML is never cut silently"),
-  `test/cutover-import.test.ts` .
+  after the import (`verify-actual.js`). Records are compared as exact values keyed by AP URIs. Any missing, changed or
+  extra record, count or recipient FAILs, as does a widened visibility or HTML cut by the sanitizer unless accepted; the
+  shared sanitizer is pinned by a hand-written expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the
+  check fails on damage"), `test-node/cutover-safety.test.ts` ("HTML is never cut silently"),
+  `test/cutover-import.test.ts`.
 - **DATA-13: conversion reports carry aggregates only, on failure too.** What the commands print and the manifest holds
   are counts, fixed codes and messages, SHA-256 digests and table checksums; never rows, keys, emails, URIs, the domain
   (only its digest) or KEK values, which the CLI also redacts. An untrusted name (a table, an object type) appears only
   as a digest prefix, and a parser or database error only as its class. _Enforced (main):_
-  `test-node/cutover-safety.test.ts` ("failure reports carry codes, counts and digests only") ,
+  `test-node/cutover-safety.test.ts` ("failure reports carry codes, counts and digests only"),
   `test-node/cutover-convert.test.ts` ("runs from the real CLI under Node").
-- **DATA-16: cutover fingerprints and preflight reports are aggregate or configuration only.** A fingerprint holds,
-  per table of an export, the row count and a SHA-256 over its rows' hashes, plus the notification counter;
-  `fingerprint compare` prints table names, counts and the changed tables. `cutover-preflight` prints binding names,
-  resource identifiers, variable names and types and the writers it sees, never a secret value (the API does not return
-  them, and a value in the file is not read) and no instance data but the public `DOMAIN`. `maintenance-worker` reports
-  counts, KEK candidate names and digests. _Enforced (main):_ `cli/lib/cutover/fingerprint.js`,
-  `cli/lib/cutover/preflight.js`, `cli/lib/cutover/maintenance.js`; `test-node/cutover-fingerprint.test.ts` ("holds
-  table names, counts and digests only (DATA-16)", "through the real CLI"), `test-node/cutover-maintenance.test.ts`
-  ("reports aggregates", "finds the resources from the bindings").
-- **DATA-17: the move out of Cloudflare Images keeps its token and the originals private.** `kopje-admin
-  images-export` reads the Images API token from the environment only (`CF_IMAGES_TOKEN`; the CLI takes no token
-  argument), sends it only to the Images API and never with a redirect, adds it to the CLI's redaction list, and
-  writes it to no file; what it prints is counts. The originals it downloads, and the copies `convert --images` writes
-  for R2, may carry EXIF and location data: they are created with mode 0600 like the dump, go only to
-  `originals/<media id>` in R2, which no route serves (MEDIA-2), and are served only through Kopje's re-encoding
-  (MEDIA-3). Each is checked by its signature against the upload path's types and limits before it is recorded, and
-  against its SHA-256 before it is copied. Each media row the converter makes has a file token of its own,
-  HMAC-SHA256 under a per-image secret that only `images.json` holds, so a token cannot be derived from the public
-  URIs and image ids, and the per-row sweep never deletes the files of another row showing the same image. _Enforced
-  (main):_ `cli/lib/cutover/images-export.js`, `cli/lib/main.js`; `test-node/cutover-images.test.ts` ("uses the Images
-  API with the token when given an account id", "runs from the CLI with the token from the environment only, and never
-  prints it", "marks a 404, a wrong type, an oversized file and too many pixels missing"),
-  `test/cutover-images-lifecycle.test.ts`.
+- **DATA-16: cutover fingerprints and preflight reports are aggregate or configuration only.** A fingerprint holds, per
+  table of an export, the row count and a SHA-256 over its rows' hashes, plus the notification counter; `fingerprint
+    compare` prints table names, counts and the changed tables. `cutover-preflight` prints binding names, resource
+  identifiers, variable names and types and the writers it sees, never a secret value and no instance data but the
+  public `DOMAIN`. `maintenance-worker` reports counts, KEK candidate names and digests. _Enforced (main):_
+  `cli/lib/cutover/fingerprint.js`, `cli/lib/cutover/preflight.js`, `cli/lib/cutover/maintenance.js`;
+  `test-node/cutover-fingerprint.test.ts` ("holds table names, counts and digests only (DATA-16)", "through the real
+  CLI"), `test-node/cutover-maintenance.test.ts` ("reports aggregates", "finds the resources from the bindings").
+- **DATA-17: the move out of Cloudflare Images keeps its token and the originals private.** `kopje-admin images-export`
+  reads the Images API token from `CF_IMAGES_TOKEN` only, sends it only to the Images API and never with a redirect,
+  redacts it, writes it to no file, and prints counts. The originals it downloads, and the copies `convert --images`
+  writes, may carry EXIF and location data: they are created with mode 0600, go only to `originals/<media id>` in R2,
+  which no route serves (MEDIA-2), and are served only re-encoded (MEDIA-3). Each is checked against the upload path's
+  types and limits before it is recorded, and against its SHA-256 before it is copied. _Enforced (main):_
+  `cli/lib/cutover/images-export.js`, `cli/lib/main.js`; `test-node/cutover-images.test.ts` ("uses the Images API with
+  the token when given an account id", "runs from the CLI with the token from the environment only, and never prints
+  it", "marks a 404, a wrong type, an oversized file and too many pixels missing").
+- Each converted media row has a file token of its own, HMAC-SHA256 under a per-image secret only `images.json`
+  holds, so a token cannot be derived from public URIs and image ids, and the per-row sweep never deletes another
+  row's files of the same image. _Enforced (main):_ `test/cutover-images-lifecycle.test.ts`.
 - **DATA-14: legacy keys are carried over as bytes, under one KEK.** Wrapped private keys, salts and public keys move
   unchanged (DATA-1; no re-wrapping, the owner's decision). The converter stops unless one KEK candidate (empty,
   `userKEK`, `USER_KEY`) unwraps every local key and verifies against its public key, reports which candidate by name,
-  and flags an empty KEK. _Enforced (main):_ `cli/lib/cutover/kek.js`;
+  and flags an empty KEK; `USER_KEK` starts as that KEK. _Enforced (main):_ `cli/lib/cutover/kek.js`;
   `test-node/cutover-convert.test.ts` ("checks that one KEK candidate unwraps every key", "keeps wrapped keys byte for
-  byte"). `USER_KEK` starts as the KEK the converter named. After publication the operator moves the keys to a new KEK
-  with `kopje-admin keys rewrap` (docs/setup.md, "Rotating the KEK"): the same key pairs, nothing announced to other
-  servers. Each key that `USER_KEK_PREVIOUS` (unset: the empty KEK) unwraps and that verifies against its stored public
-  key is wrapped again in the Worker under `USER_KEK` with a fresh salt, checked again, and written by the Store only
-  over the exact bytes that were read; a key already under `USER_KEK` is left alone, so a rerun is a no-op, and any
-  other key is reported by owner with a fixed reason and left unchanged. The Store reads bounded pages and checks the
-  Access admin where it writes; the response carries counts, owners and reason codes only (DATA-1, DATA-5). It
-  refuses an empty `USER_KEK` and one equal to the previous KEK. There is no fallback in the keyring, so keys under the
-  previous KEK cannot sign until the rewrap has run (deliveries retry; the procedure holds them with
-  `MAINTENANCE=readonly`). _Enforced (main):_ `src/app/key-rewrap.ts`, `src/domain/actors.ts`
-  (`listRewrapKeys`, `rewrapLocalKey`), `cli/lib/main.js`; `test/key-rewrap.test.ts`. Backups, dumps and
-  cutover exports made before the rewrap still hold the keys under the previous KEK; the operator deletes them or
-  accepts that (accepted risk below). A rewrap keeps the key pairs, so a signed `Delete` recorded but not yet
-  delivered (VIS-3, VIS-28) still verifies after it, and in a Store restored from a dump, which carries the pairs too.
-  Kopje has no key-pair rotation; one that is added must drop or sign again the signed `Delete`s still to be sent,
-  which receivers relaying them would otherwise refuse under the new key. Until the rewrap has run, a DELETE of a
-  public or unlisted status by an account whose key is under the previous KEK answers 503 (the procedure's
-  `MAINTENANCE=readonly` refuses it first).
-- **DATA-15: the cutover never widens an audience.** A converted status is visible to exactly whom legacy Wildebeest let
-  read it (its `isVisible`), from the object's own `to`/`cc` and its stored author's followers collection as exported,
+  byte").
+- After publication `kopje-admin keys rewrap` moves the keys to a new KEK (`docs/setup.md`, "Rotating the KEK"),
+  keeping the key pairs. Each key `USER_KEK_PREVIOUS` (unset: the empty KEK) unwraps and that verifies is wrapped
+  again under `USER_KEK` with a fresh salt, checked again, and written only over the exact bytes read. A key already
+  under `USER_KEK` is left alone, so a rerun is a no-op; any other is reported by owner with a fixed reason. The Store
+  checks the Access admin where it writes, the response carries counts, owners and reason codes only (DATA-5), and an
+  empty `USER_KEK` or one equal to the previous is refused. _Enforced (main):_ `src/app/key-rewrap.ts`,
+  `src/domain/actors.ts`, `cli/lib/main.js`; `test/key-rewrap.test.ts`.
+- The keyring has no fallback, so a key under the previous KEK cannot sign until the rewrap has run: deliveries
+  retry, and a DELETE of a public or unlisted status by its account answers 503 (the procedure's
+  `MAINTENANCE=readonly` refuses it first). Copies made before the rewrap keep the previous KEK (Accepted risks).
+  Since a rewrap keeps the pairs, a signed `Delete` not yet delivered (VIS-3, VIS-28) still verifies after it, and in
+  a restored Store; a key-pair rotation, which Kopje lacks, would have to drop or re-sign those.
+- **DATA-15: the cutover never widens an audience.** A converted status is visible to exactly whom legacy Wildebeest
+  let read it (its `isVisible`), from the object's own `to`/`cc` and its author's followers collection as exported,
   never from values a bridge migration filled in or rewrote (0002 and 0016 for outbox addressing, 0021 for the author).
-  Addresses follow legacy's `getApId`, the author's followers value is compared as legacy spells it (stopping where a
-  normalized comparison would decide otherwise), and an address legacy could not read stops the conversion. A direct
-  status's recipients are exactly the known accounts in its `to`; a followers-only status gets no recipient rows, so
-  only an accepted follow, checked when it is read, grants access, as in legacy; a Mention tag or `cc` entry outside
-  these sets is no recipient (counted, kept in `raw`). A non-public status whose author a bridge migration changed,
-  conflicting outbox addressing, and a boost with no exported audience stop the conversion instead of being guessed.
-  Legacy `/ap/o/<uuid>` aliases answer only for what VIS-4 serves: a remote proxy moves to a public original, an image
-  shows with a servable status. _Enforced (main):_ `cli/lib/cutover/convert.js`, `getLegacyObject` in
-  `src/domain/activities.ts`, `src/federation/routes.ts`; `test-node/cutover-audience.test.ts` ("the audience never
-  widens", "legacy address semantics (getApId), pinned by hand"), `test-node/cutover-convert.test.ts` ,
-  `test/cutover-import.test.ts` ("lets a follow, checked when read, decide who reads a migrated followers-only status",
-  "keeps legacy /ap/o aliases without showing more than their status").
+  _Enforced (main):_ `cli/lib/cutover/convert.js`; `test-node/cutover-audience.test.ts` ("the audience never widens",
+  "legacy address semantics (getApId), pinned by hand"), `test-node/cutover-convert.test.ts`.
+- Addresses follow legacy's `getApId`, and the followers value is compared as legacy spells it; an address legacy
+  could not read, a non-public status whose author a bridge migration changed, conflicting outbox addressing, and a
+  boost with no exported audience stop the conversion instead of being guessed. A direct status's recipients are
+  exactly the known accounts in its `to`; a followers-only status gets no recipient rows, so only an accepted follow,
+  checked when read, grants access; a Mention tag or `cc` entry outside these sets is no recipient (kept in `raw`).
+- Legacy `/ap/o/<uuid>` aliases answer only for what VIS-4 serves: a remote proxy moves to a public original, an
+  image shows with a servable status. _Enforced (main):_ `getLegacyObject` in `src/domain/activities.ts`,
+  `src/federation/routes.ts`; `test/cutover-import.test.ts` ("lets a follow, checked when read, decide who reads a
+  migrated followers-only status", "keeps legacy /ap/o aliases without showing more than their status").
 
 ### Operations (OPS)
 
