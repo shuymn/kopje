@@ -1,10 +1,16 @@
-import { accepted, type Exception } from "./mastodon-conformance.js";
+import { accepted, type Exception, open } from "./mastodon-conformance.js";
 
 // The routes Mastodon serves and Kopje does not route (test/mastodon-access.test.ts, "routes every route of Mastodon,
 // or lists why not"), keyed by 'METHOD /path' in the fixture's spelling. Each is a gap tracked by an issue (open) or a
 // decided deviation of docs/mastodon-deviations.md (accepted).
 
 export const UNROUTED: Record<string, Exception> = {
+  ...open(
+    1985,
+    "Mastodon 5.0's server checks (Sidekiq, Elasticsearch, schema, media privacy, rules, software version) are none " +
+      "Kopje runs, so it has no results to report",
+    "GET /api/v2/admin/server_checks",
+  ),
   // Served outside ROUTES by streamingRoutes (src/mastodon/streaming.ts), as a WebSocket only.
   ...accepted("MD-8", "GET /api/v1/streaming", "GET /api/v1/streaming/*any"),
   // Mastodon's web app API and FASP.

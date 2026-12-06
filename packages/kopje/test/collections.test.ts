@@ -21,7 +21,7 @@ import {
   COLLECTION_URL_BYTES,
   LOCAL_USERNAME_BYTES,
 } from "../src/platform/stored-bounds";
-import { type ApiHarness, bearer, seedAccount, sql } from "./api-helpers";
+import { type ApiHarness, bearer, json, seedAccount, sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { malformed } from "./collection-maxima";
 import { BUILD } from "./helpers";
@@ -32,8 +32,6 @@ import { block, community, remoteAccount, type User } from "./status-helpers";
 // the stored bounds, as Mastodon 4.7.5 answers them (design §6, PR 1).
 
 const T = "2026-10-11T00:00:00.000Z";
-const DEPRECATION = "@1781049600";
-const PREFIXES = ["/api/v1", "/api/v1_alpha"] as const;
 
 // The members of an answer the tests read: each route's own, and an error's.
 type Body = {
@@ -46,10 +44,7 @@ type Body = {
 type Answer = { status: number; body: Body; text: string; headers: Headers };
 
 async function call(h: ApiHarness, method: string, path: string, token?: string, body?: unknown): Promise<Answer> {
-  const init: RequestInit = {
-    method,
-    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  };
+  const init: RequestInit = body === undefined ? { method } : json(body, { method });
   const response = await h.request(path, token === undefined ? init : bearer(token, init));
   const text = await response.text();
   return {
@@ -86,8 +81,8 @@ async function world() {
 
 const VALID = { name: "c", sensitive: false, discoverable: true };
 
-async function create(h: ApiHarness, user: User, body: Record<string, unknown> = {}, prefix = "/api/v1") {
-  return call(h, "POST", `${prefix}/collections`, user.token, { ...VALID, ...body });
+async function create(h: ApiHarness, user: User, body: Record<string, unknown> = {}) {
+  return call(h, "POST", "/api/v1/collections", user.token, { ...VALID, ...body });
 }
 
 async function created(h: ApiHarness, user: User, body: Record<string, unknown> = {}): Promise<Collection> {
@@ -204,77 +199,108 @@ async function seedMany(
 }
 
 describe("collections: routes", () => {
-  it("serves the 20 routes in Mastodon's shapes, the alpha collections and items routes deprecated", async () => {
+  it("serves the 10 routes in Mastodon's shapes, none deprecated", async () => {
     const { h, alice, bob, carol } = await world();
-    for (const prefix of PREFIXES) {
-      const deprecated = prefix === "/api/v1_alpha" ? DEPRECATION : null;
-      const seen: [string, Answer, string | null][] = [];
-      const made = await create(h, alice, { account_ids: [bob.id] }, prefix);
-      seen.push(["create", made, deprecated]);
-      expect(Object.keys(made.body)).toEqual(["collection"]);
-      const id = made.body.collection.id;
-      const bobItem = made.body.collection.items[0]!.id;
-      const listed = await call(h, "GET", `${prefix}/accounts/${alice.id}/collections`);
-      seen.push(["list", listed, deprecated]);
-      expect(listed.body.collections.map((c: { id: string }) => c.id)).toContain(id);
-      const shown = await call(h, "GET", `${prefix}/collections/${id}`, bob.token);
-      seen.push(["show", shown, deprecated]);
-      expect(Object.keys(shown.body)).toEqual(["collection", "accounts"]);
-      expect(shown.body.accounts.map((a: { id: string }) => a.id)).toEqual([alice.id, bob.id]);
-      for (const method of ["PATCH", "PUT"]) {
-        const updated = await call(h, method, `${prefix}/collections/${id}`, alice.token, { name: method });
-        seen.push([method, updated, deprecated]);
-        expect(updated.body.collection.name).toBe(method);
-      }
-      const added = await call(h, "POST", `${prefix}/collections/${id}/items`, alice.token, { account_id: carol.id });
-      seen.push(["add", added, deprecated]);
-      expect(Object.keys(added.body)).toEqual(["collection_item"]);
-      expect(added.body.collection_item).toEqual({
-        id: expect.any(String),
-        state: "accepted",
-        created_at: new Date(NOW).toISOString(),
-        account_id: carol.id,
-      });
-      const inCollections = await call(h, "GET", `${prefix}/accounts/${carol.id}/in_collections`, carol.token);
-      seen.push(["in_collections", inCollections, null]);
-      expect(inCollections.body.collections.map((c: { id: string }) => c.id)).toContain(id);
-      // No user: require_user!'s 422; another account: 403; neither deprecated.
-      const anonymous = await call(h, "GET", `${prefix}/accounts/${carol.id}/in_collections`);
-      expect([anonymous.status, anonymous.body]).toEqual([
-        422,
-        { error: "This method requires an authenticated user" },
-      ]);
-      seen.push(["in_collections without a user", anonymous, null]);
-      const other = await call(h, "GET", `${prefix}/accounts/${carol.id}/in_collections`, alice.token);
-      expect([other.status, other.body]).toEqual([403, { error: "This action is not allowed" }]);
-      seen.push(["another's in_collections", other, null]);
-      const revoked = await call(
-        h,
-        "POST",
-        `${prefix}/collections/${id}/items/${added.body.collection_item.id}/revoke`,
-        carol.token,
-      );
-      seen.push(["revoke", revoked, deprecated]);
-      const removed = await call(h, "DELETE", `${prefix}/collections/${id}/items/${bobItem}`, alice.token);
-      seen.push(["remove", removed, deprecated]);
-      // The header is on error answers too: it is set before the token is read.
-      const refused = await call(h, "DELETE", `${prefix}/collections/${id}`, "not-a-token");
-      expect(refused.status).toBe(401);
-      seen.push(["401", refused, deprecated]);
-      const deleted = await call(h, "DELETE", `${prefix}/collections/${id}`, alice.token);
-      seen.push(["delete", deleted, deprecated]);
-      for (const [name, answer] of [
-        ["revoke", revoked],
-        ["remove", removed],
-        ["delete", deleted],
-      ] as const) {
-        expect([name, answer.status, answer.text]).toEqual([name, 200, ""]);
-      }
-      expect(seen.map(([name, answer]) => [name, answer.headers.get("deprecation")])).toEqual(
-        seen.map(([name, , header]) => [name, header]),
-      );
-      expect(await count(h, "collections")).toBe(0);
+    const seen: [string, Answer][] = [];
+    const made = await create(h, alice, { account_ids: [bob.id] });
+    seen.push(["create", made]);
+    expect(Object.keys(made.body)).toEqual(["collection"]);
+    const id = made.body.collection.id;
+    const bobItem = made.body.collection.items[0]!.id;
+    const listed = await call(h, "GET", `/api/v1/accounts/${alice.id}/collections`);
+    seen.push(["list", listed]);
+    expect(listed.body.collections.map((c: { id: string }) => c.id)).toContain(id);
+    const shown = await call(h, "GET", `/api/v1/collections/${id}`, bob.token);
+    seen.push(["show", shown]);
+    expect(Object.keys(shown.body)).toEqual(["collection", "accounts"]);
+    expect(shown.body.accounts.map((a: { id: string }) => a.id)).toEqual([alice.id, bob.id]);
+    for (const method of ["PATCH", "PUT"]) {
+      const updated = await call(h, method, `/api/v1/collections/${id}`, alice.token, { name: method });
+      seen.push([method, updated]);
+      expect(updated.body.collection.name).toBe(method);
     }
+    const added = await call(h, "POST", `/api/v1/collections/${id}/items`, alice.token, { account_id: carol.id });
+    seen.push(["add", added]);
+    expect(Object.keys(added.body)).toEqual(["collection_item"]);
+    expect(added.body.collection_item).toEqual({
+      id: expect.any(String),
+      state: "accepted",
+      created_at: new Date(NOW).toISOString(),
+      account_id: carol.id,
+    });
+    const inCollections = await call(h, "GET", `/api/v1/accounts/${carol.id}/in_collections`, carol.token);
+    seen.push(["in_collections", inCollections]);
+    expect(inCollections.body.collections.map((c: { id: string }) => c.id)).toContain(id);
+    // No user: require_user!'s 422; another account: 403.
+    const anonymous = await call(h, "GET", `/api/v1/accounts/${carol.id}/in_collections`);
+    expect([anonymous.status, anonymous.body]).toEqual([422, { error: "This method requires an authenticated user" }]);
+    seen.push(["in_collections without a user", anonymous]);
+    const other = await call(h, "GET", `/api/v1/accounts/${carol.id}/in_collections`, alice.token);
+    expect([other.status, other.body]).toEqual([403, { error: "This action is not allowed" }]);
+    seen.push(["another's in_collections", other]);
+    const revoked = await call(
+      h,
+      "POST",
+      `/api/v1/collections/${id}/items/${added.body.collection_item.id}/revoke`,
+      carol.token,
+    );
+    seen.push(["revoke", revoked]);
+    const removed = await call(h, "DELETE", `/api/v1/collections/${id}/items/${bobItem}`, alice.token);
+    seen.push(["remove", removed]);
+    const refused = await call(h, "DELETE", `/api/v1/collections/${id}`, "not-a-token");
+    expect(refused.status).toBe(401);
+    seen.push(["401", refused]);
+    const deleted = await call(h, "DELETE", `/api/v1/collections/${id}`, alice.token);
+    seen.push(["delete", deleted]);
+    for (const [name, answer] of [
+      ["revoke", revoked],
+      ["remove", removed],
+      ["delete", deleted],
+    ] as const) {
+      expect([name, answer.status, answer.text]).toEqual([name, 200, ""]);
+    }
+    // Mastodon 5.0 removed the /api/v1_alpha copies, the only ones it deprecated.
+    expect(seen.map(([name, answer]) => [name, answer.headers.get("deprecation")])).toEqual(
+      seen.map(([name]) => [name, null]),
+    );
+    expect(await count(h, "collections")).toBe(0);
+  });
+
+  // Mastodon 5.0 removed the /api/v1_alpha collection routes (mastodon#41870): requests the /api/v1 routes answer
+  // 200, sent there first, are not found and change nothing.
+  it("answers 404 under /api/v1_alpha to requests /api/v1 serves", async () => {
+    const { h, alice, bob, carol } = await world();
+    const collection = await created(h, alice, { account_ids: [bob.id, carol.id] });
+    const id = collection.id;
+    const [bobItem, carolItem] = collection.items.map((item) => item.id);
+    // In an order in which each succeeds under /api/v1.
+    const requests: [string, string, string | undefined, unknown][] = [
+      ["GET", `/accounts/${alice.id}/collections`, undefined, undefined],
+      ["GET", `/accounts/${bob.id}/in_collections`, bob.token, undefined],
+      ["POST", "/collections", alice.token, VALID],
+      ["GET", `/collections/${id}`, bob.token, undefined],
+      ["PATCH", `/collections/${id}`, alice.token, { name: "patched" }],
+      ["PUT", `/collections/${id}`, alice.token, { name: "put" }],
+      ["POST", `/collections/${id}/items/${bobItem}/revoke`, bob.token, undefined],
+      ["DELETE", `/collections/${id}/items/${carolItem}`, alice.token, undefined],
+      ["POST", `/collections/${id}/items`, alice.token, { account_id: carol.id }],
+      ["DELETE", `/collections/${id}`, alice.token, undefined],
+    ];
+    const run = async (prefix: string) => {
+      const out: [string, number][] = [];
+      for (const [method, path, token, body] of requests) {
+        out.push([`${method} ${path}`, (await call(h, method, `${prefix}${path}`, token, body)).status]);
+      }
+      return out;
+    };
+    expect(await run("/api/v1_alpha")).toEqual(requests.map(([method, path]) => [`${method} ${path}`, 404]));
+    const after = await call(h, "GET", `/api/v1/collections/${id}`, bob.token);
+    expect([after.body.collection.name, after.body.accounts.map((a) => a.id)]).toEqual([
+      collection.name,
+      [alice.id, bob.id, carol.id],
+    ]);
+    expect(await count(h, "collections")).toBe(1);
+    expect(await run("/api/v1")).toEqual(requests.map(([method, path]) => [`${method} ${path}`, 200]));
   });
 
   // WEB-7: CollectionsController#index and #show, and InCollectionsController#index, run cache_if_unauthenticated!
@@ -284,36 +310,34 @@ describe("collections: routes", () => {
     const { h, alice, bob } = await world();
     const PUBLIC = "max-age=15, public, stale-while-revalidate=30, stale-if-error=86400";
     const PRIVATE = "private, no-store";
-    for (const prefix of PREFIXES) {
-      const made = await create(h, alice, { account_ids: [bob.id] }, prefix);
-      const id = made.body.collection.id;
-      const missing = "900000000000000000";
-      const seen: [string, Answer][] = [
-        ["create", made],
-        ["show", await call(h, "GET", `${prefix}/collections/${id}`)],
-        ["list", await call(h, "GET", `${prefix}/accounts/${alice.id}/collections`)],
-        ["show, signed in", await call(h, "GET", `${prefix}/collections/${id}`, bob.token)],
-        ["list, signed in", await call(h, "GET", `${prefix}/accounts/${alice.id}/collections`, bob.token)],
-        ["show, not found", await call(h, "GET", `${prefix}/collections/${missing}`)],
-        ["in_collections, no user", await call(h, "GET", `${prefix}/accounts/${bob.id}/in_collections`)],
-        ["in_collections", await call(h, "GET", `${prefix}/accounts/${bob.id}/in_collections`, bob.token)],
-        ["update", await call(h, "PATCH", `${prefix}/collections/${id}`, alice.token, { name: "n" })],
-      ];
-      expect(seen.map(([name, answer]) => [name, answer.status, answer.headers.get("cache-control")])).toEqual([
-        ["create", 200, PRIVATE],
-        ["show", 200, PUBLIC],
-        ["list", 200, PUBLIC],
-        ["show, signed in", 200, PRIVATE],
-        ["list, signed in", 200, PRIVATE],
-        ["show, not found", 404, PRIVATE],
-        ["in_collections, no user", 422, PRIVATE],
-        ["in_collections", 200, PRIVATE],
-        ["update", 200, PRIVATE],
-      ]);
-      expect(seen.map(([name, answer]) => [name, answer.headers.get("vary")])).toEqual(
-        seen.map(([name]) => [name, "Authorization"]),
-      );
-    }
+    const made = await create(h, alice, { account_ids: [bob.id] });
+    const id = made.body.collection.id;
+    const missing = "900000000000000000";
+    const seen: [string, Answer][] = [
+      ["create", made],
+      ["show", await call(h, "GET", `/api/v1/collections/${id}`)],
+      ["list", await call(h, "GET", `/api/v1/accounts/${alice.id}/collections`)],
+      ["show, signed in", await call(h, "GET", `/api/v1/collections/${id}`, bob.token)],
+      ["list, signed in", await call(h, "GET", `/api/v1/accounts/${alice.id}/collections`, bob.token)],
+      ["show, not found", await call(h, "GET", `/api/v1/collections/${missing}`)],
+      ["in_collections, no user", await call(h, "GET", `/api/v1/accounts/${bob.id}/in_collections`)],
+      ["in_collections", await call(h, "GET", `/api/v1/accounts/${bob.id}/in_collections`, bob.token)],
+      ["update", await call(h, "PATCH", `/api/v1/collections/${id}`, alice.token, { name: "n" })],
+    ];
+    expect(seen.map(([name, answer]) => [name, answer.status, answer.headers.get("cache-control")])).toEqual([
+      ["create", 200, PRIVATE],
+      ["show", 200, PUBLIC],
+      ["list", 200, PUBLIC],
+      ["show, signed in", 200, PRIVATE],
+      ["list, signed in", 200, PRIVATE],
+      ["show, not found", 404, PRIVATE],
+      ["in_collections, no user", 422, PRIVATE],
+      ["in_collections", 200, PRIVATE],
+      ["update", 200, PRIVATE],
+    ]);
+    expect(seen.map(([name, answer]) => [name, answer.headers.get("vary")])).toEqual(
+      seen.map(([name]) => [name, "Authorization"]),
+    );
   });
 
   it("presents a collection as REST::CollectionSerializer, its tag shallow", async () => {
@@ -672,8 +696,8 @@ describe("collections: paging", () => {
     for (let i = 0; i < 12; i++) {
       await seedCollection(h, alice.id, i);
     }
-    const page = async (query: string, prefix = "/api/v1") => {
-      const answer = await call(h, "GET", `${prefix}/accounts/${alice.id}/collections${query}`, bob.token);
+    const page = async (query: string) => {
+      const answer = await call(h, "GET", `/api/v1/accounts/${alice.id}/collections${query}`, bob.token);
       expect(answer.status).toBe(200);
       return {
         ids: answer.body.collections.map((c: { id: string }) => Number(BigInt(c.id) - 500000000000000000n)),
@@ -681,7 +705,7 @@ describe("collections: paging", () => {
       };
     };
     const at = (query: string) => `https://kopje.test/api/v1/accounts/${alice.id}/collections?${query}`;
-    expect(await page("?limit=5", "/api/v1_alpha")).toEqual({
+    expect(await page("?limit=5")).toEqual({
       ids: [11, 10, 9, 8, 7],
       link: `<${at("limit=5&offset=5")}>; rel="next"`,
     });
@@ -735,7 +759,7 @@ describe("collections: paging", () => {
       const next = /<([^>]*)>; rel="next"/.exec(answer.headers.get("link") ?? "")?.[1] ?? null;
       return { ids: body.collections.map((c) => c.id), next };
     };
-    const first = await read(`/api/v1_alpha/accounts/${carol.id}/in_collections?limit=40`);
+    const first = await read(`/api/v1/accounts/${carol.id}/in_collections?limit=40`);
     // readWindow(40) = 120 candidates, all hidden: an empty page that links on from the 120th.
     expect(first).toEqual({
       ids: [],
@@ -826,7 +850,7 @@ describe("collections: R45", () => {
 
   // Mastodon 4.7.7's set_account (Account.without_suspended, mastodon#41869): an unavailable owner's list is not found,
   // with no Link, while its collections are kept.
-  it("answers 404 for the list of an owner that becomes unavailable, under both prefixes", async () => {
+  it("answers 404 for the list of an owner that becomes unavailable", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
     const owners = {
@@ -841,18 +865,16 @@ describe("collections: R45", () => {
       ),
     );
     const answers = async (owner: string) =>
-      Promise.all(
-        PREFIXES.flatMap((prefix) => [
-          call(h, "GET", `${prefix}/accounts/${owner}/collections`),
-          call(h, "GET", `${prefix}/accounts/${owner}/collections?offset=1`),
-        ]),
-      );
+      Promise.all([
+        call(h, "GET", `/api/v1/accounts/${owner}/collections`),
+        call(h, "GET", `/api/v1/accounts/${owner}/collections?offset=1`),
+      ]);
     // Listed while available, and an offset links back.
     for (const [name, owner] of Object.entries(owners)) {
       for (const [i, answer] of (await answers(owner)).entries()) {
         expect(answer.status, `${name} ${i}`).toBe(200);
-        expect(answer.body.collections.map((c) => c.id)).toEqual(i % 2 === 0 ? [listed[name]] : []);
-        expect(answer.headers.get("link")?.includes('rel="prev"') ?? false).toBe(i % 2 === 1);
+        expect(answer.body.collections.map((c) => c.id)).toEqual(i === 0 ? [listed[name]] : []);
+        expect(answer.headers.get("link")?.includes('rel="prev"') ?? false).toBe(i === 1);
       }
     }
     await sql(h.store, "UPDATE local_accounts SET suspended_at = ? WHERE account_id = ?", T, owners.local);
@@ -868,15 +890,13 @@ describe("collections: R45", () => {
       T,
     );
     await sql(h.store, "UPDATE accounts SET deleted_at = ? WHERE id = ?", T, owners.deleted);
-    // Every owner, every prefix, with and without an offset: one comparison, so each case shows in a failure.
+    // Every owner, with and without an offset: one comparison, so each case shows in a failure.
     const after: Record<string, unknown[][]> = {};
     for (const [name, owner] of Object.entries(owners)) {
       after[name] = (await answers(owner)).map((a) => [a.status, a.text, a.headers.get("link")]);
     }
     const notFound = [404, '{"error":"Record not found"}', null];
-    expect(after).toEqual(
-      Object.fromEntries(Object.keys(owners).map((name) => [name, PREFIXES.flatMap(() => [notFound, notFound])])),
-    );
+    expect(after).toEqual(Object.fromEntries(Object.keys(owners).map((name) => [name, [notFound, notFound]])));
     expect(await count(h, "collections")).toBe(4);
   });
 

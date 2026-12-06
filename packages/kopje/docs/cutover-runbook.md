@@ -575,7 +575,9 @@ them, and a later cutover cannot replay them. Everything below runs through Acce
   to a legacy local account from the maintenance worker's snapshot, never one named only by the request. One that fails
   for good (`unverified`), or addresses no legacy account and no `--fallback <username>` is given (`noRecipient`), is
   kept: inspect with `kopje-admin sql "SELECT spool_id, spooled_at FROM inbound_spool"`, then
-  `kopje-admin cutover discard-kept --yes` once decided.
+  `kopje-admin cutover discard-kept --yes` once decided. The drain fetches keys unsigned, so a Mastodon 5.0 server in
+  its default `actors` mode answers its key fetch 401, which counts as failing for good: its requests are kept as
+  `unverified`, legitimate ones included, until the drain signs its fetches (#1988). Decide them as above.
 - **As Kopje would read it.** A request without the ActivityStreams context, a string id, a type or an actor is kept
   (`unverified`): Kopje's inbox would ignore it, so the legacy instance does not get it either.
 - **Fail closed.** A Queue backlog that cannot be read stops the drain (`metrics-unavailable`); a key that cannot be

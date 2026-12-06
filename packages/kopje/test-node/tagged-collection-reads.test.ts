@@ -73,8 +73,7 @@ const BUILT = {
   "src/federation/routes.ts COLLECTION_ROUTE": 1,
   "src/platform/collection-address.ts DOCUMENT_PATH": 1,
   "src/federation/routes.ts FEDERATION_GET_ROUTES": 2,
-  "src/mastodon/routes.ts collectionRoutes": 9,
-  "src/mastodon/routes.ts DEPRECATED_ROUTES": 9,
+  "src/mastodon/routes.ts ROUTES": 9,
   "src/mastodon/collections.ts accountCollections": 1,
   // An actor's featured and tags collections, which are not a collection of #1589.
   "src/federation/federation.ts createKopjeFederation": 2,

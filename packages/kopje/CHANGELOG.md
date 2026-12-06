@@ -33,13 +33,19 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
 - A relayed LD-signed `Delete` whose embedded object has the `Delete`'s own id is not proven, as in Mastodon 4.7.7, and
   is not applied. The author's own `Delete` of that shape still applies and is forwarded.
 - A profile's `Update(Person)` defines `featuredCollections` in its context, as Mastodon's from 4.6.12 and 4.7.6 does.
-- Kopje follows the client API as Mastodon v4.7.7 serves it, the reference release
+- Kopje follows the client API as Mastodon v5.0.0 serves it, the reference release
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md)); it followed v4.7.5.
 - A forwarded LD-signed `Delete` whose `@context` leaves one of its keys undefined is not proven, as in Mastodon 4.7.7.
 - `/api/v2/instance` gives `registrations.oauth` false and the OAuth authorization server metadata
   `prompt_values_supported` empty, the fields Mastodon 5.0 adds: Kopje has no sign-up and cannot ask for a new sign-in.
   `/oauth/authorize` with `prompt=login` or `prompt=create` answers as without it
   ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "OAuth").
+
+### Removed
+
+- The collection routes under `/api/v1_alpha` (`/api/v1_alpha/collections` and its items, and an account's
+  `collections` and `in_collections`) answer 404, as Mastodon 5.0 removed them; the same routes under `/api/v1` are
+  unchanged. `/api/v1_alpha/async_refreshes/:id` stays.
 
 ### Fixed
 
@@ -50,7 +56,7 @@ Each version says whether it changes the Store's schema (adds migrations) and wh
   forwarded ([docs/mastodon-deviations.md](docs/mastodon-deviations.md), "Forwarded deletes").
 - A remote account's profile field whose actor gives `attachment` as a single `PropertyValue` object, not an array, is
   checked for a verified link, as Mastodon 4.7.7 does (mastodon#41659).
-- `GET /api/v1/accounts/:id/collections` (also under `/api/v1_alpha`) answers 404 `Record not found` for an account
+- `GET /api/v1/accounts/:id/collections` answers 404 `Record not found` for an account
   that is suspended or covered by a suspend domain block, as Mastodon 4.7.7 does for a suspended account
   (mastodon#41869). It answered 200 with an empty list (#1968).
 - A local member's `FeatureAuthorization` (`/ap/users/:username/feature_authorizations/:id`) answers 404 to a request

@@ -6,12 +6,12 @@ import {
   remoteFieldLink,
   verifiableLink,
 } from "../src/domain/field-verification";
-import remote from "./fixtures/mastodon-4.7.7-remote-links.json";
-import fixture from "./fixtures/mastodon-4.7.7-verifiable.json";
+import remote from "./fixtures/mastodon-5.0.0-remote-links.json";
+import fixture from "./fixtures/mastodon-5.0.0-verifiable.json";
 
-// domain/field-verification.ts verifiableLink against Mastodon's Account::Field#verifiable? (v4.7.7, Addressable
-// 2.9.2). The fixture is hand-written from the Addressable source, not generated (its `method`): no Ruby with
-// Addressable 2.9.2 and idn-ruby was available. Kopje must never verify a value Mastodon would not.
+// domain/field-verification.ts verifiableLink against Mastodon's Account::Field#verifiable? (v5.0.0, Addressable
+// 2.10.0). The fixture is hand-written from the Addressable source and its cases run with the gems of Mastodon's
+// v5.0.0 image, not generated (its `method`). Kopje must never verify a value Mastodon would not.
 
 type Case = { value: string; verifiable: boolean; reason: string };
 const cases = (fixture as { cases: Case[] }).cases;
@@ -24,6 +24,7 @@ const NARROWER: Record<string, string> = {
   "https://x.test/%2F": "any % in the path refuses",
   "https://x.test/%C3%A9": "any % in the path refuses",
   "https://x.test/%FF": "any % in the path refuses",
+  "https://x.test/%CD%BE": "any % in the path refuses",
   "https://x.test/?q=a b": "printable ASCII only",
   "https://[::1]/": "LDH and underscore labels only (the sink refuses a literal IP too)",
   "https://0x7f.1/": "the WHATWG parser reads it as 127.0.0.1, another host",

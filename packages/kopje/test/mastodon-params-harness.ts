@@ -16,7 +16,7 @@ import {
 } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
-import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
+import mastodon from "./fixtures/mastodon-5.0.0-api-access.json";
 import { type Read, type ReadMethod, type RouteObservation, sameRoute } from "./mastodon-conformance";
 import { bytes, mediaForm, TestCodec } from "./media-helpers";
 import { newClient, VAPID } from "./push-helpers";
@@ -343,8 +343,8 @@ export async function observeRoute(
 // before the parameter.
 const PATH_IDS: [RegExp, (w: World) => string][] = [
   [/^\/api\/v1\/statuses$/, (w) => w.ids.status ?? ""],
-  [/^\/api\/v1(_alpha)?\/accounts$/, (w) => w.remote],
-  [/^\/api\/v1(_alpha)?\/collections$/, (w) => w.ids.collection ?? ""],
+  [/^\/api\/v1\/accounts$/, (w) => w.remote],
+  [/^\/api\/v1\/collections$/, (w) => w.ids.collection ?? ""],
   [/^\/api\/v1\/tags$/, () => "kopje"],
   [/^\/api\/v1\/timelines\/tag$/, () => "kopje"],
   [/^\/api\/v1\/featured_tags$/, (w) => w.ids.featuredTag ?? ""],

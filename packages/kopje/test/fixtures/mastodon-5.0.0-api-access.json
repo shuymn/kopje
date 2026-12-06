@@ -1,6 +1,6 @@
 {
-  "mastodon": "4.7.7",
-  "generatedBy": "(in packages/kopje) node scripts/mastodon-scopes.mjs <checkout of Mastodon v4.7.7>",
+  "mastodon": "5.0.0",
+  "generatedBy": "(in packages/kopje) node scripts/mastodon-scopes.mjs <checkout of Mastodon v5.0.0>",
   "note": [
     "Generated from config/routes.rb, app/controllers/api/** and the API controllers outside /api (/oauth/userinfo) by reading the Ruby source; do not edit by hand.",
     "token: required (doorkeeper_authorize!, require_user!, valid_doorkeeper_token?), optional (authorize_if_got_token!, or the controller reads the current user), none.",
@@ -61,182 +61,6 @@
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
-      "params": { "names": [], "unresolved": [] }
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1_alpha/accounts/:account_id/collections",
-      "controller": "api/v1/collections",
-      "action": "index",
-      "token": "optional",
-      "scopes": ["read", "read:collections"],
-      "user": false,
-      "unresolved": ["Pundit policy: authorize @account, :index_collections?; verify_authorized"],
-      "cache": { "public": "anonymous", "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": { "names": ["limit", "offset"], "unresolved": [] }
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1_alpha/accounts/:account_id/in_collections",
-      "controller": "api/v1/in_collections",
-      "action": "index",
-      "token": "required",
-      "scopes": ["read", "read:collections"],
-      "user": true,
-      "cache": { "public": "anonymous", "vary": "Authorization" },
-      "deprecation": { "date": null },
-      "params": { "names": ["limit", "offset"], "unresolved": [] }
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1_alpha/collections/:collection_id/items/:id/revoke",
-      "controller": "api/v1/collection_items",
-      "action": "revoke",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collection_items_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": { "names": [], "unresolved": [] }
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1_alpha/collections/:collection_id/items",
-      "controller": "api/v1/collection_items",
-      "action": "create",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collection_items_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": { "names": ["account_id"], "unresolved": [] }
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/v1_alpha/collections/:collection_id/items/:id",
-      "controller": "api/v1/collection_items",
-      "action": "destroy",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collection_items_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": { "names": [], "unresolved": [] }
-    },
-    {
-      "method": "POST",
-      "path": "/api/v1_alpha/collections",
-      "controller": "api/v1/collections",
-      "action": "create",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": {
-        "names": ["account_ids[]", "description", "discoverable", "language", "name", "sensitive", "tag_name"],
-        "unresolved": []
-      }
-    },
-    {
-      "method": "GET",
-      "path": "/api/v1_alpha/collections/:id",
-      "controller": "api/v1/collections",
-      "action": "show",
-      "token": "optional",
-      "scopes": ["read", "read:collections"],
-      "user": false,
-      "unresolved": ["Pundit policy: authorize @collection, :show?; verify_authorized"],
-      "cache": { "public": "anonymous", "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": { "names": [], "unresolved": [] }
-    },
-    {
-      "method": "PATCH",
-      "path": "/api/v1_alpha/collections/:id",
-      "controller": "api/v1/collections",
-      "action": "update",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": {
-        "names": ["description", "discoverable", "language", "name", "sensitive", "tag_name"],
-        "unresolved": []
-      }
-    },
-    {
-      "method": "PUT",
-      "path": "/api/v1_alpha/collections/:id",
-      "controller": "api/v1/collections",
-      "action": "update",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
-      "params": {
-        "names": ["description", "discoverable", "language", "name", "sensitive", "tag_name"],
-        "unresolved": []
-      }
-    },
-    {
-      "method": "DELETE",
-      "path": "/api/v1_alpha/collections/:id",
-      "controller": "api/v1/collections",
-      "action": "destroy",
-      "token": "required",
-      "scopes": ["write", "write:collections"],
-      "user": true,
-      "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
       "params": { "names": [], "unresolved": [] }
     },
     {
@@ -626,7 +450,19 @@
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
-      "params": { "names": ["limit", "max_id", "min_id", "since_id"], "unresolved": [] }
+      "params": {
+        "names": [
+          "exclude_direct",
+          "exclude_quotes",
+          "exclude_reblogs",
+          "exclude_replies",
+          "limit",
+          "max_id",
+          "min_id",
+          "since_id"
+        ],
+        "unresolved": []
+      }
     },
     {
       "method": "GET",
@@ -904,6 +740,7 @@
       "token": "required",
       "scopes": ["write", "write:favourites"],
       "user": true,
+      "guards": ["require_feature_enabled!"],
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
@@ -916,6 +753,7 @@
       "token": "required",
       "scopes": ["write", "write:favourites"],
       "user": true,
+      "guards": ["require_feature_enabled!"],
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
@@ -928,6 +766,7 @@
       "token": "required",
       "scopes": ["write", "write:favourites"],
       "user": true,
+      "guards": ["require_feature_enabled!"],
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
@@ -1924,10 +1763,11 @@
       "action": "show",
       "token": "required",
       "scopes": ["profile", "read", "read:accounts"],
-      "user": true,
+      "user": false,
+      "guards": ["require_potential_user!"],
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
-      "params": { "names": [], "unresolved": [] }
+      "params": { "names": ["allow_nonfunctional"], "unresolved": [] }
     },
     {
       "method": "PATCH",
@@ -2132,12 +1972,7 @@
       "user": false,
       "unresolved": ["Pundit policy: authorize @account, :index_collections?; verify_authorized"],
       "cache": { "public": "anonymous", "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": { "names": ["limit", "offset"], "unresolved": [] }
     },
     {
@@ -2162,7 +1997,7 @@
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
       "deprecation": { "date": null },
-      "params": { "names": ["languages[]", "notify", "reblogs"], "unresolved": [] }
+      "params": { "names": ["languages[]", "notify", "reblogs", "ref"], "unresolved": [] }
     },
     {
       "method": "POST",
@@ -2318,7 +2153,7 @@
       "user": false,
       "guards": ["require_client_credentials!"],
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": { "date": null },
+      "deprecation": { "date": "2026-10-01" },
       "params": {
         "names": [
           "agreement",
@@ -3673,12 +3508,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collection_items_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
     },
     {
@@ -3690,12 +3520,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collection_items_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": { "names": ["account_id"], "unresolved": [] }
     },
     {
@@ -3707,12 +3532,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collection_items_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
     },
     {
@@ -3724,12 +3544,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": {
         "names": ["account_ids[]", "description", "discoverable", "language", "name", "sensitive", "tag_name"],
         "unresolved": []
@@ -3745,12 +3560,7 @@
       "user": false,
       "unresolved": ["Pundit policy: authorize @collection, :show?; verify_authorized"],
       "cache": { "public": "anonymous", "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
     },
     {
@@ -3762,12 +3572,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": {
         "names": ["description", "discoverable", "language", "name", "sensitive", "tag_name"],
         "unresolved": []
@@ -3782,12 +3587,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": {
         "names": ["description", "discoverable", "language", "name", "sensitive", "tag_name"],
         "unresolved": []
@@ -3802,12 +3602,7 @@
       "scopes": ["write", "write:collections"],
       "user": true,
       "cache": { "public": null, "vary": "Authorization" },
-      "deprecation": {
-        "date": null,
-        "unresolved": [
-          "app/controllers/api/v1/collections_controller.rb: `deprecate_api '2026-06-10', if: :alpha_path?`"
-        ]
-      },
+      "deprecation": { "date": null },
       "params": { "names": [], "unresolved": [] }
     },
     {
@@ -4133,6 +3928,20 @@
         ],
         "unresolved": []
       }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/server_checks",
+      "controller": "api/v2/admin/server_checks",
+      "action": "index",
+      "token": "optional",
+      "scopes": ["admin:read"],
+      "user": false,
+      "guards": ["require_moderator_or_admin_permissions"],
+      "unresolved": ["Pundit policy: authorize [:admin, :server_check], :index?; verify_authorized"],
+      "cache": { "public": null, "vary": "Authorization" },
+      "deprecation": { "date": null },
+      "params": { "names": [], "unresolved": [] }
     },
     {
       "method": "GET",
@@ -4607,6 +4416,7 @@
         { "name": "show_media", "optional": false },
         { "name": "show_media_replies", "optional": false },
         { "name": "source", "optional": false },
+        { "name": "state", "optional": false },
         { "name": "statuses_count", "optional": false },
         { "name": "suspended", "optional": true },
         { "name": "uri", "optional": false },
@@ -4628,6 +4438,16 @@
         { "name": "privacy", "optional": false },
         { "name": "quote_policy", "optional": false },
         { "name": "sensitive", "optional": false }
+      ],
+      "unresolved": []
+    },
+    "REST::CredentialAccountSerializer#state": {
+      "fields": [
+        { "name": "approved", "optional": false },
+        { "name": "confirmed", "optional": false },
+        { "name": "error", "optional": false },
+        { "name": "error_code", "optional": false },
+        { "name": "functional", "optional": false }
       ],
       "unresolved": []
     },
@@ -4801,7 +4621,6 @@
         { "name": "redirect_uri", "optional": false },
         { "name": "redirect_uris", "optional": false },
         { "name": "scopes", "optional": false },
-        { "name": "vapid_key", "optional": false },
         { "name": "website", "optional": false }
       ],
       "unresolved": []
@@ -4816,7 +4635,6 @@
         { "name": "redirect_uri", "optional": false },
         { "name": "redirect_uris", "optional": false },
         { "name": "scopes", "optional": false },
-        { "name": "vapid_key", "optional": false },
         { "name": "website", "optional": false }
       ],
       "unresolved": []
@@ -4843,6 +4661,7 @@
         { "name": "mentions", "optional": false },
         { "name": "published_at", "optional": false },
         { "name": "reactions", "optional": false },
+        { "name": "reactions_allowed", "optional": false },
         { "name": "read", "optional": true },
         { "name": "starts_at", "optional": false },
         { "name": "statuses", "optional": false },

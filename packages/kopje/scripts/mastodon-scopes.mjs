@@ -1807,6 +1807,7 @@ const ENTITIES = [
   "REST::AccountSerializer::FieldSerializer",
   "REST::CredentialAccountSerializer",
   "REST::CredentialAccountSerializer#source",
+  "REST::CredentialAccountSerializer#state",
   "REST::StatusSerializer",
   "REST::MediaAttachmentSerializer",
   "REST::PollSerializer",

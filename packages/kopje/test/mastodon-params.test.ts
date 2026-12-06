@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ROUTES } from "../src/mastodon/routes";
 import { bearer, form, sql } from "./api-helpers";
 import { PNG_PLAIN } from "./fixtures/images";
-import mastodon from "./fixtures/mastodon-4.7.7-api-access.json";
+import mastodon from "./fixtures/mastodon-5.0.0-api-access.json";
 import { covers, paramFailures } from "./mastodon-conformance";
 import { PARAM_EXCEPTIONS, UNRESOLVED_PARAMS } from "./mastodon-params-exceptions";
 import {
@@ -157,42 +157,23 @@ const RECIPES: Record<string, Recipe> = {
       return { path: "/api/v1/timelines/link", params: { url } };
     },
   },
-  // Collections under both prefixes: a fresh slot for each create (the owner keeps only the world's collection), the
-  // owner's own memberships, and bob featured afresh by each add.
-  ...Object.fromEntries(
-    (["/api/v1", "/api/v1_alpha"] as const).flatMap((prefix): [string, Recipe][] => [
-      [
-        `POST ${prefix}/collections`,
-        {
-          baseline: async (w) => {
-            await sql(
-              w.h.store,
-              "DELETE FROM collections WHERE account_id = ? AND id <> ?",
-              w.owner.id,
-              w.ids.collection!,
-            );
-            return {
-              path: `${prefix}/collections`,
-              params: { name: fresh("c"), sensitive: "false", discoverable: "true" },
-            };
-          },
-        },
-      ],
-      [
-        `GET ${prefix}/accounts/:id/in_collections`,
-        { baseline: (w) => ({ path: `${prefix}/accounts/${w.owner.id}/in_collections` }) },
-      ],
-      [
-        `POST ${prefix}/collections/:id/items`,
-        {
-          baseline: async (w) => {
-            await sql(w.h.store, "DELETE FROM collection_items WHERE collection_id = ?", w.ids.collection!);
-            return { path: `${prefix}/collections/${w.ids.collection}/items`, params: { account_id: w.bob.id } };
-          },
-        },
-      ],
-    ]),
-  ),
+  // Collections: a fresh slot for each create (the owner keeps only the world's collection), the owner's own
+  // memberships, and bob featured afresh by each add.
+  "POST /api/v1/collections": {
+    baseline: async (w) => {
+      await sql(w.h.store, "DELETE FROM collections WHERE account_id = ? AND id <> ?", w.owner.id, w.ids.collection!);
+      return { path: "/api/v1/collections", params: { name: fresh("c"), sensitive: "false", discoverable: "true" } };
+    },
+  },
+  "GET /api/v1/accounts/:id/in_collections": {
+    baseline: (w) => ({ path: `/api/v1/accounts/${w.owner.id}/in_collections` }),
+  },
+  "POST /api/v1/collections/:id/items": {
+    baseline: async (w) => {
+      await sql(w.h.store, "DELETE FROM collection_items WHERE collection_id = ?", w.ids.collection!);
+      return { path: `/api/v1/collections/${w.ids.collection}/items`, params: { account_id: w.bob.id } };
+    },
+  },
   // Placeholders and features Kopje does not serve: the answer they give.
   "POST /api/v1/emails/confirmations": {
     status: { code: 403, reason: "no sign-ups (MD-1): no user was signed up through an app" },
@@ -257,7 +238,7 @@ describe(`request parameters match Mastodon v${mastodon.mastodon}`, () => {
     expect(observer.reads().some((read) => covers(read, "description"))).toBe(true);
   });
 
-  // Read by Mastodon 5.0 (#40803, #40226), which the 4.7.7 fixture does not name yet; neither changes Kopje's answer.
+  // Read by Mastodon 5.0 (#40803, #40226); neither changes Kopje's answer.
   it("reads verify_credentials' allow_nonfunctional and follow's ref", async () => {
     observer.clear();
     const verify = "/api/v1/accounts/verify_credentials?allow_nonfunctional=true";

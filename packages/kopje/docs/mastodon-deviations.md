@@ -5,20 +5,28 @@ Other documents point here rather than repeat the release.
 
 ## What Kopje follows
 
-- **Client API.** Kopje follows the client API as **Mastodon v4.7.7** serves it, the reference release, apart from the
+- **Client API.** Kopje follows the client API as **Mastodon v5.0.0** serves it, the reference release, apart from the
   departures below and the gaps open issues track. The claim is for that tag. A fix that a later patch of the reference
   series makes may be followed before the reference release moves; the entry or code comment that describes the fixed
   behaviour names that release. The conformance checks compare Kopje with the reference release's source: the routes and
   their access (`test/mastodon-access.test.ts`), the routes Mastodon serves that Kopje does not route (the same test),
   the request parameters each route reads (`test/mastodon-params.test.ts`), and the fields of the main entities
   (`test-node/mastodon-entities.test.ts`). Their fixtures carry the release in their names and their `mastodon` field,
-  and `test-node/mastodon-reference.test.ts` checks that they name the release this page does.
+  and `test-node/mastodon-reference.test.ts` checks that they name the release this page does. A route Mastodon serves
+  and Kopje leaves unrouted as a gap is listed in `UNROUTED` (`test/mastodon-routes-exceptions.ts`) with its issue:
+  `GET /api/v2/admin/server_checks` (v5.0.0) answers 404, since none of the checks Mastodon reports there (its job
+  queues, search, database schema, media privacy, rules and software version) is one Kopje runs, so it has no results
+  to report (#1985). Links, URL lengths and mention hosts in a post's text follow Kopje's model of the
+  twitter-text extraction Mastodon 4.7 used, not v5.0.0's UTS #58 URL extraction and wider `MENTION_RE` hosts (#1986).
 - **What clients are told.** `/api/v2/instance` advertises `version` 4.6.1 and `api_versions.mastodon` 11, and
   `/api/v1/instance` the same `version` (`src/mastodon/instance.ts`). Clients switch features on by these values, so
   they name the API level whose features Kopje serves, not the reference patch, Kopje's own release or its federation.
-  They rise only when every feature a client switches on at the higher value is served. Mastodon v4.7.7 advertises
-  `api_versions.mastodon` 11 too; `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no
-  client switches on by it a 4.6 or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
+  They rise only when every feature a client switches on at the higher value is served. Mastodon v5.0.0 advertises
+  `api_versions.mastodon` 12, for the home timeline's `exclude_*` filters (`mastodon#40833`); Kopje serves them, with
+  the departures under "Paged status lists with request conditions", and stays at 11 until the clients that switch on
+  at 12 have been surveyed and the official iOS app has been seen to page through the short and empty pages they give.
+  `version` is 4.6.1, the first release to advertise 11 (4.6.0 advertised 10), and no client switches on by it a 4.6
+  or 4.7 feature Kopje does not serve. Each step past 7 signals a feature, all served:
   - 8, `exclude_direct` (`mastodon#37763`), with the departures under "Paged status lists with request conditions";
     from 8 the official Android and iOS apps also edit the profile through `/api/v1/profile`;
   - 9, the image descriptions of `/api/v1/profile` (`mastodon#38221`);
@@ -89,8 +97,9 @@ deletion removes, say) shows in the API without touching a route.
 - **A new minor series.** Whether to make it the reference series is decided, when that switch is considered, on what it
   adds to the surface Kopje already serves, judged at its latest patch. Following it is the same move with a larger
   inventory (routes, parameters, entities, behaviour); raising `version` and `api_versions` is a separate step, as
-  above. Before the reference series leaves upstream support (4.7: no date in v4.7.7's `SECURITY.md`, which ends 4.6 on
-  2027-02-20), decide whether to follow a supported one.
+  above. Before the reference series leaves upstream support (5.0: no date in v5.0.0's `SECURITY.md`, which supports
+  4.7 with no date either, ends 4.6 and 4.5 on 2027-02-20 and 4.4 on 2026-12-17), decide whether to follow a supported
+  one.
 - **Federation in any supported series.** Read the diff of `app/lib/activitypub`, `app/services/activitypub`,
   `app/serializers/activitypub`, `app/controllers/concerns/signature_verification.rb`, `app/lib/request*`,
   `app/helpers/context_helper.rb` and `app/helpers/json_ld_helper.rb`: what is sent and received, contexts, signatures
@@ -129,10 +138,11 @@ A pull request that fixes a gap removes the exceptions that cite it.
 ## Departures
 
 - **MD-1: Registration through the API is closed.** `POST /api/v1/accounts` answers 403, as Mastodon does with
-  registrations closed, and `POST /api/v1/emails/confirmations` refuses, since no user signs up through an app. Besides
-  the admin's, made by `/setup`, an account is made only by invitation: the first sign-in through Cloudflare Access of
-  an email the Access admin invited ([setup.md](setup.md), "Adding accounts"; threat model AUTH-9). Accepted,
-  2026-10-15; the invitation rule, 2026-10-27.
+  registrations closed (without the `Deprecation` header Mastodon 5.0 sets only past that check), and
+  `POST /api/v1/emails/confirmations` refuses, since no user signs up through an app. Besides the admin's, made by
+  `/setup`, an account is made only by invitation: the first sign-in through Cloudflare Access of an email the Access
+  admin invited ([setup.md](setup.md), "Adding accounts"; threat model AUTH-9). Accepted, 2026-10-15; the invitation
+  rule, 2026-10-27.
 - **MD-2: Admin operations withheld from Mastodon's API.** Every admin route answers 403 `Forbidden` to a request
   without a token, with a token the Store does not hold, or with a token of any account but the OAuth admin (an app
   token included), after the 403 `Your login is currently disabled` of a suspended owner's token, before any lookup
@@ -1139,8 +1149,7 @@ A pull request that fixes a gap removes the exceptions that cite it.
 
 ### Collections
 
-(`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`, also under `/api/v1_alpha`; R45 in
-[visibility.md](visibility.md))
+(`/api/v1/collections`, `/api/v1/accounts/:id/collections` and `/in_collections`; R45 in [visibility.md](visibility.md))
 
 - An unavailable member is left out of `items` and `accounts`, where Mastodon shows it: Kopje hides an unavailable
   account everywhere (R1). Accepted, 2026-11-16.
@@ -1530,6 +1539,11 @@ A pull request that fixes a gap removes the exceptions that cite it.
   these are the characters that end or split an HTML attribute or a URL in common parsers. Registration trims
   surrounding whitespace before it validates, so only inner whitespace is refused there. Mastodon's UrlValidator
   (`Addressable::URI.parse`, an http(s) scheme and a host) may accept some of them.
+- An application (`POST /api/v1/apps`, `GET /api/v1/apps/verify_credentials`) carries `vapid_key`, the instance's Web
+  Push key, which Mastodon 5.0 no longer presents there (mastodon#41859): it presents the same key as
+  `configuration.vapid.public_key` of `/api/v2/instance` and as a push subscription's `server_key`, which Kopje also
+  serves. A client that still reads the field gets the instance's key, and one that does not ignores it. Accepted,
+  2026-12-06.
 - An app website longer than 2,000 UTF-8 bytes is refused at registration too (`Website is invalid`); Mastodon 4.7.5
   counts 2,000 characters (`application_extension.rb:8,17`), so it accepts a longer one that is not ASCII. The bound
   in bytes is the one a status's presentation reads (RES-3). Accepted, 2026-11-29.
@@ -2206,8 +2220,8 @@ R38 in [visibility.md](visibility.md))
   value or object id found (`StatusParser#quote_uri`), so an unusable `quote` beside a usable `_misskey_quote` still
   stores a quote and the status is left out. Kopje shows a status whose quote properties name no http(s) URI though one
   is a nonblank, non-Tombstone reference, or whose chosen URI is the status's own, for which it stores no quote and
-  Mastodon does (until that ingestion gap is closed). A Tombstone `quote`, with or without an id, is stored as a deleted
-  quote and left out.
+  Mastodon does (until that ingestion gap is closed, #1987). A Tombstone `quote`, with or without an id, is stored as a
+  deleted quote and left out.
 
 ### Notification policy
 
@@ -2426,6 +2440,13 @@ server's per-connection filter; R33 in [visibility.md](visibility.md))
   GIF a video, converts HEIC, HEIF and AVIF to JPEG, and fits a status image within 8,294,400 pixels
   (`media_attachment.rb:64-65,75-97,323-329`). Images' output is PNG or WebP only, the formats whose metadata it
   discards (MEDIA-3). Accepted, 2026-11-29.
+- `configuration.media_attachments.supported_mime_types` lists `image/avif` and a status image may be uploaded as
+  AVIF (above), where Mastodon 5.0 neither lists nor accepts it: a security fix (GHSA-62j4-hvj7-px3f, with
+  mastodon#40542) left HEIC, HEIF and AVIF out of `IMAGE_MIME_TYPES` (`media_attachment.rb:53,64-65`). Kopje hands an
+  upload to Cloudflare Images, which serves it as PNG or WebP. Two still 8-bit AVIFs, one opaque and one with alpha,
+  uploaded to a deployed instance through `POST /api/v2/media` were served as WebP at both `url` and `preview_url`, at
+  the expected sizes and with the alpha kept; nothing else was checked. The check does not show which decoder Images
+  runs, so it does not show that the flaw behind Mastodon's fix cannot reach Kopje. Accepted, 2026-12-06.
 - A local upload is an image, or, while the media processor accepts uploads ([media-processor.md](media-processor.md)),
   a video or audio file, which is always re-encoded (Mastodon passes an H.264 and AAC MP4 through): video to an H.264
   and AAC MP4 of at most 1080p at 60 fps, 720p at 30 fps past 120 s and 480p at 30 fps past 300 s, audio to MP3; a
@@ -3162,6 +3183,19 @@ and RES-2 in [threat-model.md](threat-model.md))
     Mastodon's HTML5 parser, `link_details_extractor.rb:300`; Kopje's HTML rewriter).
 
   Accepted, 2026-11-17.
+
+- An actor whose personal `inbox` is not blank but names no usable URL (its string, the first element of an array or an
+  object's `id` is no http(s) URL with a host by Kopje's URL parser) is stored without a personal inbox
+  (`projectedInbox`, `src/federation/remote-actor.ts:213-226`), as Mastodon 4.7.7 stores `''` for one its Addressable
+  parser refuses (`valid_collection_uri`, `process_account_service.rb:223,235-245` at v4.7.7). The parsers differ at
+  the edges: Addressable 2.9.2 (4.7.7) keeps a port above 65,535, which Kopje's parser and Addressable 2.10.0 (5.0)
+  refuse, and Addressable 2.10.0 keeps some Kopje refuses (`https://999.999.999.999/inbox`). When its own
+  parser gives `''`, Mastodon 5.0 refuses to create the account, or to change a
+  stored one's inbox to `''` (`validates :inbox_url, presence: true`, `app/models/account.rb:135`). Kopje delivers to
+  such an actor through its `sharedInbox` when that is usable (`src/domain/deliveries.ts:469-477`), and nothing
+  addressed to its personal inbox alone. A blank or absent `inbox` is refused by both (`blankInbox`,
+  `src/federation/remote-actor.ts:603-608`; `process_account_service.rb:24`). Kopje keeps 4.7.7's reading of remote
+  actors, a supported series, so an actor 4.7 servers know stays known. Accepted, 2026-12-06.
 
 ### Delivery recipients
 

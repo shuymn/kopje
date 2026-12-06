@@ -11,7 +11,7 @@ import { REMOTE_FIELD_INDEXES, REMOTE_VERIFIED_SHOWN, SAFE_INTEGER_MAX } from ".
 import { sql } from "./api-helpers";
 import { NOW } from "./app-helpers";
 import { blockDomain } from "./domain-block-helpers";
-import remote from "./fixtures/mastodon-4.7.7-remote-links.json";
+import remote from "./fixtures/mastodon-5.0.0-remote-links.json";
 import { migratedStore } from "./helpers";
 import { actorDefaults, confirmedAs } from "./inbox-helpers";
 import { observedSql } from "./read-helpers";
@@ -262,7 +262,7 @@ describe("arming remote field links at a store", () => {
     expect(await w.links(target)).toEqual([[0, B, null, 0]]);
   });
 
-  it("tracks the link of a single-object attachment an Update(Person) embeds, as Mastodon 4.7.7 reads it", async () => {
+  it("tracks the link of a single-object attachment an Update(Person) embeds, as Mastodon 5.0.0 reads it", async () => {
     const w = await world();
     await w.put(actor([property("text")]));
     expect(await w.row()).toBeUndefined();
