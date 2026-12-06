@@ -72,12 +72,9 @@ legacy instance reaches.
    variance is accepted: a column that is nullable in the export where the canonical one is `NOT NULL`, as long as no
    row of the export holds `NULL` in it (or leaves it to a `NULL` default); one that does stops the conversion
    (`null-in-not-null-column`). The manifest lists such columns (`source.nullableInExport`). A T1 instance that ran
-   an earlier form of 0020 has this variance in `actors.type`: that form dropped the column and added it back as a
-   generated `NOT NULL` column, which fails on a table with an actor whose properties have no type; the column then
-   came back as a plain nullable column (`ALTER TABLE ADD COLUMN`), after `mastodon_id`, and the final form of 0020
-   fills it from the properties.
-   The rows are always loaded by column name into the canonical schema, so the bridge starts from the canonical column
-   order and constraints whatever the export's.
+   an earlier form of 0020 has this variance in `actors.type` (a plain nullable column after `mastodon_id`). The rows
+   are always loaded by column name into the canonical schema, so the bridge starts from the canonical column order and
+   constraints whatever the export's.
 2. **Bridge.** The rows are loaded into a local database with the canonical schema at that level, and the remaining
    canonical migrations bring it to 0039, one at a time. `randomblob()` is replaced by a fixed stream, and rows a bridge
    migration creates with the current time (0010's web UI client) get the base time, so the result is the same on every
@@ -108,8 +105,8 @@ kopje-admin verify-conversion <export> <dump file> [--accept-deletions] [--accep
 - `--accept-truncation` accepts HTML longer than the sanitizer's limit (50,000 UTF-16 units), a bio longer than
   64 KiB once sanitized (as a JSON string), status content (and an earlier version's) longer than 128 KiB once
   sanitized, a content warning longer than 16 KiB and a local status's source text longer than 128 KiB (each as a JSON
-  string), whose end is then cut as the Worker cuts it.
-  Without it such a value stops the conversion, and `verify-conversion` fails, both counted.
+  string), whose end is then cut as the Worker cuts it. Without it such a value stops the conversion, and
+  `verify-conversion` fails, both counted.
 - `--domain` refuses an export whose local accounts are on another domain. The domain is otherwise taken as it is.
 - The KEK candidates come from the environment: the empty KEK always, and the values of `userKEK` and `USER_KEY` (the
   legacy secret names) when they are set. The values are never printed.
@@ -266,29 +263,25 @@ into Kopje's own media (R2):
 5. Other servers keep the old avatar and header URLs in their copy of each local actor until they fetch it again. The
    conversion lists the local accounts whose avatar or header it changed (mapped, or made `NULL`) in the dump, as the
    `kopje_state` row `profile_updates` (a JSON array of account ids; [dump-format.md](dump-format.md)), and writes no
-   such row when nothing changed or without `--images`. Publication records the list in one transaction, so it is
-   bounded: more than 100 changed local profiles, far beyond the single-user or small instances Kopje is for, stop
-   the conversion (`profile-updates-over-limit`), and the importer refuses a list with a repeated id or more than 100.
-   Publication (`kopje-admin publish --yes`) records, in the transaction that makes the Store writable, one
-   `Update(Person)` per listed account, the one a profile edit sends: to the account's followers, with the new `icon`
-   and `image` (none where the profile now uses Kopje's default). It deletes the row in the same transaction, so a
-   repeated `publish` records nothing more and a dump of the published Store never holds the row. `publish` reports the
-   count as `profileUpdates`. A suspended account is skipped. `publish` is refused while a dump holds its freeze
-   (`dump-in-progress`), so a dump is of one state.
+   such row when nothing changed or without `--images`. Publication records the list in one transaction, so more than
+   100 changed local profiles stop the conversion (`profile-updates-over-limit`), and the importer refuses a list with
+   a repeated id or more than 100. `kopje-admin publish --yes` records, in the transaction that makes the Store
+   writable, the `Update(Person)` a profile edit sends for each listed account that is not suspended, and deletes the
+   row in the same transaction, so a repeated `publish` records nothing more. `publish` reports the count as
+   `profileUpdates`, and is refused while a dump holds its freeze (`dump-in-progress`).
 
 **Relationships.** Follows, favourites, boosts, bookmarks, blocks, mutes, domain blocks and lists carry over. A
 remote account's favourite keeps no Like id, so it tracks none (`favourite_likes`, [dump-format.md](dump-format.md)):
 an Undo naming its status removes it. A follow's `uri` is its legacy value, or for a local follower the id of its
-latest Follow activity; an accepted follow
-with no Follow record keeps `uri` NULL and is counted. Self-follows, self-blocks and self-mutes cannot exist in Kopje
+latest Follow activity; an accepted follow with no Follow record keeps `uri` NULL and is counted. Self-follows, self-blocks and self-mutes cannot exist in Kopje
 and are left out (counted). A list member that is neither the list's owner nor an account the owner follows or has
 asked to follow is left out too (counted, `list_accounts:not-followed-left-out`): legacy kept members whatever the
 follows, while a Kopje list, as a Mastodon one, holds an account only while its owner follows it. Counters are
 recomputed. Legacy never wrote its conversation tables (a row there stops the conversion); the conversations of the
 direct statuses carried are made by the backfill of migration `0009_conversations`, Kopje's own, which first gives
 every status carried its thread: each local author's direct statuses, and each direct status a local account holds a
-mention notification of. `verify-conversion` works
-the threads and conversations out on its own from the legacy records. Legacy never wrote its `account_notes` and
+mention notification of. `verify-conversion` works the threads and conversations out on its own from the legacy
+records. Legacy never wrote its `account_notes` and
 `endorsements` tables either (a row there stops the conversion), so a converted Store starts without private notes or
 endorsements.
 
@@ -389,11 +382,10 @@ stops with `base-time-required`).
 without the port or any trailing dot of its actor id's host, so ids whose hosts differ only by those are one address:
 the later row's username becomes the reserved `! <id>` and its refresh is requested, as for any shared address.
 `verify-conversion` works the domain out on its own and compares the stored column as it is. A Store converted by an
-earlier release (which kept the whole host, or later every trailing dot but one), or restored from such a Store's dump,
-may keep such domains, which address lookup, the one-account-per-address rule and the filters by domain read apart from
-the account's handle; domain blocks read the actor id's host as well, without its port and trailing dots, so they still
-cover such an account. Nothing stored tells a converted row from an imported one, so they are not rewritten, by an
-upgrade or otherwise; this read-only query, which reads every account, lists the first 100 by id:
+earlier release, or restored from such a Store's dump, may keep such domains, which address lookup, the
+one-account-per-address rule and the filters by domain read apart from the account's handle (domain blocks still cover
+such an account). Nothing stored tells a converted row from an imported one, so they are not rewritten; this read-only
+query, which reads every account, lists the first 100 by id:
 
 ```sh
 kopje-admin sql "SELECT id, uri, domain FROM accounts WHERE domain IS NOT NULL AND (instr(domain, ':') > 0 OR substr(domain, -1) = '.') ORDER BY id LIMIT 100"
@@ -430,7 +422,6 @@ object type) appears only as a 12-hex-digit SHA-256 prefix, and a parser or data
 
 `verify-conversion` prints `{ "result": "PASS" | "FAIL", "categories": { <name>: { expected, actual, missing, extra,
 changed, expectedSha256, actualSha256 } }, "emojis": { accounts, statuses, status_edits }, "truncation": { overLimit,
-accepted }, "dropped": { <code>: count, accepted }
-}`. `emojis` counts the rows holding a custom emoji snapshot, boosts included; legacy has none, so any is a FAIL (the
+accepted }, "dropped": { <code>: count, accepted } }`. `emojis` counts the rows holding a custom emoji snapshot, boosts included; legacy has none, so any is a FAIL (the
 category `emojis`). The digests are SHA-256 over the sorted records of each side, so two runs can be compared without
 seeing any record.

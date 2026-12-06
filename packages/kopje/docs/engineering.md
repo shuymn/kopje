@@ -1,9 +1,8 @@
 # Engineering rules
 
 How Kopje code and tests are written so that the invariants of the [threat model](threat-model.md) and the rules of
-[visibility.md](visibility.md) keep holding: for imported data, under concurrency and at the bounds. The threat model
-says what holds; this page says how a change keeps it. A cap that drops protocol-visible data is a departure from
-Mastodon, decided as [mastodon-deviations.md](mastodon-deviations.md) says.
+[visibility.md](visibility.md) keep holding: for imported data, under concurrency and at the bounds. A cap that drops
+protocol-visible data is a departure from Mastodon, decided as [mastodon-deviations.md](mastodon-deviations.md) says.
 
 ## Ordering, rounds and fences
 

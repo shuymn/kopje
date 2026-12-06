@@ -81,45 +81,30 @@ the budget stops and resumes. It also holds each emoji's image to the emoji limi
 ## How it runs
 
 The 5-minute cron starts a backup at the first run on or after `BACKUP_HOUR_UTC`, once per UTC day, and only on a day
-after the last successful backup's day. A clock that goes back never starts a second backup for a day that has one.
+after the last successful backup's day; a clock that goes back never starts a second backup for a day that has one.
 The cron also continues a backup in progress. Nothing runs while the env sets `MAINTENANCE`, or while an imported
-Store is not published yet.
+Store is not published yet. One invocation at a time holds the run, under a lease kept in the Store, and each stops 13
+minutes after it starts, inside the cron's 15-minute wall time. The stages' mechanism is in `src/jobs/backup.ts`'s
+header.
 
-One invocation at a time holds the run. Its lease is kept in the Store and checked in the Store's transaction on every
-save. Each invocation stops 13 minutes after it starts, leaving 2 minutes of the cron's 15-minute wall time. Every
-request and its retries end in time for a last checkpoint.
-
-1. **Dump.** The Store enters its dump freeze. It turns readonly, and inbound activities are spooled and replayed
-   afterwards, so nothing is lost. The dump is read in 4 MiB chunks, encrypted as it streams, and uploaded in 8 MiB
-   parts of one multipart upload. As soon as the last chunk has been read, one Store transaction checks that the
-   freeze still holds, replaces the run's media membership with the originals the dump references, and ends the
-   freeze, before the remaining parts are uploaded. If the freeze had already ended (its 3-minute lease ran out, so
-   writes may have resumed), the dump fails as `dump-dump-lease-expired` and is taken again. On any failure the freeze
-   is released first, before the upload is cleaned up, even if the start's answer was lost (the job aborts by its own
-   id). If the Worker dies, the dump lease ends it. The whole dump is never held in memory. The dump does not start
-   while the Store's schema is mid-upgrade ([upgrade.md](upgrade.md), "Dumps during an upgrade"): while upgrade steps
-   run it is refused (`upgrade-in-progress`) and the run pauses until the next cron, like a run out of time. Otherwise
-   it starts only while the schema is current and no upgrade marker is left: an upgrade held with its marker, or a
-   diverged schema, refuses it as `store-not-ready`, and the run fails, keeping the earlier backups (a held Store whose
-   applied migrations end at an earlier release's included, until the hold clears). A hold recorded after the marker
-   was deleted does not stop it. An operator's `kopje-admin dump` is refused while upgrade steps run, and can still
-   export a held or diverged Store.
-2. **Media.** Each referenced original that this bucket does not hold yet is copied, and progress is saved after each
-   one. An original of at most 16 MiB is read whole, encrypted and put as one object. A larger one, a video or audio
-   file of up to 64 MiB (the largest original Kopje writes is 63 MiB), streams from R2 through age into a multipart
-   upload of 8 MiB parts with both SHA-256 digests taken in the same pass, so the job holds about one part of it
-   whatever its size; any failure aborts that upload, and a copy is recorded only once its upload completed. An
-   original larger than 64 MiB fails the run as `media-too-large`, and one whose body does not match its stated size
-   as `media-changed`. When the invocation nears its deadline, or the next original would take it past its byte
-   budget, it stops, and the next cron continues; a read of an original that stalls is given up at that deadline, with
-   time left to abort its upload. Nothing is ever deleted from R2.
+1. **Dump.** The Store turns readonly for the dump (inbound activities are spooled and replayed afterwards, so nothing
+   is lost) and leaves the freeze as soon as the last chunk has been read, before the remaining parts are uploaded, or
+   at once on any failure; if the Worker dies, the freeze's 3-minute lease ends it. A dump whose freeze ran out first
+   fails as `dump-dump-lease-expired` and is taken again. The dump does not start while the Store's schema is
+   mid-upgrade ([upgrade.md](upgrade.md), "Dumps during an upgrade"): while upgrade steps run it is refused
+   (`upgrade-in-progress`) and the run pauses until the next cron. Otherwise it starts only while the schema is current
+   and no upgrade marker is left: an upgrade held with its marker, or a diverged schema, refuses it as
+   `store-not-ready`, and the run fails, keeping the earlier backups. An operator's `kopje-admin dump` is refused while
+   upgrade steps run, and can still export a held or diverged Store.
+2. **Media.** Each referenced original that this bucket does not hold yet is copied, encrypted on its own, and progress
+   is saved after each one. One over 16 MiB (a video or audio file of up to 64 MiB; the largest original Kopje writes
+   is 63 MiB) streams into a multipart upload of 8 MiB parts. An original larger than 64 MiB fails the run as
+   `media-too-large`, and one whose body does not match its stated size as `media-changed`. Near its deadline or its
+   byte budget the invocation stops, and the next cron continues. Nothing is ever deleted from R2.
 3. **Media index**, then **manifest**, then **retention**.
 
-A backup that is interrupted resumes where it stopped. The one exception is an interrupted dump: age's stream state
-cannot be saved, so its upload is aborted and the dump starts again. Each invocation first aborts the multipart uploads
-under `backups/` and `media/` that it can list, since no live invocation is writing them: each prefix is listed on its
-own, and at most 100 uploads, from at most 4 listing pages a prefix, are aborted an invocation, the rest by the next. An
-upload the invocation itself was writing when its time ran out is aborted within the reserve it keeps for cleanup. A
+A backup that is interrupted resumes where it stopped, except an interrupted dump, which starts again. Each invocation
+first aborts up to 100 of the multipart uploads it can list under `backups/` and `media/`, the rest by the next. A
 failure is recorded with a reason code and retried after an hour. A run that dies three times in a row is recorded as
 `interrupted`.
 
@@ -127,18 +112,14 @@ A run is tied to the bucket settings (endpoint, bucket, region, prefix) and the 
 changes, the run is abandoned and a new one starts. A copy of an original made under other settings counts as missing,
 so a new bucket or a new key gets a full copy of the media.
 
-**Fencing.** An invocation that loses the lease (it was too slow, or another one's clock ran ahead) can still finish a
-request it already sent. That request only ever writes objects under its own attempt id. The backup the Store records
-(`lastSuccess`, with the manifest's digest) is therefore never overwritten by a stale invocation. A stale invocation
-can leave a second, self-consistent manifest for the same run, which retention treats as the same backup.
+**Fencing.** An invocation that lost the lease writes only under its own attempt id, so it never overwrites the backup
+the Store records (`lastSuccess`, with the manifest's digest). It can leave a second, self-consistent manifest for the
+same run, which retention treats as the same backup.
 
 **Limits.** Each invocation encrypts at most 512 MiB, counted as plaintext bytes (the ciphertext is 16 bytes per
-64 KiB larger). The budget keeps the work inside the cron's 30 seconds of Worker CPU; reading the dump costs the
-Store's CPU, not the Worker's. On Workers, a backup of a synthetic Store finished its dump in one invocation at about
-31 ms of Worker CPU per MiB of dump, for the whole run (streaming the dump, age encryption, both SHA-256 digests and the
-upload), so a 512 MiB dump comes to about 16 seconds. Encrypting media copies measured about 6 ms per MiB on an Apple
-M4 Pro (Node.js 24), against about 4 ms per MiB there for the dump's encryption and digests; media copies are not
-measured on Workers.
+64 KiB larger), to stay inside the cron's 30 seconds of Worker CPU; reading the dump costs the Store's CPU, not the
+Worker's. Measured on Workers with a synthetic Store, the dump took about 31 ms of Worker CPU per MiB for the whole run,
+so a 512 MiB dump comes to about 16 seconds. Media copies are not measured on Workers.
 
 - **Media** copying and the **media index** stop before the budget and continue at the next cron. An index too large
   for a whole invocation fails as `index-too-large`; that takes over a million originals.
@@ -147,8 +128,7 @@ measured on Workers.
   serving, and the freeze is released at once. A Kopje instance's dump is far smaller (the database size is in
   `kopje-admin capacity`). A larger dump needs a resumable dump format, which is not built.
 
-The wall time is mostly upload: 11 minutes at 10 MB/s is about 6.5 GB. Serializing the job's state costs about 3 µs
-per save, and the media index about 1 µs per original.
+The wall time is mostly upload: 11 minutes at 10 MB/s is about 6.5 GB.
 
 ## Settings
 
@@ -262,9 +242,7 @@ finishes the job.
 The check fails when the last failure is newer than the last success, or when the settings are invalid. "Not
 configured" is only a warning. Reason codes name the step and status, for example `s3-upload-part-403`,
 `s3-upload-part-timeout`, `dump-dump-in-progress`, `dump-dump-lease-expired`, `dump-store-not-ready`, `dump-too-large`,
-`index-too-large` or
-`interrupted`. They never contain a message from the storage
-provider, a URL or a secret. Workers Logs has `kopje.backup.*` events with the same codes.
+`index-too-large` or `interrupted`. They never contain a message from the storage provider, a URL or a secret. Workers Logs has `kopje.backup.*` events with the same codes.
 
 **The public `/health` is aggregate operational health.** It answers `fail` while backups are failing, as it does for
 other problems an operator must act on. Use it for alerting only. Do not use it to withdraw traffic from the instance
@@ -360,9 +338,8 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    EOF
    ```
 
-   It runs in bash also when pasted into zsh, stops at the first `wrangler` that fails, and fails when the number put
-   differs from the number the index marks `copied` (no originals passes only when none are expected); run it again
-   until it prints `put <n> originals` (a put replaces the same key).
+   It fails when the number put differs from the number the index marks `copied`; run it again until it prints
+   `put <n> originals` (a put replaces the same key).
 
 6. **Rebuild the served files** from the originals, through Access (the Store must have admin access; set it with
    `kopje-admin config` first if the restore began with the import token). It runs only while the Store refuses other
@@ -377,34 +354,23 @@ paths are built only from validated ids. Work in a new, empty directory so nothi
    kopje-admin media-rebuild
    ```
 
-   It goes through every local media row in bounded calls and, for each whose served files are missing, re-encodes its
-   original as an upload is (metadata removed, long edge capped, a preview made), writes both files and records their
-   real sizes and its preview's blurhash. Rows whose files exist are skipped, except a row whose preview an earlier
-   rebuild wrote and whose recorded size or blurhash disagrees with it: that row takes the preview's values without
-   re-encoding or charging, and counts as `built`. A preview with unreadable rebuild metadata, or a row whose `meta`
-   cannot take the preview's values (not a JSON object, more than one `small` member, or past 1,024 bytes with them),
-   is re-encoded and charged as a missing file. So it can be run again at any time, also
-   after an interrupted run: a call the command stopped waiting for (the CLI was stopped, or Node's fetch gave up after
-   300 seconds) goes on under its lease, which lasts 10 minutes from its last renewal (a call renews it while a write
-   settles); the next run waits for it or reports that another run holds it, and the rows still lacking a file are
-   built, and charged, again. Each rebuilt row counts three transformations against `IMAGES_MONTHLY_TRANSFORMS` (a
-   custom emoji's two), and none against the account shares. A call that writes (not `--dry-run`) looks at no new row
-   after two minutes once it has handled one, and the command goes on with the next call. It exits 0 when every row is
-   served, and 3 with the rows that need a decision: `original-missing` (the backup did not hold it: `pending` or
-   `absent` in the index), `type-mismatch` (the original is not of the type the row's URLs name), `failed` (Images could
-   not re-encode it), or a stop on the Images quota (9422) or the monthly budget: run it again once the allowance is
-   back. It also exits 3 (`no-progress`) when three calls in a row return the cursor they were sent: it prints that
-   resume cursor (`the start`, or the last row handled before them) and the reason the last call reported (`deadline` or
-   `lease-overrun`, after which the call keeps its lease until it expires); run it again later.
+   It re-encodes, as an upload is, each local media row whose served files are missing, and skips rows whose files
+   exist, so it can be run again at any time. A call the command stopped waiting for goes on under its lease, which
+   lasts 10 minutes from its last renewal; the next run waits for it or reports that another run holds it, and the rows
+   still lacking a file are built, and charged, again. Each rebuilt row counts three transformations against
+   `IMAGES_MONTHLY_TRANSFORMS` (a custom emoji's two), and none against the account shares. It exits 0 when every row is
+   served, and 3 with the rows that need a decision: `original-missing` (`pending` or `absent` in the index),
+   `type-mismatch` (the original is not of the type the row's URLs name), `failed` (Images could not re-encode it), or a
+   stop on the Images quota (9422) or the monthly budget: run it again once the allowance is back. It also exits 3
+   (`no-progress`) when three calls in a row make no progress, printing the resume cursor and the last call's reason
+   (`deadline` or `lease-overrun`); run it again later.
 
-   A video or audio row is handled one per call. Its file is the original itself, checked again by the output verifier
-   as it is copied (a file the check refuses is reported as `failed` and never served). A video's still preview is made
-   by the media processor when its block is added and `MEDIA_UPLOAD_MONTHLY_JOBS` has a job left this month (one job and
-   three transformations each; the first call that needs one checks the processor with a short probe clip first);
-   otherwise the row is counted as `fallback` and shows the plain video poster. A still left by an earlier, interrupted
-   run is reused. A run interrupted during the probe leaves stills stopped (`retry`) for an hour before the probe is
-   tried again. To give stills to such videos later, once the processor is set up, run `kopje-admin media-rebuild
-   --stills`.
+   A video or audio row's file is the original itself, checked again by the output verifier (a file it refuses is
+   reported as `failed` and never served). A video's still preview is made by the media processor when its block is
+   added and `MEDIA_UPLOAD_MONTHLY_JOBS` has a job left this month (one job and three transformations each); otherwise
+   the row is counted as `fallback` and shows the plain video poster. A run interrupted during the processor's probe
+   leaves stills stopped (`retry`) for an hour. To give stills to such videos later, once the processor is set up, run
+   `kopje-admin media-rebuild --stills`.
 
 7. **Publish.** The imported Store stays readonly (it accepts no write and delivers nothing) until you publish it, once
    it looks right:
