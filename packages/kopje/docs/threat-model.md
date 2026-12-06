@@ -127,795 +127,529 @@ against their own instance. TLS is assumed between all parties.
 ### Identity and inbound activities (ID)
 
 - **ID-1: an inbound activity acts only for its signer.** It is processed only if its HTTP signature verifies, the key's
-  owner equals `activity.actor`, and that actor is not local. An unsigned or unverifiable request changes nothing and
-  answers 401. A signature verifies only if it covers the request, and one that covers less is answered as one that
-  does not verify: a draft-cavage signature covers `(request-target)` and `date`, and `digest` when the request has a
-  body (Fedify's check); an RFC 9421 signature covers `@method` and `@target-uri`, and `content-digest` unless the
-  method is GET or HEAD, each without parameters, as Mastodon 4.7 requires, besides the `keyid` and `created` Fedify
-  requires. Of a request's RFC 9421 signatures, the rule applies to the `Signature-Input` member Fedify verified, the
-  first of at most three that verifies (`verifyHttpSignature`; Mastodon refuses more than one,
-  `docs/mastodon-deviations.md`). A covered digest is compared with the body. The rollback drain's check of a spooled
-  request (`verifySpooledRequest`, OPS-9) holds to the same rule. An activity that carries a Linked Data signature is
-  read only where nothing Kopje reads from it has another meaning in Mastodon's reading (its compaction, patched back
-  to the body's one-element arrays and public collection IRI): its contexts give every ActivityStreams term and every
-  name of Mastodon's `full_context` that context's meaning, give no other name one of those meanings or a keyword's,
-  set no keyword and name only the preloaded contexts that keep them, and every key of its body but the top-level
-  `@context`, `signature` and `proof` is a plain name (a retraction's once its references are read, below). Above
-  all, it holds only what real senders write (`senderShaped`, the primary guard, checked before any context is read):
-  no key with a control character or a line break, no key that starts with `@` but a JSON-LD 1.1 keyword, no context
-  URL twice in one `@context`, an inline definition only as
-  Mastodon or Fedify 2.4.5 writes it for that name (`MASTODON_CONTEXT_TERMS`, 4.4 to 5.0; `MASTODON_OLM_TERMS`, the
-  olm extension 3.5.0 to 4.2.29 write in every actor's context; `FEDIFY_CONTEXT_TERMS`; compared exactly), a type only
-  as a plain term (ASCII letters, digits, `_` and `-`) or an absolute IRI, and a proof only as Fedify writes one (an
-  object, or an array of at most four, `MAX_PROOFS`, of a `@context` and names given strings). Mastodon 3.5 to 4.7.7 and
-  Fedify write nothing else, Kopje's own LD-signed deletions included, and the forms where Ruby's json-ld and jsonld.js
-  part lie outside it. Any other is ignored before the gate, on the inbox, its replay
-  and the rollback drain alike (`ldSignedReading` in `src/federation/ld-signed-body.ts`, called by the envelope check of
-  `src/federation/inbound.ts`); the inbox and its replay log it once, as `kopje.inbox.refused` with reason `ld-context`
-  and nothing of the body (DATA-5). No context can then readdress it, alias its type, actor or object, or redefine a
-  mention: this keeps meanings, and does not make the two readings equal. Its type and its embedded object's, given as
-  an absolute IRI, are read as the name Mastodon's compaction gives them only in a body of a closed shape whose
-  compaction Kopje can show succeeds (`mastodonCompacts`; wider for a retraction, each of its further forms captured
-  from Mastodon's library and compacted alike by jsonld.js, #1717), and as given in any other, which Mastodon may read
-  as received: a body its
-  JSON-LD limits or processing refuse is never one Kopje renames a type in. Kopje reads a name, as a member or as a
-  type, only where the compaction writes it so, whatever the body's shape (`namedAsCompacted`): where it means in the
-  body's contexts what it means in `full_context` (a type, where the IRI they give it is the one `full_context` names
-  so; a member of a typed node, as the type's own context makes it mean on each side), or neither defines it, and of its
-  values only those the compaction writes under it (no boolean or number for a name typed `@id`, no object for one typed
-  with a datatype, a language map only as a map that holds a text, and nothing for a name `full_context` writes as
-  another, `expiration` as `expires`). A name `full_context` defines that the body's contexts leave undefined
-  (`QuoteRequest`, `Hashtag`, `Emoji`, `PropertyValue`, `sensitive`, `quote`, … under the ActivityStreams and security
-  contexts alone) the compaction writes as a blank node's name, and one they define otherwise (a `quote` not typed
-  `@id`) as its IRI; Mastodon's readers read neither, and nor does Kopje, so such a `QuoteRequest` grants no quote, nor
-  does any for a quote so named. A body Kopje can show Mastodon reads as received it reads as received: one past its
-  JSON-LD limits as received, and one whose proof, a `@graph` in the data-integrity contexts, keeps something once
-  JSON-LD expands it, as jsonld.js expands it with the preloaded contexts alone (`proofExpandsToSomething`; of a proof
-  that expands to nothing, a null value or a `@language` beside members that do, the compaction stands); a proof with a
-  key that starts with `@` but those a node holds (a keyword of contexts or frames, which Mastodon's json-ld drops and
-  jsonld.js keeps), or a key a line of which is shaped like a keyword (Mastodon's json-ld tests each line), is read as
-  named. That expansion runs before any signature is verified, within Mastodon's 1,000 values and at most 32 contexts
-  of the body and its proof, each URL or object of a `@context`, each type and each value under a key whose definition
-  carries a context of its own counting one, in every node, a language map's array included (`PROOF_CONTEXT_LIMIT`,
-  RES-6); a proof past them or naming another context, and one whose expansion raises, is read as named. The
-  compaction under `full_context` of an actor's `Update` of itself whose context leaves `featuredCollections`
-  undefined, which decides whether Mastodon reads it as received (`compactedPastLimits`), runs before any signature is
-  verified too, within the same 1,000 values and 32 contexts counted over the whole body (`pastContextLimit`); a body
-  past them is read as named and the stored collections URL kept (`docs/mastodon-deviations.md`). A body with a
-  node whose `type` and `@type` together give two types or more one of which is not a string or is shaped like a
-  keyword on a line (`["Tombstone", "@foo"]`, `"x\n@abc"`), or that gives a type beside `@set`, on which Mastodon's
-  json-ld raises so that its job applies nothing, is refused (`typesSortable`). Those rules and the proof's comparison
-  are the second layer, held alone to Mastodon's reading by the sweeps below; under the first, no such key or type is
-  written, and a proof holds no nested node. Where Mastodon gives up the compaction of
-  another, or still writes under a name the body defines otherwise a value of a shape that definition does not coerce,
-  Kopje reads less, but for `sensitive`, which marks the status wherever Mastodon may. The readings still differ in
-  shapes, values and readers, each listed in `docs/mastodon-deviations.md` ("Reading inbound activities"). None of those
-  differences lets Kopje grant an access Mastodon's reading would not (a follow, a status's audience, a lifted block, a
-  quote's approval); some leave in place one Mastodon's reading would withdraw (a follow its `Reject` ends, a status its
-  `Delete` removes, a block an `Undo` of it lifts), and those are listed there too. A retraction (a `Reject`, `Undo`,
-  `Block` or `Delete` by the name its type is read as, `RETRACTIONS`) is read as the compaction writes it where Kopje
-  shows the compaction succeeds: its `actor` given as a one-element array, as that element; a node reference given as
-  `{"@id": …}` alone under a name both contexts type `@id`, as its IRI where the compaction writes it as given
-  (`referencesAsIris`; the compaction shown of the body so read, its values counted as received); and a member at or
-  after a certain stop of Mastodon's patch, as the compaction writes it where Kopje shows it writes each value as given
-  (`patchedAsMastodon`). A member Kopje's readers read (an `id`, `type`, `actor` or `object`) that Kopje does not read
-  as Mastodon does there, or after an array whose stop it does not tell, refuses the activity, as does an `Undo` whose
-  undone activity's type is an array of types (an empty one is read as none, as the compaction writes it). An `Undo`
-  that is applied, read so or as received, ends what an unsigned one would (ID-6): a `Follow`, `Block` or `Like` named
-  by its type by the account or status its `object` names, nothing where that is not a single IRI. Its
-  actor is still the signer's or the activity is a relay, and it ends only what its signer did or holds, or lifts its
-  own block; every other type keeps the reading as received. The owner is the actor whose document lists the key, by
-  id and key material, and the key names no other owner. An actor's keys are what its
-  document embeds among its first `MAX_PUBLIC_KEYS` (10) entries of `publicKey` and of `assertionMethod` (FEP-521a
-  `Multikey`), RSA or Ed25519, each with an id on its origin (`ownKeys`); a key listed by reference in `assertionMethod`
-  is not fetched, and a key the signature's verification resolved joins them only within the same first ten
-  (`withVerifiedReference`). Fedify parses only `actorProjection`'s output (`src/federation/remote-actor.ts`): each
-  member Kopje reads from its object (`FEDIFY_MEMBERS`), by its literal spelling, as Mastodon reads it, under the fixed
-  `ACTOR_VIEW_CONTEXT`, no context the document supplies applied; an embedded key only with its owner or controller
-  literally the actor, the first `MAX_PUBLIC_KEYS` entries of each property, an entry whose key material is not one
-  string or that Fedify cannot import (an ML-DSA-44 Multikey among them) left out, so the actor stays usable. Every
-  other member, in any spelling, Kopje reads by its spelling as Mastodon does, or not at all. The same projection is
-  what Fedify parses of a document it loads itself while verifying an HTTP signature, live, on replay and in the
-  rollback drain (a key at the actor's URL, or a key document and its owner's: `actorViewLoader`), so a member Kopje
-  does not read from Fedify refuses neither the actor nor its keys; leaving members out never adds a key or changes the
-  id.
-  A key id the Store does not hold fresh, or whose
-  stored key fails, is resolved from the document at that id, as Kopje reads an actor's keys, and its owner judged as
-  for any fetched key (`storedKeys`, `verify`). An RFC 9421 signature verifies with an RSA or Ed25519 key, the algorithm
-  its own; a draft-cavage signature only with an RSA key, and one that names any other key is answered as a signature
-  that does not verify (401), live, on replay and in the rollback drain. A stored key (`remote_keys`, kept per key id
-  with its owner, whatever the shape of the key URL) is trusted for 24 hours after its document was fetched; after that,
-  or when its signature fails, the key and the actor document are fetched anew, bypassing the document cache. The one
-  exception is an actor's own `Delete` when its key (by the status its fetch actually returned) and its actor document
-  both answer 404 or 410: it is verified with its own stored key at any age. Another account's stale key, gone too, is
-  refused there (401) and is not taken for a relay. A live actor is never deleted with a key its current document does
-  not list (401), and a transient failure answers 503.
-  _Enforced (main):_ `receiveInbound`, `verifyHttpSignature` and `verifySpooledRequest` in `src/federation/inbound.ts`;
-  `test/inbox.test.ts` ("ID-1: an inbound activity acts only for its signer", "refuses a draft-cavage signature
-  without", "refuses an RFC 9421 signature without", "accepts RFC 9421 signatures as Mastodon 4.7 and Fedify make them",
-  "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a spooled request to the
-  same rule"), `test-node/fedify-usage.test.ts` ("reads Signature-Input with the one structured-field-values Fedify
-  resolves"), `test/inbox-regressions.test.ts` ("stored keys, rotation and ownership", "refuses a gone actor's
-  Delete signed with another account's stale stored key"); `ownKeys`, `actorProjection` and `actorViewLoader` in
-  `src/federation/remote-actor.ts`; `test/remote-actor-images.test.ts` ("verifies a
-  signature by an actor whose icon is not an Image", "verifies a key Fedify fetches itself, by an actor whose icon is
-  not an Image", "verifies a signature by an actor whose … is unreadable, its key at the actor's URL", "verifies a key
-  document served at the key's URL"), `test/remote-actor-view.test.ts` ("hands Fedify only the inventory"),
+  owner equals `activity.actor`, and that actor is not local; an unsigned or unverifiable request changes nothing and
+  answers 401. A signature that does not cover the request does not verify: a draft-cavage signature covers
+  `(request-target)`, `date`, and `digest` when there is a body (Fedify's check); an RFC 9421 signature covers
+  `@method`, `@target-uri`, and `content-digest` unless the method is GET or HEAD, each without parameters (Mastodon
+  4.7), besides Fedify's `keyid` and `created`. Of at most three RFC 9421 signatures, the first that verifies is the one
+  checked (`verifyHttpSignature`; Mastodon refuses more than one, `docs/mastodon-deviations.md`). A covered digest is
+  compared with the body. The rollback drain (`verifySpooledRequest`, OPS-9) holds to the same rule. An activity
+  carrying a Linked Data signature is read only where nothing Kopje reads from it has another meaning in Mastodon's
+  reading (its compaction under `full_context`, patched back), and only in the shapes Mastodon and Fedify write
+  (`senderShaped`, the primary guard, checked before any context is read); any other is ignored before the gate, on the
+  inbox, its replay and the rollback drain alike, and logged once as `kopje.inbox.refused` with reason `ld-context` and
+  nothing of the body (DATA-5). The rules, their second layer and the names read as the compaction writes them: the
+  header of `src/federation/ld-signed-body.ts`. The JSON-LD expansion and compaction they run before any signature is
+  verified stay within Mastodon's 1,000 values and 32 contexts (`PROOF_CONTEXT_LIMIT`, RES-6); a body past them is read
+  as named. This keeps meanings and does not make the readings equal: no difference lets Kopje grant an access
+  Mastodon's reading would not (a follow, a status's audience, a lifted block, a quote's approval); those that keep one
+  Mastodon's reading would withdraw, and every other, are listed in `docs/mastodon-deviations.md` ("Reading inbound
+  activities"). A retraction (`RETRACTIONS`) is read as the compaction writes it only where Kopje shows the compaction
+  succeeds (`referencesAsIris`, `patchedAsMastodon`); a member Kopje reads (`id`, `type`, `actor`, `object`) that it
+  cannot read as Mastodon does refuses the activity. An applied `Undo` ends only what an unsigned one would (ID-6): what
+  its signer did or holds, or its own block. The owner is the actor whose document lists the key, by id and key
+  material, and the key names no other owner. An actor's keys are the RSA or Ed25519 keys its document embeds among the
+  first `MAX_PUBLIC_KEYS` entries of `publicKey` and of `assertionMethod` (FEP-521a `Multikey`), each with an id on its
+  origin (`ownKeys`); a key referenced from `assertionMethod` is not fetched. Fedify parses only `actorProjection`'s
+  view of an actor or key document (`src/federation/remote-actor.ts`), also for the documents it loads while verifying a
+  signature, live, on replay and in the rollback drain (`actorViewLoader`); leaving members out never adds a key or
+  changes the id. An RFC 9421 signature verifies with an RSA or Ed25519 key; a draft-cavage signature only with an RSA
+  key, any other answered 401. A stored key (`remote_keys`, per key id with its owner) is trusted for 24 hours after its
+  document was fetched; after that, or when its signature fails, key and document are fetched anew, bypassing the
+  document cache. The one exception is an actor's own `Delete` when its key and actor document both answer 404 or 410:
+  it is verified with its stored key at any age; another account's stale key, gone too, is refused (401) and not taken
+  for a relay. A live actor is never deleted with a key its current document does not list (401), and a transient
+  failure answers 503. _Enforced (main):_ `receiveInbound`, `verifyHttpSignature` and `verifySpooledRequest` in
+  `src/federation/inbound.ts`; `test/inbox.test.ts` ("ID-1: an inbound activity acts only for its signer", "refuses a
+  draft-cavage signature without", "refuses an RFC 9421 signature without", "accepts RFC 9421 signatures as Mastodon 4.7
+  and Fedify make them", "RFC 9421 signature leaves out a required component", "holds the rollback drain's check of a
+  spooled request to the same rule"), `test-node/fedify-usage.test.ts` ("reads Signature-Input with the one
+  structured-field-values Fedify resolves"), `test/inbox-regressions.test.ts` ("stored keys, rotation and ownership",
+  "refuses a gone actor's Delete signed with another account's stale stored key"); `ownKeys`, `actorProjection` and
+  `actorViewLoader` in `src/federation/remote-actor.ts`; `test/remote-actor-images.test.ts` ("verifies a signature by an
+  actor whose icon is not an Image", "verifies a key Fedify fetches itself, by an actor whose icon is not an Image",
+  "verifies a signature by an actor whose … is unreadable, its key at the actor's URL", "verifies a key document served
+  at the key's URL"), `test/remote-actor-view.test.ts` ("hands Fedify only the inventory"),
   `test/remote-actor-url.test.ts` ("verifies such an actor's signature by its key alone, and applies only its own
-  document"), `test/inbox-key-forms.test.ts` ("a draft-cavage signature naming a key that is not
-  RSA", "the keys of an actor's document", "the keys read per actor", "a document whose context gives publicKey another
-  meaning", "RFC 9421 signatures by an Ed25519 key", "a key replaced under the same id", "a draft-cavage signature
-  naming an Ed25519 key Kopje serves"), `test/remote-actor-view.test.ts` ("reads the members as spelled", "reads a
-  standalone legacy key as Mastodon admits it"), `test/inbox.test.ts` ("hands on through the rollback drain's check an
-  Ed25519 RFC 9421 request", "answers the rollback drain's check of a draft-cavage request naming a key that is not RSA
-  as unverified"), `test/cutover-rollback.test.ts` ("sets aside a draft-cavage request naming a key that is not RSA",
-  "does not hand on an LD-signed activity Kopje's inbox ignores"), `test/inbox-signed-forms.test.ts` ("ignores an
-  LD-signed activity whose context rebases its IRIs", "ignores an LD-signed activity that aliases a keyword or a member
-  beside the literal one",
+  document"), `test/inbox-key-forms.test.ts` ("a draft-cavage signature naming a key that is not RSA", "the keys of an
+  actor's document", "the keys read per actor", "a document whose context gives publicKey another meaning", "RFC 9421
+  signatures by an Ed25519 key", "a key replaced under the same id", "a draft-cavage signature naming an Ed25519 key
+  Kopje serves"), `test/remote-actor-view.test.ts` ("reads the members as spelled", "reads a standalone legacy key as
+  Mastodon admits it"), `test/inbox.test.ts` ("hands on through the rollback drain's check an Ed25519 RFC 9421 request",
+  "answers the rollback drain's check of a draft-cavage request naming a key that is not RSA as unverified"),
+  `test/cutover-rollback.test.ts` ("sets aside a draft-cavage request naming a key that is not RSA", "does not hand on
+  an LD-signed activity Kopje's inbox ignores"), `test/inbox-signed-forms.test.ts` ("ignores an LD-signed activity whose
+  context rebases its IRIs", "ignores an LD-signed activity that aliases a keyword or a member beside the literal one",
   "a spooled LD-signed activity outside the vocabulary is ignored on replay", "reads an LD-signed activity in a real
-  sender's vocabulary", "rule (5): an LD-signed activity outside what real senders write is ignored", "#1717:
-  LD-signed retractions in the forms Mastodon compacts", "bounds the values of Mastodon's compaction of each captured
-  retraction"), `test/ld-written-values.test.ts` ("are at most the bound mastodonCompacts takes, for any body
-  jsonld.js compacts"),
-  `test/ld-signed-vocabulary.test.ts` ("the vocabulary is jsonld.js's processing", "the allowed context URLs are the
-  preloaded ones", "FEDIFY_CONTEXT_TERMS is every inline definition @fedify/vocab writes, by name", "every inline
-  definition Mastodon 3.5 to 4.3 writes is one rule (5) admits"),
-  `test/ld-signed-proof-shapes.test.ts` ("… reads as received no body Mastodon compacts, and as named none whose proof
-  it keeps but those listed", "… refuses each but a proof as Fedify writes one, and reads more than Mastodon nowhere"
-  and "… reads as received no body Mastodon compacts, and refuses each whose job raises", each under the second layer
-  and under every rule). A stored key list
-  and the inboxes beside it are replaced only by a document fetched after the last one stored; the profile, the handle
-  and `movedTo` also by the actor's own `Update(Person)` embedding its document (an object of an actor type whose `id`
-  is the activity's `actor`, its signer), read as a fetched document is (`readEmbeddedActor`) and stored under the
-  revision the inbox gate read before the request's first fetch, in one store with the keys and inboxes of the document
-  the request fetched for its key when it fetched one, else the stored row's (`upsertEmbeddedActor`). Such an
-  `Update(Person)` fetches the actor's document only when its key needs one, as any activity; an embedded document never
-  writes keys, inboxes or a key's freshness (`remote_keys.fetched_at`), so a key's trust still runs from the last
-  fetched document, and it sets `accounts.fetched_at` (the stale-author refresh's clock); one Kopje cannot read applies
-  nothing. Every store of a remote actor's document issues a new Store revision
-  (`accounts.document_revision`, never the same value twice in a row, so an imported maximum does not stop it), and
-  every writer that fetches a whole document reads the revision before the fetch and stores the document only while it
-  still holds, compared in the transaction that would store it. Those writers are the inbox sender in every Store round
-  of its request (a later round never stores its document again), the embedded document of its `Update(Person)`, its
-  routing while it is suspended (VIS-30, from a fetched document only), a relayed
-  `Delete`'s actor (by the actor's revision, not the signer's), a `Move` target, search resolution (which reads a URL's
-  revision before its probe and fetches a stored actor's id as that actor, and fetches the actor document a probe or its
-  alternate found again after reading its revision, so neither is ever stored), the refresh of a stale boosted or quoted
-  author (the revision read when the refresh was decided travels with the need or the quote's work; staleness stays the
-  refresh policy, since a `Move` changes the revision but not `fetched_at`), a collection sync's document part, the
-  refresh of an invalidated account (by the revision read at its claim), and a collection sync's move part, the account
-  a stored document's `movedTo` names (stored under the expectation `null`; its source's move written only while the
-  revision its claim read holds). A document stored under
-  an expectation is fetched after it was read: an expectation read before the request's first fetch (the inbox gate's, a
-  quote stage's) pairs with the request's loaders, and one read later (a refresh need's, a search resolution's) takes a
-  document loader with a memo of its own (`afterRevisionRead` in `src/federation/federation.ts`), so no response cached
-  before the read is stored under it. A superseded sender document leaves the activity to apply with the stored row: the
-  activity was verified earlier, against the key and document it was served, which a newer store may have replaced
-  since. An `Update(Person)` then answers 503 and stores nothing; a superseded `Move` target answers 503; search and the
-  author refresh use the stored row. Each such attempt is atomic, and whether a sender retries, and whether a retry
-  finds its key still authorized and its document current, is outside Kopje. Writers that store an author only while no
-  row of it exists (a boosted or quoted author Kopje does not know) keep that absence check, in the same transaction,
-  instead of an expectation, and issue a revision too. The same expectation fences a deletion: a stored remote actor
-  whose own URI answers 410 to one of those fetches, with no redirect (the safe loader follows same-origin redirects,
-  ID-2, and a 410 at the end of one is not the URI's own), is deleted as by its `Delete` (ID-7) only while the revision
-  read before that fetch holds, compared in the deleting transaction; a 404, a redirected 410, a 410 fetched before
-  another store of the actor committed, and the 410 of a fetch no revision was read before (a URL search's probe, an
-  unknown author's need) delete nothing, nor does a 410 for a local actor or one never stored. A key-gone signature
-  of the actor's own stored key fetches the actor's document (the memo serves it when the key is on it), so its 410
-  deletes too, and the request is answered 202, as for a document whose 410 deletes. _Enforced (main):_
-  `upsertRemoteActor`, `applyRefresh`, `receive`, `inboxGate` and `actorGone` in `src/domain/inbox.ts`, `quoteWork` in
-  `src/domain/quotes.ts`, `resolveSearch` in `src/domain/remote-statuses.ts`, `src/federation/resolve.ts`,
-  `src/federation/actor-gone.ts`, `refetchDocument` in `src/federation/collections.ts`, `completeDocumentRefresh` in
-  `src/domain/remote-collections.ts`, `readMoved` in `src/federation/collections.ts` and `completeCollectionRead` in
-  `src/domain/remote-collections.ts`, `walkTurn` in `src/federation/replies.ts`, `upsertEmbeddedActor` in
-  `src/domain/remote-actors.ts`, `readEmbeddedActor` in `src/federation/remote-actor.ts`;
-  `test/inbox-actor-revision.test.ts`, `test/inbox-actor-update.test.ts`, `test/inbox-gone.test.ts`,
-  `test/quotes.test.ts` ("keeps a Move committed during a stale-author stage’s fetch"),
+  sender's vocabulary", "rule (5): an LD-signed activity outside what real senders write is ignored", "#1717: LD-signed
+  retractions in the forms Mastodon compacts", "bounds the values of Mastodon's compaction of each captured
+  retraction"), `test/ld-written-values.test.ts` ("are at most the bound mastodonCompacts takes, for any body jsonld.js
+  compacts"), `test/ld-signed-vocabulary.test.ts` ("the vocabulary is jsonld.js's processing", "the allowed context URLs
+  are the preloaded ones", "FEDIFY_CONTEXT_TERMS is every inline definition @fedify/vocab writes, by name", "every
+  inline definition Mastodon 3.5 to 4.3 writes is one rule (5) admits"), `test/ld-signed-proof-shapes.test.ts` ("… reads
+  as received no body Mastodon compacts, and as named none whose proof it keeps but those listed", "… refuses each but a
+  proof as Fedify writes one, and reads more than Mastodon nowhere", "… reads as received no body Mastodon compacts, and
+  refuses each whose job raises") . A stored key list and inboxes are replaced only by a document fetched after the last
+  one stored; the profile, handle and `movedTo` also by the actor's own `Update(Person)` embedding its document
+  (`readEmbeddedActor`, `upsertEmbeddedActor`), which never writes keys, inboxes or a key's freshness, so a key's trust
+  still runs from the last fetched document. Every store of a remote actor's document issues a new
+  `accounts.document_revision`, and every writer that fetches a whole document reads the revision before the fetch and
+  stores only while it still holds, compared in the storing transaction; no response cached before the read is stored
+  under it (`afterRevisionRead` in `src/federation/federation.ts`). A superseded document stores nothing: an
+  `Update(Person)` or a `Move` target answers 503, search and the author refresh use the stored row. Writers that store
+  an author only while no row of it exists keep that absence check in the same transaction instead, and issue a revision
+  too. The same fence guards deletion: a stored remote actor whose own URI answers 410, with no redirect (ID-2), to one
+  of those fetches is deleted as by its `Delete` (ID-7) only while the revision read before that fetch holds; a 404, a
+  redirected 410, a 410 fetched before another store committed or with no revision read, and a 410 for a local or
+  never-stored actor delete nothing. A key-gone signature by the actor's own stored key fetches the document, so its 410
+  deletes too, answered 202. _Enforced (main):_ `upsertRemoteActor`, `applyRefresh`, `receive`, `inboxGate` and
+  `actorGone` in `src/domain/inbox.ts`, `quoteWork` in `src/domain/quotes.ts`, `resolveSearch` in
+  `src/domain/remote-statuses.ts`, `src/federation/resolve.ts`, `src/federation/actor-gone.ts`, `refetchDocument` in
+  `src/federation/collections.ts`, `completeDocumentRefresh` in `src/domain/remote-collections.ts`, `readMoved` in
+  `src/federation/collections.ts` and `completeCollectionRead` in `src/domain/remote-collections.ts`, `walkTurn` in
+  `src/federation/replies.ts`, `upsertEmbeddedActor` in `src/domain/remote-actors.ts`, `readEmbeddedActor` in
+  `src/federation/remote-actor.ts`; `test/inbox-actor-revision.test.ts`, `test/inbox-actor-update.test.ts`,
+  `test/inbox-gone.test.ts`, `test/quotes.test.ts` ("keeps a Move committed during a stale-author stage’s fetch"),
   `test/remote-collections.test.ts` ("the document part of a refresh (D9)"), `test/collection-move-fetch.test.ts` ("the
   move part's fences"), `test/reply-walk-rounds.test.ts` ("a walk's author whose URI answers 410"). A second exception:
-  a `Delete` another server relays, signed with its own key (a booster or quoter forwarding the author's `Delete` of a
-  status, or a server holding the quoting status forwarding the
-  quoted author's revocation of its stamp, as Mastodon forwards both). Its HTTP signer must own its key by the same
-  rule; the `Delete` is applied as its `actor`'s only when it carries that actor's own proof, an RsaSignature2017 Linked
-  Data Signature or an FEP-8b32 proof, which Fedify verifies in the Worker, before the Store is called, against a key
-  the actor's current document embeds (a legacy key or, for an FEP-8b32 proof, an `assertionMethod` Multikey, within the
-  first `MAX_PUBLIC_KEYS` of each), that document fetched anew in the request, never from a cache, so a key the actor
-  has since replaced proves nothing (no other key is ever loaded). The proof's key is found in the same view of that
-  document as the HTTP signature's (`actorProjection`, made inside `verifyAuthorProof`), so no caller hands Fedify
-  another form of it.
-  A proof is considered only on a body in one of the sender profiles (`PROFILES` in `src/federation/author-proof.ts`):
-  Mastodon's status `Delete` (the same body from 4.4 to 4.7) and stamp `Delete` (as 4.5.10 to 4.7 write it), signed by
-  `LinkedDataSignature#sign!`, which writes `expires` from 4.7.0; Kopje's status and stamp `Delete`; Mastodon's and
-  Kopje's status and stamp `Delete` as a Mastodon 4.4 to 4.7 holding a boost or quote of the status (for a stamp, of the
-  quoting status) forwards it; and a `Delete` Fedify 2.4.5 or 2.4.6 signs with an FEP-8b32 proof (its default
-  `Delete` context, the object an IRI or the two-key `Tombstone` Fedify embeds, the body keys `@context`, `id`, `type`,
-  `actor`, `object`, `to` and `cc`, and a single `eddsa-jcs-2022` proof with exactly the keys Fedify's `createProof`
-  writes, no `expires`), alone (`fedifyProof*`) or followed, as Fedify's `sendActivity` signs for a sender with an RSA
-  key too, by an RsaSignature2017 over the body and the proof (`fedifyBoth*`). That signature is only matched to the
-  shape Fedify writes (its own `@context` security/v1 or identity/v1, no `expires`, no other key) and is never
-  verified, nor its `creator` compared with the actor: such a body is proven by its proof alone, verified over the body
-  without `signature`, which the proof does not cover (FEP-8b32; Mastodon 5.0 `process_activity_service.rb:114`), by
-  the key its `verificationMethod` names, as Mastodon 5.0 accepts a valid proof whatever the LD signature holds
-  (`:54-59,66-72`); the embedded-id check below does not apply to it, as `ObjectIntegrityProof#verify_actor!` makes
-  none. An `mldsa44-jcs-2024` proof is in no profile: no sender of one writes it, and Fedify's verifier does not
-  include the suite; none is handed to a verifier.
-  Mastodon 4.4 to 4.7 forwards a body compacted under its `full_context`, so a forwarded profile's
-  `@context` is one release line's named contexts in order (`MASTODON_NAMED_CONTEXTS`: activitystreams and
-  security/v1, then webfinger from 4.6, cid/v1 and webfinger from 4.7) and one object whose every term is in
-  `MASTODON_CONTEXT_TERMS` with a definition some release gave it: the union of `full_context` in
-  `app/helpers/context_helper.rb` at every release tag from v4.4.0 to v4.7.7 and v5.0.0, none of whose terms, nor any
-  webfinger or cid/v1 defines, is or aliases one the decision reads (cid/v1's scoped contexts apply only under keys and
-  types a profile body cannot have). After the profile matches, a proof check refuses a forwarded LD-signed Delete
-  whose @context leaves one of its keys undefined, as Mastodon 4.7.7 does (`leavesKeyUndefined`; its rationale in
-  `definesEveryKey`); Kopje refuses it before fetching the author's document, where Mastodon 4.7.7 may fetch the key
-  before its safe canonicalization refuses the body (`linked_data_signature.rb:24-32` at v4.7.7). Mastodon 5.0
-  forwards a `Delete` its author sent
-  it as received, in the author's profile, and one it received from another server with a verified LD signature as
-  that compaction without `patch_for_forwarding!`, its `to` the single value `as:Public`; one it received with an
-  FEP-8b32 proof it forwards as
-  received, less a `signature` its proof does not cover when it received the body from another server, which a profile
-  admits only in a proved sender's form (a proof with `expires` is in none). A Mastodon before 4.5.10, whose
-  `full_context` lacks the stamp's terms, forwards Mastodon's stamp `Delete` without its signature
-  (`safe_for_forwarding?`): a relay without a proof. In a profile the `@context` is deep-equal to the sender's (or,
-  forwarded, in that form), every URL in it preloaded, and every key at every level is one the sender writes (`type` the
-  string `Delete`, the object an IRI or the sender's Tombstone, QuoteAuthorization or FeatureAuthorization, the
-  signature or the single proof
-  in the sender's shape, Mastodon's signature with an optional `expires`, a string in the form `sign!` writes, a proof's
-  own `@context` the body's), so the body's JSON-LD meaning is its literal JSON:
-  no inline term can nest, drop, alias or redefine a key the decision reads, and no context resolves differently
-  between verification and parsing. Contexts are served from Fedify's preloaded set alone, for the verification and
-  every parse. The proven `Delete` has exactly the literal id, one actor (the author) and one object (the literal
-  object's id). Any other form is answered as a proof that does not verify: a relayed `Delete` from Misskey, or from a
-  Mastodon release whose context differs, is dropped (202), and an author's own `Delete` in such a form applies but
+  a `Delete` another server relays, signed with its own key (Mastodon forwards an author's status `Delete` and a quoted
+  author's stamp revocation). Its signer must own its key; the `Delete` applies as its `actor`'s only with that actor's
+  own proof, an RsaSignature2017 Linked Data Signature or an FEP-8b32 proof, which Fedify verifies in the Worker before
+  the Store is called, against a key the actor's current document embeds (within `MAX_PUBLIC_KEYS` of each property),
+  fetched anew in the request in the same `actorProjection` view, never from a cache. A proof is considered only on a
+  body in one of the sender profiles (`PROFILES`); the profiles, the forwarded forms, the dual-signed Fedify form proven
+  by its proof alone, and the checks before any verifier runs: the header of `src/federation/author-proof.ts`. In a
+  profile the body's JSON-LD meaning is its literal JSON and contexts come only from Fedify's preloaded set. An
+  `mldsa44-jcs-2024` proof is in no profile. The proven `Delete` has exactly the literal id, one actor (the author) and
+  one object. Any other form is answered as a proof that does not verify: a relayed `Delete` from Misskey or from a
+  Mastodon release whose context differs is dropped (202), and an author's own `Delete` in such a form applies but
   forwards nothing. A Mastodon signature's `expires` is judged at the time the request reached the inbox (its spool time
-  on replay, OPS-1): an earlier one does not verify.
-  Applied, it reaches one handler, which decides again in the Store's transaction, from what it reads there, what it
-  may act on: never an actor; a stored status only with the proof, only a public or unlisted original (never a boost)
-  whose author is the actor and whose uri has the actor's origin, and then exactly as the actor's own `Delete` of it
-  (VIS-3, its forward included); a feature authorization (#1589, the `mastodonFeature` profile: Mastodon relays a
-  member's revocation in a collection on its own server, HTTP-signed by the collection's owner) only with the proof,
-  read from the proven body, and then exactly as the member's own `Delete` of it (ID-6); anything else of the actor's
-  origin as at most a stamp. A relay without a proof
-  changes no status and is applied as nothing but a reason to verify the actor's accepted quote naming the stamp
-  again; a proof that does not verify, or whose author's document is gone or unusable, is answered 202 and changes
-  nothing (no status, no retraction, no stored actor document, never the unproven path), as Mastodon drops a relay
-  whose signature does not verify, and is logged; any other relay (another type, or a relayed `DeleteActor`) whose
-  signer owns its key is answered 202, applies nothing and is logged, as Mastodon drops a relay it cannot verify; a
-  signer that does not own its key is answered 401. Fedify 2.4.5 refuses `@graph`, `@included` and `@reverse` (and their
-  aliases) before and after compacting a signed document and verifies the compacted form it parses, the class of Linked
-  Data Signature bypass Mastodon fixed in 4.5.10 (GHSA-53m7-2wrh-q839).
-  _Enforced (main):_ `relayed` in `src/federation/inbound.ts`, `src/federation/author-proof.ts`, `relayedDelete` in
-  `src/domain/inbox.ts`; `test/relayed-delete.test.ts` (a Mastodon-signed and a Kopje-signed status `Delete` relayed and
-  applied with the author's own effects, as a Mastodon 4.6 or 4.7 forwards it too, signed with or without `expires`, by
-  an author whose key is `#main-key` or `#rsa-…`; the drop (202, logged, the status, its retractions and the stored
-  author unchanged) of an invalid or expired proof, a proof of another activity id or by a key on another host, a signed
-  graph that does not assert `Delete`, a remote context, and a proof whose author's document is gone, with 503 while it
-  is unavailable; and the refusal of a missing proof, a signer that does not own its key, another author's status, a uri
-  of another origin, a private, direct or limited status, a boost, and a status that turned private while the proof was
-  verified; Fedify's dual-signed `Delete`, its signature altered, and the same without `signature`, applied live and on
-  replay and forwarded without `signature`, and dropped with a tampered proof, "a relayed Delete Fedify signs with both
-  a proof and an LD signature"; the drop of a relayed `Delete` of an actor and of a forwarded reply or edit whose signer
-  owns its key,
-  stored or fetched, nothing written, and the 401 for one whose signer does not own its key, is local, or whose actor is
-  local), `test/author-proof.test.ts` (each profile built by its sender's code, the forwarded ones from a fixture
-  derived from the sender's source with only the `@context` replaced (the `full_context` of v4.5.21, v4.6.11, v4.6.13,
-  v4.7.5 and v4.7.7), and Mastodon 5.0's forward of a forwarded one compacted by jsonld.js, Mastodon's Ruby compaction
-  not run; Mastodon 4.7's `expires` hashed as `sign!` hashes it; a refusal for each
-  profile check above that Fedify alone would pass (the named contexts out of order, missing or repeated, an `expires`
-  not in `sign!`'s form or on Fedify's signature), and for the JSON-LD type, signature, proof and context confusion
-  cases; an `expires` earlier than the request refused before Fedify runs, one equal to it passing; an FEP-8b32 proof
-  with `expires`, which Fedify accepts, refused, and no verifier run for an `mldsa44-jcs-2024` proof; Fedify's
-  dual-signed `Delete` and the same without `signature`, of both Fedify cohorts, each proven by one proof verification,
-  no LD one and no load but the actor's key, also with its signature's value and `creator` altered, and refused with a
-  tampered proof under an LD signature made over it, a proof by another actor's key under the author's signature, or a
-  key or signature outside Fedify's shape, "a Delete Fedify signs with both a proof and an LD signature"; an `expires`
-  changed, added or removed after signing refused by Fedify and by Kopje; Mastodon's and Kopje's stamp `Delete`s in the
-  forwarded form passing under each release's context, and refused with a key added to the object or a `cc`, another
-  object type, the other sender's signature form or a redefined stamp term; a forwarded status or stamp `Delete` whose
-  `@context` leaves `atomUri` or `interactingObject` undefined refused, signed as such so that Fedify accepts it, and
-  proven with the term defined; no allowed term, nor any term webfinger or
-  cid/v1 defines, that is or aliases a decision term; no network fetch while verifying, and an actor document naming a
-  context that is not preloaded refused; the request's shared context cache is not observed by a test; both proof forms
-  by an actor whose `icon` and `followers` are typed `Document`, relayed and applied, and as its own `Delete` proven and
-  forwarded, "proves a Delete by an actor whose icon is a Document, in both proof forms"; a key at the actor's URL that
-  its document does not embed refused though the network serves a document embedding it, and a key of another actor
-  refused before any verifier runs, "refuses a proof by a key the actor does not embed"),
-  `test/quotes.test.ts` ("relayed revocations (ID-1’s exception)": Mastodon's stamp `Delete`, signed with or without
-  `expires`, a missing proof, a forged signature, a proof by another actor's key, a proof covering another object, a
-  valid proof on another activity type, a signed graph with no `Delete` type, a signed `Update` of the stamp read as a
-  `Delete` through a nested signature; a stamp `Delete` forwarded under each release's context revoking with no fetch of
-  the stamp, "applies a stamp's Delete as a Mastodon forwards it"; one whose proof does not hold dropped, the quote kept
-  although its stamp is gone, "drops a forwarded stamp Delete whose proof does not hold"; its `expires` judged at the
-  spool time, "judges a forwarded stamp Delete's expires at its spool time"), `test/forward-delete.test.ts` ("a stamp's
+  on replay, OPS-1). Applied, it reaches one handler, which decides again in the Store's transaction what it may act on:
+  never an actor; a stored status only with the proof, only a public or unlisted original (never a boost) whose author
+  is the actor and whose uri has the actor's origin, then exactly as the actor's own `Delete` of it (VIS-3, its forward
+  included); a feature authorization (the `mastodonFeature` profile) only with the proof, as the member's own `Delete`
+  of it (ID-6); anything else of the actor's origin as at most a stamp. A relay without a proof changes no status and
+  only makes Kopje verify the actor's accepted quote naming the stamp again. A proof that does not verify, or whose
+  author's document is gone or unusable, is answered 202, changes nothing and is logged, as Mastodon drops a relay whose
+  signature does not verify; any other relay by a signer that owns its key is answered 202, applies nothing and is
+  logged; a signer that does not own its key is answered 401. Fedify 2.4.5 refuses `@graph`, `@included` and `@reverse`
+  before and after compacting a signed document and verifies the compacted form, the Linked Data Signature bypass
+  Mastodon fixed in 4.5.10 (GHSA-53m7-2wrh-q839). _Enforced (main):_ `relayed` in `src/federation/inbound.ts`,
+  `src/federation/author-proof.ts`, `relayedDelete` in `src/domain/inbox.ts`; `test/relayed-delete.test.ts` ("a relayed
+  Delete Fedify signs with both a proof and an LD signature") , `test/author-proof.test.ts` ("a Delete Fedify signs with
+  both a proof and an LD signature", "proves a Delete by an actor whose icon is a Document, in both proof forms",
+  "refuses a proof by a key the actor does not embed") , `test/quotes.test.ts` ("relayed revocations (ID-1’s
+  exception)", "applies a stamp's Delete as a Mastodon forwards it", "drops a forwarded stamp Delete whose proof does
+  not hold", "judges a forwarded stamp Delete's expires at its spool time") , `test/forward-delete.test.ts` ("a stamp's
   Delete forwarded by a Mastodon revokes the local quote and forwards the body as received"), `test/inbox.test.ts`
   ("records no retraction for input that fails ID-1", "judges a relayed author proof's expires against the spool time").
-  Kopje's own stamp `Delete`s (VIS-28) and its `Delete`s of public or unlisted statuses (VIS-3) carry such a proof, an
-  RsaSignature2017 signature by the author's `#main-key`, so a server relaying one can be believed.
-  A remote author's own `Delete` of a status that local accounts boosted or quoted is forwarded (VIS-3) only once that
-  proof verifies the same way; a proof that is present but does not verify, or none, forwards nothing, and the `Delete`
-  applies as its actor's (`test/forward-delete.test.ts` ("an invalid proof deletes and forwards nothing", "an expired
+  Kopje's own stamp `Delete`s (VIS-28) and its `Delete`s of public or unlisted statuses (VIS-3) carry an
+  RsaSignature2017 signature by the author's `#main-key`. A remote author's own `Delete` of a status local accounts
+  boosted or quoted is forwarded (VIS-3) only once that proof verifies the same way; otherwise it applies as its actor's
+  and forwards nothing (`test/forward-delete.test.ts` ("an invalid proof deletes and forwards nothing", "an expired
   proof deletes and forwards nothing", "an FEP-8b32 proof forwards too", "a Mastodon 4.7 signature with expires
-  forwards", "the author's own Delete Fedify signs with both a proof and an LD signature": each Fedify cohort's
-  dual-signed form, its signature altered, and the same without `signature`, forwarded as received, live and on replay,
-  and with a tampered proof applied with no forward)).
-  See `src/federation/ld-sign.ts`, `test/quote-requests.test.ts` and the fedify-usage lint rule
+  forwards", "the author's own Delete Fedify signs with both a proof and an LD signature") ). See
+  `src/federation/ld-sign.ts`, `test/quote-requests.test.ts` and the fedify-usage lint rule
   (`packages/kopje/lint/fedify-usage.js`).
 - **ID-2: a fetched document is trusted only for its own origin.** The identity of a fetched object is its parsed `id`
   after JSON-LD processing, and it must have the origin of the final response URL. The loader's literal `id` check is a
   pre-filter. Cross-origin redirects are refused. An actor's `id` is checked on the view of its document Fedify parses
-  (`actorProjection`, ID-1), which keeps the document's own `id` as written, or holds none.
-  _Enforced (main):_ `src/federation/loader.ts`; `test/remote-identity.test.ts`, `test/loader.test.ts`. A search
-  resolution's alternate (the document an HTML or
-  other non-ActivityPub answer names in its `Link` header or `<link rel="alternate">`, NET-4) may be on another
-  origin than the page, as Mastodon's `FetchResourceService` allows; its request follows no redirect, and its
-  document is taken only when its `id` is the href literally and the URL requested (Mastodon's `json['id'] != @url ||
-  json['id'] != response.uri`), so the rule above holds for it as for any fetch. _Enforced (main):_ `fetchAlternate`
-  in `src/federation/resolve.ts`; `test/resolve-alternate.test.ts` ("takes an alternate on another origin whose id is
-  the href, and none whose id is not", "makes no second hop: an alternate answering HTML that names its own alternate
-  resolves nothing"). The probe's own document is held to the same check (`fetch_resource_service.rb:54-59`): one whose
-  `id` is not both the URL searched and the URL that answered (another URL of the origin, or one a redirect reached) is
-  taken only as its `id` answers that one terminal fetch, so no other URL of a status's origin speaks for the status
-  that search applies it to as an `Update` (ID-7). _Enforced (main):_ `ownDocument` in `src/federation/resolve.ts`;
-  `test/search-refetch.test.ts` ("updates nothing from another URL of the origin whose document names a stored
-  status's id", "updates nothing from a document its id redirects to"), `test/interaction.test.ts` ("updates nothing
-  from another URL naming a stored status's id"). A replies walk takes a collection's items as ids only, an embedded
-  object never as a status, and fetches a collection or page only on its status's origin (Mastodon's
-  `non_matching_uri_hosts?`); it stores only replies its stored rows link to its root, judging a stored status by its
-  stored parent, never by a fetched one. _Enforced (main):_ `src/domain/reply-walks.ts`, `src/federation/replies.ts`;
-  `test/reply-walk-rounds.test.ts` ("takes only the ids of embedded items", "fetches no collection or page of another
-  origin", "stores no self-parent, no two-node cycle", "judges a stored status by its stored row", "leaves a stored
-  cycle invalid").
+  (`actorProjection`, ID-1), which keeps the document's own `id` as written, or holds none. _Enforced (main):_
+  `src/federation/loader.ts`; `test/remote-identity.test.ts`, `test/loader.test.ts`. A search resolution's alternate
+  (NET-4) may be on another origin than the page, as Mastodon's `FetchResourceService` allows; its request follows no
+  redirect, and its document is taken only when its `id` is both the href and the URL requested. _Enforced (main):_
+  `fetchAlternate` in `src/federation/resolve.ts`; `test/resolve-alternate.test.ts` ("takes an alternate on another
+  origin whose id is the href, and none whose id is not", "makes no second hop: an alternate answering HTML that names
+  its own alternate resolves nothing"). The probe's own document is held to the same check
+  (`fetch_resource_service.rb:54-59`): one whose `id` is not both the URL searched and the URL that answered is taken
+  only as its `id` answers a fetch of it, so no other URL of a status's origin updates that status (ID-7). _Enforced
+  (main):_ `ownDocument` in `src/federation/resolve.ts`; `test/search-refetch.test.ts` ("updates nothing from another
+  URL of the origin whose document names a stored status's id", "updates nothing from a document its id redirects to"),
+  `test/interaction.test.ts` ("updates nothing from another URL naming a stored status's id"). A replies walk takes a
+  collection's items as ids only, an embedded object never as a status, and fetches a collection or page only on its
+  status's origin (Mastodon's `non_matching_uri_hosts?`); it stores only replies its stored rows link to its root,
+  judging a stored status by its stored parent, never by a fetched one. _Enforced (main):_ `src/domain/reply-walks.ts`,
+  `src/federation/replies.ts`; `test/reply-walk-rounds.test.ts` ("takes only the ids of embedded items", "fetches no
+  collection or page of another origin", "stores no self-parent, no two-node cycle", "judges a stored status by its
+  stored row", "leaves a stored cycle invalid").
 - **ID-3: remote input never changes local actors or local objects.** No inbound activity updates, deletes, moves or
   attributes anything to a local account or local status. _Enforced (main)_ for actors and relationships:
   `upsertRemoteActor` and `localAccount` in `src/domain/inbox.ts`; `test/inbox.test.ts` ("a local actor URI is never
-  written", "an actor updates only itself"). An actor document on the instance's origin, the instance actor's
-  included, is never stored as a remote account, even when another server's WebFinger names it, and search resolution
-  fetches nothing for an address or URL on the instance's domain (`upsertRemoteActor`, `resolutionTarget` in
-  `src/domain/remote-statuses.ts`); `test/instance-actor-handle.test.ts`. _Enforced (main)_ for statuses, favourites
-  and boosts: a remote object must have its actor's origin and name no other author, and only its stored author
-  updates or deletes it, except that a 404 at a remote original's own URI to a pin sync's or a replies walk's fetch (an
-  answer of that URI's origin, ID-2) removes it whoever's, as Mastodon's `fetch_status` does; so a local status is never
-  created, updated or deleted from outside (`storeRemoteStatus` and `updateRemoteStatus` in
-  `src/domain/remote-statuses.ts`, `deleteObject` in `src/domain/inbox.ts`, `removeGone` in
-  `src/domain/remote-removal.ts`, which skips a local author's row); `test/inbox-statuses.test.ts` ("nobody
-  remote updates a local one (ID-3)", "nothing of anyone else’s (ID-6, ID-3)"). A status matched by an object's
-  `atomUri` (Mastodon's `Create#find_existing_status`, which `Update#update_status` also reaches, `Delete#delete_status`
-  and `Undo#undo_announce`) keeps the rule: a `Create` or an `Update` whose `atomUri` names another author's status, a
-  local one included, is refused, and a `Delete` or an `Undo` takes the actor's own status or boost by the object's id,
-  else by its `atomUri`, and only then finds another author's status under the id, which it refuses (`namedStatus` in
-  `src/domain/inbox.ts`); `test/inbox-atom-uri.test.ts`.
+  written", "an actor updates only itself"). An actor document on the instance's origin, the instance actor's included,
+  is never stored as a remote account, even when another server's WebFinger names it, and search resolution fetches
+  nothing for an address or URL on the instance's domain (`upsertRemoteActor`, `resolutionTarget` in
+  `src/domain/remote-statuses.ts`); `test/instance-actor-handle.test.ts`. _Enforced (main)_ for statuses, favourites and
+  boosts: a remote object must have its actor's origin and name no other author, and only its stored author updates or
+  deletes it, except that a 404 at a remote original's own URI to a pin sync's or a replies walk's fetch (ID-2) removes
+  it, as Mastodon's `fetch_status` does; so a local status is never created, updated or deleted from outside
+  (`storeRemoteStatus` and `updateRemoteStatus` in `src/domain/remote-statuses.ts`, `deleteObject` in
+  `src/domain/inbox.ts`, `removeGone` in `src/domain/remote-removal.ts`, which skips a local author's row);
+  `test/inbox-statuses.test.ts` ("nobody remote updates a local one (ID-3)", "nothing of anyone else’s (ID-6, ID-3)"). A
+  status matched by an object's `atomUri` (as Mastodon's `Create`, `Update`, `Delete` and `Undo` match one) keeps the
+  rule: a `Create` or an `Update` whose `atomUri` names another author's status, a local one included, is refused, and a
+  `Delete` or an `Undo` takes the actor's own status or boost by the object's id, else by its `atomUri`, and only then
+  finds another author's status under the id, which it refuses (`namedStatus` in `src/domain/inbox.ts`);
+  `test/inbox-atom-uri.test.ts`.
 - **ID-4: `Move` requires the alias.** A `Move` is honoured only if the freshly fetched target lists the source in
   `alsoKnownAs`. _Enforced (main):_ `prepare` in `src/federation/inbound.ts`, `move` in `src/domain/inbox.ts`;
   `test/inbox.test.ts` ("ignores a Move whose target does not list the actor"). The stored move
-  (`accounts.moved_to_account_id`, shown as `Account#moved`) is the source's own claim as in Mastodon, and changes only
-  its display, whether it may be followed (R21 in `docs/visibility.md`), whether it is suggested (R39), whether account
-  search lists it other than by its exact address (R14's results, `accountSearchListedSql`), and whether its posts
-  appear in a link timeline (R8, `linkFeedAuthorSql`), each counting a move only when the presenter shows its target
-  (`movedTargetShownSql` and `movedRowSql` in `src/domain/audience.ts`), and whether the profile directory lists it
-  (R12 over the entries of `0126_directory_unmoved`'s partial indexes, `moved_to_account_id` IS NULL, which counts any
-  stored id, as Mastodon's `Account.discoverable` does): an actor document's `movedTo`, read by its literal
-  spelling as an absolute http(s) URI (`namedMove` in `src/domain/collection-requests.ts`), may name any stored account
-  or one the account's collection sync fetches one hop and stores (its handle confirmed, its own document naming no
-  move; `accounts.move_pending` holds the account while that fetch is due), and a verified `Move` sets it when first
-  processed and ends a pending one; it also holds a follow of the account while its move is pending (503). Followers
-  move only on a verified `Move` whose target has neither moved nor a pending move, checked when the job is admitted and
-  before each batch (`moveTargetHeldSql` in `src/domain/audience.ts`), each judged by R21 (`upsertRemoteActor` in
-  `src/domain/remote-actors.ts` and `move` in `src/domain/inbox.ts`; `test/inbox.test.ts` ("account moves")). Setting it
-  issues a new revision of the source (ID-1), so a document of the source fetched before the `Move` committed never
-  clears it, a stale-author refresh included; a target stored after its revision was read answers 503, having written
-  nothing (`test/inbox-actor-revision.test.ts`). Resolving the document's own destination issues no revision: the stored
-  document already names it (`test/collection-move-fetch.test.ts`).
+  (`accounts.moved_to_account_id`) is the source's own claim, as in Mastodon, and changes only its display, whether it
+  may be followed (R21 in `docs/visibility.md`), suggested (R39), listed by account search other than by its exact
+  address (R14) or by the profile directory (R12), and whether its posts appear in a link timeline (R8), each counting a
+  move as `movedTargetShownSql` and `movedRowSql` in `src/domain/audience.ts` do. An actor document's `movedTo`
+  (`namedMove` in `src/domain/collection-requests.ts`) may name any stored account or one the account's collection sync
+  fetches one hop and stores; `accounts.move_pending` holds the account, and a follow of it answers 503, while that
+  fetch is due. A verified `Move` sets it and ends a pending one. Followers move only on a verified `Move` whose target
+  has neither moved nor a pending move, checked at admission and before each batch (`moveTargetHeldSql` in
+  `src/domain/audience.ts`), each judged by R21 (`upsertRemoteActor` in `src/domain/remote-actors.ts` and `move` in
+  `src/domain/inbox.ts`; `test/inbox.test.ts` ("account moves")). Setting it issues a new revision of the source (ID-1),
+  so a document of the source fetched before the `Move` committed never clears it, a stale-author refresh included; a
+  target stored after its revision was read answers 503, having written nothing (`test/inbox-actor-revision.test.ts`).
+  Resolving the document's own destination issues no revision: the stored document already names it
+  (`test/collection-move-fetch.test.ts`).
 - **ID-5: local documents come from stored data only.** Actor ids derive from the domain fixed at setup and the stored
   username's exact spelling; public keys come from `local_accounts.pubkey`. Another spelling or host answers 404 and has
   no key pair. An actor's `webfinger` handle names the host of the actor id its document declares, on the actor endpoint
   and in a profile `Update`. The instance actor is served at `/actor` only, and WebFinger answers it for that URI and
   for its handle, `acct:<domain>@<domain>` with the domain exactly as the username (`isInstanceHandle`); it has no
-  `accounts` row, so it is no account to lookup, search, mentions or the public pages. A local account keeps its own
-  WebFinger identity: no local username is the domain in any case (`localUsernameIsDomain` in
-  `src/platform/identity-bounds.ts`, compared as local usernames are looked up): the cutover's conversion and
-  verification, the Store's import verification (against the domain the Store keeps) and its configuration of the
-  domain refuse one, and invitations and `/setup` take only `LOCAL_USERNAME`, which has no `.`. A Store that holds one
-  from before these refusals answers WebFinger for that handle with the account (`mapHandle` asks for a local account
-  first), and its instance actor then has no handle answer, only its URI one. _Enforced (main):_
-  `src/federation/federation.ts`, `documentOf` in `src/domain/actor-update.ts`; `test/federation.test.ts`
-  ("differently cased path", "another host, an unknown user, and the request host", "by its handle, the domain at the
-  domain", "no other handle at the domain", "never answers its handle for a local account whose username is the
-  domain"), `test/signed-fetch.test.ts` ("no key pairs for a spelling"), `test/actor-update.test.ts` ("names the handle
-  at its actor id's host"), `test/instance-actor-handle.test.ts` ("names no account in lookup, mentions or the public
-  pages"), `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"),
-  `test/dump-import.test.ts` ("a local username that is the instance domain").
+  `accounts` row, so it is no account to lookup, search, mentions or the public pages. No local username is the domain
+  in any case (`localUsernameIsDomain` in `src/platform/identity-bounds.ts`): the cutover's conversion and verification,
+  the import verification and the domain's configuration refuse one, and invitations and `/setup` take only
+  `LOCAL_USERNAME`, which has no `.`. A Store that already holds one answers WebFinger for that handle with the account,
+  and its instance actor only by URI. _Enforced (main):_ `src/federation/federation.ts`, `documentOf` in
+  `src/domain/actor-update.ts`; `test/federation.test.ts` ("differently cased path", "another host, an unknown user, and
+  the request host", "by its handle, the domain at the domain", "no other handle at the domain", "never answers its
+  handle for a local account whose username is the domain"), `test/signed-fetch.test.ts` ("no key pairs for a
+  spelling"), `test/actor-update.test.ts` ("names the handle at its actor id's host"),
+  `test/instance-actor-handle.test.ts` ("names no account in lookup, mentions or the public pages"),
+  `test-node/cutover-safety.test.ts` ("a local username that is the instance domain"), `test/dump-import.test.ts` ("a
+  local username that is the instance domain").
 - **ID-6: each activity type has a fixed authorization rule** (Mastodon 4.5.11's table, pinned by one negative test per
-  row). The activity `id`, when it has one, has the actor's origin before any idempotency key is reserved; only an
-  `Add` or `Remove` may have none (Mastodon sends them so), and one without is held to the rules of one with an id, its
-  effects keyed by nature (ID-7). Only a `FeatureRequest` may name no actor (Mastodon 4.7.5 sends it so, #1589's D24):
-  its actor is then the actor its signature's key id names (the key id without its fragment), which ID-1 requires to own
-  the verifying key, so it is never anyone but the verified signer, on the inbox, in a spooled request's replay and in
-  the rollback drain's check (`activityEnvelope`, `receiveInbound` and `verifySpooledRequest`;
-  `test/federation-feature-requests.test.ts` ("takes Mastodon's actor-less FeatureRequest as its verified signer's",
-  "takes a spooled actor-less FeatureRequest as its signer's on its replay"), `test/cutover-rollback.test.ts` ("hands
-  on Mastodon's actor-less FeatureRequest as its signer's, and keeps one whose key another actor owns")).
-  `Undo` requires the actor of the undone activity; an undone `Follow` or `Block` named
-  by its type requires its `object` to be a single IRI of a local account, or the `Undo` changes and records nothing,
-  and ends the edge from the verified sender (its `actor.id`, the pair's first element) to that account whatever id the
-  edge carries; an undone `Like` named by its type requires its `object` to be a single IRI, or the `Undo` changes and
-  records nothing, and ends only the sender's favourite of the status it names; an undone `Announce` named by its type
-  ends the sender's boost its id names, or else its `atomUri`; an undone `Accept` named by its type turns a local
-  account's accepted follow of the sender whose id, byte for byte, its `object` names back into a request, as Mastodon's
-  `undo_accept` does but for a follower at its follow limit, where Mastodon's refuses the request
-  ([mastodon-deviations.md](mastodon-deviations.md)), and ends with it the follower's list membership of the sender and
-  endorsement of it, recording nothing; an undone activity given without a type is sought by its id; and one whose type
-  is given but is not a single
-  string, or is a string other than `Follow`, `Block`, `Announce`, `Accept` and the names read as a `Like`
-  (`LIKE_TYPES`), changes nothing; `Accept` and `Reject` require the target of the
-  matching `Follow`; `Update` and `Delete` require the object's current author, and an update never changes the author.
-  A same-origin but different actor is refused like a cross-origin one. _Enforced (main)_ for the id: `activityEnvelope`
+  row). The activity `id`, when it has one, has the actor's origin before any idempotency key is reserved; only an `Add`
+  or `Remove` may have none (Mastodon sends them so), held to the rules of one with an id and keyed by nature (ID-7).
+  Only a `FeatureRequest` may name no actor (Mastodon 4.7.5 sends it so): its actor is then the one its signature's key
+  id names, which ID-1 requires to own the key, on the inbox, on replay and in the rollback drain (`activityEnvelope`,
+  `receiveInbound`, `verifySpooledRequest`; `test/federation-feature-requests.test.ts` ("takes Mastodon's actor-less
+  FeatureRequest as its verified signer's"), `test/cutover-rollback.test.ts` ("hands on Mastodon's actor-less
+  FeatureRequest as its signer's, and keeps one whose key another actor owns")). `Undo` requires the actor of the undone
+  activity. An undone `Follow` or `Block` named by its type requires its `object` to be a single IRI of a local account,
+  and ends the edge from the verified sender to that account whatever id the edge carries; an undone `Like` named by its
+  type requires a single IRI and ends only the sender's favourite of that status; an undone `Announce` ends the sender's
+  boost its id, or else its `atomUri`, names; an undone `Accept` turns a local account's accepted follow of the sender
+  whose id its `object` names byte for byte back into a request, as Mastodon's `undo_accept` does but for a follower at
+  its follow limit ([mastodon-deviations.md](mastodon-deviations.md)), ending the follower's list membership of the
+  sender and endorsement of it; an undone activity without a type is sought by its id; any other typed one changes
+  nothing, as does a malformed `object`, recording nothing. `Accept` and `Reject` require the target of the matching
+  `Follow`; `Update` and `Delete` require the object's current author, and an update never changes the author. A
+  same-origin but different actor is refused like a cross-origin one. _Enforced (main)_ for the id: `activityEnvelope`
   (`ID_LESS`) in `src/federation/inbound.ts` reads a missing or non-string id of an `Add` or `Remove` as none and
-  refuses any other type without a string id as `incomplete`; the origin checks of `receiveInbound`,
-  `verifySpooledRequest` and the Store's `receive` skip only an id read as none; `test/remote-collections.test.ts`
-  ("Mastodon's Add and Remove without an id"), `test/inbox-signed-forms.test.ts` ("reads Mastodon's Add and Remove, and
-  FeatureRequest (no actor) only as its signer's, in both forms"), `test/cutover-rollback.test.ts` ("hands on an Add
-  without an id, as Mastodon sends it"). _Enforced (main)_ for Follow, Accept, Reject, Undo, Block, Move and
-  Update and Delete of actors: the table in `src/domain/inbox.ts`; `test/inbox.test.ts` ("ID-6: the authorization
-  table"), `test/inbox-undo-target.test.ts` ("ID-6: an Undo ends what its undone activity's object names", "ID-6:
-  another actor's Undo ends nothing of the pair it names"), `test/inbox-undo-accept.test.ts` ("ID-6: an Undo of an
-  Accept turns the local account's follow back into a request").
-  _Enforced (main)_ for Create, Update and Delete of statuses,
-  Like and Announce (the rows of the same table): `Create` needs the actor's origin and no other `attributedTo`;
-  `Update` and `Delete` the stored status's author (a refused `Delete` records no retraction); `Like` a local status the
-  actor may see (VIS-1, which Mastodon does not check), whichever of `Like`, `EmojiReact` or `EmojiReaction` it is
-  spelled as (an embedded `Undo` object too, `LIKE_TYPES` in `src/federation/inbound.ts`); `Announce` an original that
-  is public, unlisted or the actor's own (VIS-6); `Undo` of a `Like` or `Announce` the actor's own, and of a `Like`
-  named by its type only the actor's own favourite of the status its `object` names, one that tracks or retains its id
-  or a legacy one (a migrated favourite of a remote status included), recording the id, where nothing is removed, only
-  for a local original; of one given without a type, the favourite that tracks its id; `test/inbox-undo-target.test.ts`
-  ("ID-6: a typed Undo of a Like ends only the favourite of the status its object names"), `test/inbox-statuses.test.ts`
-  ("ID-6: another actor of the same origin cannot update a status", "deletes the author’s status with its children, and
-  nothing of anyone else’s (ID-6, ID-3)", "ID-6, ID-7: keeps an Undo that arrived before its Like", "ID-6, VIS-6: a
-  boost of a private, direct or unfetchable object stores nothing"). _Enforced (main)_ for the `Delete` of a quote's
-  stamp (FEP-044f's `QuoteAuthorization`, a row of the same table): only the quoted status's author revokes, and only
-  the quotes of that author's statuses that name the stamp; the revocation is recorded once, for good, under the stamp
-  and that author (`quote_revocations`), so the stamp never verifies a quote of that author's statuses again, and
-  another actor's `Delete` of the same URI revokes nothing of theirs, and a `Delete` that arrived before the quote wins
-  (ID-7). A received quote is accepted only as a self-quote or by a stamp fetched from its own id that passes every
-  check (the quoted author's, on that author's origin, naming exactly this quote of exactly that status); a local quoted
-  status is never accepted from outside. A quoted Note embedded in a status is taken only when it is that status's
-  author's own (its `attributedTo` the author, its id on the author's origin), with one hop less of work. `revokeStamp`
-  and `verifyQuote` in `src/domain/quotes.ts`; `test/quotes.test.ts` ("is not taken from anyone but the quoted author",
-  "leaves a quote pending when its stamp is …", "wins over a quote that arrives after it"). For locally authored quotes
-  of remote statuses, `Accept`/`Reject` must come from the quoted author and name our request by its id, as a string
-  or as an inlined `QuoteRequest`'s id (Mastodon 4.7's `quote_request_from_object`); a `QuoteRequest` inlined under
-  another id changes nothing, whatever its instrument and object. An `Accept`'s `result` must share their origin;
-  `test/quote-authoring.test.ts` ("7: Accept and Reject are each one compare-and-set"). _Enforced (main)_ for `Flag`
-  (a row of the same table): the actor is the reporter, available and not covered by a domain block (the inbox gate),
-  and a domain block with `reject_reports` ruling its stored domain (not its actor host) refuses it; the reported
-  accounts are local ones named by exact actor id, or stored remote ones only with a named status of theirs replying
-  to a local account (Mastodon's `flag.rb:15-17`),
-  available (R1); a named status is attached only when it is the reported account's original and passes the remote
-  reporter rule (R34, `remoteReportableSql`), and a named collection only when it is the reported account's (a local
-  one by route, a remote one by its stored uri). Nothing is fetched. `fileRemoteReports` in `src/domain/reports.ts`;
-  `test/inbox.test.ts` ("Flag: the actor is the reporter"), `test/inbox-flag.test.ts`. _Enforced (main)_ for FEP-7aa9
-  remote collections (#1589, rows of the same table): an `Add` or `Remove` acts only on the actor's own collections, the
-  target its `featuredCollections` collection or a remote collection Kopje stores of the actor's, a collection's id on
-  the actor's origin with `attributedTo` the actor, an item's id on its collection's origin and its authorization on
-  its member's; an `Update`
-  stores or changes a collection of the actor's as an `Add` does; a `Delete` of a `FeatureAuthorization` is the member's
-  alone and revokes the member's item only while it names the item's current authorization (verified, or the candidate
-  of one not verified), never after a revision replaced it; it is kept as the member's retraction of the authorization
-  (ID-7) whether or not it revokes an item. A search with `resolve=true` stores a fetched
-  `FeaturedCollection` only for the stored account it is attributed to, by the same rules, and answers one Kopje stores
-  as stored. A sync's read applies its listing only when none of these changes of the account's collections committed
-  after the claim of its round (`collections_changed`, set by each and cleared by each claim), so an older listing never
-  undoes a later `Add`, `Remove`, `Update` or search (`test/collection-sync.test.ts` ("applies no listing read before …,
-  and reads the collections again", "applies a read claimed after the owner's change")). An item's revision is its
-  member and the authorization its owner lists: an unchanged revision changes nothing, whatever the item's state; a new
-  item or a changed revision is pending, with no verified authorization, claim or attempt, and queued for a check. A
-  check accepts it only when the fetch under its claim found the authorization served for the collection and the member
-  and no other item of the member holds that authorization verified (only the member's server can have said so); one
-  whose authorization the member retracted by its completion is revoked whatever the fetch found, since a Mastodon
-  server serves a withdrawn authorization from its cache for up to 30 seconds
-  (`feature_authorizations_controller.rb:12`; `test/remote-featured-collections.test.ts` ("revokes an item whose
-  authorization its member deleted before the owner listed it, though still served", "keeps revoked an item whose owner
-  lists its deleted authorization again, though still served")); a 4xx other than 401, 408 and
-  429 rejects it (`test/remote-featured-collections.test.ts` ("rejects on a 4xx other than 401, 408 and 429, and
-  retries those and a 5xx")), a transient failure retries, and any other outcome leaves it pending and unqueued. A
-  completion applies only to a pending item under the token its claim set, which a revision change, a revocation and a
-  later claim replace or clear, so another owner's item listing the same authorization never prevents the acceptance
-  and a late completion changes nothing. A rejected or revoked item is deleted 24 hours after its last
-  change; a later listing of it is a new item (`src/domain/remote-featured-collections.ts`,
-  `src/domain/collection-checks.ts`); `test/inbox-collections.test.ts`, `test/collection-sync.test.ts` ("refuses a
-  collection of another host or another owner, and cuts a long name and description"),
-  `test/remote-featured-collections.test.ts` ("leaves pending, without an error, a match whose authorization the member
-  holds in another row", "accepts only an authorization naming the item's member as its target, on that member's
-  server", "claims no restored revoked row back to accepted while its member's server serves the authorization"),
-  `test/feature-lifecycle.test.ts` ("agrees with the policy after every step, and accepts a served candidate once
-  settled", "accepts O's item whose authorization X's item lists first", "changes nothing at a delayed Delete of A after
-  O's change to B", "revokes at the check of A listed again after A's Delete revoked O's item", against
-  `FeaturePolicy` in `test/feature-model.ts`), `test/remote-collections-api.test.ts` ("stores
-  nothing for a collection whose owner Kopje does not store, or that its owner does not attribute"). A change to these
-  rules changes `test/feature-model.ts` with it. _Enforced (main)_ for a remote member of a local collection (#1589):
-  its item is added pending and its `FeatureRequest` names the item's request (its `activity_uri`). An `Accept` or
-  `Reject` of it applies only from the item's own account, and an `Accept`'s `result` only when it is a URL Kopje stores
-  on the member's origin; the request is looked up through at most two items holding its id, and an id that more than
-  one item holds (only an import writes one) answers no request (`test/federation-feature-requests.test.ts` ("reads at
-  most two rows holding a request's id, and answers none that several rows hold")). A received `Delete` of an
-  authorization is never overridden by a later positive answer for it, though the member's server may serve a withdrawn
-  authorization from its cache for up to 30 seconds (`feature_authorizations_controller.rb:12`). An `Accept` changes
-  only a pending item awaiting no check: when the member's `Delete` of the result reached Kopje before it (recorded as
-  the item's first deletion, or kept as the member's retraction, ID-7) it revokes the item; otherwise, with no deletion
-  recorded for the item, the item is accepted with the result as its authorization and its `Add` is sent, and with the
-  deletion of another authorization recorded, the result is checked, and the check accepts the item (sending its `Add`)
-  only when the fetch under its claim found the result served for the collection and the member and the member had not
-  retracted it by the completion, and revokes it when the result is gone or retracted. A result the member already
-  holds as another item's authorization changes nothing. A `Reject` ends a pending or accepted item as rejected and
-  clears a check of an earlier answer (its candidate, due time and claim's token), so the check's completion changes
-  nothing. A `Delete` of a `FeatureAuthorization` is the member's alone (an embedded authorization names the actor as
-  its `interactionTarget` and the collection by the id Kopje writes for it): it revokes the item only while it names the
-  item's current authorization (accepted, or the candidate of a check), sending the item's `Remove` when it was
-  accepted, and is kept as the member's retraction (at the member's cap, ID-7, the item is revoked all the same); on an
-  item pending with no authorization or candidate it is recorded as the item's first deletion and kept as the member's
-  retraction (which a new item for the member, after the owner removes the item and adds it again, reads too), or,
-  with one recorded, kept as the member's retraction, and when the member's retractions are at their cap it ends that
-  item revoked instead; any other `Delete` is kept as the member's retraction. A pending item is removed without a
-  `Remove` (`src/domain/feature-requests.ts`, `src/domain/remote-featured-collections.ts` `revokeFeatureAuthorization`,
-  `src/domain/collection-checks.ts`); `test/federation-feature-requests.test.ts` ("revokes the item by its current
-  authorization, embedded or bare, and sends its Remove", "revokes an accepted item at the member's retraction cap,
-  keeping no retraction", "decides the Accept by the deletions that came before it, in every order", "revokes at an
-  Accept or a check of an authorization whose bare Delete came before it", "ends a pending item revoked at a later
-  deletion it cannot keep, at the member's retraction cap"),
-  `test/feature-lifecycle.test.ts` ("agrees with the policy after every step, and with the member once settled outside
-  F1-F5", "changes nothing at a delayed Delete of A after a re-add accepted with B", "ends a membership revoked in the
-  order …", "never accepts B, served from R's cache, at Delete(A), Delete(B) and then Accept(B)", "rejects at a Reject
-  between a check's claim and its completion, and excuses R's copy refused (F3)", against `MemberPolicy` and the
-  Mastodon v4.7.5 member `MemberPeer`, whose authorizations a fetch sees through its cache, in `test/feature-model.ts`).
-  Agreement with the member's server at quiescence has the exceptions F1-F5 (Accepted risks). _Enforced (main)_ for a
-  local member of a remote collection (#1589's D24): a `FeatureRequest` is answered only when its object is a local
-  account available to every read by its exact actor id (a suspended member's request is ignored, nothing fetched, as
-  a `Follow` to it is, R38), its id is on its actor's origin, and its instrument is the actor's own collection, stored,
-  or fetched once on the actor's origin under `COLLECTIONS_CAPS` and applied as an embedded one is (nothing verified
-  inline, no read requested). A fetched instrument is applied only while Kopje still stores no collection of that uri
-  (otherwise the stored one decides, as it is), the owner has not retracted it by its `Remove` (ID-7: the request is
-  ignored), and Kopje holds fewer than `MAX_STORED_COLLECTIONS` of the owner's collections (else a `Reject`, no
-  collection or row). The member's row in that collection (one at most) decides: none, the consent rule (R45) → an
-  accepted row taking a live slot (the last-positioned remote member's item deleted at 25; local members' rows holding
-  all 25 refuse), its `added_to_collection` notification and an `Accept`, else a `Reject` and no row; an accepted row →
-  an `Accept` of this request with the row's authorization and no check of the member's policy (the row is the
-  member's consent, ID-9; Mastodon re-checks its policy at every copy, `feature_request.rb:14-18`) and, for a request
-  of another id than the row's, the row's request replaced by it and its listing cleared (a copy of the row's own
-  request changes nothing); a revoked row → a `Reject`. Every answer names the request it answers and is
-  an ordinary delivery to the owner's personal inbox (RES-4) (`src/domain/inbound-feature-requests.ts`,
-  `src/domain/feature-answers.ts`; `test/federation-feature-requests.test.ts` ("answers each request by the row's state,
-  naming the request it answers, an accepted row with no policy check", "refuses a request by consent, and ignores a
-  foreign id or an instrument not the actor's", "fetches the instrument once and applies it, its remote members' items
-  queued for their checks", "leaves a collection stored while its instrument was fetched as it is, the fetched listing
-  unused", "refuses a request whose new instrument the owner's held collections leave no room for"),
-  `test/collection-sync.test.ts` ("refuses a request when local members' rows hold every live slot", "applies a listing
-  into the slots local members' rows leave, and gives a request a slot")). Who else sees the row follows the owner's
-  listings (R45: its `uri`, the owner's item that last listed it): the owner's `Add` of the item (unless the owner
-  retracted that item, ID-7), a read's listing whatever the retractions, and an embedded listing (an `Add` or `Update`
-  of the collection, an instrument, a search) show it; only a read hides it, by an untruncated listing that does not
-  name it, unless the row changed at or after the read's claim, and the owner's `Remove` of its item hides it, records
-  the item's retraction and requests a read; a listing naming a suspended member, or omitting one, leaves its row as it
-  is. Visibility is eventual: Kopje schedules no read for it, so a lost `Add` or `Remove` stands until a read covers the
-  item, and a collection past the 10 a read applies, or a truncated listing, keeps what was last observed
-  (docs/mastodon-deviations.md, "Collections"; `test/collection-sync.test.ts` ("shows the row on a read that lists it,
-  and hides it, never deletes it, on one that omits it", "keeps a row changed at or after the read's claim shown, and
-  leaves a revoked row to the cleanup", "hides nothing on a truncated listing", "keeps a row an owner's … of the
-  collection leaves out shown"), `test/federation-feature-requests.test.ts` ("keeps an accepted row through Add(I1),
-  Remove(I1) and Add(I2), and a read lists I1 its retraction blocked", "shows an unlisted row to its member alone, and
-  to everyone once the owner lists it")). An owner's `Add`, or a read's listing, naming an authorization of the member
-  that Kopje serves in no collection is answered with the member's `Delete` of it, whatever the owner's retractions, to
-  the owner's personal inbox alone; another owner's listing of an authorization Kopje serves is not answered, since a
-  Mastodon server applies such a `Delete` to whichever of its collections holds the authorization (`delete.rb:80`;
-  `test/federation-feature-requests.test.ts` ("sends no Delete for another owner's … listing an authorization served in
-  this owner's collection")). The member's revoke sends its `Delete` LD-signed by the member's key (signed in the
-  Worker, checked by the Store to be that activity) to the owner's personal inbox and the member's followers; a block's
-  revocation and the answers are the same body without the signature, to the owner's personal inbox alone, since a
-  Mastodon owner applies a `Delete` of a feature authorization from its HTTP signer (`delete.rb:6`, `:68-81`) and only
-  `RevokeCollectionItemService` LD-signs it (`test/federation-feature-requests.test.ts` ("revokes with the member's
-  LD-signed Delete to the owner and the member's followers", "answers an Add of an authorization not served with the
-  member's Delete to the owner alone", "sends the block's Delete to the owner's personal inbox alone")). Against a
-  Mastodon v4.7.5 owner, grant preservation (ID-9), no unilateral end (Kopje records no `Reject` of a request it
-  accepted while the grant stands), corrective revocation (every `Add`, and every covering read, naming an authorization
-  Kopje does not serve is answered with the member's `Delete`) and observed visibility hold with the exceptions F3 (its
-  PR 6 form), F7 and F8 (Accepted risks): the TLA+ specification `spec/collection-consent/` checks them in every order
-  of its scenarios (`test-node/collection-consent-spec/`), and its fixtures are replayed against the Store
-  (`test/collection-consent-replay.test.ts`).
+  refuses any other type without a string id; the origin checks skip only an id read as none;
+  `test/remote-collections.test.ts` ("Mastodon's Add and Remove without an id"), `test/inbox-signed-forms.test.ts`
+  ("reads Mastodon's Add and Remove, and FeatureRequest (no actor) only as its signer's, in both forms"),
+  `test/cutover-rollback.test.ts` ("hands on an Add without an id, as Mastodon sends it"). _Enforced (main)_ for Follow,
+  Accept, Reject, Undo, Block, Move and Update and Delete of actors: the table in `src/domain/inbox.ts`;
+  `test/inbox.test.ts` ("ID-6: the authorization table"), `test/inbox-undo-target.test.ts` ("ID-6: an Undo ends what its
+  undone activity's object names", "ID-6: another actor's Undo ends nothing of the pair it names"),
+  `test/inbox-undo-accept.test.ts` ("ID-6: an Undo of an Accept turns the local account's follow back into a request").
+  _Enforced (main)_ for Create, Update and Delete of statuses, Like and Announce (the rows of the same table): `Create`
+  needs the actor's origin and no other `attributedTo`; `Update` and `Delete` the stored status's author (a refused
+  `Delete` records no retraction); `Like` a local status the actor may see (VIS-1, which Mastodon does not check),
+  spelled `Like`, `EmojiReact` or `EmojiReaction` (`LIKE_TYPES` in `src/federation/inbound.ts`); `Announce` an original
+  that is public, unlisted or the actor's own (VIS-6); `Undo` of a `Like` or `Announce` only the actor's own;
+  `test/inbox-undo-target.test.ts` ("ID-6: a typed Undo of a Like ends only the favourite of the status its object
+  names"), `test/inbox-statuses.test.ts` ("ID-6: another actor of the same origin cannot update a status", "deletes the
+  author’s status with its children, and nothing of anyone else’s (ID-6, ID-3)", "ID-6, ID-7: keeps an Undo that arrived
+  before its Like", "ID-6, VIS-6: a boost of a private, direct or unfetchable object stores nothing"). _Enforced (main)_
+  for the `Delete` of a quote's stamp (FEP-044f's `QuoteAuthorization`): only the quoted status's author revokes, and
+  only the quotes of that author's statuses that name the stamp; the revocation is recorded for good under the stamp and
+  that author (`quote_revocations`), another actor's `Delete` of the same URI revokes nothing, and a `Delete` that
+  arrived before the quote wins (ID-7). A received quote is accepted only as a self-quote or by a stamp fetched from its
+  own id that passes every check (the quoted author's, on that author's origin, naming exactly this quote of exactly
+  that status); a local quoted status is never accepted from outside. A quoted Note embedded in a status is taken only
+  when it is that status's author's own. `revokeStamp` and `verifyQuote` in `src/domain/quotes.ts`;
+  `test/quotes.test.ts` ("is not taken from anyone but the quoted author", "leaves a quote pending when its stamp is …",
+  "wins over a quote that arrives after it"). For locally authored quotes of remote statuses, `Accept`/`Reject` must
+  come from the quoted author and name our request by its id, as a string or as an inlined `QuoteRequest`'s id (Mastodon
+  4.7's `quote_request_from_object`); a `QuoteRequest` inlined under another id changes nothing, whatever its instrument
+  and object. An `Accept`'s `result` must share their origin; `test/quote-authoring.test.ts` ("7: Accept and Reject are
+  each one compare-and-set"). _Enforced (main)_ for `Flag`: the actor is the reporter, available and not covered by a
+  domain block, and a domain block with `reject_reports` on its stored domain refuses it; the reported accounts are
+  local ones named by exact actor id, or available stored remote ones only with a named status of theirs replying to a
+  local account (Mastodon's `flag.rb:15-17`, R1); a named status is attached only when it is the reported account's
+  original and passes R34 (`remoteReportableSql`), and a named collection only when it is the reported account's.
+  Nothing is fetched. `fileRemoteReports` in `src/domain/reports.ts`; `test/inbox.test.ts` ("Flag: the actor is the
+  reporter"), `test/inbox-flag.test.ts`. _Enforced (main)_ for FEP-7aa9 remote collections: an `Add` or `Remove` acts
+  only on the actor's own collections (its `featuredCollections` or a stored remote collection of the actor's, on the
+  actor's origin with `attributedTo` the actor, an item on its collection's origin and its authorization on its
+  member's); an `Update` stores or changes a collection as an `Add` does; a `Delete` of a `FeatureAuthorization` is the
+  member's alone, revokes the member's item only while it names the item's current authorization, and is kept as the
+  member's retraction (ID-7) either way. A search with `resolve=true` stores a fetched `FeaturedCollection` only for the
+  stored account it is attributed to, by the same rules. A sync's read applies its listing only when no such change
+  committed after its round's claim (`collections_changed`), so an older listing never undoes a later one
+  (`test/collection-sync.test.ts` ("applies no listing read before …, and reads the collections again", "applies a read
+  claimed after the owner's change")). An item's revision is its member and listed authorization: an unchanged one
+  changes nothing; a new item or changed revision is pending, unverified, and queued for a check. A check accepts it
+  only when the fetch under its claim found the authorization served for the collection and the member and no other item
+  of the member holds that authorization verified (only the member's server can have said so); one whose authorization
+  the member retracted by its completion is revoked whatever the fetch found, since a Mastodon server serves a withdrawn
+  authorization from its cache for up to 30 seconds (`feature_authorizations_controller.rb:12`;
+  `test/remote-featured-collections.test.ts` ("revokes an item whose authorization its member deleted before the owner
+  listed it, though still served", "keeps revoked an item whose owner lists its deleted authorization again, though
+  still served")); a 4xx other than 401, 408 and 429 rejects it (`test/remote-featured-collections.test.ts` ("rejects on
+  a 4xx other than 401, 408 and 429, and retries those and a 5xx")), a transient failure retries, and any other outcome
+  leaves it pending and unqueued. A completion applies only to a pending item under the token its claim set, so another
+  owner's item listing the same authorization never prevents acceptance and a late completion changes nothing. A
+  rejected or revoked item is deleted 24 hours after its last change; a later listing of it is a new item
+  (`src/domain/remote-featured-collections.ts`, `src/domain/collection-checks.ts`); `test/inbox-collections.test.ts`,
+  `test/collection-sync.test.ts` ("refuses a collection of another host or another owner, and cuts a long name and
+  description"), `test/remote-featured-collections.test.ts` ("leaves pending, without an error, a match whose
+  authorization the member holds in another row", "accepts only an authorization naming the item's member as its target,
+  on that member's server", "claims no restored revoked row back to accepted while its member's server serves the
+  authorization"), `test/feature-lifecycle.test.ts` ("agrees with the policy after every step, and accepts a served
+  candidate once settled", "accepts O's item whose authorization X's item lists first", "changes nothing at a delayed
+  Delete of A after O's change to B", "revokes at the check of A listed again after A's Delete revoked O's item") ,
+  `test/remote-collections-api.test.ts` ("stores nothing for a collection whose owner Kopje does not store, or that its
+  owner does not attribute"). A change to these rules changes `test/feature-model.ts` with it. _Enforced (main)_ for a
+  remote member of a local collection: its item is added pending and its `FeatureRequest` names the item's request
+  (`activity_uri`). An `Accept` or `Reject` applies only from the item's own account, an `Accept`'s `result` only when
+  it is a URL on the member's origin; a request id held by more than one item (only an import writes one) answers no
+  request (`test/federation-feature-requests.test.ts` ("reads at most two rows holding a request's id, and answers none
+  that several rows hold")). A received `Delete` of an authorization is never overridden by a later positive answer for
+  it, though the member's server may serve it from cache for 30 seconds. An `Accept` changes only a pending item
+  awaiting no check: a `Delete` of the result that came first revokes the item; with no deletion recorded the item is
+  accepted and its `Add` sent; with another authorization's deletion recorded, the result is checked as above. A result
+  the member already holds as another item's authorization changes nothing. A `Reject` ends a pending or accepted item
+  as rejected and clears any check. A `Delete` of a `FeatureAuthorization` revokes the item only while it names its
+  current authorization or candidate (sending `Remove` when it was accepted), and is otherwise recorded as the item's
+  first deletion or kept as the member's retraction; at the member's retraction cap (ID-7) the item ends revoked
+  instead. A pending item is removed without a `Remove` (`src/domain/feature-requests.ts`,
+  `src/domain/remote-featured-collections.ts` `revokeFeatureAuthorization`, `src/domain/collection-checks.ts`);
+  `test/federation-feature-requests.test.ts` ("revokes the item by its current authorization, embedded or bare, and
+  sends its Remove", "revokes an accepted item at the member's retraction cap, keeping no retraction", "decides the
+  Accept by the deletions that came before it, in every order", "revokes at an Accept or a check of an authorization
+  whose bare Delete came before it", "ends a pending item revoked at a later deletion it cannot keep, at the member's
+  retraction cap"), `test/feature-lifecycle.test.ts` ("agrees with the policy after every step, and with the member once
+  settled outside F1-F5", "changes nothing at a delayed Delete of A after a re-add accepted with B", "ends a membership
+  revoked in the order …", "never accepts B, served from R's cache, at Delete(A), Delete(B) and then Accept(B)",
+  "rejects at a Reject between a check's claim and its completion, and excuses R's copy refused (F3)") . Agreement with
+  the member's server at quiescence has the exceptions F1-F5 (Accepted risks). _Enforced (main)_ for a local member of a
+  remote collection: a `FeatureRequest` is answered only when its object is a local account available to every read by
+  exact actor id (a suspended member's is ignored, R38), its id is on its actor's origin, and its instrument is the
+  actor's own collection, stored, or fetched once on the actor's origin under `COLLECTIONS_CAPS`. A fetched instrument
+  is applied only while no collection of that uri is stored, the owner has not retracted it (ID-7), and the owner holds
+  fewer than `MAX_STORED_COLLECTIONS` (else a `Reject`). The member's row decides: none, the consent rule (R45) gives an
+  accepted row in a live slot (25, local members' rows first), its notification and an `Accept`, else a `Reject`; an
+  accepted row, an `Accept` with no new policy check (the row is the consent, ID-9; Mastodon re-checks,
+  `feature_request.rb:14-18`), replacing the row's request for another id; a revoked row, a `Reject`. Every answer names
+  the request it answers and goes to the owner's personal inbox (RES-4) `src/domain/feature-answers.ts`;
+  `test/federation-feature-requests.test.ts` ("answers each request by the row's state, naming the request it answers,
+  an accepted row with no policy check", "refuses a request by consent, and ignores a foreign id or an instrument not
+  the actor's", "fetches the instrument once and applies it, its remote members' items queued for their checks", "leaves
+  a collection stored while its instrument was fetched as it is, the fetched listing unused", "refuses a request whose
+  new instrument the owner's held collections leave no room for"), `test/collection-sync.test.ts` ("refuses a request
+  when local members' rows hold every live slot", "applies a listing into the slots local members' rows leave, and gives
+  a request a slot")). Who else sees the row follows the owner's listings (R45): an `Add`, a read's listing or an
+  embedded listing shows it; only an untruncated read that does not name it (unless the row changed at or after the
+  read's claim), or the owner's `Remove` of its item, hides it. Visibility is eventual: no read is scheduled for it, so
+  a lost `Add` or `Remove` stands until a read covers the item, and a collection past the 10 a read applies, or a
+  truncated listing, keeps what was last observed (docs/mastodon-deviations.md, "Collections";
+  `test/collection-sync.test.ts` ("shows the row on a read that lists it, and hides it, never deletes it, on one that
+  omits it", "keeps a row changed at or after the read's claim shown, and leaves a revoked row to the cleanup", "hides
+  nothing on a truncated listing", "keeps a row an owner's … of the collection leaves out shown"),
+  `test/federation-feature-requests.test.ts` ("keeps an accepted row through Add(I1), Remove(I1) and Add(I2), and a read
+  lists I1 its retraction blocked", "shows an unlisted row to its member alone, and to everyone once the owner lists
+  it")). An owner's `Add`, or a read's listing, naming an authorization of the member that Kopje serves in no collection
+  is answered with the member's `Delete` of it to that owner's personal inbox alone; another owner's listing of an
+  authorization Kopje serves is not answered, since Mastodon applies such a `Delete` to whichever of its collections
+  holds it (`delete.rb:80`; `test/federation-feature-requests.test.ts` ("sends no Delete for another owner's … listing
+  an authorization served in this owner's collection")). The member's revoke sends its `Delete` LD-signed by the
+  member's key to the owner's personal inbox and the member's followers; a block's revocation and the answers are the
+  unsigned body to the owner's personal inbox alone, since Mastodon owner applies a `Delete` of a feature authorization
+  from its HTTP signer (`delete.rb:6`, `:68-81`) and only `RevokeCollectionItemService` LD-signs it
+  (`test/federation-feature-requests.test.ts` ("revokes with the member's LD-signed Delete to the owner and the member's
+  followers", "answers an Add of an authorization not served with the member's Delete to the owner alone", "sends the
+  block's Delete to the owner's personal inbox alone")). Against a Mastodon v4.7.5 owner, grant preservation (ID-9), no
+  unilateral end, corrective revocation and observed visibility hold with the exceptions F3, F7 and F8 (Accepted risks):
+  `spec/collection-consent/` checks them in every order of its scenarios (`test-node/collection-consent-spec/`), and its
+  fixtures are replayed against the Store (`test/collection-consent-replay.test.ts`).
 - **ID-7: replay changes nothing twice.** A repeated activity creates no second relationship, counter change,
   notification, push or outbound intent (natural keys), except the answers each copy is owed: a repeated
   `FeatureRequest` is answered again by the row's state (ID-6), and each listing of an authorization Kopje does not
-  serve again with the member's `Delete` (at most one waiting for a held row, RES-4). A valid `Delete` or `Undo`
-  that arrives before its target is recorded for 30 days and prevents the target from appearing later; so is a
-  collection owner's `Remove` of an item Kopje does not hold, which refuses the item's `Add` processed after it (#1589;
+  serve again with the member's `Delete` (at most one waiting for a held row, RES-4). A valid `Delete` or `Undo` that
+  arrives before its target is recorded for 30 days and prevents the target from appearing later; so is a collection
+  owner's `Remove` of an item Kopje does not hold, which refuses the item's `Add` processed after it (#1589;
   `test/inbox-collections.test.ts` ("records the Remove of an item it does not hold, refusing the Add processed after
   it")), and so is its `Remove` of a collection, held or not, before the collection is deleted: no path stores that
   collection again while the retraction lives, so a request's instrument fetched before the `Remove` and applied after
   it stores nothing and grants nothing; at the owner's cap the `Remove` is answered 503 with nothing written, held or
   not (#1589's D21, ID-9; `test/federation-feature-requests.test.ts` ("stores nothing from an instrument fetched before
   the owner's Remove of its collection", "answers a held collection's Remove 503 at the owner's retraction cap, leaving
-  it stored, and deletes it on a retry")); and a member's `Delete` of
-  a `FeatureAuthorization`, whether or not it revokes an item, which revokes the item an `Accept` or a check of that
-  authorization would accept (#1589, ID-6). Input that fails ID-1 or
-  ID-6 reserves no key and
-  records no retraction. _Enforced (main):_ natural keys, `retract` and `isRetracted` in
-  `src/domain/retractions.ts`. A repeated `Add` or `Remove` of a post or a hashtag, with or without an id, pins,
-  features or removes once (`pinRemote` and `featureRemote` in `src/domain/remote-collections.ts`;
+  it stored, and deletes it on a retry")); and a member's `Delete` of a `FeatureAuthorization`, whether or not it
+  revokes an item, which revokes the item an `Accept` or a check of that authorization would accept (#1589, ID-6). Input
+  that fails ID-1 or ID-6 reserves no key and records no retraction. _Enforced (main):_ natural keys, `retract` and
+  `isRetracted` in `src/domain/retractions.ts`. A repeated `Add` or `Remove` of a post or a hashtag, with or without an
+  id, pins, features or removes once (`pinRemote` and `featureRemote` in `src/domain/remote-collections.ts`;
   `test/remote-collections.test.ts` ("pins and features once at a repeated Add, and changes nothing at a repeated
-  Remove")). A `Flag` files one report per Flag id and reported account (`UNIQUE (uri,
-  target_account_id)`, migration `0054_remote_reports`): a redelivery writes nothing, and a Flag id past
-  `ACTIVITY_ID_LIMIT` (4,096 JSON-escaped UTF-8 bytes) is ignored by the Worker and by the Store before any write,
-  which the column's CHECK holds for dumps too (`test/inbox-flag.test.ts`). A `Follow` or `Block` id past it is
-  ignored the same way, so no edge, answer or retraction is written for it; `follows.uri` and `blocks.uri` have no
-  CHECK and keep what a dump or the cutover holds (RES-2; `test/inbox-follow-ids.test.ts`). Report ids are never reused
-  and remain within 18 digits. Migration 0054 starts the counter above retained references and holds the upgrade before
-  writing when that start would pass 18 digits; exhaustion aborts the writer's whole transaction. See the migration
-  header and `test/migrations.test.ts` (0054). A Follow has generations: a superseded, undone, refused or blocked Follow
-  id is recorded as retracted, so no late Undo, Accept, Reject or replay reaches a newer generation, and no Accept or
-  Reject is recorded twice, except that a held handshake or a held `Reject` is recorded once more per hold, with its
-  original id, and one whose stored identity is not valid UTF-8 is never sent (VIS-30); an answer's id
-  derives from the Follow it answers; a new generation cancels the answers it replaces that are not leased and
-  supersedes a leased one, and an `Undo` those of the generation it undoes: the answers naming its id or the ended
-  edge's, and, for an edge stored without an id, that edge's own Accept, which names no Follow (NET-2). A `Follow` or a
-  `Block` named by its type in an `Undo` ends the sender's edge to the local account its `object` names whatever id the
-  edge carries, as Mastodon's `Undo` does (`undo.rb`), unless the undone id has a live retraction, and both ids are
-  recorded (a Follow's pair id excepted, and an edge's id past `ACTIVITY_ID_LIMIT` bytes); so an `Undo` whose id has
-  none ends the current generation (see the accepted risks). An `Undo` of an `Accept` keeps the generation (the
-  follow keeps its id) and records nothing, as Mastodon's: the `Accept` delivered again accepts the follow again, and
-  the `Follow` is retired, so no handshake replay or operator retry sends it again; a copy already queued is still sent
-  once (VIS-30's held handshakes).
-  A Move is a job keyed by its id that never moves a follow made after it. The Store rounds of one request carry the
-  same actor document and revision, and only the first round that finds the revision stores the document (ID-1). An
-  actor's deletion is a tombstone (`inbound_jobs`) independent of the retraction cap and TTL, honoured by every upsert
-  and by every Move batch, and recorded even for a verified Delete of an actor never stored. A 410 at a stored actor's
-  own URI starts the same deletion and tombstone under ID-1's revision fence; one for an actor never stored records
-  nothing (`actorGone` in `src/domain/inbox.ts`, `test/inbox-gone.test.ts`). A generation change whose
-  retraction cannot be recorded
-  (the per-actor cap) is not made: a Block, and a local reject of a request (which records the remote Follow as
-  retracted and answers 503 if it cannot), change nothing then. Misskey's pair-shaped
-  Follow id (`/follows/<a>/<b>`) is never recorded as retracted, whether the Undo or the stored edge carries it, so the
-  same pair can undo a later generation; the exception applies only to a Follow: an Undo decides the undone type first
-  (embedded, or a stored block with that id), and a Block id is always recorded whatever its shape (an untyped
-  pair-shaped id that matches nothing is not: see the accepted risks); a `Reject` with a pair id matches our follow
-  whatever its uri. Every Follow retraction (Undo, Block, a refused or superseded Follow, a local reject, and R38's
-  severing of a remote follower's follow or request) goes through one helper (`retractFollow`) that never records a pair
-  id, so on the reject path too a redelivered pair Follow asks again. A redelivered generation id is refused only while
-  its recorded retraction lives: never a pair id, and not an id that severing could not newly record at the per-actor
-  cap, since severing ends the follow all the same (an id already recorded is renewed at the cap). A Block that takes a
-  new id records its old id as retracted first (and changes nothing if it cannot), so a redelivered old Block does not
-  come back after an Undo of the new one (and at the retraction cap the Block keeps its id, edges and deliveries). The
-  limit is that a redelivered pair Undo or Reject after a new Follow cannot be told from a new one. `test/inbox.test.ts`
-  ("ID-7: replay changes nothing twice", "OPS-1"), `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts`
-  ("keeps a Block with a pair-shaped id undone", "changes nothing when a Block takes a new id at the retraction cap"),
-  `test/follow-lifecycle.test.ts` (generated sequences of both sides' follows, blocks, answers and deliveries, checked
-  after every step against the rules in `test/follow-model.ts` and, once settled, against a Mastodon v4.5.11 peer). A
+  Remove")). A `Flag` files one report per Flag id and reported account (`UNIQUE (uri, target_account_id)`, migration
+  `0054_remote_reports`): a redelivery writes nothing, and a Flag id past `ACTIVITY_ID_LIMIT` (4,096 JSON-escaped UTF-8
+  bytes) is ignored by the Worker and by the Store before any write, which the column's CHECK holds for dumps too
+  (`test/inbox-flag.test.ts`). A `Follow` or `Block` id past it is ignored the same way, so no edge, answer or
+  retraction is written for it; `follows.uri` and `blocks.uri` have no CHECK and keep what a dump or the cutover holds
+  (RES-2; `test/inbox-follow-ids.test.ts`). Report ids are never reused and remain within 18 digits. Migration 0054
+  starts the counter above retained references and holds the upgrade before writing when that start would pass 18
+  digits; exhaustion aborts the writer's whole transaction. See the migration header and `test/migrations.test.ts` . A
+  Follow has generations: a superseded, undone, refused or blocked Follow id is recorded as retracted, so no late Undo,
+  Accept, Reject or replay reaches a newer generation, and no Accept or Reject is recorded twice, except that a held
+  handshake or a held `Reject` is recorded once more per hold, with its original id, and one whose stored identity is
+  not valid UTF-8 is never sent (VIS-30); an answer's id derives from the Follow it answers; a new generation cancels
+  the answers it replaces that are not leased and supersedes a leased one, and an `Undo` those of the generation it
+  undoes: the answers naming its id or the ended edge's, and, for an edge stored without an id, that edge's own Accept,
+  which names no Follow (NET-2). A `Follow` or a `Block` named by its type in an `Undo` ends the sender's edge to the
+  local account its `object` names whatever id the edge carries, as Mastodon's `Undo` does (`undo.rb`), unless the
+  undone id has a live retraction, and both ids are recorded (a Follow's pair id excepted, and an edge's id past
+  `ACTIVITY_ID_LIMIT` bytes); so an `Undo` whose id has none ends the current generation (see the accepted risks). An
+  `Undo` of an `Accept` keeps the generation (the follow keeps its id) and records nothing, as Mastodon's: the `Accept`
+  delivered again accepts the follow again, and the `Follow` is retired, so no handshake replay or operator retry sends
+  it again; a copy already queued is still sent once (VIS-30's held handshakes). A Move is a job keyed by its id that
+  never moves a follow made after it. The Store rounds of one request carry the same actor document and revision, and
+  only the first round that finds the revision stores the document (ID-1). An actor's deletion is a tombstone
+  (`inbound_jobs`) independent of the retraction cap and TTL, honoured by every upsert and by every Move batch, and
+  recorded even for a verified Delete of an actor never stored. A 410 at a stored actor's own URI starts the same
+  deletion and tombstone under ID-1's revision fence; one for an actor never stored records nothing (`actorGone` in
+  `src/domain/inbox.ts`, `test/inbox-gone.test.ts`). A generation change whose retraction cannot be recorded (the
+  per-actor cap) is not made: a Block, and a local reject of a request (which records the remote Follow as retracted and
+  answers 503 if it cannot), change nothing then. Misskey's pair-shaped Follow id (`/follows/<a>/<b>`) is never recorded
+  as retracted, whether the Undo or the stored edge carries it, so the same pair can undo a later generation; the
+  exception applies only to a Follow: an Undo decides the undone type first (embedded, or a stored block with that id),
+  and a Block id is always recorded whatever its shape (an untyped pair-shaped id that matches nothing is not: see the
+  accepted risks); a `Reject` with a pair id matches our follow whatever its uri. Every Follow retraction (Undo, Block,
+  a refused or superseded Follow, a local reject, and R38's severing of a remote follower's follow or request) goes
+  through one helper (`retractFollow`) that never records a pair id, so on the reject path too a redelivered pair Follow
+  asks again. A redelivered generation id is refused only while its recorded retraction lives: never a pair id, and not
+  an id that severing could not newly record at the per-actor cap, since severing ends the follow all the same (an id
+  already recorded is renewed at the cap). A Block that takes a new id records its old id as retracted first (and
+  changes nothing if it cannot), so a redelivered old Block does not come back after an Undo of the new one (and at the
+  retraction cap the Block keeps its id, edges and deliveries). The limit is that a redelivered pair Undo or Reject
+  after a new Follow cannot be told from a new one. `test/inbox.test.ts` ("ID-7: replay changes nothing twice",
+  "OPS-1"), `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts` ("keeps a Block with a pair-shaped id
+  undone", "changes nothing when a Block takes a new id at the retraction cap"), `test/follow-lifecycle.test.ts` . A
   change to a follow-lifecycle rule here changes `test/follow-model.ts` with it. _Enforced (main)_ for statuses,
   favourites and boosts: a status, favourite or boost exists once per natural key (its uri; one favourite and one boost
   per account and status), so a repeated `Create`, `Like` or `Announce` adds no row or notification; a `Delete` or
   `Undo` that arrives first is recorded and keeps the object, favourite or boost from appearing, and a replay after it
   changes nothing; an `Update` replaces the content only if its `updated` is newer than the last accepted version
   (`statuses.remote_version`, kept as the remote wrote it whether or not the change wrote history, and compared
-  unclamped), so a reordered or repeated one changes no content whenever it arrives; one whose version equals the
-  stored one, or names none for a status never edited (no `edited_at`), still refreshes the status's poll (counts, end,
-  voters) and its quote policy, records a changed stamp of the same remote quoted status (not for an accepted
-  self-quote), and lets the job rounds verify again a kept
-  pending or accepted quote of the same remote quoted status, work already under way continuing as it is
-  (`refreshQuote` in `src/domain/quotes.ts`; Mastodon's
-  counterpart is `handle_implicit_update!`, `process_status_update_service.rb:73-83`); an older one, or one that names
-  none for an edited status, changes nothing (Mastodon's `process_status_update_service.rb:32-34`), so
-  a peer's cached copy from before an edit rolls nothing back; an `Update` dated more than 5 minutes ahead
-  of the Worker's clock when the delivery is processed (on replay, the replay's time) is ignored (no change, history
-  or notification) and answered 202, which Mastodon's delivery worker takes as delivered (mastodon-deviations.md,
-  "Retractions and edits of remote statuses"); a status whose
-  `Delete` was recorded takes no `Update`. A status Kopje fetches again that it stores under the document's id, by its
-  author (search, `/authorize_interaction`, a signed-in poll read, a pin sync, which fetches every status its account's
-  featured collection lists on the account's origin, stored or not, and a replies walk, which fetches every node it
-  records, its root included, stored or not: `storeFetchedStatus` in `src/domain/remote-statuses.ts`), is applied as
-  that author's `Update` under these rules, as Mastodon's `FetchRemoteStatusService` turns it into one, and one it does
-  not store is its `Create`, its document taken only from its `id` (ID-2); a pin sync applies only its account's own
-  (Mastodon's `expected_actor_uri`), so another author's listed status is fetched and left as stored. A 404 or 410 to a
-  search's or an interaction's fetch removes nothing; a failed fetch answers a stored status only after a 401, 403 or
-  404 and a stored account only after a 5xx or no answer (`resolve_url_service.rb:38-63`), and the interaction page
-  never a stored status (`test/search-refetch.test.ts`, `test/search-fallback.test.ts`, `test/interaction.test.ts`
-  ("applies a newer version of a stored status it finds again", "finds nothing for a stored status whose fetch answers
-  410, and keeps it", "shows no stored status after a failed fetch")). A 404 to a pin sync's fetch or to a replies
-  walk's fetch of a node other than its root (the root's 404 removes nothing, as Mastodon hands the root's body to
-  `FetchReplyWorker`), answered by the status's own URI with no redirect, removes the status stored under that URI when
-  the fetch completes, judged on the row stored then (a status whose `Create` arrived after the sync's read or the
-  node's hand-out included), when it is a remote original, public or unlisted, and not withdrawn, whoever its author, as
-  Mastodon's `fetch_status` (`fetch_remote_status_service.rb:86-98`): its removal starts as a `Delete`'s does but
-  records no retraction and no deleted object and forwards nothing, as Mastodon's `RemoveStatusService` keeps no
-  tombstone, so a later `Create` of the uri stores it again once the removal ended, and the hidden reply leaves its
-  parent's `replies_count` at once (one key write; the removal's last batch recounts the parent to the same value), as
-  `RemoveStatusService` decrements it; a 410, a 404 after a redirect, and a private status's 404 remove nothing
-  (`removeGone` in `src/domain/remote-removal.ts`, `goneAt` in `src/federation/actor-gone.ts`;
-  `test/remote-collections.test.ts` ("a sync's fetch of every listed status"), `test/reply-walk-refetch.test.ts`,
-  `test/status-delete.test.ts` ("a pin sync's 404 of a stored reply counts it off its parent at once", "a walk applies
-  its root's edit, and its root's 404 removes nothing", "a walk's 404 of a stored reply before its Delete and a Create
-  retry")). An `Update` whose poll is accepted, its values changed or not, records the Store's time as the poll's last
-  fetch (`polls.fetched_at`); a refused or removed poll and a `Create` record none (`test/polls-federation.test.ts`
-  ("marks the poll fetched on an accepted Update, not on a Create or a refused one")). A poll read's refresh applies its
-  document only while the poll's revision is still the one its reservation took: every write of the poll moves it to
-  another value within 0 to 2^53 − 1 (the `polls_revision` trigger, the reservation included), so a refresh never
-  overwrites a vote, an `Update` or a newer reservation committed during its fetch (`refreshPoll` in
-  `src/domain/remote-statuses.ts`; `test/poll-refresh.test.ts` ("keeps what commits during the fetch", "only the
-  reservation's own refresh applies", "revisions from the maximum")).
-  A stored status is also known by an object's `atomUri` when no status has
-  the object's id (an http(s) URI within `STATUS_URI_LIMIT`, `statusIdentity` in `src/federation/remote-status.ts`): a
-  `Create` or `Update` whose id or `atomUri` was retracted or deleted is not applied, an `Update` found by `atomUri`
-  edits the stored status under these version rules and its own uri, and a `Delete` or `Undo` that found its status
-  by `atomUri` records both ids as the actor's retractions, both or neither within the cap (`retractMatched` in
-  `src/domain/retractions.ts`), so neither id brings it back; such a `Delete` records the stored status's own uri as
-  deleted for every actor, and the object's id, never shown to be the actor's, only as the actor's retraction, as an
-  unknown object's (`test/inbox-atom-uri.test.ts`). A `Delete` of an unknown object of the actor's origin is recorded
-  for that actor only, so it cannot suppress another actor's objects never seen here; the `Delete` of a stored status
-  or boost is also recorded for every actor (`ANY_ACTOR`), so nobody, another actor of the same origin included, creates
-  or updates that uri again (bounded by the authors' caps: it is written only with the author's own retraction of the
-  uri, which
-  counts against the author's cap). The wildcard's deadline is the one the last `Delete` that found the author's stored
-  row gave it: a `Delete` delivered again after the removal finished finds no row and renews only the author's own
-  retraction (`retractUnknown`), so the two can expire apart; renewing the wildcard there would let another actor on the
-  author's origin prolong it. A change whose retraction cannot be recorded (the per-actor cap) is not made: the `Delete`
-  of a stored status or boost, and an `Undo` of a `Like` or `Announce`, answer 503 and the whole receive transaction
-  rolls back, the actor document and keys refreshed for it included (`RetryLater`, turned into the answer by the Store's
-  RPC); a `Delete` of an unknown object at the cap is not recorded and answers 202, and an untyped `Undo` that matches
-  nothing stored answers 503 (it may name a `Like` or `Announce` on its way), while one naming a stored follow or block
-  keeps its answer. A remote favourite (one per actor and status) tracks the ids of the actor's `Like`s of it whose
-  `Undo` has not arrived (`favourite_likes`, migration `0052_favourite_likes`) and exists while it tracks one: a server
-  that replaces a reaction undoes the old `Like` and sends a new one, and they arrive in any order, so an `Undo` removes
-  only its own id and records only it; a `Like` id is tracked once in the instance (`favourite_likes_uri` is unique,
-  for imports too, so another actor's `Like` under it is ignored and its `Undo` reaches only its own), and one past
-  `ACTIVITY_ID_LIMIT` (4,096 JSON-escaped UTF-8 bytes, a CHECK for imports) is not stored. An `Undo` naming a status the
-  actor holds a legacy favourite of (one with no id at all: the cutover keeps none for a remote favourite) removes it,
-  as Mastodon's `undo_like` finds the favourite by its object; a `Like` of it makes it tracked. A favourite stored
-  before that migration retains its `Like` id in `favourites.uri` as one of its outstanding ids, counted under the cap,
-  never retired, held instance-wide like a tracked one, and cleared only by its own `Undo`, typed or not, even after a
-  `Delete` of the id tombstoned it; the favourite goes when no outstanding id remains. A favourite with an id of its
-  own, tracked or retained, goes only by an `Undo` of one of its ids; the fallback by object applies only to an
-  id-less (converted) one, so an `Undo` that overtakes its `Like` never removes it. Accepted limits: old data holding
-  the same id on several of one actor's favourites has only one of them ended by that id's `Undo`, and a retained id
-  whose `Undo` was lost for good keeps one of its favourite's 4 slots (the tracked ones still retire by age). These
-  stored matches come first; then an `Undo` of a `Like` naming anything but a local original records nothing (Mastodon's
-  `undo_like`), so a server's Undos of reactions to other servers' notes, which it also sends to the reactor's
-  followers, spend no tombstone. A favourite tracks at most `MAX_TRACKED_LIKES` (4) ids (a trigger holds it for imports
-  too); at the cap a further `Like` answers 503 with nothing written, and the `Undo`s it waits for make room, except
-  that the earliest id the Store received `LIKE_RETIRE_AFTER_MS` (7 days, above Mastodon's and Misskey's delivery retry
-  windows) before, by its own clock (never the Worker's), is retired for it and recorded as retracted, so ids whose
-  `Undo` was lost for good never strand the pair and a replay of a retired `Like` does not come back; a younger id never
-  is, and without room for the retraction nothing is written (503). A local boost of a status that is
-  deleted while its author is purged is withdrawn once: the boost row's own marker (`statuses.withdrawn`) records
-  that its Undo was recorded, whichever job did it, and lives until the boost is deleted, however soon the intent
-  itself goes once its deliveries settle; both jobs wait for the intent's staging before they delete the boost. A
-  local user's unboost (unreblog, or the `DELETE` of a boost) sets the same marker in one compare-and-set, in the
-  transaction that finds the kept boost: a second unboost finds none and writes nothing, a second `DELETE` of the
-  boost answers 404, and an unreblog, unfavourite or unbookmark by a withdrawn boost's id answers 404 before its
-  original is read (Mastodon's kept scope), so a retry cannot reach a newer boost; a new boost of the original is a
-  new kept key (`statuses_account_reblogs_kept`, migration 0075, unique), and the original's removal continues the
-  withdrawn boost's `Undo` instead of recording another (`test/unboost.test.ts`). While
-  an original's removal runs (its hide, which marks `statuses.withdrawn`, is done: by a local status's `DELETE`, or by
-  a remote status's `Delete` in its own transaction, or by a 404 at its own URI to a pin sync's or a walk's fetch,
-  judged on the row stored when the fetch completes, which records no retraction; or its author's purge started:
+  unclamped), so a reordered or repeated one changes no content whenever it arrives; one whose version equals the stored
+  one, or names none for a status never edited (no `edited_at`), still refreshes the status's poll (counts, end, voters)
+  and its quote policy, records a changed stamp of the same remote quoted status (not for an accepted self-quote), and
+  lets the job rounds verify again a kept pending or accepted quote of the same remote quoted status, work already under
+  way continuing as it is (`refreshQuote` in `src/domain/quotes.ts`; Mastodon's counterpart is
+  `handle_implicit_update!`, `process_status_update_service.rb:73-83`); an older one, or one that names none for an
+  edited status, changes nothing (Mastodon's `process_status_update_service.rb:32-34`), so a peer's cached copy from
+  before an edit rolls nothing back; an `Update` dated more than 5 minutes ahead of the Worker's clock when the delivery
+  is processed (on replay, the replay's time) is ignored (no change, history or notification) and answered 202, which
+  Mastodon's delivery worker takes as delivered (mastodon-deviations.md, "Retractions and edits of remote statuses"); a
+  status whose `Delete` was recorded takes no `Update`. A status Kopje fetches again that it stores under the document's
+  id, by its author (search, `/authorize_interaction`, a signed-in poll read, a pin sync, which fetches every status its
+  account's featured collection lists on the account's origin, stored or not, and a replies walk, which fetches every
+  node it records, its root included, stored or not: `storeFetchedStatus` in `src/domain/remote-statuses.ts`), is
+  applied as that author's `Update` under these rules, as Mastodon's `FetchRemoteStatusService` turns it into one, and
+  one it does not store is its `Create`, its document taken only from its `id` (ID-2); a pin sync applies only its
+  account's own (Mastodon's `expected_actor_uri`), so another author's listed status is fetched and left as stored. A
+  404 or 410 to a search's or an interaction's fetch removes nothing; a failed fetch answers a stored status only after
+  a 401, 403 or 404 and a stored account only after a 5xx or no answer (`resolve_url_service.rb:38-63`), and the
+  interaction page never a stored status (`test/search-refetch.test.ts`, `test/search-fallback.test.ts`,
+  `test/interaction.test.ts` ("applies a newer version of a stored status it finds again", "finds nothing for a stored
+  status whose fetch answers 410, and keeps it", "shows no stored status after a failed fetch")). A 404 to a pin sync's
+  fetch or to a replies walk's fetch of a node other than its root (the root's 404 removes nothing, as Mastodon hands
+  the root's body to `FetchReplyWorker`), answered by the status's own URI with no redirect, removes the status stored
+  under that URI when the fetch completes, judged on the row stored then (a status whose `Create` arrived after the
+  sync's read or the node's hand-out included), when it is a remote original, public or unlisted, and not withdrawn,
+  whoever its author, as Mastodon's `fetch_status` (`fetch_remote_status_service.rb:86-98`): its removal starts as a
+  `Delete`'s does but records no retraction and no deleted object and forwards nothing, as Mastodon's
+  `RemoveStatusService` keeps no tombstone, so a later `Create` of the uri stores it again once the removal ended, and
+  the hidden reply leaves its parent's `replies_count` at once (one key write; the removal's last batch recounts the
+  parent to the same value), as `RemoveStatusService` decrements it; a 410, a 404 after a redirect, and a private
+  status's 404 remove nothing (`removeGone` in `src/domain/remote-removal.ts`, `goneAt` in
+  `src/federation/actor-gone.ts`; `test/remote-collections.test.ts` ("a sync's fetch of every listed status"),
+  `test/reply-walk-refetch.test.ts`, `test/status-delete.test.ts` ("a pin sync's 404 of a stored reply counts it off its
+  parent at once", "a walk applies its root's edit, and its root's 404 removes nothing", "a walk's 404 of a stored reply
+  before its Delete and a Create retry")). An `Update` whose poll is accepted, its values changed or not, records the
+  Store's time as the poll's last fetch (`polls.fetched_at`); a refused or removed poll and a `Create` record none
+  (`test/polls-federation.test.ts` ("marks the poll fetched on an accepted Update, not on a Create or a refused one")).
+  A poll read's refresh applies its document only while the poll's revision is still the one its reservation took: every
+  write of the poll moves it to another value within 0 to 2^53 − 1 (the `polls_revision` trigger, the reservation
+  included), so a refresh never overwrites a vote, an `Update` or a newer reservation committed during its fetch
+  (`refreshPoll` in `src/domain/remote-statuses.ts`; `test/poll-refresh.test.ts` ("keeps what commits during the fetch",
+  "only the reservation's own refresh applies", "revisions from the maximum")). A stored status is also known by an
+  object's `atomUri` when no status has the object's id (an http(s) URI within `STATUS_URI_LIMIT`, `statusIdentity` in
+  `src/federation/remote-status.ts`): a `Create` or `Update` whose id or `atomUri` was retracted or deleted is not
+  applied, an `Update` found by `atomUri` edits the stored status under these version rules and its own uri, and a
+  `Delete` or `Undo` that found its status by `atomUri` records both ids as the actor's retractions, both or neither
+  within the cap (`retractMatched` in `src/domain/retractions.ts`), so neither id brings it back; such a `Delete`
+  records the stored status's own uri as deleted for every actor, and the object's id, never shown to be the actor's,
+  only as the actor's retraction, as an unknown object's (`test/inbox-atom-uri.test.ts`). A `Delete` of an unknown
+  object of the actor's origin is recorded for that actor only, so it cannot suppress another actor's objects never seen
+  here; the `Delete` of a stored status or boost is also recorded for every actor (`ANY_ACTOR`), so nobody, another
+  actor of the same origin included, creates or updates that uri again (bounded by the authors' caps: it is written only
+  with the author's own retraction of the uri, which counts against the author's cap). The wildcard's deadline is the
+  one the last `Delete` that found the author's stored row gave it: a `Delete` delivered again after the removal
+  finished finds no row and renews only the author's own retraction (`retractUnknown`), so the two can expire apart;
+  renewing the wildcard there would let another actor on the author's origin prolong it. A change whose retraction
+  cannot be recorded (the per-actor cap) is not made: the `Delete` of a stored status or boost, and an `Undo` of a
+  `Like` or `Announce`, answer 503 and the whole receive transaction rolls back, the actor document and keys refreshed
+  for it included (`RetryLater`, turned into the answer by the Store's RPC); a `Delete` of an unknown object at the cap
+  is not recorded and answers 202, and an untyped `Undo` that matches nothing stored answers 503 (it may name a `Like`
+  or `Announce` on its way), while one naming a stored follow or block keeps its answer. A remote favourite (one per
+  actor and status) tracks the ids of the actor's `Like`s of it whose `Undo` has not arrived (`favourite_likes`,
+  migration `0052_favourite_likes`) and exists while it tracks one: a server that replaces a reaction undoes the old
+  `Like` and sends a new one, and they arrive in any order, so an `Undo` removes only its own id and records only it; a
+  `Like` id is tracked once in the instance (`favourite_likes_uri` is unique, for imports too, so another actor's `Like`
+  under it is ignored and its `Undo` reaches only its own), and one past `ACTIVITY_ID_LIMIT` (4,096 JSON-escaped UTF-8
+  bytes, a CHECK for imports) is not stored. An `Undo` naming a status the actor holds a legacy favourite of (one with
+  no id at all: the cutover keeps none for a remote favourite) removes it, as Mastodon's `undo_like` finds the favourite
+  by its object; a `Like` of it makes it tracked. A favourite stored before that migration retains its `Like` id in
+  `favourites.uri` as one of its outstanding ids, counted under the cap, never retired, held instance-wide like a
+  tracked one, and cleared only by its own `Undo`, typed or not, even after a `Delete` of the id tombstoned it; the
+  favourite goes when no outstanding id remains. A favourite with an id of its own, tracked or retained, goes only by an
+  `Undo` of one of its ids; the fallback by object applies only to an id-less (converted) one, so an `Undo` that
+  overtakes its `Like` never removes it. Accepted limits: old data holding the same id on several of one actor's
+  favourites has only one of them ended by that id's `Undo`, and a retained id whose `Undo` was lost for good keeps one
+  of its favourite's 4 slots (the tracked ones still retire by age). These stored matches come first; then an `Undo` of
+  a `Like` naming anything but a local original records nothing (Mastodon's `undo_like`), so a server's Undos of
+  reactions to other servers' notes, which it also sends to the reactor's followers, spend no tombstone. A favourite
+  tracks at most `MAX_TRACKED_LIKES` (4) ids (a trigger holds it for imports too); at the cap a further `Like` answers
+  503 with nothing written, and the `Undo`s it waits for make room, except that the earliest id the Store received
+  `LIKE_RETIRE_AFTER_MS` (7 days, above Mastodon's and Misskey's delivery retry windows) before, by its own clock (never
+  the Worker's), is retired for it and recorded as retracted, so ids whose `Undo` was lost for good never strand the
+  pair and a replay of a retired `Like` does not come back; a younger id never is, and without room for the retraction
+  nothing is written (503). A local boost of a status that is deleted while its author is purged is withdrawn once: the
+  boost row's own marker (`statuses.withdrawn`) records that its Undo was recorded, whichever job did it, and lives
+  until the boost is deleted, however soon the intent itself goes once its deliveries settle; both jobs wait for the
+  intent's staging before they delete the boost. A local user's unboost (unreblog, or the `DELETE` of a boost) sets the
+  same marker in one compare-and-set, in the transaction that finds the kept boost: a second unboost finds none and
+  writes nothing, a second `DELETE` of the boost answers 404, and an unreblog, unfavourite or unbookmark by a withdrawn
+  boost's id answers 404 before its original is read (Mastodon's kept scope), so a retry cannot reach a newer boost; a
+  new boost of the original is a new kept key (`statuses_account_reblogs_kept`, migration 0075, unique), and the
+  original's removal continues the withdrawn boost's `Undo` instead of recording another (`test/unboost.test.ts`). While
+  an original's removal runs (its hide, which marks `statuses.withdrawn`, is done: by a local status's `DELETE`, or by a
+  remote status's `Delete` in its own transaction, or by a 404 at its own URI to a pin sync's or a walk's fetch, judged
+  on the row stored when the fetch completes, which records no retraction; or its author's purge started:
   `removalBegunSql` in `src/domain/audience.ts`), its local boosters cannot undo their boosts: an unreblog of it and a
   `DELETE` of a boost of it answer 404 before any write (as Mastodon's unreblog of a discarded status does), so no
   second `Undo` is recorded and no receipt is deleted before the removal's own `Undo` has taken it as a target
   (`test/remote-delete-cleanup.test.ts`). `test/inbox-statuses.test.ts` ("ID-7: duplicate and reordered Create and
   Delete", "ignores an Update that is not newer"), `test/inbox-statuses-edge.test.ts` ("ID-7: the Update watermark",
   "leaves nothing for every order of Create, Update and Delete", "ID-7: an Update that names no version, of an edited
-  status", "ID-7: retractions at the per-actor cap", "removes only
-  its own id", "withdraws a local boost once", "ID-7: a retryable refusal commits nothing", "ID-6, ID-7: a deleted
-  status is not created again by anyone", "after its deliveries are done"), `test/inbox-reactions.test.ts` (every
-  arrival order of three reactions and their Undos, a burst retried after its 503s, "is retired by the Store’s clock",
-  "Like ids are unique instance-wide, and bounded", "Undos at the retraction cap", "records no
-  tombstone, unless a stored favourite needs it removed", "a legacy favourite of a local status").
-  `test/status-delete.test.ts` (generated sequences of a remote author's `Create`, `Update` and `Delete`, the `Update`s
-  its poll jobs write 3 minutes after a vote, L's searches of them and the fetches of syncs of the author's featured
-  collection, served from the author's render cache (a deleted status's 404 removing it), L's reads of their polls,
-  each refresh a later step than its reservation and fetch, local favourites and boosts, job rounds and deliveries,
-  checked after every step against the rules in
-  `test/status-delete-model.ts` and, once settled, against the author's final state as a Mastodon v4.7.5 sender holds
-  it). A change to a status `Create`, `Update` or `Delete` rule here changes `test/status-delete-model.ts` with it.
-  A proven `Delete` of a status delivered again records no second forward (VIS-3): the job's key, read before the
-  proof is asked for, fences it, and two deliveries held at their proofs record one set (`test/forward-delete.test.ts`
-  ("mid-job ask for no proof", "two proven requests held at their proof record one set", "asks for the proof once for a
-  quote-only original")).
+  status", "ID-7: retractions at the per-actor cap", "removes only its own id", "withdraws a local boost once", "ID-7: a
+  retryable refusal commits nothing", "ID-6, ID-7: a deleted status is not created again by anyone", "after its
+  deliveries are done"), `test/inbox-reactions.test.ts` ("is retired by the Store’s clock", "Like ids are unique
+  instance-wide, and bounded", "Undos at the retraction cap", "records no tombstone, unless a stored favourite needs it
+  removed", "a legacy favourite of a local status") . `test/status-delete.test.ts` . A change to a status `Create`,
+  `Update` or `Delete` rule here changes `test/status-delete-model.ts` with it. A proven `Delete` of a status delivered
+  again records no second forward (VIS-3): the job's key, read before the proof is asked for, fences it, and two
+  deliveries held at their proofs record one set (`test/forward-delete.test.ts` ("mid-job ask for no proof", "two proven
+  requests held at their proof record one set", "asks for the proof once for a quote-only original")).
 - **ID-8: only ActivityStreams media types become objects.** A fetched document is used as an actor, key or object only
   if served as `application/activity+json` or `application/ld+json` with the ActivityStreams profile, as Mastodon
   requires, and only if its root is a JSON object (JSON-LD would fetch a string root through the context loader). Other
@@ -980,22 +714,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   ("shows nothing of the actor from the Delete on")). A remote status its author deletes is hidden in the `Delete`'s own
   transaction, before any batch removes a mention, so no read and no new local boost sees it from then on
   (`test/forward-delete.test.ts` ("hides an imported status with 500 mentions at once")). _Enforced (main):_
-  `src/domain/audience.ts` (`visibleSql`, `canView`); `test/audience.test.ts`, `test/visibility.test.ts` (single status,
-  context, history, source, `favourited_by`, timelines, account statuses, notifications, bookmarks, favourites).
-  _Enforced (main)_ for search: `src/domain/search.ts`; `test/search.test.ts` ("never returns a status the viewer may
-  not see", "drops a boosted status that became inaccessible", "drops a private status found through the viewer's vote
-  once they may no longer see it", hashtags only where a status with them is visible; with
-  `account_id`, "returns only the account's statuses the viewer interacted with while it is not indexable", "adds the
-  account's public statuses while it is indexable, and no other status the viewer may see", "returns every status of
-  the viewer's own account whatever its indexable"),
-  `test/search-edge.test.ts` (hashtag candidates pass the rule before ranking and truncation, so hidden statuses neither
-  hide nor crowd out a visible tag, hidden mentions included). Hashtag search is recent autocomplete over the viewer's
-  own library windows and the newest public statuses, not a catalogue: a tag outside the windows is not found. _Gap:_ a
-  status the viewer saved that later became hidden still takes a slot of the viewer's own window, which reveals that
-  something changed, not what. Media URLs appear only in statuses that pass the rule (see the capability URL accepted
-  risk). The object endpoint serves only what VIS-4 allows. The web UI's public pages apply the rule with no viewer:
-  _Enforced (main):_ `src/domain/web-pages/profile.ts`, `src/domain/web-pages/status.ts`; `test/web-pages.test.ts`.
-  oEmbed (`GET /api/oembed`) and the embed page take the status page's read: `test/oembed.test.ts`.
+  `src/domain/audience.ts` (`visibleSql`, `canView`); `test/audience.test.ts`, `test/visibility.test.ts` . _Enforced
+  (main)_ for search: `src/domain/search.ts`; `test/search.test.ts` ("never returns a status the viewer may not see",
+  "drops a boosted status that became inaccessible", "drops a private status found through the viewer's vote once they
+  may no longer see it", "returns only the account's statuses the viewer interacted with while it is not indexable",
+  "adds the account's public statuses while it is indexable, and no other status the viewer may see", "returns every
+  status of the viewer's own account whatever its indexable") , `test/search-edge.test.ts` . Hashtag search is recent
+  autocomplete over the viewer's own library windows and the newest public statuses, not a catalogue: a tag outside the
+  windows is not found. _Gap:_ a status the viewer saved that later became hidden still takes a slot of the viewer's own
+  window, which reveals that something changed, not what. Media URLs appear only in statuses that pass the rule (see the
+  capability URL accepted risk). The object endpoint serves only what VIS-4 allows. The web UI's public pages apply the
+  rule with no viewer: _Enforced (main):_ `src/domain/web-pages/profile.ts`, `src/domain/web-pages/status.ts`;
+  `test/web-pages.test.ts`. oEmbed (`GET /api/oembed`) and the embed page take the status page's read:
+  `test/oembed.test.ts`.
 - **VIS-2: limited stays limited.** A direct status with silent recipients (Misskey `specified`) is `limited`: shown
   only to its addressed recipients, presented as `private` by the API, never widened by an edit. _Enforced (main):_
   `interpretAddressing` in `src/domain/audience.ts`; `test/audience.test.ts` ("reads Misskey specified"). _Enforced
@@ -1149,60 +880,58 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `src/domain/actor-update.ts`, `enqueueActivity` in `src/domain/deliveries.ts`; `test/actor-update.test.ts`.
 - **VIS-4: the object endpoint serves public and unlisted local statuses only.** `/ap/o/:uuid` and status documents
   answer for local `public` and `unlisted` statuses, as Mastodon does for an unauthenticated fetch. `private`, `direct`,
-  `limited`, remote objects and statuses of suspended accounts answer 404, whether or not the request is signed.
-  The Note is built by `noteOf`, the presenter of the outbound `Create`; the outbox lists the same statuses and boosts
-  of public or unlisted originals. _Enforced (main):_ `getLocalNote` and `getOutbox` in
-  `src/domain/local-notes.ts`, the object and outbox dispatchers in `src/federation/federation.ts`;
-  `test/object-endpoint.test.ts`. A Create or Update of a public or unlisted Note sent by reference after an inbox's
-  413 (NET-2) is fetched here, so this rule and VIS-30 decide what the receiver gets when it fetches, not when Kopje
-  sends: a status deleted, made unavailable or of a suspended author by then answers 404
-  (`test/delivery-reference.test.ts` ("sends the reference of a status deleted meanwhile", "as the Note the inline
-  Create carried")). Legacy aliases the cutover kept answer by the same rule (DATA-15): a remote proxy
-  moves to a public original, a legacy image shows only with a servable status. Boosts (`Announce` ids) answer 404;
-  Mastodon serves them. The permalink `/@user/:id` shows the same set as HTML, and answers every other case (private,
-  direct, limited, a boost, a remote status, another author, a suspended author, no status) with the same 404 page; with
-  an ActivityPub `Accept` it serves the object endpoint's Note. A profile page lists only the account's public and
-  unlisted statuses. _Enforced (main):_ `webStatusPage` and `webProfilePage` in `src/domain/web-pages/`;
-  `test/web-pages.test.ts` ("answers the same 404 for private, direct, limited, boosts, remote, another author and
-  nothing", "hides the statuses of a suspended account"). Public pages: _Enforced (main):_ every public page reads as an
-  anonymous viewer, whatever session the browser holds: its one Store call is a page read whose input has no credential,
-  and its routes read no cookie, so a page is the same with and without a session. A reply's parent is linked only when
-  an anonymous viewer may see it, and a hidden parent leaves nothing in the page. Every path of a page's shape that no
-  page serves answers the same 404 page as a hidden case. The 404 page carries `noindex` where Mastodon serves its web
-  app's shell at the URL, which the path alone decides (`mastodonShell`, [web-pages.md](web-pages.md), "Robots"), so a
-  hidden case answers the same bytes as an unknown one at a URL of the same shape. The profile's posts tab leaves out
-  replies to others and lists the account's boosts whose boost and original an anonymous viewer may see (VIS-6), its
-  first page led by the pins an anonymous viewer may see; its posts-and-replies tab lists replies but no boosts, its
-  media tab posts with media, and its tagged tab includes replies. Each tab pages both ways by the ids of the read's
-  candidates or by a boundary derived from the request alone ([visibility.md](visibility.md), "Read bounds"), so a
-  status hidden by its visibility never supplies a cursor. `/tags/:name` lists the hashtag's local public statuses only,
-  replies included and boosts not, by the hashtag timeline's rule for an anonymous viewer, paged the same way. A hashtag
-  whose posts are all hidden shows none of them: no hidden post, its text or its author's name appears, though its pager
-  may move on by the id of a public post whose author is unavailable, as any window does (RES-7).
-  The followers and following pages are listed under VIS-8 and page both ways by follow id. The Featured tab
-  (`/@user/featured`) shows the account's featured hashtags as the API lists them, at most ten, and the accounts it
-  endorses that R28 lists (VIS-19), paged both ways by account id as the API pages them; its pager may move on by the
-  id of an endorsed account that is unavailable, as the API's `Link` header does (RES-7), and shows nothing else of
-  it. A local collection's page (`/collections/:id`) shows the collection as R45 shows it to an anonymous viewer
-  (VIS-33), discoverable or not: its name, owner, description and hashtag, and its accepted members that are
-  available, in their order, as many as the page budget admits (RES-3); an unknown id or a remote collection's answers
-  the same 404 page, and a suspended owner's 410 as its profile does (`src/domain/web-pages/collection.ts`;
-  `test/web-collection-page.test.ts`).
-  A status page shows its thread: the ancestors an anonymous viewer may see among the 40 nearest (the walk goes on
-  past those it hides, and a hidden one leaves no id, URL or text in the page), and its direct replies that are public
-  or unlisted and that the rule passes, oldest first, paged both ways by the ids of the replies' candidates (never a
-  private, direct or limited reply's) or by a boundary derived from the request alone. Its other tabs read as the API's
-  lists read for an anonymous client, by the same bodies: who boosted it, of its public and unlisted boosts that are not
-  withdrawn (VIS-6), and who favourited it, each of the accounts R12 lists; and its accepted quotes whose quoting status
-  is public or unlisted and passes the list rule (VIS-27, VIS-28), a quote's reply-to line only when its parent is
-  visible. Each pages both ways by the API's own cursor (the boost's status id, the favourite's id, the quoting status's
-  id), or by a boundary derived from the request alone, so its pager may move on by the cursor of a row the rule hides,
-  as the API's `Link` header does (RES-7), and shows nothing else of it; a private, direct or limited boost, a quote in
-  another state or by a status the anonymous audience does not reach is never a candidate, and leaves no id in the page.
-  `src/domain/web-pages/`, `src/app/public-pages.tsx`;
-  `test-node/web-pages-boundary.test.ts` ("keeps the page reads anonymous and the web layer off the Store"),
-  `test/web-read-seam.test.ts` ("serves the same page with and without a session", "links only the parents an
-  anonymous viewer may see", "answers the same 404 bytes for every hidden or unknown page"),
+  `limited`, remote objects and statuses of suspended accounts answer 404, whether or not the request is signed. The
+  Note is built by `noteOf`, the presenter of the outbound `Create`; the outbox lists the same statuses and boosts of
+  public or unlisted originals. _Enforced (main):_ `getLocalNote` and `getOutbox` in `src/domain/local-notes.ts`, the
+  object and outbox dispatchers in `src/federation/federation.ts`; `test/object-endpoint.test.ts`. A Create or Update of
+  a public or unlisted Note sent by reference after an inbox's 413 (NET-2) is fetched here, so this rule and VIS-30
+  decide what the receiver gets when it fetches, not when Kopje sends: a status deleted, made unavailable or of a
+  suspended author by then answers 404 (`test/delivery-reference.test.ts` ("sends the reference of a status deleted
+  meanwhile", "as the Note the inline Create carried")). Legacy aliases the cutover kept answer by the same rule
+  (DATA-15): a remote proxy moves to a public original, a legacy image shows only with a servable status. Boosts
+  (`Announce` ids) answer 404; Mastodon serves them. The permalink `/@user/:id` shows the same set as HTML, and answers
+  every other case (private, direct, limited, a boost, a remote status, another author, a suspended author, no status)
+  with the same 404 page; with an ActivityPub `Accept` it serves the object endpoint's Note. A profile page lists only
+  the account's public and unlisted statuses. _Enforced (main):_ `webStatusPage` and `webProfilePage` in
+  `src/domain/web-pages/`; `test/web-pages.test.ts` ("answers the same 404 for private, direct, limited, boosts, remote,
+  another author and nothing", "hides the statuses of a suspended account"). Public pages: _Enforced (main):_ every
+  public page reads as an anonymous viewer, whatever session the browser holds: its one Store call is a page read whose
+  input has no credential, and its routes read no cookie, so a page is the same with and without a session. A reply's
+  parent is linked only when an anonymous viewer may see it, and a hidden parent leaves nothing in the page. Every path
+  of a page's shape that no page serves answers the same 404 page as a hidden case. The 404 page carries `noindex` where
+  Mastodon serves its web app's shell at the URL, which the path alone decides (`mastodonShell`,
+  [web-pages.md](web-pages.md), "Robots"), so a hidden case answers the same bytes as an unknown one at a URL of the
+  same shape. The profile's posts tab leaves out replies to others and lists the account's boosts whose boost and
+  original an anonymous viewer may see (VIS-6), its first page led by the pins an anonymous viewer may see; its
+  posts-and-replies tab lists replies but no boosts, its media tab posts with media, and its tagged tab includes
+  replies. Each tab pages both ways by the ids of the read's candidates or by a boundary derived from the request alone
+  ([visibility.md](visibility.md), "Read bounds"), so a status hidden by its visibility never supplies a cursor.
+  `/tags/:name` lists the hashtag's local public statuses only, replies included and boosts not, by the hashtag
+  timeline's rule for an anonymous viewer, paged the same way. A hashtag whose posts are all hidden shows none of them:
+  no hidden post, its text or its author's name appears, though its pager may move on by the id of a public post whose
+  author is unavailable, as any window does (RES-7). The followers and following pages are listed under VIS-8 and page
+  both ways by follow id. The Featured tab (`/@user/featured`) shows the account's featured hashtags as the API lists
+  them, at most ten, and the accounts it endorses that R28 lists (VIS-19), paged both ways by account id as the API
+  pages them; its pager may move on by the id of an endorsed account that is unavailable, as the API's `Link` header
+  does (RES-7), and shows nothing else of it. A local collection's page (`/collections/:id`) shows the collection as R45
+  shows it to an anonymous viewer (VIS-33), discoverable or not: its name, owner, description and hashtag, and its
+  accepted members that are available, in their order, as many as the page budget admits (RES-3); an unknown id or a
+  remote collection's answers the same 404 page, and a suspended owner's 410 as its profile does
+  (`src/domain/web-pages/collection.ts`; `test/web-collection-page.test.ts`). A status page shows its thread: the
+  ancestors an anonymous viewer may see among the 40 nearest (the walk goes on past those it hides, and a hidden one
+  leaves no id, URL or text in the page), and its direct replies that are public or unlisted and that the rule passes,
+  oldest first, paged both ways by the ids of the replies' candidates (never a private, direct or limited reply's) or by
+  a boundary derived from the request alone. Its other tabs read as the API's lists read for an anonymous client, by the
+  same bodies: who boosted it, of its public and unlisted boosts that are not withdrawn (VIS-6), and who favourited it,
+  each of the accounts R12 lists; and its accepted quotes whose quoting status is public or unlisted and passes the list
+  rule (VIS-27, VIS-28), a quote's reply-to line only when its parent is visible. Each pages both ways by the API's own
+  cursor (the boost's status id, the favourite's id, the quoting status's id), or by a boundary derived from the request
+  alone, so its pager may move on by the cursor of a row the rule hides, as the API's `Link` header does (RES-7), and
+  shows nothing else of it; a private, direct or limited boost, a quote in another state or by a status the anonymous
+  audience does not reach is never a candidate, and leaves no id in the page. `src/domain/web-pages/`,
+  `src/app/public-pages.tsx`; `test-node/web-pages-boundary.test.ts` ("keeps the page reads anonymous and the web layer
+  off the Store"), `test/web-read-seam.test.ts` ("serves the same page with and without a session", "links only the
+  parents an anonymous viewer may see", "answers the same 404 bytes for every hidden or unknown page"),
   `test/web-profile-tabs.test.ts` ("walks every tab to both ends, each in the order seeded, past hidden ranges longer
   than a window"), `test/web-tag-page.test.ts` ("walks to both ends in the order seeded, and names nothing hidden",
   "shows nothing of a hashtag whose posts are all hidden"), `test/web-thread.test.ts` ("walks to both ends in the order
@@ -1212,26 +941,23 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   as the API does", "walks to both ends in the order seeded, and names nothing hidden"), `test/web-follow-lists.test.ts`
   ("walk both lists to both ends in follow order, past runs of left-out members longer than two windows"),
   `test/web-featured-page.test.ts` ("walk to both ends in account id order, past runs of left-out accounts longer than
-  two windows"), `test/policy-endpoints.test.ts` (the profile tabs, the hashtag page, the status page's thread and tabs,
-  the follow lists, the endorsements and the Featured tab against the model). The remote-interaction look-up
-  (`/authorize_interaction`) shows a remote account only while it is available, and a status only when an anonymous
-  viewer may see it, whatever the instance actor was answered with: `resolveInteraction` in
-  `src/domain/interaction.ts`; `test/interaction.test.ts` ("shows a status only when an anonymous viewer may see it").
-  A post's quote (R35) is shown as the presenter shows it to an anonymous viewer: the quoted post nested only for an
-  accepted quote of a post the viewer may see by itself, and otherwise only its state as text (pending, removed by
-  its author, or not available), so no hidden post's text, author or id reaches a page. `src/web/view/post.ts`;
-  `test/web-status-content.test.ts` ("never shows a post the anonymous viewer may not see, on the status page, the
-  profile or the embed").
-  A status page's edit history shows the recorded versions of the status the page itself shows (VIS-11: its audience is
-  the status's), newest first, each with its own content warning, sensitive flag and emoji and sanitized at the sink
-  (HTML-1); the embed shows none. Which versions fit is the page budget's
-  ([response-inventory.md](response-inventory.md), the status page's edit history), and the page says how many older
-  ones are left out. `webStatusPage` in `src/domain/web-pages/status.ts`, `src/web/view/history.ts`;
+  two windows"), `test/policy-endpoints.test.ts` . The remote-interaction look-up (`/authorize_interaction`) shows a
+  remote account only while it is available, and a status only when an anonymous viewer may see it, whatever the
+  instance actor was answered with: `resolveInteraction` in `src/domain/interaction.ts`; `test/interaction.test.ts`
+  ("shows a status only when an anonymous viewer may see it"). A post's quote (R35) is shown as the presenter shows it
+  to an anonymous viewer: the quoted post nested only for an accepted quote of a post the viewer may see by itself, and
+  otherwise only its state as text (pending, removed by its author, or not available), so no hidden post's text, author
+  or id reaches a page. `src/web/view/post.ts`; `test/web-status-content.test.ts` ("never shows a post the anonymous
+  viewer may not see, on the status page, the profile or the embed"). A status page's edit history shows the recorded
+  versions of the status the page itself shows (VIS-11: its audience is the status's), newest first, each with its own
+  content warning, sensitive flag and emoji and sanitized at the sink (HTML-1); the embed shows none. Which versions fit
+  is the page budget's ([response-inventory.md](response-inventory.md), the status page's edit history), and the page
+  says how many older ones are left out. `webStatusPage` in `src/domain/web-pages/status.ts`, `src/web/view/history.ts`;
   `test/web-edit-history.test.ts` ("shows the versions only of a status an anonymous viewer may see, and nothing of any
   other", "shows no history on the embed, and reads none for it", "sanitizes each version at the sink, with its own
-  emoji"), `test/web-page-maxima.test.ts` ("the edit history at the maxima").
-  Home, notifications, compose, personal lists and the federated timeline stay in clients, as do private, direct and
-  limited posts. No page browses remote accounts or posts; remote items link to their origin.
+  emoji"), `test/web-page-maxima.test.ts` ("the edit history at the maxima"). Home, notifications, compose, personal
+  lists and the federated timeline stay in clients, as do private, direct and limited posts. No page browses remote
+  accounts or posts; remote items link to their origin.
 - **VIS-5: lists also apply the viewer's filters**, Mastodon's `StatusFilter`. Feeds, context, notifications, bookmarks,
   favourites, `favourited_by` and `reblogged_by` drop authors the viewer blocks, mutes or domain-blocks. A single status
   by id is not filtered. A mute counts only until it expires (VIS-14), and home also drops a status or boosted
@@ -1364,83 +1090,75 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   them, as Mastodon's (`test/async-refreshes.test.ts`, "starts for a signed-in reader and is named, while it runs, to
   any reader"). Parent references follow Mastodon: `in_reply_to_id` and `in_reply_to_account_id` are shown even when the
   parent is hidden, because they belong to the reply (its ActivityPub object carries `inReplyTo` to every recipient);
-  the parent itself stays behind VIS-1. _Enforced (main):_ `src/domain/status-presenter.ts`,
-  `src/domain/statuses.ts`, `ACCOUNT_COLUMN_MAP` in `src/domain/account-columns.ts`; `test/statuses.test.ts` ("review
-  regressions"). A tag's `history` is an anonymous public aggregate: it counts only public originals (as Mastodon's
-  `Trends::Tags`) of available accounts, the same for every viewer whatever they block or mute (an author the caller
-  blocks still counts), so it counts no status the caller may not see. `GET /api/v1/tags/:id` and the writes on one
-  hashtag apply the rule in the query with no row limit, so hidden statuses cannot change the public counts. The
-  lists (v2 search hashtags, `followed_tags`, `featured_tags/suggestions`) count the newest 20 entries of the hashtag's
-  public range of the 7 days, raw, before the rule (`LISTED_HISTORY_ROWS`), and the trends lists the newest 200
-  (`TREND_HISTORY_ROWS`): newer public boosts and public statuses of unavailable authors take slots and make a list
-  undercount (one counted status behind more than the cap of those lists 0, the single hashtag 1), never count what
-  is hidden. _Enforced (main):_ `tagHistory` in `src/domain/tags.ts`; `test/tags.test.ts` ("shows a tag with seven
-  days of history", "leaves out the statuses of a suspended account", "keeps the public history whatever hidden
-  statuses the window holds", "counts public statuses only"), `test/tag-history.test.ts` (every endpoint against
-  written-out arrays and the model's `historyModel`; the caps; the undercount), `test/policy-endpoints.test.ts` (the
-  history on every endpoint for every viewer against `PolicyModel.tagHistory`).
-  The trends lists (R41) are bounded the same way: hashtag trends are counted by the cron's round from public
-  originals of available accounts only, and a trending status passes the anonymous public
-  timeline's rule (`trendableStatusSql`) and then R8 for the viewer. Link trends count plain public originals of
-  available authors and their public boosts by available boosters, by publication day, and a link's `history` the
-  newest 200 public copies of the 7 days and 20 public boosts of each, 200 in all, raw, before the rule (MD-5); every
-  walk of a link's copies and of an original's boosts reads a public-only index (`status_cards_public_link`,
-  `statuses_public_boosts`), so unlisted, private, direct and limited activity changes no score, admission, history
-  or card shown, and newer unlisted rows never take a raw slot. `status_cards.public` is 1 only on an attached card
-  with a final URL whose status is public (migration `0071_link_trends`'s triggers, imports included); every walk also
-  checks `visibility = 'public'` and `reblog_of_id IS NULL` live, since an import links `reblog_of_id` after its rows.
-  A listed link shows its qualifying public copy's card, the same for everyone. Its timeline answers only while trends
-  are on and the link is listed and allowed now, and reads a window of its public copies through the same index, then
-  R8 (R2 with no viewer) and public originals by discoverable authors who have not moved. _Enforced (main):_
-  `src/domain/trends.ts` (`trendsRound`, `trendingStatuses`, `trendingLinks`, `linkHistory`, `listedTrendLinkSql`),
-  `linkTimeline` in `src/domain/timelines.ts`; `test/link-timeline.test.ts`; `test/trends-round.test.ts`,
-  `test/trend-links-round.test.ts` ("who counts", "what unlisted activity cannot change", "a remote delete’s hide
-  step"), `test/trend-dump.test.ts` ("link trends in dumps"), `test/policy-endpoints.test.ts` ("shows no viewer a
-  status the model does not allow, and lists exactly what it allows": the trends list for every viewer, the anonymous
-  one within the anonymous public timeline, the trend links with their copies and history against
-  `PolicyModel.trendingLinks` and `linkHistory`, and each link's timeline, every way, against `linkTimeline`).
-  The instance activity (`GET /api/v1/instance/activity`) is an anonymous public aggregate too, the same answer for
-  every caller: `statuses` counts each local public or unlisted status and boost when it is created (Mastodon's
-  `Status#distributable?`), never a private, direct or limited one, and a later deletion takes nothing back;
-  `logins` and `registrations` count local accounts per window and name none (`activity_logins` holds account ids and
-  is never presented). What weekly logins tell of a small instance is an accepted risk. _Enforced (main):_
-  `src/domain/instance-activity.ts`; `test/instance-activity.test.ts` ("counts local public and unlisted statuses
-  and boosts once, at creation, and nothing else"), `test/setup.test.ts` ("records the account's registration and its
-  first login with the bootstrap", "a failure at the first login's insert, after the registration is counted, rolls it
-  back"); `test-node/activity-writers.test.ts` is the inventory of the writers of local statuses and accounts, so a new
-  one needs a witness of its own.
-  An annual report's top status is a stored id: the presenter shows it, and the status, only when
-  `viewableStatusIds` admits it for the owner (R3), so one deleted or withdrawn since, or an imported row naming a
-  status the owner may not see, discloses nothing (R44). _Enforced (main):_ `src/domain/annual-reports.ts`;
-  `test/annual-reports.test.ts` ("presents the report as REST::AnnualReportSerializer, its top status only while the
-  owner may view it").
+  the parent itself stays behind VIS-1. _Enforced (main):_ `src/domain/status-presenter.ts`, `src/domain/statuses.ts`,
+  `ACCOUNT_COLUMN_MAP` in `src/domain/account-columns.ts`; `test/statuses.test.ts` ("review regressions"). A tag's
+  `history` is an anonymous public aggregate: it counts only public originals (as Mastodon's `Trends::Tags`) of
+  available accounts, the same for every viewer whatever they block or mute (an author the caller blocks still counts),
+  so it counts no status the caller may not see. `GET /api/v1/tags/:id` and the writes on one hashtag apply the rule in
+  the query with no row limit, so hidden statuses cannot change the public counts. The lists (v2 search hashtags,
+  `followed_tags`, `featured_tags/suggestions`) count the newest 20 entries of the hashtag's public range of the 7 days,
+  raw, before the rule (`LISTED_HISTORY_ROWS`), and the trends lists the newest 200 (`TREND_HISTORY_ROWS`): newer public
+  boosts and public statuses of unavailable authors take slots and make a list undercount (one counted status behind
+  more than the cap of those lists 0, the single hashtag 1), never count what is hidden. _Enforced (main):_ `tagHistory`
+  in `src/domain/tags.ts`; `test/tags.test.ts` ("shows a tag with seven days of history", "leaves out the statuses of a
+  suspended account", "keeps the public history whatever hidden statuses the window holds", "counts public statuses
+  only"), `test/tag-history.test.ts` , `test/policy-endpoints.test.ts` . The trends lists (R41) are bounded the same
+  way: hashtag trends are counted by the cron's round from public originals of available accounts only, and a trending
+  status passes the anonymous public timeline's rule (`trendableStatusSql`) and then R8 for the viewer. Link trends
+  count plain public originals of available authors and their public boosts by available boosters, by publication day,
+  and a link's `history` the newest 200 public copies of the 7 days and 20 public boosts of each, 200 in all, raw,
+  before the rule (MD-5); every walk of a link's copies and of an original's boosts reads a public-only index
+  (`status_cards_public_link`, `statuses_public_boosts`), so unlisted, private, direct and limited activity changes no
+  score, admission, history or card shown, and newer unlisted rows never take a raw slot. `status_cards.public` is 1
+  only on an attached card with a final URL whose status is public (migration `0071_link_trends`'s triggers, imports
+  included); every walk also checks `visibility = 'public'` and `reblog_of_id IS NULL` live, since an import links
+  `reblog_of_id` after its rows. A listed link shows its qualifying public copy's card, the same for everyone. Its
+  timeline answers only while trends are on and the link is listed and allowed now, and reads a window of its public
+  copies through the same index, then R8 (R2 with no viewer) and public originals by discoverable authors who have not
+  moved. _Enforced (main):_ `src/domain/trends.ts` (`trendsRound`, `trendingStatuses`, `trendingLinks`, `linkHistory`,
+  `listedTrendLinkSql`), `linkTimeline` in `src/domain/timelines.ts`; `test/link-timeline.test.ts`;
+  `test/trends-round.test.ts`, `test/trend-links-round.test.ts` ("who counts", "what unlisted activity cannot change",
+  "a remote delete’s hide step"), `test/trend-dump.test.ts` ("link trends in dumps"), `test/policy-endpoints.test.ts`
+  ("shows no viewer a status the model does not allow, and lists exactly what it allows") . The instance activity
+  (`GET /api/v1/instance/activity`) is an anonymous public aggregate too, the same answer for every caller: `statuses`
+  counts each local public or unlisted status and boost when it is created (Mastodon's `Status#distributable?`), never a
+  private, direct or limited one, and a later deletion takes nothing back; `logins` and `registrations` count local
+  accounts per window and name none (`activity_logins` holds account ids and is never presented). What weekly logins
+  tell of a small instance is an accepted risk. _Enforced (main):_ `src/domain/instance-activity.ts`;
+  `test/instance-activity.test.ts` ("counts local public and unlisted statuses and boosts once, at creation, and nothing
+  else"), `test/setup.test.ts` ("records the account's registration and its first login with the bootstrap", "a failure
+  at the first login's insert, after the registration is counted, rolls it back"); `test-node/activity-writers.test.ts`
+  is the inventory of the writers of local statuses and accounts, so a new one needs a witness of its own. An annual
+  report's top status is a stored id: the presenter shows it, and the status, only when `viewableStatusIds` admits it
+  for the owner (R3), so one deleted or withdrawn since, or an imported row naming a status the owner may not see,
+  discloses nothing (R44). _Enforced (main):_ `src/domain/annual-reports.ts`; `test/annual-reports.test.ts` ("presents
+  the report as REST::AnnualReportSerializer, its top status only while the owner may view it").
 - **VIS-13: a block cuts both ways, as Mastodon's does.** A local block ends the follows between the two accounts in
   both directions and in either state. A remote `Block` (one that passes ID-6) does what Mastodon's
   `ActivityPub::Activity::Block` does (`block.rb:14-16`): it ends the blocker's accepted follow with a `Reject` that
   withdraws it (`UnfollowService`, `unfollow_service.rb:35-36`) and the local account's follow and request of the
-  blocker, and keeps the blocker's pending request; if the ended follow's id cannot be recorded as retracted (ID-7),
-  the `Block` changes nothing. An `Accept` of the withdrawn follow not yet sent is superseded and never sent (NET-2),
-  except for a follow stored without an id, as an import may leave it: its `Accept`, like a local block's, is not
-  superseded, so one waiting in the `Reject`'s lane goes before it and one given up may still be retried by the
-  operator. While a block lasts the
-  blocked account may not start a follow of the blocker (a remote `Follow` from it is answered with a `Reject`). The
-  blocker's kept request may still be authorized or rejected by the local owner, and unlocking authorizes it, as
-  Mastodon's `AuthorizeFollowService` and `FollowRequest#authorize!` check no block; a `Follow` from a remote blocker
-  is taken as any other, since it may arrive after its `Block` and Mastodon's `follow.rb:18` refuses only a follower
-  the target blocks. Once such a follow is accepted, the local account's statuses reach the blocker as any follower's,
-  and the blocker's still do not reach the local account. The blocked account sees nothing of the blocker
-  (VIS-1) and cannot favourite or boost the blocker's statuses (an inbound `Like` or `Announce` of one is ignored,
-  where Mastodon stores it and only filters its notification), and nothing from the blocked account reaches a local
-  blocker: no list shows it (VIS-5), and no notification of it is written or shown, including a mention or reply
-  that mentions or answers it and a post notification (`notify`) of a status that mentions it. Relationships show
-  `blocking` and `blocked_by`. A local block of a remote account sends, in order, the `Undo` of our follow, a `Reject`
-  of theirs (one that withdraws it if it was accepted) and the `Block`; an unblock sends the `Block`'s `Undo`. A `Block`
-  still waiting is sent all the same, ahead of its `Undo` in the lane: the `Undo` supersedes it only so that an
-  operator's retry of it is refused. All go to the blocked account only (NET-2). After the block, the blocked account is
-  no recipient of the blocker's statuses: a new status or an edit does not mention it (the name stays text, as
-  Mastodon's `ProcessMentionsService` drops the mention), and an activity that carries content (`Create`, an `Update` of
-  a status, `Announce`) recorded after the block is neither addressed nor delivered to it; a `Block`, `Reject`, `Undo`
-  or `Delete` still reaches it and names it in `to` or `cc` as it would anyone (`recipientsFor` and `outboundKind` in
+  blocker, and keeps the blocker's pending request; if the ended follow's id cannot be recorded as retracted (ID-7), the
+  `Block` changes nothing. An `Accept` of the withdrawn follow not yet sent is superseded and never sent (NET-2), except
+  for a follow stored without an id, as an import may leave it: its `Accept`, like a local block's, is not superseded,
+  so one waiting in the `Reject`'s lane goes before it and one given up may still be retried by the operator. While a
+  block lasts the blocked account may not start a follow of the blocker (a remote `Follow` from it is answered with a
+  `Reject`). The blocker's kept request may still be authorized or rejected by the local owner, and unlocking authorizes
+  it, as Mastodon's `AuthorizeFollowService` and `FollowRequest#authorize!` check no block; a `Follow` from a remote
+  blocker is taken as any other, since it may arrive after its `Block` and Mastodon's `follow.rb:18` refuses only a
+  follower the target blocks. Once such a follow is accepted, the local account's statuses reach the blocker as any
+  follower's, and the blocker's still do not reach the local account. The blocked account sees nothing of the blocker
+  (VIS-1) and cannot favourite or boost the blocker's statuses (an inbound `Like` or `Announce` of one is ignored, where
+  Mastodon stores it and only filters its notification), and nothing from the blocked account reaches a local blocker:
+  no list shows it (VIS-5), and no notification of it is written or shown, including a mention or reply that mentions or
+  answers it and a post notification (`notify`) of a status that mentions it. Relationships show `blocking` and
+  `blocked_by`. A local block of a remote account sends, in order, the `Undo` of our follow, a `Reject` of theirs (one
+  that withdraws it if it was accepted) and the `Block`; an unblock sends the `Block`'s `Undo`. A `Block` still waiting
+  is sent all the same, ahead of its `Undo` in the lane: the `Undo` supersedes it only so that an operator's retry of it
+  is refused. All go to the blocked account only (NET-2). After the block, the blocked account is no recipient of the
+  blocker's statuses: a new status or an edit does not mention it (the name stays text, as Mastodon's
+  `ProcessMentionsService` drops the mention), and an activity that carries content (`Create`, an `Update` of a status,
+  `Announce`) recorded after the block is neither addressed nor delivered to it; a `Block`, `Reject`, `Undo` or `Delete`
+  still reaches it and names it in `to` or `cc` as it would anyone (`recipientsFor` and `outboundKind` in
   `src/domain/audience.ts`). Deliveries queued before the block are sent as queued, as in Mastodon (see the accepted
   risks). A local block always applies: the ended remote `Follow` is recorded as retracted (ID-7) only within that
   actor's retraction cap, since the block itself refuses the actor's Follows while it lasts. _Enforced (main):_ `block`
@@ -1451,10 +1169,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   and Block", "applies an inbound Block and its Undo", "an inbound Block by a follower", "blocked recipients", "mentions
   of blocked and muted accounts", "names and reaches the author in the Undo of a boost"), `test/inbox.test.ts` ("records
   a Block, ends both follows"), `test/follow-answers.test.ts` ("an inbound Block by an accepted follower sends one
-  withdrawing Reject and no Accept of it"), `test/policy-writes.test.ts` (the outbound and notification rules on
-  generated worlds), `test/inbox-statuses.test.ts` ("ignores a Like by an actor the author blocks", "ignores a boost by
-  an actor the author blocks"), `test/follow-lifecycle.test.ts` (blocks in each direction and state, a repeated remote
-  Block, a block and unblock racing a new Follow, and Undos a Mastodon peer matches by the account pair).
+  withdrawing Reject and no Accept of it"), `test/policy-writes.test.ts` , `test/inbox-statuses.test.ts` ("ignores a
+  Like by an actor the author blocks", "ignores a boost by an actor the author blocks"), `test/follow-lifecycle.test.ts`
+  .
 - **VIS-14: a mute hides only for the muter, and only while it lasts.** A mute is never federated and changes nothing
   the muted account sees or may do. It keeps the muted account out of the muter's lists (VIS-5) and home, including
   others' statuses that mention it, and, unless created with `notifications=false`, out of the muter's notifications
@@ -1541,45 +1258,40 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   from each status's stored measure (`statuses.filter_text_units`), or for an unmeasured one from an upper bound of its
   text in bytes, so an answer of unmeasured statuses may be cut where its texts would fit; each cut is charged once,
   when it is fixed, and is also bounded by what is left of the 400,000, so the answer stays within it whatever the
-  stored figures say (`test/filter-text-units.test.ts`). Each keyword is an
-  escaped literal pattern (the `iu` flags, no quantifier) that cannot backtrack. _Enforced (main):_
-  `src/domain/filters.ts`, `src/domain/status-presenter.ts`, migration `0012_filters`; `test/filters.test.ts` (API,
-  ownership, matching, the worst case at the caps), `test/policy-filters.test.ts` (generated worlds),
-  `test/policy-bounds.test.ts` (rows read up to the caps).
+  stored figures say (`test/filter-text-units.test.ts`). Each keyword is an escaped literal pattern (the `iu` flags, no
+  quantifier) that cannot backtrack. _Enforced (main):_ `src/domain/filters.ts`, `src/domain/status-presenter.ts`,
+  migration `0012_filters`; `test/filters.test.ts` , `test/policy-filters.test.ts` , `test/policy-bounds.test.ts` .
 - **VIS-19: a private note is its author's alone, and an endorsement lasts only as long as the follow.** A note
-  (`AccountNote`) on an account is shown only to the local account that wrote it, as the `note` of its Relationship
-  with that account; no other read path reads the notes (`test-node/policy-boundary.test.ts`), and they are never
-  federated. An endorsement (`AccountPin`) needs the endorser's accepted follow of the account, and goes when that
-  follow ends, whatever ends it (an unfollow, a block either way, a removal from followers, a domain block's cleanup, a
-  `Reject`, a `Move`, a purge): a trigger deletes it with the follow, so no path can forget it, and a later follow does
-  not bring it back. Endorsements are public, as Mastodon 4.5's: an account's list is shown to anyone while the account
-  is available, leaving out unavailable endorsed accounts (R28), through the API and the profile's Featured tab alike
-  (`accountEndorsementsWithin`). They are not federated (Mastodon 4.5's actor has no
-  endorsements collection). A remote account's purge deletes the endorsements of it and the notes on it within its
-  batches (RES-6). _Enforced (main):_ `src/domain/endorsements.ts`, `setNote` and
-  `relationshipsOf` in `src/domain/accounts.ts`, `removeFromFollowers` in `src/domain/blocks.ts`, `purgeRelationships`
-  in `src/domain/inbox.ts`, migration `0014_account_notes_and_pins` (trigger `account_pins_follow_ended`);
-  `test/account-relations.test.ts`, `test/inbox.test.ts` ("endorsements and inbound activities"),
-  `test/inbox-regressions.test.ts`, `test/migrations.test.ts`, `test/policy-oracle.test.ts`,
-  `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`, `test/policy-endpoints.test.ts` (the endorsements and the
-  Featured tab against the model).
-- **VIS-20: a followed hashtag brings into home only what home may show, and featured hashtags show only their
-  counts.** The hashtags a local account follows are its own: only it lists them, and only its home and its Tag
-  entities read them (R29). Home shows a followed hashtag's public originals, not boosts, through `homeFilterSql`
-  (VIS-1, VIS-5, VIS-13 to VIS-15: nothing of an author or a mentioned account the viewer blocks or mutes, of an author
-  who blocks the viewer or whose domain the viewer blocks), as Mastodon's `FeedManager#filter_from_tags?`; never an
-  unlisted, private, direct or limited status, which the hashtag index it reads does not hold. Its cost is bounded
-  (RES-7): a window of a page per followed hashtag, at most 100 hashtags. A featured hashtag shows how many of the
-  account's public and unlisted statuses carry it and the date of the newest, never which; an unavailable account
-  shows none (VIS-1). The Featured tab's link opens the account's tagged page, which lists only what its profile shows
-  anonymously (VIS-4); the featured record itself shows no status. The counts are kept on write, so no read counts the
-  account's history; featuring a hashtag counts the account's own history once, and deleting or editing the newest
-  tagged status walks back to the one before it, as Mastodon does (accepted: a local user's action on their own data).
-  _Enforced (main):_
+  (`AccountNote`) on an account is shown only to the local account that wrote it, as the `note` of its Relationship with
+  that account; no other read path reads the notes (`test-node/policy-boundary.test.ts`), and they are never federated.
+  An endorsement (`AccountPin`) needs the endorser's accepted follow of the account, and goes when that follow ends,
+  whatever ends it (an unfollow, a block either way, a removal from followers, a domain block's cleanup, a `Reject`, a
+  `Move`, a purge): a trigger deletes it with the follow, so no path can forget it, and a later follow does not bring it
+  back. Endorsements are public, as Mastodon 4.5's: an account's list is shown to anyone while the account is available,
+  leaving out unavailable endorsed accounts (R28), through the API and the profile's Featured tab alike
+  (`accountEndorsementsWithin`). They are not federated (Mastodon 4.5's actor has no endorsements collection). A remote
+  account's purge deletes the endorsements of it and the notes on it within its batches (RES-6). _Enforced (main):_
+  `src/domain/endorsements.ts`, `setNote` and `relationshipsOf` in `src/domain/accounts.ts`, `removeFromFollowers` in
+  `src/domain/blocks.ts`, `purgeRelationships` in `src/domain/inbox.ts`, migration `0014_account_notes_and_pins`
+  (trigger `account_pins_follow_ended`); `test/account-relations.test.ts`, `test/inbox.test.ts` ("endorsements and
+  inbound activities"), `test/inbox-regressions.test.ts`, `test/migrations.test.ts`, `test/policy-oracle.test.ts`,
+  `test/policy-bounds.test.ts`, `test/policy-writes.test.ts`, `test/policy-endpoints.test.ts` .
+- **VIS-20: a followed hashtag brings into home only what home may show, and featured hashtags show only their counts.**
+  The hashtags a local account follows are its own: only it lists them, and only its home and its Tag entities read them
+  (R29). Home shows a followed hashtag's public originals, not boosts, through `homeFilterSql` (VIS-1, VIS-5, VIS-13 to
+  VIS-15: nothing of an author or a mentioned account the viewer blocks or mutes, of an author who blocks the viewer or
+  whose domain the viewer blocks), as Mastodon's `FeedManager#filter_from_tags?`; never an unlisted, private, direct or
+  limited status, which the hashtag index it reads does not hold. Its cost is bounded (RES-7): a window of a page per
+  followed hashtag, at most 100 hashtags. A featured hashtag shows how many of the account's public and unlisted
+  statuses carry it and the date of the newest, never which; an unavailable account shows none (VIS-1). The Featured
+  tab's link opens the account's tagged page, which lists only what its profile shows anonymously (VIS-4); the featured
+  record itself shows no status. The counts are kept on write, so no read counts the account's history; featuring a
+  hashtag counts the account's own history once, and deleting or editing the newest tagged status walks back to the one
+  before it, as Mastodon does (accepted: a local user's action on their own data). _Enforced (main):_
   `src/domain/tags.ts`, `src/domain/featured-tags.ts`, `homeTimeline` in `src/domain/timelines.ts`, `TagWindows` in
   `src/domain/audience.ts`, migration `0016_tags`; `test/followed-tags.test.ts`, `test/featured-tags.test.ts`,
-  `test/web-featured-page.test.ts` (the Featured tab's links), `test/policy-endpoints.test.ts`,
-  `test/policy-bounds.test.ts`, `test/migrations.test.ts`.
+  `test/web-featured-page.test.ts` , `test/policy-endpoints.test.ts`, `test/policy-bounds.test.ts`,
+  `test/migrations.test.ts`.
 - **VIS-22: a pin shows only what its status shows, and a conversation mute is its owner's alone.** A pin
   (`StatusPin`) is of the pinner's own status, never a boost or a direct or limited one, at most five per account
   (`StatusPinValidator`), a remote account's at most `MAX_REMOTE_PINS` (20) as learned from its collection; storage
@@ -1600,35 +1312,35 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 - **VIS-23: a notification policy only withholds from its owner, and its requests are its owner's alone.** A local
   account's policy (`NotificationPolicy`) is applied as `notify` writes (R15, `notificationPolicySql`), after the rules
   that refuse a notification (VIS-10, VIS-13, VIS-14): it can drop or filter a notification the recipient would be
-  shown, never show one they would not. A filtered notification reveals no more than a shown one would: it is
-  written only if R15 lets it through, it is left out of every list, grouped list and unread count unless its owner
-  asks for filtered ones (`include_filtered`, `account_id`), and every read of it still applies R15 at the time of the
-  read; it is never pushed (PUSH-3) and a filtered private mention joins no conversation until its request is
-  accepted. A read that shows it (`include_filtered`, `account_id`, or by id) presents it with `filtered: true`
+  shown, never show one they would not. A filtered notification reveals no more than a shown one would: it is written
+  only if R15 lets it through, it is left out of every list, grouped list and unread count unless its owner asks for
+  filtered ones (`include_filtered`, `account_id`), and every read of it still applies R15 at the time of the read; it
+  is never pushed (PUSH-3) and a filtered private mention joins no conversation until its request is accepted. A read
+  that shows it (`include_filtered`, `account_id`, or by id) presents it with `filtered: true`
   (`REST::NotificationSerializer`), and only a row whose stored value is integer 1 reads as filtered; every other
   notification, the grouped ones, the requests and the streaming `notification` event (VIS-26) carry no `filtered`. A
   request (`NotificationRequest`) names the sender, how many of its mentions were filtered (at most 100) and the last
   one's status, shown only if the owner may still see it (R2); it, the policy, its permissions
   (`NotificationPermission`) and the work an answer leaves are read and answered only by their owner, and anyone else's
-  request is not found. Blocking the sender deletes the pair's request and permission (Mastodon's
-  `BlockService` and `AfterBlockService`); a domain block keeps the permissions, which a sender there cannot use while
-  the block lasts (R15). Nothing of them is federated: the sender cannot tell a filtered or dropped notification
-  from a shown one. Their cost is bounded (RES-6, RES-7): the lists and counts read the partial index of unfiltered
-  notifications (`notifications_unfiltered`), so a sender's filtered notifications cost them nothing; the requests are
-  paged by their index and the summary reads at most 100; a request's count is kept as it is written; the private
-  mention walk reads at most 101 statuses; the bot condition reads the sender by key; answering a request, or a bulk
-  form of at most 100 ids, walks at most 2,000 of the senders' notifications in the request and the rest in the inbound
-  job rounds; and a remote sender's purge deletes its requests, permissions and jobs within its batches. _Enforced
-  (main):_ `notificationPolicySql` and `UNFILTERED_SQL` in `src/domain/audience.ts`, `notify`, `NOTIFICATION_COLUMNS`
-  and `notificationStream` in `src/domain/notifications.ts`, `src/domain/notification-requests.ts`,
+  request is not found. Blocking the sender deletes the pair's request and permission (Mastodon's `BlockService` and
+  `AfterBlockService`); a domain block keeps the permissions, which a sender there cannot use while the block lasts
+  (R15). Nothing of them is federated: the sender cannot tell a filtered or dropped notification from a shown one. Their
+  cost is bounded (RES-6, RES-7): the lists and counts read the partial index of unfiltered notifications
+  (`notifications_unfiltered`), so a sender's filtered notifications cost them nothing; the requests are paged by their
+  index and the summary reads at most 100; a request's count is kept as it is written; the private mention walk reads at
+  most 101 statuses; the bot condition reads the sender by key; answering a request, or a bulk form of at most 100 ids,
+  walks at most 2,000 of the senders' notifications in the request and the rest in the inbound job rounds; and a remote
+  sender's purge deletes its requests, permissions and jobs within its batches. _Enforced (main):_
+  `notificationPolicySql` and `UNFILTERED_SQL` in `src/domain/audience.ts`, `notify`, `NOTIFICATION_COLUMNS` and
+  `notificationStream` in `src/domain/notifications.ts`, `src/domain/notification-requests.ts`,
   `src/domain/notification-groups.ts`, `src/domain/push.ts`, `purgeRelationships` and `STATUS_CHILDREN` in
   `src/domain/inbox.ts`, `notifyCreated` in `src/domain/remote-statuses.ts` (which marks a tagged, unaddressed mention
   limited), migrations `0020_notification_policies` and `0095_notification_policy_bots`;
-  `test/notification-policy.test.ts` (among others, "dismisses in bulk a sender with more filtered notifications than
-  the request’s batches; the job rounds delete the rest"), `test/inbox-statuses.test.ts` ("a mention a remote Create
-  tags but does not address"), `test/streaming/streaming.test.ts`, `test/policy-endpoints.test.ts`,
-  `test/policy-writes.test.ts`, `test/policy-bounds.test.ts`, `test/migrations.test.ts`,
-  `test/notification-policy-dump.test.ts`, `test/cascade-guard.test.ts`.
+  `test/notification-policy.test.ts` ("dismisses in bulk a sender with more filtered notifications than the request’s
+  batches; the job rounds delete the rest") , `test/inbox-statuses.test.ts` ("a mention a remote Create tags but does
+  not address"), `test/streaming/streaming.test.ts`, `test/policy-endpoints.test.ts`, `test/policy-writes.test.ts`,
+  `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/notification-policy-dump.test.ts`,
+  `test/cascade-guard.test.ts`.
 
 - **VIS-25: a report reveals to the servers it is forwarded to only what its reporter may see, and never its reporter.**
   A report (`Report`) is its reporter's: it is read only where it is written and answered once to its reporter (R34,
@@ -1650,57 +1362,54 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `0022_reports`; `test/reports.test.ts`, `test-node/policy-boundary.test.ts`, `test/policy-bounds.test.ts`,
   `test/migrations.test.ts`, `test/cascade-guard.test.ts`.
 
-- **VIS-26: streaming reveals no more than the REST reads, judged when each message is made.** A socket of the
-  streaming API (`/api/v1/streaming`) opens only with a valid token of a user while the instance is published: none, an
-  invalid, revoked or expired token, an app token and a suspended account's answer 401. The token comes from the
-  `Authorization` header or the subprotocol, never from the URL (Mastodon also takes `access_token`; a query token
-  alone answers 401 as none does). The subprotocol is a request header that the platform's invocation logs would
-  record verbatim, so the shipped `observability` block turns them off and removes query strings from them (DATA-5).
-  The Worker sends only the token's sha256 to the Store, which validates it (DATA-5). Each subscription
-  needs its stream's scope (`read:statuses` for `user`, `list`, `direct`, `public*` and `hashtag*`, `read:notifications`
-  for `user:notification`), a `list` subscription the viewer's own list, and notifications
-  go on `user` only with `read:notifications` too. A write records ids only (`stream_events`, by a trigger: an edit of
-  a status by the one on `statuses.edited_at`, a quote's state change by the one on `quotes.state`, an edit event of
-  its quoting status; and by `journalStatusUpdate` under the same condition for a change of a local status's quote
-  policy, which moves neither); each message is made later in its own transaction, which authorizes the socket's token
-  again and runs the reference for its event and stream (R33): for a `notification` on `user` or `user:notification`,
-  the recipient's notification
-  list positioned at it (R15: kept, and not filtered by their policy, as Mastodon pushes none of those), presented as
-  REST presents it; for an `update` on `user`, home positioned at the status (R9, the read with `max_id` just above it,
-  narrowed to it), for a status published within 6 hours of its arrival; for a `status.update`, home positioned at it
-  or, only with `read:notifications`, the viewer's mention notification of it (R15), and on `user:notification` the
-  mention alone; on `list:<id>`, the list positioned at the status, which must still be the viewer's; on a `public*` or
-  `hashtag*` stream, the public or the hashtag's timeline positioned at the status (R8: public, not a boost, on
-  `public*` not a reply to others, no author the viewer blocks, mutes or domain-blocks or who blocks the viewer), less a
-  status that mentions an account the viewer blocks or mutes, as Mastodon's streaming server filters each connection;
-  for a `conversation` on `direct`, the viewer's own conversation row, presented as the list presents it (R25); for
-  `notifications_merged`, a notification scope. A `delete` is the one message judged at write time (R32): captured once,
-  before anything changes the status's audience (a local delete or unboost, a remote `Delete` when its job is created
-  and before its first batch removes the mentions, a remote `Delete` or `Undo` of a boost), it names only the listening
-  accounts that could view the status, for those on `user` or a list each one's boosts of it that it could view, at most
-  40, and the lists whose read held each, sent on a list only while it is still the viewer's, and for a public status
-  that is not a boost a tombstone (local, media, the subscribed hashtags) that decides the `public*` and `hashtag*`
-  streams its `delete` goes on, never a boost's, in rows of proven size that a
-  truncation keeps within bounds without failing the delete. Nothing authorized is kept across units. Each unit is sent
-  at most once: the position past it is persisted by compare-and-set before its messages go, and a send that fails
-  closes the sockets left without it (1011), whose clients read REST again. Every turn checks every open socket's token
-  again, so the socket of a revoked token, a signed-out web session or a suspended account closes (1008) at the next
-  turn, which any write starts, and an expired token's at the cron's turn within 5 minutes. A conversation's change is
-  sent at most once to each socket: its convSeq is raised and written before the send. Every stream Mastodon's streaming
-  server knows is served; any other name answers `Unknown stream type`. The work is bounded (RES-6, RES-7). _Enforced
-  (main):_ `src/mastodon/streaming.ts`, `src/stream-hub.ts`, `src/domain/streaming.ts`, `authorizeStream` in
-  `src/domain/auth.ts`, `streamedNotification` in `src/domain/notifications.ts`, migration `0026_streaming`;
-  `test/streaming/streaming.test.ts`, `test/policy-bounds.test.ts`, `test/log-redaction.test.ts`,
-  `test/migrations.test.ts`, `test/cascade-guard.test.ts`. _Enforced (main):_ the home events: `homeStatus` in
-  `src/domain/timelines.ts` (with `statusReads`' `only`), `mentionedStatus` in `src/domain/notifications.ts`,
-  `deleteAudience` in `src/domain/audience.ts`, `streamUnit` and `streamDelete` in `src/domain/streaming.ts`, migration
-  `0028_streaming_home`; `test/streaming/home.test.ts`, `test/streaming-oracle.test.ts`, `test/stream-delete.test.ts`,
-  `test/inbound-job-isolation.test.ts` (the capture kept when a first batch fails, none for a redelivered `Delete` whose
-  job exists), `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`;
-  `test-node/layering.test.ts` is the inventory of the four capture sites. _Enforced (main):_ lists, direct and merged:
-  `listStatus` in `src/domain/timelines.ts`, `streamedConversation`
-  and the change sequence in `src/domain/conversations.ts`, the merge transition in
-  `src/domain/notification-requests.ts`, `streamUnit`, `streamDelete` and `streamConversations` in
+- **VIS-26: streaming reveals no more than the REST reads, judged when each message is made.** A socket of the streaming
+  API (`/api/v1/streaming`) opens only with a valid token of a user while the instance is published: none, an invalid,
+  revoked or expired token, an app token and a suspended account's answer 401. The token comes from the `Authorization`
+  header or the subprotocol, never from the URL (Mastodon also takes `access_token`; a query token alone answers 401 as
+  none does). The subprotocol is a request header that the platform's invocation logs would record verbatim, so the
+  shipped `observability` block turns them off and removes query strings from them (DATA-5). The Worker sends only the
+  token's sha256 to the Store, which validates it (DATA-5). Each subscription needs its stream's scope (`read:statuses`
+  for `user`, `list`, `direct`, `public*` and `hashtag*`, `read:notifications` for `user:notification`), a `list`
+  subscription the viewer's own list, and notifications go on `user` only with `read:notifications` too. A write records
+  ids only (`stream_events`, by a trigger: an edit of a status by the one on `statuses.edited_at`, a quote's state
+  change by the one on `quotes.state`, an edit event of its quoting status; and by `journalStatusUpdate` under the same
+  condition for a change of a local status's quote policy, which moves neither); each message is made later in its own
+  transaction, which authorizes the socket's token again and runs the reference for its event and stream (R33): for a
+  `notification` on `user` or `user:notification`, the recipient's notification list positioned at it (R15: kept, and
+  not filtered by their policy, as Mastodon pushes none of those), presented as REST presents it; for an `update` on
+  `user`, home positioned at the status (R9, the read with `max_id` just above it, narrowed to it), for a status
+  published within 6 hours of its arrival; for a `status.update`, home positioned at it or, only with
+  `read:notifications`, the viewer's mention notification of it (R15), and on `user:notification` the mention alone; on
+  `list:<id>`, the list positioned at the status, which must still be the viewer's; on a `public*` or `hashtag*` stream,
+  the public or the hashtag's timeline positioned at the status (R8: public, not a boost, on `public*` not a reply to
+  others, no author the viewer blocks, mutes or domain-blocks or who blocks the viewer), less a status that mentions an
+  account the viewer blocks or mutes, as Mastodon's streaming server filters each connection; for a `conversation` on
+  `direct`, the viewer's own conversation row, presented as the list presents it (R25); for `notifications_merged`, a
+  notification scope. A `delete` is the one message judged at write time (R32): captured once, before anything changes
+  the status's audience (a local delete or unboost, a remote `Delete` when its job is created and before its first batch
+  removes the mentions, a remote `Delete` or `Undo` of a boost), it names only the listening accounts that could view
+  the status, for those on `user` or a list each one's boosts of it that it could view, at most 40, and the lists whose
+  read held each, sent on a list only while it is still the viewer's, and for a public status that is not a boost a
+  tombstone (local, media, the subscribed hashtags) that decides the `public*` and `hashtag*` streams its `delete` goes
+  on, never a boost's, in rows of proven size that a truncation keeps within bounds without failing the delete. Nothing
+  authorized is kept across units. Each unit is sent at most once: the position past it is persisted by compare-and-set
+  before its messages go, and a send that fails closes the sockets left without it (1011), whose clients read REST
+  again. Every turn checks every open socket's token again, so the socket of a revoked token, a signed-out web session
+  or a suspended account closes (1008) at the next turn, which any write starts, and an expired token's at the cron's
+  turn within 5 minutes. A conversation's change is sent at most once to each socket: its convSeq is raised and written
+  before the send. Every stream Mastodon's streaming server knows is served; any other name answers
+  `Unknown stream type`. The work is bounded (RES-6, RES-7). _Enforced (main):_ `src/mastodon/streaming.ts`,
+  `src/stream-hub.ts`, `src/domain/streaming.ts`, `authorizeStream` in `src/domain/auth.ts`, `streamedNotification` in
+  `src/domain/notifications.ts`, migration `0026_streaming`; `test/streaming/streaming.test.ts`,
+  `test/policy-bounds.test.ts`, `test/log-redaction.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`.
+  _Enforced (main):_ the home events: `homeStatus` in `src/domain/timelines.ts` (with `statusReads`' `only`),
+  `mentionedStatus` in `src/domain/notifications.ts`, `deleteAudience` in `src/domain/audience.ts`, `streamUnit` and
+  `streamDelete` in `src/domain/streaming.ts`, migration `0028_streaming_home`; `test/streaming/home.test.ts`,
+  `test/streaming-oracle.test.ts`, `test/stream-delete.test.ts`, `test/inbound-job-isolation.test.ts` ,
+  `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`; `test-node/layering.test.ts` is
+  the inventory of the four capture sites. _Enforced (main):_ lists, direct and merged: `listStatus` in
+  `src/domain/timelines.ts`, `streamedConversation` and the change sequence in `src/domain/conversations.ts`, the merge
+  transition in `src/domain/notification-requests.ts`, `streamUnit`, `streamDelete` and `streamConversations` in
   `src/domain/streaming.ts`, migration `0032_streaming_lists`; `test/streaming/lists.test.ts`,
   `test/streaming/direct.test.ts`, `test/streaming-oracle.test.ts`, `test/stream-delete.test.ts`,
   `test/policy-bounds.test.ts`, `test/migrations.test.ts`, `test/cascade-guard.test.ts`. _Enforced (main):_ public and
@@ -1714,21 +1423,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   journals its own row (nothing is coalesced, so a socket opened while an event is pending is sent every later change),
   and the unit presents the announcement as it is when sent: published, its entity; otherwise its delete. An expiry by
   the cron sends nothing, as Mastodon's. `streamAnnouncement` in `src/domain/stream-journal.ts`, `streamedAnnouncement`
-  and `streamedAnnouncementReaction` in `src/domain/announcements.ts`; `test/streaming/announcements.test.ts`.
-  _Enforced (main)_ for a quote policy change (`PUT /api/v1/statuses/:id` with only the policy, and
-  `/interaction_policy`): one `edit` event when the stored policy changed, sent as an edit's (`status.update`), but
-  through `/interaction_policy` a quiet one, sent to no account that only its mention reference shows the status to
-  (Mastodon's `skip_notifications`); `journalStatusUpdate`, `QUIET_EDIT_SUBJECT` and `EDIT_LISTENED_SQL` in
-  `src/domain/stream-journal.ts`, its callers in `src/domain/statuses.ts`, the `quiet_edit` unit in
-  `src/domain/streaming.ts`; `test/streaming/status-update-journal.test.ts` (the listener condition equal to
-  `stream_status_edited`'s for every listener set and visibility, with or without mentions; "a quote policy change and a
-  held mention"). _Enforced (main)_ for a quote's state change: one `edit` event of the quoting status for each change,
-  whichever writer makes it, the quoting status judged when sent (a hidden one is sent to no one), and for a quote
-  accepted by its `QuoteRequest` a quiet one (Mastodon's `skip_notifications`: `answerQuoteRequest` rewrites the row
-  the trigger wrote, `quietJournaledEdit`); migration `0102_quote_state_stream` (its condition `EDIT_LISTENED_SQL`'s
-  text); `test/streaming/quote-updates.test.ts` (one case per writer; "an accepted QuoteRequest and a held mention"),
-  `test/streaming/status-update-journal.test.ts` ("quietJournaledEdit"), `test/migrations.test.ts`
-  ("0102_quote_state_stream").
+  and `streamedAnnouncementReaction` in `src/domain/announcements.ts`; `test/streaming/announcements.test.ts`. _Enforced
+  (main)_ for a quote policy change (`PUT /api/v1/statuses/:id` with only the policy, and `/interaction_policy`): one
+  `edit` event when the stored policy changed, sent as an edit's (`status.update`), but through `/interaction_policy` a
+  quiet one, sent to no account that only its mention reference shows the status to (Mastodon's `skip_notifications`);
+  `journalStatusUpdate`, `QUIET_EDIT_SUBJECT` and `EDIT_LISTENED_SQL` in `src/domain/stream-journal.ts`, its callers in
+  `src/domain/statuses.ts`, the `quiet_edit` unit in `src/domain/streaming.ts`;
+  `test/streaming/status-update-journal.test.ts` ("a quote policy change and a held mention") . _Enforced (main)_ for a
+  quote's state change: one `edit` event of the quoting status for each change, whichever writer makes it, the quoting
+  status judged when sent (a hidden one is sent to no one), and for a quote accepted by its `QuoteRequest` a quiet one
+  (Mastodon's `skip_notifications`: `answerQuoteRequest` rewrites the row the trigger wrote, `quietJournaledEdit`);
+  migration `0102_quote_state_stream` (its condition `EDIT_LISTENED_SQL`'s text); `test/streaming/quote-updates.test.ts`
+  ("an accepted QuoteRequest and a held mention") , `test/streaming/status-update-journal.test.ts`
+  ("quietJournaledEdit"), `test/migrations.test.ts` ("0102_quote_state_stream").
 
 - **VIS-27: a quote reveals nothing its quoted status hides.** R35 applies VIS-1/R2 to the quoted status for the
   same viewer, whatever the quoting status's own visibility: `unauthorized` carries no content, and the filter states
@@ -1899,110 +1606,99 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   suspended (R38) is unavailable (R1) from the suspension's commit: shown to nobody (as any unavailable account), sent
   nothing but retractions (a forwarded `Delete` of a remote original it boosted or quoted among them, VIS-3,
   `test/forward-delete.test.ts` ("sends a forward through a quote to an instance-suspended follower")), and its inbound
-  activity is not applied but for its `Delete`, `DeleteActor`, `Undo` and `Reject`, after a routing refresh of its
-  inbox from a verified document it fetched (never an embedded one; fenced by its revision as any document, ID-1); no
-  path refreshes its profile, keys or domain, or stores or updates a status of it (a search's included,
-  `test/search-refetch.test.ts`). Its accepted follows of local accounts are severed in bounded, generation-bound
-  rounds (R38), each with a withdrawing `Reject` to the follower's
-  current personal inbox alone, as Mastodon's `reject_remote_follows!` sends it (a retraction, never refused, but not
-  sent to the earlier receivers of what it withdraws); its requests to local accounts are kept, unlisted and
-  unanswerable while it is unavailable, as Mastodon keeps `FollowRequest`s; local follows of it are kept.
-  An instance domain block of severity `suspend` (R38) covers a host by its longest matching block (a child `noop`
-  exempts its subdomains), with at most `MAX_BLOCK_LABELS` (8) labels per stored block, judged by bytes: a key's rule is
-  the nearest block equal, byte for byte, to one of its literal-dot suffixes of 2 to 8 labels before its first NUL (the
-  key itself for its longest when it has at most 7 dots), walked in at most 7 rows from that longest suffix, so a
-  restored key that is not valid UTF-8 is judged by the same rule ([visibility.md](visibility.md), "The label bound");
-  a covered account (by its stored
-  domain or its actor host) is unavailable from the block's commit, read live; nothing is fetched from a covered host
-  (advisory: the writes refuse to store a covered account or its statuses, and refresh no covered row). A host is
-  compared by one key on every path: lowercase, punycode, without the port and without every trailing dot, in the
-  Worker (`hostDomain` in `src/platform/domain-name.ts`: the fetch policy and its tickets, the inbox gate's actor host,
-  the send-time check's inbox host) and in SQL (`uriHostSql` in `src/domain/audience.ts`, and a stored domain's
-  `rtrim`), so the block of `blocked.example` covers `blocked.example..` at every one of them; the URL keeps its
-  spelling (`test/host-trailing-dots.test.ts`). The verdict for
-  the first request after a Store answer that decided the fetch (`inboxGate`, a `receiveActivity` need, a search
-  resolution's `resolutionGate` and its `actorState` before the actor's fetch, a post's or an edit's mention gate,
-  `postMentionGate` or `editMentionGate`, for its first address only, a poll refresh's `reservePollRefresh`)
-  comes with that answer and is spent on that request alone; every other request, redirect hops and RFC 9421 retries
-  included, reads it anew (`fetchPreparation` in `src/domain/fetch-preparation.ts`, `refusesHost` in
-  `src/federation/federation.ts`). Its inbound
-  activity is ignored before any fetch but `Delete`, `DeleteActor`, `Undo` and `Reject` verified with a key already
-  stored. A block's `reject_media`, whatever its severity, keeps media out of the remote media cache (MEDIA-7;
-  [visibility.md](visibility.md), "Instance domain blocks"), and the presenters withhold the media of the accounts it
-  rules, read live in each answer: the default avatar and header, no emoji, and each attachment `unknown` with
-  `/media_proxy` URLs, which answer 404 without a read (WEB-6), and its remote URLs kept, which a client opens only on
-  request; a page links the attachment by its remote URL and loads none of it (HTML-3). It is judged by the account's
-  stored domain only, as
-  Mastodon's `reject_media?(account.domain)`, so a rule naming only the actor's host leaves that account's media
-  cached, while suspend coverage judges both the stored domain and the actor host and refuses requests to a covered
-  host at every hop. The OAuth admin creates, changes and deletes blocks through the Mastodon admin API (VIS-29). Each
-  change into or out of `suspend` resets the domain job, whose bounded rounds mark the covered accounts and sever their
-  follows both ways up to a frozen follow bound, and clear the marks a block no longer covers; the admin's `active` and
-  `suspended` lists answer 503 while it runs (docs/visibility.md, "Instance domain blocks"). Each staged target records
-  the recipients behind it (merged across followers, addressed accounts, silent recipients, poll voters and other
-  statuses' reach before deduplication by inbox): up to 16 account ids, the hosts of their actor ids (none for a
-  retraction staged in bounded steps, RES-6, which the check exempts), or `many` above 16, meaning "not all
-  unavailable"; expansion copies them onto the delivery row. Every reader takes a row's account ids only when they are
-  TEXT of at most `PROVENANCE_BYTES` (337) bytes, the most Kopje's writers store, holding a JSON array of at most 16
-  values (`rowProvenanceSql` in `src/domain/deliveries.ts`, tested in that order, so nothing longer is parsed); any
-  other stored value, which only an import leaves (the column has no CHECK), reads as no provenance
-  (`test/deliveries.test.ts` ("a row's stored provenance is read within its written bound")). A row that is not a
-  retraction (by its persisted
+  activity is not applied but for its `Delete`, `DeleteActor`, `Undo` and `Reject`, after a routing refresh of its inbox
+  from a verified document it fetched (never an embedded one; fenced by its revision as any document, ID-1); no path
+  refreshes its profile, keys or domain, or stores or updates a status of it (a search's included,
+  `test/search-refetch.test.ts`). Its accepted follows of local accounts are severed in bounded, generation-bound rounds
+  (R38), each with a withdrawing `Reject` to the follower's current personal inbox alone, as Mastodon's
+  `reject_remote_follows!` sends it (a retraction, never refused, but not sent to the earlier receivers of what it
+  withdraws); its requests to local accounts are kept, unlisted and unanswerable while it is unavailable, as Mastodon
+  keeps `FollowRequest`s; local follows of it are kept. An instance domain block of severity `suspend` (R38) covers a
+  host by its longest matching block (a child `noop` exempts its subdomains), with at most `MAX_BLOCK_LABELS` (8) labels
+  per stored block, judged by bytes: a key's rule is the nearest block equal, byte for byte, to one of its literal-dot
+  suffixes of 2 to 8 labels before its first NUL (the key itself for its longest when it has at most 7 dots), walked in
+  at most 7 rows from that longest suffix, so a restored key that is not valid UTF-8 is judged by the same rule
+  ([visibility.md](visibility.md), "The label bound"); a covered account (by its stored domain or its actor host) is
+  unavailable from the block's commit, read live; nothing is fetched from a covered host (advisory: the writes refuse to
+  store a covered account or its statuses, and refresh no covered row). A host is compared by one key on every path:
+  lowercase, punycode, without the port and without every trailing dot, in the Worker (`hostDomain` in
+  `src/platform/domain-name.ts`: the fetch policy and its tickets, the inbox gate's actor host, the send-time check's
+  inbox host) and in SQL (`uriHostSql` in `src/domain/audience.ts`, and a stored domain's `rtrim`), so the block of
+  `blocked.example` covers `blocked.example..` at every one of them; the URL keeps its spelling
+  (`test/host-trailing-dots.test.ts`). The verdict for the first request after a Store answer that decided the fetch
+  (`inboxGate`, a `receiveActivity` need, a search resolution's `resolutionGate` and its `actorState` before the actor's
+  fetch, a post's or an edit's mention gate, `postMentionGate` or `editMentionGate`, for its first address only, a poll
+  refresh's `reservePollRefresh`) comes with that answer and is spent on that request alone; every other request,
+  redirect hops and RFC 9421 retries included, reads it anew (`fetchPreparation` in `src/domain/fetch-preparation.ts`,
+  `refusesHost` in `src/federation/federation.ts`). Its inbound activity is ignored before any fetch but `Delete`,
+  `DeleteActor`, `Undo` and `Reject` verified with a key already stored. A block's `reject_media`, whatever its
+  severity, keeps media out of the remote media cache (MEDIA-7; [visibility.md](visibility.md), "Instance domain
+  blocks"), and the presenters withhold the media of the accounts it rules, read live in each answer: the default avatar
+  and header, no emoji, and each attachment `unknown` with `/media_proxy` URLs, which answer 404 without a read (WEB-6),
+  and its remote URLs kept, which a client opens only on request; a page links the attachment by its remote URL and
+  loads none of it (HTML-3). It is judged by the account's stored domain only, as Mastodon's
+  `reject_media?(account.domain)`, so a rule naming only the actor's host leaves that account's media cached, while
+  suspend coverage judges both the stored domain and the actor host and refuses requests to a covered host at every hop.
+  The OAuth admin creates, changes and deletes blocks through the Mastodon admin API (VIS-29). Each change into or out
+  of `suspend` resets the domain job, whose bounded rounds mark the covered accounts and sever their follows both ways
+  up to a frozen follow bound, and clear the marks a block no longer covers; the admin's `active` and `suspended` lists
+  answer 503 while it runs (docs/visibility.md, "Instance domain blocks"). Each staged target records the recipients
+  behind it (merged across followers, addressed accounts, silent recipients, poll voters and other statuses' reach
+  before deduplication by inbox): up to 16 account ids, the hosts of their actor ids (none for a retraction staged in
+  bounded steps, RES-6, which the check exempts), or `many` above 16, meaning "not all unavailable"; expansion copies
+  them onto the delivery row. Every reader takes a row's account ids only when they are TEXT of at most
+  `PROVENANCE_BYTES` (337) bytes, the most Kopje's writers store, holding a JSON array of at most 16 values
+  (`rowProvenanceSql` in `src/domain/deliveries.ts`, tested in that order, so nothing longer is parsed); any other
+  stored value, which only an import leaves (the column has no CHECK), reads as no provenance (`test/deliveries.test.ts`
+  ("a row's stored provenance is read within its written bound")). A row that is not a retraction (by its persisted
   `retracts` flag) is dropped, its lane promoted, when its sender is refused (R1), an instance domain block covers its
   inbox host, none of its listed accounts exists and is available (R1: a recipient the instance suspended, or one being
   deleted or purged), or a block covers every listed host. The check runs at the claim and again in `confirmDelivery`,
   which the Worker calls under the claim's lease after the signer is loaded and the host checked, right before signing
   and the POST, and again before the RFC 9421 retry of a POST answered 400 or 401 (NET-2); the body sent is read there,
   never from the claim (`test/delivery-post.test.ts` ("sends no retry for a row its second confirmation drops")). A
-  change that commits after confirmation does not
-  stop that POST; a confirmation that fails, or finds the lease taken over, sends nothing, and the lease expires.
-  Accepted residuals: a shared inbox serving an available recipient besides unavailable ones is sent (content expansion
-  already left the unavailable out); a row without provenance (queued before migration `0044`, phase A's staged reach, a
-  retraction's earlier receivers, an imported value the read does not admit, the followers a collection job writes to a
-  block's `Remove`) gets the inbox host rule only; Mastodon's `DeliveryWorker` has no such check, so this
-  is stricter than Mastodon, whose reach already leaves deleted accounts out. A dropped row writes no receipt. A
-  dropped `Follow` or `Accept` that its follow's current generation still owes holds that follow, at most one hold a
-  follow, and a job family records it again with its original id once, read live, it may be sent; a dropped `Reject`
-  of a remote request, neither superseded nor a retraction, holds its pair while the pair holds no follow (one hold a
-  pair, at most `HELD_REJECTS_PER_ACCOUNT` a local account), and the same family records it again with its original
-  id; nothing else is confirmed for sending while the recipient is unavailable (docs/visibility.md, "Held
-  handshakes"). An account that
-  moved to an unavailable one shows it redacted in `moved` (`suspended: true`, no name, note, fields, emojis or
-  image descriptions, the default images), and an unavailable account shows `moved: null` with its target not read, as
-  REST::AccountSerializer does (`test/account-moved.test.ts`). _Enforced (main)._ Implementation, for accounts:
-  `src/domain/remote-suspension.ts`, `actOnAccount` and `unsuspendAdminAccount` in `src/domain/admin-accounts.ts`,
-  `availableSql` in `src/domain/audience.ts`, the gate in `receive` in `src/domain/inbox.ts`, `upsertRemoteActor` in
-  `src/domain/remote-actors.ts`, `storeRemoteStatus` in `src/domain/remote-statuses.ts`, migration
-  `0045_remote_suspension`; `test/remote-suspension.test.ts`, `test/remote-suspension-deliveries.test.ts`,
-  `test/remote-suspension-inbound.test.ts`, `test/policy-oracle.test.ts` and `test/policy-writes.test.ts` (against
-  `available` and `sends` in `test/policy-model.ts`). For the delivery part: `targetsOf`, `sendRefused`,
-  `claimDeliveries` and `confirmDelivery` in `src/domain/deliveries.ts`, `recipientsFor` in `src/domain/audience.ts`,
-  `deliveryRound` in `src/jobs/deliver.ts`, migration `0044_delivery_provenance`; `test/delivery-send-check.test.ts`,
-  `test/policy-writes.test.ts` (provenance and the send-time rule against `sends` in `test/policy-model.ts`),
-  `test/migrations.test.ts`. For held handshakes: `holdHandshake` in `src/domain/deliveries.ts`,
-  `src/domain/handshake-replays.ts`, migration `0088_handshake_replays`; `test/handshake-replays.test.ts`,
-  `test/remote-suspension-deliveries.test.ts`. For held Rejects: `HOLD_REJECT` in `src/domain/deliveries.ts`,
-  `replayReject` in `src/domain/handshake-replays.ts`, migration `0092_reject_replays`; `test/reject-replays.test.ts`.
-  For domains: `src/domain/instance-domain-blocks.ts`, `hostCoveredSql` and `availableSql` in `src/domain/audience.ts`,
-  `fetchPreparation` in `src/domain/fetch-preparation.ts`, `refusesHost` in `src/federation/federation.ts`, the fetch
-  policy in `src/federation/loader.ts`, the inbound path in `src/federation/inbound.ts`, the domain job in
-  `src/domain/remote-suspension.ts`, the admin API in `src/domain/admin-domain-blocks.ts`, `mediaRejectedSql` in
-  `src/domain/audience.ts` and `slotEligibleSql` in `src/domain/remote-media.ts` for `reject_media`, with
-  `presentedMediaRejectedSql` in `src/domain/audience.ts` and `withheldMedia` in `src/domain/status-presenter.ts` for
-  the presenters, migrations `0046_instance_domain_blocks` and `0124_reject_media_blocks`;
-  `test/signed-fetch.test.ts` ("fetch preparations in the loaders", "asks the domain policy again before the retry"),
-  `test/inbox.test.ts` ("Store calls on the inbox cold path"), `test/search-resolution-store-calls.test.ts`,
-  `test/poll-refresh-store-calls.test.ts`, `test/mention-resolution-races.test.ts` ("spends the gate's verdict on the
-  first request only"), `test/instance-domain-blocks.test.ts`, `test/remote-media-reject.test.ts`,
+  change that commits after confirmation does not stop that POST; a confirmation that fails, or finds the lease taken
+  over, sends nothing, and the lease expires. Accepted residuals: a shared inbox serving an available recipient besides
+  unavailable ones is sent (content expansion already left the unavailable out); a row without provenance (queued before
+  migration `0044`, phase A's staged reach, a retraction's earlier receivers, an imported value the read does not admit,
+  the followers a collection job writes to a block's `Remove`) gets the inbox host rule only; Mastodon's
+  `DeliveryWorker` has no such check, so this is stricter than Mastodon, whose reach already leaves deleted accounts
+  out. A dropped row writes no receipt. A dropped `Follow` or `Accept` that its follow's current generation still owes
+  holds that follow, at most one hold a follow, and a job family records it again with its original id once, read live,
+  it may be sent; a dropped `Reject` of a remote request, neither superseded nor a retraction, holds its pair while the
+  pair holds no follow (one hold a pair, at most `HELD_REJECTS_PER_ACCOUNT` a local account), and the same family
+  records it again with its original id; nothing else is confirmed for sending while the recipient is unavailable
+  (docs/visibility.md, "Held handshakes"). An account that moved to an unavailable one shows it redacted in `moved`
+  (`suspended: true`, no name, note, fields, emojis or image descriptions, the default images), and an unavailable
+  account shows `moved: null` with its target not read, as REST::AccountSerializer does (`test/account-moved.test.ts`).
+  _Enforced (main)._ Implementation, for accounts: `src/domain/remote-suspension.ts`, `actOnAccount` and
+  `unsuspendAdminAccount` in `src/domain/admin-accounts.ts`, `availableSql` in `src/domain/audience.ts`, the gate in
+  `receive` in `src/domain/inbox.ts`, `upsertRemoteActor` in `src/domain/remote-actors.ts`, `storeRemoteStatus` in
+  `src/domain/remote-statuses.ts`, migration `0045_remote_suspension`; `test/remote-suspension.test.ts`,
+  `test/remote-suspension-deliveries.test.ts`, `test/remote-suspension-inbound.test.ts`, `test/policy-oracle.test.ts`
+  and `test/policy-writes.test.ts` . For the delivery part: `targetsOf`, `sendRefused`, `claimDeliveries` and
+  `confirmDelivery` in `src/domain/deliveries.ts`, `recipientsFor` in `src/domain/audience.ts`, `deliveryRound` in
+  `src/jobs/deliver.ts`, migration `0044_delivery_provenance`; `test/delivery-send-check.test.ts`,
+  `test/policy-writes.test.ts` , `test/migrations.test.ts`. For held handshakes: `holdHandshake` in
+  `src/domain/deliveries.ts`, `src/domain/handshake-replays.ts`, migration `0088_handshake_replays`;
+  `test/handshake-replays.test.ts`, `test/remote-suspension-deliveries.test.ts`. For held Rejects: `HOLD_REJECT` in
+  `src/domain/deliveries.ts`, `replayReject` in `src/domain/handshake-replays.ts`, migration `0092_reject_replays`;
+  `test/reject-replays.test.ts`. For domains: `src/domain/instance-domain-blocks.ts`, `hostCoveredSql` and
+  `availableSql` in `src/domain/audience.ts`, `fetchPreparation` in `src/domain/fetch-preparation.ts`, `refusesHost` in
+  `src/federation/federation.ts`, the fetch policy in `src/federation/loader.ts`, the inbound path in
+  `src/federation/inbound.ts`, the domain job in `src/domain/remote-suspension.ts`, the admin API in
+  `src/domain/admin-domain-blocks.ts`, `mediaRejectedSql` in `src/domain/audience.ts` and `slotEligibleSql` in
+  `src/domain/remote-media.ts` for `reject_media`, with `presentedMediaRejectedSql` in `src/domain/audience.ts` and
+  `withheldMedia` in `src/domain/status-presenter.ts` for the presenters, migrations `0046_instance_domain_blocks` and
+  `0124_reject_media_blocks`; `test/signed-fetch.test.ts` ("fetch preparations in the loaders", "asks the domain policy
+  again before the retry"), `test/inbox.test.ts` ("Store calls on the inbox cold path"),
+  `test/search-resolution-store-calls.test.ts`, `test/poll-refresh-store-calls.test.ts`,
+  `test/mention-resolution-races.test.ts` ("spends the gate's verdict on the first request only"),
+  `test/instance-domain-blocks.test.ts`, `test/remote-media-reject.test.ts`,
   `test/remote-media-reject-presenter.test.ts`, `test/web-reject-media.test.ts`, `test/streaming/reject-media.test.ts`,
   `test/domain-job.test.ts`, `test/admin-domain-blocks-replay.test.ts`, `test/instance-domain-blocks-inbound.test.ts`,
-  `test/read-windows.test.ts`, `test/policy-oracle.test.ts` (against `available` and `covered` in
-  `test/policy-model.ts`), `test/instance-moderation.test.ts` (generated sequences of block and suspension decisions,
-  the rounds that apply them, local actions, remote activity and deliveries, checked after every step against
-  `test/instance-moderation-model.ts`, each round against its job's work ledger and durable frontier, a run against
-  its twin whose rounds all run at settlement, and, once settled, a remote account's follows of a local one both ways
-  against a Mastodon v4.5.11 peer). A change to an R38 rule here or in docs/visibility.md changes
-  `test/instance-moderation-model.ts` with it.
+  `test/read-windows.test.ts`, `test/policy-oracle.test.ts` , `test/instance-moderation.test.ts` . A change to an R38
+  rule here or in docs/visibility.md changes `test/instance-moderation-model.ts` with it.
 - **VIS-31: an account warning is its target's alone.** A warning (R42, `account_warnings`, migration
   `0062_account_warnings`) is written by the OAuth admin's account action of type `none` (VIS-29) for a local target
   with `send_email_notification` set, with a `moderation_warning` notification written to the target and sent by the
@@ -2016,16 +1712,15 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   the report the admin named, which may name statuses the target cannot see (an accepted, admin-directed disclosure of
   ids, no content, as in Mastodon); a copy the stored bound would refuse is dropped to `NULL`. The text is plain text,
   never rendered as HTML. Clearing or dismissing the notification leaves the warning, which nothing reads afterwards.
-  Bounds: the text at most 10,000 UTF-8 bytes with no NUL, and `status_ids` NULL or at most 100 18-digit ids in
-  2,101 bytes, held by CHECKs and triggers for imports too (RES-2, stored values); the presenter reads one row by key
-  per notification
-  and reuses the presented sender for `target_account` (RES-7). _Enforced (main):_ `src/domain/account-warnings.ts`,
-  `warningOf` in `src/domain/notifications.ts`, the groups in `src/domain/notification-groups.ts`, `shownSql` in
-  `src/domain/audience.ts`, `storedWarningText` and `storedWarningStatusIds` in `src/platform/stored-bounds.ts`,
-  migrations `0062_account_warnings` and `0063_account_warning_notifications_key`; `test/moderation-warnings.test.ts`,
-  `test/admin-suspension.test.ts`, `test/migrations.test.ts`, `test/policy-oracle.test.ts` (against `shown` in
-  `test/policy-model.ts`), `test-node/policy-boundary.test.ts`, `test/status-bounds.test.ts` (the table of maxima),
-  `test/account-warning-dump.test.ts`.
+  Bounds: the text at most 10,000 UTF-8 bytes with no NUL, and `status_ids` NULL or at most 100 18-digit ids in 2,101
+  bytes, held by CHECKs and triggers for imports too (RES-2, stored values); the presenter reads one row by key per
+  notification and reuses the presented sender for `target_account` (RES-7). _Enforced (main):_
+  `src/domain/account-warnings.ts`, `warningOf` in `src/domain/notifications.ts`, the groups in
+  `src/domain/notification-groups.ts`, `shownSql` in `src/domain/audience.ts`, `storedWarningText` and
+  `storedWarningStatusIds` in `src/platform/stored-bounds.ts`, migrations `0062_account_warnings` and
+  `0063_account_warning_notifications_key`; `test/moderation-warnings.test.ts`, `test/admin-suspension.test.ts`,
+  `test/migrations.test.ts`, `test/policy-oracle.test.ts` , `test-node/policy-boundary.test.ts`,
+  `test/status-bounds.test.ts` , `test/account-warning-dump.test.ts`.
 
 - **VIS-32: a link card is fetched and held only for a public or unlisted original.** A status's card (R43,
   `status_cards`, migration `0067_status_cards`) is enqueued, claimed, recorded and copied from another status's card
@@ -2040,18 +1735,15 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   author is: no viewer learns that a page names another account. A local status's Note (the object endpoint, the outbox,
   the featured collection, every `Create` and `Update`) lists the card's URL as a FEP-8967 `Link` only where the card is
   presented: an attached row, judged by the presenter's own rule (`shownCardUrl`, shared with `presentCard`;
-  `statusFacts` in `src/domain/activities.ts`).
-  _Enforced (main):_ `cardEligibleSql` in `src/domain/audience.ts`, `src/domain/link-cards.ts`, `deleteStatusBatch` in
-  `src/domain/inbox.ts`;
-  `test/link-cards.test.ts` ("enqueues public and unlisted posts only, and resets on a text edit", "enqueues a remote
-  status on creation, resets it on a significant update only, never a private one", "deletes the card with the hide when
-  %i rows are left", "shows no card on a status that is not public or unlisted, even from an imported row", "lists none
-  where the API shows none: a private status's imported card, a blank title", "lists none while the card is pending: the
-  Create at posting, a text edit's Update and an imported row", "shows missing_attribution to a signed-in viewer only,
-  true for the card's unverified author"), `test/trend-links.test.ts` ("shows it to a signed-in viewer at both routes,
-  true for the copy's unverified author only"),
-  `test/policy-oracle.test.ts` (against `cardEligible` in `test/policy-model.ts`),
-  `test-node/policy-boundary.test.ts`.
+  `statusFacts` in `src/domain/activities.ts`). _Enforced (main):_ `cardEligibleSql` in `src/domain/audience.ts`,
+  `src/domain/link-cards.ts`, `deleteStatusBatch` in `src/domain/inbox.ts`; `test/link-cards.test.ts` ("enqueues public
+  and unlisted posts only, and resets on a text edit", "enqueues a remote status on creation, resets it on a significant
+  update only, never a private one", "deletes the card with the hide when %i rows are left", "shows no card on a status
+  that is not public or unlisted, even from an imported row", "lists none where the API shows none: a private status's
+  imported card, a blank title", "lists none while the card is pending: the Create at posting, a text edit's Update and
+  an imported row", "shows missing_attribution to a signed-in viewer only, true for the card's unverified author"),
+  `test/trend-links.test.ts` ("shows it to a signed-in viewer at both routes, true for the copy's unverified author
+  only"), `test/policy-oracle.test.ts` , `test-node/policy-boundary.test.ts`.
 
 - **VIS-33: a collection and its members are shown only as R45 allows.** A collection (migration `0103_collections`) is
   found only while its owner is available; it is shown to a viewer the owner does not block, and listed among the
@@ -2060,100 +1752,99 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   account only. An account is added only with its consent (`mayFeatureSql`): available, with no block either way, and
   either local (discoverable, and unlocked, followed by the owner, or the owner itself) or remote with a stored
   `canFeature` that grants `automatic` or `manual` to the owner (added `pending` and asked with a `FeatureRequest`,
-  ID-6). A local account's block of another revokes the blocker's
-  memberships of the blocked account's collections and deletes the blocked account's memberships of the blocker's
-  collections, as Mastodon's `BlockService#handle_collections` does; an inbound `Block` changes no membership, and R45
-  hides the blocked side's view. A member alone revokes its membership, which keeps the row (and the collection) but no
-  longer shows it. Every account answer's `feature_approval.current_user` is the consent rule's answer to its viewer,
-  `denied` with none and across a block either way or for an unavailable account; the viewer is the account the Store
-  judged the token to be (the Worker sends the origin alone), so no request reads another account's answer. A local
-  collection's ActivityPub documents (FEP-7aa9: `featured_collections` and its pages, the `FeaturedCollection`, a
-  `FeaturedItem`, and a local member's `FeatureAuthorization`, also of a remote collection's item) apply the same rule
-  with the fetcher as the viewer, the remote account whose stored key the request's signature names (unverified: every
-  document is also served unsigned, so a named key only narrows the answer): not found to a fetcher the owner blocks or
-  domain-blocks, nor, but for an authorization, while the owner is unavailable; an authorization only while its item is
-  accepted and its member local, available and not blocking the fetcher or its domain, and never cached.
-  Every member list and count in them, embedded copies included, holds only accepted items
-  whose member is available, so a suspended member is in none and its `FeaturedItem` is not found. Each change of a
-  local collection (its `Add`, `Update` and `Remove`, an item's `Add` and `Remove`, the owner's `Remove` of an item its
-  member revokes or a block takes out) is sent, signed by the owner, to the owner's followers and the collection's
-  pending and accepted remote members alone (R23), a block's members from the block on and its followers through a
-  collection job after it, each after the item's `Add`; a suspension sends none. A status's `tagged_collections`
-  (migration `0120_tagged_collections`, #1589's D26) are the collections it tags that are shown to the viewer, each with
-  the members shown to the viewer, on an original and a quoted status (a boost presents none, its original them), each
-  only while a status can tag it, whatever the viewer (one decision, `taggableCollections`: its owner available, and
-  `taggable`): its name, description and tag well-formed UTF-8 as stored; a local one only while it is stored as local,
-  its owner is a local account, and its id has the path the collection route takes (`ROUTE_USERNAME`, 1 to 64 ASCII
-  letters, digits or underscores, as the route's own parser reads it), on any host; a remote one only while it is
-  stored as remote,
-  its id is a valid id on its owner's origin, that owner's id read within `ACTOR_URI_LIMIT` (`actorUriSql`), and not on
-  the instance's domain (`onDomain`, the routes' own test of the configured domain, by host), its name and description
-  are within its writer's bounds, and its `url` only as its writer would store it. One function builds a local
-  collection's id from its owner's stored actor id, `<actor id>/collections/<id>` (`localCollectionUri`), and every
-  surface that emits it (the API's `uri` and `tagged_collections`, the Note's tag, the collection's documents and
-  activities, its `FeaturedItem`s, a local member's authorization, the owner's `featured_collections`, its page's
-  alternate) takes it from there, comparing it with neither the request's host nor the configured one: a collection's id
-  resolves exactly when its owner's actor id does, so an account whose actor id does not (restored inconsistently, or
-  kept from an earlier domain) has collections no more and no less reachable than itself, and the API creates and
-  updates its collections as any owner's; an actor id the account presenter does not show (past `ACTOR_URI_LIMIT` as
-  JSON) gives none. A search with `resolve=true`, a link, a Note's tag and a Flag's object name a collection through one
-  resolver (`namedCollection`), each taken only when it is not written, read after the whitespace and controls URL
-  parsing strips (`urlPreprocessed`), as an `http:` or `https:` scheme (in any case) not followed by `//`
-  (`lookedUpUrl`): such a spelling names none, as Mastodon's Addressable reads it with no host, though URL parsing would
-  read it as a URL on that host, while a stored actor id is compared as URL parsing reads it. The instance's domain is
-  read once for the whole resolution: a local collection by that id exactly, or, over http or https on the instance's
-  domain, by an address whose GET serves it, read by the routes' one parser (`servedCollectionAddress`: the page's id as
-  the router decodes the path, whatever the query; the `FeaturedCollection`'s raw path under its owner's username, with
-  a format the route answers with), never by the request's host; any other URL on that domain names none, a stored
-  remote row's id included. It decides before any caller's filter, so a URL that names a local collection no status can
-  tag tags nothing, never a remote row under the same id. The domain is a value only `configuredDomain` makes, whose
-  name only `onConfiguredDomain` reads (a private field: a literal, a spread or a cast object has none, and the class's
-  constructor makes one with none). `configuredDomain` reads it only from the Store's own SQLite handle, the one object
-  the Store's constructor registers (`registerStoreSql`), or a test's view derived from it (`storeSqlView`). It reads a
-  fixed statement through a `Db` of its own (`storeDomainRow`), taking one row, so no override of a `Db`'s methods
-  changes what it reads, and only a meter the caller supplies receives a copy of the row: it can refuse the read but not
-  change the answer; a savepoint callback the caller supplies can only return an answer it already holds. Over any other
-  handle (a hand-built one, the offline maintenance renderer's node:sqlite, which takes its domain from its input and
-  never reaches the decision, or another Durable Object's) it throws. Who registers a handle is a source convention,
-  which the lint enforces on every module under `packages/kopje/src`, whatever its extension:
-  `lint/store-sql-registration.js` refuses a direct or aliased import of `registerStoreSql` outside `src/store.ts`, any
-  import of `storeSqlView`, and a namespace import, a literal `import()` or `require()`, an `export *` and a named
-  re-export of either of the two from `src/db/sql`, and `lint/layering.js` refuses an `import()` whose specifier is
-  computed. `lint/layering.js` does not govern a relative import from a non-client module that resolves outside
-  `src/`, so a module outside `src/` that production code imports is outside the rule; none that reaches the registrar
-  or `storeSqlView` exists today. `src/store.ts` and the test harness (`test/`, `test-node/`) are trusted. Only code
-  that holds the Store's handle, that writes the setting through a Store `Db`, or that patches `Db.prototype` or a
-  builtin, can make it answer another. The owner's `featured_collections` lists its local collections alone,
-  under its stored actor id, wherever the actor route serves the owner. So a restored dump's malformed text is presented
-  nowhere, and a restored row stored as remote under a local id is neither listed, tagged nor authorized. The writer
-  applies the same decision to a post's links and a Note's tags before it takes the first four, so a collection no
-  surface shows takes no slot, whatever the author's actor id or the request's host, and no function that decides or
-  looks up a local collection takes a request's origin; R45, the part that depends on the viewer, is the readers' alone,
-  and a collection that stops being available after the post is written is left out as they read it. No public page
-  presents them or reads a reference: the status page and its thread, the profile's tabs and pins, the hashtag page, the
-  interact handoff, oEmbed and the `/authorize_interaction` result present `[]`. A local status's ActivityPub forms (its
-  Note or Question as served, in the outbox and in `featured`, its `Create` and `Update`s and a `QuoteRequest`'s
-  instrument) name each collection it tags that a status can tag (`taggableCollections`) by its id alone, under the
-  `featured_collections` terms, so no collection's name, description or members travel in the post's activities. This
-  bounds the wire's content, not who learns of the collection: a local collection's id is under its owner's actor id,
-  which names the owner, and a fetch of it is judged by R45 for the fetcher, the remote account whose stored key the
-  signature names (a key Kopje does not store names none, and the fetch is anonymous), so a server whose user the owner
-  blocks may still read it with another key, its instance actor's included unless the owner blocks that account or its
-  domain, or show its copy to that user. _Enforced (main):_ `collectionFoundSql`, `collectionShownSql`,
-  `collectionListedSql`, `collectionItemShownSql`, `featureApprovalSql`, `featureApprovalReads`, `mayFeatureSql` and
-  `inCollectionsSql` in `src/domain/audience.ts`, `statusFacts`, `noteOf` and `contextOf` (`src/domain/activities.ts`),
-  the account presenter and `presentFor` (`src/domain/accounts.ts`), `src/domain/collections.ts`, `notifiedCollection`,
-  `taggedCollectionsOf` (read by the status presenter's `hydrate` unless `Present.page`, which `pagePresent` in
-  `src/domain/web-pages/site.ts`, oEmbed and `/authorize_interaction` set), `taggableCollections`, `localCollectionUri`
-  and `shownItems` (`src/domain/collection-presenter.ts`), `configuredDomain` and `onConfiguredDomain`
-  (`src/domain/instance-domain.ts`), `isHttpUrlText` and `urlPreprocessed` (`src/platform/http-url.ts`),
-  `registerStoreSql`, `storeSqlView` and `storeDomainRow` (`src/db/sql.ts`), `lint/store-sql-registration.js`,
-  `onDomain` (`src/platform/instance-host.ts`), `collectionPageId`, `collectionDocumentAddress`,
-  `servedCollectionAddress` and `localCollectionKey` (`src/platform/collection-address.ts`, read by the page's route in
-  `src/app/public-pages.tsx`, the `FeaturedCollection`'s in `src/federation/routes.ts`, `namedCollection` and search's
-  `ownCollectionRoute`), `namedCollection`, `namesLocalCollection`, `lookedUpUrl`, `resolvedCollection` and
-  `flaggedCollections` (`src/domain/collections.ts`), `severCollections` (`src/domain/collections.ts`, run by a local
-  block in `src/domain/blocks.ts`), the documents and activities in `src/domain/collection-documents.ts` (served by
+  ID-6). A local account's block of another revokes the blocker's memberships of the blocked account's collections and
+  deletes the blocked account's memberships of the blocker's collections, as Mastodon's
+  `BlockService#handle_collections` does; an inbound `Block` changes no membership, and R45 hides the blocked side's
+  view. A member alone revokes its membership, which keeps the row (and the collection) but no longer shows it. Every
+  account answer's `feature_approval.current_user` is the consent rule's answer to its viewer, `denied` with none and
+  across a block either way or for an unavailable account; the viewer is the account the Store judged the token to be
+  (the Worker sends the origin alone), so no request reads another account's answer. A local collection's ActivityPub
+  documents (FEP-7aa9: `featured_collections` and its pages, the `FeaturedCollection`, a `FeaturedItem`, and a local
+  member's `FeatureAuthorization`, also of a remote collection's item) apply the same rule with the fetcher as the
+  viewer, the remote account whose stored key the request's signature names (unverified: every document is also served
+  unsigned, so a named key only narrows the answer): not found to a fetcher the owner blocks or domain-blocks, nor, but
+  for an authorization, while the owner is unavailable; an authorization only while its item is accepted and its member
+  local, available and not blocking the fetcher or its domain, and never cached. Every member list and count in them,
+  embedded copies included, holds only accepted items whose member is available, so a suspended member is in none and
+  its `FeaturedItem` is not found. Each change of a local collection (its `Add`, `Update` and `Remove`, an item's `Add`
+  and `Remove`, the owner's `Remove` of an item its member revokes or a block takes out) is sent, signed by the owner,
+  to the owner's followers and the collection's pending and accepted remote members alone (R23), a block's members from
+  the block on and its followers through a collection job after it, each after the item's `Add`; a suspension sends
+  none. A status's `tagged_collections` (migration `0120_tagged_collections`, #1589's D26) are the collections it tags
+  that are shown to the viewer, each with the members shown to the viewer, on an original and a quoted status (a boost
+  presents none, its original them), each only while a status can tag it, whatever the viewer (one decision,
+  `taggableCollections`: its owner available, and `taggable`): its name, description and tag well-formed UTF-8 as
+  stored; a local one only while it is stored as local, its owner is a local account, and its id has the path the
+  collection route takes (`ROUTE_USERNAME`, 1 to 64 ASCII letters, digits or underscores, as the route's own parser
+  reads it), on any host; a remote one only while it is stored as remote, its id is a valid id on its owner's origin,
+  that owner's id read within `ACTOR_URI_LIMIT` (`actorUriSql`), and not on the instance's domain (`onDomain`, the
+  routes' own test of the configured domain, by host), its name and description are within its writer's bounds, and its
+  `url` only as its writer would store it. One function builds a local collection's id from its owner's stored actor id,
+  `<actor id>/collections/<id>` (`localCollectionUri`), and every surface that emits it (the API's `uri` and
+  `tagged_collections`, the Note's tag, the collection's documents and activities, its `FeaturedItem`s, a local member's
+  authorization, the owner's `featured_collections`, its page's alternate) takes it from there, comparing it with
+  neither the request's host nor the configured one: a collection's id resolves exactly when its owner's actor id does,
+  so an account whose actor id does not (restored inconsistently, or kept from an earlier domain) has collections no
+  more and no less reachable than itself, and the API creates and updates its collections as any owner's; an actor id
+  the account presenter does not show (past `ACTOR_URI_LIMIT` as JSON) gives none. A search with `resolve=true`, a link,
+  a Note's tag and a Flag's object name a collection through one resolver (`namedCollection`), each taken only when it
+  is not written, read after the whitespace and controls URL parsing strips (`urlPreprocessed`), as an `http:` or
+  `https:` scheme (in any case) not followed by `//` (`lookedUpUrl`): such a spelling names none, as Mastodon's
+  Addressable reads it with no host, though URL parsing would read it as a URL on that host, while a stored actor id is
+  compared as URL parsing reads it. The instance's domain is read once for the whole resolution: a local collection by
+  that id exactly, or, over http or https on the instance's domain, by an address whose GET serves it, read by the
+  routes' one parser (`servedCollectionAddress`: the page's id as the router decodes the path, whatever the query; the
+  `FeaturedCollection`'s raw path under its owner's username, with a format the route answers with), never by the
+  request's host; any other URL on that domain names none, a stored remote row's id included. It decides before any
+  caller's filter, so a URL that names a local collection no status can tag tags nothing, never a remote row under the
+  same id. The domain is a value only `configuredDomain` makes, whose name only `onConfiguredDomain` reads (a private
+  field: a literal, a spread or a cast object has none, and the class's constructor makes one with none).
+  `configuredDomain` reads it only from the Store's own SQLite handle, the one object the Store's constructor registers
+  (`registerStoreSql`), or a test's view derived from it (`storeSqlView`). It reads a fixed statement through a `Db` of
+  its own (`storeDomainRow`), taking one row, so no override of a `Db`'s methods changes what it reads, and only a meter
+  the caller supplies receives a copy of the row: it can refuse the read but not change the answer; a savepoint callback
+  the caller supplies can only return an answer it already holds. Over any other handle (a hand-built one, the offline
+  maintenance renderer's node:sqlite, which takes its domain from its input and never reaches the decision, or another
+  Durable Object's) it throws. Who registers a handle is a source convention, which the lint enforces on every module
+  under `packages/kopje/src`, whatever its extension: `lint/store-sql-registration.js` refuses a direct or aliased
+  import of `registerStoreSql` outside `src/store.ts`, any import of `storeSqlView`, and a namespace import, a literal
+  `import()` or `require()`, an `export *` and a named re-export of either of the two from `src/db/sql`, and
+  `lint/layering.js` refuses an `import()` whose specifier is computed. `lint/layering.js` does not govern a relative
+  import from a non-client module that resolves outside `src/`, so a module outside `src/` that production code imports
+  is outside the rule; none that reaches the registrar or `storeSqlView` exists today. `src/store.ts` and the test
+  harness (`test/`, `test-node/`) are trusted. Only code that holds the Store's handle, that writes the setting through
+  a Store `Db`, or that patches `Db.prototype` or a builtin, can make it answer another. The owner's
+  `featured_collections` lists its local collections alone, under its stored actor id, wherever the actor route serves
+  the owner. So a restored dump's malformed text is presented nowhere, and a restored row stored as remote under a local
+  id is neither listed, tagged nor authorized. The writer applies the same decision to a post's links and a Note's tags
+  before it takes the first four, so a collection no surface shows takes no slot, whatever the author's actor id or the
+  request's host, and no function that decides or looks up a local collection takes a request's origin; R45, the part
+  that depends on the viewer, is the readers' alone, and a collection that stops being available after the post is
+  written is left out as they read it. No public page presents them or reads a reference: the status page and its
+  thread, the profile's tabs and pins, the hashtag page, the interact handoff, oEmbed and the `/authorize_interaction`
+  result present `[]`. A local status's ActivityPub forms (its Note or Question as served, in the outbox and in
+  `featured`, its `Create` and `Update`s and a `QuoteRequest`'s instrument) name each collection it tags that a status
+  can tag (`taggableCollections`) by its id alone, under the `featured_collections` terms, so no collection's name,
+  description or members travel in the post's activities. This bounds the wire's content, not who learns of the
+  collection: a local collection's id is under its owner's actor id, which names the owner, and a fetch of it is judged
+  by R45 for the fetcher, the remote account whose stored key the signature names (a key Kopje does not store names
+  none, and the fetch is anonymous), so a server whose user the owner blocks may still read it with another key, its
+  instance actor's included unless the owner blocks that account or its domain, or show its copy to that user. _Enforced
+  (main):_ `collectionFoundSql`, `collectionShownSql`, `collectionListedSql`, `collectionItemShownSql`,
+  `featureApprovalSql`, `featureApprovalReads`, `mayFeatureSql` and `inCollectionsSql` in `src/domain/audience.ts`,
+  `statusFacts`, `noteOf` and `contextOf` (`src/domain/activities.ts`), the account presenter and `presentFor`
+  (`src/domain/accounts.ts`), `src/domain/collections.ts`, `notifiedCollection`, `taggedCollectionsOf` (read by the
+  status presenter's `hydrate` unless `Present.page`, which `pagePresent` in `src/domain/web-pages/site.ts`, oEmbed and
+  `/authorize_interaction` set), `taggableCollections`, `localCollectionUri` and `shownItems`
+  (`src/domain/collection-presenter.ts`), `configuredDomain` and `onConfiguredDomain` (`src/domain/instance-domain.ts`),
+  `isHttpUrlText` and `urlPreprocessed` (`src/platform/http-url.ts`), `registerStoreSql`, `storeSqlView` and
+  `storeDomainRow` (`src/db/sql.ts`), `lint/store-sql-registration.js`, `onDomain` (`src/platform/instance-host.ts`),
+  `collectionPageId`, `collectionDocumentAddress`, `servedCollectionAddress` and `localCollectionKey`
+  (`src/platform/collection-address.ts`, read by the page's route in `src/app/public-pages.tsx`, the
+  `FeaturedCollection`'s in `src/federation/routes.ts`, `namedCollection` and search's `ownCollectionRoute`),
+  `namedCollection`, `namesLocalCollection`, `lookedUpUrl`, `resolvedCollection` and `flaggedCollections`
+  (`src/domain/collections.ts`), `severCollections` (`src/domain/collections.ts`, run by a local block in
+  `src/domain/blocks.ts`), the documents and activities in `src/domain/collection-documents.ts` (served by
   `src/federation/routes.ts`); `test/collections.test.ts` ("shows a collection and its items only as R45 allows", "asks
   the member's consent: discoverable, and unlocked or followed, no block either way, local", "lets only the item's
   account revoke it, which keeps the row and the membership listed"), `test/blocks.test.ts` ("revokes and deletes the
@@ -2164,31 +1855,29 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   member out of every document, and its FeaturedItem 404, as REST and the page do", "sends a collection's Add, Update
   and Remove and its items' Add and Remove to followers and members", "sends the owner's Remove of an item a block or
   its member's revoke takes out", "keeps an item's Add before the Removes a block and its owner record around it"),
-  `test/policy-oracle.test.ts` (against `collectionFound`, `collectionShown`, `collectionListed`, `collectionItemShown`,
-  `featureApproval`, `mayFeature` and `inCollections` in `test/policy-model.ts`), `test-node/policy-boundary.test.ts`,
-  `test/tagged-collections.test.ts` ("shows each viewer the collection and the items R45 shows them", "presents a
-  boost's original and a quote's own and quoted collections", "reads no reference for a page, which presents none, while
-  the API presents them", "presents Y alone, with its uri for the url no writer would store", "leaves out a restored
-  collection whose text reads past its writer's bounds", "leaves out a restored collection whose text is malformed,
-  however wide it decodes", "decides a local collection by its owner's actor id's path, on any host, whatever the
-  username", "leaves out a local collection whose owner is not a local account", "gives a post's slots only to
-  collections a status can tag, before it takes the first four", "builds a local collection's id from its owner's stored
-  actor id on every surface, whatever the host", "names a local collection by the instance's domain, whatever the
-  author's actor id's", "finds a local collection by the uri and url the API returns and by its route, over http and
-  after a domain change", "names a local collection by its id as emitted, or by its route with its owner's username",
-  "names a local collection by a URL exactly when its GET serves it", "tags nothing by text whose scheme has no //,
-  which it shows as text, after a post or an edit", "references no collection by an id whose scheme has no //, as
-  Mastodon reads it", "tags nothing by a local collection's id when no status can tag it, whatever remote row shares the
-  id", "reads the instance's domain once for a post's links", "reads the instance's domain once for a Note's tags",
-  "references a local collection alike from a Note resolved over HTTPS or HTTP", "references a local collection by its
-  route or web page over http, from a Create and an Update", "references a local collection by its id padded past
-  COLLECTION_URI_BYTES by its fragment alone", "neither lists nor tags a remote row whose id is on the instance's
-  origin", "gives a post's slots only to collections whose owner is available, before it takes the first four", "gives
-  no slot to a collection whose restored text is malformed", "names each collection by its id alone, after the other
-  tags, under the featured_collections terms", "lets S's Note name Y alone, by its id", "leaves out a collection whose
-  owner's id is past ACTOR_URI_LIMIT, and references none"), `test/inbox-flag.test.ts` ("names only local collections on
-  the instance's domain, as a status's links do", "attaches no local collection by an object whose scheme has no //,
-  filing the report", "reads the instance's domain once for a Flag's objects"),
+  `test/policy-oracle.test.ts` , `test-node/policy-boundary.test.ts`, `test/tagged-collections.test.ts` ("shows each
+  viewer the collection and the items R45 shows them", "presents a boost's original and a quote's own and quoted
+  collections", "reads no reference for a page, which presents none, while the API presents them", "presents Y alone,
+  with its uri for the url no writer would store", "leaves out a restored collection whose text reads past its writer's
+  bounds", "leaves out a restored collection whose text is malformed, however wide it decodes", "decides a local
+  collection by its owner's actor id's path, on any host, whatever the username", "leaves out a local collection whose
+  owner is not a local account", "gives a post's slots only to collections a status can tag, before it takes the first
+  four", "builds a local collection's id from its owner's stored actor id on every surface, whatever the host", "names a
+  local collection by the instance's domain, whatever the author's actor id's", "finds a local collection by the uri and
+  url the API returns and by its route, over http and after a domain change", "names a local collection by its id as
+  emitted, or by its route with its owner's username", "names a local collection by a URL exactly when its GET serves
+  it", "tags nothing by text whose scheme has no //, which it shows as text, after a post or an edit", "references no
+  collection by an id whose scheme has no //, as Mastodon reads it", "tags nothing by a local collection's id when no
+  status can tag it, whatever remote row shares the id", "reads the instance's domain once for a post's links", "reads
+  the instance's domain once for a Note's tags", "references a local collection alike from a Note resolved over HTTPS or
+  HTTP", "references a local collection by its route or web page over http, from a Create and an Update", "references a
+  local collection by its id padded past COLLECTION_URI_BYTES by its fragment alone", "neither lists nor tags a remote
+  row whose id is on the instance's origin", "gives a post's slots only to collections whose owner is available, before
+  it takes the first four", "gives no slot to a collection whose restored text is malformed", "names each collection by
+  its id alone, after the other tags, under the featured_collections terms", "lets S's Note name Y alone, by its id",
+  "leaves out a collection whose owner's id is past ACTOR_URI_LIMIT, and references none"), `test/inbox-flag.test.ts`
+  ("names only local collections on the instance's domain, as a status's links do", "attaches no local collection by an
+  object whose scheme has no //, filing the report", "reads the instance's domain once for a Flag's objects"),
   `test/search-resolution-store-calls.test.ts` ("is answered by the Store's lookup alone, for every address a collection
   route serves", "answers a collection's address spelled without // with the plain search"),
   `test/collection-url-spelling.test.ts`, `test/federation-collections.test.ts` ("is answered as its canonical spelling:
@@ -2223,13 +1912,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   translation languages, privacy policy and terms of service; fourteen routes) needs no token, and a token sent is read
   only for its owner's suspension, as Mastodon's `Api::BaseController#require_not_suspended!` reads it: every answer to
   a request whose token's owner is suspended (AUTH-1's order) is 403 `Your login is currently disabled`, an early 4xx
-  and an error's answer included, with none of the answer's headers; it carries the API's `private, no-store`, and
-  since every route that judges the owner varies by `Authorization` and answers a token only privately, no cache
-  serves the suspended owner's token a stored answer (WEB-7; `test/suspended-tokens.test.ts` ("drops the replaced
-  answer's headers"), `test/api-caching.test.ts` ("a token-reading instance route varies by Authorization")). The token
-  holder learns of the suspension, as on Mastodon; any other token (unknown, expired or stale of an available owner,
-  an app token) changes nothing, and no activity is recorded (RES-6). The judgment precedes every Store write such a
-  request can make: app registration judges it in the transaction that inserts the app (`registerApp`), and
+  and an error's answer included, with none of the answer's headers; it carries the API's `private, no-store`, and since
+  every route that judges the owner varies by `Authorization` and answers a token only privately, no cache serves the
+  suspended owner's token a stored answer (WEB-7; `test/suspended-tokens.test.ts` ("drops the replaced answer's
+  headers"), `test/api-caching.test.ts` ("a token-reading instance route varies by Authorization")). The token holder
+  learns of the suspension, as on Mastodon; any other token (unknown, expired or stale of an available owner, an app
+  token) changes nothing, and no activity is recorded (RES-6). The judgment precedes every Store write such a request
+  can make: app registration judges it in the transaction that inserts the app (`registerApp`), and
   `GET /api/v1/instance/activity` in the read that runs before either path that keeps the day's answer
   (`instanceActivity`). The hot reads (custom emoji and the public account reads) judge it in their one operation
   (`refuseSuspended` in `src/domain/auth.ts`); every other answer is judged after the handler by the access middleware
@@ -2240,32 +1929,30 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   and `/api/v1/instance/extended_description`, whose controllers override `current_user` to read one only in limited
   federation mode, which Kopje does not have, so a suspended owner's token gets there what no token gets, as on
   Mastodon. _Enforced (main):_ `test/suspended-tokens.test.ts`, `test/mastodon-access.test.ts` ("reads a sent token on
-  every /api route but the five instance reads"). A route
-  may also be `optional`: no token reads as anonymous,
-  and a token sent must be valid; such a route may declare no scope (`GET /api/v1/tags/:id`: any valid token, app tokens
-  read as anonymous), and a `token` route may still require a user (`GET /api/v1/announcements`: any user token,
-  whatever its scopes; app tokens 422: `tokenUserReadOperation` in `src/domain/auth.ts`, which
-  `announcements.listAnnouncements` declares); `test/tags.test.ts`, `test/announcements.test.ts`. One exception:
-  `GET /api/v1/donation_campaigns` and `POST /api/v1/accounts/:account_id/email_subscriptions`, which answer as
-  Mastodon with the feature off (MD-3), are optional routes on which a token that is not valid (unknown, revoked, past
-  its expiry, or of an earlier epoch with its owner available) reads as anonymous, as an app token does. Mastodon's
-  `Api::BaseController` reads the owner of an expired or revoked token there too; Kopje does not
-  ([mastodon-deviations.md](mastodon-deviations.md), "Expired and revoked tokens on routes that need none"). A held
-  token whose owner is suspended answers 403, expired or of an earlier epoch alike, since suspension is checked first
-  (AUTH-1). Its limits: the Store still validates a sent token inside the operation that answers (AUTH-1); the only
-  tokens that change an answer are a user's valid token on donation campaigns (204) and, on both, a held token of a
-  suspended account (403 `Your login is currently disabled`); the handlers write nothing of their own and
-  show nothing of the token's owner (a successful authenticated donation request keeps the ordinary activity
-  recording of the access middleware, RES-6). _Enforced (main):_ `donationCampaigns` and `emailSubscription` in
-  `src/mastodon/placeholders.ts`, `checkCredential` (`src/domain/auth.ts`) and `emailSubscriptionTarget`
-  (`src/domain/accounts.ts`); `test/placeholders.test.ts` (the donation and e-mail subscriptions cases, and "answers
-  an expired or revoked token as no token on the feature-off routes"), and `test/mastodon-access.test.ts` (the two
-  routes' access exceptions). _Enforced (main):_ the admin API's routes are `admin` routes with admin scopes: no token
-  answers 403 `Forbidden` at the route, and a token sent passes the admin gate before it must be valid and cover the
-  route's scope (Mastodon's `Admin::PermissionsConcern`, then `authorize_if_got_token!`); who may act is decided in
-  the Store (VIS-29); `test/mastodon-access.test.ts` compares them with Mastodon's optional-token routes, setting aside
-  only each admin route's role policy, and checks that they are exactly the routes Mastodon guards with
-  `require_moderator_or_admin_permissions`, and `test/admin-api.test.ts` ("admin routes").
+  every /api route but the five instance reads"). A route may also be `optional`: no token reads as anonymous, and a
+  token sent must be valid; such a route may declare no scope (`GET /api/v1/tags/:id`: any valid token, app tokens read
+  as anonymous), and a `token` route may still require a user (`GET /api/v1/announcements`: any user token, whatever its
+  scopes; app tokens 422: `tokenUserReadOperation` in `src/domain/auth.ts`, which `announcements.listAnnouncements`
+  declares); `test/tags.test.ts`, `test/announcements.test.ts`. One exception: `GET /api/v1/donation_campaigns` and
+  `POST /api/v1/accounts/:account_id/email_subscriptions`, which answer as Mastodon with the feature off (MD-3), are
+  optional routes on which a token that is not valid (unknown, revoked, past its expiry, or of an earlier epoch with its
+  owner available) reads as anonymous, as an app token does. Mastodon's `Api::BaseController` reads the owner of an
+  expired or revoked token there too; Kopje does not ([mastodon-deviations.md](mastodon-deviations.md), "Expired and
+  revoked tokens on routes that need none"). A held token whose owner is suspended answers 403, expired or of an earlier
+  epoch alike, since suspension is checked first (AUTH-1). Its limits: the Store still validates a sent token inside the
+  operation that answers (AUTH-1); the only tokens that change an answer are a user's valid token on donation campaigns
+  (204) and, on both, a held token of a suspended account (403 `Your login is currently disabled`); the handlers write
+  nothing of their own and show nothing of the token's owner (a successful authenticated donation request keeps the
+  ordinary activity recording of the access middleware, RES-6). _Enforced (main):_ `donationCampaigns` and
+  `emailSubscription` in `src/mastodon/placeholders.ts`, `checkCredential` (`src/domain/auth.ts`) and
+  `emailSubscriptionTarget` (`src/domain/accounts.ts`); `test/placeholders.test.ts` ("answers an expired or revoked
+  token as no token on the feature-off routes") , and `test/mastodon-access.test.ts` . _Enforced (main):_ the admin
+  API's routes are `admin` routes with admin scopes: no token answers 403 `Forbidden` at the route, and a token sent
+  passes the admin gate before it must be valid and cover the route's scope (Mastodon's `Admin::PermissionsConcern`,
+  then `authorize_if_got_token!`); who may act is decided in the Store (VIS-29); `test/mastodon-access.test.ts` compares
+  them with Mastodon's optional-token routes, setting aside only each admin route's role policy, and checks that they
+  are exactly the routes Mastodon guards with `require_moderator_or_admin_permissions`, and `test/admin-api.test.ts`
+  ("admin routes").
 - **AUTH-3: OAuth follows the supported contract.** _Enforced (main):_ `src/app/authorize.tsx`, `src/mastodon/oauth.ts`,
   `src/domain/oauth.ts`; `test/oauth.test.ts`, `test/vectors.test.ts`. - Grants: authorization code and client
   credentials. Codes expire after 10 minutes and are single-use. PKCE is optional and S256 only; a bound code needs the
@@ -2465,29 +2152,28 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   app's redirect URI may lead on to origins and schemes Kopje cannot know. A missing `form-action` cannot be used to
   post elsewhere: the page holds only Kopje's own form, which posts to this origin, no script and no user HTML.
   _Enforced (main):_ `src/app/authorize.tsx`, `src/app/web-headers.ts`, `src/web/pages/oauth.tsx`;
-  `test/oauth-pages.test.ts` (every header asserted; "send the consent page without form-action, its form carrying the
-  verified redirect URI"), `browser/pages.spec.ts` ("consent: approving follows the app's redirect on to …", and the
-  control "consent: under form-action self, the redirect to the app is blocked"), `test/oauth.test.ts` ("logs in through
-  Access and calls the API with the token", escaping).
-  The error pages a browser's page request gets for 404, 500 and 503 (`src/app/error-pages.tsx`, chosen in
-  `src/app/negotiation.ts`): the public pages' headers for 404, the private pages' with `Vary: Accept` for 500 and 503;
-  only page routes and paths outside the document namespaces negotiate; `test/error-pages.test.ts`. Web UI pages:
-  _Enforced (main):_ a CSP of `default-src 'none'` with only `style-src 'self'` (the stylesheet is a static asset),
-  `img-src 'self' https:`, `form-action 'self'` (none on the consent page, above), `base-uri 'none'` and
-  `frame-ancestors 'none'` (no script source at all), `X-Frame-Options: DENY`; pages of a signed-in user and the
-  sign-in flow send `Cache-Control: no-store` and `Referrer-Policy: same-origin`; public pages may be kept 60 s and vary
-  with `Accept`. Public pages, with the L1 bundle or without, and the embed add `media-src 'self' https:`, so a post's
-  video and audio play inline from where their images load; they ask for nothing before they are played
-  (`preload="none"`, no autoplay), and no other page's CSP has `media-src` (`/authorize_interaction` shows a found
-  post's video and audio as links). `src/app/web-headers.ts`; `test/web-pages.test.ts` ("sends a CSP naming only the
-  L1 bundle … and none on the others"), `test/web-session.test.ts` ("is never cached, framed or opened to other
-  origins"), `test/web-read-seam.test.ts` ("preloads the fingerprinted stylesheet each page links, and keeps the CSP
-  and caching"). The one exception is the embed page, `/@username/:id/embed`, which oEmbed names for other sites to
-  frame, as Mastodon's: it sends neither `frame-ancestors` nor `X-Frame-Options`, its CSP allows exactly one script
-  (`script-src` naming `/assets/embed-status.js`, which only answers the embedding page's height request), and it may be
-  kept 180 s. It shows only the status its status page shows (VIS-4), has no form and no signed-in state, and links open
-  outside the frame; its 404 is the ordinary framing-denied page. `src/app/public-pages.tsx`; `test/oembed.test.ts`
-  ("may be framed by any site", "leaves every other page unframable"). `/setup`: _Enforced (main):_ the same CSP,
+  `test/oauth-pages.test.ts` ("send the consent page without form-action, its form carrying the verified redirect URI")
+  , `browser/pages.spec.ts` ("consent: approving follows the app's redirect on to …", and the control "consent: under
+  form-action self, the redirect to the app is blocked"), `test/oauth.test.ts` ("logs in through Access and calls the
+  API with the token") . The error pages a browser's page request gets for 404, 500 and 503 (`src/app/error-pages.tsx`,
+  chosen in `src/app/negotiation.ts`): the public pages' headers for 404, the private pages' with `Vary: Accept` for 500
+  and 503; only page routes and paths outside the document namespaces negotiate; `test/error-pages.test.ts`. Web UI
+  pages: _Enforced (main):_ a CSP of `default-src 'none'` with only `style-src 'self'` (the stylesheet is a static
+  asset), `img-src 'self' https:`, `form-action 'self'` (none on the consent page, above), `base-uri 'none'` and
+  `frame-ancestors 'none'` (no script source at all), `X-Frame-Options: DENY`; pages of a signed-in user and the sign-in
+  flow send `Cache-Control: no-store` and `Referrer-Policy: same-origin`; public pages may be kept 60 s and vary with
+  `Accept`. Public pages, with the L1 bundle or without, and the embed add `media-src 'self' https:`, so a post's video
+  and audio play inline from where their images load; they ask for nothing before they are played (`preload="none"`, no
+  autoplay), and no other page's CSP has `media-src` (`/authorize_interaction` shows a found post's video and audio as
+  links). `src/app/web-headers.ts`; `test/web-pages.test.ts` ("sends a CSP naming only the L1 bundle … and none on the
+  others"), `test/web-session.test.ts` ("is never cached, framed or opened to other origins"),
+  `test/web-read-seam.test.ts` ("preloads the fingerprinted stylesheet each page links, and keeps the CSP and caching").
+  The one exception is the embed page, `/@username/:id/embed`, which oEmbed names for other sites to frame, as
+  Mastodon's: it sends neither `frame-ancestors` nor `X-Frame-Options`, its CSP allows exactly one script (`script-src`
+  naming `/assets/embed-status.js`, which only answers the embedding page's height request), and it may be kept 180 s.
+  It shows only the status its status page shows (VIS-4), has no form and no signed-in state, and links open outside the
+  frame; its 404 is the ordinary framing-denied page. `src/app/public-pages.tsx`; `test/oembed.test.ts` ("may be framed
+  by any site", "leaves every other page unframable"). `/setup`: _Enforced (main):_ the same CSP,
   `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and `Cache-Control: no-store` on every page. Not
   `no-referrer`: under it browsers post a same-origin form with `Origin: null`, which WEB-1's Origin check refuses;
   `same-origin` still sends no referrer to other origins; `src/app/setup.tsx`; `test/setup.test.ts` ("WEB-2, WEB-3,
@@ -2497,13 +2183,13 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   prefilled and with the session’s token", "refuses a missing, null or foreign Origin and a missing or wrong token,
   writing and fetching nothing"). Public pages that load the L1 bundle ([web-pages.md](web-pages.md)): _Enforced
   (main):_ the profile tabs, the status page's tabs and the hashtag page link one deferred script, and their CSP adds
-  exactly `script-src` with that file's URL (never `'self'`, inline or `unsafe-*`) and `require-trusted-types-for
-  'script'; trusted-types 'none'`; the page's `<script>` and its CSP come from the same build value (`L1_SCRIPT`), set
-  together by one route helper. The bundle writes no HTML, script or script URL, and is served directly (no redirect) as
-  JavaScript with `nosniff`. Their 404 and 410 pages and every other page keep the script-free CSP.
-  `src/app/web-headers.ts`, `src/app/public-pages.tsx`, `scripts/build-assets.mjs`; `test/web-pages.test.ts` ("sends a
-  CSP naming only the L1 bundle"), `test/web-interaction-tabs.test.ts` ("mark every page noindex, with the tab’s
-  cursor-less URL canonical, and load the L1 bundle"), `test-node/client-assets.test.ts` ("is committed as the
+  exactly `script-src` with that file's URL (never `'self'`, inline or `unsafe-*`) and
+  `require-trusted-types-for 'script'; trusted-types 'none'`; the page's `<script>` and its CSP come from the same build
+  value (`L1_SCRIPT`), set together by one route helper. The bundle writes no HTML, script or script URL, and is served
+  directly (no redirect) as JavaScript with `nosniff`. Their 404 and 410 pages and every other page keep the script-free
+  CSP. `src/app/web-headers.ts`, `src/app/public-pages.tsx`, `scripts/build-assets.mjs`; `test/web-pages.test.ts`
+  ("sends a CSP naming only the L1 bundle"), `test/web-interaction-tabs.test.ts` ("mark every page noindex, with the
+  tab’s cursor-less URL canonical, and load the L1 bundle"), `test-node/client-assets.test.ts` ("is committed as the
   bytes a rebuild gives"), `test-node/stylesheet.test.ts` ("serves the fingerprinted assets as immutable"). The copy
   control: _Enforced (main):_ every public page reads, links and submits its forms without script, and the bundle's one
   control is the copy button of a handle, a status URL or embed code ([web-pages.md](web-pages.md)): rendered `hidden`
@@ -2525,11 +2211,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   Mastodon opens, is open only in its ActivityPub form (the actor document), not as HTML. The API exposes `Link` and
   `Mastodon-Async-Refresh` to scripts, the headers of Mastodon's list Kopje sends. _Enforced (main):_ CORS is added on
   those paths only (`API_CORS_PATHS` and `DOCUMENT_CORS_PATHS` in `src/app/app.ts`); `test/oauth.test.ts` ("opens the
-  API and token endpoints to browser clients, errors included", which also finds none on the consent page),
-  `test/federation.test.ts` ("documents open to browsers", "opens the profile page only as the actor document, not as
-  HTML"), `test/async-refreshes.test.ts` ("exposes the header to browser clients"); UI routes send none even for a
-  request with a foreign `Origin` (`test/web-pages.test.ts`, `test/web-session.test.ts`), nor does `/setup`, preflight
-  included (`test/setup.test.ts`). _Gap:_ no test sends `/admin/*` a foreign `Origin`.
+  API and token endpoints to browser clients, errors included") , `test/federation.test.ts` ("documents open to
+  browsers", "opens the profile page only as the actor document, not as HTML"), `test/async-refreshes.test.ts` ("exposes
+  the header to browser clients"); UI routes send none even for a request with a foreign `Origin`
+  (`test/web-pages.test.ts`, `test/web-session.test.ts`), nor does `/setup`, preflight included (`test/setup.test.ts`).
+  _Gap:_ no test sends `/admin/*` a foreign `Origin`.
 - **WEB-4: the web UI applies WEB-1 to every state change.** Each form that changes state checks `Origin` and its
   session; a return or redirect target is a validated local path. _Enforced (main):_ every POST (profile, avatar,
   header, revoking an app, signing out other sessions, sign-out) first requires `Origin` equal to the instance origin
@@ -2739,20 +2425,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   the flag in `wrangler.jsonc` and `/deploy/wrangler.jsonc`; `test-node/wrangler-configs.test.ts` ("shipped Kopje
   Worker configs"). A running Worker without the flag fails the health report's `runtime` check (`src/app/health.ts`);
   `test/health-runtime.test.ts` ("runtime check in healthReport").
-- **NET-2: deliveries reach only the audience's inboxes.** Inboxes come from the stored audience and are deduplicated
-  by shared inbox; a follower's or poll voter's inbox (its shared inbox, else its personal one, chosen before it is
-  judged, so a shared inbox outside the rule never sends the activity to the personal one) is read only when it is
-  text of 1 to 4,096 UTF-8 bytes without NUL (`reachInboxSql` in `src/domain/audience.ts`), for targets read at once,
-  a retraction staged in steps, a collection's reach and a moderation reach alike, as is every account's inbox a
-  moderation reach stages (an addressed account still reads it whole), while targets already recorded and a
-  retraction's already staged keep their inboxes (`test/reach-inboxes.test.ts`); a moderation job's staged rows are
-  read by the same rule again (`test/admin-suspension.test.ts`); an activity without `to` (a Like, Follow, Accept,
-  Reject, Block or their Undo, each naming its recipient through its object) goes to the recipient's shared inbox
-  when it has one (R38's severing `Reject` alone goes to its
-  personal inbox, as Mastodon's `reject_remote_follows!` sends it). A row to a host marked unavailable, a retraction's
-  included, is given up unsent but a `Follow` (RES-5). A remote actor's shared inbox is the one Mastodon
-  4.7.5 reads, kept only when Kopje POSTs to the URL Mastodon POSTs to for its spelling, else none, so the personal
-  inbox is used and nothing goes to a guessed inbox (`sharedInboxUri` in `src/federation/remote-actor.ts`;
+- **NET-2: deliveries reach only the audience's inboxes.** Inboxes come from the stored audience and are deduplicated by
+  shared inbox; a follower's or poll voter's inbox (its shared inbox, else its personal one, chosen before it is judged,
+  so a shared inbox outside the rule never sends the activity to the personal one) is read only when it is text of 1 to
+  4,096 UTF-8 bytes without NUL (`reachInboxSql` in `src/domain/audience.ts`), for targets read at once, a retraction
+  staged in steps, a collection's reach and a moderation reach alike, as is every account's inbox a moderation reach
+  stages (an addressed account still reads it whole), while targets already recorded and a retraction's already staged
+  keep their inboxes (`test/reach-inboxes.test.ts`); a moderation job's staged rows are read by the same rule again
+  (`test/admin-suspension.test.ts`); an activity without `to` (a Like, Follow, Accept, Reject, Block or their Undo, each
+  naming its recipient through its object) goes to the recipient's shared inbox when it has one (R38's severing `Reject`
+  alone goes to its personal inbox, as Mastodon's `reject_remote_follows!` sends it). A row to a host marked
+  unavailable, a retraction's included, is given up unsent but a `Follow` (RES-5). A remote actor's shared inbox is the
+  one Mastodon 4.7.5 reads, kept only when Kopje POSTs to the URL Mastodon POSTs to for its spelling, else none, so the
+  personal inbox is used and nothing goes to a guessed inbox (`sharedInboxUri` in `src/federation/remote-actor.ts`;
   `test/remote-actor-images.test.ts` ("keeps a spelling only where Kopje POSTs to Mastodon's URL")). Such a row moves in
   place to a distinct personal inbox on the same origin (same lane, within the row's attempts) if its inbox answers 404,
   405 or 410: for a row whose provenance names its recipients (VIS-30, read only within 337 bytes and 16 ids), the first
@@ -2767,32 +2452,30 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   shared-inbox fallback by the row's provenance")). Each candidate is sought by id, and the candidates' read is at most
   5,204 rows with every input at its cap (keys of the most dots within `DNS_NAME_UTF8_BYTES`, of 8 labels or of 40 read
   alike, each walked in at most `MAX_BLOCK_LABELS - 1` rows), each candidate's availability walked to its end and the
-  provenance naming one
-  account 16 times, which the read admits (RES-7; "reads the provenance's candidates by key, flat as other rows grow").
-  Targets pass NET-3; a non-public activity is never sent to a redirect target. Claims
-  serialize each lane; the POST timeout (30 s) is shorter than the lease (60 s), and completion requires the current
-  lease token, so a stale completion cannot settle a later claim. A POST answered 400 or 401 is sent once more at once,
-  signed with RFC 9421 by the same key (`@method`, `@target-uri`, `content-digest`), as Mastodon 4.7's `Request#perform`
-  does, after the deadline and host checks and the Store's confirmation again, within the same 30 s; its answer settles
-  the delivery, and a retry the deadline leaves no room for fails as transient, never as the first answer. An answer
-  of 413 to a `Create` or `Update` of a local public or unlisted Note (judged on the stored activity) sends the same
-  copy once more, to the same inbox only and in the same attempt, with the Note given by its id, after the deadline and
-  host checks and the Store's confirmation again, signed with the scheme that got the 413 (with its RFC 9421 retry
-  after a draft-cavage reference answered 400 or 401: at most three POSTs an attempt); its answer settles the delivery,
-  and one the deadline leaves no room for fails as transient. Any other 413 is permanent, as before; the stored
-  intent is never rewritten (`test/delivery-reference.test.ts`). A lane is
-  `(actor, inbox origin)`: everything an actor sends one server, to shared and personal inboxes alike, arrives in order,
-  so a later `Update` or `Delete` cannot overtake the `Create`. A forwarded `Delete` (VIS-3) is one intent per local
-  booster or quoter, signed by it in its own lanes, never by one owner for another's audience, behind the `Create` of
-  its quoting statuses in each lane; its shared-inbox fallback moves a row in place, keeping its place in the lane, for
-  a single recipient behind the inbox only. The whole path from claim to POST (key loading, DNS, signing, each POST)
-  runs under one absolute deadline, the earlier of 30 s and 10 s before the lease ends; the clock is checked against it
-  after the key is loaded and right before each POST, so a late timer cannot let a POST through. _Enforced (main):_
-  `src/domain/deliveries.ts` (expansion, lanes, claims, completions), `src/federation/delivery.ts` (the POST);
-  `test/delivery-post.test.ts` ("the RFC 9421 retry", "sends no retry past the deadline"), `test/deliveries.test.ts`
-  ("NET-2: delivers a public status once per shared inbox", "NET-2: a recipient outside the
-  audience gets nothing", "NET-2: an expired lease is claimed again", "moves a Follow and its Undo to the personal
-  inbox once when the shared inbox answers 404"), `test/delivery-post.test.ts` ("NET-2: never
+  provenance naming one account 16 times, which the read admits (RES-7; "reads the provenance's candidates by key, flat
+  as other rows grow"). Targets pass NET-3; a non-public activity is never sent to a redirect target. Claims serialize
+  each lane; the POST timeout (30 s) is shorter than the lease (60 s), and completion requires the current lease token,
+  so a stale completion cannot settle a later claim. A POST answered 400 or 401 is sent once more at once, signed with
+  RFC 9421 by the same key (`@method`, `@target-uri`, `content-digest`), as Mastodon 4.7's `Request#perform` does, after
+  the deadline and host checks and the Store's confirmation again, within the same 30 s; its answer settles the
+  delivery, and a retry the deadline leaves no room for fails as transient, never as the first answer. An answer of 413
+  to a `Create` or `Update` of a local public or unlisted Note (judged on the stored activity) sends the same copy once
+  more, to the same inbox only and in the same attempt, with the Note given by its id, after the deadline and host
+  checks and the Store's confirmation again, signed with the scheme that got the 413 (with its RFC 9421 retry after a
+  draft-cavage reference answered 400 or 401: at most three POSTs an attempt); its answer settles the delivery, and one
+  the deadline leaves no room for fails as transient. Any other 413 is permanent, as before; the stored intent is never
+  rewritten (`test/delivery-reference.test.ts`). A lane is `(actor, inbox origin)`: everything an actor sends one
+  server, to shared and personal inboxes alike, arrives in order, so a later `Update` or `Delete` cannot overtake the
+  `Create`. A forwarded `Delete` (VIS-3) is one intent per local booster or quoter, signed by it in its own lanes, never
+  by one owner for another's audience, behind the `Create` of its quoting statuses in each lane; its shared-inbox
+  fallback moves a row in place, keeping its place in the lane, for a single recipient behind the inbox only. The whole
+  path from claim to POST (key loading, DNS, signing, each POST) runs under one absolute deadline, the earlier of 30 s
+  and 10 s before the lease ends; the clock is checked against it after the key is loaded and right before each POST, so
+  a late timer cannot let a POST through. _Enforced (main):_ `src/domain/deliveries.ts` (expansion, lanes, claims,
+  completions), `src/federation/delivery.ts` (the POST); `test/delivery-post.test.ts` ("the RFC 9421 retry", "sends no
+  retry past the deadline"), `test/deliveries.test.ts` ("NET-2: delivers a public status once per shared inbox", "NET-2:
+  a recipient outside the audience gets nothing", "NET-2: an expired lease is claimed again", "moves a Follow and its
+  Undo to the personal inbox once when the shared inbox answers 404"), `test/delivery-post.test.ts` ("NET-2: never
   follows a redirect", "NET-2: times out the POST before the lease ends"), `test/delivery-regressions.test.ts` ("keeps a
   Create to a server's shared inbox ahead of an Update", "counts slow DNS and slow key loading against the budget",
   "refuses to send once the lease budget has run out"). A remote `Follow` cancels, in its receive transaction, the
@@ -2810,19 +2493,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   it and delivered late cannot be told from a newer one, and Mastodon delivers its own `Reject` as a job nothing cancels
   (see the accepted risks). An `Undo` of a `Follow` cancels and supersedes the same way the answers of the generation it
   undoes, typed, embedded without a type or naming the `Follow` by its id alone (Mastodon's `Undo#handle_reference`),
-  its edge stored or already ended (its id retracted), a typed one those of the edge it ends too (an edge stored
-  without an id included, whose Accept names no `Follow`), and a Misskey pair `Undo` every answer of the pair: the
-  follower withdrew it, so a `Reject` of it sent later could only reach the follower's next request. An `Undo` naming no
-  local target looks for the pairs through the local accounts. The kind is read and the answered `Follow` compared byte
-  for byte in SQL when the answers are found (DATA-6), within RES-6's bounds. A leased answer is kept and holds its
-  lane, so the new answer waits behind it when both share that lane (an answer to a follower whose inbox origin has
-  changed since is in another lane, and is not held); its intent is superseded, and from then on it gets no further
-  attempt and no failure backoff, the decision reading only `follow_pair` and `superseded`, never the activity's JSON:
-  the claim after its lease expires, its confirmation and a failed completion (transient, permanent, the personal-inbox
-  fallback, the last attempt) delete it and promote the lane instead of leasing, sending, retrying or giving it up, a
-  failed POST still counting toward its host (RES-5). The same holds for an `Accept` that a block's withdrawing `Reject`
-  superseded. Only a POST whose confirmation was granted before the `Follow` or the `Undo` committed still goes (see the
-  accepted risks); `kopje.delivery.stale_follow_answer` records each answer caught and each such one delivered
+  its edge stored or already ended (its id retracted), a typed one those of the edge it ends too (an edge stored without
+  an id included, whose Accept names no `Follow`), and a Misskey pair `Undo` every answer of the pair: the follower
+  withdrew it, so a `Reject` of it sent later could only reach the follower's next request. An `Undo` naming no local
+  target looks for the pairs through the local accounts. The kind is read and the answered `Follow` compared byte for
+  byte in SQL when the answers are found (DATA-6), within RES-6's bounds. A leased answer is kept and holds its lane, so
+  the new answer waits behind it when both share that lane (an answer to a follower whose inbox origin has changed since
+  is in another lane, and is not held); its intent is superseded, and from then on it gets no further attempt and no
+  failure backoff, the decision reading only `follow_pair` and `superseded`, never the activity's JSON: the claim after
+  its lease expires, its confirmation and a failed completion (transient, permanent, the personal-inbox fallback, the
+  last attempt) delete it and promote the lane instead of leasing, sending, retrying or giving it up, a failed POST
+  still counting toward its host (RES-5). The same holds for an `Accept` that a block's withdrawing `Reject` superseded.
+  Only a POST whose confirmation was granted before the `Follow` or the `Undo` committed still goes (see the accepted
+  risks); `kopje.delivery.stale_follow_answer` records each answer caught and each such one delivered
   (`sent_in_flight`), by type and step only (DATA-5). A `Follow` the target refuses because it blocks the follower
   records its `Reject` and cancels nothing. A replayed `Accept` (VIS-30, held handshakes) is the pair's current answer,
   cancelled and superseded as any other (`test/handshake-replays.test.ts` ("a replayed Accept is the pair's answer")). A
@@ -2834,177 +2517,167 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   and the keep rule above, with its accepted window: a newer `Follow` arriving before its claim keeps it, and an `Undo`
   of its generation before the claim cancels it (`test/reject-replays.test.ts`, W5, W6, "a replayed Reject under NET-2's
   keep rule"). `cancelFollowAnswers` and `STALE_ANSWER` in `src/domain/deliveries.ts`, `replacedAnswer` and
-  `cancelUndoneAnswers` in `src/domain/inbox.ts`; `test/follow-answers.test.ts` (each renewal path; "a Follow keeps the
-  Reject of a generation Kopje no longer holds"; "a renewal cancels every answer of the pair that is not leased, claimed
-  before or not"; "a superseded answer under lease gets no further attempt"; "a superseded imported answer without an
-  activity type gets no further attempt"; "the follow-answer check leaves other superseded activities alone"; both
-  serialized orders against a claim and an expansion, and a POST held in flight), `test/follow-lifecycle.test.ts`
-  (claims, confirmations and completions as separate generated steps, stale attempts and stale answers among them, and
-  an answer in flight applied to the next generation).
+  `cancelUndoneAnswers` in `src/domain/inbox.ts`; `test/follow-answers.test.ts` ("a Follow keeps the Reject of a
+  generation Kopje no longer holds", "a renewal cancels every answer of the pair that is not leased, claimed before or
+  not", "a superseded answer under lease gets no further attempt", "a superseded imported answer without an activity
+  type gets no further attempt", "the follow-answer check leaves other superseded activities alone") ,
+  `test/follow-lifecycle.test.ts` (claims, confirmations and completions as separate generated steps, stale attempts and
+  stale answers among them, and an answer in flight applied to the next generation).
 - **NET-3: every outbound sink has its own policy.** Any URL derived from remote or user input is fetched only through a
   sink client that applies NET-1's host rules (https, public address, re-checked hops, a hop limit) plus its own budget:
   documents as NET-1, tighter where a caller caps them (`DocumentCaps`): a collection sync's collections part reads the
   account's own origin only, without redirects and at most 512 KiB a document (`COLLECTIONS_CAPS`), and the check of a
   remote collection's item fetches only its candidate authorization, on its known member's own host, without redirects
   and at most 64 KiB (`ITEM_CHECK_CAPS`), each within its round's budget and the checks within each owner's daily quota
-  (RES-6); remote media unsigned, at most 3 redirects to any origin, never the instance's own host, a size
-  cap per kind, positively recognized types and 30 s; web pages unsigned, at most 3 redirects to any origin, a 1 MiB
-  prefix and 10 s; Web Push and deliveries no redirects.
-  Credentials and signatures never follow a redirect to another origin. Fedify's sending and queueing are not used.
-  _Enforced (main)_ for documents and the Fedify rule: the fedify-usage lint rule
+  (RES-6); remote media unsigned, at most 3 redirects to any origin, never the instance's own host, a size cap per kind,
+  positively recognized types and 30 s; web pages unsigned, at most 3 redirects to any origin, a 1 MiB prefix and 10 s;
+  Web Push and deliveries no redirects. Credentials and signatures never follow a redirect to another origin. Fedify's
+  sending and queueing are not used. _Enforced (main)_ for documents and the Fedify rule: the fedify-usage lint rule
   (`packages/kopje/lint/fedify-usage.js`), which refuses sending or queueing through Fedify. Deliveries: _Enforced
   (main):_ `assertPublicShape` and the DNS check before every POST, the RFC 9421 retry's included, no redirects, 30 s
   (`postActivity` in `src/federation/delivery.ts`); the DNS check is `resolveDeliveryHost` (`src/federation/loader.ts`),
   the lookup Fedify's `validatePublicUrl` makes with its result kept, which lets no host through that
   `validatePublicUrl` refuses (`test-node/delivery-host-resolution.test.ts`); `test/delivery-post.test.ts` ("NET-3:
   refuses inboxes that fail the public-host rules", "runs the host check again before the retry"). Web Push: _Enforced
-  (main):_ the same sink before every POST (`sendPush` in `src/jobs/push.ts`), and the
-  rules that need no lookup at registration (`publicShapeRefusal` in `src/platform/http-url.ts`, shared with
-  `assertPublicShape`); `test/push.test.ts` ("NET-3: refuses endpoints that are not public https URLs"),
-  `test/push-send.test.ts` ("PUSH-2: the endpoint is an outbound sink at every send", "never follows a redirect, and
-  retries instead"). Web pages (for link verification and link cards): _Enforced (main):_ `fetchWebPage` and
-  `probeRedirect` in `src/federation/web-page.ts`. Every hop, the HEAD probe's included, passes the URL rules (https,
-  the default port, no credentials, literal IP, local, single-label or trailing-dot host, at most 2,048 characters), the
-  domain policy and the DNS check before its request; the request carries only accept, user-agent and a bounded
-  accept-language, with redirect `manual`. A call is bounded by a deadline (10 s GET, 5 s HEAD) checked after every
-  await, per-call ceilings (12 subrequests and 4 Store calls for a GET, 3 and 1 for a HEAD) and a caller's shared
-  budget, charged before each step and never refunded. Only a 200 `text/html` or `application/xhtml+xml` body whose
-  Content-Encoding workerd decodes (absent, `identity`, exactly `gzip` or `br`) is read, as a 1 MiB prefix after
-  decoding (`readBodyPrefix` in `src/platform/body.ts`), and scanned by `src/platform/html-scan.ts` within fixed output
-  caps (698,432 UTF-16 code units); a failure names a closed kind and the hostname only, with nothing partial.
-  `test/web-page.test.ts` ("NET-3: refuses web page URLs that fail the public-host rules before any request", "NET-3:
-  reads the domain policy and the DNS check before every hop, the HEAD probe included", "NET-3: follows at most 3
-  redirects across origins, each hop re-checked and charged", "NET-3: never requests a redirect target that is not
-  public https", "NET-3: sends only the allowlisted headers and never lets fetch follow", "NET-3: counts decoded bytes,
-  stops past the cap and cancels the body", "NET-3: ends the whole call at its deadline, a stalled DNS check or body
-  included", "NET-3: a domain-policy answer after the deadline starts nothing", "NET-3: charges DNS lookups, requests
-  and Store calls against a shared budget without overspending", "NET-3: the HEAD probe never follows and returns the
-  raw Location whatever the status", "NET-3: scans only 200 text/html or application/xhtml+xml and cancels other
-  bodies", "NET-3: an unparsable page is a failure with no partial scan", "NET-3: a scan still pumping at the deadline
-  returns timeout, publishes no scan and stops", "NET-3: failures carry the host only"),
-  `test/web-page-encoding.test.ts` ("NET-3: decodes compressed bodies through workerd's fetch path and cancels them at
-  the cap"), `test/html-scan.test.ts` ("never finds a rel=me the scripting-off parser does not", "refuses the
-  counterexample", "collects no rel=me after a noscript holding a comment, which it reads as raw text", "collects no
-  rel=me after a noscript holding", "collects no rel=me after a select start tag", "collects no rel=me after an svg or
-  math start tag the region rules refuse", "collects no rel=me hidden in a CDATA section Nokogiri reads in an SVG
-  title", "collects no rel=me inside a template", "refuses a rel=me inside a template whatever its context", "refuses
-  rel=me after a raw-text element after a table-structure tag in a template", "refuses rel=me after a table-structure
-  tag in a template", "latches rel=me after a <%s> in a template", "never finds a rel=me the scripting-off parser does
-  not, and returns its first first, after regions"),
-  `test/html-rewriter-facts.test.ts` (the HTMLRewriter facts the scan rests on). A rel=me candidate has the token "me"
-  among all its rel tokens, ASCII case-insensitively, as Mastodon's `NokogiriHandler.link_rel_include` downcases both;
-  a rel past 2,048 decoded characters is not tokenized and no rel=me at or after it is collected, so a later anchor
-  never stands first where Mastodon finds an earlier one
+  (main):_ the same sink before every POST (`sendPush` in `src/jobs/push.ts`), and the rules that need no lookup at
+  registration (`publicShapeRefusal` in `src/platform/http-url.ts`, shared with `assertPublicShape`);
+  `test/push.test.ts` ("NET-3: refuses endpoints that are not public https URLs"), `test/push-send.test.ts` ("PUSH-2:
+  the endpoint is an outbound sink at every send", "never follows a redirect, and retries instead"). Web pages (for link
+  verification and link cards): _Enforced (main):_ `fetchWebPage` and `probeRedirect` in `src/federation/web-page.ts`.
+  Every hop, the HEAD probe's included, passes the URL rules (https, the default port, no credentials, literal IP,
+  local, single-label or trailing-dot host, at most 2,048 characters), the domain policy and the DNS check before its
+  request; the request carries only accept, user-agent and a bounded accept-language, with redirect `manual`. A call is
+  bounded by a deadline (10 s GET, 5 s HEAD) checked after every await, per-call ceilings (12 subrequests and 4 Store
+  calls for a GET, 3 and 1 for a HEAD) and a caller's shared budget, charged before each step and never refunded. Only a
+  200 `text/html` or `application/xhtml+xml` body whose Content-Encoding workerd decodes (absent, `identity`, exactly
+  `gzip` or `br`) is read, as a 1 MiB prefix after decoding (`readBodyPrefix` in `src/platform/body.ts`), and scanned by
+  `src/platform/html-scan.ts` within fixed output caps (698,432 UTF-16 code units); a failure names a closed kind and
+  the hostname only, with nothing partial. `test/web-page.test.ts` ("NET-3: refuses web page URLs that fail the
+  public-host rules before any request", "NET-3: reads the domain policy and the DNS check before every hop, the HEAD
+  probe included", "NET-3: follows at most 3 redirects across origins, each hop re-checked and charged", "NET-3: never
+  requests a redirect target that is not public https", "NET-3: sends only the allowlisted headers and never lets fetch
+  follow", "NET-3: counts decoded bytes, stops past the cap and cancels the body", "NET-3: ends the whole call at its
+  deadline, a stalled DNS check or body included", "NET-3: a domain-policy answer after the deadline starts nothing",
+  "NET-3: charges DNS lookups, requests and Store calls against a shared budget without overspending", "NET-3: the HEAD
+  probe never follows and returns the raw Location whatever the status", "NET-3: scans only 200 text/html or
+  application/xhtml+xml and cancels other bodies", "NET-3: an unparsable page is a failure with no partial scan",
+  "NET-3: a scan still pumping at the deadline returns timeout, publishes no scan and stops", "NET-3: failures carry the
+  host only"), `test/web-page-encoding.test.ts` ("NET-3: decodes compressed bodies through workerd's fetch path and
+  cancels them at the cap"), `test/html-scan.test.ts` ("never finds a rel=me the scripting-off parser does not",
+  "refuses the counterexample", "collects no rel=me after a noscript holding a comment, which it reads as raw text",
+  "collects no rel=me after a noscript holding", "collects no rel=me after a select start tag", "collects no rel=me
+  after an svg or math start tag the region rules refuse", "collects no rel=me hidden in a CDATA section Nokogiri reads
+  in an SVG title", "collects no rel=me inside a template", "refuses a rel=me inside a template whatever its context",
+  "refuses rel=me after a raw-text element after a table-structure tag in a template", "refuses rel=me after a
+  table-structure tag in a template", "latches rel=me after a <%s> in a template", "never finds a rel=me the
+  scripting-off parser does not, and returns its first first, after regions"), `test/html-rewriter-facts.test.ts` . A
+  rel=me candidate has the token "me" among all its rel tokens, ASCII case-insensitively, as Mastodon's
+  `NokogiriHandler.link_rel_include` downcases both; a rel past 2,048 decoded characters is not tokenized and no rel=me
+  at or after it is collected, so a later anchor never stands first where Mastodon finds an earlier one
   (`test/html-scan.test.ts` ("finds the token me past the first relTokens tokens of a rel", "collects no rel=me at or
-  after a rel past REL_CHARS")); `links[].rel` is lowercased for card extraction. Search resolution's HTML page
-  (NET-4) is a document fetch (NET-1), not this sink's, but its body is decoded as this sink decodes a page
-  (`readHtmlBody` in `src/platform/html-body.ts`: the same Content-Encodings and charset), read whole within 1 MiB, and
-  scanned by `scanAlternate` in `src/platform/html-scan.ts`, which returns one href of at most 2,048 decoded units
-  (and 8,192 as written): the first alternate `<link>` as Mastodon's `FetchResourceService#process_html` selects it,
-  and none at or after a `<noscript>`, `<select>`, `<template>`, `<table>`, `<svg>` or `<math>` start tag or a rel past
-  2,048 decoded units or 8,192 as written, or on a page with `<frameset>` bytes, where lol-html cannot place a `<link>`
-  as an HTML5 tree does. Its time witness is this sink's, through the resolve path: a 1 MiB page of `<link>` elements
-  none of which matches, with and without a refused context first, is read and scanned within the request's deadline
+  after a rel past REL_CHARS")); `links[].rel` is lowercased for card extraction. Search resolution's HTML page (NET-4)
+  is a document fetch (NET-1), not this sink's, but its body is decoded as this sink decodes a page (`readHtmlBody` in
+  `src/platform/html-body.ts`: the same Content-Encodings and charset), read whole within 1 MiB, and scanned by
+  `scanAlternate` in `src/platform/html-scan.ts`, which returns one href of at most 2,048 decoded units (and 8,192 as
+  written): the first alternate `<link>` as Mastodon's `FetchResourceService#process_html` selects it, and none at or
+  after a `<noscript>`, `<select>`, `<template>`, `<table>`, `<svg>` or `<math>` start tag or a rel past 2,048 decoded
+  units or 8,192 as written, or on a page with `<frameset>` bytes, where lol-html cannot place a `<link>` as an HTML5
+  tree does. Its time witness is this sink's, through the resolve path: a 1 MiB page of `<link>` elements none of which
+  matches, with and without a refused context first, is read and scanned within the request's deadline
   (`test/resolve-alternate.test.ts` ("reads and scans a 1 MiB page of <link> elements, %s, within the request's
-  deadline"); `test/resolve-extractor.test.ts` ("never takes an alternate other than the HTML5 tree's first", "takes
-  no alternate %s")). The DNS check does not pin the address
-  the request connects to: protection against DNS rebinding rests on production `deps.fetch` being the Worker's global
-  fetch, never a service binding, which NET-1 makes strictly public. Each caller's differences from Mastodon's parser
-  are listed in docs/mastodon-deviations.md. Local profile link verification (`src/federation/field-links.ts`) runs only
-  from the cron, one claimed account a round, within the budgets and deadlines RES-6 states; its scan collects rel=me
-  hrefs, the title and lang only, and its logs carry the failure kind, the skipped contexts and the hostname only; it
-  HEADs no rel=me when one came after a `<table>`, so it never HEADs another link than Mastodon's first. Its hops are
-  admitted as
-  status cards' are (below, `webHopRefused` before and after each DNS check, the GET's hops and the HEAD's alike); a
-  policy read that fails at either point leaves the value unchecked, checked again after the claim's hold, with no value
-  the claim checked. Its records and finish are writes fenced by the claim token, the credential epoch and availability,
-  so a suspension or the Store's maintenance during a round lets nothing be stamped; a request already under way for the
-  claimed account may still be sent (Mastodon does not fence it either). `test/field-links.test.ts`
-  ("refuses hosts and redirects the sink refuses before any request, and logs the host only", "never contacts a host
-  the domain policy refuses", "sends no HEAD when the first rel=me href is %s", "sends no HEAD when a rel=me came
-  after a table, whose first rel=me may not be Mastodon's", "logs the rel=me candidates skipped for their context on
-  %s, with no URL", "stamps nothing for an account suspended
-  during a GET, nor once it is unsuspended", "retries a round the Store refused during a GET once its hold ends",
-  "discards a late record and finish from an older claim", "starts no request and follows no redirect once
-  maintenance is entered during a DNS check", "leaves a value unchecked when a policy RPC fails %s the DNS check").
-  The same round serves remote accounts' fields (`src/domain/remote-field-links.ts`) after local accounts: up to 4
-  hrefs a remote actor's document chose (attacker-chosen URLs, under the same sink, budgets and hop admission), checked
-  against the account's profile URL or actor id, and the round's User-Agent names the instance's origin. Their records
-  and finish are writes fenced by the claim token, an open claim, the row's generation (drawn fresh on every insert and
-  bumped by every change of the links or the link back, so a claim made before an actor update, a deletion or a
-  recreation records nothing) and availability now (R1: suspension, deletion and domain coverage), so a suspension
-  needs no write of its own (`test/remote-field-link-rounds.test.ts` ("refuses an old claim’s record and finish once
-  the candidates were removed and the row recreated", "records nothing after %s during a GET, and stops the round",
-  "leaves a value whose policy read failed unchecked, and checks it after the hold")).
-  Status cards (`src/federation/link-cards.ts`, R43) also run only from the cron, at most 6 claims a round, 3 at a time,
-  each in at most two GET chains (the page then the oEmbed endpoint it declares, or a host's cached endpoint then the
-  page),
-  within the budgets and deadlines RES-6 states. A claim's URL that the sink's rules refuse (a port, a literal IP, a
-  local name) is no card before any network or cache step. An endpoint is fetched by the sink's JSON mode
-  (`fetchWebJson`: the same hops, redirects, deadline and ceilings, only the User-Agent sent, a 200 of any content type
-  read whole within 64 KiB after decoding and refused past it unparsed, fatal UTF-8, `JSON.parse` and the JSON caps of
-  RES-2); a discovered endpoint is resolved against the page, upgraded from http to https, and not tried when the
-  sink's URL rules refuse it; a cached template is expanded only when its length, computed before it is built, is
-  within 2,048 bytes and the result passes the same rules, before any policy or DNS step
-  (`src/federation/card-oembed.ts`). Every hop's domain policy is `webHopRefused`, a Store write, which the Store
-  refuses in any maintenance (read-only included) and during a dump or import: the sink reads it before each DNS check,
-  and the round's `checkHost` again after it, so no redirect, DNS check or request starts once maintenance is entered. A
-  policy read that fails at either point marks the claim, which is released unattempted, while a host the policy
-  refuses is no card. Its scan collects the metas, the `<link>` elements, the JSON-LD scripts, the first title and lang
-  only (632,896 UTF-16 code units at most), the request carries `Accept-Language: en, *;q=0.5`, and its logs carry the
-  failure kind and reason, the chain and the hostname only. Its records are writes fenced by the claim token, the row's
-  generation (a reset draws a new one), an open claim, a pending row and the status's eligibility now
-  (`cardEligibleSql`, R43), so an edit, a delete, a hide or a suspension still in force at the record lets nothing be
-  attached (one lifted within the round is an accepted risk). A page's `fediverse:creator` is judged at the record
+  deadline"); `test/resolve-extractor.test.ts` ("never takes an alternate other than the HTML5 tree's first", "takes no
+  alternate %s")). The DNS check does not pin the address the request connects to: protection against DNS rebinding
+  rests on production `deps.fetch` being the Worker's global fetch, never a service binding, which NET-1 makes strictly
+  public. Each caller's differences from Mastodon's parser are listed in docs/mastodon-deviations.md. Local profile link
+  verification (`src/federation/field-links.ts`) runs only from the cron, one claimed account a round, within the
+  budgets and deadlines RES-6 states; its scan collects rel=me hrefs, the title and lang only, and its logs carry the
+  failure kind, the skipped contexts and the hostname only; it HEADs no rel=me when one came after a `<table>`, so it
+  never HEADs another link than Mastodon's first. Its hops are admitted as status cards' are (below, `webHopRefused`
+  before and after each DNS check, the GET's hops and the HEAD's alike); a policy read that fails at either point leaves
+  the value unchecked, checked again after the claim's hold, with no value the claim checked. Its records and finish are
+  writes fenced by the claim token, the credential epoch and availability, so a suspension or the Store's maintenance
+  during a round lets nothing be stamped; a request already under way for the claimed account may still be sent
+  (Mastodon does not fence it either). `test/field-links.test.ts` ("refuses hosts and redirects the sink refuses before
+  any request, and logs the host only", "never contacts a host the domain policy refuses", "sends no HEAD when the first
+  rel=me href is %s", "sends no HEAD when a rel=me came after a table, whose first rel=me may not be Mastodon's", "logs
+  the rel=me candidates skipped for their context on %s, with no URL", "stamps nothing for an account suspended during a
+  GET, nor once it is unsuspended", "retries a round the Store refused during a GET once its hold ends", "discards a
+  late record and finish from an older claim", "starts no request and follows no redirect once maintenance is entered
+  during a DNS check", "leaves a value unchecked when a policy RPC fails %s the DNS check"). The same round serves
+  remote accounts' fields (`src/domain/remote-field-links.ts`) after local accounts: up to 4 hrefs a remote actor's
+  document chose (attacker-chosen URLs, under the same sink, budgets and hop admission), checked against the account's
+  profile URL or actor id, and the round's User-Agent names the instance's origin. Their records and finish are writes
+  fenced by the claim token, an open claim, the row's generation (drawn fresh on every insert and bumped by every change
+  of the links or the link back, so a claim made before an actor update, a deletion or a recreation records nothing) and
+  availability now (R1: suspension, deletion and domain coverage), so a suspension needs no write of its own
+  (`test/remote-field-link-rounds.test.ts` ("refuses an old claim’s record and finish once the candidates were removed
+  and the row recreated", "records nothing after %s during a GET, and stops the round", "leaves a value whose policy
+  read failed unchecked, and checks it after the hold")). Status cards (`src/federation/link-cards.ts`, R43) also run
+  only from the cron, at most 6 claims a round, 3 at a time, each in at most two GET chains (the page then the oEmbed
+  endpoint it declares, or a host's cached endpoint then the page), within the budgets and deadlines RES-6 states. A
+  claim's URL that the sink's rules refuse (a port, a literal IP, a local name) is no card before any network or cache
+  step. An endpoint is fetched by the sink's JSON mode (`fetchWebJson`: the same hops, redirects, deadline and ceilings,
+  only the User-Agent sent, a 200 of any content type read whole within 64 KiB after decoding and refused past it
+  unparsed, fatal UTF-8, `JSON.parse` and the JSON caps of RES-2); a discovered endpoint is resolved against the page,
+  upgraded from http to https, and not tried when the sink's URL rules refuse it; a cached template is expanded only
+  when its length, computed before it is built, is within 2,048 bytes and the result passes the same rules, before any
+  policy or DNS step (`src/federation/card-oembed.ts`). Every hop's domain policy is `webHopRefused`, a Store write,
+  which the Store refuses in any maintenance (read-only included) and during a dump or import: the sink reads it before
+  each DNS check, and the round's `checkHost` again after it, so no redirect, DNS check or request starts once
+  maintenance is entered. A policy read that fails at either point marks the claim, which is released unattempted, while
+  a host the policy refuses is no card. Its scan collects the metas, the `<link>` elements, the JSON-LD scripts, the
+  first title and lang only (632,896 UTF-16 code units at most), the request carries `Accept-Language: en, *;q=0.5`, and
+  its logs carry the failure kind and reason, the chain and the hostname only. Its records are writes fenced by the
+  claim token, the row's generation (a reset draws a new one), an open claim, a pending row and the status's eligibility
+  now (`cardEligibleSql`, R43), so an edit, a delete, a hide or a suspension still in force at the record lets nothing
+  be attached (one lifted within the round is an accepted risk). A page's `fediverse:creator` is judged at the record
   against a local account only, with no request (`unverifiedAuthor` in `src/domain/link-cards.ts`: one seek of the
   account by name, its attribution domains read within `ATTRIBUTION_DOMAINS_BYTES`, at most 127 variants of a final
   URL's host within 253 bytes); a name of another server, or of the instance by another spelling, names no account.
   `test/link-card-rounds.test.ts` ("records the local account a page names and does not credit, judged by the final
   URL's host", "reads one account row, its domains within ATTRIBUTION_DOMAINS_BYTES, with every input at its cap"),
   `test/link-cards.test.ts` ("reads a creator as ResolveAccountService does up to its direct-local resolution, and
-  fetches nothing"). `test/link-card-rounds.test.ts` ("gives
-  no card for a blank title, a failed fetch or a refused URL, without retrying", "drops the record of a claim whose
-  status was edited or deleted during the fetch", "drops the record of a status suspended during the fetch", "starts no
-  fetch and follows no redirect once maintenance is entered during a DNS check", "releases a claim unattempted when a
-  policy RPC fails %s the DNS check", "gives no card for a host the domain policy refuses, before or after redirects",
-  "discards a late record of an older claim", "starts no endpoint request once maintenance is entered during chain
-  2's DNS check", "releases a claim unattempted when a policy RPC of chain 2 fails %s its DNS check", "upgrades an http
-  endpoint to https, and tries none of another scheme or one the sink refuses", "refuses a claim URL the sink refuses
-  before any network or cache work"), `test/web-page.test.ts` ("NET-3: parses a 200 of any content type,
-  sending only the User-Agent", "NET-3: reads the whole body within WEB_JSON_BODY_LIMIT bytes and refuses one byte
-  more unparsed", "NET-3: shares the hop rules"), `test/card-oembed.test.ts` ("computes the expansion length before
-  building it"). The third caller, card images (`src/federation/card-images.ts`), runs only from the cron, at most 3
-  claims a round, one at a time: the sink's image mode (`fetchWebImage`: the same hops, redirects, deadline and
-  ceilings, only the User-Agent sent, a final 200 of any content type, a body below 8 MiB read into one buffer without a
-  copy and refused at the first byte past it), a source the sink's rules refuse being no image before any network step,
-  every hop admitted by `webHopRefused` as above, and the bytes judged by their signature (JPEG, PNG, GIF or WebP)
-  before the Images binding reads them. Kopje decodes no image in the Worker: the blurhash's pixels are a second Images
-  output of the same input and transformation as raw RGBA, read within 4 × w × h bytes of the checked WebP's size,
-  refused while read past it and at any other length. A local upload's blurhash is read the same way, from the RGBA
-  output of its preview's input and transformation within 4 × w × h of the checked preview (at most
-  `PREVIEW_RGBA_LIMIT`, 1,638,400 bytes; `processImage` in `src/platform/images.ts`, `test/images-codec.test.ts`
-  ("processImage, the preview blurhash")). That output and every read of it are given up `RGBA_CALL_MS` (5 seconds)
-  after it starts, or a minute before the upload's writer deadline (`UPLOAD_SAVE_RESERVE_MS`), whichever is first, and
-  not started with less than `RGBA_MIN_CALL_MS` left, so it delays the upload's save (or a rebuilt row's record) by at
-  most `RGBA_CALL_MS`; a failure or a give-up keeps the upload without a blurhash. This is the bound, not a promise that
-  the upload never fails: a save that misses the writer deadline still answers 422. _Enforced (main):_
-  `test/web-page.test.ts` ("NET-3: reads a 200 of any content type within maxBytes", "NET-3: keeps a body of exactly
-  maxBytes and refuses one byte more", "NET-3: shares the hop rules, the status rule"), `test/card-image-rounds.test.ts`
-  ("refuses a source the sink refuses", "a policy RPC failure leaves the claim unattempted",
-  "follows no redirect and starts no request once maintenance is entered during a held DNS check"),
-  `test/card-image-process.test.ts` ("the RGBA output is of the same input and transformation as the WebP, read at
-  its header size", "encodeRgba refuses a size past its limit or empty before any call", "reads the RGBA within 4 × w ×
-  h bytes, refusing one more while it is read"); the package check at the repository root refuses a bundle that carries
-  a wasm module. Remote media: the sink, _Enforced (main):_ `fetchRemoteFile` in
-  `src/federation/remote-file.ts`, over the sink's media mode (`fetchWebMedia` and `streamWebMedia` in
-  `src/federation/web-page.ts`). A URL the sink's rules refuse, or one on the instance's own host, fails before any
-  network step; every hop is admitted by `webHopRefused` before and after its DNS check as above, the own host refused
-  at every hop as a blocked host; the request is unsigned, carries only the User-Agent
-  `Kopje/<version> (+https://<domain>/)` (and `accept-encoding: identity` when streamed) and has redirect `manual`; the
-  whole call, the reading of a returned stream included, ends at the file's deadline, at most `WEB_MEDIA_TIMEOUT_MS`
-  (30 s), and the hops' hosts are returned on success only. An image is read whole within its kind's cap (avatars,
-  headers and thumbnails below 2 MiB, emoji below 256 KiB, attachment images below 16 MiB), counted after workerd's
-  Content-Encoding decoding and refused at the first byte past it, then judged without decoding a pixel
+  fetches nothing"). `test/link-card-rounds.test.ts` ("gives no card for a blank title, a failed fetch or a refused URL,
+  without retrying", "drops the record of a claim whose status was edited or deleted during the fetch", "drops the
+  record of a status suspended during the fetch", "starts no fetch and follows no redirect once maintenance is entered
+  during a DNS check", "releases a claim unattempted when a policy RPC fails %s the DNS check", "gives no card for a
+  host the domain policy refuses, before or after redirects", "discards a late record of an older claim", "starts no
+  endpoint request once maintenance is entered during chain 2's DNS check", "releases a claim unattempted when a policy
+  RPC of chain 2 fails %s its DNS check", "upgrades an http endpoint to https, and tries none of another scheme or one
+  the sink refuses", "refuses a claim URL the sink refuses before any network or cache work"), `test/web-page.test.ts`
+  ("NET-3: parses a 200 of any content type, sending only the User-Agent", "NET-3: reads the whole body within
+  WEB_JSON_BODY_LIMIT bytes and refuses one byte more unparsed", "NET-3: shares the hop rules"),
+  `test/card-oembed.test.ts` ("computes the expansion length before building it"). The third caller, card images
+  (`src/federation/card-images.ts`), runs only from the cron, at most 3 claims a round, one at a time: the sink's image
+  mode (`fetchWebImage`: the same hops, redirects, deadline and ceilings, only the User-Agent sent, a final 200 of any
+  content type, a body below 8 MiB read into one buffer without a copy and refused at the first byte past it), a source
+  the sink's rules refuse being no image before any network step, every hop admitted by `webHopRefused` as above, and
+  the bytes judged by their signature (JPEG, PNG, GIF or WebP) before the Images binding reads them. Kopje decodes no
+  image in the Worker: the blurhash's pixels are a second Images output of the same input and transformation as raw
+  RGBA, read within 4 × w × h bytes of the checked WebP's size, refused while read past it and at any other length. A
+  local upload's blurhash is read the same way, from the RGBA output of its preview's input and transformation within 4
+  × w × h of the checked preview (at most `PREVIEW_RGBA_LIMIT`, 1,638,400 bytes; `processImage` in
+  `src/platform/images.ts`, `test/images-codec.test.ts` ("processImage, the preview blurhash")). That output and every
+  read of it are given up `RGBA_CALL_MS` (5 seconds) after it starts, or a minute before the upload's writer deadline
+  (`UPLOAD_SAVE_RESERVE_MS`), whichever is first, and not started with less than `RGBA_MIN_CALL_MS` left, so it delays
+  the upload's save (or a rebuilt row's record) by at most `RGBA_CALL_MS`; a failure or a give-up keeps the upload
+  without a blurhash. This is the bound, not a promise that the upload never fails: a save that misses the writer
+  deadline still answers 422. _Enforced (main):_ `test/web-page.test.ts` ("NET-3: reads a 200 of any content type within
+  maxBytes", "NET-3: keeps a body of exactly maxBytes and refuses one byte more", "NET-3: shares the hop rules, the
+  status rule"), `test/card-image-rounds.test.ts` ("refuses a source the sink refuses", "a policy RPC failure leaves the
+  claim unattempted", "follows no redirect and starts no request once maintenance is entered during a held DNS check"),
+  `test/card-image-process.test.ts` ("the RGBA output is of the same input and transformation as the WebP, read at its
+  header size", "encodeRgba refuses a size past its limit or empty before any call", "reads the RGBA within 4 × w × h
+  bytes, refusing one more while it is read"); the package check at the repository root refuses a bundle that carries a
+  wasm module. Remote media: the sink, _Enforced (main):_ `fetchRemoteFile` in `src/federation/remote-file.ts`, over the
+  sink's media mode (`fetchWebMedia` and `streamWebMedia` in `src/federation/web-page.ts`). A URL the sink's rules
+  refuse, or one on the instance's own host, fails before any network step; every hop is admitted by `webHopRefused`
+  before and after its DNS check as above, the own host refused at every hop as a blocked host; the request is unsigned,
+  carries only the User-Agent `Kopje/<version> (+https://<domain>/)` (and `accept-encoding: identity` when streamed) and
+  has redirect `manual`; the whole call, the reading of a returned stream included, ends at the file's deadline, at most
+  `WEB_MEDIA_TIMEOUT_MS` (30 s), and the hops' hosts are returned on success only. An image is read whole within its
+  kind's cap (avatars, headers and thumbnails below 2 MiB, emoji below 256 KiB, attachment images below 16 MiB), counted
+  after workerd's Content-Encoding decoding and refused at the first byte past it, then judged without decoding a pixel
   (`src/platform/remote-media-bytes.ts`): its type by its signature (the remote Content-Type is never read), a walk of
   its whole container (a JPEG's scans up to EOI), at most 16,777,216 pixels as its headers state them, a non-identity
   orientation refused, its metadata stripped in place and the output checked again; a still of an animated one is
@@ -3015,56 +2688,55 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   failure names a closed kind and the hostname only. `test/remote-file.test.ts` ("NET-3: refuses a URL the sink or the
   own-host rule refuses before any network step", "NET-3: admits every hop before and after its DNS check, follows at
   most 3 redirects, never lets fetch follow", "NET-3: refuses the own host on a redirect as a blocked host", "NET-3: a
-  host the policy refuses, before or after its DNS check, is blocked and never requested", "NET-3: cancels a body at
-  its kind cap", "NET-3: ends at the file deadline, a stalled DNS check or body included", "NET-3: a returned stream
-  errors at the file deadline while its consumer is still reading", "classifies failures as permanent or transient,
-  each with the host only", "refuses a stream without a length, past the cap or encoded, before reading it", "refuses
-  Ogg, a category mismatch and an image from the prefix, cancelling the rest unread", "stores a streamed file whole in
-  R2, and nothing of a short or long one"), `test/web-page.test.ts` ("NET-3: reads a 200 whole within maxBytes and
-  returns every hop host, sending only the User-Agent", "NET-3: allows the whole call WEB_MEDIA_TIMEOUT_MS", "NET-3:
-  streams exactly the declared length after its prefix, asking for identity", "NET-3: the streamed mode refuses",
-  "NET-3: a streamed body shorter or longer than its length errors", "NET-3: a returned stream errors at the deadline
-  while its consumer is still reading"), `test/web-page-encoding.test.ts` ("NET-3: the streamed mode asks for identity
-  and gets it from an origin that negotiates", "NET-3: the streamed mode refuses an origin that answers gzip although
-  identity was asked for"), `test/remote-media-bytes.test.ts` ("accepts every image type with its real structure",
-  "strips APP1, APP13 and COM between scans and after the last scan, and data after EOI", "refuses orientation",
-  "refuses an AVIF with a non-identity irot or any imir", "refuses an image past the pixel limit", "recognizes video
-  and audio by their containers", "refuses Ogg whatever it carries", "never reads out of bounds or throws on
-  truncated or mutated files"), `test/image-still.test.ts` ("makes none past the still cap", "handles a hostile 16
-  MiB GIF in linear time"). Remote avatars, headers, custom emoji and attachments: _Enforced (main):_ only the cron's
-  round fetches them, through this sink alone (`remoteMediaRound` in `src/federation/remote-media.ts`, the Store's part
-  in `src/domain/remote-media.ts`). A slot is claimed only while it is eligible (`slotEligibleSql`: an avatar or header
-  of a stored remote account that is available, whose current URL is the slot's byte for byte; a custom emoji of the
-  domain whose snapshot named it, keyed by that domain and its URL, the domain covered by no block; an attachment's
-  file or icon of a remote attachment row whose current URL is the slot's byte for byte (and, for the file, whose type
-  gives the slot's category), of an available author, whose status is not withdrawn and has no delete job waiting,
-  that arrived within `MEDIA_CACHE_RETENTION_DAYS`; any of them on a host no domain block covers), and its admission
-  before each put and its record are fenced by the claim, the slot's generation, the token reserved for it and that
-  eligibility again, with no recorded redirect host covered by a block. A round has one deadline (240 s): its
-  maintenance first (45 s), then at most 30 files (24 in lane 0, three at a time; 6 attachment files in lane 1, one at
-  a time, beside them), each started only when its 30 s fits before 220 s, then the records; every external operation
-  starts only when its own budget fits what is left of its allocation. A streamed video or audio file is admitted, then
-  put to R2 as it is read, exactly its declared length, under the file's deadline; its body is cancelled when it is not
-  admitted. `test/remote-media.test.ts` ("fetches, verifies and puts a still profile image, and an animated one with its
-  still", "fails a file the sink or the verification refuses, recording each failure", "records nothing for a claim
-  whose URL changed, whose account was suspended or blocked, or an older claim", "records nothing for a redirect host
-  the domain policy covers, nor for another category", "records nothing once the reservation expired, nor for another
-  generation of the same claim"), `test/remote-media-rounds.test.ts` ("makes the derived own Store calls and puts
-  through a full round of files with stills", "starts no request once maintenance is entered during a held DNS check",
-  "starts no operation whose budget does not fit what is left of its allocation").
-  Emoji: `test/remote-emoji.test.ts` ("enqueue the emoji of a stored Note, a newer Update and an Update(Person)",
-  "keeps one slot a domain and url, in either arrival order, and a block of one domain retires only its own",
-  "enqueues nothing for a local or unset domain, a covered host or a URL the fetch refuses", "stores an emoji with its
-  still, and fails a JPEG one for good"). Attachments: `test/remote-attachments.test.ts` ("enqueues each attachment’s
-  file in lane 1 by its category and its icon in lane 0", "resets the file of an attachment whose type changes at the
-  same URL", "claims no file of an attachment whose status is hidden or has a delete job waiting", "stores a streamed
-  video just under 40 MiB whole, exactly its length, and charges it", "cancels a streamed body its admission refuses,
-  putting nothing", "gives up a streamed put at the file deadline, keeps the call outstanding, and dooms what lands
-  late", "reads one attachment file at a time while profile images go on beside it").
-  Kopje fetches nothing for local emoji; peers fetch `/media/…` and `/emojis/:id`.
-  The media processor's container is no sink: it starts with `enableInternet: false` and Kopje sets no outbound handler,
-  so R9 reaches nothing (MEDIA-8). `test/media-processor.test.ts`, `test/media-processor-steps.test.ts` ("the
-  uninterrupted run completes, releases the slot and clears the storage (H2's control)").
+  host the policy refuses, before or after its DNS check, is blocked and never requested", "NET-3: cancels a body at its
+  kind cap", "NET-3: ends at the file deadline, a stalled DNS check or body included", "NET-3: a returned stream errors
+  at the file deadline while its consumer is still reading", "classifies failures as permanent or transient, each with
+  the host only", "refuses a stream without a length, past the cap or encoded, before reading it", "refuses Ogg, a
+  category mismatch and an image from the prefix, cancelling the rest unread", "stores a streamed file whole in R2, and
+  nothing of a short or long one"), `test/web-page.test.ts` ("NET-3: reads a 200 whole within maxBytes and returns every
+  hop host, sending only the User-Agent", "NET-3: allows the whole call WEB_MEDIA_TIMEOUT_MS", "NET-3: streams exactly
+  the declared length after its prefix, asking for identity", "NET-3: the streamed mode refuses", "NET-3: a streamed
+  body shorter or longer than its length errors", "NET-3: a returned stream errors at the deadline while its consumer is
+  still reading"), `test/web-page-encoding.test.ts` ("NET-3: the streamed mode asks for identity and gets it from an
+  origin that negotiates", "NET-3: the streamed mode refuses an origin that answers gzip although identity was asked
+  for"), `test/remote-media-bytes.test.ts` ("accepts every image type with its real structure", "strips APP1, APP13 and
+  COM between scans and after the last scan, and data after EOI", "refuses orientation", "refuses an AVIF with a
+  non-identity irot or any imir", "refuses an image past the pixel limit", "recognizes video and audio by their
+  containers", "refuses Ogg whatever it carries", "never reads out of bounds or throws on truncated or mutated files"),
+  `test/image-still.test.ts` ("makes none past the still cap", "handles a hostile 16 MiB GIF in linear time"). Remote
+  avatars, headers, custom emoji and attachments: _Enforced (main):_ only the cron's round fetches them, through this
+  sink alone (`remoteMediaRound` in `src/federation/remote-media.ts`, the Store's part in `src/domain/remote-media.ts`).
+  A slot is claimed only while it is eligible (`slotEligibleSql`: an avatar or header of a stored remote account that is
+  available, whose current URL is the slot's byte for byte; a custom emoji of the domain whose snapshot named it, keyed
+  by that domain and its URL, the domain covered by no block; an attachment's file or icon of a remote attachment row
+  whose current URL is the slot's byte for byte (and, for the file, whose type gives the slot's category), of an
+  available author, whose status is not withdrawn and has no delete job waiting, that arrived within
+  `MEDIA_CACHE_RETENTION_DAYS`; any of them on a host no domain block covers), and its admission before each put and its
+  record are fenced by the claim, the slot's generation, the token reserved for it and that eligibility again, with no
+  recorded redirect host covered by a block. A round has one deadline (240 s): its maintenance first (45 s), then at
+  most 30 files (24 in lane 0, three at a time; 6 attachment files in lane 1, one at a time, beside them), each started
+  only when its 30 s fits before 220 s, then the records; every external operation starts only when its own budget fits
+  what is left of its allocation. A streamed video or audio file is admitted, then put to R2 as it is read, exactly its
+  declared length, under the file's deadline; its body is cancelled when it is not admitted. `test/remote-media.test.ts`
+  ("fetches, verifies and puts a still profile image, and an animated one with its still", "fails a file the sink or the
+  verification refuses, recording each failure", "records nothing for a claim whose URL changed, whose account was
+  suspended or blocked, or an older claim", "records nothing for a redirect host the domain policy covers, nor for
+  another category", "records nothing once the reservation expired, nor for another generation of the same claim"),
+  `test/remote-media-rounds.test.ts` ("makes the derived own Store calls and puts through a full round of files with
+  stills", "starts no request once maintenance is entered during a held DNS check", "starts no operation whose budget
+  does not fit what is left of its allocation"). Emoji: `test/remote-emoji.test.ts` ("enqueue the emoji of a stored
+  Note, a newer Update and an Update(Person)", "keeps one slot a domain and url, in either arrival order, and a block of
+  one domain retires only its own", "enqueues nothing for a local or unset domain, a covered host or a URL the fetch
+  refuses", "stores an emoji with its still, and fails a JPEG one for good"). Attachments:
+  `test/remote-attachments.test.ts` ("enqueues each attachment’s file in lane 1 by its category and its icon in lane 0",
+  "resets the file of an attachment whose type changes at the same URL", "claims no file of an attachment whose status
+  is hidden or has a delete job waiting", "stores a streamed video just under 40 MiB whole, exactly its length, and
+  charges it", "cancels a streamed body its admission refuses, putting nothing", "gives up a streamed put at the file
+  deadline, keeps the call outstanding, and dooms what lands late", "reads one attachment file at a time while profile
+  images go on beside it"). Kopje fetches nothing for local emoji; peers fetch `/media/…` and `/emojis/:id`. The media
+  processor's container is no sink: it starts with `enableInternet: false` and Kopje sets no outbound handler, so R9
+  reaches nothing (MEDIA-8). `test/media-processor.test.ts`, `test/media-processor-steps.test.ts` ("the uninterrupted
+  run completes, releases the slot and clears the storage (H2's control)").
 - **NET-4: signed fetches stay with their signer.** A document fetched with a signature is cached under a key that
   includes the signing key id and is never served to another key or to the unsigned path. The RFC 9421 retry of a
   signed fetch answered 400 or 401 (NET-1) signs with the same key, so its document is cached under the same key id.
@@ -3153,59 +2825,54 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   them, never with the document from before the suspension, until a live request keeps the redacted one. A NodeInfo
   document is rendered from the request's one Store read (`apNodeInfo` in `src/domain/federation-reads.ts`), the domain
   and the usage of one transaction. _Enforced (main):_ `src/domain/snapshot.ts`, `src/domain/federation-reads.ts`,
-  `src/federation/routes.ts`; `test/snapshot.test.ts` ("snapshots of a suspended actor"; "a NodeInfo saved after UTC
-  midnight", its post history read once).
+  `src/federation/routes.ts`; `test/snapshot.test.ts` ("snapshots of a suspended actor", "a NodeInfo saved after UTC
+  midnight") .
 
 ### Content (HTML)
 
 - **HTML-1: remote HTML is sanitized by allowlist.** Tags, attributes and URL schemes are allowlisted by a maintained
   sanitizer (or custom code that passes the vector suites below). Sanitized HTML enters only rich-content sinks
-  (`content`, `note`, field values) and is not escaped a second time. _Enforced (main)_ for bios:
-  `sanitizeRemoteHtml` in `src/security/html.ts` (sanitize-html with Mastodon's `MASTODON_STRICT` allowlist, styles
-  never allowed and postcss stubbed out); `test/html.test.ts`. _Enforced (main)_ for status content (sanitized once by
-  the Worker before it is stored, the converted text of an Article or Page included) and profile field values (read from
-  the stored actor document and sanitized when presented, at most 16 fields): the same `sanitizeRemoteHtml`;
+  (`content`, `note`, field values) and is not escaped a second time. _Enforced (main)_ for bios: `sanitizeRemoteHtml`
+  in `src/security/html.ts` (sanitize-html with Mastodon's `MASTODON_STRICT` allowlist, styles never allowed and postcss
+  stubbed out); `test/html.test.ts`. _Enforced (main)_ for status content (sanitized once by the Worker before it is
+  stored, the converted text of an Article or Page included) and profile field values (read from the stored actor
+  document and sanitized when presented, at most 16 fields): the same `sanitizeRemoteHtml`;
   `test/inbox-statuses.test.ts` ("sanitizes content by allowlist with http(s) links only", "shows PropertyValue fields
-  with sanitized values").
-  As `MASTODON_STRICT` does (`mastodon#39114`), every kept element keeps its `lang`, any value, an empty one included,
-  and a heading's goes on the `strong` it becomes. The sanitizer writes it double-quoted and escaped, the `br` and
-  heading rewrites included; it has no bound of its own beyond the output's (RES-1, RES-2). _Enforced (main):_
-  `test/html.test.ts` ("keeps a hostile lang as one attribute of one %s", "keeps lang on every kept element"),
-  `test/inbox-statuses.test.ts` ("keeps it in a status’s content, a bio and a field value"), `test/web-pages.test.ts`
-  ("keeps the lang of stored HTML at the sink").
-  The web UI sanitizes again at the sink: bios, status content and field values reach a page only as the sanitizer's
-  output (`SafeHtml` in `src/web/safe-html.ts`), whatever the Store holds. That pass cuts its input at
-  `STORED_HTML_LIMIT` (`src/security/html.ts`: 131,072 UTF-16 code units, the largest stored bound of status content,
-  bios and presented field values), not at the raw cap: sanitizing lengthens its input (`"` in an attribute value
-  becomes `&quot;`), and a cut inside an attribute would drop the element and everything after it.
-  _Enforced (main):_ `test/web-pages.test.ts` ("sanitizes stored HTML at the sink and drops non-http links", "shows
-  stored HTML that sanitizing lengthened past the raw cap"), `test/html.test.ts` ("keeps a stored value whose %s
-  sanitizing lengthened past the raw cap", "cuts at a bound that admits every stored value"). Only `Rich`
-  (`src/web/components/basics.tsx`) sets `dangerouslySetInnerHTML`, only `src/web/safe-html.ts` casts to `SafeHtml`,
-  only the doctype (`src/web/components/html.tsx`) uses `hono/html`, and a route hands Hono's `c.html` only JSX, never
-  a string:
-  _Enforced (main):_ `test-node/raw-html.test.ts`.
-  Custom emoji in that HTML are added in the same pass (`sanitizedWithEmoji`): sanitize-html hands each run of text it
-  keeps, already escaped, to a filter whose output it writes unescaped, and the filter keeps the text as given and adds
-  only an image whose attributes it escapes, for a shortcode within `EMOJI_SHORTCODE` and a url that passes the
-  stored bounds again at the sink; attribute values and dropped elements never reach it. In names, warnings, field
-  names and poll choices, which are text, an emoji is an element hono/jsx escapes. _Enforced (main):_
-  `src/security/html.ts` (`sanitizeStoredHtmlFiltered`), `src/web/view/emoji.ts`; `test/web-emoji.test.ts` ("gets
-  each run of text escaped and writes what it returns unescaped", "are refused at the sink for a shortcode or url the
-  stored bounds would refuse").
-  The operator's documents (the extended description, the privacy policy and the terms of service) are stored as the
-  admin wrote them or the cutover converted them and sanitized once per sink by `sanitizeDocumentHtml`, the same
-  allowlist with h2 to h4 kept as headings, without attributes (`lang` included; the other elements keep it)
-  ([mastodon-deviations.md](mastodon-deviations.md), Instance and apps): in the Store for the API (`instanceDocument`
-  in `src/domain/instance.ts`), at the page for the web (`webDocument`, then `SafeHtml`). A link that is not absolute
+  with sanitized values"). As `MASTODON_STRICT` does (`mastodon#39114`), every kept element keeps its `lang`, any value,
+  an empty one included, and a heading's goes on the `strong` it becomes. The sanitizer writes it double-quoted and
+  escaped, the `br` and heading rewrites included; it has no bound of its own beyond the output's (RES-1, RES-2).
+  _Enforced (main):_ `test/html.test.ts` ("keeps a hostile lang as one attribute of one %s", "keeps lang on every kept
+  element"), `test/inbox-statuses.test.ts` ("keeps it in a status’s content, a bio and a field value"),
+  `test/web-pages.test.ts` ("keeps the lang of stored HTML at the sink"). The web UI sanitizes again at the sink: bios,
+  status content and field values reach a page only as the sanitizer's output (`SafeHtml` in `src/web/safe-html.ts`),
+  whatever the Store holds. That pass cuts its input at `STORED_HTML_LIMIT` (`src/security/html.ts`: 131,072 UTF-16 code
+  units, the largest stored bound of status content, bios and presented field values), not at the raw cap: sanitizing
+  lengthens its input (`"` in an attribute value becomes `&quot;`), and a cut inside an attribute would drop the element
+  and everything after it. _Enforced (main):_ `test/web-pages.test.ts` ("sanitizes stored HTML at the sink and drops
+  non-http links", "shows stored HTML that sanitizing lengthened past the raw cap"), `test/html.test.ts` ("keeps a
+  stored value whose %s sanitizing lengthened past the raw cap", "cuts at a bound that admits every stored value"). Only
+  `Rich` (`src/web/components/basics.tsx`) sets `dangerouslySetInnerHTML`, only `src/web/safe-html.ts` casts to
+  `SafeHtml`, only the doctype (`src/web/components/html.tsx`) uses `hono/html`, and a route hands Hono's `c.html` only
+  JSX, never a string: _Enforced (main):_ `test-node/raw-html.test.ts`. Custom emoji in that HTML are added in the same
+  pass (`sanitizedWithEmoji`): sanitize-html hands each run of text it keeps, already escaped, to a filter whose output
+  it writes unescaped, and the filter keeps the text as given and adds only an image whose attributes it escapes, for a
+  shortcode within `EMOJI_SHORTCODE` and a url that passes the stored bounds again at the sink; attribute values and
+  dropped elements never reach it. In names, warnings, field names and poll choices, which are text, an emoji is an
+  element hono/jsx escapes. _Enforced (main):_ `src/security/html.ts` (`sanitizeStoredHtmlFiltered`),
+  `src/web/view/emoji.ts`; `test/web-emoji.test.ts` ("gets each run of text escaped and writes what it returns
+  unescaped", "are refused at the sink for a shortcode or url the stored bounds would refuse"). The operator's documents
+  (the extended description, the privacy policy and the terms of service) are stored as the admin wrote them or the
+  cutover converted them and sanitized once per sink by `sanitizeDocumentHtml`, the same allowlist with h2 to h4 kept as
+  headings, without attributes (`lang` included; the other elements keep it)
+  ([mastodon-deviations.md](mastodon-deviations.md), Instance and apps): in the Store for the API (`instanceDocument` in
+  `src/domain/instance.ts`), at the page for the web (`webDocument`, then `SafeHtml`). A link that is not absolute
   http(s) loses its href and stays as text (HTML-3). At most 50,000 UTF-8 bytes each (RES-2, the instance's public
-  settings), so the sanitizer's raw cap never cuts one, however sanitizing lengthens it.
-  _Enforced (main):_ `test/html.test.ts` (the vector suites through it too, "keeps headings as h2 to h4, without
-  attributes, under the page’s own h1", "keeps lang on its other elements and none on its headings"),
-  `test/instance-reads.test.ts` ("keeps a document’s headings in the API, as the
-  pages show them", "serves the privacy policy sanitized", "keeps the end of a document that sanitizing lengthens past
-  the raw cap"), `test/web-pages.test.ts` ("serve the privacy policy and
-  the terms of service as stored, sanitized at the sink", "shows the extended description sanitized at the sink").
+  settings), so the sanitizer's raw cap never cuts one, however sanitizing lengthens it. _Enforced (main):_
+  `test/html.test.ts` ("keeps headings as h2 to h4, without attributes, under the page’s own h1", "keeps lang on its
+  other elements and none on its headings") , `test/instance-reads.test.ts` ("keeps a document’s headings in the API, as
+  the pages show them", "serves the privacy policy sanitized", "keeps the end of a document that sanitizing lengthens
+  past the raw cap"), `test/web-pages.test.ts` ("serve the privacy policy and the terms of service as stored, sanitized
+  at the sink", "shows the extended description sanitized at the sink").
 - **HTML-2: local text becomes HTML only by escaping and linking.** Status text and bios are escaped, then absolute
   http(s) URLs, known mentions and hashtags are linked. Display names stay plain strings. _Enforced (main)_ for bios:
   `src/domain/plain-text.ts`; `test/accounts.test.ts` ("stores plain-text profile fields safely"). _Enforced (main)_ for
@@ -3336,45 +3003,44 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `test/media-av-thumbnails.test.ts`.
 - **MEDIA-2: R2 keys are server-made.** Keys derive from server-generated ids and stored records; no filename, path
   segment or encoded separator from a request selects or overwrites a key. Originals are not publicly readable.
-  _Enforced (main):_ `src/platform/media-files.ts` (originals at `originals/<id>`, served
-  files at `files/<token>/<variant>`; the serving route builds only `files/` keys from a token of the server's form; a
-  card image is `files/<token>/full` of a token the Worker generated and the Store accepted as held by no other owner,
+  _Enforced (main):_ `src/platform/media-files.ts` (originals at `originals/<id>`, served files at
+  `files/<token>/<variant>`; the serving route builds only `files/` keys from a token of the server's form; a card image
+  is `files/<token>/full` of a token the Worker generated and the Store accepted as held by no other owner,
   `src/domain/card-images.ts`; a cached remote file is `remote/<token>/full` or `remote/<token>/still` of a token the
-  Store reserved in its ledger, `remote_media_objects`, before any key exists, `remoteFileKey` and `keyOfRemotePath`
-  in `src/platform/media-files.ts`, `src/domain/remote-media.ts`);
-  the Store holds a row for every key before it is written, and the sweep deletes a row only after its objects. A write
-  started before the upload's deadline can still land after the sweep, so the sweep leaves a tombstone
-  (`media_orphans`) for each upload that never completed, and reconciliation (the cron, `reconcileMedia` in
-  `src/mastodon/media.ts`) deletes its keys again a day after the deadline. Reconciliation deletes only recorded
-  tombstones, never an object because no row names it, and neither it nor the sweep runs during maintenance, a dump,
-  an import, or before setup; tombstones are not dumped, so a restored or imported Store starts with none and deletes
-  nothing it restores. The one exception is the cache's orphan sweep, which only ever lists and deletes under
-  `remote/`, a disposable cache with no original (MEDIA-7): at most once an hour (the attempt recorded as the
-  maintenance call hands it out), outside maintenance and a restore's settle period, it lists one page of at most
-  1,000 keys and deletes those uploaded more than a day before whose token the ledger does not hold
+  Store reserved in its ledger, `remote_media_objects`, before any key exists, `remoteFileKey` and `keyOfRemotePath` in
+  `src/platform/media-files.ts`, `src/domain/remote-media.ts`); the Store holds a row for every key before it is
+  written, and the sweep deletes a row only after its objects. A write started before the upload's deadline can still
+  land after the sweep, so the sweep leaves a tombstone (`media_orphans`) for each upload that never completed, and
+  reconciliation (the cron, `reconcileMedia` in `src/mastodon/media.ts`) deletes its keys again a day after the
+  deadline. Reconciliation deletes only recorded tombstones, never an object because no row names it, and neither it nor
+  the sweep runs during maintenance, a dump, an import, or before setup; tombstones are not dumped, so a restored or
+  imported Store starts with none and deletes nothing it restores. The one exception is the cache's orphan sweep, which
+  only ever lists and deletes under `remote/`, a disposable cache with no original (MEDIA-7): at most once an hour (the
+  attempt recorded as the maintenance call hands it out), outside maintenance and a restore's settle period, it lists
+  one page of at most 1,000 keys and deletes those uploaded more than a day before whose token the ledger does not hold
   (`remoteMediaOrphans` in `src/domain/remote-media.ts`); since every token is reserved before its put, such a key is
-  one a restore or an import left behind. A remote still's key, `remote/<token>/s<attempt>` (one per attempt, #1828),
-  of a token the ledger holds is deleted once no slot names it, its attempt can no longer record on the Store's clock,
-  and it was uploaded more than `LATE_PUT_MS` (75 minutes) before; one of a token the ledger does not hold is eligible
-  at 24 hours or more after its upload, as above, counted from the upload and not from the token leaving the ledger. An
+  one a restore or an import left behind. A remote still's key, `remote/<token>/s<attempt>` (one per attempt, #1828), of
+  a token the ledger holds is deleted once no slot names it, its attempt can no longer record on the Store's clock, and
+  it was uploaded more than `LATE_PUT_MS` (75 minutes) before; one of a token the ledger does not hold is eligible at 24
+  hours or more after its upload, as above, counted from the upload and not from the token leaving the ledger. An
   eligible key is removed when a sweep page that lists it succeeds, with no wall-clock bound: a failed page keeps the
   cursor and holds back the pages after it. Between restores at most one such key is written a cron tick; a restore can
   unname at once every still recorded after its bookmark, a backlog removed at the sweep's pace. A key a slot names is
   kept at any age (`test/remote-media-stills.test.ts` ("keeps a named key at any age, deletes an unnamed one only past
   LATE_PUT_MS, and keeps main's rule elsewhere", "keeps a key whose attempt can still record on the Store's clock,
-  whatever its uploaded time")). A due sweep's whole budget is kept from that round's other maintenance, and
-  its page cursor moves only after the page's delete returned (`remoteMediaSwept`), so a page whose delete failed is
-  listed again an hour later and a sweep that keeps failing costs one round an hour. `test/remote-media.test.ts`
-  ("sweeps only unknown objects older than a day, once an hour"), `test/remote-media-serving.test.ts` ("serves the
-  same type map the cache stores, under remote/ only"). `test/image-bytes.test.ts` ("media keys"), `test/media.test.ts`
-  ("serves only well-formed paths of served files"), `test/media-reconcile.test.ts` ("deletes nothing from R2 for a
-  Store that knows nothing of it", "deletes nothing during maintenance, an import, or before setup", "deletes a late
-  write of a failed upload"). The media rebuild (`kopje-admin media-rebuild`, `src/mastodon/media-rebuild.ts`) builds
-  its keys the same way, from the row's id and token only, and writes only while nothing deletes media: while a verified
-  import is unpublished (the import began on an empty Store and every write has been refused since, so no deletion was
-  ever decided for a row it brought), or once the Store's readonly maintenance has lasted 20 minutes
-  (`REBUILD_SETTLE_MS`: longer than a cron invocation, at most 15 minutes, or the sweep after an API delete, at most 30
-  seconds after its response, can still run with a batch fetched before maintenance began). Otherwise it is refused
+  whatever its uploaded time")). A due sweep's whole budget is kept from that round's other maintenance, and its page
+  cursor moves only after the page's delete returned (`remoteMediaSwept`), so a page whose delete failed is listed again
+  an hour later and a sweep that keeps failing costs one round an hour. `test/remote-media.test.ts` ("sweeps only
+  unknown objects older than a day, once an hour"), `test/remote-media-serving.test.ts` ("serves the same type map the
+  cache stores, under remote/ only"). `test/image-bytes.test.ts` ("media keys"), `test/media.test.ts` ("serves only
+  well-formed paths of served files"), `test/media-reconcile.test.ts` ("deletes nothing from R2 for a Store that knows
+  nothing of it", "deletes nothing during maintenance, an import, or before setup", "deletes a late write of a failed
+  upload"). The media rebuild (`kopje-admin media-rebuild`, `src/mastodon/media-rebuild.ts`) builds its keys the same
+  way, from the row's id and token only, and writes only while nothing deletes media: while a verified import is
+  unpublished (the import began on an empty Store and every write has been refused since, so no deletion was ever
+  decided for a row it brought), or once the Store's readonly maintenance has lasted 20 minutes (`REBUILD_SETTLE_MS`:
+  longer than a cron invocation, at most 15 minutes, or the sweep after an API delete, at most 30 seconds after its
+  response, can still run with a batch fetched before maintenance began). Otherwise it is refused
   (`rebuild-needs-readonly`, `rebuild-settling`); the env `MAINTENANCE` alone is not enough, since the Store records no
   start for it, and the operator must not change it during a rebuild. In those states `delete_media`, the sweep,
   reconciliation and an upload's cleanup are refused at their first Store write, before any R2 delete; while the
@@ -3389,226 +3055,216 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   seconds and the next is sent on time. A PITR restore is refused while the lease is live, and the lease while a restore
   is being scheduled (`pitr_restoring`); since a restore rewinds the maintenance start and the unpublished flag, the
   Store records each restore outside its database (an R2 object named by its id, `restoreMarkerKey` in
-  `src/platform/media-files.ts`, never served) before scheduling it, and the
-  rebuild counts readiness only from it: an unpublished flag from before it is not ready, and maintenance settles from
-  the later of its start and the restore. An import reset or cutover reset never writes the maintenance flag, so they
-  leave no stale start. Per row the other steps are bounded: two R2 reads, six Images calls and five Store calls (a row
-  whose preview facts are recorded from its `small`: two R2 heads, a custom emoji's ranged read and `info()`, and two
-  Store calls), each
-  given up a minute before the renewed 10-minute lease ends. As defence in depth the rebuild records the row before it
-  writes the files and, once both writes have completed, asks whether the row is still live, deleting the files it wrote
-  if not. It deletes nothing else. `test/media-rebuild.test.ts` ("leaves out remote, doomed and unfinished rows", "runs
-  only where delete_media, the sweep and reconciliation cannot delete media", "is refused in a writable Store and
-  under the env maintenance alone", "waits for maintenance to settle", "refuses leaving maintenance and every
-  media-deleting write while the lease is live", "awaits a pending write past the deadline", "deletes the files it
-  wrote for a row that went while it wrote them", "refuses a restore while the lease is live", "counts the settle
-  period again from a restore"). A confirmation whose reply leaves less than a minute of its grant, as the call's clock
-  reads it after the reply, starts nothing: `test/media-rebuild.test.ts` ("starts no write on a confirmation whose reply
-  arrives once the lease may have ended"). Accepted residual risk: R2 cannot check the lease's generation, so a write
-  already pending when its call's lease ended (a Worker terminated mid-write, which leaves no heartbeat and no record,
-  or one whose heartbeats were all delayed) can land after a newer holder's write of the same key, for image rows as
-  before #1828. It is bounded to a put already in flight, its file lands under the capability URL of a row that existed
-  when the rebuild started, and every such write passes the checks. What an overlap leaves differs by file. A video's or
-  audio's `full`: every write is a byte-identical copy of the original the verifier accepted. A video's `small`: two
-  writes may differ, each carrying its own `{width, height, blurhash}` metadata; the next rebuild that processes the
-  preview adopts the object stored last and brings the row's metadata into agreement, or gives the row the poster when
-  that object's size does not fit the row's metadata, and a row left with the poster is processed again only by
-  `--stills`: `test/media-rebuild-av.test.ts` ("converges when an earlier holder's still put
-  lands over the small a later call recorded"). An image's `small` carries `{width, height, blurhash}` of its own
-  encode (the hash only when one was measured from the RGBA output of the same input and transformation, otherwise
-  empty). The first rebuild call that handles the row once every put has landed, and finds that metadata disagreeing
-  with the row, records the file's edges and any measured hash in the Store (`recordRebuildSmall`), with no Images call,
-  charge or R2 write; every later call skips the row. Where the served `small` carries no measured hash, the row keeps
-  the hash it had, a preview's of the same original, as after any failed RGBA output: `test/media-rebuild.test.ts`
-  ("converges when an earlier holder's preview lands after the later call's", "takes a late preview's edges but no
-  unmeasured hash", "reconciles a preview that lands after a call passed the row"). A `small` without that metadata is
-  skipped whatever the row says: an upload's (its puts settle before the row is complete, so nothing overlaps them), one
-  written before this version, or by an earlier version during the deploy; so is a row that had such a `small` and no
-  `full` when a call recorded it and lost its lease with its `full` put pending, which then landed. A `small` whose
-  metadata is not a valid set, or a row whose `meta` cannot take the facts in place (not an object, more than one
-  `small` member, or past `MEDIA_META_BYTES`), is rebuilt and charged as a row missing a file, and only that `small`
-  gets the metadata. An image's `full` is a re-encode of the same original through the same checks, and its recorded
-  size and animated flag can still be left disagreeing with it.
-  A video or audio row (`src/mastodon/media-rebuild-av.ts`, #1828) is rebuilt under the same lease and fences, one a
-  call, within `REBUILD_AV_MS` (120 s, its stages bounded at 60, 60 and 75 s). Its `files/<token>/full` is the original
-  read once and streamed through the output verifier (`avVerifier`, MEDIA-3) into the put; the last chunk is held until
-  the verifier accepted the whole stream and its kind is the row's, so a refused file never reaches R2 whole and the put
-  fails. A video's `files/<token>/small` is either an existing object adopted only after a bounded read shows a still
-  WebP with no retained metadata and a long edge of at most 640 (never overwritten with other bytes; one that fails is
-  reported and left), or a still made by the media processor through the injected `StillMaker` (its one input key is
-  `originals/<id>`; the PNG passes `verifyStill`, then Images' `encodeChecked`), put with custom metadata `{width,
-  height, blurhash}`. The Store records the still (`recordAvStill`) only after that put, and with `--stills` sets the
-  preview URL in the same call; when no still can be made (no processor, a spent budget, a refused input, a meta that
-  cannot take it) it clears the preview, `meta.small` and the blurhash (`fallbackAvRebuild`) and writes nothing but the
-  verified `full`, and a processor or Images failing for a moment stops the call with the row as it was. The
-  `still@standard-1` probe the call runs first when its record is not a pass for this build writes its input to
+  `src/platform/media-files.ts`, never served) before scheduling it, and the rebuild counts readiness only from it: an
+  unpublished flag from before it is not ready, and maintenance settles from the later of its start and the restore. An
+  import reset or cutover reset never writes the maintenance flag, so they leave no stale start. Per row the other steps
+  are bounded: two R2 reads, six Images calls and five Store calls (a row whose preview facts are recorded from its
+  `small`: two R2 heads, a custom emoji's ranged read and `info()`, and two Store calls), each given up a minute before
+  the renewed 10-minute lease ends. As defence in depth the rebuild records the row before it writes the files and, once
+  both writes have completed, asks whether the row is still live, deleting the files it wrote if not. It deletes nothing
+  else. `test/media-rebuild.test.ts` ("leaves out remote, doomed and unfinished rows", "runs only where delete_media,
+  the sweep and reconciliation cannot delete media", "is refused in a writable Store and under the env maintenance
+  alone", "waits for maintenance to settle", "refuses leaving maintenance and every media-deleting write while the lease
+  is live", "awaits a pending write past the deadline", "deletes the files it wrote for a row that went while it wrote
+  them", "refuses a restore while the lease is live", "counts the settle period again from a restore"). A confirmation
+  whose reply leaves less than a minute of its grant, as the call's clock reads it after the reply, starts nothing:
+  `test/media-rebuild.test.ts` ("starts no write on a confirmation whose reply arrives once the lease may have ended").
+  Accepted residual risk: R2 cannot check the lease's generation, so a write already pending when its call's lease ended
+  (a Worker terminated mid-write, which leaves no heartbeat and no record, or one whose heartbeats were all delayed) can
+  land after a newer holder's write of the same key, for image rows as before #1828. It is bounded to a put already in
+  flight, its file lands under the capability URL of a row that existed when the rebuild started, and every such write
+  passes the checks. What an overlap leaves differs by file. A video's or audio's `full`: every write is a
+  byte-identical copy of the original the verifier accepted. A video's `small`: two writes may differ, each carrying its
+  own `{width, height, blurhash}` metadata; the next rebuild that processes the preview adopts the object stored last
+  and brings the row's metadata into agreement, or gives the row the poster when that object's size does not fit the
+  row's metadata, and a row left with the poster is processed again only by `--stills`: `test/media-rebuild-av.test.ts`
+  ("converges when an earlier holder's still put lands over the small a later call recorded"). An image's `small`
+  carries `{width, height, blurhash}` of its own encode (the hash only when one was measured from the RGBA output of the
+  same input and transformation, otherwise empty). The first rebuild call that handles the row once every put has
+  landed, and finds that metadata disagreeing with the row, records the file's edges and any measured hash in the Store
+  (`recordRebuildSmall`), with no Images call, charge or R2 write; every later call skips the row. Where the served
+  `small` carries no measured hash, the row keeps the hash it had, a preview's of the same original, as after any failed
+  RGBA output: `test/media-rebuild.test.ts` ("converges when an earlier holder's preview lands after the later call's",
+  "takes a late preview's edges but no unmeasured hash", "reconciles a preview that lands after a call passed the row").
+  A `small` without that metadata is skipped whatever the row says: an upload's (its puts settle before the row is
+  complete, so nothing overlaps them), one written before this version, or by an earlier version during the deploy; so
+  is a row that had such a `small` and no `full` when a call recorded it and lost its lease with its `full` put pending,
+  which then landed. A `small` whose metadata is not a valid set, or a row whose `meta` cannot take the facts in place
+  (not an object, more than one `small` member, or past `MEDIA_META_BYTES`), is rebuilt and charged as a row missing a
+  file, and only that `small` gets the metadata. An image's `full` is a re-encode of the same original through the same
+  checks, and its recorded size and animated flag can still be left disagreeing with it. A video or audio row
+  (`src/mastodon/media-rebuild-av.ts`, #1828) is rebuilt under the same lease and fences, one a call, within
+  `REBUILD_AV_MS` (120 s, its stages bounded at 60, 60 and 75 s). Its `files/<token>/full` is the original read once and
+  streamed through the output verifier (`avVerifier`, MEDIA-3) into the put; the last chunk is held until the verifier
+  accepted the whole stream and its kind is the row's, so a refused file never reaches R2 whole and the put fails. A
+  video's `files/<token>/small` is either an existing object adopted only after a bounded read shows a still WebP with
+  no retained metadata and a long edge of at most 640 (never overwritten with other bytes; one that fails is reported
+  and left), or a still made by the media processor through the injected `StillMaker` (its one input key is
+  `originals/<id>`; the PNG passes `verifyStill`, then Images' `encodeChecked`), put with custom metadata
+  `{width, height, blurhash}`. The Store records the still (`recordAvStill`) only after that put, and with `--stills`
+  sets the preview URL in the same call; when no still can be made (no processor, a spent budget, a refused input, a
+  meta that cannot take it) it clears the preview, `meta.small` and the blurhash (`fallbackAvRebuild`) and writes
+  nothing but the verified `full`, and a processor or Images failing for a moment stops the call with the row as it was.
+  The `still@standard-1` probe the call runs first when its record is not a pass for this build writes its input to
   `incoming/probe-<nonce>` (`probeInputKey`, never served) and deletes it after; a copy left by a Worker that died in
   between, or by a call that lost its lease before the delete, is removed by the `incoming/` orphan pass below. Every
-  one of these R2 writes and deletes starts only after the Store confirms the lease.
-  `test/media-rebuild-av.test.ts` ("publishes nothing the verifier refuses", "a call that loses its lease after `full`",
-  "a call held right after its still's put loses the lease", "a restored row whose preview metadata predates the
-  small", "falls back without the processor"), `test/media-processor.test.ts` ("MediaProcessor stillNow").
-  A video or audio upload's processing (#1828) keeps its Store record in `media_processing` and its capacity in
-  `media_av_slots` (`src/domain/media-processing.ts`). _Enforced (main)_ for the Store, and for its processor and
-  upload route in the clauses after this one: the upload's input is
-  `incoming/<id>` of the reservation's id (`incomingKey` in `src/platform/media-files.ts`). The sweep and
+  one of these R2 writes and deletes starts only after the Store confirms the lease. `test/media-rebuild-av.test.ts`
+  ("publishes nothing the verifier refuses", "a call that loses its lease after `full`", "a call held right after its
+  still's put loses the lease", "a restored row whose preview metadata predates the small", "falls back without the
+  processor"), `test/media-processor.test.ts` ("MediaProcessor stillNow"). A video or audio upload's processing (#1828)
+  keeps its Store record in `media_processing` and its capacity in `media_av_slots` (`src/domain/media-processing.ts`).
+  _Enforced (main)_ for the Store, and for its processor and upload route in the clauses after this one: the upload's
+  input is `incoming/<id>` of the reservation's id (`incomingKey` in `src/platform/media-files.ts`). The sweep and
   reconciliation delete it with the upload's other keys (`sweptKeys`), in chunks of `R2_DELETE_KEYS` (1,000) keys a
-  call; a failed image or emoji upload's own cleanup deletes only its original and served files (`mediaKeys`), never
-  an input. One media clock: every time stored on `media_attachments` (a reservation's time, its write deadline,
-  `gc_at`, a purge tombstone's `delete_after`) is written and compared in a Store transaction at the Store's time, for
-  every upload: the reservation, the image path's start and completion, abandonment, the owner's reads and deletions,
-  the attach check of posting and of a profile update (`liveMediaSql`), a status's or scheduled status's detach, and
-  the sweep's selection, its purge (the tombstone at `max(t, write deadline) + ORPHAN_GRACE_MS`) and reconciliation,
-  and the card-image claim's reading and writing of the tombstones it shares (`claimCardImages`); the Worker counts its
-  own deadline from its own reading, taken right before the reservation (`reserveMedia`, `reserveEmoji` answer that
-  reading plus `WRITE_WINDOW_MS`), so an emoji upload's route starts its batch of puts only while its own elapsed time
-  since then is below the window, whatever the two clocks differ by or the call took (`test/local-emojis.test.ts` ("an
-  emoji upload's write start, on the route's clock")). One path per reservation: a candidate (`avCandidate`, type
-  `unknown`) takes the image path (`startTransforms` sets `image`) or the AV path (`takeAvSlot` sets the provisional
-  AV type), whichever comes first; each refuses a reservation the other chose, a doomed one and a finished one;
-  `completeMedia` and `completeEmoji` take only an image row not doomed, and `abandonEmoji` leaves another path's
-  reservation and its files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. An emoji's
-  reservation carries the marker `{"reservation":"emoji"}` in `meta` from `reserveEmoji` on: `completeEmoji` and
-  `abandonEmoji` act only on a marked reservation (an image row with no URL, not a thumbnail and not an emoji's), and
-  `startTransforms`, `completeMedia` and `abandonMedia` refuse or keep one, so neither upload's completion or cleanup
-  takes the other's row (`test/media-processing-path.test.ts` ("the emoji reservation marker on imported and
-  legacy rows (T13, T14, T17)")). A doom
-  (`DOOMED_AT`: the owner's delete, S10, the abandonment of a candidate or an AV-path reservation) is never revived or
-  overwritten, except by the backup hold's deferral of a doomed thumbnail child, which no reader can attach, and a row
-  without a URL is never live, so an abandoned reservation is neither shown nor attachable.
-  The sweep's claim (#1843): `expiredMedia` sets every row it returns, a doomed one aside, to `SWEPT_AT` (the epoch's
-  second millisecond) in its selection's transaction, by at most `SWEEP_BATCH` key seeks and only for a list that is
-  not empty, before any R2 delete. Every write of `gc_at` is built by `src/domain/media-gc.ts`, whose sentinels form a
-  state machine decided by equality: a claimed row moves only to `DOOMED_AT`, a doomed one nowhere, and only the backup
-  hold, on held thumbnail children, moves a doomed row (a claimed one it keeps claimed). So from the selection to the
-  purge the row stays `SWEPT_AT` or `DOOMED_AT` whatever later writes reach it and whatever Store time they read: a
-  scheduled status's detach, a status's delete or an abandonment keeps it, and a later sweep selects it again when the
-  claim's or the purge's reply, or the R2 delete, failed. Each entry refuses a selected upload at any Store time:
-  attaching, editing, scheduling and publishing (`liveMediaSql`; an unfinished AV upload still answers `not_ready`), a
-  profile image (`upload_gone`), a thumbnail link of it as the child, `completeMedia`, `completeEmoji`,
-  `startTransforms`, and S5 and S6 (after K3 and K4, where under a clock that never goes back K4 has already ended the
-  row). The equality forms are checked twice: every statement a Workers suite observes the domain code run through Db
-  that writes `gc_at` must carry one of `media-gc.ts`'s forms, the backup hold's statement only from `expiredMedia`
-  (`test/gc-at-audit.ts`, which does not see statements run on SqlStorage directly, trigger bodies or writers no suite
-  reaches), and the lint rule `gc-at-writes` (`lint/gc-at-writes.js`) reports a literal under `src/` that writes it
-  elsewhere; the migrations' and the thumbnail trigger's writes are pinned by text (`test-node/gc-at-writes.test.ts`).
-  Stated limits:
-  writes already allowed when the sweep selects (an S5 grant issued before the claim, a put already started, an image
-  or emoji upload whose start was admitted before the selection and whose puts begin after it: its completion is
-  refused and the purge's tombstone and reconciliation take the late keys); under a backward clock, the AV steps that
-  publish nothing (S1 to S4, the poster charge, S7, S9) may still act on a claimed row, and a PUT or S3 may link a live
-  child to a claimed parent, which the trigger `media_attachments_thumbnail_delete` dooms at the purge; and a delete
-  list an earlier build selected across the deploy is unprotected until a new build selects its rows again. An
-  imported or restored `SWEPT_AT` is read as a claim. `test/media-sweep-claim.test.ts`,
-  `test/media-thumbnails.test.ts` ("holds a doomed thumbnail the copying backup run holds pending", "keeps a held
-  claimed child claimed", "claims a full batch"), `test/gc-at-audit.test.ts`, `test-node/gc-at-writes.test.ts`.
-  The owner's delete of an upload in progress (`deleteAvUpload`) dooms only a reservation on the AV path or still a
-  candidate; one the image path took is left to `deleteMedia`'s rules. An AV write deadline is `AV_WRITE_WINDOW_MS`
-  (30 minutes) after the reservation (`writeDeadline` in `src/domain/media.ts`), and the tombstone of a purged AV
-  upload keeps that deadline. Only the staging row of the caller's `staged_at` hands the caller its input to delete
-  (`releaseStaging`'s `released`, `queueNormalize`'s `refused_cleanup_yours`); once queued, nothing hands it back. A
-  write is confirmed one at a time (`confirmAvWrite`), only under the live `start_id` of a running row before its
-  `deadline_at`, which is never past the write deadline, and the grant ends there; completion (`completeAvUpload`) takes
-  the verifier's facts only, as the verifier states them (`VideoFacts`, `AudioFacts`, `isFrameRate` in
-  `src/platform/av-bytes.ts`), under that `start_id`, and no confirmation follows it. A reservation made at or before
-  the latest restore marker is fenced (K3): it is never staged, a candidate of it never takes the image path
-  (`startTransforms` reads the marker for a candidate only; an ordinary image's start never reads it), a staging row of
-  it is deleted with its slot and a queued one fails `restored`, and the dispatch round applies K3 to a row before it
-  dispatches it again, so a restored Store starts no processing a restore forgot. The marker is read in three states,
-  none, a time or unknown (a failed read, or a marker without a non-negative safe-integer time:
+  call; a failed image or emoji upload's own cleanup deletes only its original and served files (`mediaKeys`), never an
+  input. One media clock: every time stored on `media_attachments` (a reservation's time, its write deadline, `gc_at`, a
+  purge tombstone's `delete_after`) is written and compared in a Store transaction at the Store's time, for every
+  upload: the reservation, the image path's start and completion, abandonment, the owner's reads and deletions, the
+  attach check of posting and of a profile update (`liveMediaSql`), a status's or scheduled status's detach, and the
+  sweep's selection, its purge (the tombstone at `max(t, write deadline) + ORPHAN_GRACE_MS`) and reconciliation, and the
+  card-image claim's reading and writing of the tombstones it shares (`claimCardImages`); the Worker counts its own
+  deadline from its own reading, taken right before the reservation (`reserveMedia`, `reserveEmoji` answer that reading
+  plus `WRITE_WINDOW_MS`), so an emoji upload's route starts its batch of puts only while its own elapsed time since
+  then is below the window, whatever the two clocks differ by or the call took (`test/local-emojis.test.ts` ("an emoji
+  upload's write start, on the route's clock")). One path per reservation: a candidate (`avCandidate`, type `unknown`)
+  takes the image path (`startTransforms` sets `image`) or the AV path (`takeAvSlot` sets the provisional AV type),
+  whichever comes first; each refuses a reservation the other chose, a doomed one and a finished one; `completeMedia`
+  and `completeEmoji` take only an image row not doomed, and `abandonEmoji` leaves another path's reservation and its
+  files alone; S4, S7, S9 and S10 treat an image-path row as no AV reservation. An emoji's reservation carries the
+  marker `{"reservation":"emoji"}` in `meta` from `reserveEmoji` on: `completeEmoji` and `abandonEmoji` act only on a
+  marked reservation (an image row with no URL, not a thumbnail and not an emoji's), and `startTransforms`,
+  `completeMedia` and `abandonMedia` refuse or keep one, so neither upload's completion or cleanup takes the other's row
+  (`test/media-processing-path.test.ts` ("the emoji reservation marker on imported and legacy rows (T13, T14, T17)")). A
+  doom (`DOOMED_AT`: the owner's delete, S10, the abandonment of a candidate or an AV-path reservation) is never revived
+  or overwritten, except by the backup hold's deferral of a doomed thumbnail child, which no reader can attach, and a
+  row without a URL is never live, so an abandoned reservation is neither shown nor attachable. The sweep's claim
+  (#1843): `expiredMedia` sets every row it returns, a doomed one aside, to `SWEPT_AT` (the epoch's second millisecond)
+  in its selection's transaction, by at most `SWEEP_BATCH` key seeks and only for a list that is not empty, before any
+  R2 delete. Every write of `gc_at` is built by `src/domain/media-gc.ts`, whose sentinels form a state machine decided
+  by equality: a claimed row moves only to `DOOMED_AT`, a doomed one nowhere, and only the backup hold, on held
+  thumbnail children, moves a doomed row (a claimed one it keeps claimed). So from the selection to the purge the row
+  stays `SWEPT_AT` or `DOOMED_AT` whatever later writes reach it and whatever Store time they read: a scheduled status's
+  detach, a status's delete or an abandonment keeps it, and a later sweep selects it again when the claim's or the
+  purge's reply, or the R2 delete, failed. Each entry refuses a selected upload at any Store time: attaching, editing,
+  scheduling and publishing (`liveMediaSql`; an unfinished AV upload still answers `not_ready`), a profile image
+  (`upload_gone`), a thumbnail link of it as the child, `completeMedia`, `completeEmoji`, `startTransforms`, and S5 and
+  S6 (after K3 and K4, where under a clock that never goes back K4 has already ended the row). The equality forms are
+  checked twice: every statement a Workers suite observes the domain code run through Db that writes `gc_at` must carry
+  one of `media-gc.ts`'s forms, the backup hold's statement only from `expiredMedia` (`test/gc-at-audit.ts`, which does
+  not see statements run on SqlStorage directly, trigger bodies or writers no suite reaches), and the lint rule
+  `gc-at-writes` (`lint/gc-at-writes.js`) reports a literal under `src/` that writes it elsewhere; the migrations' and
+  the thumbnail trigger's writes are pinned by text (`test-node/gc-at-writes.test.ts`). Stated limits: writes already
+  allowed when the sweep selects (an S5 grant issued before the claim, a put already started, an image or emoji upload
+  whose start was admitted before the selection and whose puts begin after it: its completion is refused and the purge's
+  tombstone and reconciliation take the late keys); under a backward clock, the AV steps that publish nothing (S1 to S4,
+  the poster charge, S7, S9) may still act on a claimed row, and a PUT or S3 may link a live child to a claimed parent,
+  which the trigger `media_attachments_thumbnail_delete` dooms at the purge; and a delete list an earlier build selected
+  across the deploy is unprotected until a new build selects its rows again. An imported or restored `SWEPT_AT` is read
+  as a claim. `test/media-sweep-claim.test.ts`, `test/media-thumbnails.test.ts` ("holds a doomed thumbnail the copying
+  backup run holds pending", "keeps a held claimed child claimed", "claims a full batch"), `test/gc-at-audit.test.ts`,
+  `test-node/gc-at-writes.test.ts`. The owner's delete of an upload in progress (`deleteAvUpload`) dooms only a
+  reservation on the AV path or still a candidate; one the image path took is left to `deleteMedia`'s rules. An AV write
+  deadline is `AV_WRITE_WINDOW_MS` (30 minutes) after the reservation (`writeDeadline` in `src/domain/media.ts`), and
+  the tombstone of a purged AV upload keeps that deadline. Only the staging row of the caller's `staged_at` hands the
+  caller its input to delete (`releaseStaging`'s `released`, `queueNormalize`'s `refused_cleanup_yours`); once queued,
+  nothing hands it back. A write is confirmed one at a time (`confirmAvWrite`), only under the live `start_id` of a
+  running row before its `deadline_at`, which is never past the write deadline, and the grant ends there; completion
+  (`completeAvUpload`) takes the verifier's facts only, as the verifier states them (`VideoFacts`, `AudioFacts`,
+  `isFrameRate` in `src/platform/av-bytes.ts`), under that `start_id`, and no confirmation follows it. A reservation
+  made at or before the latest restore marker is fenced (K3): it is never staged, a candidate of it never takes the
+  image path (`startTransforms` reads the marker for a candidate only; an ordinary image's start never reads it), a
+  staging row of it is deleted with its slot and a queued one fails `restored`, and the dispatch round applies K3 to a
+  row before it dispatches it again, so a restored Store starts no processing a restore forgot. The marker is read in
+  three states, none, a time or unknown (a failed read, or a marker without a non-negative safe-integer time:
   `src/platform/restore-marker.ts`), and only where K3's answer would change an operation's reply or committed state
   (`restoreTime`, in `withMarker`'s two passes): what every K3 outcome answers alike is decided without it, so a held
-  read holds no other operation, and an unknown marker refuses, as transient (503), just those, so a restore whose
-  time is lost is never taken for none. The
-  `teardown_id` frees only its own processing slot (`releaseAvSlot`) and authorizes nothing else. The `incoming/`
-  orphan pass's Store steps run only in a set-up Store and checkpoint only under the live claim taken after
-  the latest restore (`incomingSweepClaim`, `incomingClassify`, `incomingSwept`), and classify as orphans only
-  `incoming/<id>` keys no attachment holds and `incoming/probe-<nonce>` copies, each uploaded more than a day before.
-  `test/media-processing-ownership.test.ts` ("table 1.1, the Store's side"), `test/media-processing-precedence.test.ts`
-  ("with the reservation at or before the restore marker (K3)", "named cells"), `test/media-processing-replay.test.ts`
-  ("table 1.4: a repeat after a lost reply"), `test/media-processing-clock.test.ts` ("the reservation's time is the
-  Store's (H1)", "one media clock: the Store's"), `test/media-processing-path.test.ts` ("one path per reservation",
-  "interleavings, each actor held", "the restore fence on the image path", "an emoji upload acts on an emoji's
-  reservation only", "the Worker's clock off the Store's"), `test/card-images.test.ts` ("the claim's tombstones on the
-  Store's clock"), `test/media-processing.test.ts` ("the incoming/ orphan pass (W4)",
-  "W13: a restore between the sweep's selection and its deletion", "the dispatch round", "the completion's own facts
-  and the text (P7, P9)"), `test/image-bytes.test.ts` ("media keys (MEDIA-2)"), `test/media.test.ts` ("a failed
-  upload deletes its own keys only, never its incoming/ input (#1828 plan 1.1)").
-  The processor's side of an upload is _Enforced (main)_, each upload queued by the upload route (below): an upload's
-  object (`UploadUnit` in `src/media-processor.ts`) reads only its row's `incoming/<id>`, once, as the body of its one
-  `/normalize`, and writes only that row's `originals/<id>`, `files/<token>/full` and `files/<token>/small`
-  (`runUpload` in `src/jobs/media-jobs.ts`). Each final write is reauthorized on its own: S5 (`confirmAvWrite`) is
-  asked right before it under the run's `start_id`, and a refusal (the owner's delete, the deadline passed, maintenance,
-  a restore) aborts what is left. Accepted limit (W1): a write started on a grant issued before a DELETE, maintenance or
-  the write cut lands after it, one write per grant, started at most `AV_GRANT_MS` (2 s) after the grant's Store time,
-  and is served until the sweep and reconciliation remove it. Ground: such a file is reachable only through its
-  unguessable file token, which only the uploader who issued the DELETE knows, and the upload is attached to nothing.
-  The object deletes the input after its terminal step and keeps its record and alarm until that delete succeeds (the
-  slot released on its own), and the `incoming/` orphan pass (`incomingOrphans`, hourly from the cron) lists one page
-  of at most 1,000 `incoming/` keys a round under the Store's claim and deletes the keys the Store classifies as
-  orphans, probe copies included, checkpointing only after the delete. `test/media-job-concurrency.test.ts` ("W1 and
-  the per-write reauthorization", "a restored live run (K3) writes nothing, and no third upload takes a slot before
-  its S8"), `test/media-job.test.ts` ("incomingOrphans (G14, W3)"), `test/media-processor-steps.test.ts` ("D8: the
-  input is deleted before the record goes (M1, MEDIA-3)").
-  The upload route's side is _Enforced (main)_ for the cases its route tests cover (`AvUpload` in
-  `src/mastodon/media-av.ts`); the staging gates of #1828 PR4-4 (real files through both endpoints, and the runs at the
-  envelope's edges) are pending. The route writes `incoming/<id>` only for its own reservation, only after S1
-  (`takeAvSlot`) took that reservation's slot, and starts each R2 write (the multipart create, each part, the
-  completion) only before the staging deadline it was given (on v1 the route's cut, when earlier); it writes no other
-  key. Its cleanup is one background task per request, registered with `waitUntil` before the reservation is asked for,
-  so the answer never waits for it; it runs while the invocation lives, which after the response is at most 30 s
-  (`waitUntil`'s limit), shared by every step. Each step is awaited at most `R2_CALL_MS` (an abort, a delete) or
-  `STORE_CALL_MS` (S2, the abandonment), and a release before staging (`discard`: the abandonment, then its keys'
-  delete) at most both, 60 s in all; what is left when the invocation ends falls to the passes below. A multipart create
-  answering after the staging deadline is aborted there when it answers within `R2_CALL_MS`; one answering later, or
-  never reaching a live Worker, is left to R2's lifecycle rule for incomplete multipart uploads (W8). A staging the
-  route ends itself (a refused part, a byte past the cap, the deadline) aborts the R2 multipart upload and, in order,
-  asks S2 (`releaseStaging`), deletes the input only when S2 answers `released` within its wait (its deadline read on
-  the route's clock, whichever of the reply and the timer settles first), then abandons the reservation; a later
-  `released` deletes nothing: otherwise the reservation is no longer the route's, and the sweep, reconciliation or the
-  orphan pass owns its keys. S3 (`queueNormalize`) answering `refused_cleanup_yours` hands the input back, which the
-  cleanup deletes before abandoning
-  the reservation; once queued the input is the processor's. A completion that lands after the route's delete (an abort
-  not yet in effect) goes with the doomed row's keys in the sweep (`sweptKeys` names `incoming/<id>`), or in the
-  `incoming/` orphan pass once the row is gone; a cleanup step left unanswered falls to the same passes or R2's
-  lifecycle rule. A documented limit, outside what the tests enforce: the route has no disconnect trigger, since the
-  Worker has no incoming `Request.signal` at the deployed compatibility date (`enable_request_signal` not set); a body
-  read the runtime rejects enters the staging's own refusal and starts its cleanup, and otherwise a disconnected
-  staging's cleanup starts at its deadline, if the invocation still lives. An incomplete multipart upload is then left
-  to the bucket's abort rule for incomplete uploads (W8; R2's default aborts after seven days, and the deployed rule is
-  read at the staging gates), and a slot that remains staging stops counting at its `held_until` (the staging's
-  deadline, at most `STAGING_MS`, 10 minutes). An S3 already in flight may still commit after a disconnect: it charges
-  one AV job and turns the slot into a processing one, which then follows the processor's reclamation (its teardown, the
-  hard hold, S12's repair of a lost dispatch), and a completed `incoming/` object left before S3 goes with the
-  reservation's sweep or the orphan pass. An S1 or S3 call that fails (thrown, or its reply lost in the RPC) is asked
-  once more (each answers the same to a repeat, table 1.4); one whose reply has not arrived by its bound (v2:
-  `STORE_CALL_MS`; v1: the route's cut) is not asked again. A second failure, such a late reply, or on v1 an S10 reply
-  not received by the give-up answers 503 and deletes nothing, leaving the dispatch round, the sweep or the processor to
-  finish or remove it. The file part ends where the image path's parser ends it (an LF or CRLF before the delimiter), so
-  no delimiter is staged. `test/media-av-upload.test.ts` ("the route's rows of 1.1 and 1.4", "the parts of a video or
-  audio upload (P7, C2-M6)", "the staging of a video or audio upload (P6)", "the v1 wait (P8, H1, C2-M3, r4 H1, M5,
-  W5)", "the route's bounded waits (code review r1)", "the route's answers and its cleanup (code review r2)", "M3: a
-  staging refusal's authorized delete starts while abandonMedia is held", "M3: an S2 `released` received after its
-  deadline, before the timer fires, deletes nothing"), `test/multipart-stream.test.ts`.
-  A custom emoji upload (`kopje-admin emoji add`, `src/mastodon/emoji-upload.ts`) builds its keys as every upload's,
-  from a reservation the Store records before any write (`reserveEmoji` in `src/domain/local-emojis.ts`); completion
-  and promotion are one transaction (`completeEmoji`: the row is kept, gc_at NULL, with its emoji row), and a failure
-  abandons the reservation (`abandonEmoji`, only that id and token), whose keys go only when the Store does not keep
-  it. The sweep, the purge and `profileReleaseSql` exclude emoji images, and the foreign key of `custom_emojis`
-  refuses deleting one; `test/local-emojis.test.ts` ("emoji completion").
-  A custom thumbnail of a video or audio upload (#1828 PR6) builds its keys as an image upload's, from its own
-  reservation (`originals/<id>`, `files/<token>/{full,small}`); a thumbnail made during a POST is reserved for that
-  staging upload only (`reserveMedia`'s `thumbnailFor`, its restore marker read on that branch). `updateOwnerMedia`,
-  which retires a thumbnail, is a media-delete operation, refused while the rebuild's lease is live. A current
-  thumbnail is doomed with its parent's row (the trigger `media_attachments_thumbnail_delete`, which also clears its
-  `url`, so the rebuild never remakes it) and taken by a later sweep batch. A replaced or removed one is retired: its
-  served files are deleted by the sweep's release step from its stored id and token (`releasedThumbnails`,
-  `forgetThumbnailFiles` in `src/domain/media.ts`, never `originals/`), and its original is kept `THUMBNAIL_KEEP_MS`
-  (the 30-day PITR window plus a day) from its retirement, longer while a backup holds it `pending`, so a restore to a
-  bookmark that names it finds its original and `media-rebuild` remakes its preview; a late discard of a linked
-  thumbnail is kept (`abandonMedia`). The request discards a thumbnail no link committed (`discard`, then `sweepSoon`),
-  on POST only once the making's own writes have settled; `test/media.test.ts` (the sweep and release cases),
-  `test/media-thumbnails-pitr.test.ts`, `test/media-thumbnail-put.test.ts` ("keeps the attempt and charge of a
+  read holds no other operation, and an unknown marker refuses, as transient (503), just those, so a restore whose time
+  is lost is never taken for none. The `teardown_id` frees only its own processing slot (`releaseAvSlot`) and authorizes
+  nothing else. The `incoming/` orphan pass's Store steps run only in a set-up Store and checkpoint only under the live
+  claim taken after the latest restore (`incomingSweepClaim`, `incomingClassify`, `incomingSwept`), and classify as
+  orphans only `incoming/<id>` keys no attachment holds and `incoming/probe-<nonce>` copies, each uploaded more than a
+  day before. `test/media-processing-ownership.test.ts` ("table 1.1, the Store's side"),
+  `test/media-processing-precedence.test.ts` ("with the reservation at or before the restore marker (K3)", "named
+  cells"), `test/media-processing-replay.test.ts` ("table 1.4: a repeat after a lost reply"),
+  `test/media-processing-clock.test.ts` ("the reservation's time is the Store's (H1)", "one media clock: the Store's"),
+  `test/media-processing-path.test.ts` ("one path per reservation", "interleavings, each actor held", "the restore fence
+  on the image path", "an emoji upload acts on an emoji's reservation only", "the Worker's clock off the Store's"),
+  `test/card-images.test.ts` ("the claim's tombstones on the Store's clock"), `test/media-processing.test.ts` ("the
+  incoming/ orphan pass (W4)", "W13: a restore between the sweep's selection and its deletion", "the dispatch round",
+  "the completion's own facts and the text (P7, P9)"), `test/image-bytes.test.ts` ("media keys (MEDIA-2)"),
+  `test/media.test.ts` ("a failed upload deletes its own keys only, never its incoming/ input (#1828 plan 1.1)"). The
+  processor's side of an upload is _Enforced (main)_, each upload queued by the upload route (below): an upload's object
+  (`UploadUnit` in `src/media-processor.ts`) reads only its row's `incoming/<id>`, once, as the body of its one
+  `/normalize`, and writes only that row's `originals/<id>`, `files/<token>/full` and `files/<token>/small` (`runUpload`
+  in `src/jobs/media-jobs.ts`). Each final write is reauthorized on its own: S5 (`confirmAvWrite`) is asked right before
+  it under the run's `start_id`, and a refusal (the owner's delete, the deadline passed, maintenance, a restore) aborts
+  what is left. Accepted limit (W1): a write started on a grant issued before a DELETE, maintenance or the write cut
+  lands after it, one write per grant, started at most `AV_GRANT_MS` (2 s) after the grant's Store time, and is served
+  until the sweep and reconciliation remove it. Ground: such a file is reachable only through its unguessable file
+  token, which only the uploader who issued the DELETE knows, and the upload is attached to nothing. The object deletes
+  the input after its terminal step and keeps its record and alarm until that delete succeeds (the slot released on its
+  own), and the `incoming/` orphan pass (`incomingOrphans`, hourly from the cron) lists one page of at most 1,000
+  `incoming/` keys a round under the Store's claim and deletes the keys the Store classifies as orphans, probe copies
+  included, checkpointing only after the delete. `test/media-job-concurrency.test.ts` ("W1 and the per-write
+  reauthorization", "a restored live run (K3) writes nothing, and no third upload takes a slot before its S8"),
+  `test/media-job.test.ts` ("incomingOrphans (G14, W3)"), `test/media-processor-steps.test.ts` ("D8: the input is
+  deleted before the record goes (M1, MEDIA-3)"). The upload route's side is _Enforced (main)_ for the cases its route
+  tests cover (`AvUpload` in `src/mastodon/media-av.ts`); the staging gates of #1828 PR4-4 (real files through both
+  endpoints, and the runs at the envelope's edges) are pending. The route writes `incoming/<id>` only for its own
+  reservation, only after S1 (`takeAvSlot`) took that reservation's slot, and starts each R2 write (the multipart
+  create, each part, the completion) only before the staging deadline it was given (on v1 the route's cut, when
+  earlier); it writes no other key. Its cleanup is one background task per request, registered with `waitUntil` before
+  the reservation is asked for, so the answer never waits for it; it runs while the invocation lives, which after the
+  response is at most 30 s (`waitUntil`'s limit), shared by every step. Each step is awaited at most `R2_CALL_MS` (an
+  abort, a delete) or `STORE_CALL_MS` (S2, the abandonment), and a release before staging (`discard`: the abandonment,
+  then its keys' delete) at most both, 60 s in all; what is left when the invocation ends falls to the passes below. A
+  multipart create answering after the staging deadline is aborted there when it answers within `R2_CALL_MS`; one
+  answering later, or never reaching a live Worker, is left to R2's lifecycle rule for incomplete multipart uploads
+  (W8). A staging the route ends itself (a refused part, a byte past the cap, the deadline) aborts the R2 multipart
+  upload and, in order, asks S2 (`releaseStaging`), deletes the input only when S2 answers `released` within its wait
+  (its deadline read on the route's clock, whichever of the reply and the timer settles first), then abandons the
+  reservation; a later `released` deletes nothing: otherwise the reservation is no longer the route's, and the sweep,
+  reconciliation or the orphan pass owns its keys. S3 (`queueNormalize`) answering `refused_cleanup_yours` hands the
+  input back, which the cleanup deletes before abandoning the reservation; once queued the input is the processor's. A
+  completion that lands after the route's delete (an abort not yet in effect) goes with the doomed row's keys in the
+  sweep (`sweptKeys` names `incoming/<id>`), or in the `incoming/` orphan pass once the row is gone; a cleanup step left
+  unanswered falls to the same passes or R2's lifecycle rule. A documented limit, outside what the tests enforce: the
+  route has no disconnect trigger, since the Worker has no incoming `Request.signal` at the deployed compatibility date
+  (`enable_request_signal` not set); a body read the runtime rejects enters the staging's own refusal and starts its
+  cleanup, and otherwise a disconnected staging's cleanup starts at its deadline, if the invocation still lives. An
+  incomplete multipart upload is then left to the bucket's abort rule for incomplete uploads (W8; R2's default aborts
+  after seven days, and the deployed rule is read at the staging gates), and a slot that remains staging stops counting
+  at its `held_until` (the staging's deadline, at most `STAGING_MS`, 10 minutes). An S3 already in flight may still
+  commit after a disconnect: it charges one AV job and turns the slot into a processing one, which then follows the
+  processor's reclamation (its teardown, the hard hold, S12's repair of a lost dispatch), and a completed `incoming/`
+  object left before S3 goes with the reservation's sweep or the orphan pass. An S1 or S3 call that fails (thrown, or
+  its reply lost in the RPC) is asked once more (each answers the same to a repeat, table 1.4); one whose reply has not
+  arrived by its bound (v2: `STORE_CALL_MS`; v1: the route's cut) is not asked again. A second failure, such a late
+  reply, or on v1 an S10 reply not received by the give-up answers 503 and deletes nothing, leaving the dispatch round,
+  the sweep or the processor to finish or remove it. The file part ends where the image path's parser ends it (an LF or
+  CRLF before the delimiter), so no delimiter is staged. `test/media-av-upload.test.ts` ("the route's rows of 1.1 and
+  1.4", "the parts of a video or audio upload (P7, C2-M6)", "the staging of a video or audio upload (P6)", "the v1 wait
+  (P8, H1, C2-M3, r4 H1, M5, W5)", "the route's bounded waits (code review r1)", "the route's answers and its cleanup
+  (code review r2)", "M3: a staging refusal's authorized delete starts while abandonMedia is held", "M3: an S2
+  `released` received after its deadline, before the timer fires, deletes nothing"), `test/multipart-stream.test.ts`. A
+  custom emoji upload (`kopje-admin emoji add`, `src/mastodon/emoji-upload.ts`) builds its keys as every upload's, from
+  a reservation the Store records before any write (`reserveEmoji` in `src/domain/local-emojis.ts`); completion and
+  promotion are one transaction (`completeEmoji`: the row is kept, gc_at NULL, with its emoji row), and a failure
+  abandons the reservation (`abandonEmoji`, only that id and token), whose keys go only when the Store does not keep it.
+  The sweep, the purge and `profileReleaseSql` exclude emoji images, and the foreign key of `custom_emojis` refuses
+  deleting one; `test/local-emojis.test.ts` ("emoji completion"). A custom thumbnail of a video or audio upload (#1828
+  PR6) builds its keys as an image upload's, from its own reservation (`originals/<id>`, `files/<token>/{full,small}`);
+  a thumbnail made during a POST is reserved for that staging upload only (`reserveMedia`'s `thumbnailFor`, its restore
+  marker read on that branch). `updateOwnerMedia`, which retires a thumbnail, is a media-delete operation, refused while
+  the rebuild's lease is live. A current thumbnail is doomed with its parent's row (the trigger
+  `media_attachments_thumbnail_delete`, which also clears its `url`, so the rebuild never remakes it) and taken by a
+  later sweep batch. A replaced or removed one is retired: its served files are deleted by the sweep's release step from
+  its stored id and token (`releasedThumbnails`, `forgetThumbnailFiles` in `src/domain/media.ts`, never `originals/`),
+  and its original is kept `THUMBNAIL_KEEP_MS` (the 30-day PITR window plus a day) from its retirement, longer while a
+  backup holds it `pending`, so a restore to a bookmark that names it finds its original and `media-rebuild` remakes its
+  preview; a late discard of a linked thumbnail is kept (`abandonMedia`). The request discards a thumbnail no link
+  committed (`discard`, then `sweepSoon`), on POST only once the making's own writes have settled; `test/media.test.ts`
+  , `test/media-thumbnails-pitr.test.ts`, `test/media-thumbnail-put.test.ts` ("keeps the attempt and charge of a
   thumbnail whose link is refused", "replaces a thumbnail"), `test/media-av-thumbnails.test.ts` ("answers at the end
   while the thumbnail's R2 put is pending, and discards it only once the put settles").
 - **MEDIA-3: served images are re-encoded.** An uploaded image, and a card image, is served only as Images output with
@@ -3699,11 +3355,11 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   exact headers, in maintenance and with no Store read", "answers 404 for a type mismatch, an unknown key and a path
   outside remote/", "answers ranges with 206, an unsatisfiable one with 416, and a multi-part one with the whole
   file").
-- **MEDIA-5: a custom emoji's image is never deleted, disabled emoji included.** Its media row has the emoji's id,
-  which the foreign key of `custom_emojis` holds (no cascade), the 0055 image trigger requires a kept upload, and every
-  destructive or API selection excludes it (MEDIA-1, MEDIA-2). _Enforced (main):_ `src/domain/media.ts`
-  (`notEmojiSql`), migration `0055_local_custom_emojis`; `test/media-reconcile.test.ts` ("custom emoji images after
-  every grace period", with an expiring upload and a due tombstone as controls), `test/migrations.test.ts` (0055).
+- **MEDIA-5: a custom emoji's image is never deleted, disabled emoji included.** Its media row has the emoji's id, which
+  the foreign key of `custom_emojis` holds (no cascade), the 0055 image trigger requires a kept upload, and every
+  destructive or API selection excludes it (MEDIA-1, MEDIA-2). _Enforced (main):_ `src/domain/media.ts` (`notEmojiSql`),
+  migration `0055_local_custom_emojis`; `test/media-reconcile.test.ts` ("custom emoji images after every grace period")
+  , `test/migrations.test.ts` .
 - **MEDIA-6: a cached remote file is verified bytes.** A remote file is cached only as the bytes the Worker recognized
   by their signature and walked whole within its kind's cap (NET-3), with metadata stripped and no non-identity
   orientation; its type is the recognized one, never the remote Content-Type, and a still is remuxed from it, never
@@ -3886,23 +3542,22 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   through one race that cleans up a late result (its input and reply at the work deadline, its output's transfer and
   multipart creations at the transfer's cut, its optional still, the poster's charge and preview at the preview's cut,
   the activation probe at its one deadline), after which the requests are aborted, the container stopped and the job
-  failed `timeout`. `test/media-processor-steps.test.ts` (every step of table 1.3, killed after it, recovered through
-  the armed alarm; "the stop and its confirmation"; "table 1.3 D3: every wait on the container ends at its cut"),
-  `test/media-job-concurrency.test.ts` ("the start rule"), `test/media-job.test.ts` ("records unavailable and reports
-  the stop unconfirmed when the container does not stop"), `test/media-processor.test.ts` ("sets the alarm past the
-  probe's deadline and destroy before the start, and ends the stages at the deadline"). _Enforced (main)_ for remote
-  stills: each runs on a fresh object named for its token and attempt (`s:<token>:<attempt>`), reads
-  `remote/<token>/full` once as the request body, and answers a still only once its container is destroyed (when the
-  destroy does not finish by its deadline it answers `pending`, the container left to the object's alarm, and the round
-  keeps the lease); its cut is the input's while the input has not drained into the request body, the operation's after.
-  The round's lease (`remote_still_lease`, `STILL_LEASE_MS` 600 s) is taken with the claim and released early only by
-  its holder on an outcome showing no start or a confirmed stop; it is an admission hold, not a bound on the container:
-  past it a destroy that keeps failing is the object's alarm's, and one more still container may start (accepted, as
-  PR4's uploads past `HARD_HOLD_MS`). `test/media-processor.test.ts` ("runs a remote still on s:<token>:<attempt>,
-  reading remote/<token>/full once, destroyed before it answers", "labels a cut input-deadline while the input's body
-  stalls, and operation-deadline once it drained", "answers by its deadline when its destroy never answers, and the
-  alarm stops the container later"), `test/remote-stills-round.test.ts` ("keeps the lease past the next tick after a
-  lost answer, then claims once it expires").
+  failed `timeout`. `test/media-processor-steps.test.ts` ("the stop and its confirmation", "table 1.3 D3: every wait on
+  the container ends at its cut") , `test/media-job-concurrency.test.ts` ("the start rule"), `test/media-job.test.ts`
+  ("records unavailable and reports the stop unconfirmed when the container does not stop"),
+  `test/media-processor.test.ts` ("sets the alarm past the probe's deadline and destroy before the start, and ends the
+  stages at the deadline"). _Enforced (main)_ for remote stills: each runs on a fresh object named for its token and
+  attempt (`s:<token>:<attempt>`), reads `remote/<token>/full` once as the request body, and answers a still only once
+  its container is destroyed (when the destroy does not finish by its deadline it answers `pending`, the container left
+  to the object's alarm, and the round keeps the lease); its cut is the input's while the input has not drained into the
+  request body, the operation's after. The round's lease (`remote_still_lease`, `STILL_LEASE_MS` 600 s) is taken with
+  the claim and released early only by its holder on an outcome showing no start or a confirmed stop; it is an admission
+  hold, not a bound on the container: past it a destroy that keeps failing is the object's alarm's, and one more still
+  container may start (accepted, as PR4's uploads past `HARD_HOLD_MS`). `test/media-processor.test.ts` ("runs a remote
+  still on s:<token>:<attempt>, reading remote/<token>/full once, destroyed before it answers", "labels a cut
+  input-deadline while the input's body stalls, and operation-deadline once it drained", "answers by its deadline when
+  its destroy never answers, and the alarm stops the container later"), `test/remote-stills-round.test.ts` ("keeps the
+  lease past the next tick after a lost answer, then claims once it expires").
 - **MEDIA-9: no processor output is published unverified.** Nothing reaches `originals/`, `files/`,
   `remote/<token>/still` or `remote/<token>/s<attempt>` unless Kopje's walker accepted the stream that is written, and
   every stored fact comes from the walker. _Enforced (main)_ for uploads: the output streams through `avVerifier`, held
@@ -3912,8 +3567,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   same verifier (`src/mastodon/media-activation.ts`). `test/media-job.test.ts` ("runUpload (P12)"),
   `test/media-probe-run.test.ts` ("the activation probe's outcomes (P4, P5)"). _Enforced (main)_ for remote stills: the
   PNG passes `verifyStill` before Images sees it, the WebP `stillWebpSize` before it is put, and the record takes the
-  WebP's bytes and Images' blurhash only (`src/jobs/remote-stills.ts`); `test/remote-stills-round.test.ts` (MEDIA-6's
-  cases).
+  WebP's bytes and Images' blurhash only (`src/jobs/remote-stills.ts`); `test/remote-stills-round.test.ts` .
 
 ### Web Push and polls (PUSH, POLL)
 
@@ -3931,20 +3585,19 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
 - **PUSH-3: push reveals no more than notifications.** A push is sent only for a VIS-10 notification the recipient may
   still see when sending. Revoking the token or suspending the account deletes its subscriptions. A push is recorded
   only for a new notification and a subscription whose alert and policy want it. The claim checks again, in its
-  transaction, that the notification exists and is shown to its recipient (the notification rule, judged at the time
-  of the check: a mute that has begun or expired since counts as it stands, and so does the rule for mentions of a
-  blocked or muted account), that the
-  subscription still wants it with a valid token of an unsuspended account, and that it is at most 48 hours old; and
-  the same check runs once more after the host check, right before the POST, under the claim's lease (so the
-  subscription is the same one). What is sent is read at that last check, never carried from the claim; a push that
-  fails either check is dropped unsent. The payload carries only what the notification shows: the sender's name and
-  avatar, and the status's content warning or text (at most 140 characters), or the sender's note. Subscriptions and
-  their pending pushes cascade from the token, so revocation and suspension, which delete the tokens, delete them.
-  _Enforced (main):_ `claimPushes` and `confirmPush` in `src/domain/push.ts`, `sendPush` in `src/jobs/push.ts`,
-  `migrations/0002_web_push.sql`; `test/push-send.test.ts` ("PUSH-3: a push reveals no more than the notification",
-  including "PUSH-3: sends nothing when … while the host check runs", "PUSH-3: applies the mention rule at sending",
-  "PUSH-3: judges a mute at the time of sending"), `test/push.test.ts` ("PUSH-3: revoking the token
-  or suspending the account deletes its subscriptions").
+  transaction, that the notification exists and is shown to its recipient (the notification rule, judged at the time of
+  the check: a mute that has begun or expired since counts as it stands, and so does the rule for mentions of a blocked
+  or muted account), that the subscription still wants it with a valid token of an unsuspended account, and that it is
+  at most 48 hours old; and the same check runs once more after the host check, right before the POST, under the claim's
+  lease (so the subscription is the same one). What is sent is read at that last check, never carried from the claim; a
+  push that fails either check is dropped unsent. The payload carries only what the notification shows: the sender's
+  name and avatar, and the status's content warning or text (at most 140 characters), or the sender's note.
+  Subscriptions and their pending pushes cascade from the token, so revocation and suspension, which delete the tokens,
+  delete them. _Enforced (main):_ `claimPushes` and `confirmPush` in `src/domain/push.ts`, `sendPush` in
+  `src/jobs/push.ts`, `migrations/0002_web_push.sql`; `test/push-send.test.ts` ("PUSH-3: a push reveals no more than the
+  notification", "PUSH-3: sends nothing when … while the host check runs", "PUSH-3: applies the mention rule at
+  sending", "PUSH-3: judges a mute at the time of sending") , `test/push.test.ts` ("PUSH-3: revoking the token or
+  suspending the account deletes its subscriptions").
 - **POLL-1: votes are the voter's own.** Only the poll's author changes its definition or results. A vote is attributed
   to the verified voter, names a valid option of that poll, respects expiry and single or multiple choice, and a replay
   counts once. _Enforced (main):_ a local poll is changed only by its author's edit (`editPoll`, through
@@ -4160,40 +3813,37 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   review r1)", "the route's answers and its cleanup (code review r2)", "M1 (limit): S1 `inactive` hands v1 to the image
   path, which charges Images after the give-up's 503"), `test/multipart-stream.test.ts` ("the closing line's padding").
 - **RES-2: parsing work is bounded.** Every regex, parser and normalization over input at the RES-1 cap has an
-  adversarial fixture with a time bound. _Enforced (main)_ for status text:
-  `test/statuses.test.ts` ("handles the worst case at the bound within a generous time"). _Enforced (main)_ for the
-  image metadata walk: `test/image-bytes.test.ts` ("walks a worst-case file at the upload bound"). Remote HTML:
-  _Enforced (main):_ `test/html.test.ts` ("at the raw cap within a generous time"), and for stored HTML sanitized again
-  at the web sink, at `STORED_HTML_LIMIT` (HTML-1): `test/html.test.ts` ("at the stored cap within a generous time").
-  Stripping request and remote text: _Enforced (main):_ each strip scans the ends it strips by index
-  (`src/platform/strip.ts`); `test/accounts.test.ts` ("filling the body within a generous time"), `test/polls.test.ts`
-  ("reads a choice filling the body within a generous time"), `test/error-pages.test.ts` ("reads an Accept header at the
-  request header limit within a generous time"), `test/link-details.test.ts` ("reads a round of headlines at the JSON-LD
-  cap within a generous time"). Removing the CDATA lines of a card's JSON-LD: _Enforced (main):_ `removeCdataJunk`
-  (`src/federation/link-details.ts`) passes over a script in linear time; `test/link-details.test.ts` ("removes CDATA
-  lines from a round of scripts at the JSON-LD cap within a generous time", "removes CDATA lines as the pattern does").
-  Request parameters: _Enforced (main):_ the query and a form body are nested in time linear in their bytes and in the
-  code units RES-1 charges (`src/platform/rails-params.ts`); `test/param-shapes.test.ts` ("reads a query at Rack's
-  limits and both caps within a generous time, before any token", "reads a form body at its limit and both caps within
-  a generous time").
-  A profile image's data URI: _Enforced (main):_ its prefix is scanned once from the start and its payload decoded in
-  one pass (`src/platform/data-uri.ts`), with no pattern over the payload; `test/param-shapes.test.ts` ("recognizes and
-  decodes a data URI at the text bound within its time bound").
-  A URL's host key: _Enforced (main):_ `hostDomain` (`src/platform/domain-name.ts`) drops the trailing dots in one
-  backward scan, where a regex retries at each dot of an interior run; `test-node/cutover-convert.test.ts` ("is read
-  within a generous time at the size of an inbound activity"), `test/host-trailing-dots.test.ts` ("answers an inbound
-  activity whose actor's host is one, at the body's cap, within a generous time").
-  Matching a username: _Enforced (main):_ `USERNAME` (`src/platform/domain-name.ts`) and `REMOTE_USERNAME`
-  (`src/platform/identity-bounds.ts`) are written in a form matched in linear time; `test/username.test.ts` ("matches
-  what the baseline matches"), `test/interaction.test.ts` ("reads an address at INTERACTION_TARGET_BYTES within a
-  generous time"). Interaction policies: _Enforced (main):_ each half of a `canQuote` or `canFeature` is read whole, as
-  Mastodon reads it, its entries within the received document's `MAX_JSON_NODES` values and each string once
-  (`policyHalf` in `src/federation/remote-status.ts`, `subpolicyReader` in `src/domain/remote-actors.ts`);
-  `test/quote-authoring.test.ts` ("reads a half filling the body bounds within a generous time"),
-  `test/feature-approval.test.ts` ("reads a half filling the document bounds within a generous time").
-  _Enforced (main)_ for JSON-LD
-  processing and inbound JSON: every inbound activity and every fetched document must stay within 10,000 values and 32
-  levels of nesting before anything reads it or hands it to JSON-LD (`withinJsonBounds` in
+  adversarial fixture with a time bound. _Enforced (main)_ for status text: `test/statuses.test.ts` ("handles the worst
+  case at the bound within a generous time"). _Enforced (main)_ for the image metadata walk: `test/image-bytes.test.ts`
+  ("walks a worst-case file at the upload bound"). Remote HTML: _Enforced (main):_ `test/html.test.ts` ("at the raw cap
+  within a generous time"), and for stored HTML sanitized again at the web sink, at `STORED_HTML_LIMIT` (HTML-1):
+  `test/html.test.ts` ("at the stored cap within a generous time"). Stripping request and remote text: _Enforced
+  (main):_ each strip scans the ends it strips by index (`src/platform/strip.ts`); `test/accounts.test.ts` ("filling the
+  body within a generous time"), `test/polls.test.ts` ("reads a choice filling the body within a generous time"),
+  `test/error-pages.test.ts` ("reads an Accept header at the request header limit within a generous time"),
+  `test/link-details.test.ts` ("reads a round of headlines at the JSON-LD cap within a generous time"). Removing the
+  CDATA lines of a card's JSON-LD: _Enforced (main):_ `removeCdataJunk` (`src/federation/link-details.ts`) passes over a
+  script in linear time; `test/link-details.test.ts` ("removes CDATA lines from a round of scripts at the JSON-LD cap
+  within a generous time", "removes CDATA lines as the pattern does"). Request parameters: _Enforced (main):_ the query
+  and a form body are nested in time linear in their bytes and in the code units RES-1 charges
+  (`src/platform/rails-params.ts`); `test/param-shapes.test.ts` ("reads a query at Rack's limits and both caps within a
+  generous time, before any token", "reads a form body at its limit and both caps within a generous time"). A profile
+  image's data URI: _Enforced (main):_ its prefix is scanned once from the start and its payload decoded in one pass
+  (`src/platform/data-uri.ts`), with no pattern over the payload; `test/param-shapes.test.ts` ("recognizes and decodes a
+  data URI at the text bound within its time bound"). A URL's host key: _Enforced (main):_ `hostDomain`
+  (`src/platform/domain-name.ts`) drops the trailing dots in one backward scan, where a regex retries at each dot of an
+  interior run; `test-node/cutover-convert.test.ts` ("is read within a generous time at the size of an inbound
+  activity"), `test/host-trailing-dots.test.ts` ("answers an inbound activity whose actor's host is one, at the body's
+  cap, within a generous time"). Matching a username: _Enforced (main):_ `USERNAME` (`src/platform/domain-name.ts`) and
+  `REMOTE_USERNAME` (`src/platform/identity-bounds.ts`) are written in a form matched in linear time;
+  `test/username.test.ts` ("matches what the baseline matches"), `test/interaction.test.ts` ("reads an address at
+  INTERACTION_TARGET_BYTES within a generous time"). Interaction policies: _Enforced (main):_ each half of a `canQuote`
+  or `canFeature` is read whole, as Mastodon reads it, its entries within the received document's `MAX_JSON_NODES`
+  values and each string once (`policyHalf` in `src/federation/remote-status.ts`, `subpolicyReader` in
+  `src/domain/remote-actors.ts`); `test/quote-authoring.test.ts` ("reads a half filling the body bounds within a
+  generous time"), `test/feature-approval.test.ts` ("reads a half filling the document bounds within a generous time").
+  _Enforced (main)_ for JSON-LD processing and inbound JSON: every inbound activity and every fetched document must stay
+  within 10,000 values and 32 levels of nesting before anything reads it or hands it to JSON-LD (`withinJsonBounds` in
   `src/platform/json-bounds.ts`, applied by `parseActivity` and by the loaders of `createRemoteLoaders`); JSON-LD
   contexts too, before they are cached and again on every cache hit (an entry may predate the check; `boundedContexts`
   in `src/federation/federation.ts`); a JSON text whose string token, a key or a value, holds an unpaired surrogate is
@@ -4204,64 +3854,61 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   not UTF-8 in an activity or a context (decoded strictly, the signature verified over the bytes as received; a document
   or a WebFinger answer reads them as U+FFFD), at one pass over the text and one native pass over each string and key
   the walk visits, so its work stays within the body caps: `test/inbox-json.test.ts` ("the unpaired surrogate check at
-  the body bounds", through the inbox unsigned, a body at `INBOX_BODY_LIMIT` bytes and `MAX_JSON_NODES` values, each a
-  string of surrogate pair escapes); and one request fetches at most 8 documents (the fetch budget), so one activity's
-  JSON-LD work is at most 8 bounded documents and their bounded contexts, besides the activity itself; an actor or key
-  document, fetched or embedded in an `Update(Person)`, is handed to Fedify only as a closed projection that reads each
-  member by its literal spelling, as Mastodon does, and applies no supplied context, under one fixed context of
-  preloaded definitions, its key material checked against `KEY_PEM_CHARS` or `KEY_MULTIBASE_CHARS` before it is imported
-  (`actorProjection` and `ACTOR_VIEW_CONTEXT` in `src/federation/remote-actor.ts`): reading it loads no context, its
-  projection holds at most three times the document's bytes and a fixed overhead, and it makes at most 2 ×
-  `MAX_PUBLIC_KEYS` imports; `test/remote-actor-view.test.ts` ("RES-2: reads an actor document at the JSON and body
-  bounds within a generous time"), with one case per path in `test/inbox-actor-update.test.ts` ("an embedded actor read
-  at the bounds within a generous time"), `test/inbox-key-forms.test.ts` ("a key Fedify fetches itself, read within a
-  generous time") and `test/author-proof.test.ts` ("the author proof reads its actor's document within a generous
-  time"); an author proof's `signatureValue` is at most `SIGNATURE_VALUE_MAX` UTF-16 code units
-  (`src/domain/activities.ts`, the padded Base64 of an RSA-16384 signature, the largest RSA key the runtime imports)
-  and its `proofValue` at most `PROOF_VALUE_MAX` (`src/federation/author-proof.ts`, the multibase Base58btc of an
-  Ed25519 signature), the longest a valid one can be in the encodings senders write, checked with its profile before
-  `verifyAuthorProof` projects the actor's document or Fedify decodes either value;
-  `test/author-proof.test.ts` ("a signatureValue or proofValue as long as an inbound body is refused within a generous
-  time"); the Store asks the Worker for documents at most 3 times per activity, and the revision fence (ID-1) adds no
-  fetch beyond that budget (a stale-author refresh may fetch its actor again); every inbound activity, a status
-  included, is read as received JSON, without JSON-LD (Mastodon
-  compacts an LD-signed one and patches part of it back: `docs/mastodon-deviations.md`, Reading inbound activities);
-  the vocabulary check of an LD-signed one visits each value once, `test/inbox-signed-forms.test.ts` ("checks an
-  LD-signed body at the JSON bounds within a generous time");
-  `test/inbox-statuses.test.ts` ("refuses an activity or a fetched document past the JSON bounds before reading it",
-  "caps the attachments, tags and content one status stores"), `test/inbox-statuses-edge.test.ts` ("RES-2: JSON-LD
-  contexts past the JSON bounds", "the Store asks for documents at most three times"). A card's oEmbed document is read
-  whole within 64 KiB (`fetchWebJson` in `src/federation/web-page.ts`, refused unparsed past it) and kept only within
-  the same 10,000 values and 32 levels; its video `html` is read by htmlparser2's streaming parser for its one iframe's
-  attributes, building no output (`oembedIframe` in `src/security/html.ts`); `test/web-page.test.ts` ("fails a document
-  past MAX_JSON_NODES or MAX_JSON_DEPTH as unparsable json-bounds"), `test/card-oembed.test.ts` ("reads a long run of
-  ampersands around the iframe without building any output"). _Enforced (main)_ for stored values: each column of
-  `STORED_COLUMNS` in `src/platform/stored-bounds.ts` holds a fixed point of its projection P, in the bound's own unit.
-  Writers store such values; migration `0048_stored_bounds` set every existing value to P(x) without a copy (an
-  uploaded media URL past 2,048 bytes fails it first, by the check `tokened_media_url_within_2048_bytes`); and the
-  triggers `<table>_bounds_insert` and `<table>_bounds_update` (`migrations/0048_stored_bounds.sql`) abort any write
-  where `P(NEW.x) IS NOT NEW.x`. Reads take these columns as stored: since P(P(x)) = P(x), a rewritten row presents
-  what a read through P presented before. The columns that keep read-time projections are listed at `STORED_COLUMNS`.
-  A media description's P (`mediaDescriptionSql`) bounds it by bytes as well: text within 40,000 UTF-8 bytes
+  the body bounds") ; and one request fetches at most 8 documents (the fetch budget), so one activity's JSON-LD work is
+  at most 8 bounded documents and their bounded contexts, besides the activity itself; an actor or key document, fetched
+  or embedded in an `Update(Person)`, is handed to Fedify only as a closed projection that reads each member by its
+  literal spelling, as Mastodon does, and applies no supplied context, under one fixed context of preloaded definitions,
+  its key material checked against `KEY_PEM_CHARS` or `KEY_MULTIBASE_CHARS` before it is imported (`actorProjection` and
+  `ACTOR_VIEW_CONTEXT` in `src/federation/remote-actor.ts`): reading it loads no context, its projection holds at most
+  three times the document's bytes and a fixed overhead, and it makes at most 2 × `MAX_PUBLIC_KEYS` imports;
+  `test/remote-actor-view.test.ts` ("RES-2: reads an actor document at the JSON and body bounds within a generous
+  time"), with one case per path in `test/inbox-actor-update.test.ts` ("an embedded actor read at the bounds within a
+  generous time"), `test/inbox-key-forms.test.ts` ("a key Fedify fetches itself, read within a generous time") and
+  `test/author-proof.test.ts` ("the author proof reads its actor's document within a generous time"); an author proof's
+  `signatureValue` is at most `SIGNATURE_VALUE_MAX` UTF-16 code units (`src/domain/activities.ts`, the padded Base64 of
+  an RSA-16384 signature, the largest RSA key the runtime imports) and its `proofValue` at most `PROOF_VALUE_MAX`
+  (`src/federation/author-proof.ts`, the multibase Base58btc of an Ed25519 signature), the longest a valid one can be in
+  the encodings senders write, checked with its profile before `verifyAuthorProof` projects the actor's document or
+  Fedify decodes either value; `test/author-proof.test.ts` ("a signatureValue or proofValue as long as an inbound body
+  is refused within a generous time"); the Store asks the Worker for documents at most 3 times per activity, and the
+  revision fence (ID-1) adds no fetch beyond that budget (a stale-author refresh may fetch its actor again); every
+  inbound activity, a status included, is read as received JSON, without JSON-LD (Mastodon compacts an LD-signed one and
+  patches part of it back: `docs/mastodon-deviations.md`, Reading inbound activities); the vocabulary check of an
+  LD-signed one visits each value once, `test/inbox-signed-forms.test.ts` ("checks an LD-signed body at the JSON bounds
+  within a generous time"); `test/inbox-statuses.test.ts` ("refuses an activity or a fetched document past the JSON
+  bounds before reading it", "caps the attachments, tags and content one status stores"),
+  `test/inbox-statuses-edge.test.ts` ("RES-2: JSON-LD contexts past the JSON bounds", "the Store asks for documents at
+  most three times"). A card's oEmbed document is read whole within 64 KiB (`fetchWebJson` in
+  `src/federation/web-page.ts`, refused unparsed past it) and kept only within the same 10,000 values and 32 levels; its
+  video `html` is read by htmlparser2's streaming parser for its one iframe's attributes, building no output
+  (`oembedIframe` in `src/security/html.ts`); `test/web-page.test.ts` ("fails a document past MAX_JSON_NODES or
+  MAX_JSON_DEPTH as unparsable json-bounds"), `test/card-oembed.test.ts` ("reads a long run of ampersands around the
+  iframe without building any output"). _Enforced (main)_ for stored values: each column of `STORED_COLUMNS` in
+  `src/platform/stored-bounds.ts` holds a fixed point of its projection P, in the bound's own unit. Writers store such
+  values; migration `0048_stored_bounds` set every existing value to P(x) without a copy (an uploaded media URL past
+  2,048 bytes fails it first, by the check `tokened_media_url_within_2048_bytes`); and the triggers
+  `<table>_bounds_insert` and `<table>_bounds_update` (`migrations/0048_stored_bounds.sql`) abort any write where
+  `P(NEW.x) IS NOT NEW.x`. Reads take these columns as stored: since P(P(x)) = P(x), a rewritten row presents what a
+  read through P presented before. The columns that keep read-time projections are listed at `STORED_COLUMNS`. A media
+  description's P (`mediaDescriptionSql`) bounds it by bytes as well: text within 40,000 UTF-8 bytes
   (`MEDIA_DESCRIPTION_BYTES`, four a code point) and 10,000 SQLite characters, which count a malformed run as one;
   migration `0105_media_description_bytes` set every stored description to it (a malformed run past the bytes, or a
   BLOB, only an import holds) and made `media_attachments`' pair of triggers again with it, so an import refuses one
   past it; on text within the bytes it is 0048's cut, so no writer's description changes (`test/migrations.test.ts`
   ("0105_media_description_bytes"), `test/dump-import.test.ts` ("round-trips a media description at its byte bound",
-  "restores a dump taken before 0105_media_description_bytes")).
-  `test/stored-bounds.test.ts` ("P is idempotent and the writer's output is its fixed point", "answers every converted
-  row after the rewrite"), `test/migrations.test.ts` (0048: "stores each covered value as P(x)", "refuses a value one
-  past its bound on insert and update", "fails by its check on an uploaded media URL past the bound"),
-  `test/dump-import.test.ts` ("restores a dump taken before 0048_stored_bounds"),
-  `test-node/cutover-stored-bounds.test.ts`. _Enforced (main)_ for the instance's public settings: each name of
-  `INSTANCE_SETTING_BOUNDS` in `src/platform/stored-bounds.ts` has a projection P (no row where it keeps none) and a
-  writer; migration `0049_instance_bounds` cut titles and descriptions and deleted every other row past its bound or
-  blank, and the triggers `instance_settings_bounds_insert` and `instance_settings_bounds_update` abort a write where
-  `P(NEW.value) IS NOT NEW.value`. The admin write refuses what its writer would change; the cutover's conversion and
-  verification store the writer's output. Rules are a JSON array of at most 64 KiB, which `parseRules` parses.
+  "restores a dump taken before 0105_media_description_bytes")). `test/stored-bounds.test.ts` ("P is idempotent and the
+  writer's output is its fixed point", "answers every converted row after the rewrite"), `test/migrations.test.ts`
+  ("stores each covered value as P(x)", "refuses a value one past its bound on insert and update", "fails by its check
+  on an uploaded media URL past the bound") , `test/dump-import.test.ts` ("restores a dump taken before
+  0048_stored_bounds"), `test-node/cutover-stored-bounds.test.ts`. _Enforced (main)_ for the instance's public settings:
+  each name of `INSTANCE_SETTING_BOUNDS` in `src/platform/stored-bounds.ts` has a projection P (no row where it keeps
+  none) and a writer; migration `0049_instance_bounds` cut titles and descriptions and deleted every other row past its
+  bound or blank, and the triggers `instance_settings_bounds_insert` and `instance_settings_bounds_update` abort a write
+  where `P(NEW.value) IS NOT NEW.value`. The admin write refuses what its writer would change; the cutover's conversion
+  and verification store the writer's output. Rules are a JSON array of at most 64 KiB, which `parseRules` parses.
   `test/stored-bounds.test.ts` ("P is idempotent, the writer's output its fixed point, and on normalized input they
-  agree"), `test/migrations.test.ts` (0049: "stores each covered value as P(x)", "refuses a value one past its bound on
-  insert and update"), `test/dump-import.test.ts` ("restores a dump taken before 0049_instance_bounds"),
+  agree"), `test/migrations.test.ts` ("stores each covered value as P(x)", "refuses a value one past its bound on insert
+  and update") , `test/dump-import.test.ts` ("restores a dump taken before 0049_instance_bounds"),
   `test/admin-instance.test.ts` ("accepts each value at its bound in its unit"),
   `test-node/cutover-stored-bounds.test.ts` ("cuts or drops values past their bounds as truncations"). _Enforced (main)_
   for emoji snapshots: `statuses.emojis`, `status_edits.emojis` and `accounts.emojis` hold NULL or a snapshot within the
@@ -4272,8 +3919,7 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `emojisValid`). The writer (`emojiSnapshot` in `src/domain/custom-emojis.ts`) shares `emojiHref` and the url alphabet
   with them, so ingestion drops an emoji the triggers would refuse and the write succeeds; it keeps the tagged emoji the
   object's final texts reference, found by `shortcodesIn`, a split on `:` that is linear and builds no pattern from
-  data. An edit's snapshot is copied in SQL (`recordEdit`). `test/emoji-bounds.test.ts` (the predicate and its twin over
-  a hand-written table of inputs, each with its own verdict), `test/migrations.test.ts` (0053),
+  data. An edit's snapshot is copied in SQL (`recordEdit`). `test/emoji-bounds.test.ts` , `test/migrations.test.ts` ,
   `test/custom-emojis.test.ts` ("writes only what the trigger accepts, at every bound", "scans adversarial texts in
   linear time"), `test/dump-import.test.ts` ("restores a dump taken before 0053_custom_emoji_snapshots, and round-trips
   snapshots at their caps"), `test/cutover-import.test.ts` ("fails the check on a converted row holding an emoji
@@ -4285,96 +3931,91 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   (`report_comment_within_20000_bytes`); Kopje's writers keep 5,000 code points with a NUL too (`reportComment`, a lone
   surrogate read as U+FFFD), where other text writers remove NUL (accepted: the comment is plain text, never rendered as
   HTML, and its JSON is at most about 120 KB). A Flag's comment that is not a string reads as none
-  (`test/inbox-flag.test.ts` ("Flag: bounds"), `test/migrations.test.ts` (0054)). _Enforced (main)_ for local emoji:
-  local emoji rows, imports included, meet the [stored bounds](dump-format.md#stored-bounds), enforced by migration
+  (`test/inbox-flag.test.ts` ("Flag: bounds"), `test/migrations.test.ts` ). _Enforced (main)_ for local emoji: local
+  emoji rows, imports included, meet the [stored bounds](dump-format.md#stored-bounds), enforced by migration
   `0055_local_custom_emojis`. The local writer shares `emojiSnapshot` and `emojiHref`, looks up at most 1,024 names and
   resolves at most 64 tokens, each by index (`src/domain/custom-emojis.ts`); `test/local-emojis.test.ts` ("reads each
-  production query through its index").
-  _Enforced (main)_ for announcements: announcement rows, imports included, meet the
-  [stored bounds](dump-format.md#stored-bounds), enforced by migration `0056_announcements`; writers share
+  production query through its index"). _Enforced (main)_ for announcements: announcement rows, imports included, meet
+  the [stored bounds](dump-format.md#stored-bounds), enforced by migration `0056_announcements`; writers share
   `storedAnnouncementText` and `isUnicodeEmoji`. A text within its bytes is within the parser's raw bound once decoded,
   and the rendering measures each segment's HTML as it is built (text, escapes and paragraph markup included) and stops
   at the first that passes the content budget, so what is built past the budget is one segment, at most 310,064 bytes of
   JSON (a hashtag of 3,333 U+FDFA, NFKC-expanded and URL-encoded); `test/migrations.test.ts` ("0056_announcements"),
-  `test/announcement-bounds.test.ts`.
-  _Enforced (main)_ for trends: trend rows, reviews and settings, imports included, meet the
-  [stored bounds](dump-format.md#stored-bounds), enforced by migration `0057_trends`; the round filters names by the
-  stored rule (`trendTagNameCheckSql`), admits only names that are well-formed UTF-8
-  and their own normalized form (so a listed name is the one its review and history take), and drops a stored row of
-  any other; `test/migrations.test.ts` ("0057_trends"), `test/trends-round.test.ts` ("imported rows"),
-  `test/trend-dump.test.ts`. A card's `link_type`, `final_url` and `public`, and the `trend_links`,
-  `link_trend_reviews` and `link_provider_reviews` rows, imports included, meet their stored bounds, enforced by
-  migration `0071_link_trends`, with the membership invariant (`public` = 1 only on an attached row with a final URL
-  whose status is public, judged against the parent the dump restores first); the card writers set `public` from the
-  status and the final URL they write (`cardPublicSql`), never from a donor; `test/migrations.test.ts`
-  ("0071_link_trends"), `test/link-card-rounds.test.ts` ("the trend identity of a card"), `test/trend-dump.test.ts`
-  ("link trends in dumps"). A card's `unverified_author_account_id`, imports included, is NULL or 18 ASCII digits as
-  text, NULL on a pending row, enforced by migration `0098_card_attribution` (`cardAuthorPastSql`); the record writes
-  it through the same rule, only with the final URL it writes, and a reset clears it; `test/migrations.test.ts`
-  ("0098_card_attribution"), `test/dump-import.test.ts` ("round-trips a card's unverified author (0098), and refuses
-  one past its stored bound on import").
-  _Enforced (main)_ for collections: `collections` and `collection_items` rows and `reports.collection_ids`, imports
-  included, meet the [stored bounds](dump-format.md#stored-bounds), enforced by migration `0103_collections`: each
-  column's class and length by locality (a local name of 40 characters and description of 100, a remote one of 256
-  and 2,048), an item's columns tied to its state, at most 50 stored collections an account, 50 stored items and 25
-  live (pending or accepted) items a collection, whether inserted, revived or moved, and at most 50 report collection
-  ids of 18 digits; the writers check the same bounds first (`src/domain/collections.ts`, `reportCollectionIdsOf`);
-  `test/migrations.test.ts` ("0103_collections"), `test/dump-import.test.ts` ("round-trips collections and a report's
-  collection ids (0100), and refuses a dump past their bounds"). A notification's `collection_item_id` and
-  `collection_id`, imports included, are each NULL or 18 ASCII digits as text, an `added_to_collection` naming its item
-  alone, a `collection_update` its collection alone and every other type neither, enforced by migration
-  `0107_collection_notifications` (`notificationCollectionKeysPastBoundSql`), which `notify` shares; at most one
-  notification names an item and one `collection_update` a collection and recipient (its unique partial indexes
-  `notifications_collection_item` and `notifications_collection`), so a deleted item or collection finds at most that
-  many by key; each goes with what it names (`ON DELETE CASCADE`); `test/migrations.test.ts`
-  ("0107_collection_notifications"), `test/collection-notifications.test.ts` ("refuses a restore of … notifications of
-  one item, or of one collection and recipient", of 600 and of 6,000).
-  `collection_syncs.collections_read` and `collections_changed` (each 0 or 1) and the `collection_check_quotas` rows (a
-  remote collection owner's UTC day number, 0 to 104,249,990 so that a deferral to the next day stays within an item
-  check's due time, and its claims, 0 to 250), imports included, meet the [stored bounds](dump-format.md#stored-bounds),
-  enforced by migration `0113_featured_collection_syncs`, and a quota row goes with its account (`ON DELETE CASCADE`,
-  and a purge's own step); the claims read the quota with the same bound (`OWNER_CHECKS_PER_DAY`);
-  `test/migrations.test.ts` ("0113_featured_collection_syncs"), `test/remote-featured-collections.test.ts` ("defer a
-  spent owner's items from the last day a quota row holds to a due time the queue holds"),
-  `test/inbox-regressions.test.ts` ("purges a remote account's collections and memberships within the batch budget").
-  `accounts.move_pending` (0 or 1, and 1 only on a remote row with no move), imports included, meets the
-  [stored bounds](dump-format.md#stored-bounds), enforced by migration `0125_account_move_pending`
-  (`movePendingPastBoundSql`); each writer writes the bit together with the move it guards, so no write passes through
-  a pair the bound refuses, and an import's verification also refuses a pending account without an unread collection
-  sync or a `movedTo` the sync may fetch (`pendingMoveCheck` in `src/domain/pending-move-check.ts`);
+  `test/announcement-bounds.test.ts`. _Enforced (main)_ for trends: trend rows, reviews and settings, imports included,
+  meet the [stored bounds](dump-format.md#stored-bounds), enforced by migration `0057_trends`; the round filters names
+  by the stored rule (`trendTagNameCheckSql`), admits only names that are well-formed UTF-8 and their own normalized
+  form (so a listed name is the one its review and history take), and drops a stored row of any other;
+  `test/migrations.test.ts` ("0057_trends"), `test/trends-round.test.ts` ("imported rows"), `test/trend-dump.test.ts`. A
+  card's `link_type`, `final_url` and `public`, and the `trend_links`, `link_trend_reviews` and `link_provider_reviews`
+  rows, imports included, meet their stored bounds, enforced by migration `0071_link_trends`, with the membership
+  invariant (`public` = 1 only on an attached row with a final URL whose status is public, judged against the parent the
+  dump restores first); the card writers set `public` from the status and the final URL they write (`cardPublicSql`),
+  never from a donor; `test/migrations.test.ts` ("0071_link_trends"), `test/link-card-rounds.test.ts` ("the trend
+  identity of a card"), `test/trend-dump.test.ts` ("link trends in dumps"). A card's `unverified_author_account_id`,
+  imports included, is NULL or 18 ASCII digits as text, NULL on a pending row, enforced by migration
+  `0098_card_attribution` (`cardAuthorPastSql`); the record writes it through the same rule, only with the final URL it
+  writes, and a reset clears it; `test/migrations.test.ts` ("0098_card_attribution"), `test/dump-import.test.ts`
+  ("round-trips a card's unverified author (0098), and refuses one past its stored bound on import"). _Enforced (main)_
+  for collections: `collections` and `collection_items` rows and `reports.collection_ids`, imports included, meet the
+  [stored bounds](dump-format.md#stored-bounds), enforced by migration `0103_collections`: each column's class and
+  length by locality (a local name of 40 characters and description of 100, a remote one of 256 and 2,048), an item's
+  columns tied to its state, at most 50 stored collections an account, 50 stored items and 25 live (pending or accepted)
+  items a collection, whether inserted, revived or moved, and at most 50 report collection ids of 18 digits; the writers
+  check the same bounds first (`src/domain/collections.ts`, `reportCollectionIdsOf`); `test/migrations.test.ts`
+  ("0103_collections"), `test/dump-import.test.ts` ("round-trips collections and a report's collection ids (0100), and
+  refuses a dump past their bounds"). A notification's `collection_item_id` and `collection_id`, imports included, are
+  each NULL or 18 ASCII digits as text, an `added_to_collection` naming its item alone, a `collection_update` its
+  collection alone and every other type neither, enforced by migration `0107_collection_notifications`
+  (`notificationCollectionKeysPastBoundSql`), which `notify` shares; at most one notification names an item and one
+  `collection_update` a collection and recipient (its unique partial indexes `notifications_collection_item` and
+  `notifications_collection`), so a deleted item or collection finds at most that many by key; each goes with what it
+  names (`ON DELETE CASCADE`); `test/migrations.test.ts` ("0107_collection_notifications"),
+  `test/collection-notifications.test.ts` ("refuses a restore of … notifications of one item, or of one collection and
+  recipient") . `collection_syncs.collections_read` and `collections_changed` (each 0 or 1) and the
+  `collection_check_quotas` rows (a remote collection owner's UTC day number, 0 to 104,249,990 so that a deferral to the
+  next day stays within an item check's due time, and its claims, 0 to 250), imports included, meet the
+  [stored bounds](dump-format.md#stored-bounds), enforced by migration `0113_featured_collection_syncs`, and a quota row
+  goes with its account (`ON DELETE CASCADE`, and a purge's own step); the claims read the quota with the same bound
+  (`OWNER_CHECKS_PER_DAY`); `test/migrations.test.ts` ("0113_featured_collection_syncs"),
+  `test/remote-featured-collections.test.ts` ("defer a spent owner's items from the last day a quota row holds to a due
+  time the queue holds"), `test/inbox-regressions.test.ts` ("purges a remote account's collections and memberships
+  within the batch budget"). `accounts.move_pending` (0 or 1, and 1 only on a remote row with no move), imports
+  included, meets the [stored bounds](dump-format.md#stored-bounds), enforced by migration `0125_account_move_pending`
+  (`movePendingPastBoundSql`); each writer writes the bit together with the move it guards, so no write passes through a
+  pair the bound refuses, and an import's verification also refuses a pending account without an unread collection sync
+  or a `movedTo` the sync may fetch (`pendingMoveCheck` in `src/domain/pending-move-check.ts`);
   `test/migrations.test.ts` ("0125_account_move_pending"), `test/dump-import.test.ts` ("pending moves
-  (0125_account_move_pending)"), `test/collection-move.test.ts`.
-  _Enforced (main)_ for remote field verification: `remote_field_links` rows, imports included, meet the
-  [stored bounds](dump-format.md#stored-bounds), enforced by migration `0068_remote_field_verification`, whose triggers
-  judge in order the storage classes, the raw bytes, a raw NUL, `json_valid` and the canonical form (no padding or
-  escape), the shape and types, each decoded element (the href's bytes, NUL, characters and prefix; the time's 24-byte
-  form) and then the invariants and counters; the writers drop what that rule (`remoteFieldLinksPastBoundSql`) refuses
-  and never fail, and the presenter reads the column through its SQL projection (`REMOTE_VERIFIED_SQL`, at most 129
-  bytes) and never throws; `test/migrations.test.ts` ("0068_remote_field_verification"),
-  `test/remote-field-links.test.ts`.
-  _Enforced (main)_ for local field verification: `local_accounts.verified_links` and `unverified_links`, imports
-  included, meet the [stored bounds](dump-format.md#stored-bounds), enforced by migrations `0066_field_verification`
-  and `0076_field_link_checks`, whose triggers judge in order the storage class, the raw bytes, a raw NUL, the
-  structure, each decoded value (bytes, NUL, printable ASCII) and then each value once; the record writers rebuild the
-  entries they keep in canonical form, limited to the current field values, and drop what that rule
-  (`verifiedLinksPastBoundSql`, `unverifiedLinksPastBoundSql`) refuses of the exact value written, never failing;
-  `test/migrations.test.ts` ("0066_field_verification", "0076_field_link_checks"), `test/field-links.test.ts`
-  ("records a value beside imported entries escaped up to the bound").
-  _Enforced (main)_ for followers' and voters' inboxes: `accounts.inbox_url` and `shared_inbox_url` keep no stored
-  bound (Kopje stores at most 2,048 characters of an actor document's), so an import or an older release may hold any
-  value. The readers of a follower's or poll voter's inbox for an activity's targets (`recipientsFor`, a staged
-  retraction's `stagedFollowers` and `stagedVoters`, and a block's collection `Remove`s' `reachFollowerInboxes`), and
-  of every account a moderation `Update`'s audience reaches (its followers by `reachFollowerInboxes`, `reachFollowing`,
-  `reachMentioned`, and the reporters by `reachAccount`), choose its shared inbox, else its personal one, and read that
-  value only when it is text of 1 to `REACH_INBOX_BYTES` (4,096) UTF-8 bytes without NUL, else none, in SQL
-  (`reachInboxSql` in `src/domain/audience.ts`; the CHECK `collection_reach_inbox` holds the same bound). An admitted
-  value is at most 4,096 UTF-16 code units in the Worker, 12,288 bytes re-encoded as UTF-8 (a malformed byte decodes
-  to U+FFFD) and 24,578 bytes as JSON (a control character escapes as six); `test/reach-inboxes.test.ts` ("returns no
-  inbox outside the rule, the bound's own whole"), `test/reach-inbox-plans.test.ts` ("is at most the bound's raw bytes,
-  its UTF-16 units, three times as UTF-8 and six times as JSON"). `moderation_reach.inbox` keeps no stored bound either
-  (migration `0034_admin_suspension`), so a moderation job's write and end rounds read each staged row by the same rule
-  (`reachInboxWithinSql`); `test/admin-suspension.test.ts` ("reads no inbox past REACH_INBOX_BYTES in any phase").
-  _Enforced (main)_ for attribution domains: `local_accounts.attribution_domains` keeps only its shape CHECK (migration
+  (0125_account_move_pending)"), `test/collection-move.test.ts`. _Enforced (main)_ for remote field verification:
+  `remote_field_links` rows, imports included, meet the [stored bounds](dump-format.md#stored-bounds), enforced by
+  migration `0068_remote_field_verification`, whose triggers judge in order the storage classes, the raw bytes, a raw
+  NUL, `json_valid` and the canonical form (no padding or escape), the shape and types, each decoded element (the href's
+  bytes, NUL, characters and prefix; the time's 24-byte form) and then the invariants and counters; the writers drop
+  what that rule (`remoteFieldLinksPastBoundSql`) refuses and never fail, and the presenter reads the column through its
+  SQL projection (`REMOTE_VERIFIED_SQL`, at most 129 bytes) and never throws; `test/migrations.test.ts`
+  ("0068_remote_field_verification"), `test/remote-field-links.test.ts`. _Enforced (main)_ for local field verification:
+  `local_accounts.verified_links` and `unverified_links`, imports included, meet the
+  [stored bounds](dump-format.md#stored-bounds), enforced by migrations `0066_field_verification` and
+  `0076_field_link_checks`, whose triggers judge in order the storage class, the raw bytes, a raw NUL, the structure,
+  each decoded value (bytes, NUL, printable ASCII) and then each value once; the record writers rebuild the entries they
+  keep in canonical form, limited to the current field values, and drop what that rule (`verifiedLinksPastBoundSql`,
+  `unverifiedLinksPastBoundSql`) refuses of the exact value written, never failing; `test/migrations.test.ts`
+  ("0066_field_verification", "0076_field_link_checks"), `test/field-links.test.ts` ("records a value beside imported
+  entries escaped up to the bound"). _Enforced (main)_ for followers' and voters' inboxes: `accounts.inbox_url` and
+  `shared_inbox_url` keep no stored bound (Kopje stores at most 2,048 characters of an actor document's), so an import
+  or an older release may hold any value. The readers of a follower's or poll voter's inbox for an activity's targets
+  (`recipientsFor`, a staged retraction's `stagedFollowers` and `stagedVoters`, and a block's collection `Remove`s'
+  `reachFollowerInboxes`), and of every account a moderation `Update`'s audience reaches (its followers by
+  `reachFollowerInboxes`, `reachFollowing`, `reachMentioned`, and the reporters by `reachAccount`), choose its shared
+  inbox, else its personal one, and read that value only when it is text of 1 to `REACH_INBOX_BYTES` (4,096) UTF-8 bytes
+  without NUL, else none, in SQL (`reachInboxSql` in `src/domain/audience.ts`; the CHECK `collection_reach_inbox` holds
+  the same bound). An admitted value is at most 4,096 UTF-16 code units in the Worker, 12,288 bytes re-encoded as UTF-8
+  (a malformed byte decodes to U+FFFD) and 24,578 bytes as JSON (a control character escapes as six);
+  `test/reach-inboxes.test.ts` ("returns no inbox outside the rule, the bound's own whole"),
+  `test/reach-inbox-plans.test.ts` ("is at most the bound's raw bytes, its UTF-16 units, three times as UTF-8 and six
+  times as JSON"). `moderation_reach.inbox` keeps no stored bound either (migration `0034_admin_suspension`), so a
+  moderation job's write and end rounds read each staged row by the same rule (`reachInboxWithinSql`);
+  `test/admin-suspension.test.ts` ("reads no inbox past REACH_INBOX_BYTES in any phase"). _Enforced (main)_ for
+  attribution domains: `local_accounts.attribution_domains` keeps only its shape CHECK (migration
   `0024_attribution_domains`), so a stored value may be any JSON array: an import, or a list an earlier writer accepted
   with domains padded by characters IDNA ignores (100 of them pass `ATTRIBUTION_DOMAINS_BYTES`). Every reader
   (CredentialAccount's `source`, the actor endpoint, the profile Update) reads it through `attributionDomainsSql`
@@ -4382,76 +4023,69 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   never throws: of the first 100 entries, the strings whose JSON is within `ATTRIBUTION_DOMAIN_BYTES` + 2 (1,022 bytes)
   after decoding, at most `ATTRIBUTION_DOMAINS_JSON_MAX` (102,301 bytes) in all. What passes these bounds stays stored
   and is hidden from the presentation; the writer refuses a domain past the same rule (`withinAttributionDomainBound` in
-  `src/platform/stored-bounds.ts`); `test/attribution-domains.test.ts`,
-  `test/accounts.test.ts` ("refuses an attribution domain past ATTRIBUTION_DOMAIN_BYTES"), `test/actor-update.test.ts`
-  ("sends the same document as the endpoint for imported attribution domains past their bounds").
-  _Enforced (main)_ for account moves: `accounts.moved_to_account_id` holds NULL or the 18-digit id of another
-  account, on a remote row only; the triggers `accounts_moved_to_insert` and `accounts_moved_to_update` of migration
-  `0060_account_moves` refuse any other value, imports included, judged by storage class, bytes, NUL, digits, then the
-  row (`movedToPastBoundSql` in `src/platform/stored-bounds.ts`). Both writers store an account's id or NULL; the
-  nested account is read through `MOVED_ACCOUNT_COLUMNS` (RES-3), so no value past its caps leaves SQLite
-  (`test/migrations.test.ts` ("0060_account_moves"), `test/dump-import.test.ts` ("round-trips moved_to_account_id")).
-  _Enforced (main)_ for actor document revisions: `accounts.document_revision` holds an integer from 0 to 2^53 − 1;
-  the triggers `accounts_document_revision_insert` and `accounts_document_revision_update` of migration
-  `0073_actor_document_revision` refuse any other value, imports included (`documentRevisionPastBoundSql` in
-  `src/platform/stored-bounds.ts`). The writers draw a new value within the bound in SQL (`nextDocumentRevisionSql`),
-  so a write never fails on it, and the reads project it as an integer; it is never presented
-  (`test/migrations.test.ts` ("0073_actor_document_revision"), `test/dump-import.test.ts` ("round-trips
-  document_revision")).
-  _Enforced (main)_ for feature policies: `accounts.feature_policy` holds an integer from 0 to 2^32 − 1, and 0 on a
-  local row; the triggers `accounts_feature_policy_insert` and `accounts_feature_policy_update` of migration
-  `0115_feature_policies` refuse any other value, imports included (`featurePolicyPastBoundSql` in
+  `src/platform/stored-bounds.ts`); `test/attribution-domains.test.ts`, `test/accounts.test.ts` ("refuses an attribution
+  domain past ATTRIBUTION_DOMAIN_BYTES"), `test/actor-update.test.ts` ("sends the same document as the endpoint for
+  imported attribution domains past their bounds"). _Enforced (main)_ for account moves: `accounts.moved_to_account_id`
+  holds NULL or the 18-digit id of another account, on a remote row only; the triggers `accounts_moved_to_insert` and
+  `accounts_moved_to_update` of migration `0060_account_moves` refuse any other value, imports included, judged by
+  storage class, bytes, NUL, digits, then the row (`movedToPastBoundSql` in `src/platform/stored-bounds.ts`). Both
+  writers store an account's id or NULL; the nested account is read through `MOVED_ACCOUNT_COLUMNS` (RES-3), so no value
+  past its caps leaves SQLite (`test/migrations.test.ts` ("0060_account_moves"), `test/dump-import.test.ts`
+  ("round-trips moved_to_account_id")). _Enforced (main)_ for actor document revisions: `accounts.document_revision`
+  holds an integer from 0 to 2^53 − 1; the triggers `accounts_document_revision_insert` and
+  `accounts_document_revision_update` of migration `0073_actor_document_revision` refuse any other value, imports
+  included (`documentRevisionPastBoundSql` in `src/platform/stored-bounds.ts`). The writers draw a new value within the
+  bound in SQL (`nextDocumentRevisionSql`), so a write never fails on it, and the reads project it as an integer; it is
+  never presented (`test/migrations.test.ts` ("0073_actor_document_revision"), `test/dump-import.test.ts` ("round-trips
+  document_revision")). _Enforced (main)_ for feature policies: `accounts.feature_policy` holds an integer from 0 to
+  2^32 − 1, and 0 on a local row; the triggers `accounts_feature_policy_insert` and `accounts_feature_policy_update` of
+  migration `0115_feature_policies` refuse any other value, imports included (`featurePolicyPastBoundSql` in
   `src/platform/stored-bounds.ts`). The only writer (`storeActor` in `src/domain/remote-actors.ts`) stores a remote
   row's bitmap of at most 21 bits (`remoteFeaturePolicy`), so a write never fails on it, and the presenter reads every
   value of the bound as flags and never throws (`test/migrations.test.ts` ("0115_feature_policies"),
   `test/dump-import.test.ts` ("round-trips descriptions and settings (0097), and refuses one past its bound on import"),
-  `test/feature-approval.test.ts` ("reads canFeature's halves as Mastodon's InteractionPolicyParser does")).
-  _Enforced (main)_ for media focus: `media_attachments.focus_given` holds the integer 0 or 1; the triggers
+  `test/feature-approval.test.ts` ("reads canFeature's halves as Mastodon's InteractionPolicyParser does")). _Enforced
+  (main)_ for media focus: `media_attachments.focus_given` holds the integer 0 or 1; the triggers
   `media_attachments_focus_given_insert` and `media_attachments_focus_given_update` of migration
   `0116_media_focus_given` refuse any other value, imports included (`focusGivenPastBoundSql` in
   `src/platform/stored-bounds.ts`). They bound its range only: a row the upgrade carried keeps 0 beside any point, which
   shows when it is not 0,0. The writers (`completeMedia` and `updateMedia` in `src/domain/media.ts`, the edit in
-  `src/domain/statuses.ts`, `writeMedia` in `src/domain/remote-statuses.ts`, the cutover's conversion) store 0, 1 or
-  the value already stored, so a write never fails on it, and the reads use it only inside the SQL that decides whether
-  a focus shows
-  (`focusShownSql` in `src/domain/status-rows.ts`), the REST presenter and the Note's `Document` (`statusFacts` in
-  `src/domain/activities.ts`) alike, so `focus_given` stays out of every result: a read projects only `focus_x`, NULL
-  where no focus shows, and `focus_y` (`test/migrations.test.ts` ("media_focus_given"), `test/dump-import.test.ts`
-  ("round-trips media focus_given"), `test/media.test.ts` ("writes a %s's size, duration and focus: given, given 0,0,
-  none, and a legacy point")).
-  _Enforced (main)_ for static images: `accounts.avatar_static_url` and `header_static_url` hold NULL or text of at
-  most 512 bytes without NUL, on a local row whose image is set; the triggers `accounts_static_images_insert` and
-  `accounts_static_images_update` of migration `0061_account_static_images` refuse any other value, imports included,
-  judged by storage class, bytes, NUL, then the structure (`staticImagesPastBoundSql` in
-  `src/platform/stored-bounds.ts`). The only writer (`profileAssignSql` in `src/domain/media.ts`) copies an animated
-  upload's preview URL in SQL, byte for byte, only where `staticUrlPastBoundSql` accepts it; each presenter shows a
-  static only with its image, and each within its URL bound as JSON writes it (`test/migrations.test.ts`
-  ("0061_account_static_images"), `test/account-static.test.ts`, `test/dump-import.test.ts` ("round-trips the static
-  images")).
-  _Enforced (main)_ for status applications: `statuses.application_id` holds NULL or 1 to 64 bytes of base64url
-  characters, on a local original only; the triggers `statuses_application_insert` and `statuses_application_update`
-  of migration `0064_status_applications` refuse any other value, imports included, judged by storage class, bytes,
-  NUL, the characters, then the row (`applicationIdPastBoundSql` in `src/platform/stored-bounds.ts`). The writers
-  (`writePost`, from the credential's client or a scheduled status's params) keep a value through
-  `storedApplicationId`, which shares the acceptance rule, and write NULL for any other, so the post is never refused
-  for it. No foreign key holds it: an id whose app is gone reads as no app (`test/migrations.test.ts`
-  ("0064_status_applications"), `test/stored-bounds.test.ts` ("status applications"), `test/dump-import.test.ts`
-  ("round-trips status apps")).
-  _Enforced (main)_ for media BlurHash: `media_attachments.blurhash` holds NULL or 6 to 54 ASCII bytes of base83 whose
-  size flag gives at most 5 by 5 components and whose length is the one they give (Mastodon's `supported_blurhash?`,
-  checked over the whole string); the triggers `media_attachments_blurhash_insert` and
-  `media_attachments_blurhash_update` of migration `0065_media_blurhash` refuse any other value, imports included,
-  judged by storage class, bytes, NUL, the characters, then the size flag and length (`blurhashPastBoundSql` in
-  `src/platform/stored-bounds.ts`). The writers (`mediaOf` in `src/federation/remote-status.ts` for remote media,
-  `completeMedia` in `src/domain/media.ts`, and `recordRebuild` and `recordRebuildSmall` in
-  `src/domain/media-rebuild.ts` for a local upload's preview blurhash, in the Store) keep a value through
-  `storedBlurhash`, which shares the acceptance rule, and store none for any other (the rebuild then keeps the stored
-  one), so the row is never refused for it; the presenter applies
-  `storedBlurhash` again to every stored and snapshot value (`test/migrations.test.ts` ("0065_media_blurhash"),
-  `test/stored-bounds.test.ts` ("media blurhash"), `test/inbox-statuses.test.ts` ("remote media URLs and blurhash"),
-  `test/dump-import.test.ts` ("round-trips media blurhash")).
-  _Enforced (main)_ for filter text units: `statuses.filter_text_units` holds NULL or an integer from 0 to 10,000 (the
-  UTF-16 code units of the status's searchable text, cut at `MAX_FILTER_TEXT`); the triggers
+  `src/domain/statuses.ts`, `writeMedia` in `src/domain/remote-statuses.ts`, the cutover's conversion) store 0, 1 or the
+  value already stored, so a write never fails on it, and the reads use it only inside the SQL that decides whether a
+  focus shows (`focusShownSql` in `src/domain/status-rows.ts`), the REST presenter and the Note's `Document`
+  (`statusFacts` in `src/domain/activities.ts`) alike, so `focus_given` stays out of every result: a read projects only
+  `focus_x`, NULL where no focus shows, and `focus_y` (`test/migrations.test.ts` ("media_focus_given"),
+  `test/dump-import.test.ts` ("round-trips media focus_given"), `test/media.test.ts` ("writes a %s's size, duration and
+  focus: given, given 0,0, none, and a legacy point")). _Enforced (main)_ for static images:
+  `accounts.avatar_static_url` and `header_static_url` hold NULL or text of at most 512 bytes without NUL, on a local
+  row whose image is set; the triggers `accounts_static_images_insert` and `accounts_static_images_update` of migration
+  `0061_account_static_images` refuse any other value, imports included, judged by storage class, bytes, NUL, then the
+  structure (`staticImagesPastBoundSql` in `src/platform/stored-bounds.ts`). The only writer (`profileAssignSql` in
+  `src/domain/media.ts`) copies an animated upload's preview URL in SQL, byte for byte, only where
+  `staticUrlPastBoundSql` accepts it; each presenter shows a static only with its image, and each within its URL bound
+  as JSON writes it (`test/migrations.test.ts` ("0061_account_static_images"), `test/account-static.test.ts`,
+  `test/dump-import.test.ts` ("round-trips the static images")). _Enforced (main)_ for status applications:
+  `statuses.application_id` holds NULL or 1 to 64 bytes of base64url characters, on a local original only; the triggers
+  `statuses_application_insert` and `statuses_application_update` of migration `0064_status_applications` refuse any
+  other value, imports included, judged by storage class, bytes, NUL, the characters, then the row
+  (`applicationIdPastBoundSql` in `src/platform/stored-bounds.ts`). The writers (`writePost`, from the credential's
+  client or a scheduled status's params) keep a value through `storedApplicationId`, which shares the acceptance rule,
+  and write NULL for any other, so the post is never refused for it. No foreign key holds it: an id whose app is gone
+  reads as no app (`test/migrations.test.ts` ("0064_status_applications"), `test/stored-bounds.test.ts` ("status
+  applications"), `test/dump-import.test.ts` ("round-trips status apps")). _Enforced (main)_ for media BlurHash:
+  `media_attachments.blurhash` holds NULL or 6 to 54 ASCII bytes of base83 whose size flag gives at most 5 by 5
+  components and whose length is the one they give (Mastodon's `supported_blurhash?`, checked over the whole string);
+  the triggers `media_attachments_blurhash_insert` and `media_attachments_blurhash_update` of migration
+  `0065_media_blurhash` refuse any other value, imports included, judged by storage class, bytes, NUL, the characters,
+  then the size flag and length (`blurhashPastBoundSql` in `src/platform/stored-bounds.ts`). The writers (`mediaOf` in
+  `src/federation/remote-status.ts` for remote media, `completeMedia` in `src/domain/media.ts`, and `recordRebuild` and
+  `recordRebuildSmall` in `src/domain/media-rebuild.ts` for a local upload's preview blurhash, in the Store) keep a
+  value through `storedBlurhash`, which shares the acceptance rule, and store none for any other (the rebuild then keeps
+  the stored one), so the row is never refused for it; the presenter applies `storedBlurhash` again to every stored and
+  snapshot value (`test/migrations.test.ts` ("0065_media_blurhash"), `test/stored-bounds.test.ts` ("media blurhash"),
+  `test/inbox-statuses.test.ts` ("remote media URLs and blurhash"), `test/dump-import.test.ts` ("round-trips media
+  blurhash")). _Enforced (main)_ for filter text units: `statuses.filter_text_units` holds NULL or an integer from 0 to
+  10,000 (the UTF-16 code units of the status's searchable text, cut at `MAX_FILTER_TEXT`); the triggers
   `statuses_filter_text_insert` and `statuses_filter_text_update` of migration `0079_filter_text_units` refuse any other
   value, imports included (`filterTextUnitsPastBoundSql` in `src/platform/stored-bounds.ts`), and
   `statuses_filter_text_stale` clears a measure a change of the status's text leaves behind. Each writer of a status's
@@ -4464,76 +4098,73 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   bytes, so a malformed UTF-8 run in an imported one decodes to at most 40,000 U+FFFD), and the filter text holds each
   as presented, its first 10,000 code points (`test/migrations.test.ts` ("0079_filter_text_units"),
   `test/status-bounds.test.ts` ("leaves a description's text past MAX_MEDIA_DESCRIPTION_LENGTH code points out of the
-  filter text"),
-  `test/filter-text-units.test.ts`). _Enforced (main)_ for status times: `statuses.published_at` and `edited_at` have
-  no stored bound (TEXT, no CHECK or trigger; adding one would rewrite every status, each row whole), so an imported or
-  converted row may hold any value there. The writers store only the 24-byte ISO form: the remote writers (`remoteTime`
-  in `src/domain/remote-statuses.ts`, a boost in `src/domain/inbox.ts`) and the cutover's converter keep a time
-  through `storedTime` (`src/platform/stored-bounds.ts`, `isoTimeSql`'s acceptance rule), and store the arrival (the
-  converter its base time) for any other. Every read that copies a status's time into an answer, a document or another
-  row takes `statusPublishedSql` and `statusEditedSql`: a value past 64 bytes, judged from the record header without
-  loading it, reads as none; a value in the stored form as itself; else the time SQLite reads in a value with no NUL
-  that starts with a date; else, for the publication, the row's arrival read the same way, else the epoch. An edit
-  time is NULL when none is stored, a readable one is kept, and an unreadable one reads as the publication time. They
-  cover the status columns (`STATUS_COLUMN_MAP`, and with it hydration and the heap estimate), the Note, Create and
-  Update (`statusFacts`), the outbox's Announce, a boost's Undo and withdrawal, a revoked quote's redacted status, the
-  first edit's snapshot (local and remote), the moved-to account's `last_status_at`, featured hashtags'
-  `last_status_at` (local and remote) and hashtag history days. A remote Update's watermark keeps the stored version
-  (`remote_version`, else `edited_at`, else `published_at`, parsed as stored), so the arrival a read falls back on
-  never orders versions (ID-7). Trends read through `isoTimeSql`; a dump, an import and the converter carry the stored
-  value. So a presented `created_at` is 24 bytes and `edited_at` null or 24 bytes (`test/status-times.test.ts`,
-  `test/inbox-statuses-edge.test.ts` ("remote times outside the stored form"), `test/dump-import.test.ts`
-  ("round-trips status times past the stored form unchanged")). _Enforced (main)_ for account counts:
-  `accounts.followers_count`, `following_count` and `statuses_count` have no stored bound (an INTEGER column, no CHECK
-  or trigger; adding one would rewrite every account), so an imported or converted row may hold any value there. Writers
-  store only integers from 0 to 2^53−1 (`MAX_ACCOUNT_COUNT`): local recounts, an inbound `Accept`'s increment of its
-  local follower's `following_count` (the count as `presentedCountSql` reads it, plus one, at most `MAX_ACCOUNT_COUNT`,
-  so a stored value outside that range becomes 1: `test/inbox-accept-reads.test.ts` ("an Accept's following count")),
-  and a remote account's learned `totalItems` (`totalItemsOf` in
-  `src/federation/collections.ts`, then `storedCount` in `completeCollectionRead`, `src/domain/remote-collections.ts`, a
-  count it refuses leaving the stored one), written only on a remote row. Every read that presents, ranks or sums a
-  count takes `presentedCountSql` (0 for any other value, `src/platform/stored-bounds.ts`): the account and moved-to
-  account maps, account search, suggestions, the follow limit, the outbox's `totalItems` and the instance's status
-  count, so no stored value past it leaves SQLite (`test/account-counts.test.ts`, `test/remote-collections.test.ts`
-  ("takes a JSON number’s integer part, a negative as 0, and keeps the count past MAX_ACCOUNT_COUNT or for a
-  non-number", "stores only counts storedCount keeps, and only on the remote account the round claimed")). The maxima
-  count each at 2^53−1, 16 JSON bytes (`test/status-bounds.test.ts`); a dump or converted row holding another value
-  presents 0. _Gap:_ the decrements of an ended accepted follow (`endFollow` in `src/domain/blocks.ts`, `undoAccept`
-  in `src/domain/inbox.ts`: the count less one, at least 0) do not normalize an imported value outside the range, so a
-  REAL or a value past `MAX_ACCOUNT_COUNT` + 1 can remain one after the decrement (a REAL 0.5 becomes the integer 0,
-  but 2.5 becomes 1.5); reads present it as 0. _Enforced (main)_ for
-  untrusted status counts: `statuses.untrusted_favourites_count` and
-  `untrusted_reblogs_count` hold NULL or an integer from 0 to 100,000,000 (`MAX_UNTRUSTED_COUNT`, Mastodon's clamp); the
-  triggers `statuses_untrusted_favourites_insert`, `statuses_untrusted_favourites_update`,
-  `statuses_untrusted_reblogs_insert` and `statuses_untrusted_reblogs_update` of migration `0114_untrusted_counts`
-  refuse any other stored value, imports included (`untrustedCountPastBoundSql` in `src/platform/stored-bounds.ts`;
-  numeric text or an integral REAL is already the integer under INTEGER affinity). The writers, a remote status's
-  Create and Update (`storeRemoteStatus` and `updateRemoteStatus` in `src/domain/remote-statuses.ts`), store only
-  `untrustedCount`'s values (`src/platform/untrusted-count.ts`, Mastodon's cast and clamp) and pass each through
-  `withinUntrustedCount`, the triggers' rule, so a count of another shape from the Worker is not written and the
-  status still is. A local favourite or boost, its removal, and a boost another server sends or undoes move a remote
-  status's counts in the write that counts its own again (`recountStatus`; the unboost's decrement in `removeReblog`),
-  floored at 0 and capped at `MAX_UNTRUSTED_COUNT` there, so neither is refused by the triggers; the presentation reads
-  them through `storedCountSql` within the same bound, and a local status's own counts only (`STATUS_COLUMN_MAP` in
+  filter text"), `test/filter-text-units.test.ts`). _Enforced (main)_ for status times: `statuses.published_at` and
+  `edited_at` have no stored bound (TEXT, no CHECK or trigger; adding one would rewrite every status, each row whole),
+  so an imported or converted row may hold any value there. The writers store only the 24-byte ISO form: the remote
+  writers (`remoteTime` in `src/domain/remote-statuses.ts`, a boost in `src/domain/inbox.ts`) and the cutover's
+  converter keep a time through `storedTime` (`src/platform/stored-bounds.ts`, `isoTimeSql`'s acceptance rule), and
+  store the arrival (the converter its base time) for any other. Every read that copies a status's time into an answer,
+  a document or another row takes `statusPublishedSql` and `statusEditedSql`: a value past 64 bytes, judged from the
+  record header without loading it, reads as none; a value in the stored form as itself; else the time SQLite reads in a
+  value with no NUL that starts with a date; else, for the publication, the row's arrival read the same way, else the
+  epoch. An edit time is NULL when none is stored, a readable one is kept, and an unreadable one reads as the
+  publication time. They cover the status columns (`STATUS_COLUMN_MAP`, and with it hydration and the heap estimate),
+  the Note, Create and Update (`statusFacts`), the outbox's Announce, a boost's Undo and withdrawal, a revoked quote's
+  redacted status, the first edit's snapshot (local and remote), the moved-to account's `last_status_at`, featured
+  hashtags' `last_status_at` (local and remote) and hashtag history days. A remote Update's watermark keeps the stored
+  version (`remote_version`, else `edited_at`, else `published_at`, parsed as stored), so the arrival a read falls back
+  on never orders versions (ID-7). Trends read through `isoTimeSql`; a dump, an import and the converter carry the
+  stored value. So a presented `created_at` is 24 bytes and `edited_at` null or 24 bytes (`test/status-times.test.ts`,
+  `test/inbox-statuses-edge.test.ts` ("remote times outside the stored form"), `test/dump-import.test.ts` ("round-trips
+  status times past the stored form unchanged")). _Enforced (main)_ for account counts: `accounts.followers_count`,
+  `following_count` and `statuses_count` have no stored bound (an INTEGER column, no CHECK or trigger; adding one would
+  rewrite every account), so an imported or converted row may hold any value there. Writers store only integers from 0
+  to 2^53−1 (`MAX_ACCOUNT_COUNT`): local recounts, an inbound `Accept`'s increment of its local follower's
+  `following_count` (the count as `presentedCountSql` reads it, plus one, at most `MAX_ACCOUNT_COUNT`, so a stored value
+  outside that range becomes 1: `test/inbox-accept-reads.test.ts` ("an Accept's following count")), and a remote
+  account's learned `totalItems` (`totalItemsOf` in `src/federation/collections.ts`, then `storedCount` in
+  `completeCollectionRead`, `src/domain/remote-collections.ts`, a count it refuses leaving the stored one), written only
+  on a remote row. Every read that presents, ranks or sums a count takes `presentedCountSql` (0 for any other value,
+  `src/platform/stored-bounds.ts`): the account and moved-to account maps, account search, suggestions, the follow
+  limit, the outbox's `totalItems` and the instance's status count, so no stored value past it leaves SQLite
+  (`test/account-counts.test.ts`, `test/remote-collections.test.ts` ("takes a JSON number’s integer part, a negative as
+  0, and keeps the count past MAX_ACCOUNT_COUNT or for a non-number", "stores only counts storedCount keeps, and only on
+  the remote account the round claimed")). The maxima count each at 2^53−1, 16 JSON bytes
+  (`test/status-bounds.test.ts`); a dump or converted row holding another value presents 0. _Gap:_ the decrements of an
+  ended accepted follow (`endFollow` in `src/domain/blocks.ts`, `undoAccept` in `src/domain/inbox.ts`: the count less
+  one, at least 0) do not normalize an imported value outside the range, so a REAL or a value past `MAX_ACCOUNT_COUNT` +
+  1 can remain one after the decrement (a REAL 0.5 becomes the integer 0, but 2.5 becomes 1.5); reads present it as 0.
+  _Enforced (main)_ for untrusted status counts: `statuses.untrusted_favourites_count` and `untrusted_reblogs_count`
+  hold NULL or an integer from 0 to 100,000,000 (`MAX_UNTRUSTED_COUNT`, Mastodon's clamp); the triggers
+  `statuses_untrusted_favourites_insert`, `statuses_untrusted_favourites_update`, `statuses_untrusted_reblogs_insert`
+  and `statuses_untrusted_reblogs_update` of migration `0114_untrusted_counts` refuse any other stored value, imports
+  included (`untrustedCountPastBoundSql` in `src/platform/stored-bounds.ts`; numeric text or an integral REAL is already
+  the integer under INTEGER affinity). The writers, a remote status's Create and Update (`storeRemoteStatus` and
+  `updateRemoteStatus` in `src/domain/remote-statuses.ts`), store only `untrustedCount`'s values
+  (`src/platform/untrusted-count.ts`, Mastodon's cast and clamp) and pass each through `withinUntrustedCount`, the
+  triggers' rule, so a count of another shape from the Worker is not written and the status still is. A local favourite
+  or boost, its removal, and a boost another server sends or undoes move a remote status's counts in the write that
+  counts its own again (`recountStatus`; the unboost's decrement in `removeReblog`), floored at 0 and capped at
+  `MAX_UNTRUSTED_COUNT` there, so neither is refused by the triggers; the presentation reads them through
+  `storedCountSql` within the same bound, and a local status's own counts only (`STATUS_COLUMN_MAP` in
   `src/domain/status-rows.ts`) (`test/migrations.test.ts` ("0114_untrusted_counts"), `test/dump-import.test.ts`
   ("round-trips untrusted counts (0114) at their bounds"), `test/untrusted-counts.test.ts`,
-  `test/recount-plans.test.ts`).
-  _Enforced (main)_ for featured hashtags' counts: `featured_tags.statuses_count`'s CHECK (`>= 0`) admits a
-  TEXT or REAL of any size under INTEGER affinity, and `last_status_at` has no bound. Every read of a featured hashtag
-  takes the count through `presentedCountSql`, the rule of account counts: a count that is not an integer from 0 to
-  2^53−1 is presented as 0, by the API (`statuses_count` `"0"`) as by the Featured tab, and `GET /api/v1/featured_tags`
-  ranks by that presented count, then by id. The time is cut to its first 40 bytes (the 10 code points of the date it
-  presents, `byteCut` to `LAST_STATUS_BYTES` in `src/domain/featured-tags.ts`). So an imported value of any size leaves
-  SQLite within those bounds (`test/featured-tags.test.ts` ("ranks an imported count as it presents it")); a list of an
-  account's hashtags reads them in id order through `featured_tags_account_id` (migration `0078_featured_tags_order`),
-  so a read that stops after its first rows reads no more of an import's (`test/web-featured-page.test.ts` ("reads a
-  stored count or time of any size within its bound, for the page and the API", "reads no more rows as the same owner’s
-  imported hashtags grow, with stale statistics")). Removing a featured hashtag reads its key and spelling by their
-  byte length from the record header (`octet_length`), and loads them only within the list bound and
-  `REMOVE_SPELLING_BYTES` (`removalSql` in `src/domain/featured-tags.ts`), so an imported name of any size is removed
-  without entering the Worker; its `Remove` normalizes a spelling of at most `REMOVE_SPELLING_UNITS` code units
-  (`test/featured-tags.test.ts` ("reads the key and the spelling within their bounds, never whole", "normalizes a
-  spelling of REMOVE_SPELLING_UNITS quickly")).
+  `test/recount-plans.test.ts`). _Enforced (main)_ for featured hashtags' counts: `featured_tags.statuses_count`'s CHECK
+  (`>= 0`) admits a TEXT or REAL of any size under INTEGER affinity, and `last_status_at` has no bound. Every read of a
+  featured hashtag takes the count through `presentedCountSql`, the rule of account counts: a count that is not an
+  integer from 0 to 2^53−1 is presented as 0, by the API (`statuses_count` `"0"`) as by the Featured tab, and
+  `GET /api/v1/featured_tags` ranks by that presented count, then by id. The time is cut to its first 40 bytes (the 10
+  code points of the date it presents, `byteCut` to `LAST_STATUS_BYTES` in `src/domain/featured-tags.ts`). So an
+  imported value of any size leaves SQLite within those bounds (`test/featured-tags.test.ts` ("ranks an imported count
+  as it presents it")); a list of an account's hashtags reads them in id order through `featured_tags_account_id`
+  (migration `0078_featured_tags_order`), so a read that stops after its first rows reads no more of an import's
+  (`test/web-featured-page.test.ts` ("reads a stored count or time of any size within its bound, for the page and the
+  API", "reads no more rows as the same owner’s imported hashtags grow, with stale statistics")). Removing a featured
+  hashtag reads its key and spelling by their byte length from the record header (`octet_length`), and loads them only
+  within the list bound and `REMOVE_SPELLING_BYTES` (`removalSql` in `src/domain/featured-tags.ts`), so an imported name
+  of any size is removed without entering the Worker; its `Remove` normalizes a spelling of at most
+  `REMOVE_SPELLING_UNITS` code units (`test/featured-tags.test.ts` ("reads the key and the spelling within their bounds,
+  never whole", "normalizes a spelling of REMOVE_SPELLING_UNITS quickly")).
 - **RES-3: lists are bounded.** Pageable lists return at most 80 items; relationships read at most 100 ids; any other
   collection names its count and byte bound. _Enforced (main):_ `src/mastodon/pagination.ts`, `MAX_RELATIONSHIP_IDS` in
   `src/domain/accounts.ts`. _Gap: neither cap is tested._ _Enforced (main)_ for search: at
@@ -5124,80 +4755,75 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   expanded in time" for each path to the bound under the second layer, and "… past PROOF_CONTEXT_LIMIT is not expanded,
   and the body is read as named"). The revision fence (ID-1) adds no additional inbox receive round; a stale-author
   refresh fetches its actor again after reading the revision, within the fetch budget. Search resolution makes one more
-  Store call (`actorState`)
-  before each actor fetch and before a URL's probe, and fetches the actor document a probe or an alternate found a
-  second time after it (within the request's fetch budget of 8). It fetches nothing for `limit=0`, for a URL whose
-  answer is empty whatever it finds (a `type` with an offset past 0, a `type` other than `accounts` and `statuses`), or
-  for an address when accounts are not searched (`test/search-resolution-store-calls.test.ts`, "the limit, offset and
-  type of a resolving search"). A probe answered 200 with another type follows at most two alternates, the `Link`
-  header's and then the page's, one fetch and one domain-policy read (`fetchRefused`) each, and no second hop; the
-  page's body, read only for the page's alternate, is charged to the request's bytes like any document, so a page
-  alternate after a large header alternate can be refused for budget ([mastodon-deviations.md](mastodon-deviations.md),
-  Search); `test/resolve-alternate.test.ts` ("charges the page and every alternate to the request's budget (RES-6)"). A
-  fetch whose actor answers 410 makes one Store call (`actorGone`, a revision compare and a seek by uri, then the
-  deletion's first purge batch, `PURGE_BATCH`), so at most one per fetch of the budget. Confirming an actor's handle
-  (NET-4) loads at most two WebFinger answers, within the same budget, each after a policy read (`fetchRefused`), since
-  a Store answer's verdict is spent on its first fetch; a `Move` from a new actor to a new target, both confirming
-  through a redirect, stays within it and answers 503 (`test/inbox-handles.test.ts`, "the fetch budget"). A search
-  resolution's longest path makes six requests where no redirect hop, RFC 9421 retry or uncached context is needed: a
-  page's probe, its header alternate giving a nil answer, its page alternate naming an actor or a status, that actor's
-  or the status's author's fetch after its state read, and two WebFinger answers for a claim confirmed through another
-  subject. Each reads up to `DOCUMENT_BODY_LIMIT` (1 MiB), 6 MiB against the request's 2 MiB (`REQUEST_MAX_BYTES`), and
-  each hop, retry or uncached context takes one more of the 8 fetches. Past either, the next request is refused as a
-  transient failure: a cut probe, alternate or actor fetch resolves nothing; one refused before it is sent counts as no
-  answer for the stored account of the URL and keeps the earlier answer, and an answer whose body the request's bytes
-  cut counts as its status (`test/search-fallback.test.ts`, "a budget refusal is no answer, a cut read its answer's
-  status"); a cut confirmation stores no new actor and leaves a stored one its handle; `test/resolve-alternate.test.ts`
-  ("stops at the request's budget when the alternates and the confirmation need more"). Posting (immediate or
-  scheduled) and editing resolve the unknown `@user@host` addresses of the text they compose before the write
-  (`src/domain/mention-addresses.ts`, `createAddressResolver` in `src/federation/resolve.ts`): at most 4 a request, the
-  first in text order, with one signer and one budget of 16 fetches and 2 MiB of kept bodies; each load is cut at the
-  15 s deadline. One address costs at most 4 requests on its plain path (the
-  split-domain confirmation); hops, retries and contexts draw on the same budget, and an address is not started once
-  the fetches, the bytes or the deadline are spent (`test/mention-resolution-store-calls.test.ts`). Addresses past the
-  cap or the budget stay text. Store calls that are no load (`actorState`, the policy reads, the signer and the key's
-  creation) are not cut by the deadline, so the resolution as a whole has no wall-clock bound of its own. Publication of
-  scheduled statuses fetches nothing. A signed-in read of a remote
-  poll (`GET /api/v1/polls/:id`) refreshes it at most once a minute, however many users read it: the attempt is reserved
-  in a Store write before its fetch (`reservePollRefresh` in
-  `src/domain/polls.ts`), and the next is due once more than a minute has passed, whatever its outcome. The refresh
-  sends one request for the post's document, two with the RFC 9421 retry of a 400 or 401, follows no redirect and
-  loads no JSON-LD context, within the request's budget, and the read makes at most five Store calls after the host
-  check's and none to the KV store (`test/poll-refresh.test.ts` ("reserves the attempt before the fetch", "waits a full
-  minute after any attempt"), `test/poll-refresh-store-calls.test.ts` ("Store calls of a poll read")). A collection
-  sync's document part, the refresh of an invalidated account, reads at most three documents with the other parts'
-  room for a redirect or a retry each (`PART_DOCUMENTS` in `src/federation/collections.ts`). Every
-  actor state read (revision and stored handle) is one seek by `accounts`' uri index, pinned with `INDEXED BY` (RES-7):
-  the inbox gate's actor and `Move` target, a refresh need's and a quote's author stage's author, a search
-  resolution's actor, a sync's document part, and the comparison in the writing transaction
-  (`test/inbox-actor-revision.test.ts`, "the actor state reads’ plans"). Delivery backlog and concurrency are bounded.
-  Anonymous app registration, inbox spooling and media transformations have rate or storage budgets with a visible
-  refusal. Inbox spooling: _Enforced (main):_ the spool's budget (RES-4), refused with 503 (`createAdmission` in
+  Store call (`actorState`) before each actor fetch and before a URL's probe, and fetches the actor document a probe or
+  an alternate found a second time after it (within the request's fetch budget of 8). It fetches nothing for `limit=0`,
+  for a URL whose answer is empty whatever it finds (a `type` with an offset past 0, a `type` other than `accounts` and
+  `statuses`), or for an address when accounts are not searched (`test/search-resolution-store-calls.test.ts`, "the
+  limit, offset and type of a resolving search"). A probe answered 200 with another type follows at most two alternates,
+  the `Link` header's and then the page's, one fetch and one domain-policy read (`fetchRefused`) each, and no second
+  hop; the page's body, read only for the page's alternate, is charged to the request's bytes like any document, so a
+  page alternate after a large header alternate can be refused for budget
+  ([mastodon-deviations.md](mastodon-deviations.md), Search); `test/resolve-alternate.test.ts` ("charges the page and
+  every alternate to the request's budget (RES-6)"). A fetch whose actor answers 410 makes one Store call (`actorGone`,
+  a revision compare and a seek by uri, then the deletion's first purge batch, `PURGE_BATCH`), so at most one per fetch
+  of the budget. Confirming an actor's handle (NET-4) loads at most two WebFinger answers, within the same budget, each
+  after a policy read (`fetchRefused`), since a Store answer's verdict is spent on its first fetch; a `Move` from a new
+  actor to a new target, both confirming through a redirect, stays within it and answers 503
+  (`test/inbox-handles.test.ts`, "the fetch budget"). A search resolution's longest path makes six requests where no
+  redirect hop, RFC 9421 retry or uncached context is needed: a page's probe, its header alternate giving a nil answer,
+  its page alternate naming an actor or a status, that actor's or the status's author's fetch after its state read, and
+  two WebFinger answers for a claim confirmed through another subject. Each reads up to `DOCUMENT_BODY_LIMIT` (1 MiB), 6
+  MiB against the request's 2 MiB (`REQUEST_MAX_BYTES`), and each hop, retry or uncached context takes one more of the 8
+  fetches. Past either, the next request is refused as a transient failure: a cut probe, alternate or actor fetch
+  resolves nothing; one refused before it is sent counts as no answer for the stored account of the URL and keeps the
+  earlier answer, and an answer whose body the request's bytes cut counts as its status (`test/search-fallback.test.ts`,
+  "a budget refusal is no answer, a cut read its answer's status"); a cut confirmation stores no new actor and leaves a
+  stored one its handle; `test/resolve-alternate.test.ts` ("stops at the request's budget when the alternates and the
+  confirmation need more"). Posting (immediate or scheduled) and editing resolve the unknown `@user@host` addresses of
+  the text they compose before the write (`src/domain/mention-addresses.ts`, `createAddressResolver` in
+  `src/federation/resolve.ts`): at most 4 a request, the first in text order, with one signer and one budget of 16
+  fetches and 2 MiB of kept bodies; each load is cut at the 15 s deadline. One address costs at most 4 requests on its
+  plain path (the split-domain confirmation); hops, retries and contexts draw on the same budget, and an address is not
+  started once the fetches, the bytes or the deadline are spent (`test/mention-resolution-store-calls.test.ts`).
+  Addresses past the cap or the budget stay text. Store calls that are no load (`actorState`, the policy reads, the
+  signer and the key's creation) are not cut by the deadline, so the resolution as a whole has no wall-clock bound of
+  its own. Publication of scheduled statuses fetches nothing. A signed-in read of a remote poll
+  (`GET /api/v1/polls/:id`) refreshes it at most once a minute, however many users read it: the attempt is reserved in a
+  Store write before its fetch (`reservePollRefresh` in `src/domain/polls.ts`), and the next is due once more than a
+  minute has passed, whatever its outcome. The refresh sends one request for the post's document, two with the RFC 9421
+  retry of a 400 or 401, follows no redirect and loads no JSON-LD context, within the request's budget, and the read
+  makes at most five Store calls after the host check's and none to the KV store (`test/poll-refresh.test.ts` ("reserves
+  the attempt before the fetch", "waits a full minute after any attempt"), `test/poll-refresh-store-calls.test.ts`
+  ("Store calls of a poll read")). A collection sync's document part, the refresh of an invalidated account, reads at
+  most three documents with the other parts' room for a redirect or a retry each (`PART_DOCUMENTS` in
+  `src/federation/collections.ts`). Every actor state read (revision and stored handle) is one seek by `accounts`' uri
+  index, pinned with `INDEXED BY` (RES-7): the inbox gate's actor and `Move` target, a refresh need's and a quote's
+  author stage's author, a search resolution's actor, a sync's document part, and the comparison in the writing
+  transaction (`test/inbox-actor-revision.test.ts`, "the actor state reads’ plans"). Delivery backlog and concurrency
+  are bounded. Anonymous app registration, inbox spooling and media transformations have rate or storage budgets with a
+  visible refusal. Inbox spooling: _Enforced (main):_ the spool's budget (RES-4), refused with 503 (`createAdmission` in
   `src/federation/spool.ts`; `test/maintenance-worker.test.ts` ("in Kopje's own maintenance gate: the same budget,
-  failing closed")). Domain blocks: _Enforced (main):_ a domain block's cleanup scans at most 500 follows
-  per batch and does at most 4 batches a round, failed ones included, its first batch in the request, so blocking a
-  domain stays bounded however many follows the user has, and always succeeds, also when that batch fails (RES-5;
-  VIS-15, `test/blocks.test.ts`). Local suspension: _Enforced (main):_ the suspension's transaction writes a fixed
-  number of rows whatever the account's history; its work runs in durable `moderation_jobs` rounds, the moderation
-  family of the jobs round (its own Store call, RES-5), where local and remote jobs take turns, at most 4 rounds a run,
-  failed ones included. The tokens job deletes an earlier epoch's token's push deliveries, then its subscription, then
-  the token (`TOKEN_CHILDREN`, which the cascade guard keeps complete), so no delete cascades, at most 200 rows a round
+  failing closed")). Domain blocks: _Enforced (main):_ a domain block's cleanup scans at most 500 follows per batch and
+  does at most 4 batches a round, failed ones included, its first batch in the request, so blocking a domain stays
+  bounded however many follows the user has, and always succeeds, also when that batch fails (RES-5; VIS-15,
+  `test/blocks.test.ts`). Local suspension: _Enforced (main):_ the suspension's transaction writes a fixed number of
+  rows whatever the account's history; its work runs in durable `moderation_jobs` rounds, the moderation family of the
+  jobs round (its own Store call, RES-5), where local and remote jobs take turns, at most 4 rounds a run, failed ones
+  included. The tokens job deletes an earlier epoch's token's push deliveries, then its subscription, then the token
+  (`TOKEN_CHILDREN`, which the cascade guard keeps complete), so no delete cascades, at most 200 rows a round
   (`total_changes()`, its own row and its retry state's row included). The suspension job resolves at most 100 reports a
   round, then stages the `Update`'s audience (its followers, its reporters, the accounts it mentioned and followed) into
   `moderation_reach` from indexed ranges, 500 rows a round, each source capped as Mastodon's `AccountReachFinder` caps
   it, then writes the inboxes as the `Update`'s targets and deletes their staging rows, 500 a round. No round reads an
   inbox past 4,096 UTF-8 bytes (`REACH_INBOX_BYTES`), so a round reads at most 2,048,000 bytes of them: each source
-  judges an account's inbox in SQL before reading it (`reachInboxSql`, RES-2), and a write or end round reads its
-  staged rows (an import or an earlier release's staging may hold any value) by the same rule in the stored inbox's
-  order, `moderation_reach`'s key, and deletes exactly the rows it read by a boundary compared in SQL (DATA-6), so every
-  staged inbox within the rule is written once and every staged row is deleted; `test/admin-suspension.test.ts` ("reads
-  no inbox past REACH_INBOX_BYTES in any phase": each source at its cap, every inbox at the bound, one past it and one
-  with a NUL in each, and an import's staged rows past it, with a NUL, a BLOB and not UTF-8),
-  `test/moderation-plans.test.ts` (the followers round beside main's statement, and the staged rows' seek with stale
-  statistics). Every round writes at most 600 rows, its retry state's row included (a severing round reserves it from
-  its budget), and each cursor is persisted, so every round makes progress (`src/domain/suspension.ts`;
-  `test/admin-suspension.test.ts`: a history of 600 tokens, 250 subscriptions and 650 pushes, and 10,000 followers,
-  each round within its budget, also as a due retry;
+  judges an account's inbox in SQL before reading it (`reachInboxSql`, RES-2), and a write or end round reads its staged
+  rows (an import or an earlier release's staging may hold any value) by the same rule in the stored inbox's order,
+  `moderation_reach`'s key, and deletes exactly the rows it read by a boundary compared in SQL (DATA-6), so every staged
+  inbox within the rule is written once and every staged row is deleted; `test/admin-suspension.test.ts` ("reads no
+  inbox past REACH_INBOX_BYTES in any phase") , `test/moderation-plans.test.ts` . Every round writes at most 600 rows,
+  its retry state's row included (a severing round reserves it from its budget), and each cursor is persisted, so every
+  round makes progress (`src/domain/suspension.ts`; `test/admin-suspension.test.ts`: a history of 600 tokens, 250
+  subscriptions and 650 pushes, and 10,000 followers, each round within its budget, also as a due retry;
   `test/remote-suspension.test.ts` ("stays within the budget as a due retry", "stays within the budget when a round
   fails after its writes")). App registration: _Enforced (main):_ `POST /api/v1/apps` is limited to 5 per minute per
   client IP by the Workers Rate Limiting binding before its body is read (429), and the Store keeps at most 500
@@ -5210,316 +4836,302 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   remain. In such a Store the unused pass sees only the oldest 1,000 apps past the day, so eviction can remove older
   token holders before unused apps behind them (`test/apps-budget.test.ts` ("evicts older token holders before unused
   apps it does not reach in a restored backlog", "shares the 500-app limit when both passes remove apps")). An app is
-  authorized once a user's code is issued for it (`oauth_clients.authorized`, migration
-  `0086_authorized_apps`, set in the code's transaction), and stays so when its codes and tokens go (revocation,
-  suspension, expiry): it is never counted or evicted, as Mastodon v4.7.5's cron removes no application and its
-  registration evicts none (its vacuum list, `vacuum_scheduler.rb:18-28`, has none; an owner can still delete one in
-  Settings), so a client that kept its `client_id` signs in with it again. Authorized apps need no cap: a code is issued
-  only on a local user's consent behind a verified Access assertion (AUTH-4), so each is one user's action, and no
-  request without a user marks an app; an app token (client_credentials) never does, since anyone can get one without a
-  user and the budget could then be filled for good. The budget's count and removals walk the partial index
-  `oauth_clients_pending` and remove each app by its key, so they read no authorized app (`test/apps-budget.test.ts`
-  ("walks the pending apps by their partial index and marks an app by its key")), and over a restored backlog of 10,000
-  they read at most their caps and remove 500 ("reads at most PENDING_READ_CAP pending apps and removes at most
-  OAUTH_SWEEP_BATCH from a restored backlog"). The cron removes no app. It removes at most 500 expired codes and access
-  tokens a run, and at most 500 rows of each web sign-in prefix (`sweepWebState`). `registerApp` and `sweepOAuth` in
-  `src/domain/oauth.ts`, `src/mastodon/oauth.ts`; `test/apps-budget.test.ts` ("removes no app from the cron, and removes
-  expired codes and sessions", "keeps an app past the day until a registration needs its slot, removing the oldest
-  unused one first", "lets an aged unused app get an app token, and a full registration then evicts the oldest token
-  holder", "removes the next unused app past its day at a full registration once an older one got an app token", "brings
-  a restored backlog under budget over several registrations, at most OAUTH_SWEEP_BATCH each"). Avatar and header
-  uploads, from `update_credentials`, the profile update and the settings
-  page alike, go through the media budgets below, one reservation and three transformations each, at most 8 MB each.
-  Unlocking an account: _Enforced (main):_ the update starts a cursor job (`local_accounts.accept_requests_after`)
-  instead of accepting in the request; each job round authorizes at most 20 requests, each in its own transaction
-  through the single authorize path (its delivery admission and recount included), and every step advances or clears the
-  cursor, also when its authorization throws (RES-5) (`src/domain/unlock-accepts.ts`; `test/unlock-accepts.test.ts`: 250
-  requests in rounds of at most 20). Held handshakes (VIS-30): _Enforced (main):_ a follow holds one at most (the
-  table's key), which goes with the follow; a claim writes at most `CLAIM_LIMIT` holds; a round runs at most
-  `HANDSHAKE_REPLAYS_PER_ROUND` (20) steps, each its own transaction, which takes one hold by two index probes at most
-  (a due retry, then the first fresh hold, in integer follow id order with no sort), reads its follow and accounts by
-  key, records at most one handshake and writes two more rows at most (the hold's delete or move, and its retry
-  state's); a hold not replayable is read and moved at most once per `HANDSHAKE_RECHECK_MS`. A follow's delete, and
-  a change of its `uri` or `state`, writes one more row (its hold): the severing rounds reserve it in `SEVER_ROWS` and
-  a purge batch in `PURGED_FOLLOW_ROWS` (three rows a follow); the paths without a row budget stay bounded per follow,
-  an inbound `Block` at two such rows, a user's domain block cleanup at 13 rows per ended follow of its 500-follow
-  windows (a local follower's list rows and the activities its `Undo` or `Reject` supersedes besides), and a `Move`
-  batch at 17 rows per moved follower besides the recounts
+  authorized once a user's code is issued for it (`oauth_clients.authorized`, migration `0086_authorized_apps`, set in
+  the code's transaction), and stays so when its codes and tokens go (revocation, suspension, expiry): it is never
+  counted or evicted, as Mastodon v4.7.5's cron removes no application and its registration evicts none (its vacuum
+  list, `vacuum_scheduler.rb:18-28`, has none; an owner can still delete one in Settings), so a client that kept its
+  `client_id` signs in with it again. Authorized apps need no cap: a code is issued only on a local user's consent
+  behind a verified Access assertion (AUTH-4), so each is one user's action, and no request without a user marks an app;
+  an app token (client_credentials) never does, since anyone can get one without a user and the budget could then be
+  filled for good. The budget's count and removals walk the partial index `oauth_clients_pending` and remove each app by
+  its key, so they read no authorized app (`test/apps-budget.test.ts` ("walks the pending apps by their partial index
+  and marks an app by its key")), and over a restored backlog of 10,000 they read at most their caps and remove 500
+  ("reads at most PENDING_READ_CAP pending apps and removes at most OAUTH_SWEEP_BATCH from a restored backlog"). The
+  cron removes no app. It removes at most 500 expired codes and access tokens a run, and at most 500 rows of each web
+  sign-in prefix (`sweepWebState`). `registerApp` and `sweepOAuth` in `src/domain/oauth.ts`, `src/mastodon/oauth.ts`;
+  `test/apps-budget.test.ts` ("removes no app from the cron, and removes expired codes and sessions", "keeps an app past
+  the day until a registration needs its slot, removing the oldest unused one first", "lets an aged unused app get an
+  app token, and a full registration then evicts the oldest token holder", "removes the next unused app past its day at
+  a full registration once an older one got an app token", "brings a restored backlog under budget over several
+  registrations, at most OAUTH_SWEEP_BATCH each"). Avatar and header uploads, from `update_credentials`, the profile
+  update and the settings page alike, go through the media budgets below, one reservation and three transformations
+  each, at most 8 MB each. Unlocking an account: _Enforced (main):_ the update starts a cursor job
+  (`local_accounts.accept_requests_after`) instead of accepting in the request; each job round authorizes at most 20
+  requests, each in its own transaction through the single authorize path (its delivery admission and recount included),
+  and every step advances or clears the cursor, also when its authorization throws (RES-5)
+  (`src/domain/unlock-accepts.ts`; `test/unlock-accepts.test.ts`: 250 requests in rounds of at most 20). Held handshakes
+  (VIS-30): _Enforced (main):_ a follow holds one at most (the table's key), which goes with the follow; a claim writes
+  at most `CLAIM_LIMIT` holds; a round runs at most `HANDSHAKE_REPLAYS_PER_ROUND` (20) steps, each its own transaction,
+  which takes one hold by two index probes at most (a due retry, then the first fresh hold, in integer follow id order
+  with no sort), reads its follow and accounts by key, records at most one handshake and writes two more rows at most
+  (the hold's delete or move, and its retry state's); a hold not replayable is read and moved at most once per
+  `HANDSHAKE_RECHECK_MS`. A follow's delete, and a change of its `uri` or `state`, writes one more row (its hold): the
+  severing rounds reserve it in `SEVER_ROWS` and a purge batch in `PURGED_FOLLOW_ROWS` (three rows a follow); the paths
+  without a row budget stay bounded per follow, an inbound `Block` at two such rows, a user's domain block cleanup at 13
+  rows per ended follow of its 500-follow windows (a local follower's list rows and the activities its `Undo` or
+  `Reject` supersedes besides), and a `Move` batch at 17 rows per moved follower besides the recounts
   (`src/domain/handshake-replays.ts`; `test/handshake-replays.test.ts` ("bounds", "the cascaded hold in bulk paths
-  without a row budget")). Held Rejects (VIS-30, migration `0092_reject_replays`): _Enforced (main):_ one hold a
-  (local account, remote follower) pair (the table's unique key), at most `HELD_REJECTS_PER_ACCOUNT` (100) a local
-  account, kept by the writer (`HOLD_REJECT` checks the cap first, so a claim never aborts on it) and by the guard
-  triggers for imports, which also refuse a local follower (`accounts.domain IS NULL`); 100 is set by storage (a row
-  is about 4.2 KB at its bounds, so about 420 KB an account) and by recheck load (each ineligible hold is read and
-  moved once per `HANDSHAKE_RECHECK_MS`). A refused row writes one hold at most (the two tables exclude each other), so
-  a claim writes at most `CLAIM_LIMIT`; the cap read is at most 100 entries of the unique key's account prefix, twice
-  for a new pair at 99 (the writer's and the guard's, 200 entries at most by their LIMITs; 198 to 224 rows read in
-  all as measured, key lookups included). The same rounds take either table's holds through four index probes at most
-  (each table's due retry and first fresh hold, the earlier time first, a handshake before a `Reject` on equal times),
-  so both share `HANDSHAKE_REPLAYS_PER_ROUND`; a held `Reject`'s step reads its hold and both accounts by key and writes
-  the recording's rows and two more at most. A follow's insert of a remote follower and a local target deletes one hold
-  at most through one seek, and any other follow insert none (`reject_replays_follow_stored`); an `Undo` of a `Follow`
+  without a row budget")). Held Rejects (VIS-30, migration `0092_reject_replays`): _Enforced (main):_ one hold a (local
+  account, remote follower) pair (the table's unique key), at most `HELD_REJECTS_PER_ACCOUNT` (100) a local account,
+  kept by the writer (`HOLD_REJECT` checks the cap first, so a claim never aborts on it) and by the guard triggers for
+  imports, which also refuse a local follower (`accounts.domain IS NULL`); 100 is set by storage (a row is about 4.2 KB
+  at its bounds, so about 420 KB an account) and by recheck load (each ineligible hold is read and moved once per
+  `HANDSHAKE_RECHECK_MS`). A refused row writes one hold at most (the two tables exclude each other), so a claim writes
+  at most `CLAIM_LIMIT`; the cap read is at most 100 entries of the unique key's account prefix, twice for a new pair at
+  99 (the writer's and the guard's, 200 entries at most by their LIMITs; 198 to 224 rows read in all as measured, key
+  lookups included). The same rounds take either table's holds through four index probes at most (each table's due retry
+  and first fresh hold, the earlier time first, a handshake before a `Reject` on equal times), so both share
+  `HANDSHAKE_REPLAYS_PER_ROUND`; a held `Reject`'s step reads its hold and both accounts by key and writes the
+  recording's rows and two more at most. A follow's insert of a remote follower and a local target deletes one hold at
+  most through one seek, and any other follow insert none (`reject_replays_follow_stored`); an `Undo` of a `Follow`
   deletes one per local account at most; a follower's purge deletes its holds one row each within its budget before the
-  account, whose delete then cascades none (`test/reject-replays.test.ts` ("bounds"), `test/migrations.test.ts` (0092),
+  account, whose delete then cascades none (`test/reject-replays.test.ts` ("bounds"), `test/migrations.test.ts` ,
   `test/cascade-guard.test.ts`). Profile link verification: _Enforced (main):_ a save only arms a check
   (`local_accounts.links_due_at`); the cron runs one round per tick, which claims one account (at most one claim per
   account per 5 minutes, the claim's hold, which a save during it waits out) and reads at most 64 due rows to find it
   (no index: local accounts are operator-sized). Its at most 4 values share one budget of 60 subrequests (each value's
   GET and HEAD through the web-page sink at their ceilings, NET-3) and 20 pre-DNS policy reads, charged by the sink, and
   make at most 20 post-DNS admissions (one per hop) within 50 seconds, and its scan output is at most 67,648 UTF-16 code
-  units; its own Store calls are one claim, at most 4 records and one finish, and the whole round ends within 60
-  seconds (a Store call is not started past its deadline, and a result that arrives past it is not used). Every
-  value a round checks is recorded, a value checked and not verified in `local_accounts.unverified_links`, which a
-  save clears, so no later claim of the same save checks it again; a finish schedules a next check while a value is
-  left, judged from the stored state. One value's check at its ceiling (15 seconds) fits the 50 seconds, so a round
-  whose claim answers with that much and a record's time still left before the checks' deadline checks at least one
-  value, and a save's values are all checked within 4 such claims, at least a hold apart; a claim that answers later
-  leaves its values due again after the hold. A claim that never finishes is given up after 2
-  (`src/domain/field-links.ts`, `src/federation/field-links.ts`; `test/field-links.test.ts` ("coalesces saves into one
-  claim, at most one per account per hold", "runs a maximum round within its budget and deadline, %s bodies", "ends
-  the whole round within 60 seconds, its finish included", "derives the scan output and the budgets of a round",
-  "reads at most FIELD_LINK_CLAIM_WALK due rows a claim, each making progress", "gives up after two claims that never
-  finished", "checks the values a round could not reach, and not those it checked, after the hold", "checks every
-  value once per save when every value is slow and unverified", "checks every value once over imported columns full
-  of values the fields do not hold", "keeps a value due when a save during the claim clears its negative")).
-  Remote accounts' fields share that round, its budgets and its own Store calls: a store of a remote actor's document
-  arms its row in its transaction with at most 2 statements and 1 row written (4 and 2 for a Move or an Announce, which
-  store two actors); every claim first expires checks armed a day ago, reading at most 500 candidates by
-  `remote_field_links_expiry` before the open-hold filter (a held candidate takes a slot and is kept, so a later expired
-  row waits for a batch that reaches it, and the walk checks every row's age again), then walks the local accounts,
-  and only when that walk found no work and did not read its whole 64 rows walks at most 64 due remote rows by
-  `remote_field_links_due`, each row read disarmed, rescheduled to its hold, given up after 2 claims, deleted (a token
-  past 2^53 − 1) or claimed: a claim writes at most 628 rows, after `ANALYZE` and growth alike
-  (`test/remote-field-link-rounds.test.ts` ("expires the oldest REMOTE_LINK_EXPIRE_BATCH rows a call, and the walk the
-  501st", "expires rows whose hold is NULL, and keeps an expired due row with an open hold and its claim",
+  units; its own Store calls are one claim, at most 4 records and one finish, and the whole round ends within 60 seconds
+  (a Store call is not started past its deadline, and a result that arrives past it is not used). Every value a round
+  checks is recorded, a value checked and not verified in `local_accounts.unverified_links`, which a save clears, so no
+  later claim of the same save checks it again; a finish schedules a next check while a value is left, judged from the
+  stored state. One value's check at its ceiling (15 seconds) fits the 50 seconds, so a round whose claim answers with
+  that much and a record's time still left before the checks' deadline checks at least one value, and a save's values
+  are all checked within 4 such claims, at least a hold apart; a claim that answers later leaves its values due again
+  after the hold. A claim that never finishes is given up after 2 (`src/domain/field-links.ts`,
+  `src/federation/field-links.ts`; `test/field-links.test.ts` ("coalesces saves into one claim, at most one per account
+  per hold", "runs a maximum round within its budget and deadline, %s bodies", "ends the whole round within 60 seconds,
+  its finish included", "derives the scan output and the budgets of a round", "reads at most FIELD_LINK_CLAIM_WALK due
+  rows a claim, each making progress", "gives up after two claims that never finished", "checks the values a round could
+  not reach, and not those it checked, after the hold", "checks every value once per save when every value is slow and
+  unverified", "checks every value once over imported columns full of values the fields do not hold", "keeps a value due
+  when a save during the claim clears its negative")). Remote accounts' fields share that round, its budgets and its own
+  Store calls: a store of a remote actor's document arms its row in its transaction with at most 2 statements and 1 row
+  written (4 and 2 for a Move or an Announce, which store two actors); every claim first expires checks armed a day ago,
+  reading at most 500 candidates by `remote_field_links_expiry` before the open-hold filter (a held candidate takes a
+  slot and is kept, so a later expired row waits for a batch that reaches it, and the walk checks every row's age
+  again), then walks the local accounts, and only when that walk found no work and did not read its whole 64 rows walks
+  at most 64 due remote rows by `remote_field_links_due`, each row read disarmed, rescheduled to its hold, given up
+  after 2 claims, deleted (a token past 2^53 − 1) or claimed: a claim writes at most 628 rows, after `ANALYZE` and
+  growth alike (`test/remote-field-link-rounds.test.ts` ("expires the oldest REMOTE_LINK_EXPIRE_BATCH rows a call, and
+  the walk the 501st", "expires rows whose hold is NULL, and keeps an expired due row with an open hold and its claim",
   "expires remote rows while the local walk uses its whole allowance, and claims no remote row then", "reads at most
   REMOTE_LINK_CLAIM_WALK due rows a claim, each making progress", "seeks the expiry, the walk and the fences by their
   indexes and keys, after ANALYZE and growth"), `test/remote-field-links.test.ts` ("stores at most two actors’ rows in a
-  Move, with at most two statements each")). At most 288 claims a day, shared with local accounts.
-  Status cards: _Enforced (main):_ a write only enqueues its status's link (`status_cards`, in its own transaction);
-  the cron runs one round per tick. A remote status's `Create` or `Update` picks that link from at most 16 anchors
-  (`CARD_CANDIDATES`), and each anchor's mention test (`mentionLink`, Mastodon's `mention_link?`) reads by the anchor,
-  not the status's mention rows, which a converted or imported status keeps in any number: at most three statements,
-  a seek of the local username and one of the actor id (each at most 3 rows: the index entry, the account and its
-  mention by key) and at most `MENTION_URL_ACCOUNTS` (200) entries of `accounts_url` with their accounts, then each
-  one's mention by key to the first (at most 201 rows). That is at most 207 rows an anchor and 3,312 a write, as the
-  cursor counts them, whatever the status holds; the one row it brings into the Worker is an actor's url and id, at
-  most 4,096 bytes, one at a time, and nothing else is kept between anchors (`test/link-cards.test.ts` ("reads the
-  mention test's candidates by index under stale statistics, flat past MENTION_URL_ACCOUNTS", "skips a mention's
-  profile link past MAX_STATUS_MENTION_ROWS silent rows with smaller account ids", "skips a current mention's profile
-  link at an Update after an import grew the status past its mention rows")). Its claim's expiry batch takes at most
-  500 pending rows past the day, each attached from a fresh copy of its URL when a qualifying donor is among its 8
-  newest copies and its status is eligible (eligibility judged only for a candidate), or else deleted, then walks at
-  most 64 due rows by `(due_at, status_id)` from the latest and stops at 6 claims, leaving the rest untouched; an
-  expired row the walk meets, up to 64 beyond the batch, is handled by the same rule, and each other row walked is
-  deleted, attached from another status's fresh copy (an existence-gated update by key: no donor writes nothing),
-  deferred to another row's open hold on its URL, or claimed for 5 minutes (twice the round); the walk and the delete
-  of the walked rows whose stored values fail their projection take one tail, a backward walk of `status_cards_due`
-  without a sort; an attached walked row's pending image is joined (one key update); with at most 100 cached oEmbed
-  endpoints expired, a claim writes at most 728 rows, and each claimed row reads its host's cached template by key.
-  The URL lookups seek `status_cards_fresh` on `(url, fetched_at > cutoff)` and `status_cards_claimed` on
-  `(url, due_at > now)` with the partial index's own predicate, so stale copies and expired holds of the URL are not
-  read, after `ANALYZE` and growth alike. A claim makes at most two GET chains (up to eight HTTP GETs, each chain at
-  most 3 redirects), 3 claims at a time: 6 × 2 × 10 s ÷ 3 = 40 seconds within the fetches' 50. The claims share 144 DNS
-  and HTTP subrequests (12 chains at `WEB_PAGE_MAX_SUBREQUESTS`: at most 48 requests and 96 DNS lookups) and 48 pre-DNS
-  policy reads, charged by the sink, and make at most 48 post-DNS admissions (one per hop); its own Store calls are one
-  claim (the cache lookup inside it) and at most 6 records or releases (the cache write inside the record); the whole
-  round ends within 60 seconds. At most 1,728 network claims a day, 3,456 GET chains and at most 13,824 HTTP GETs;
-  attachments from a copy are not counted there. Memory per claim, as the round's test computes it, the larger of its
-  two phases, which never overlap: the page (the 1 MiB prefix, the scan's strings: 632,896 code units with 64 links,
-  1,265,792 bytes; one JSON-LD script being parsed, 65,536 bytes, and its parsed value, 393,208 bytes at its worst
-  shape, a V8 size estimate: 2,773,112 bytes) or the endpoint (its 64 KiB body buffer and copy, the decoded text, its
-  parsed value at its worst shape, 786,424 bytes, the iframe capture's input and captured attributes, the page's fields
-  kept at their stored bounds with the endpoint and template, 9,239 code units, and the expanded URL: 1,205,335 bytes);
-  2,773,112 bytes a claim, 8,319,336 for the three at once; lol-html's native buffers, `JSON.parse`'s internals and
-  htmlparser2's parser state are not counted, and the prefix's, the body's and the scan's caps are counted as they are
-  read (`src/domain/link-cards.ts`, `src/federation/link-cards.ts`; `test/link-card-rounds.test.ts` ("claims the
-  CARD_ROUND_CLAIMS latest due rows of seven and leaves the earliest untouched", "walks at most CARD_CLAIM_WALK due rows
-  from the latest, deleting each one given up, the earliest left for the next claim", "deletes a walked row whose
-  projection fails among the same rows the walk takes, by the due index backward", "expires at most CARD_EXPIRE_BATCH
-  rows a claim", "expires a pending row after a day, attaching a fresh donor's card or deleting it, never claiming
-  it", "defers a row whose URL another row holds, within one walk and across rounds, then walks it first", "deletes a
-  row whose next token would pass SAFE_INTEGER_MAX, and claims one that reaches it", "reads
-  a bounded number of rows for each lookup by URL, after ANALYZE and growth, hit and miss", "derives its budgets and
-  hold", "computes the memory model of a round from its bounds", "the cold path: %s", "the cached path
-  fetches the endpoint first, then on a fallback the page only, and never writes")).
-  Card images: _Enforced (main):_ a record links its card's image in its own transaction (`status_cards.image_id`);
-  the cron runs one round per tick (`src/federation/card-images.ts`). Its claim runs at every share
-  (`IMAGES_CARD_MONTHLY_TRANSFORMS`, default 0: no fetch and no Images call, while the expiry and GC still run): it
-  expires at most 500 pending rows, collects at most 64 stored ones (RES-4), then walks at most 64 pending rows within
-  their day by `(enqueued_at, id)` from the latest and stops at 3 claims, the tokens or the month's share; the walk
-  and the delete of the walked rows whose id fails its projection (before any is claimed, a row whose hold is open by
-  its typed values kept) take one tail, a backward range of `card_images_expiry` without a sort, the delete re-reading
-  at most 64 index entries only when such a row is seen. The walked rows are classified in one order: an open hold (by
-  its typed values) skipped and never dropped, a row past a stored bound dropped before any update, a row whose due time
-  is ahead (a refund's wait, at most 256 holds past its hold end and never past two holds before its day ends, or the
-  refund when later) skipped; a claim the round
-  did not start is released due at once. A full ranked window that reached no token is followed by at most 64 due rows
-  by `(due_at, id)`, a forward range of `card_images_due` without a sort, by the same rules. A claim reads at most 128
-  pending rows (each re-read at most once by the delete of those whose id fails its projection) and writes at most 759
-  rows (500 expired, 128 by the GC, 128 dropped or claimed, 3 tombstones) and the cursor. Each claim runs alone within
-  16 seconds (3 × 16 within the fetches' 50), every Store call and binding call and every output read under its
-  deadline: one GET of at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images calls (a free
-  preflight
-  `info()`, the WebP output, its `info()`, and the RGBA output of the same input and transformation for the blurhash),
-  one R2 put and five own Store calls (an admission before the preflight, a charge right before each output, one
-  before the put, and the record, each a write the Store refuses in maintenance, the env's maintenance checked first).
-  A 9422 from any Images call (after the WebP is checked, the image is kept without a blurhash), a lost claim, a share
-  used up before either output, or a call given up at its deadline stops the round's further claims, which are
-  released within the 10-second finish window; a call given up (Images or the put) keeps its memory, so no claim of
-  this or a later round starts until it settles. Per round 36 subrequests (12 requests, 24 DNS lookups), 24 policy
-  reads, 12 Images calls, 3 puts and 16 own Store calls; at most 864 claims a day, the month's capped by the share.
-  Memory, as the test computes it from the bounds: a claim's body buffer (8,388,608 bytes), WebP output buffer
-  (524,289), RGBA output buffer (1,048,577) and blurhash fit (40,000), 10,001,474 bytes (18,390,081 on the Blob path,
-  which the local binding does not need), with the card round's 8,319,336, the field links' 2,232,449 and the remote
-  media round's 31,457,276 (three lane 0 files, each a body buffer of 2,097,152 and a still of 2,097,151, and one lane 1
-  file beside them: an attachment image's body buffer of 16,777,216 and still of 2,097,151, 18,874,367, more than a
-  streamed file's 1,048,576-byte prefix, the rest of which goes to R2 as it is read; a put given up keeps its file's
+  Move, with at most two statements each")). At most 288 claims a day, shared with local accounts. Status cards:
+  _Enforced (main):_ a write only enqueues its status's link (`status_cards`, in its own transaction); the cron runs one
+  round per tick. A remote status's `Create` or `Update` picks that link from at most 16 anchors (`CARD_CANDIDATES`),
+  and each anchor's mention test (`mentionLink`, Mastodon's `mention_link?`) reads by the anchor, not the status's
+  mention rows, which a converted or imported status keeps in any number: at most three statements, a seek of the local
+  username and one of the actor id (each at most 3 rows: the index entry, the account and its mention by key) and at
+  most `MENTION_URL_ACCOUNTS` (200) entries of `accounts_url` with their accounts, then each one's mention by key to the
+  first (at most 201 rows). That is at most 207 rows an anchor and 3,312 a write, as the cursor counts them, whatever
+  the status holds; the one row it brings into the Worker is an actor's url and id, at most 4,096 bytes, one at a time,
+  and nothing else is kept between anchors (`test/link-cards.test.ts` ("reads the mention test's candidates by index
+  under stale statistics, flat past MENTION_URL_ACCOUNTS", "skips a mention's profile link past MAX_STATUS_MENTION_ROWS
+  silent rows with smaller account ids", "skips a current mention's profile link at an Update after an import grew the
+  status past its mention rows")). Its claim's expiry batch takes at most 500 pending rows past the day, each attached
+  from a fresh copy of its URL when a qualifying donor is among its 8 newest copies and its status is eligible
+  (eligibility judged only for a candidate), or else deleted, then walks at most 64 due rows by `(due_at, status_id)`
+  from the latest and stops at 6 claims, leaving the rest untouched; an expired row the walk meets, up to 64 beyond the
+  batch, is handled by the same rule, and each other row walked is deleted, attached from another status's fresh copy
+  (an existence-gated update by key: no donor writes nothing), deferred to another row's open hold on its URL, or
+  claimed for 5 minutes (twice the round); the walk and the delete of the walked rows whose stored values fail their
+  projection take one tail, a backward walk of `status_cards_due` without a sort; an attached walked row's pending image
+  is joined (one key update); with at most 100 cached oEmbed endpoints expired, a claim writes at most 728 rows, and
+  each claimed row reads its host's cached template by key. The URL lookups seek `status_cards_fresh` on
+  `(url, fetched_at > cutoff)` and `status_cards_claimed` on `(url, due_at > now)` with the partial index's own
+  predicate, so stale copies and expired holds of the URL are not read, after `ANALYZE` and growth alike. A claim makes
+  at most two GET chains (up to eight HTTP GETs, each chain at most 3 redirects), 3 claims at a time: 6 × 2 × 10 s ÷ 3 =
+  40 seconds within the fetches' 50. The claims share 144 DNS and HTTP subrequests (12 chains at
+  `WEB_PAGE_MAX_SUBREQUESTS`: at most 48 requests and 96 DNS lookups) and 48 pre-DNS policy reads, charged by the sink,
+  and make at most 48 post-DNS admissions (one per hop); its own Store calls are one claim (the cache lookup inside it)
+  and at most 6 records or releases (the cache write inside the record); the whole round ends within 60 seconds. At most
+  1,728 network claims a day, 3,456 GET chains and at most 13,824 HTTP GETs; attachments from a copy are not counted
+  there. Memory per claim, as the round's test computes it, the larger of its two phases, which never overlap: the page
+  (the 1 MiB prefix, the scan's strings: 632,896 code units with 64 links, 1,265,792 bytes; one JSON-LD script being
+  parsed, 65,536 bytes, and its parsed value, 393,208 bytes at its worst shape, a V8 size estimate: 2,773,112 bytes) or
+  the endpoint (its 64 KiB body buffer and copy, the decoded text, its parsed value at its worst shape, 786,424 bytes,
+  the iframe capture's input and captured attributes, the page's fields kept at their stored bounds with the endpoint
+  and template, 9,239 code units, and the expanded URL: 1,205,335 bytes); 2,773,112 bytes a claim, 8,319,336 for the
+  three at once; lol-html's native buffers, `JSON.parse`'s internals and htmlparser2's parser state are not counted, and
+  the prefix's, the body's and the scan's caps are counted as they are read (`src/domain/link-cards.ts`,
+  `src/federation/link-cards.ts`; `test/link-card-rounds.test.ts` ("claims the CARD_ROUND_CLAIMS latest due rows of
+  seven and leaves the earliest untouched", "walks at most CARD_CLAIM_WALK due rows from the latest, deleting each one
+  given up, the earliest left for the next claim", "deletes a walked row whose projection fails among the same rows the
+  walk takes, by the due index backward", "expires at most CARD_EXPIRE_BATCH rows a claim", "expires a pending row after
+  a day, attaching a fresh donor's card or deleting it, never claiming it", "defers a row whose URL another row holds,
+  within one walk and across rounds, then walks it first", "deletes a row whose next token would pass SAFE_INTEGER_MAX,
+  and claims one that reaches it", "reads a bounded number of rows for each lookup by URL, after ANALYZE and growth, hit
+  and miss", "derives its budgets and hold", "computes the memory model of a round from its bounds", "the cold path:
+  %s", "the cached path fetches the endpoint first, then on a fallback the page only, and never writes")). Card images:
+  _Enforced (main):_ a record links its card's image in its own transaction (`status_cards.image_id`); the cron runs one
+  round per tick (`src/federation/card-images.ts`). Its claim runs at every share (`IMAGES_CARD_MONTHLY_TRANSFORMS`,
+  default 0: no fetch and no Images call, while the expiry and GC still run): it expires at most 500 pending rows,
+  collects at most 64 stored ones (RES-4), then walks at most 64 pending rows within their day by `(enqueued_at, id)`
+  from the latest and stops at 3 claims, the tokens or the month's share; the walk and the delete of the walked rows
+  whose id fails its projection (before any is claimed, a row whose hold is open by its typed values kept) take one
+  tail, a backward range of `card_images_expiry` without a sort, the delete re-reading at most 64 index entries only
+  when such a row is seen. The walked rows are classified in one order: an open hold (by its typed values) skipped and
+  never dropped, a row past a stored bound dropped before any update, a row whose due time is ahead (a refund's wait, at
+  most 256 holds past its hold end and never past two holds before its day ends, or the refund when later) skipped; a
+  claim the round did not start is released due at once. A full ranked window that reached no token is followed by at
+  most 64 due rows by `(due_at, id)`, a forward range of `card_images_due` without a sort, by the same rules. A claim
+  reads at most 128 pending rows (each re-read at most once by the delete of those whose id fails its projection) and
+  writes at most 759 rows (500 expired, 128 by the GC, 128 dropped or claimed, 3 tombstones) and the cursor. Each claim
+  runs alone within 16 seconds (3 × 16 within the fetches' 50), every Store call and binding call and every output read
+  under its deadline: one GET of at most 4 hops (12 subrequests, 4 policy reads before DNS and 4 after), four Images
+  calls (a free preflight `info()`, the WebP output, its `info()`, and the RGBA output of the same input and
+  transformation for the blurhash), one R2 put and five own Store calls (an admission before the preflight, a charge
+  right before each output, one before the put, and the record, each a write the Store refuses in maintenance, the env's
+  maintenance checked first). A 9422 from any Images call (after the WebP is checked, the image is kept without a
+  blurhash), a lost claim, a share used up before either output, or a call given up at its deadline stops the round's
+  further claims, which are released within the 10-second finish window; a call given up (Images or the put) keeps its
+  memory, so no claim of this or a later round starts until it settles. Per round 36 subrequests (12 requests, 24 DNS
+  lookups), 24 policy reads, 12 Images calls, 3 puts and 16 own Store calls; at most 864 claims a day, the month's
+  capped by the share. Memory, as the test computes it from the bounds: a claim's body buffer (8,388,608 bytes), WebP
+  output buffer (524,289), RGBA output buffer (1,048,577) and blurhash fit (40,000), 10,001,474 bytes (18,390,081 on the
+  Blob path, which the local binding does not need), with the card round's 8,319,336, the field links' 2,232,449 and the
+  remote media round's 31,457,276 (three lane 0 files, each a body buffer of 2,097,152 and a still of 2,097,151, and one
+  lane 1 file beside them: an attachment image's body buffer of 16,777,216 and still of 2,097,151, 18,874,367, more than
+  a streamed file's 1,048,576-byte prefix, the rest of which goes to R2 as it is read; a put given up keeps its file's
   buffers, and no claim starts until it settles), 52,010,535 bytes in all (60,399,142 on the Blob path), within the
   64,000,000 allowed (`test/cron-memory.test.ts` ("stays within half the isolate", "reads the largest RGBA output a
   checked WebP allows into one buffer", "reads a remote file into one buffer of its kind's cap + 1 bytes, and its still
-  within the still cap"), `test/remote-media-rounds.test.ts`
-  ("starts no further claim in the round once a put was given up"),
-  `test/card-image-process.test.ts` ("reads the RGBA within 4 × w × h bytes, refusing one more while it is
-  read"), `test/card-images.test.ts` ("claims the CARD_IMAGE_ROUND_CLAIMS rows a card needed last", "walks at most
+  within the still cap"), `test/remote-media-rounds.test.ts` ("starts no further claim in the round once a put was given
+  up"), `test/card-image-process.test.ts` ("reads the RGBA within 4 × w × h bytes, refusing one more while it is read"),
+  `test/card-images.test.ts` ("claims the CARD_IMAGE_ROUND_CLAIMS rows a card needed last", "walks at most
   CARD_IMAGE_CLAIM_WALK pending rows within their day from the latest", "deletes a walked row whose id fails its
   projection among the same rows the walk read", "drops a pending row past a stored bound before any update", "drops 64
   rows whose due time is past its stored rule", "keeps a row whose key is past its stored rule while its hold is open",
   "keeps a refunded row's rank: a row queued after it comes first", "caps an unattempted record's due time", "releases
   an unstarted claim due at once", "waits a refunded claim", "expires past malformed due times", "claims a due image
   behind 64 newer images", "falls back to the due rows by due time", "deletes a fallback row whose id fails its
-  projection", "cuts a refund's wait"),
-  `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer malformed pending row", "fetches a
-  fresh image despite three re-shares", "gives an older healthy image a slot despite two cohorts", "lets an unstarted
-  healthy image run in the next round", "stores an unstarted image on the last tick of its day", "retries an image
-  refunded once", "stores a recovered image a fresh card joins just before its day ends", "9422
-  leaves the claim unattempted", "9422 from the RGBA output keeps the
-  image without a blurhash", "stores an image without a blurhash, and stops the round, when the share runs out between
-  its outputs", "an RGBA output given up keeps its slot", "cancels an RGBA read given up", "a stalled
-  put is unattempted", "starts nothing further once the Store enters maintenance at %s", "derives its budgets, windows
-  and the daily claims")).
-  The cron invocation (`src/worker.ts`) runs its tasks in parallel `waitUntil`s that share one invocation. The bounded
-  contributors, a subtotal and not a bound of the invocation: field links at most 20 requests and 40 DNS lookups, 40
-  policy reads and 6 own Store calls; status cards at most 48 requests and 96 DNS lookups, 96 policy reads and 7 own
-  Store calls; card images at most 12 requests and 24 DNS lookups, 24 policy reads and 16 own Store calls, with 12
-  Images calls and 3 R2 puts; remote media (`src/federation/remote-media.ts`) at most 120 requests and 240 DNS lookups
-  (30 files of at most 4 hops: 24 in lane 0, 6 in lane 1), 240 policy reads and 96 own Store calls (6 a round and 3 a
-  file), with 60 R2 puts, 100 heads, one list and three deletes; quote verification (`runScheduledJobs`) at most 400
-  requests (`QUOTE_ROUND` 10 × `QUOTE_STAGES` 5 × `REQUEST_MAX_FETCHES` 8), collection sync at most 16
-  (`COLLECTION_SYNCS_PER_ROUND` 2 × 8) and replies walks at most 128 (`REPLY_WALKS_PER_ROUND` 2 ×
-  `REPLY_STEPS_PER_WALK` 8 × 8) with at most 37 own Store calls (the Replies walks paragraph below): 744 requests, 400
-  DNS lookups, 400 policy reads and 162 own Store calls (`test/remote-media-rounds.test.ts` ("makes the derived own
-  Store calls and puts through a full round of files with stills"), `test/reply-walk-rounds.test.ts` ("bounds a round:
-  two walks, eight steps each, within their fetch budgets, with the derived Store calls")). Contributors with no
-  stated bound, not counted: the DNS lookups of quote verification, collection sync and replies walks (the loader
-  reads the policy and checks DNS before it charges a fetch, `src/federation/loader.ts`, so a load its budget refuses
-  still looks up; at least two per request, 1,088 for their 544, with no counter on the rest), the Store calls of
-  quote verification and collection sync (claims, work, completion, signing keys, policy reads) and the walks'
-  loaders' signing key and policy reads, the other tasks' Store calls, the media sweep's R2 operations, Queue sends
-  and the backup (which has no request counter). No
-  invocation-wide counter is kept, so nothing here bounds the invocation's total against Workers Paid's 10,000
-  subrequests.
-  Activity: _Enforced (main):_ after the response of an authenticated request (below 400) or of `GET /settings`, the
-  Worker sends `noteActivity` unless its memo shows the token already sent one that UTC day. The memo is best-effort
-  suppression only: it holds at most 1,024 tokens, is cleared at the day change and at that cap, forgets a failed call
-  and is lost with the isolate, so a token may send again. The guarantee is the Store's: its conditional UPDATE writes
-  an account's `active_on` at most once per UTC day and never backwards, by key only (the token, its client and the
-  account, the join order pinned), and starts no stream turn (`src/domain/auth.ts`, `src/mastodon/activity.ts`;
-  `test/activity.test.ts` ("sends no call until the next day", "writes one row per account and day whichever token
-  asks", "seeks the token, its client and the account by key"), `test/streaming/activity.test.ts` ("asks for no turn")).
-  _Enforced (main)_ for scheduled statuses: an account holds at most 300, at most 25 on one UTC day, each at least 5
-  minutes ahead (Mastodon's limits, 422 with its messages); the cron publishes at most 25 a run, the earliest due first,
-  each in its own transaction that deletes the row as it writes the status, so overlapping runs and retries publish it
-  once. Never-attempted schedules come first; one whose publication fails with an error is rolled back, its attempt
-  recorded in a transaction of its own and retried after 5, 15, 60 and 240 minutes, through a separate index, and
-  dropped (its media detached) after 5 attempts, so failures back off and never hold back what is newly due. Nothing is
-  published while the Store is in maintenance or readonly; what is due waits. `publishScheduled` in `src/store.ts`,
+  projection", "cuts a refund's wait"), `test/card-image-rounds.test.ts` ("stores older healthy images despite a newer
+  malformed pending row", "fetches a fresh image despite three re-shares", "gives an older healthy image a slot despite
+  two cohorts", "lets an unstarted healthy image run in the next round", "stores an unstarted image on the last tick of
+  its day", "retries an image refunded once", "stores a recovered image a fresh card joins just before its day ends",
+  "9422 leaves the claim unattempted", "9422 from the RGBA output keeps the image without a blurhash", "stores an image
+  without a blurhash, and stops the round, when the share runs out between its outputs", "an RGBA output given up keeps
+  its slot", "cancels an RGBA read given up", "a stalled put is unattempted", "starts nothing further once the Store
+  enters maintenance at %s", "derives its budgets, windows and the daily claims")). The cron invocation
+  (`src/worker.ts`) runs its tasks in parallel `waitUntil`s that share one invocation. The bounded contributors, a
+  subtotal and not a bound of the invocation: field links at most 20 requests and 40 DNS lookups, 40 policy reads and 6
+  own Store calls; status cards at most 48 requests and 96 DNS lookups, 96 policy reads and 7 own Store calls; card
+  images at most 12 requests and 24 DNS lookups, 24 policy reads and 16 own Store calls, with 12 Images calls and 3 R2
+  puts; remote media (`src/federation/remote-media.ts`) at most 120 requests and 240 DNS lookups (30 files of at most 4
+  hops: 24 in lane 0, 6 in lane 1), 240 policy reads and 96 own Store calls (6 a round and 3 a file), with 60 R2 puts,
+  100 heads, one list and three deletes; quote verification (`runScheduledJobs`) at most 400 requests (`QUOTE_ROUND` 10
+  × `QUOTE_STAGES` 5 × `REQUEST_MAX_FETCHES` 8), collection sync at most 16 (`COLLECTION_SYNCS_PER_ROUND` 2 × 8) and
+  replies walks at most 128 (`REPLY_WALKS_PER_ROUND` 2 × `REPLY_STEPS_PER_WALK` 8 × 8) with at most 37 own Store calls
+  (the Replies walks paragraph below): 744 requests, 400 DNS lookups, 400 policy reads and 162 own Store calls
+  (`test/remote-media-rounds.test.ts` ("makes the derived own Store calls and puts through a full round of files with
+  stills"), `test/reply-walk-rounds.test.ts` ("bounds a round: two walks, eight steps each, within their fetch budgets,
+  with the derived Store calls")). Contributors with no stated bound, not counted: the DNS lookups of quote
+  verification, collection sync and replies walks (the loader reads the policy and checks DNS before it charges a fetch,
+  `src/federation/loader.ts`, so a load its budget refuses still looks up; at least two per request, 1,088 for their
+  544, with no counter on the rest), the Store calls of quote verification and collection sync (claims, work,
+  completion, signing keys, policy reads) and the walks' loaders' signing key and policy reads, the other tasks' Store
+  calls, the media sweep's R2 operations, Queue sends and the backup (which has no request counter). No invocation-wide
+  counter is kept, so nothing here bounds the invocation's total against Workers Paid's 10,000 subrequests. Activity:
+  _Enforced (main):_ after the response of an authenticated request (below 400) or of `GET /settings`, the Worker sends
+  `noteActivity` unless its memo shows the token already sent one that UTC day. The memo is best-effort suppression
+  only: it holds at most 1,024 tokens, is cleared at the day change and at that cap, forgets a failed call and is lost
+  with the isolate, so a token may send again. The guarantee is the Store's: its conditional UPDATE writes an account's
+  `active_on` at most once per UTC day and never backwards, by key only (the token, its client and the account, the join
+  order pinned), and starts no stream turn (`src/domain/auth.ts`, `src/mastodon/activity.ts`; `test/activity.test.ts`
+  ("sends no call until the next day", "writes one row per account and day whichever token asks", "seeks the token, its
+  client and the account by key"), `test/streaming/activity.test.ts` ("asks for no turn")). _Enforced (main)_ for
+  scheduled statuses: an account holds at most 300, at most 25 on one UTC day, each at least 5 minutes ahead (Mastodon's
+  limits, 422 with its messages); the cron publishes at most 25 a run, the earliest due first, each in its own
+  transaction that deletes the row as it writes the status, so overlapping runs and retries publish it once.
+  Never-attempted schedules come first; one whose publication fails with an error is rolled back, its attempt recorded
+  in a transaction of its own and retried after 5, 15, 60 and 240 minutes, through a separate index, and dropped (its
+  media detached) after 5 attempts, so failures back off and never hold back what is newly due. Nothing is published
+  while the Store is in maintenance or readonly; what is due waits. `publishScheduled` in `src/store.ts`,
   `src/domain/scheduled-statuses.ts`, `src/jobs/scheduled.ts`; `test/scheduled-statuses.test.ts` ("publishes a due
-  status once", "publishes at most … a run", "backs off what keeps failing", "waits while the Store is readonly").
-  A scheduled status holds at most `MAX_STATUS_MEDIA` (4) uploads, imports included: the triggers
+  status once", "publishes at most … a run", "backs off what keeps failing", "waits while the Store is readonly"). A
+  scheduled status holds at most `MAX_STATUS_MEDIA` (4) uploads, imports included: the triggers
   `media_attachments_scheduled_cap_insert` and `media_attachments_scheduled_cap_update` of migration
   `0109_scheduled_media_cap` refuse a fifth, inserted held or moved to it, each reading at most 5 rows through
   `media_attachments_scheduled` (`heldFullSql` in `src/domain/scheduled-statuses.ts`), and the migration detached each
-  scheduled status's uploads past its first four by (position, id), attachable again for a day. Kopje's writer holds
-  at most four, so it is never refused. So removing a scheduled status (a delete, a publication, a terminal failure)
+  scheduled status's uploads past its first four by (position, id), attachable again for a day. Kopje's writer holds at
+  most four, so it is never refused. So removing a scheduled status (a delete, a publication, a terminal failure)
   detaches at most four uploads through that index before it deletes the row, whatever other scheduled statuses hold;
-  `test/scheduled-statuses.test.ts` ("detaches at most four uploads on a delete, a publication and a terminal
-  failure", "holds four through the API, and refuses a fifth"), `test/migrations.test.ts` ("0109_scheduled_media_cap"),
-  `test/dump-import.test.ts` ("round-trips a scheduled status's four held uploads").
-  _Enforced (main)_ for media: before the body is read or Images is called, the Store
-  counts upload attempts (deleted and failed ones included) to at most 30 per 30 minutes per account (Mastodon's
-  limit) and checks the monthly budgets; right before Images is called it revalidates the reservation with fresh time
-  and charges three transformations (the full image, the preview and the preview's RGBA, which Images may bill as one
-  with the preview, so the count is a ceiling) to the month they run in, against an instance budget per UTC month
-  (`IMAGES_MONTHLY_TRANSFORMS`, default 4,000, under the 5,000 of the Images free plan) and against the account's
-  monthly share of it (`IMAGES_ACCOUNT_MONTHLY_TRANSFORMS`, default a tenth), so one account (R4) cannot lock the
-  others out; every refusal answers 429, and a used-up Images allowance answers 503 when it refuses a required output
-  (the input's `info()`, the full image, the preview or their `info()`); a 9422 from the preview's RGBA output alone
-  keeps the upload, answered 200 with a null blurhash. An avatar or header whose animation Images leaves unshaped is
-  made again as a still (MEDIA-3) within the same three: the animated full image, the still full image, then the
-  still full image's RGBA for an avatar (whose preview it is) or the preview for a header (which keeps no blurhash);
-  `test/images-codec.test.ts` ("falls back to a still avatar …", "falls back to a still header, with no RGBA, …"),
-  `test/profile-images.test.ts` ("sets a still avatar and header when Images leaves an animation unshaped"). A custom
-  emoji charges two, and a rebuilt row what its writer was
-  charged (two for an emoji's, three for any other), to the instance budget only. Card images (A11) draw on their own
-  monthly counter (`IMAGES_CARD_MONTHLY_TRANSFORMS`, default 0), one transformation charged right before each Images
-  output, two an image (its WebP and its RGBA, which Images may bill as one transformation, so the count is a ceiling),
-  never on the uploads' budget, so cards cannot refuse an upload; the two ceilings' sum is what the account's Images
-  allowance must cover (docs/setup.md), and the stored images cost R2 storage and operations apart from it, at most 512
-  KiB each. Unattached uploads are deleted after a day by a sweep of at most 100 per run. `reserveMedia` in
-  `src/domain/media.ts`; `test/media.test.ts` ("counts upload attempts", "counts failed uploads too", "stops all
-  uploads once the monthly Images budget is reserved", "stops one account at its monthly share", "answers 503 when the
-  transformation allowance is used up"), `test/media-reconcile.test.ts` ("spends no transformation on a reservation
-  that expired", "charges the budgets of the month the transformations run in").
-  _Enforced (main)_ for a video or audio upload's processing (`src/domain/media-processing.ts`,
-  `src/mastodon/media-av.ts`): one upload is charged one unit of
-  `MEDIA_UPLOAD_MONTHLY_JOBS`, per UTC month of the Store's clock, by its queue (`queueNormalize`) and never by a
-  repeat or a refund, so a queued upload finishes whatever the budget becomes; the staging answers `spent` and charges
-  nothing. A queued job gets one allocation (`allocate` in `src/domain/media-processing.ts`): its `deadline_at` is fixed
-  at the queue, at most `V2_PROCESS_MS` (8 minutes) on, and within the AV write deadline; each stage's cut is that
-  deadline less the stages after it, and a start with less than `T_MIN_ENCODE` (5 s) of encode left fails the job.
-  With a passed `normalize@standard-4` probe and an AV candidate, the reservation counts the attempt and reports the
-  Images budget that is spent rather than refusing (`imagesRefusal`), since an AV upload needs no Images output. The
-  upload route passes the candidate only while video and audio uploads are active, and answers that 429 once the
-  file's first bytes show an image, before staging anything; video and audio go on, and the queue charges them. The
-  v1 route's wait is on one clock from the request's arrival: every wait before S10 (the reservation, the read before
-  the sniff, S1, the staging, S3 and the S9 polls every `V1_POLL_MS`, 2 s) is cut at the route's cut, arrival +
-  `V1_TIME_MS` − `T_REPLY`, where S10 is asked; S10 is waited for until the give-up, arrival + `V1_TIME_MS`, and the
-  route answers 503 then unless an S10 answer was received. After S1 answers `inactive` the request is the image path's,
-  with its waits, and may charge Images after the 503 (RES-1's limit). W5 is every v1 503 after which the job may go on:
-  S10's give-up, an S10 reply lost or failed, a Store in maintenance, and two lost S3 replies (the queue may have
-  committed); a validation refusal is not W5, since it is decided before anything is queued; a completion after that 503
-  is unattached and swept after its grace. S10's decision stands whether or not its answer is sent: one decided just
-  before the give-up leaves a completed upload unattached until the sweep, as W11 lets a decided answer cross a restore.
-  `V1_TIME_MS` is a compiled constant, 480 s, set from measured browser waits (`docs/media-processor.md`); these
-  clauses are _Enforced (main)_ for the cases the route tests cover. `test/media-av-upload.test.ts` ("the v1
-  wait (P8, H1, C2-M3, r4 H1, M5, W5)", "Images and the active path (Q1, route side)"), `test/media.test.ts` ("the
-  upload route with video and audio active (P1, Q1, C2-M6)"), `test/media-av-budget.test.ts` ("the upload budget
-  (P15)"), `test/media-processing-precedence.test.ts` ("S3 charges one unit on the queue and none on its repeat
-  (ChargeOnce)", "S4 with less than T_MIN_ENCODE left after the remaining fixed parts fails the job timeout"),
-  `test/media-processing.test.ts` ("the allocation (P8)"), `test/media.test.ts` ("the active path's reservation
-  (Q1)").
-  _Enforced (main)_ for a video's or audio file's custom thumbnail (#1828 PR6): it is an image made by Images in the
-  request, charged `TRANSFORMS_PER_UPLOAD` to the instance and account budgets at `startTransforms`, before Images is
-  called, never a unit of `MEDIA_UPLOAD_MONTHLY_JOBS`, with no container. On `POST` it is part of the upload its
-  parent's attempt admitted: `reserveMedia`'s `thumbnailFor` counts no attempt and admits it only for that parent of the
-  same account, with its file token, staging under the same `staged_at` before its `staged_until` and not fenced by a
-  restore, else `staging_gone` (the staging exit's 503) with nothing counted. `PUT`/`PATCH /api/v1/media/:id` with a
-  thumbnail counts one attempt, as an avatar or header upload does. Every refusal of the form, the target or its state
-  comes before the reservation, so it charges nothing; a thumbnail whose link is refused after it was made keeps its
-  attempt and charge, as an image upload that fails after Images does. The video's own still is still made under its own
-  admission. `test/media-av-thumbnails.test.ts` ("takes the 30th POST of the window with a thumbnail: the thumbnail
-  takes no attempt (fork h)", "links a thumbnail sent …"), `test/media-thumbnail-put.test.ts` ("links it on an
-  unattached video and a scheduled audio file, one attempt and the Images charge each (T14, T17)", "judges in Kopje's
-  order, the form before the failed state, charging nothing", "keeps the attempt and charge of a thumbnail whose link is
-  refused"), `test/media-thumbnails.test.ts` ("reserveMedia's thumbnailFor (T17's Store cases)").
-  _Enforced (main)_ for remote stills (#1828): the cron's stills round claims at most one still a tick, each claim
-  charged one unit of `MEDIA_STILL_MONTHLY_JOBS` (per UTC month of the Store's clock, covering its container and its at
-  most two Images transformations and one metadata call, which `IMAGES_MONTHLY_TRANSFORMS` does not count), at most
-  `STILL_CLAIMS` (3) a video between restores; a PITR restore rewinds the counters and the claims to its bookmark.
-  Without the binding or with the budget at 0 the round makes no Store call, and each of its steps starts only when its
-  budget fits what is left of `STILL_ROUND_MS`. `test/remote-stills-round.test.ts` ("the round's bounds (P-RND, G1,
-  RES-6)"), `test/remote-media-stills.test.ts` (the claims).
+  `test/scheduled-statuses.test.ts` ("detaches at most four uploads on a delete, a publication and a terminal failure",
+  "holds four through the API, and refuses a fifth"), `test/migrations.test.ts` ("0109_scheduled_media_cap"),
+  `test/dump-import.test.ts` ("round-trips a scheduled status's four held uploads"). _Enforced (main)_ for media: before
+  the body is read or Images is called, the Store counts upload attempts (deleted and failed ones included) to at most
+  30 per 30 minutes per account (Mastodon's limit) and checks the monthly budgets; right before Images is called it
+  revalidates the reservation with fresh time and charges three transformations (the full image, the preview and the
+  preview's RGBA, which Images may bill as one with the preview, so the count is a ceiling) to the month they run in,
+  against an instance budget per UTC month (`IMAGES_MONTHLY_TRANSFORMS`, default 4,000, under the 5,000 of the Images
+  free plan) and against the account's monthly share of it (`IMAGES_ACCOUNT_MONTHLY_TRANSFORMS`, default a tenth), so
+  one account (R4) cannot lock the others out; every refusal answers 429, and a used-up Images allowance answers 503
+  when it refuses a required output (the input's `info()`, the full image, the preview or their `info()`); a 9422 from
+  the preview's RGBA output alone keeps the upload, answered 200 with a null blurhash. An avatar or header whose
+  animation Images leaves unshaped is made again as a still (MEDIA-3) within the same three: the animated full image,
+  the still full image, then the still full image's RGBA for an avatar (whose preview it is) or the preview for a header
+  (which keeps no blurhash); `test/images-codec.test.ts` ("falls back to a still avatar …", "falls back to a still
+  header, with no RGBA, …"), `test/profile-images.test.ts` ("sets a still avatar and header when Images leaves an
+  animation unshaped"). A custom emoji charges two, and a rebuilt row what its writer was charged (two for an emoji's,
+  three for any other), to the instance budget only. Card images (A11) draw on their own monthly counter
+  (`IMAGES_CARD_MONTHLY_TRANSFORMS`, default 0), one transformation charged right before each Images output, two an
+  image (its WebP and its RGBA, which Images may bill as one transformation, so the count is a ceiling), never on the
+  uploads' budget, so cards cannot refuse an upload; the two ceilings' sum is what the account's Images allowance must
+  cover (docs/setup.md), and the stored images cost R2 storage and operations apart from it, at most 512 KiB each.
+  Unattached uploads are deleted after a day by a sweep of at most 100 per run. `reserveMedia` in `src/domain/media.ts`;
+  `test/media.test.ts` ("counts upload attempts", "counts failed uploads too", "stops all uploads once the monthly
+  Images budget is reserved", "stops one account at its monthly share", "answers 503 when the transformation allowance
+  is used up"), `test/media-reconcile.test.ts` ("spends no transformation on a reservation that expired", "charges the
+  budgets of the month the transformations run in"). _Enforced (main)_ for a video or audio upload's processing
+  (`src/domain/media-processing.ts`, `src/mastodon/media-av.ts`): one upload is charged one unit of
+  `MEDIA_UPLOAD_MONTHLY_JOBS`, per UTC month of the Store's clock, by its queue (`queueNormalize`) and never by a repeat
+  or a refund, so a queued upload finishes whatever the budget becomes; the staging answers `spent` and charges nothing.
+  A queued job gets one allocation (`allocate` in `src/domain/media-processing.ts`): its `deadline_at` is fixed at the
+  queue, at most `V2_PROCESS_MS` (8 minutes) on, and within the AV write deadline; each stage's cut is that deadline
+  less the stages after it, and a start with less than `T_MIN_ENCODE` (5 s) of encode left fails the job. With a passed
+  `normalize@standard-4` probe and an AV candidate, the reservation counts the attempt and reports the Images budget
+  that is spent rather than refusing (`imagesRefusal`), since an AV upload needs no Images output. The upload route
+  passes the candidate only while video and audio uploads are active, and answers that 429 once the file's first bytes
+  show an image, before staging anything; video and audio go on, and the queue charges them. The v1 route's wait is on
+  one clock from the request's arrival: every wait before S10 (the reservation, the read before the sniff, S1, the
+  staging, S3 and the S9 polls every `V1_POLL_MS`, 2 s) is cut at the route's cut, arrival + `V1_TIME_MS` − `T_REPLY`,
+  where S10 is asked; S10 is waited for until the give-up, arrival + `V1_TIME_MS`, and the route answers 503 then unless
+  an S10 answer was received. After S1 answers `inactive` the request is the image path's, with its waits, and may
+  charge Images after the 503 (RES-1's limit). W5 is every v1 503 after which the job may go on: S10's give-up, an S10
+  reply lost or failed, a Store in maintenance, and two lost S3 replies (the queue may have committed); a validation
+  refusal is not W5, since it is decided before anything is queued; a completion after that 503 is unattached and swept
+  after its grace. S10's decision stands whether or not its answer is sent: one decided just before the give-up leaves a
+  completed upload unattached until the sweep, as W11 lets a decided answer cross a restore. `V1_TIME_MS` is a compiled
+  constant, 480 s, set from measured browser waits (`docs/media-processor.md`); these clauses are _Enforced (main)_ for
+  the cases the route tests cover. `test/media-av-upload.test.ts` ("the v1 wait (P8, H1, C2-M3, r4 H1, M5, W5)", "Images
+  and the active path (Q1, route side)"), `test/media.test.ts` ("the upload route with video and audio active (P1, Q1,
+  C2-M6)"), `test/media-av-budget.test.ts` ("the upload budget (P15)"), `test/media-processing-precedence.test.ts` ("S3
+  charges one unit on the queue and none on its repeat (ChargeOnce)", "S4 with less than T_MIN_ENCODE left after the
+  remaining fixed parts fails the job timeout"), `test/media-processing.test.ts` ("the allocation (P8)"),
+  `test/media.test.ts` ("the active path's reservation (Q1)"). _Enforced (main)_ for a video's or audio file's custom
+  thumbnail (#1828 PR6): it is an image made by Images in the request, charged `TRANSFORMS_PER_UPLOAD` to the instance
+  and account budgets at `startTransforms`, before Images is called, never a unit of `MEDIA_UPLOAD_MONTHLY_JOBS`, with
+  no container. On `POST` it is part of the upload its parent's attempt admitted: `reserveMedia`'s `thumbnailFor` counts
+  no attempt and admits it only for that parent of the same account, with its file token, staging under the same
+  `staged_at` before its `staged_until` and not fenced by a restore, else `staging_gone` (the staging exit's 503) with
+  nothing counted. `PUT`/`PATCH /api/v1/media/:id` with a thumbnail counts one attempt, as an avatar or header upload
+  does. Every refusal of the form, the target or its state comes before the reservation, so it charges nothing; a
+  thumbnail whose link is refused after it was made keeps its attempt and charge, as an image upload that fails after
+  Images does. The video's own still is still made under its own admission. `test/media-av-thumbnails.test.ts` ("takes
+  the 30th POST of the window with a thumbnail: the thumbnail takes no attempt (fork h)", "links a thumbnail sent …"),
+  `test/media-thumbnail-put.test.ts` ("links it on an unattached video and a scheduled audio file, one attempt and the
+  Images charge each (T14, T17)", "judges in Kopje's order, the form before the failed state, charging nothing", "keeps
+  the attempt and charge of a thumbnail whose link is refused"), `test/media-thumbnails.test.ts` ("reserveMedia's
+  thumbnailFor (T17's Store cases)"). _Enforced (main)_ for remote stills (#1828): the cron's stills round claims at
+  most one still a tick, each claim charged one unit of `MEDIA_STILL_MONTHLY_JOBS` (per UTC month of the Store's clock,
+  covering its container and its at most two Images transformations and one metadata call, which
+  `IMAGES_MONTHLY_TRANSFORMS` does not count), at most `STILL_CLAIMS` (3) a video between restores; a PITR restore
+  rewinds the counters and the claims to its bookmark. Without the binding or with the budget at 0 the round makes no
+  Store call, and each of its steps starts only when its budget fits what is left of `STILL_ROUND_MS`.
+  `test/remote-stills-round.test.ts` ("the round's bounds (P-RND, G1, RES-6)"), `test/remote-media-stills.test.ts` .
   Delivery: _Enforced (main):_ an activity's targets are expanded 100 at a time, oldest activity first, in the recording
   transaction and then in each claim; a claim reads at most 16 lane heads (only heads are due); an unavailable host's
   drain (`drainStep`, RES-5) runs first in each claim, and in the operator's stop, and shares the claim's 100 rows
@@ -5531,239 +5143,221 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   steps, its head due 12 hours ahead", "shares EXPANSION_STEP with expansion: 100 Follows and one row take 2 steps,
   expansion writing what they leave", "visits none of 500 Follows kept behind its cursor", "reads only the host's own
   lanes, each step's reads flat as other hosts' rows grow"); a Queue batch runs one round however many doorbells it
-  holds; the consumer runs at most 4 batches at once
-  (`max_concurrency`); the backlog has the RES-4 caps. `test/deliveries.test.ts` ("bounds a claim to its limit"),
-  `test/delivery-post.test.ts` ("runs one round for a batch of doorbells"), `test/delivery-regressions.test.ts`
-  ("expands a large audience in bounded steps"). An intent's targets are stored in chunks (`outbound_targets`) of at
-  most 100 targets (one expansion step) and 512 KiB, each read from its own cursor, so no row grows with the audience (a
-  Durable Object row or string is limited to 2 MB, and an audience over it would fail to record on every retry). A
-  target too large for a chunk on its own is left out, counted and logged without its value. By Kopje's own
-  interoperability policy, not another server's behaviour, an actor id and an inbox or shared inbox URL from a remote
-  actor document are at most 2,048 bytes (`ACTOR_URI_LIMIT` and `INBOX_URL_LIMIT` in
-  `src/federation/remote-actor.ts`): an over-long id or inbox makes the actor unusable, and an over-long shared inbox
-  is ignored. Mastodon sets no length limit; Misskey stores inbox URLs in 512-character columns. A document whose own
+  holds; the consumer runs at most 4 batches at once (`max_concurrency`); the backlog has the RES-4 caps.
+  `test/deliveries.test.ts` ("bounds a claim to its limit"), `test/delivery-post.test.ts` ("runs one round for a batch
+  of doorbells"), `test/delivery-regressions.test.ts` ("expands a large audience in bounded steps"). An intent's targets
+  are stored in chunks (`outbound_targets`) of at most 100 targets (one expansion step) and 512 KiB, each read from its
+  own cursor, so no row grows with the audience (a Durable Object row or string is limited to 2 MB, and an audience over
+  it would fail to record on every retry). A target too large for a chunk on its own is left out, counted and logged
+  without its value. By Kopje's own interoperability policy, not another server's behaviour, an actor id and an inbox or
+  shared inbox URL from a remote actor document are at most 2,048 bytes (`ACTOR_URI_LIMIT` and `INBOX_URL_LIMIT` in
+  `src/federation/remote-actor.ts`): an over-long id or inbox makes the actor unusable, and an over-long shared inbox is
+  ignored. Mastodon sets no length limit; Misskey stores inbox URLs in 512-character columns. A document whose own
   `inbox` member is blank (missing, null, false, whitespace alone, `[]` or `{}`) is no actor either, fetched or
   embedded, as Mastodon's `ProcessAccountService` raises for one (`process_account_service.rb:24`), so it stores
   nothing, a stored row's inbox included (`remoteActorInput`; `test/inbox-actor-update.test.ts` ("an actor document
-  whose inbox is blank")).
-  `test/inbox-verify4.test.ts` ("enqueues and fully expands an audience whose targets exceed what one row can hold",
-  "refuses an actor whose inbox URL is over the cap", "refuses an actor whose id is over the cap"),
-  `test/delivery-chunks.test.ts` (the chunk boundary, lane order across intents, an Update replacing a partly expanded
-  intent, a claim failing at a chunk transition, a dump and import of a partly expanded intent, an oversized target).
-  _Gap: computing an activity's targets reads all of the signer's remote followers in one transaction (a read, then one
-  row per chunk)._ Each follower's and poll voter's inbox is judged in SQL before the Worker reads it (`reachInboxSql`,
-  at most `REACH_INBOX_BYTES` raw bytes), and each source returns at most 34 rows per distinct inbox (VIS-30's
-  representatives), so the inbox values a source returns are at most 34 × 4,096 raw bytes per distinct inbox. The
-  number of distinct inboxes, the window's sort over every follower or voter, the host strings derived from imported
-  actor ids, and the addressed accounts' ids and inboxes (read whole) are not bounded by it; making the whole audience
-  a bounded series of rounds remains open.
-  _Enforced (main)_ for relationship activities: one request's fetches share a budget of 8 fetches
-  (documents, JSON-LD contexts, each redirect hop and each RFC 9421 retry), 2 MiB and 15 seconds (`requestBudget` in
-  `src/federation/loader.ts`; cached contexts cost nothing; icons are taken only when embedded; `test/loader.test.ts`
-  ("charges the retry to the request's budget")). Running out of the
-  budget is retryable: the request answers 503, records nothing and its spooled copy is retried; a document refused for
-  itself stays a permanent refusal. A key an actor lists by reference is taken from the verification that just resolved
-  it, not fetched again. Of an actor's or a key's document, whatever its context, `actorProjection` keeps at most the
-  first `MAX_PUBLIC_KEYS` (10) entries of `publicKey` and of `assertionMethod` each, and imports each entry's key
-  material once, only within `KEY_PEM_CHARS` or `KEY_MULTIBASE_CHARS` (ID-1, RES-2), so it imports at most 20 keys a
-  document and Fedify's parse of it at most one per entry kept: reading an actor imports at most 40 keys. Each store of
-  an actor writes at most 20 keys (`MAX_PUBLIC_KEYS` in `src/federation/remote-actor.ts`, applied in `ownKeys` and
-  `withVerifiedReference`); rows a Store import restores, and rows stored before this bound, are kept as they are until
-  the actor's next store (`test/remote-actor-view.test.ts` ("imports the first MAX_PUBLIC_KEYS entries of each
+  whose inbox is blank")). `test/inbox-verify4.test.ts` ("enqueues and fully expands an audience whose targets exceed
+  what one row can hold", "refuses an actor whose inbox URL is over the cap", "refuses an actor whose id is over the
+  cap"), `test/delivery-chunks.test.ts` . _Gap: computing an activity's targets reads all of the signer's remote
+  followers in one transaction (a read, then one row per chunk)._ Each follower's and poll voter's inbox is judged in
+  SQL before the Worker reads it (`reachInboxSql`, at most `REACH_INBOX_BYTES` raw bytes), and each source returns at
+  most 34 rows per distinct inbox (VIS-30's representatives), so the inbox values a source returns are at most 34 ×
+  4,096 raw bytes per distinct inbox. The number of distinct inboxes, the window's sort over every follower or voter,
+  the host strings derived from imported actor ids, and the addressed accounts' ids and inboxes (read whole) are not
+  bounded by it; making the whole audience a bounded series of rounds remains open. _Enforced (main)_ for relationship
+  activities: one request's fetches share a budget of 8 fetches (documents, JSON-LD contexts, each redirect hop and each
+  RFC 9421 retry), 2 MiB and 15 seconds (`requestBudget` in `src/federation/loader.ts`; cached contexts cost nothing;
+  icons are taken only when embedded; `test/loader.test.ts` ("charges the retry to the request's budget")). Running out
+  of the budget is retryable: the request answers 503, records nothing and its spooled copy is retried; a document
+  refused for itself stays a permanent refusal. A key an actor lists by reference is taken from the verification that
+  just resolved it, not fetched again. Of an actor's or a key's document, whatever its context, `actorProjection` keeps
+  at most the first `MAX_PUBLIC_KEYS` (10) entries of `publicKey` and of `assertionMethod` each, and imports each
+  entry's key material once, only within `KEY_PEM_CHARS` or `KEY_MULTIBASE_CHARS` (ID-1, RES-2), so it imports at most
+  20 keys a document and Fedify's parse of it at most one per entry kept: reading an actor imports at most 40 keys. Each
+  store of an actor writes at most 20 keys (`MAX_PUBLIC_KEYS` in `src/federation/remote-actor.ts`, applied in `ownKeys`
+  and `withVerifiedReference`); rows a Store import restores, and rows stored before this bound, are kept as they are
+  until the actor's next store (`test/remote-actor-view.test.ts` ("imports the first MAX_PUBLIC_KEYS entries of each
   property", "leaves out key material past its length limit before importing it"), `test/inbox-key-forms.test.ts` ("the
-  keys read per actor")). A request is
-  verified at most twice: again only when a key the Store served fails, with the key resolved from the current document,
-  through the request's loaders and memo (`verify` in `src/federation/inbound.ts`; `test/inbox-key-forms.test.ts`
-  ("refuses a signature by a third key, verifying at most twice with one load")). _Enforced (main)_ for remote accounts'
-  collection syncs (`src/federation/collections.ts`,
+  keys read per actor")). A request is verified at most twice: again only when a key the Store served fails, with the
+  key resolved from the current document, through the request's loaders and memo (`verify` in
+  `src/federation/inbound.ts`; `test/inbox-key-forms.test.ts` ("refuses a signature by a third key, verifying at most
+  twice with one load")). _Enforced (main)_ for remote accounts' collection syncs (`src/federation/collections.ts`,
   `src/domain/remote-collections.ts`): each round runs one sync within a budget of its own, at most
   `COLLECTION_SYNCS_PER_ROUND` (2) rounds a call. Each part of a read fits one budget with a redirect, or the RFC 9421
   retry, on each of its documents (moved 3: a pending move's destination and the two WebFinger answers confirming its
-  handle; featured 2 documents, network 3: the following, followers and outbox collections, featuredTags 4,
-  collections 3), and the network part's documents are read with at most one redirect and 512 KiB each
-  (`NETWORK_CAPS`): with a redirect or the retry on each document, 6 fetches and 1.5 MiB, so its outbox then never
-  starves behind the other two. Accepted: a document that needs both a redirect and the retry takes 3 or 4 fetches, so
-  such documents can pass a round's budget before their part is read through (three network documents that each
-  redirect and then refuse draft-cavage need 9 of the 8), and the part is retried until `MAX_SYNC_ATTEMPTS`; only a
-  server that refuses draft-cavage needs the retry, and Mastodon 4.7, Fedify and Misskey accept it. A generation starts
-  with every stored actor document (an
-  `Update`, a key miss or rotation, an authenticated resolve, any other fetch of the actor), and pending work coalesces
-  per actor (one `collection_syncs` row, `requestCollectionSync`); no admission policy limits how often an actor's
-  document is stored. One generation makes at most 632 requests: 3 document-part claims (a refresh asked with it,
-  `MAX_SYNC_ATTEMPTS`), 16 read claims (5 parts × `MAX_SYNC_ATTEMPTS`, and the claim a pending move opens) and 60 pin
-  claims (`MAX_REMOTE_PINS` × `MAX_SYNC_ATTEMPTS`), each of 8 fetches. The move part (`PART_MOVED`) has a claim of its
-  own: while it is pending and nothing else is read through (`moveOpened`), the read's streak has one claim more than
-  `MAX_SYNC_ATTEMPTS`, whose first turn is the move part's, and the claims after it rotate the other parts as a read
-  without a move does, the move part last (`readCollections`), so every other part keeps the full-budget first turns it
-  has without a move; a writer that clears the bit mid-read (the claim reconciling a destination stored since, a
-  verified `Move`) counts that claim off first (`countOffMoveClaim`), so the claims left are those. It costs nothing
-  when no move is pending; when one is, it loads the destination once a read claim, as the instance actor (DATA-7), with
-  no redirect (`MOVED_CAPS`) and the loader's 1 MiB body limit, and its WebFinger answers, each following up to
-  `MAX_REDIRECTS`, share the round's 8 fetches, 2 MiB and deadline. Accepted: a destination whose WebFinger answers
-  redirect several times, together pass the bytes left, or whose document names contexts that are not preloaded spends
-  the round as a failure that may pass, and is given up with the read. A destination it stores names no move of its own,
-  so a stored destination with collections requests its own generation (one naming none requests none) and nothing
-  chains: each stored source document leads to at most 2 generations, 1,264 requests and 40 pins. A destination
-  confirming a handle another account holds
-  invalidates that account, whose refresh is bounded as every invalidation is (once per `ACCOUNT_STALE_MS`) and is not
-  counted here. The pin claims fetch every status the
-  featured collection lists on the account's origin, stored or not (Mastodon's `FetchFeaturedCollectionService`): a
-  read leaves one row for each of the first `MAX_REMOTE_PINS` distinct URIs listed, a pending row for one Kopje does
-  not store and a refresh row for one it does, so a typical generation now fetches every listed status (up to 20)
-  where it fetched only the unstored ones, and updates or removes at most `MAX_REMOTE_PINS` statuses, each a refetch's
-  or a `Delete`'s bounded work (`replacePins`, `completePinFetches` in `src/domain/remote-collections.ts`;
-  `test/remote-collections.test.ts` ("bounds the pin phase with every listed status stored or not at its worst")). The
-  network part takes at most 6 a round and 96 a generation while no document needs the RFC 9421 retry, a round's whole
-  budget (8 a round, 128 a generation) when each needs a redirect and the retry, and 3 documents when nothing fails
-  (`test/remote-collections.test.ts` ("bounds them before and after the network part reads the outbox", "the network
-  part within one round")).
-  The collections part (`PART_COLLECTIONS`, #1589's FEP-7aa9 collections) reads the account's `featuredCollections`
-  root and at most `FEATURED_COLLECTION_PAGES` (2) pages under `COLLECTIONS_CAPS` (512 KiB, no redirect): with the
-  retry on each, 6 fetches and 1.5 MiB of the round's budget; a page past the caps or redirected is unreadable and
-  ends the list, and the part completes with what it read. It keeps at most `MAX_REMOTE_COLLECTIONS` (10) embedded
-  collections of `MAX_REMOTE_ITEMS` (25) embedded items, fetches nothing given only as a URI and no member, and deletes
-  the account's other stored collections only after a complete read (`test/collection-sync.test.ts` ("reads two pages
-  in one round of three documents, keeps ten collections, and fetches no URI-only entry", "its budget")): at most 50
-  collections and their at most 5,000 tag references (50 × `MAX_TAGGING_STATUSES`, the triggers, imports included),
-  and for state Kopje's writers produced their items (at most 50 each), their `collection_update` notifications and
-  at most `MAX_PUSH_BACKLOG` pushes in all, which a restored Store may exceed (#1797) (`test/tagged-collections.test.ts`
-  ("deletes the omitted collections with their 5,000 references, within the call's bound", "deletes the 5,000
-  references of a restored Store's omitted collections, reporting the rest")), except one
-  holding a local member's row (ID-9): that exemption reads at most the owner's `MAX_STORED_COLLECTIONS` collections and
-  each one's `MAX_STORED_ITEMS` rows with an account probe each, stopping at the first local member's, and a new
-  collection is admitted while the owner holds fewer than `MAX_STORED_COLLECTIONS` for a read or a request's instrument,
-  and fewer than `MAX_REMOTE_COLLECTIONS` for an `Add`, an `Update` or a search, its count read through
-  `collections_account` up to that limit (`test/collection-sync.test.ts` ("keeps every collection a local member's row
-  holds, reading at most each one's stored rows, at every cap", "admits a read's collections up to
-  MAX_STORED_COLLECTIONS, and a push's up to MAX_REMOTE_COLLECTIONS")). A read that
-  an inbound change of the collections followed (ID-6) is read again by a later round, each such round counting
-  among the sync's `MAX_SYNC_ATTEMPTS` without progress. The checks of
-  those items (`src/domain/collection-checks.ts`, `src/federation/collection-checks.ts`) are a family of the jobs round
-  of their own, apart from the syncs: a claim reads at most `ITEM_CHECK_CANDIDATES` (16) due items by
-  `collection_items_check`, in due order across every owner, and claims at most `ITEM_CHECKS_PER_ROUND` (4), each
-  fetched once, signed by the instance actor, under `ITEM_CHECK_CAPS` (64 KiB, no redirect) within one request budget,
-  so a round makes at most 8 fetches and reads at most 256 KiB. A claim holds its item for 10 minutes and a transient
-  failure retries after 15 minutes × 4^(attempts − 1); a revision of an item has at most 5 attempts, and an
-  owner's collections at most `OWNER_CHECKS_PER_DAY` (250) claims a UTC day, charged as each claim is made
-  (`collection_check_quotas`), so an owner that re-adds items or changes their authorizations costs at most 250 fetches
-  (500 sends) a day; an owner past it has its items deferred to the next day as a claim reads them
-  (`test/remote-featured-collections.test.ts` ("check 250 items in 63 rounds of at most 8 sends, the owner renaming a
-  collection before every round", "holds an owner's churn to 250 claims a UTC day, re-adding an item or changing its
-  authorization after each check", "charges a claim made at 23:59:59.900 UTC to its day, though its fetch completes
-  after midnight", "defer a spent owner's items to the next UTC day, claiming another owner's behind them")). Accepted:
-  one owner keeps up to 250 fetches a day going to its members' servers, a full account's items.
-  A `Follow`, or an `Undo` of one, reads at most 33 unsettled answers of its pair, of them at most 65 delivery rows,
-  including exposed rows, and 33 unexpanded chunks, so it admits at most 32, 64 and 32, and cancels at most those
-  (NET-2); an `Undo` naming no local target first reads at most 33 answers of each local account's pair, twice
-  (`UNDONE_ANSWER_SIGNERS_SQL` in `src/domain/inbox.ts`), and admits at most 32; over any bound it answers 503 and
-  writes nothing (`followAnswersOf` in `src/domain/deliveries.ts`). A `Follow` within the bounds clears the given-up
-  answers it replaces at once with the rest, and a kept `Reject` that gave up leaves at the 30-day retention; a history
-  already over the bound (an imported or upgraded store) clears as its answers deliver and as the sweep deletes their
-  given-up rows (RES-4), and a server whose own retries of the `Follow` run out before then needs its user to follow
-  again (`test/follow-answers.test.ts` ("bounds and refusals")). A Move moves 100 followers per batch and carries at
-  most 100 blocks and mutes, each newly carried block ending the collection memberships between its blocker and the
-  target in the Move's transaction as a local block does (`severCollections` in `src/domain/collections.ts`: at most
-  MAX_STORED_COLLECTIONS rows and `Remove`s for each); a deleted actor's purge writes at most 500 rows per batch in all,
-  every write counted (SQLite's `total_changes()`): deletions, counter recounts (`followers_count`, `following_count`,
-  `statuses_count`, status counters) and the Undo intent of a withdrawn boost with its target chunks. The account is
-  unavailable from the first batch's transaction on (VIS-1), so the order of the steps shows nothing of it, and no
-  boost of its statuses is accepted and no status of it fetched while it lasts. Its follows, notifications, mentions
-  and other relationships go first; then local boosts of its statuses, each withdrawn once: the Undo intent is recorded,
-  then its targets (the boost's receipts among them) are staged over as many batches as they need (below), the receipts
-  kept until all are written (`beginRetraction` and `stageRetraction` in `src/domain/deliveries.ts`); the delivery
-  rounds expand them 100 at a time; then the purge deletes the receipts a batch at a time before the boost and its
-  booster's recount; then its statuses, each
-  deleted only after its children (edits, media, mentions, tags, favourites, bookmarks, notifications, receipts,
-  boosts, reply links), so no delete cascades. A proven `Delete` of a remote original records, in its first
-  transaction and apart from the batch's budget, at most `MAX_FORWARD_OWNERS` forward intents of at most
-  `FORWARD_BODY_MAX` bytes of body each, naming at most `MAX_FORWARD_QUOTES` quoting statuses in all, and the job's
-  `bound` naming them, and runs no batch when it recorded one. The transaction then writes at most 685 rows: 400 of the
-  receive's sweep (`SWEEP_BATCH` of each of four sources) before any handler, and the handler's 285 (the retraction,
-  the deleted object and the job; the streaming capture's 258; the hide's 4, the status, its card, the account's last
-  status and the copy of withdrawn on the status's own quote row, which an import may mark local; the quote's
-  retirement, 3; the 16 intents and the bound), which a witness holding them all
-  at once writes exactly, with the 17 boost candidates and the 65 raw quote candidates at their caps together and
-  intent keys of 20 characters; the intents' envelopes and the bound are within the bytes the witness derives from
-  those caps (1,052,398; it writes 1,052,302; not every column of the transaction:
-  `test/forward-delete.test.ts` ("records MAX_FORWARD_OWNERS intents within the derived bytes and rows", "records 16
-  intents of 64 references within the derived bytes and rows")). The constants bound the owners, the references and
-  the body bytes, not the fan-out, which is each owner's followers and its references' receivers, staged within
-  `PURGE_BATCH` as a boost's `Undo` is. The job's `bound` is read within 512
-  bytes and used only as a list of at most 16 distinct canonical signed 64-bit integer ids as TEXT (a restored store's
-  keys may be zero or negative); any other (an imported one) is logged and forwards nothing, and the boosts are
-  withdrawn as without forwards. The intents it names stay staging for good, never given up or released: its ids are
-  untrusted and may name another account's activity (`test/forward-delete.test.ts` ("stages nothing
-  from an imported bound")).
-  A notification's pushes go before it, read from a window of the
-  status's first notifications (one notification can hold all `MAX_PUSH_BACKLOG`, 1,000, of them). A remote status's
-  own removal (`deleteStatusBatch`, its author's `Delete`) holds the same bound: the `Delete`'s request hides it, and
-  each batch takes its hashtags off the tag index only as far as it has room; meanwhile home's followed-hashtag
-  candidates probe each row's status for its visibility, so the hidden status is no candidate (VIS-1, the cursor rule
-  of [visibility.md](visibility.md)). Neither job recounts an original whose removal has begun (`removalBegunSql`), so
-  the recounts read none of its boosts and favourites while its boosts go one by one (each recount would read them
-  all). A job round that stages target chunks of an intent recorded earlier rings the delivery doorbell (`delivers`)
-  as a new intent does (`test/remote-delete-cleanup.test.ts`). A local status's `DELETE` writes at most 475 rows
-  (`REQUEST_ROWS`: the streaming capture, `DELETE_SUPERSEDES` earlier activities superseded with the end of the staging
-  of each one still staging, which only an import holds (`outbound_activities_staging_ended`), the intent, the hide, its
-  card, trend row, review, pin and poll with the revision its end writes (`polls_revision`), its own quote with the copy
-  of its withdrawn (migration `0091_live_local_quotes`) and its journal row (`stream_quote_state`), `MAX_STATUS_TAGS`
-  hashtags, `MAX_STATUS_MEDIA` media, two counts and the job; signing writes none), and stores a `Delete` envelope
-  within its derived JSON-escaped byte bound: 426,999 bytes unsigned (`ENVELOPE_BYTES`), 432,117 signed
-  (`SIGNED_ENVELOPE_BYTES`: the signed activity, the creator at `ACTOR_URI_LIMIT`, a signatureValue at
-  `SIGNATURE_VALUE_MAX`, which `signedAs` enforces, and the addressing that places its copies), whose activity alone is
-  at most 19,621 bytes, within the `FORWARD_BODY_MAX` a Kopje forwarder takes (VIS-3).
-  A staging call of a signed `Delete` that starts in a phase placing addressed accounts first checks
-  its `addressing` (`stagedAddressing`): three reads of the intent's row (its shape, then each list) and, for each of
-  its at most 202 entries, two seeks by unique key, outside `STAGING_READ`. Its job's batches
-  (`deleteStatusBatch`) take the rest within `PURGE_BATCH`: leftover hashtags and
-  pins, its hashtags with its author's featured hashtags counted again, the forwards of the remote original it quotes
-  (staged first, VIS-3), the earlier activities left to supersede, the `Delete`'s staging, its local boosts, the media
-  its answer did not show (with the job's `bound`), then the children and the status (`test/local-delete.test.ts`, every
-  input at its bound at once). The staging's bounds below apply to that `Delete` too, and the recount of a featured
-  hashtag and of a local booster's `statuses_count` read their account's statuses, as posting does. A favourite's
-  tracked `Like` ids go before it, read from a window of the account's or the status's first favourites, at most
-  `MAX_TRACKED_LIKES` each, a bound a trigger holds for imported rows too;
-  `test/inbox-reactions.test.ts` ("RES-6: tracked Like ids in bounded deletions"). The child tables of a status and of
-  a purged account are each one list in
-  `src/domain/inbox.ts` (`STATUS_CHILDREN`, `PURGED_ACCOUNT_CHILDREN`; each foreign key naming the account has its own
-  check; its `remote_field_links` row, one at most, goes in a batch's budget, the foreign key's cascade a backstop);
-  the references no foreign key holds (`PURGED_ACCOUNT_REFERENCES`: other accounts' moves to it) are cleared
-  with its relationships, each row by its key through a partial index, and the completion check keeps the account row
-  while any remains (`test/inbox.test.ts` ("clears the references to a purged account")); and the account's reports (of
-  it and by it) and its other notifications go child-first: each from a window of
-  their first rows, the pushes of a notification before it and a report's notifications before the report, so no delete
-  cascades and the whole batch, the job's completion included, stays within `PURGE_BATCH`
-  (`test/report-notifications.test.ts` ("a remote reporter's purge")). `test/cascade-guard.test.ts` checks the lists
-  against the schema's cascading foreign keys; the same test requires every trigger that writes to be named with
-  where a batch that fires it counts its writes. Blocks and mutes of the account go last, once nothing they filter is
-  left (`test/inbox-regressions.test.ts` ("keeps filtering a post that mentions the actor")). A user's own unboost
-  (unreblog, or the `DELETE` of a boost; `removeReblog` in `src/domain/statuses.ts`) writes at most 1,361 rows: the
-  streaming capture, 32 earlier activities about the boost superseded (each with the end of its staging, as above), its
-  `Undo` as an intent alone (no target is read or written and no receipt deleted), the boost's hide and its trigger's
-  row, one off its booster's `statuses_count` and its original's `reblogs_count` (and untrusted count, in the same
-  write), its reblog notification by its natural key with that notification's pushes, and the job; every read is a key
-  seek but the streaming capture's, with its own caps. Its
-  job is a local status's (`deleteStatusBatch`): it stages the `Undo`'s targets, then deletes the receipts a batch at
-  a time, then the boost (`test/unboost.test.ts`). An unboost of an original whose removal runs is refused (ID-7).
-  Local media is detached
-  for the media sweep (MEDIA-1), never deleted from R2 here. Both are durable jobs in the Store (`inbound_jobs`),
-  continued by the Queue and by cron, so neither a lost Queue message nor maintenance stops them, and waiting out
-  maintenance spends no retry. A round runs at most 4 batches in all, failed and stalled ones included, each within
-  `PURGE_BATCH` rows and its attempt's row; which job it takes, and how a failed or stalled one backs off and parks
-  without holding back the others, is RES-5. A deletion's batch first hides its remote status if it is not hidden (an
-  older build's or an import's job left it shown), and clears its content again after an `Update` that arrived once the
-  retraction expired rewrote it (`withdrawn` stays 1): at most 3 rows each time, written before the batch's savepoint so
-  a failed batch cannot undo it, and charged to that batch's `PURGE_BATCH` (`test/inbound-job-isolation.test.ts`
-  ("charges the hide of a shown status to its batch")). A request's first batch, and one a delivery of the same activity
-  runs again, runs only while its job is due. A boost of a boost cannot be removed by these batches (the boost's removal
-  waits for its own boosts, which wait for theirs): restore refuses a dump holding one
-  ([dump-format.md](dump-format.md), "Bounded work"), no writer starts one, and a Store that already holds one (restored
-  before that check) parks the deletion or purge that meets it, as a stall, instead of holding back the jobs behind it.
-  A remote boost's `Delete` or `Undo` removes it at once only while no status boosts it and it has no delete job;
-  otherwise it is hidden, its job written once, and the job's batches remove it, so the request never cascades into a
-  chain (`test/inbound-job-isolation.test.ts` ("a boost of a boost", "a remote boost that a status boosts")).
-  `test/inbox.test.ts`, `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts` ("writes the targets of a
-  withdrawal that needs more than a batch of rows, every batch within the budget", "reaches every target when purge
+  handle; featured 2 documents, network 3: the following, followers and outbox collections, featuredTags 4, collections
+  3), and the network part's documents are read with at most one redirect and 512 KiB each (`NETWORK_CAPS`): with a
+  redirect or the retry on each document, 6 fetches and 1.5 MiB, so its outbox then never starves behind the other two.
+  Accepted: a document that needs both a redirect and the retry takes 3 or 4 fetches, so such documents can pass a
+  round's budget before their part is read through (three network documents that each redirect and then refuse
+  draft-cavage need 9 of the 8), and the part is retried until `MAX_SYNC_ATTEMPTS`; only a server that refuses
+  draft-cavage needs the retry, and Mastodon 4.7, Fedify and Misskey accept it. A generation starts with every stored
+  actor document (an `Update`, a key miss or rotation, an authenticated resolve, any other fetch of the actor), and
+  pending work coalesces per actor (one `collection_syncs` row, `requestCollectionSync`); no admission policy limits how
+  often an actor's document is stored. One generation makes at most 632 requests: 3 document-part claims (a refresh
+  asked with it, `MAX_SYNC_ATTEMPTS`), 16 read claims (5 parts × `MAX_SYNC_ATTEMPTS`, and the claim a pending move
+  opens) and 60 pin claims (`MAX_REMOTE_PINS` × `MAX_SYNC_ATTEMPTS`), each of 8 fetches. The move part (`PART_MOVED`)
+  has a claim of its own: while it is pending and nothing else is read through (`moveOpened`), the read's streak has one
+  claim more than `MAX_SYNC_ATTEMPTS`, whose first turn is the move part's, and the claims after it rotate the other
+  parts as a read without a move does, the move part last (`readCollections`), so every other part keeps the full-budget
+  first turns it has without a move; a writer that clears the bit mid-read (the claim reconciling a destination stored
+  since, a verified `Move`) counts that claim off first (`countOffMoveClaim`), so the claims left are those. It costs
+  nothing when no move is pending; when one is, it loads the destination once a read claim, as the instance actor
+  (DATA-7), with no redirect (`MOVED_CAPS`) and the loader's 1 MiB body limit, and its WebFinger answers, each following
+  up to `MAX_REDIRECTS`, share the round's 8 fetches, 2 MiB and deadline. Accepted: a destination whose WebFinger
+  answers redirect several times, together pass the bytes left, or whose document names contexts that are not preloaded
+  spends the round as a failure that may pass, and is given up with the read. A destination it stores names no move of
+  its own, so a stored destination with collections requests its own generation (one naming none requests none) and
+  nothing chains: each stored source document leads to at most 2 generations, 1,264 requests and 40 pins. A destination
+  confirming a handle another account holds invalidates that account, whose refresh is bounded as every invalidation is
+  (once per `ACCOUNT_STALE_MS`) and is not counted here. The pin claims fetch every status the featured collection lists
+  on the account's origin, stored or not (Mastodon's `FetchFeaturedCollectionService`): a read leaves one row for each
+  of the first `MAX_REMOTE_PINS` distinct URIs listed, a pending row for one Kopje does not store and a refresh row for
+  one it does, so a typical generation now fetches every listed status (up to 20) where it fetched only the unstored
+  ones, and updates or removes at most `MAX_REMOTE_PINS` statuses, each a refetch's or a `Delete`'s bounded work
+  (`replacePins`, `completePinFetches` in `src/domain/remote-collections.ts`; `test/remote-collections.test.ts` ("bounds
+  the pin phase with every listed status stored or not at its worst")). The network part takes at most 6 a round and 96
+  a generation while no document needs the RFC 9421 retry, a round's whole budget (8 a round, 128 a generation) when
+  each needs a redirect and the retry, and 3 documents when nothing fails (`test/remote-collections.test.ts` ("bounds
+  them before and after the network part reads the outbox", "the network part within one round")). The collections part
+  (`PART_COLLECTIONS`, #1589's FEP-7aa9 collections) reads the account's `featuredCollections` root and at most
+  `FEATURED_COLLECTION_PAGES` (2) pages under `COLLECTIONS_CAPS` (512 KiB, no redirect): with the retry on each, 6
+  fetches and 1.5 MiB of the round's budget; a page past the caps or redirected is unreadable and ends the list, and the
+  part completes with what it read. It keeps at most `MAX_REMOTE_COLLECTIONS` (10) embedded collections of
+  `MAX_REMOTE_ITEMS` (25) embedded items, fetches nothing given only as a URI and no member, and deletes the account's
+  other stored collections only after a complete read (`test/collection-sync.test.ts` ("reads two pages in one round of
+  three documents, keeps ten collections, and fetches no URI-only entry", "its budget")): at most 50 collections and
+  their at most 5,000 tag references (50 × `MAX_TAGGING_STATUSES`, the triggers, imports included), and for state
+  Kopje's writers produced their items (at most 50 each), their `collection_update` notifications and at most
+  `MAX_PUSH_BACKLOG` pushes in all, which a restored Store may exceed (#1797) (`test/tagged-collections.test.ts`
+  ("deletes the omitted collections with their 5,000 references, within the call's bound", "deletes the 5,000 references
+  of a restored Store's omitted collections, reporting the rest")), except one holding a local member's row (ID-9): that
+  exemption reads at most the owner's `MAX_STORED_COLLECTIONS` collections and each one's `MAX_STORED_ITEMS` rows with
+  an account probe each, stopping at the first local member's, and a new collection is admitted while the owner holds
+  fewer than `MAX_STORED_COLLECTIONS` for a read or a request's instrument, and fewer than `MAX_REMOTE_COLLECTIONS` for
+  an `Add`, an `Update` or a search, its count read through `collections_account` up to that limit
+  (`test/collection-sync.test.ts` ("keeps every collection a local member's row holds, reading at most each one's stored
+  rows, at every cap", "admits a read's collections up to MAX_STORED_COLLECTIONS, and a push's up to
+  MAX_REMOTE_COLLECTIONS")). A read that an inbound change of the collections followed (ID-6) is read again by a later
+  round, each such round counting among the sync's `MAX_SYNC_ATTEMPTS` without progress. The checks of those items
+  (`src/domain/collection-checks.ts`, `src/federation/collection-checks.ts`) are a family of the jobs round of their
+  own, apart from the syncs: a claim reads at most `ITEM_CHECK_CANDIDATES` (16) due items by `collection_items_check`,
+  in due order across every owner, and claims at most `ITEM_CHECKS_PER_ROUND` (4), each fetched once, signed by the
+  instance actor, under `ITEM_CHECK_CAPS` (64 KiB, no redirect) within one request budget, so a round makes at most 8
+  fetches and reads at most 256 KiB. A claim holds its item for 10 minutes and a transient failure retries after 15
+  minutes × 4^(attempts − 1); a revision of an item has at most 5 attempts, and an owner's collections at most
+  `OWNER_CHECKS_PER_DAY` (250) claims a UTC day, charged as each claim is made (`collection_check_quotas`), so an owner
+  that re-adds items or changes their authorizations costs at most 250 fetches (500 sends) a day; an owner past it has
+  its items deferred to the next day as a claim reads them (`test/remote-featured-collections.test.ts` ("check 250 items
+  in 63 rounds of at most 8 sends, the owner renaming a collection before every round", "holds an owner's churn to 250
+  claims a UTC day, re-adding an item or changing its authorization after each check", "charges a claim made at
+  23:59:59.900 UTC to its day, though its fetch completes after midnight", "defer a spent owner's items to the next UTC
+  day, claiming another owner's behind them")). Accepted: one owner keeps up to 250 fetches a day going to its members'
+  servers, a full account's items. A `Follow`, or an `Undo` of one, reads at most 33 unsettled answers of its pair, of
+  them at most 65 delivery rows, including exposed rows, and 33 unexpanded chunks, so it admits at most 32, 64 and 32,
+  and cancels at most those (NET-2); an `Undo` naming no local target first reads at most 33 answers of each local
+  account's pair, twice (`UNDONE_ANSWER_SIGNERS_SQL` in `src/domain/inbox.ts`), and admits at most 32; over any bound it
+  answers 503 and writes nothing (`followAnswersOf` in `src/domain/deliveries.ts`). A `Follow` within the bounds clears
+  the given-up answers it replaces at once with the rest, and a kept `Reject` that gave up leaves at the 30-day
+  retention; a history already over the bound (an imported or upgraded store) clears as its answers deliver and as the
+  sweep deletes their given-up rows (RES-4), and a server whose own retries of the `Follow` run out before then needs
+  its user to follow again (`test/follow-answers.test.ts` ("bounds and refusals")). A Move moves 100 followers per batch
+  and carries at most 100 blocks and mutes, each newly carried block ending the collection memberships between its
+  blocker and the target in the Move's transaction as a local block does (`severCollections` in
+  `src/domain/collections.ts`: at most MAX_STORED_COLLECTIONS rows and `Remove`s for each); a deleted actor's purge
+  writes at most 500 rows per batch in all, every write counted (SQLite's `total_changes()`): deletions, counter
+  recounts (`followers_count`, `following_count`, `statuses_count`, status counters) and the Undo intent of a withdrawn
+  boost with its target chunks. The account is unavailable from the first batch's transaction on (VIS-1), so the order
+  of the steps shows nothing of it, and no boost of its statuses is accepted and no status of it fetched while it lasts.
+  Its follows, notifications, mentions and other relationships go first; then local boosts of its statuses, each
+  withdrawn once: the Undo intent is recorded, then its targets (the boost's receipts among them) are staged over as
+  many batches as they need (below), the receipts kept until all are written (`beginRetraction` and `stageRetraction` in
+  `src/domain/deliveries.ts`); the delivery rounds expand them 100 at a time; then the purge deletes the receipts a
+  batch at a time before the boost and its booster's recount; then its statuses, each deleted only after its children
+  (edits, media, mentions, tags, favourites, bookmarks, notifications, receipts, boosts, reply links), so no delete
+  cascades. A proven `Delete` of a remote original records, in its first transaction and apart from the batch's budget,
+  at most `MAX_FORWARD_OWNERS` forward intents of at most `FORWARD_BODY_MAX` bytes of body each, naming at most
+  `MAX_FORWARD_QUOTES` quoting statuses in all, and the job's `bound` naming them, and runs no batch when it recorded
+  one. The transaction then writes at most 685 rows: 400 of the receive's sweep (`SWEEP_BATCH` of each of four sources)
+  before any handler, and the handler's 285 (the retraction, the deleted object and the job; the streaming capture's
+  258; the hide's 4, the status, its card, the account's last status and the copy of withdrawn on the status's own quote
+  row, which an import may mark local; the quote's retirement, 3; the 16 intents and the bound), which a witness holding
+  them all at once writes exactly, with the 17 boost candidates and the 65 raw quote candidates at their caps together
+  and intent keys of 20 characters; the intents' envelopes and the bound are within the bytes the witness derives from
+  those caps (1,052,398; it writes 1,052,302; not every column of the transaction: `test/forward-delete.test.ts`
+  ("records MAX_FORWARD_OWNERS intents within the derived bytes and rows", "records 16 intents of 64 references within
+  the derived bytes and rows")). The constants bound the owners, the references and the body bytes, not the fan-out,
+  which is each owner's followers and its references' receivers, staged within `PURGE_BATCH` as a boost's `Undo` is. The
+  job's `bound` is read within 512 bytes and used only as a list of at most 16 distinct canonical signed 64-bit integer
+  ids as TEXT (a restored store's keys may be zero or negative); any other (an imported one) is logged and forwards
+  nothing, and the boosts are withdrawn as without forwards. The intents it names stay staging for good, never given up
+  or released: its ids are untrusted and may name another account's activity (`test/forward-delete.test.ts` ("stages
+  nothing from an imported bound")). A notification's pushes go before it, read from a window of the status's first
+  notifications (one notification can hold all `MAX_PUSH_BACKLOG`, 1,000, of them). A remote status's own removal
+  (`deleteStatusBatch`, its author's `Delete`) holds the same bound: the `Delete`'s request hides it, and each batch
+  takes its hashtags off the tag index only as far as it has room; meanwhile home's followed-hashtag candidates probe
+  each row's status for its visibility, so the hidden status is no candidate (VIS-1, the cursor rule of
+  [visibility.md](visibility.md)). Neither job recounts an original whose removal has begun (`removalBegunSql`), so the
+  recounts read none of its boosts and favourites while its boosts go one by one (each recount would read them all). A
+  job round that stages target chunks of an intent recorded earlier rings the delivery doorbell (`delivers`) as a new
+  intent does (`test/remote-delete-cleanup.test.ts`). A local status's `DELETE` writes at most 475 rows (`REQUEST_ROWS`:
+  the streaming capture, `DELETE_SUPERSEDES` earlier activities superseded with the end of the staging of each one still
+  staging, which only an import holds (`outbound_activities_staging_ended`), the intent, the hide, its card, trend row,
+  review, pin and poll with the revision its end writes (`polls_revision`), its own quote with the copy of its withdrawn
+  (migration `0091_live_local_quotes`) and its journal row (`stream_quote_state`), `MAX_STATUS_TAGS` hashtags,
+  `MAX_STATUS_MEDIA` media, two counts and the job; signing writes none), and stores a `Delete` envelope within its
+  derived JSON-escaped byte bound: 426,999 bytes unsigned (`ENVELOPE_BYTES`), 432,117 signed (`SIGNED_ENVELOPE_BYTES`:
+  the signed activity, the creator at `ACTOR_URI_LIMIT`, a signatureValue at `SIGNATURE_VALUE_MAX`, which `signedAs`
+  enforces, and the addressing that places its copies), whose activity alone is at most 19,621 bytes, within the
+  `FORWARD_BODY_MAX` a Kopje forwarder takes (VIS-3). A staging call of a signed `Delete` that starts in a phase placing
+  addressed accounts first checks its `addressing` (`stagedAddressing`): three reads of the intent's row (its shape,
+  then each list) and, for each of its at most 202 entries, two seeks by unique key, outside `STAGING_READ`. Its job's
+  batches (`deleteStatusBatch`) take the rest within `PURGE_BATCH`: leftover hashtags and pins, its hashtags with its
+  author's featured hashtags counted again, the forwards of the remote original it quotes (staged first, VIS-3), the
+  earlier activities left to supersede, the `Delete`'s staging, its local boosts, the media its answer did not show
+  (with the job's `bound`), then the children and the status (`test/local-delete.test.ts`, every input at its bound at
+  once). The staging's bounds below apply to that `Delete` too, and the recount of a featured hashtag and of a local
+  booster's `statuses_count` read their account's statuses, as posting does. A favourite's tracked `Like` ids go before
+  it, read from a window of the account's or the status's first favourites, at most `MAX_TRACKED_LIKES` each, a bound a
+  trigger holds for imported rows too; `test/inbox-reactions.test.ts` ("RES-6: tracked Like ids in bounded deletions").
+  The child tables of a status and of a purged account are each one list in `src/domain/inbox.ts` (`STATUS_CHILDREN`,
+  `PURGED_ACCOUNT_CHILDREN`; each foreign key naming the account has its own check; its `remote_field_links` row, one at
+  most, goes in a batch's budget, the foreign key's cascade a backstop); the references no foreign key holds
+  (`PURGED_ACCOUNT_REFERENCES`: other accounts' moves to it) are cleared with its relationships, each row by its key
+  through a partial index, and the completion check keeps the account row while any remains (`test/inbox.test.ts`
+  ("clears the references to a purged account")); and the account's reports (of it and by it) and its other
+  notifications go child-first: each from a window of their first rows, the pushes of a notification before it and a
+  report's notifications before the report, so no delete cascades and the whole batch, the job's completion included,
+  stays within `PURGE_BATCH` (`test/report-notifications.test.ts` ("a remote reporter's purge")).
+  `test/cascade-guard.test.ts` checks the lists against the schema's cascading foreign keys; the same test requires
+  every trigger that writes to be named with where a batch that fires it counts its writes. Blocks and mutes of the
+  account go last, once nothing they filter is left (`test/inbox-regressions.test.ts` ("keeps filtering a post that
+  mentions the actor")). A user's own unboost (unreblog, or the `DELETE` of a boost; `removeReblog` in
+  `src/domain/statuses.ts`) writes at most 1,361 rows: the streaming capture, 32 earlier activities about the boost
+  superseded (each with the end of its staging, as above), its `Undo` as an intent alone (no target is read or written
+  and no receipt deleted), the boost's hide and its trigger's row, one off its booster's `statuses_count` and its
+  original's `reblogs_count` (and untrusted count, in the same write), its reblog notification by its natural key with
+  that notification's pushes, and the job; every read is a key seek but the streaming capture's, with its own caps. Its
+  job is a local status's (`deleteStatusBatch`): it stages the `Undo`'s targets, then deletes the receipts a batch at a
+  time, then the boost (`test/unboost.test.ts`). An unboost of an original whose removal runs is refused (ID-7). Local
+  media is detached for the media sweep (MEDIA-1), never deleted from R2 here. Both are durable jobs in the Store
+  (`inbound_jobs`), continued by the Queue and by cron, so neither a lost Queue message nor maintenance stops them, and
+  waiting out maintenance spends no retry. A round runs at most 4 batches in all, failed and stalled ones included, each
+  within `PURGE_BATCH` rows and its attempt's row; which job it takes, and how a failed or stalled one backs off and
+  parks without holding back the others, is RES-5. A deletion's batch first hides its remote status if it is not hidden
+  (an older build's or an import's job left it shown), and clears its content again after an `Update` that arrived once
+  the retraction expired rewrote it (`withdrawn` stays 1): at most 3 rows each time, written before the batch's
+  savepoint so a failed batch cannot undo it, and charged to that batch's `PURGE_BATCH`
+  (`test/inbound-job-isolation.test.ts` ("charges the hide of a shown status to its batch")). A request's first batch,
+  and one a delivery of the same activity runs again, runs only while its job is due. A boost of a boost cannot be
+  removed by these batches (the boost's removal waits for its own boosts, which wait for theirs): restore refuses a dump
+  holding one ([dump-format.md](dump-format.md), "Bounded work"), no writer starts one, and a Store that already holds
+  one (restored before that check) parks the deletion or purge that meets it, as a stall, instead of holding back the
+  jobs behind it. A remote boost's `Delete` or `Undo` removes it at once only while no status boosts it and it has no
+  delete job; otherwise it is hidden, its job written once, and the job's batches remove it, so the request never
+  cascades into a chain (`test/inbound-job-isolation.test.ts` ("a boost of a boost", "a remote boost that a status
+  boosts")). `test/inbox.test.ts`, `test/inbox-regressions.test.ts`, `test/inbox-verify4.test.ts` ("writes the targets
+  of a withdrawal that needs more than a batch of rows, every batch within the budget", "reaches every target when purge
   batches and delivery claims interleave", "when the purge completes before any expansion"). _Enforced (main)_ for the
   staging of a retraction (a boost's `Undo`, a local status's `Delete`, a forward: `stageRetraction` in
   `src/domain/deliveries.ts`, migration `0085_retraction_staging`). A retraction still staging is found through
@@ -5773,37 +5367,36 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   (`kopje-admin import-reset`, which deletes every row of each dumped table), and that is safe because the reset
   replaces the whole Store: its staging rows go with it, and no domain operation runs until it ends, so no trigger
   refuses the delete. Each call admits every read before it runs, under one rule: a seek, a statement's first row (or
-  its finding none) and each further row a page yields count one each, and none runs once `STAGING_READ`
-  (500) have, so a read that consuming a row makes is counted before the next row is pulled. It returns at most
-  `STAGING_BYTES` (1 MiB) of projected UTF-8 text, or one uri past the bound read to be compared with a name of the
-  activity (within its body), and the row that crosses it, three values of `TARGET_CHUNK_BYTES` at most; a value past
-  `TARGET_CHUNK_BYTES` is read as NULL, counted and logged, a target `chunked()` would refuse is passed before it is
-  stored, and a personal copy refused for its inbox is kept as refused, so the lowest account id behind its addressee
-  still decides it. A call consumes its first candidate whatever its size, so one that does not finish always consumes
-  a candidate or saves a moved cursor, and no input repeats a call without progress. SQLite parses the JSON: the
-  envelope's lists, through `json_each` over the stored body as `forwardFallback` reads them (an element reaches the
-  Worker only as an id's canonical form, 18 ASCII digits by its bytes, else as none), and the chunks of
-  earlier intents, at most `STAGING_BYTES` of them a call beyond the first; since SQLite reaches a position in an
-  array by stepping over the elements before it, a call steps over at most the elements of those chunks and of the two
-  lists, two stored bytes an element at least (a forward's three), counted apart from the table rows it reads. The
-  sources are read from cursors kept on the staging's row, each in its own index order: the audience's accounts, the
-  status's mentions, its parent's author, boosters and quoters, the poll's voters (its current generation compared in
-  SQL), the followers up to the highest follow id when the staging began (a follower's or voter's inbox by
-  `reachInboxSql`, as the targets read at once, so both reach the same inboxes), then the earlier activities' targets
-  not yet
-  expanded, their delivery rows and the receipts, in that order, since evidence only moves from a target to a row to a
-  receipt; whether an earlier activity retracts is read by its key before its rows or targets are, and a retraction's
-  are not read. A forward's references are resolved as the staging reaches each, its shares then its receiptShares, one
-  element of one page a call of the list the reference is in and the reference's seek (a boost, or a status with a local
-  quote row by its key), its uri kept in SQL; only a share that resolves has the followers read. An account is reached
-  at its shared inbox, whatever its uri, for an activity that addresses no one. What they reach is merged into the
-  staged set (`retraction_reach`), one row per target with the accounts behind it (staged retractions carry account
-  provenance only: the send-time check exempts a retraction), and written out once every source is read, a chunk per row
-  in key order, a page of at most `EMIT_BYTES` (512 KiB) of its keys' and inboxes' JSON and the row that crosses it (a
-  row whose JSON is past `TARGET_CHUNK_BYTES` stays in SQL), each staged row deleted as it is written, every call within
-  the `maxRows` it is given. A call's own heap, derived from these bounds and the columns' maxima, is within a quarter
-  of the Store isolate's 128 MB. A call saves its cursor only when it changed; it runs in its job batch's savepoint, so
-  one that fails is rolled back whole. A staging whose retraction is superseded is marked ended
+  its finding none) and each further row a page yields count one each, and none runs once `STAGING_READ` (500) have, so
+  a read that consuming a row makes is counted before the next row is pulled. It returns at most `STAGING_BYTES` (1 MiB)
+  of projected UTF-8 text, or one uri past the bound read to be compared with a name of the activity (within its body),
+  and the row that crosses it, three values of `TARGET_CHUNK_BYTES` at most; a value past `TARGET_CHUNK_BYTES` is read
+  as NULL, counted and logged, a target `chunked()` would refuse is passed before it is stored, and a personal copy
+  refused for its inbox is kept as refused, so the lowest account id behind its addressee still decides it. A call
+  consumes its first candidate whatever its size, so one that does not finish always consumes a candidate or saves a
+  moved cursor, and no input repeats a call without progress. SQLite parses the JSON: the envelope's lists, through
+  `json_each` over the stored body as `forwardFallback` reads them (an element reaches the Worker only as an id's
+  canonical form, 18 ASCII digits by its bytes, else as none), and the chunks of earlier intents, at most
+  `STAGING_BYTES` of them a call beyond the first; since SQLite reaches a position in an array by stepping over the
+  elements before it, a call steps over at most the elements of those chunks and of the two lists, two stored bytes an
+  element at least (a forward's three), counted apart from the table rows it reads. The sources are read from cursors
+  kept on the staging's row, each in its own index order: the audience's accounts, the status's mentions, its parent's
+  author, boosters and quoters, the poll's voters (its current generation compared in SQL), the followers up to the
+  highest follow id when the staging began (a follower's or voter's inbox by `reachInboxSql`, as the targets read at
+  once, so both reach the same inboxes), then the earlier activities' targets not yet expanded, their delivery rows and
+  the receipts, in that order, since evidence only moves from a target to a row to a receipt; whether an earlier
+  activity retracts is read by its key before its rows or targets are, and a retraction's are not read. A forward's
+  references are resolved as the staging reaches each, its shares then its receiptShares, one element of one page a call
+  of the list the reference is in and the reference's seek (a boost, or a status with a local quote row by its key), its
+  uri kept in SQL; only a share that resolves has the followers read. An account is reached at its shared inbox,
+  whatever its uri, for an activity that addresses no one. What they reach is merged into the staged set
+  (`retraction_reach`), one row per target with the accounts behind it (staged retractions carry account provenance
+  only: the send-time check exempts a retraction), and written out once every source is read, a chunk per row in key
+  order, a page of at most `EMIT_BYTES` (512 KiB) of its keys' and inboxes' JSON and the row that crosses it (a row
+  whose JSON is past `TARGET_CHUNK_BYTES` stays in SQL), each staged row deleted as it is written, every call within the
+  `maxRows` it is given. A call's own heap, derived from these bounds and the columns' maxima, is within a quarter of
+  the Store isolate's 128 MB. A call saves its cursor only when it changed; it runs in its job batch's savepoint, so one
+  that fails is rolled back whole. A staging whose retraction is superseded is marked ended
   (`outbound_activities_staging_ended`) and swept with the delivery sweep, `SWEEP_BATCH` rows a round
   (`test/retraction-staging.test.ts` ("writes audienceTargets’ targets at the start, each once, within each call’s
   maxRows", "reads, returns and writes within their derived bounds in each call", "reaches a row that completes during
@@ -5813,212 +5406,197 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   them"), `test/admin-suspension.test.ts` ("sends the restoration to a non-follower even when the profile is edited
   before it is staged"), `test/forward-delete.test.ts` ("advances a forward whose every share resolves", "regenerates
   its targets when restarted after a partial emit"), `test/reach-inboxes.test.ts` ("writes the rows staged before it and
-  ends": the rows an older release staged keep their inboxes and are written out)). _Gap (accepted):_ a source row
-  removed before its cursor reads it
-  is missed unless other evidence names its inbox; a follow made after the staging began is not reached; a delivery row
-  moved in place to a personal inbox (`moveToPersonal`) after the rows' walk passed it is missed when its receipt sorts
-  behind the receipts' cursor, or when it stays pending or gives up without a receipt; writing out starts only once
-  every source is read, so a large audience takes about two batches per `STAGING_READ` of its targets; and each call
-  parses the activity whole in the Worker, which an imported activity near the row limit makes a large heap (the claim
-  does not parse it, and the POST parses only a mutable personal copy's: `bodyFor`).
-  _Gap (accepted), imported Stores only:_ an intent whose `staged` an import replaced while its own staging was live
-  leaves that staging unended and unswept; a staged row whose key is malformed UTF-8 is not merged with the target its
-  key decodes to, which may then be written twice; a personal copy whose inbox is past `TARGET_CHUNK_BYTES` is refused
-  even when that inbox is no URL (`audienceTargets` records the copy as unreachable then); and the envelope's audience,
-  read in SQL, departs from the Worker's parse of it: an integer literal that fits 64 bits is compared exactly (a JSON
-  real keeps floating-point semantics), a list that is an object is read by its values, a member a JSON object holds
-  twice is read at its first (`JSON.parse` keeps the last), and a list that is a string is one element (the Worker's
-  spread made it its characters, which reach no account).
-  _Enforced (main)_ for received quotes: a quote's verification goes in stages of one
-  document each (the quoted status, its author when Kopje lacks it or its stored document is a day old, the status
-  again, the stamp), each through loaders
-  of its own, so no stage reads another's fetch; between stages only the author's address is kept, never a fetched
-  document, so the status is stored only from a fresh fetch. Each stage's outcome applies only to the generation of
-  the work it read (a number drawn anew whenever the quote's target, stamp, stage or outcome changes), so a late or
-  concurrent outcome is discarded. Only job rounds verify quotes: an inbox request that makes work due only asks the
-  Queue for a round, and a round leases what it claims, so nothing else touches the work meanwhile; a relayed `Delete`
-  without the author's proof renews only idle work, keeps the due time, attempts and generation of work that is due or
-  backing off (it sets only the flag the decision notifies by), and only marks a leased one to be checked once more, so
-  replays never keep a genuine 404 from applying; it seeks the accepted quote the stamp approved among at most
-  `STAMP_HOLDER_CANDIDATES` (16) accepted quotes naming the stamp, the author filter applied outside that cap
-  (`stampHolder`), so the actor's own self-quotes naming its stamp cost a fixed read (`test/quotes.test.ts` ("reads at
-  most STAMP_HOLDER_CANDIDATES quotes naming the stamp, past statistics taken before they grew")).
-  A job round (Queue or cron)
-  verifies at most 10 quotes, each stage with a whole budget of its own (8 fetches, redirect hops, RFC 9421 retries
-  and contexts included), so a heavy or failing quote starves no other, and charges every failure of a stage, a budget
-  or deadline that ran out included, as it does a stage the Store cannot apply, except the refresh of a stored author,
-  whose failure other than 404/410 falls back to the stored account uncharged: a stage that never fits a budget is
-  given up after the last attempt, and a round that only failed asks for no other (the backoff says when the work is
-  due). A status stored for a verification gets one hop less of work, so one traversal stops two levels below the
-  status that arrived, however long a chain of quotes; a failed verification is retried five times (1, 5, 30, 120 and
-  720 minutes later), then given up until its status arrives
-  again. Only a delivered activity or a user's request gives a status's quote its budget or renews it; a collection
-  sync's pin, newly fetched or already stored, gets none and renews none (`completePinFetches`, `replacePins` in
-  `src/domain/remote-collections.ts`), so a sync stores only its account's own statuses and leads to no other account
-  (`test/quotes.test.ts` ("gives or renews a quote budget only from outside paths"), `test/remote-collections.test.ts`
-  ("ends discovery at a synced pin")). A root arrival renews only a pending quote's idle work (`promoteQuote`); one that
-  meets live work (due, leased or backing off) raises its budget and signer only, so arrivals that keep coming neither
-  discard a fetch in flight nor reset its attempts and backoff, and a fetch refused under a signer the work has since
-  left, or answered gone to it (a stamp's 404 then rejects or revokes nothing: Mastodon answers 404 to a viewer it
-  refuses), is retried with the current one within those attempts. An `Update` that keeps a pending or accepted quote
-  renews its work by the same rule (`promoteQuote`, `reverifyQuote`): it starts one only when none is live, so
-  `Update`s add at most one work between two decisions whatever their number, and so at most one stamp fetch toward
-  the quoted author's server, to the stamp stored, which passed `stampValid` (`test/quotes.test.ts` ("adds no stamp
-  fetch for Updates that reach an accepted quote's live verification")).
-  Every author stage of a verification that stores,
-  refreshes or (on a failed refetch) stamps the quoted status's author counts in its quote's `author_fetches`, apart
-  from its attempts: at most `QUOTE_AUTHOR_FETCHES` (6) a work, whose renewal starts the count again, and an author
-  stage with none left fetches nothing and ends the work, so a work whose rounds die after the author stage, reclaimed
-  once the author is stale again, still applies at most 6 author documents (the column's CHECK holds the same bound).
-  Each author document stored with collections or a pending move requests one collection sync generation, and may store
-  one destination of a pending move; a stored destination with collections requests its own generation (at most 2
-  generations and 1,264 requests, above). So a status arriving from outside at
+  ends") ). _Gap (accepted):_ a source row removed before its cursor reads it is missed unless other evidence names its
+  inbox; a follow made after the staging began is not reached; a delivery row moved in place to a personal inbox
+  (`moveToPersonal`) after the rows' walk passed it is missed when its receipt sorts behind the receipts' cursor, or
+  when it stays pending or gives up without a receipt; writing out starts only once every source is read, so a large
+  audience takes about two batches per `STAGING_READ` of its targets; and each call parses the activity whole in the
+  Worker, which an imported activity near the row limit makes a large heap (the claim does not parse it, and the POST
+  parses only a mutable personal copy's: `bodyFor`). _Gap (accepted), imported Stores only:_ an intent whose `staged` an
+  import replaced while its own staging was live leaves that staging unended and unswept; a staged row whose key is
+  malformed UTF-8 is not merged with the target its key decodes to, which may then be written twice; a personal copy
+  whose inbox is past `TARGET_CHUNK_BYTES` is refused even when that inbox is no URL (`audienceTargets` records the copy
+  as unreachable then); and the envelope's audience, read in SQL, departs from the Worker's parse of it: an integer
+  literal that fits 64 bits is compared exactly (a JSON real keeps floating-point semantics), a list that is an object
+  is read by its values, a member a JSON object holds twice is read at its first (`JSON.parse` keeps the last), and a
+  list that is a string is one element (the Worker's spread made it its characters, which reach no account). _Enforced
+  (main)_ for received quotes: a quote's verification goes in stages of one document each (the quoted status, its author
+  when Kopje lacks it or its stored document is a day old, the status again, the stamp), each through loaders of its
+  own, so no stage reads another's fetch; between stages only the author's address is kept, never a fetched document, so
+  the status is stored only from a fresh fetch. Each stage's outcome applies only to the generation of the work it read
+  (a number drawn anew whenever the quote's target, stamp, stage or outcome changes), so a late or concurrent outcome is
+  discarded. Only job rounds verify quotes: an inbox request that makes work due only asks the Queue for a round, and a
+  round leases what it claims, so nothing else touches the work meanwhile; a relayed `Delete` without the author's proof
+  renews only idle work, keeps the due time, attempts and generation of work that is due or backing off (it sets only
+  the flag the decision notifies by), and only marks a leased one to be checked once more, so replays never keep a
+  genuine 404 from applying; it seeks the accepted quote the stamp approved among at most `STAMP_HOLDER_CANDIDATES` (16)
+  accepted quotes naming the stamp, the author filter applied outside that cap (`stampHolder`), so the actor's own
+  self-quotes naming its stamp cost a fixed read (`test/quotes.test.ts` ("reads at most STAMP_HOLDER_CANDIDATES quotes
+  naming the stamp, past statistics taken before they grew")). A job round (Queue or cron) verifies at most 10 quotes,
+  each stage with a whole budget of its own (8 fetches, redirect hops, RFC 9421 retries and contexts included), so a
+  heavy or failing quote starves no other, and charges every failure of a stage, a budget or deadline that ran out
+  included, as it does a stage the Store cannot apply, except the refresh of a stored author, whose failure other than
+  404/410 falls back to the stored account uncharged: a stage that never fits a budget is given up after the last
+  attempt, and a round that only failed asks for no other (the backoff says when the work is due). A status stored for a
+  verification gets one hop less of work, so one traversal stops two levels below the status that arrived, however long
+  a chain of quotes; a failed verification is retried five times (1, 5, 30, 120 and 720 minutes later), then given up
+  until its status arrives again. Only a delivered activity or a user's request gives a status's quote its budget or
+  renews it; a collection sync's pin, newly fetched or already stored, gets none and renews none (`completePinFetches`,
+  `replacePins` in `src/domain/remote-collections.ts`), so a sync stores only its account's own statuses and leads to no
+  other account (`test/quotes.test.ts` ("gives or renews a quote budget only from outside paths"),
+  `test/remote-collections.test.ts` ("ends discovery at a synced pin")). A root arrival renews only a pending quote's
+  idle work (`promoteQuote`); one that meets live work (due, leased or backing off) raises its budget and signer only,
+  so arrivals that keep coming neither discard a fetch in flight nor reset its attempts and backoff, and a fetch refused
+  under a signer the work has since left, or answered gone to it (a stamp's 404 then rejects or revokes nothing:
+  Mastodon answers 404 to a viewer it refuses), is retried with the current one within those attempts. An `Update` that
+  keeps a pending or accepted quote renews its work by the same rule (`promoteQuote`, `reverifyQuote`): it starts one
+  only when none is live, so `Update`s add at most one work between two decisions whatever their number, and so at most
+  one stamp fetch toward the quoted author's server, to the stamp stored, which passed `stampValid`
+  (`test/quotes.test.ts` ("adds no stamp fetch for Updates that reach an accepted quote's live verification")). Every
+  author stage of a verification that stores, refreshes or (on a failed refetch) stamps the quoted status's author
+  counts in its quote's `author_fetches`, apart from its attempts: at most `QUOTE_AUTHOR_FETCHES` (6) a work, whose
+  renewal starts the count again, and an author stage with none left fetches nothing and ends the work, so a work whose
+  rounds die after the author stage, reclaimed once the author is stale again, still applies at most 6 author documents
+  (the column's CHECK holds the same bound). Each author document stored with collections or a pending move requests one
+  collection sync generation, and may store one destination of a pending move; a stored destination with collections
+  requests its own generation (at most 2 generations and 1,264 requests, above). So a status arriving from outside at
   `QUOTE_HOPS` (2) leads to at most 3 statuses of its quote chain, at most 1 + 2 × 6 = 13 author documents and 26 direct
   source and destination sync generations (at most 16,432 requests) and 26 × `MAX_REMOTE_PINS` = 520 pins, a subtotal
   that leaves handle invalidation out, and to nothing further but the create walk of its replies (Replies walks, below)
   (`test/remote-collections.test.ts` ("counts each author document a quote applies, interrupted rounds included", "ends
-  a quote's work with no fetch once its author
-  fetches are spent", "stores one author an attempt for a quoted status whose author changes at each fetch", "keeps a
-  quote's retries after its author is stored", "bounds the quote chain's author documents with their destinations")).
-  A stamp's `Delete` writes one `quote_revocations` row and changes the quotes naming it in batches of at most
-  500 rows counted with `total_changes()` (a third of the rows left a batch: a row, its count trigger and its streaming
-  journal row, `stream_quote_state`), the first in the request and the rest in the
-  inbound job rounds, each of which runs at most 100 revocation batches (`REVOCATION_BATCHES`) within one 500-row
+  a quote's work with no fetch once its author fetches are spent", "stores one author an attempt for a quoted status
+  whose author changes at each fetch", "keeps a quote's retries after its author is stored", "bounds the quote chain's
+  author documents with their destinations")). A stamp's `Delete` writes one `quote_revocations` row and changes the
+  quotes naming it in batches of at most 500 rows counted with `total_changes()` (a third of the rows left a batch: a
+  row, its count trigger and its streaming journal row, `stream_quote_state`), the first in the request and the rest in
+  the inbound job rounds, each of which runs at most 100 revocation batches (`REVOCATION_BATCHES`) within one 500-row
   allowance, every batch's rows counted against it (a failed one's rolled-back writes included) and its retry state's
-  row reserved before the batch is given the rest, however many revocations are pending
-  (`test/quotes.test.ts` ("ends 3,000 completable revocations", "stops a run of revocations that each fail before any
-  write", "keeps a due retry that runs through within the allowance", "keeps a batch that fails after its writes within
-  the allowance")). A newly stored status links at most 100 unresolved quotes naming it. `src/domain/quotes.ts`,
-  `src/federation/quotes.ts`; `test/quotes.test.ts` ("verifies a chain two levels below the status that arrived",
-  "processes … quotes naming the stamp in bounded batches", "writes at most its allowance in each batch while someone
-  listens"), `test/cascade-guard.test.ts` (a purged status's accepted quote within the exact budget, "a quoted
-  status's detach while someone listens"), `test/policy-bounds.test.ts` ("received quotes cost their work a bounded
-  read"). A quote's state change journals at most one row (`stream_quote_state`, migration `0102_quote_state_stream`:
-  none while nobody could be sent it or once the journal spans 4,096 ids, and none for a write that keeps the state; an
-  import inserts, firing nothing; a quote accepted by its `QuoteRequest` writes that row once more, made quiet by
-  `quietJournaledEdit`, the journal's newest row by its key, only if past the head read before the move), so a round's
-  decisions journal at most `QUOTE_ROUND` (10), and a quoted status's removal detaches its quotes a fourth of the rows
-  left a batch (the quote, its target's count, an authorization's revocation and the journal row)
-  (`test/streaming/quote-updates.test.ts`, `test/streaming/status-update-journal.test.ts` ("quietJournaledEdit"),
-  `test/migrations.test.ts` ("0102_quote_state_stream"), `test/import-triggers.test.ts`).
-  QuoteRequests: one fetch (the instrument, between Store rounds, which write nothing) and one answer per request id,
-  kept 30 days in `quote_requests` and at most 100 live per actor (503 past the cap, nothing evicted); the sweep removes
-  at most 100 expired rows a call. A revoke records one signed `Delete` and at most 100 `Reject`s (the quoting author's
-  answered requests). A Delete of a quoting status retires its one authorization before its batches (four rows, the
-  journal's among them: `test/forward-delete.test.ts` `DELETE_HANDLER_ROWS`); a
-  purge's batch deletes a quote holding one within a third of the rows left. `test/quote-requests.test.ts`,
-  `test/cascade-guard.test.ts`.
-  Replies walks: _Enforced (main):_ only job rounds walk a remote status's replies collection
-  (`src/domain/reply-walks.ts`, `src/federation/replies.ts`), one document a step. A step's stored status, the root
-  included, is applied as its author's `Update` (`storeFetchedStatus`, within an inbound `Update`'s caps), and a 404 at
-  the own URI of a node other than the root starts its status's removal (`removeGone`, ID-7), whose batches the inbound
-  job rounds run (`test/reply-walk-refetch.test.ts`). A round claims at most `REPLY_WALKS_PER_ROUND` (2) walks one after
-  another and runs at most `REPLY_STEPS_PER_WALK` (8) steps of each, each step with a whole fetch budget of its own (8
-  fetches), so a round makes at most 16 steps, 128 requests and 37 own Store calls (the domain read, a claim and a
-  release a walk, at most two completions a step), besides the loaders' signing key and policy reads. The Store hands a
-  node to the Worker only by charging it in the same transaction: one of its `NODE_ATTEMPTS` (2) for the document it
-  reads, and at every stage but the status one of the walk's `WALK_PAGES` (100), a document read again past the entries
-  an earlier step took included; the round's last completion hands out and charges nothing, and a charge stays whatever
-  the step's end (a lost lease, a round that died after its fetch). Each hand-out is numbered, and only the completion
-  of the one awaited is applied, once: one repeated, or of an earlier hand-out, changes and charges nothing, a chain of
-  pages that names a page again included (`test/reply-walks.test.ts` ("applies a page's completion once when the page
-  names itself next", "applies a page's completion once when a later page names it again", "applies a transient failure
-  once")). So a walk records at most `WALK_STATUSES` (200) nodes, the root and the stored, scanned, owed and path ones
-  included, and hands out at most 2 × 200 + 100 = 500 documents (4,000 requests) however its rounds end, a resumed
-  reading's documents and a reading again counted as pages, with no counter of claims. A claim drops at most
-  `REPLY_CLAIM_DROPS` + 1 (4) walks before it answers that more are due, and a hand-out ends at most 200 spent nodes and
-  runs at most one scan or consideration before it finds one to fetch; the lease (`REPLY_WALK_LEASE_MS`, 10 minutes)
-  is checked as the module loads against twice a walk's turn. A step holds a status document and an actor of at most
-  1 MiB each and carries at most
-  `REPLY_READ_ENTRIES` (200) entries of a chain past its skip to the Store (819,200 bytes at
-  `STATUS_URI_LIMIT`); a later step reads the rest by reading the same document again, while the walk has room
-  (`test/reply-walk-rounds.test.ts` ("reads a page of 400 entries with no next past its first 200 in the same walk",
-  "reads a page's entries past the cap before the next page its URI names", "reads the rest of the replies a status
-  embeds by fetching it for its replies only, storing nothing")). A reply a walk stores verifies its quote one hop short
-  of a root's (`QUOTE_HOPS` − 1), so its quoted status is stored with no quote work of its own, and nothing a walk
-  stores, verifies or syncs starts another walk. Each author document stored requests at most one sync generation, and
-  its sync may store one destination of a pending move, which requests one more (above), so a walk leads to at most 400
-  statuses of its own and quotes, 200 + 200 × `QUOTE_AUTHOR_FETCHES` (6) = 1,400 author documents, 2,800 sync
-  generations (at most 1,769,600 requests) and 2,800 × `MAX_REMOTE_PINS` = 56,000 pins, a subtotal that leaves handle
-  invalidation out, and to nothing past them
-  (`test/reply-walks.test.ts` ("records at most WALK_STATUSES nodes", "reads at most WALK_PAGES collection documents",
-  "charges a page whose round died after its fetch", "hands out at most NODE_ATTEMPTS × WALK_STATUSES + WALK_PAGES
-  documents a walk", "stores replies listed before their parent once it is", "carries at most REPLY_READ_ENTRIES entries
-  of a page of 1 MiB", "answers 'more' after REPLY_CLAIM_DROPS + 1 walks dropped", "ends every node a spent walk holds",
-  "seeks every walk statement by its key, after ANALYZE and growth"), `test/reply-walk-rounds.test.ts` ("crash after
-  fetch", "hands out nothing at the round's last step", "bounds a round: two walks, eight steps each", "applies nothing
-  of a step whose lease another round took", "verifies a walk's reply's quote one hop deep", "starts no walk along an
-  alternating reply and quote chain", "ends discovery at a new author's synced pin", "repeated stale-author applications
-  under a walk")).
-  Scans and debts (`src/domain/reply-walk-debts.ts`): a context walk's node whose collection reading ends, or is cut,
-  after it read a chain examines at most `REPLY_SCAN_ROWS` (200) of its stored public replies, from where its last
-  examination ended, whichever walk ran it (its cursor), and a walk owes its root what it has no room for: a stored
-  reply as a row debt, a cut reading as a collection debt with its place. A scan or a debt's consideration runs in a
-  hand-out, at most one a hand-out, as a Store-only step the Worker completes with no request, each one of its turn's
-  `REPLY_STEPS_PER_WALK` (8) steps. A walk runs at most one scan per scan-due node, its root's included, and at most
-  `WALK_STATUSES` considerations, so at most 200 scans of 200 index rows (40,000 rows), each row with at most six key
-  reads (the walk's node; the status, its account and local account; its walk as a root), each scan with one cursor
-  write and at most 200 row-debt inserts each after at most one replacement delete: at most 40,000 row-debt inserts and
-  80,000 row-debt changes a walk, 3,200 a turn, and with at most 200 collection debts written or re-keyed and at most
-  600 payments and drops, at most 81,000 debt-row changes a walk. A consideration reads one debt index entry and its row
-  and at most `WALK_STATUSES` − 2 ancestors, and records at most `WALK_STATUSES` − 1 nodes within the walk's cap. A debt
-  is unique by root and owed status, and by status and depth (depths 0 to `WALK_STATUSES` − 1): a walk owing a status at
-  a depth another root's debt holds replaces it, so a status is named by at most `WALK_STATUSES` debts and all number at
-  most `WALK_STATUSES` × S at all times. A root's walks take its oldest debt first, a walk reaches at most
-  `WALK_STATUSES` − 1 links below its root, and no cursor or debt is written for a status or root whose removal has
-  begun (`test/reply-walk-debt-bounds.test.ts` ("owes exactly 40,000 row debts over 200 scans, each its own step of at
-  most 200 inserts, no request for them", "changes 80,000 debt rows when another root holds a debt at every status and
-  depth it owes, at most 3,200 a turn", "changes 80,198 debt rows in a thread of cut collections, within 81,000",
-  "records a 197-status path and the owed status in one consideration, within WALK_STATUSES + 2 rows", "ends 199 nodes
-  at spent WALK_PAGES in one hand-out, owing each its collection debt within 3 rows a node", "examines each scanned row
-  with at most six key reads, in one scan of REPLY_SCAN_ROWS rows a hand-out", the plans of the scans and debts),
-  `test/reply-walk-debts.test.ts` ("owes a reply to one root at a time while its parent moves from root to root, each
-  owing it at the same depth", "owes no cut collection of a status whose %s's removal began during its fetch, and scans
-  a removed status without a cursor", "owes nothing from a scan once its root's removal began in the scan's turn",
-  "fetches no status more than WALK_STATUSES - 1 links below the root, and owes nothing for them"),
-  `test/reply-walk-generated.test.ts`).
-  Create walks: _Enforced (main):_ a remote status a store creates has its replies walked (a create walk, Mastodon's
-  `Create#fetch_replies`; `src/domain/reply-walk-create.ts`) only when the store's context sets `readReplies`, which
-  only the stores of what was delivered or what a user asked for do (an inbound `Create` or `Update`, an `Announce`'s
-  original, an `Add`'s status, a `QuoteRequest`'s quoting status, a search or interaction resolution); a walk's own
-  stores, quote verification's and a collection sync's never do, so nothing a walk causes starts another walk and no
-  walk's caps start afresh. A create walk runs in the same family, steps and charges as a context walk, takes a node's
-  first `CREATE_WALK_ITEMS` (5) items on the node's origin, stored or not (Mastodon's `FetchRepliesService`), reads
-  first pages only, and records at most `CREATE_WALK_STATUSES` (20) nodes and hands out at most `CREATE_WALK_PAGES` (10)
-  documents, so at most 2 × 20 + 10 = 50 documents (400 requests) however its rounds end; the Store applies the item
-  rule and the first-page rule whatever the Worker hands it, at every stage (a completion that read a page ends the
-  node, whatever next it names). Context walks are claimed first; create walks wait in the order the Store recorded them
-  (the rowid, whatever the Worker's clock or the Store's says), each back in its place at every release (one whose round
-  died holding it is due behind them once its lease runs out), and one the Store recorded a day ago by its own clock is
-  dropped at its claim. Its at most `CREATE_WALK_STATUSES` − 1 replies each lead to a context walk's reply's follow-on
-  work (above) (`test/reply-walk-create.test.ts` ("records at most CREATE_WALK_STATUSES nodes and CREATE_WALK_ITEMS
-  items a page", "hands out at most CREATE_WALK_PAGES documents", "hands out at most NODE_ATTEMPTS ×
-  (CREATE_WALK_STATUSES - 1) + CREATE_WALK_PAGES documents", "records the same of a page, and ends the node there",
-  "ends a status's node at the first page its completion embeds, whatever next it names", "a walk's reply: its
-  collection is read by the context walk alone", "quote verification's quoted status, fetched or embedded: its
-  collection is never read", "a collection sync's pin: its collection is never read", "starts no walk along an
-  alternating reply and quote chain longer than a walk", "claims context walks first, then create walks in the order
-  they were queued", "claims create walks in the order the Store recorded them, whatever the Worker's clock or its own
-  says", "claims at once the walk of a Create whose Worker clock is ahead of the Store's, as its answer asks")).
-  Streaming (VIS-26): _Enforced (main):_ at most 16 sockets per account (429) and 256 per instance (503), the 256
-  reached only if the output allowance below holds them (212 fresh sockets at its derived figure, fewer as output is
-  held); 16
-  subscriptions per socket, 16 stream keys per account and a socket's attachment at most 12 KiB of JSON with its clone
-  within the runtime's 16 KiB at any output charge (`Too many subscriptions`, 429); incoming messages text only (1003),
-  at most 4 KiB and 120 a minute (1008). The fan-out runs
-  in turns, one at a time, each an incoming request to the Store's own stub, which restores the CPU allowance (60 s,
-  Deployment assumptions): a turn
-  spends at most 512 checks, 64 presentations and 4,096 sends, runs a unit only while what is left covers a unit's
-  worst case (35 checks: 16 tokens, home, the mention, one for each of 16 keys (lists and feeds) and the feeds' mention
-  filter; one presentation, 254 KiB of payload, 256 sends) and leaves the rest to the next turn. A payload is counted
-  in UTF-8 bytes as encoded, measured from the presented object before anything is encoded (`encodedTwiceBytes`): the
-  measure of the 254 KiB past which it is skipped and logged with no string made (254 KiB keeps the largest frame and
-  its terminating byte within 256 KiB). A unit within it is encoded once and
-  sent one stream's envelope at a time, so a unit's isolate peak is its rows, its presented object and four frames of
-  the largest at most, 48,559,771.5 bytes ("Heap at 8 MiB per answer", the stream unit's table). A unit is charged its
-  whole payload once presented, sent or skipped, so 4 MiB of payload is the threshold past which a turn starts no unit:
-  a turn presents at most 18,727,856 bytes, 4 MiB less 254 KiB plus 2S + 2 for the unit that crosses it (encoding the
-  JSON again at most doubles it), S = 7,396,823 being the most JSON a streamed subject presents, the quote
+  row reserved before the batch is given the rest, however many revocations are pending (`test/quotes.test.ts` ("ends
+  3,000 completable revocations", "stops a run of revocations that each fail before any write", "keeps a due retry that
+  runs through within the allowance", "keeps a batch that fails after its writes within the allowance")). A newly stored
+  status links at most 100 unresolved quotes naming it. `src/domain/quotes.ts`, `src/federation/quotes.ts`;
+  `test/quotes.test.ts` ("verifies a chain two levels below the status that arrived", "processes … quotes naming the
+  stamp in bounded batches", "writes at most its allowance in each batch while someone listens"),
+  `test/cascade-guard.test.ts` ("a quoted status's detach while someone listens") , `test/policy-bounds.test.ts`
+  ("received quotes cost their work a bounded read"). A quote's state change journals at most one row
+  (`stream_quote_state`, migration `0102_quote_state_stream`: none while nobody could be sent it or once the journal
+  spans 4,096 ids, and none for a write that keeps the state; an import inserts, firing nothing; a quote accepted by its
+  `QuoteRequest` writes that row once more, made quiet by `quietJournaledEdit`, the journal's newest row by its key,
+  only if past the head read before the move), so a round's decisions journal at most `QUOTE_ROUND` (10), and a quoted
+  status's removal detaches its quotes a fourth of the rows left a batch (the quote, its target's count, an
+  authorization's revocation and the journal row) (`test/streaming/quote-updates.test.ts`,
+  `test/streaming/status-update-journal.test.ts` ("quietJournaledEdit"), `test/migrations.test.ts`
+  ("0102_quote_state_stream"), `test/import-triggers.test.ts`). QuoteRequests: one fetch (the instrument, between Store
+  rounds, which write nothing) and one answer per request id, kept 30 days in `quote_requests` and at most 100 live per
+  actor (503 past the cap, nothing evicted); the sweep removes at most 100 expired rows a call. A revoke records one
+  signed `Delete` and at most 100 `Reject`s (the quoting author's answered requests). A Delete of a quoting status
+  retires its one authorization before its batches (four rows, the journal's among them: `test/forward-delete.test.ts`
+  `DELETE_HANDLER_ROWS`); a purge's batch deletes a quote holding one within a third of the rows left.
+  `test/quote-requests.test.ts`, `test/cascade-guard.test.ts`. Replies walks: _Enforced (main):_ only job rounds walk a
+  remote status's replies collection (`src/domain/reply-walks.ts`, `src/federation/replies.ts`), one document a step. A
+  step's stored status, the root included, is applied as its author's `Update` (`storeFetchedStatus`, within an inbound
+  `Update`'s caps), and a 404 at the own URI of a node other than the root starts its status's removal (`removeGone`,
+  ID-7), whose batches the inbound job rounds run (`test/reply-walk-refetch.test.ts`). A round claims at most
+  `REPLY_WALKS_PER_ROUND` (2) walks one after another and runs at most `REPLY_STEPS_PER_WALK` (8) steps of each, each
+  step with a whole fetch budget of its own (8 fetches), so a round makes at most 16 steps, 128 requests and 37 own
+  Store calls (the domain read, a claim and a release a walk, at most two completions a step), besides the loaders'
+  signing key and policy reads. The Store hands a node to the Worker only by charging it in the same transaction: one of
+  its `NODE_ATTEMPTS` (2) for the document it reads, and at every stage but the status one of the walk's `WALK_PAGES`
+  (100), a document read again past the entries an earlier step took included; the round's last completion hands out and
+  charges nothing, and a charge stays whatever the step's end (a lost lease, a round that died after its fetch). Each
+  hand-out is numbered, and only the completion of the one awaited is applied, once: one repeated, or of an earlier
+  hand-out, changes and charges nothing, a chain of pages that names a page again included (`test/reply-walks.test.ts`
+  ("applies a page's completion once when the page names itself next", "applies a page's completion once when a later
+  page names it again", "applies a transient failure once")). So a walk records at most `WALK_STATUSES` (200) nodes, the
+  root and the stored, scanned, owed and path ones included, and hands out at most 2 × 200 + 100 = 500 documents (4,000
+  requests) however its rounds end, a resumed reading's documents and a reading again counted as pages, with no counter
+  of claims. A claim drops at most `REPLY_CLAIM_DROPS` + 1 (4) walks before it answers that more are due, and a hand-out
+  ends at most 200 spent nodes and runs at most one scan or consideration before it finds one to fetch; the lease
+  (`REPLY_WALK_LEASE_MS`, 10 minutes) is checked as the module loads against twice a walk's turn. A step holds a status
+  document and an actor of at most 1 MiB each and carries at most `REPLY_READ_ENTRIES` (200) entries of a chain past its
+  skip to the Store (819,200 bytes at `STATUS_URI_LIMIT`); a later step reads the rest by reading the same document
+  again, while the walk has room (`test/reply-walk-rounds.test.ts` ("reads a page of 400 entries with no next past its
+  first 200 in the same walk", "reads a page's entries past the cap before the next page its URI names", "reads the rest
+  of the replies a status embeds by fetching it for its replies only, storing nothing")). A reply a walk stores verifies
+  its quote one hop short of a root's (`QUOTE_HOPS` − 1), so its quoted status is stored with no quote work of its own,
+  and nothing a walk stores, verifies or syncs starts another walk. Each author document stored requests at most one
+  sync generation, and its sync may store one destination of a pending move, which requests one more (above), so a walk
+  leads to at most 400 statuses of its own and quotes, 200 + 200 × `QUOTE_AUTHOR_FETCHES` (6) = 1,400 author documents,
+  2,800 sync generations (at most 1,769,600 requests) and 2,800 × `MAX_REMOTE_PINS` = 56,000 pins, a subtotal that
+  leaves handle invalidation out, and to nothing past them (`test/reply-walks.test.ts` ("records at most WALK_STATUSES
+  nodes", "reads at most WALK_PAGES collection documents", "charges a page whose round died after its fetch", "hands out
+  at most NODE_ATTEMPTS × WALK_STATUSES + WALK_PAGES documents a walk", "stores replies listed before their parent once
+  it is", "carries at most REPLY_READ_ENTRIES entries of a page of 1 MiB", "answers 'more' after REPLY_CLAIM_DROPS + 1
+  walks dropped", "ends every node a spent walk holds", "seeks every walk statement by its key, after ANALYZE and
+  growth"), `test/reply-walk-rounds.test.ts` ("crash after fetch", "hands out nothing at the round's last step", "bounds
+  a round: two walks, eight steps each", "applies nothing of a step whose lease another round took", "verifies a walk's
+  reply's quote one hop deep", "starts no walk along an alternating reply and quote chain", "ends discovery at a new
+  author's synced pin", "repeated stale-author applications under a walk")). Scans and debts
+  (`src/domain/reply-walk-debts.ts`): a context walk's node whose collection reading ends, or is cut, after it read a
+  chain examines at most `REPLY_SCAN_ROWS` (200) of its stored public replies, from where its last examination ended,
+  whichever walk ran it (its cursor), and a walk owes its root what it has no room for: a stored reply as a row debt, a
+  cut reading as a collection debt with its place. A scan or a debt's consideration runs in a hand-out, at most one a
+  hand-out, as a Store-only step the Worker completes with no request, each one of its turn's `REPLY_STEPS_PER_WALK` (8)
+  steps. A walk runs at most one scan per scan-due node, its root's included, and at most `WALK_STATUSES`
+  considerations, so at most 200 scans of 200 index rows (40,000 rows), each row with at most six key reads (the walk's
+  node; the status, its account and local account; its walk as a root), each scan with one cursor write and at most 200
+  row-debt inserts each after at most one replacement delete: at most 40,000 row-debt inserts and 80,000 row-debt
+  changes a walk, 3,200 a turn, and with at most 200 collection debts written or re-keyed and at most 600 payments and
+  drops, at most 81,000 debt-row changes a walk. A consideration reads one debt index entry and its row and at most
+  `WALK_STATUSES` − 2 ancestors, and records at most `WALK_STATUSES` − 1 nodes within the walk's cap. A debt is unique
+  by root and owed status, and by status and depth (depths 0 to `WALK_STATUSES` − 1): a walk owing a status at a depth
+  another root's debt holds replaces it, so a status is named by at most `WALK_STATUSES` debts and all number at most
+  `WALK_STATUSES` × S at all times. A root's walks take its oldest debt first, a walk reaches at most `WALK_STATUSES` −
+  1 links below its root, and no cursor or debt is written for a status or root whose removal has begun
+  (`test/reply-walk-debt-bounds.test.ts` ("owes exactly 40,000 row debts over 200 scans, each its own step of at most
+  200 inserts, no request for them", "changes 80,000 debt rows when another root holds a debt at every status and depth
+  it owes, at most 3,200 a turn", "changes 80,198 debt rows in a thread of cut collections, within 81,000", "records a
+  197-status path and the owed status in one consideration, within WALK_STATUSES + 2 rows", "ends 199 nodes at spent
+  WALK_PAGES in one hand-out, owing each its collection debt within 3 rows a node", "examines each scanned row with at
+  most six key reads, in one scan of REPLY_SCAN_ROWS rows a hand-out") , `test/reply-walk-debts.test.ts` ("owes a reply
+  to one root at a time while its parent moves from root to root, each owing it at the same depth", "owes no cut
+  collection of a status whose %s's removal began during its fetch, and scans a removed status without a cursor", "owes
+  nothing from a scan once its root's removal began in the scan's turn", "fetches no status more than WALK_STATUSES - 1
+  links below the root, and owes nothing for them"), `test/reply-walk-generated.test.ts`). Create walks: _Enforced
+  (main):_ a remote status a store creates has its replies walked (a create walk, Mastodon's `Create#fetch_replies`;
+  `src/domain/reply-walk-create.ts`) only when the store's context sets `readReplies`, which only the stores of what was
+  delivered or what a user asked for do (an inbound `Create` or `Update`, an `Announce`'s original, an `Add`'s status, a
+  `QuoteRequest`'s quoting status, a search or interaction resolution); a walk's own stores, quote verification's and a
+  collection sync's never do, so nothing a walk causes starts another walk and no walk's caps start afresh. A create
+  walk runs in the same family, steps and charges as a context walk, takes a node's first `CREATE_WALK_ITEMS` (5) items
+  on the node's origin, stored or not (Mastodon's `FetchRepliesService`), reads first pages only, and records at most
+  `CREATE_WALK_STATUSES` (20) nodes and hands out at most `CREATE_WALK_PAGES` (10) documents, so at most 2 × 20 + 10 =
+  50 documents (400 requests) however its rounds end; the Store applies the item rule and the first-page rule whatever
+  the Worker hands it, at every stage (a completion that read a page ends the node, whatever next it names). Context
+  walks are claimed first; create walks wait in the order the Store recorded them (the rowid, whatever the Worker's
+  clock or the Store's says), each back in its place at every release (one whose round died holding it is due behind
+  them once its lease runs out), and one the Store recorded a day ago by its own clock is dropped at its claim. Its at
+  most `CREATE_WALK_STATUSES` − 1 replies each lead to a context walk's reply's follow-on work (above)
+  (`test/reply-walk-create.test.ts` ("records at most CREATE_WALK_STATUSES nodes and CREATE_WALK_ITEMS items a page",
+  "hands out at most CREATE_WALK_PAGES documents", "hands out at most NODE_ATTEMPTS × (CREATE_WALK_STATUSES - 1) +
+  CREATE_WALK_PAGES documents", "records the same of a page, and ends the node there", "ends a status's node at the
+  first page its completion embeds, whatever next it names", "a walk's reply: its collection is read by the context walk
+  alone", "quote verification's quoted status, fetched or embedded: its collection is never read", "a collection sync's
+  pin: its collection is never read", "starts no walk along an alternating reply and quote chain longer than a walk",
+  "claims context walks first, then create walks in the order they were queued", "claims create walks in the order the
+  Store recorded them, whatever the Worker's clock or its own says", "claims at once the walk of a Create whose Worker
+  clock is ahead of the Store's, as its answer asks")). Streaming (VIS-26): _Enforced (main):_ at most 16 sockets per
+  account (429) and 256 per instance (503), the 256 reached only if the output allowance below holds them (212 fresh
+  sockets at its derived figure, fewer as output is held); 16 subscriptions per socket, 16 stream keys per account and a
+  socket's attachment at most 12 KiB of JSON with its clone within the runtime's 16 KiB at any output charge
+  (`Too many subscriptions`, 429); incoming messages text only (1003), at most 4 KiB and 120 a minute (1008). The
+  fan-out runs in turns, one at a time, each an incoming request to the Store's own stub, which restores the CPU
+  allowance (60 s, Deployment assumptions): a turn spends at most 512 checks, 64 presentations and 4,096 sends, runs a
+  unit only while what is left covers a unit's worst case (35 checks: 16 tokens, home, the mention, one for each of 16
+  keys (lists and feeds) and the feeds' mention filter; one presentation, 254 KiB of payload, 256 sends) and leaves the
+  rest to the next turn. A payload is counted in UTF-8 bytes as encoded, measured from the presented object before
+  anything is encoded (`encodedTwiceBytes`): the measure of the 254 KiB past which it is skipped and logged with no
+  string made (254 KiB keeps the largest frame and its terminating byte within 256 KiB). A unit within it is encoded
+  once and sent one stream's envelope at a time, so a unit's isolate peak is its rows, its presented object and four
+  frames of the largest at most, 48,559,771.5 bytes ("Heap at 8 MiB per answer", the stream unit's table). A unit is
+  charged its whole payload once presented, sent or skipped, so 4 MiB of payload is the threshold past which a turn
+  starts no unit: a turn presents at most 18,727,856 bytes, 4 MiB less 254 KiB plus 2S + 2 for the unit that crosses it
+  (encoding the JSON again at most doubles it), S = 7,396,823 being the most JSON a streamed subject presents, the quote
   conversation's (`update` and `status.update` a boost of a quote, `conversation` one whose last status is a quote, as a
   conversation shows no boost as its last status, `notification` its status, report and warning together, an
   announcement), derived from the maxima table (`test/status-bounds.test.ts`, `test/streaming/split.test.ts`). Held
@@ -6032,64 +5610,57 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   previous arrays, and `SOCKET_BYTES` for its attachment at the runtime's 16 KiB, its Close and its objects (an
   ownership table, with allowances for coroutine frames, wrappers and promises, the WebSocket pipe's send, Close and
   pumps included). A unit that would take a socket past `STREAM_OUTPUT.socketBytes` (5 MiB), or the listed sockets
-  together past `instanceBytes` (16 MiB), closes that socket
-  with 1013 before any of the unit is sent to it (an error reply too, unsent), and an upgrade the instance cannot hold
-  answers 503: a fresh socket is charged 79,104 bytes, so `instanceBytes` holds 212 fresh sockets, fewer as output is
-  held, and the limit of 256 sockets is reached only if it allows (`test/streaming/output.test.ts`, the 213th fresh
-  socket). `instanceBytes` is the largest multiple of 1 MiB within 128,000,000 less 1.25 times the Store isolate's
-  measured idle baseline (the sum of its V8 heap, external and cppgc memory and the native objects its snapshot
-  reports), the largest peak of one request (RES-3) and fixed reservations for the runtime's tables, which keep their
-  largest size after sockets end: the hibernation manager's tag table at the most sockets the charges admit, and the
-  event loop's registry of events in delivery, shared by every manager on the loop and never shrunk, at the most sockets
-  a manager lists (32,768), which a previous release's sockets may reach; so held
-  output, the tables, the baseline and any request fit the isolate together. `socketBytes` is the largest multiple of 1
-  MiB within a third of it, so the instance serves on while two sockets hold their caps, and it takes any unit on a
-  fresh socket (16 frames of `MESSAGE_MAX`, which `payloadBytes` keeps, with its NUL, within 256 KiB). The charges live
-  in each socket's attachment, so they survive hibernation and leave with the socket. So does the hub's close: it
-  marks the attachment with the code (`closed`) before it closes the socket, because the runtime can list a hibernated
-  socket whose client never answered the Close as open again after a wake (seen on a deployed instance), and a marked
-  socket stays closed whatever the runtime reports: closed and logged once, sent nothing, its messages unhandled,
-  counted as closing, and charged until it leaves; a subscription leaves the mark room within the runtime's 16 KiB
-  (`test/streaming/output.test.ts` ("keeps a socket it closed closed when a wake lists it open")). While a listed
-  socket's charge is
-  unknown (a socket of an earlier release, an unreadable attachment), no frame is sent and upgrades answer 503 until it
-  is gone, and its own close (1011) logs `output_closed` with scope `unknown` and its numbers null, its attachment
-  replaced by the mark alone; what such a socket
-  holds is outside the bound while it stays listed, and the tag-table capacity such sockets
-  grew until the runtime discards the object's hibernation manager, which their ending, an eviction that hibernates and
-  a code update do not do; Kopje has no signal of it. `src/stream-output.ts`, `src/stream-hub.ts`;
-  `test/streaming/output.test.ts`, `test-node/stream-output.test.ts`. The
-  journal records nothing once it spans 4,096 ids,
-  and is pruned behind the position, at
-  most 500 rows a call: the finished journal rows first, so the span shrinks at once, then a delete's capture rows, in
-  further turns until none is left. A turn that read anything moves the position, also past what it read with nothing to
-  send, before it stops for its budget. a delete's capture is one journal row and at most one row per account in the
-  registry (256), each at most 16 KiB (40 boosts); a row over it drops boosts, then list ids, and is logged, and the
-  delete goes on. A unit is one subject (the status, or one captured boost) for one viewer, so a delete with 40 boosts
-  is 41 units for each viewer, each within a unit's worst case; the position names the viewer and the subject within the
-  event. The status and edit triggers write one journal row per status write, under the same span, and no batched delete
-  or purge fires them; a quote policy change writes at most one (`journalStatusUpdate`), under the same span. a
-  delete's capture also holds each viewer's lists (at most 16 for the status and each boost,
-  within the same 16 KiB); a list's check is one narrowed read. A conversation's change moves its owner's mark,
-  which journals one 'conversation' event for the owner unless one is still ahead of the position, so a burst is one
-  row and a busy owner waits behind the others (FIFO); its units are the owner's newest 20 changes up to a
-  ceiling fixed (with the position) when the fan-out enters the event, read through an index, each its own unit under
-  the persisted position, older ones skipped; a change written after that goes to the owner's next row, so an event
-  ends however fast its owner writes. A conversation's last status moved back by
-  a status's removal writes the owner's mark and that journal row too, so the batched delete of a status's conversation
-  links takes a fourth of the rows left (`LIMIT ?2 / 4`). `notifications_merged` is one journal
-  row per transition, under the span. a public status's delete adds one
-  tombstone row of at most 27 KiB (100 hashtags, each a subscribed key's of at most 256 bytes; over it, the last
-  hashtags are dropped and logged, and the delete goes on), and a viewer row without boosts for each account listening
-  on feeds alone; `streamPrune` deletes tombstones after the viewer rows, in the same 500-row calls. A hashtag `tag` is
-  at most 256 bytes as sent and normalized (400 `Invalid parameter`). The status and edit triggers also fire for a
-  public status that is not a boost while some account listens on a feed, on the same writes as before. Every public
-  status can reach every socket (up to 256 accounts on `public`, as many as the output allowance admits): it is a unit
-  per account, each within a unit's worst case,
-  over as many turns as the budget needs, and a turn that resumes an event goes on from the persisted account
-  (`test/streaming/public.test.ts`, 256 sockets on distinct tokens, the instance's output allowance raised past them, as
-  in the split cases and the conversations at the caps, which test the rounds and not the allowance). Every stream event
-  kind must pass
+  together past `instanceBytes` (16 MiB), closes that socket with 1013 before any of the unit is sent to it (an error
+  reply too, unsent), and an upgrade the instance cannot hold answers 503: a fresh socket is charged 79,104 bytes, so
+  `instanceBytes` holds 212 fresh sockets, fewer as output is held, and the limit of 256 sockets is reached only if it
+  allows (`test/streaming/output.test.ts`, the 213th fresh socket). `instanceBytes` is the largest multiple of 1 MiB
+  within 128,000,000 less 1.25 times the Store isolate's measured idle baseline (the sum of its V8 heap, external and
+  cppgc memory and the native objects its snapshot reports), the largest peak of one request (RES-3) and fixed
+  reservations for the runtime's tables, which keep their largest size after sockets end: the hibernation manager's tag
+  table at the most sockets the charges admit, and the event loop's registry of events in delivery, shared by every
+  manager on the loop and never shrunk, at the most sockets a manager lists (32,768), which a previous release's sockets
+  may reach; so held output, the tables, the baseline and any request fit the isolate together. `socketBytes` is the
+  largest multiple of 1 MiB within a third of it, so the instance serves on while two sockets hold their caps, and it
+  takes any unit on a fresh socket (16 frames of `MESSAGE_MAX`, which `payloadBytes` keeps, with its NUL, within 256
+  KiB). The charges live in each socket's attachment, so they survive hibernation and leave with the socket. So does the
+  hub's close: it marks the attachment with the code (`closed`) before it closes the socket, because the runtime can
+  list a hibernated socket whose client never answered the Close as open again after a wake (seen on a deployed
+  instance), and a marked socket stays closed whatever the runtime reports: closed and logged once, sent nothing, its
+  messages unhandled, counted as closing, and charged until it leaves; a subscription leaves the mark room within the
+  runtime's 16 KiB (`test/streaming/output.test.ts` ("keeps a socket it closed closed when a wake lists it open")).
+  While a listed socket's charge is unknown (a socket of an earlier release, an unreadable attachment), no frame is sent
+  and upgrades answer 503 until it is gone, and its own close (1011) logs `output_closed` with scope `unknown` and its
+  numbers null, its attachment replaced by the mark alone; what such a socket holds is outside the bound while it stays
+  listed, and the tag-table capacity such sockets grew until the runtime discards the object's hibernation manager,
+  which their ending, an eviction that hibernates and a code update do not do; Kopje has no signal of it.
+  `src/stream-output.ts`, `src/stream-hub.ts`; `test/streaming/output.test.ts`, `test-node/stream-output.test.ts`. The
+  journal records nothing once it spans 4,096 ids, and is pruned behind the position, at most 500 rows a call: the
+  finished journal rows first, so the span shrinks at once, then a delete's capture rows, in further turns until none is
+  left. A turn that read anything moves the position, also past what it read with nothing to send, before it stops for
+  its budget. a delete's capture is one journal row and at most one row per account in the registry (256), each at most
+  16 KiB (40 boosts); a row over it drops boosts, then list ids, and is logged, and the delete goes on. A unit is one
+  subject (the status, or one captured boost) for one viewer, so a delete with 40 boosts is 41 units for each viewer,
+  each within a unit's worst case; the position names the viewer and the subject within the event. The status and edit
+  triggers write one journal row per status write, under the same span, and no batched delete or purge fires them; a
+  quote policy change writes at most one (`journalStatusUpdate`), under the same span. a delete's capture also holds
+  each viewer's lists (at most 16 for the status and each boost, within the same 16 KiB); a list's check is one narrowed
+  read. A conversation's change moves its owner's mark, which journals one 'conversation' event for the owner unless one
+  is still ahead of the position, so a burst is one row and a busy owner waits behind the others (FIFO); its units are
+  the owner's newest 20 changes up to a ceiling fixed (with the position) when the fan-out enters the event, read
+  through an index, each its own unit under the persisted position, older ones skipped; a change written after that goes
+  to the owner's next row, so an event ends however fast its owner writes. A conversation's last status moved back by a
+  status's removal writes the owner's mark and that journal row too, so the batched delete of a status's conversation
+  links takes a fourth of the rows left (`LIMIT ?2 / 4`). `notifications_merged` is one journal row per transition,
+  under the span. a public status's delete adds one tombstone row of at most 27 KiB (100 hashtags, each a subscribed
+  key's of at most 256 bytes; over it, the last hashtags are dropped and logged, and the delete goes on), and a viewer
+  row without boosts for each account listening on feeds alone; `streamPrune` deletes tombstones after the viewer rows,
+  in the same 500-row calls. A hashtag `tag` is at most 256 bytes as sent and normalized (400 `Invalid parameter`). The
+  status and edit triggers also fire for a public status that is not a boost while some account listens on a feed, on
+  the same writes as before. Every public status can reach every socket (up to 256 accounts on `public`, as many as the
+  output allowance admits): it is a unit per account, each within a unit's worst case, over as many turns as the budget
+  needs, and a turn that resumes an event goes on from the persisted account (`test/streaming/public.test.ts`, 256
+  sockets on distinct tokens, the instance's output allowance raised past them, as in the split cases and the
+  conversations at the caps, which test the rounds and not the allowance). Every stream event kind must pass
   `test/streaming/split.test.ts`, which splits one event of the kind (or, for a kind of one unit per event, a batch of
   them) across turns by the budget's own constants and checks that each listener gets it exactly once and the others
   nothing, that it finishes within a bounded number of turns while writes of its kind land between turns, that the
@@ -6097,10 +5668,10 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   no turn; a new event kind joins its table (`KINDS`). `src/stream-hub.ts`, `src/domain/streaming.ts`;
   `test/streaming/streaming.test.ts`. _Gap:_ the budgets count work, not CPU time; a turn at the limits is to be
   measured on a deployed instance. The platform closes a hibernated socket that carries no frame either way: measured
-  from one home network against a deployed instance (#1211), four silent sockets started at different times each
-  closed at 6,010 s of age with a TCP FIN and no close frame (1006 to the client), and a socket the client pinged every
-  20 minutes outlived them, to 6,393 s. Kopje sends no server ping; a client reconnects, as Mastodon's clients do, and
-  REST stays the source of truth. The held-output bound is conditional on premises no runtime contract enforces: the
+  from one home network against a deployed instance (#1211), four silent sockets started at different times each closed
+  at 6,010 s of age with a TCP FIN and no close frame (1006 to the client), and a socket the client pinged every 20
+  minutes outlived them, to 6,393 s. Kopje sends no server ping; a client reconnects, as Mastodon's clients do, and REST
+  stays the source of truth. The held-output bound is conditional on premises no runtime contract enforces: the
   allocator assumption and the ownership table's allowances, derived from workerd's and KJ's source, the idle
   measurement as a model of the baseline, and the heap model's premises (one request at a time; freed memory reusable).
   Production's accounting is not open: `bench:held-output` (2026-11-16) found 64 MiB of held output not counted against
@@ -6112,72 +5683,67 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   `getWebSockets()`. workerd 1.20261113.1 can count each queued frame against the isolate's memory (behind an autogate),
   which the bound reserves already, and frees a queue's arrays when its pump ends, which the charges overstate. A
   reading client is closed after its lifetime allowance, and loses edits and deletions sent while it is away
-  ([mastodon-deviations.md](mastodon-deviations.md), "Streaming output").
-  A custom emoji upload charges two transformations to the instance's monthly budget (429 past it). Disabled emoji
-  versions are kept: their storage, a backup copy to every new destination and two rebuild transformations each after
-  a restore are paid indefinitely ([backup.md](backup.md)).
-  _Enforced (main)_ for announcements: the cron's round (`announcementRound`) publishes at most the 16 due and takes
-  down at most the 16 ended, in one transaction, so one round does all that is due; `test/admin-announcements.test.ts`
-  ("the cron’s round"). An announcement's delete removes its reactions and dismissals before the row and counts every
-  row it writes with `total_changes()` within `ANNOUNCEMENT_DELETE_ROWS` (4,096), refused before it writes past it;
-  `test/admin-announcements.test.ts` ("an announcement’s delete").
-  _Enforced (main)_ for trends: the cron's round (`trendsRound`) deletes and writes at most 500 rows of each trend table
-  in one transaction (its hashtag, status and link parts together: a failure in the link part leaves every trend table
-  as it was), and its reads are metered against `TREND_ROW_CAPS.round` (33,855,900 bytes of row heap, which the widest
-  rows fill exactly: 1,600 hashtag groups of 1,024-byte names, 400 link candidates of 2,048-byte URLs with their
-  reviews, 250 stored links with 253-byte domains, and the 8 copies of each of those 650 links read to choose the copy
-  it shows among them); a status's batched delete reserves its trend row and review and its card row (7 + after) and an
-  account's final delete its review (3);
-  `test/trends-bounds.test.ts` ("meters the round’s rows"), `test/trend-links-round.test.ts` ("the round in one
-  transaction"), `test/cascade-guard.test.ts` ("trend and card rows within a batch").
-  _Enforced (main)_ for the instance activity's writes: a local status or boost adds one upsert of its day's counter
-  to the transaction that creates it, the setup one more and a login row, and an activity stamp (`noteActivity`) at
-  most one key insert per account and UTC day (`test/instance-activity.test.ts`).
+  ([mastodon-deviations.md](mastodon-deviations.md), "Streaming output"). A custom emoji upload charges two
+  transformations to the instance's monthly budget (429 past it). Disabled emoji versions are kept: their storage, a
+  backup copy to every new destination and two rebuild transformations each after a restore are paid indefinitely
+  ([backup.md](backup.md)). _Enforced (main)_ for announcements: the cron's round (`announcementRound`) publishes at
+  most the 16 due and takes down at most the 16 ended, in one transaction, so one round does all that is due;
+  `test/admin-announcements.test.ts` ("the cron’s round"). An announcement's delete removes its reactions and dismissals
+  before the row and counts every row it writes with `total_changes()` within `ANNOUNCEMENT_DELETE_ROWS` (4,096),
+  refused before it writes past it; `test/admin-announcements.test.ts` ("an announcement’s delete"). _Enforced (main)_
+  for trends: the cron's round (`trendsRound`) deletes and writes at most 500 rows of each trend table in one
+  transaction (its hashtag, status and link parts together: a failure in the link part leaves every trend table as it
+  was), and its reads are metered against `TREND_ROW_CAPS.round` (33,855,900 bytes of row heap, which the widest rows
+  fill exactly: 1,600 hashtag groups of 1,024-byte names, 400 link candidates of 2,048-byte URLs with their reviews, 250
+  stored links with 253-byte domains, and the 8 copies of each of those 650 links read to choose the copy it shows among
+  them); a status's batched delete reserves its trend row and review and its card row (7 + after) and an account's final
+  delete its review (3); `test/trends-bounds.test.ts` ("meters the round’s rows"), `test/trend-links-round.test.ts`
+  ("the round in one transaction"), `test/cascade-guard.test.ts` ("trend and card rows within a batch"). _Enforced
+  (main)_ for the instance activity's writes: a local status or boost adds one upsert of its day's counter to the
+  transaction that creates it, the setup one more and a login row, and an activity stamp (`noteActivity`) at most one
+  key insert per account and UTC day (`test/instance-activity.test.ts`).
 - **RES-7: query work is bounded, not only the rows returned.** Feeds apply visibility and filters in the query before
   `LIMIT`. Context traversal visits a bounded number of statuses before sorting. A status keeps a bounded number and
-  size of edits. _Enforced (main)_ for scans under stale statistics: every statement the domain code runs in the
-  Workers suites is planned under singleton statistics, and a whole-table or whole-index read fails the suite unless
+  size of edits. _Enforced (main)_ for scans under stale statistics: every statement the domain code runs in the Workers
+  suites is planned under singleton statistics, and a whole-table or whole-index read fails the suite unless
   `test/plan-audit-entries.ts` lists it for that statement (`test/plan-audit.test.ts` ("fails a statement whose pin is
-  removed")), or a reviewed fragment allowance (`test/plan-audit-allowances.ts`) stands for it: the suspend-block
-  probe (`SUSPEND_BLOCKS_SQL`) and the reject_media-block probe (`REJECT_MEDIA_BLOCKS_SQL`) each pass in a statement
-  that, with the probe taken out, plans no such scan, and whose plan shows the scan no more often than the statement
-  contains the probe; each reads one entry however many blocks exist (`test/plan-audit.test.ts` ("reads one suspend
-  block however many there are", "reads one reject_media block however many there are", "reads the partial index
-  under statistics that overstate it")); _Gap:_ the listed statements (#1468), statements no test runs, statements where
-  the probe is not only a predicate (its text also a name, as an implicit column name a `NATURAL JOIN` or `USING`
-  matches, or its index forced elsewhere with `INDEXED BY`), which the allowance's attribution does not cover, and
-  prefix or range walks the plan shows as a search. The custom
-  thumbnails' statements (#1828 PR6: the link predicate, the retirement, the overlay's three reads, the release list
-  and its mark, the sweep's backup hold, the import's link check, the triggers' seeks) each walk
-  `media_attachments_thumbnail`, `media_attachments_thumbnail_release` or a primary key, and the sweep's hold reads at
-  most `SWEEP_BATCH` due rows plus one seek each (`test/plan-audit.test.ts`, `test/migrations.test.ts`
+  removed")), or a reviewed fragment allowance (`test/plan-audit-allowances.ts`) stands for it: the suspend-block probe
+  (`SUSPEND_BLOCKS_SQL`) and the reject_media-block probe (`REJECT_MEDIA_BLOCKS_SQL`) each pass in a statement that,
+  with the probe taken out, plans no such scan, and whose plan shows the scan no more often than the statement contains
+  the probe; each reads one entry however many blocks exist (`test/plan-audit.test.ts` ("reads one suspend block however
+  many there are", "reads one reject_media block however many there are", "reads the partial index under statistics that
+  overstate it")); _Gap:_ the listed statements (#1468), statements no test runs, statements where the probe is not only
+  a predicate (its text also a name, as an implicit column name a `NATURAL JOIN` or `USING` matches, or its index forced
+  elsewhere with `INDEXED BY`), which the allowance's attribution does not cover, and prefix or range walks the plan
+  shows as a search. The custom thumbnails' statements (#1828 PR6: the link predicate, the retirement, the overlay's
+  three reads, the release list and its mark, the sweep's backup hold, the import's link check, the triggers' seeks)
+  each walk `media_attachments_thumbnail`, `media_attachments_thumbnail_release` or a primary key, and the sweep's hold
+  reads at most `SWEEP_BATCH` due rows plus one seek each (`test/plan-audit.test.ts`, `test/migrations.test.ts`
   ("0123_media_thumbnails"), `test/media-thumbnails.test.ts` ("reads a bounded number of rows over 1,000 held children
   and a full release batch")). _Enforced (main)_ for statements the runtime's SQLite would refuse: every statement the
   Workers suites run prepares at `CTE_GUARD_LIMIT` (96) on Node's SQLite 3.54.1, 4 below workerd's limit on expression
-  depth and on the tables and
-  subqueries numbered before a CTE reference (`test-node/sql-depth.ts`, which calibrates the host's SQLite first;
-  `test/sql-cursor-calibration.test.ts` on workerd); the statements rewritten to stay within that limit return
-  main's rows, read no more rows than main's and run as often, with and without suspend blocks and at the read caps,
-  on the previous runtime's SQLite 3.53.4 (`test/main-runtime/policy.witness.test.ts`), and walk no more domain
-  suffixes (`test-node/shown-walk-work.test.ts`). _Enforced
-  (main)_ for filtering before `LIMIT`: `src/domain/timelines.ts` (_Gap: untested_); the tag feed's candidates are the
-  hashtags of public statuses (`status_tags.public`, through a partial index), so it never reads the tag's unlisted,
-  private, direct or limited statuses, and it reads each requested tag (at most five) in id order from the cursor until
-  it has a page, so a page reads the same rows however long the tag's history (`test/policy-bounds.test.ts`,
-  `test/tag-timeline.test.ts`). _Enforced (main)_ for read bounds: every paged read whose rule hides rows reads an
-  indexed candidate window from its cursor and applies the rule to it alone (`src/domain/windows.ts`), so a hidden range
-  costs a window per request however long, and a page may be short or empty with its next link moving on by the window.
-  A row hidden by its own visibility or audience is never a candidate (`audienceSql`), so it never supplies a cursor or
-  any other id. The streams, the windows and what each may skip, and migration `0043_read_window_indexes`:
-  docs/visibility.md "Read bounds"; `test/read-windows.test.ts` checks bounds, continuation and non-disclosure. A
-  request's own conditions that no index serves are tested outside the window's `LIMIT`, at most `CONDITION_WALK`
-  (2,000) entries within the audience a page, so a range they reject costs at most that and a walk the budget cuts
-  continues from the last candidate it examined (`walkedWindow`; docs/visibility.md "Read bounds";
-  `test/condition-walk.test.ts`, `test/condition-walk-reads.test.ts`). Home's `exclude_direct`, `exclude_reblogs`,
-  `exclude_quotes` and `exclude_replies` are not walked: they are tested by key on the candidates of home's own window,
-  with the rule and in the same statement, so the window is the one the request without them reads and
-  `exclude_quotes` adds one `quotes` key probe a candidate, at most `readWindow` (`test/home-filters.test.ts`). A
-  status page's replies read their window from
+  depth and on the tables and subqueries numbered before a CTE reference (`test-node/sql-depth.ts`, which calibrates the
+  host's SQLite first; `test/sql-cursor-calibration.test.ts` on workerd); the statements rewritten to stay within that
+  limit return main's rows, read no more rows than main's and run as often, with and without suspend blocks and at the
+  read caps, on the previous runtime's SQLite 3.53.4 (`test/main-runtime/policy.witness.test.ts`), and walk no more
+  domain suffixes (`test-node/shown-walk-work.test.ts`). _Enforced (main)_ for filtering before `LIMIT`:
+  `src/domain/timelines.ts` (_Gap: untested_); the tag feed's candidates are the hashtags of public statuses
+  (`status_tags.public`, through a partial index), so it never reads the tag's unlisted, private, direct or limited
+  statuses, and it reads each requested tag (at most five) in id order from the cursor until it has a page, so a page
+  reads the same rows however long the tag's history (`test/policy-bounds.test.ts`, `test/tag-timeline.test.ts`).
+  _Enforced (main)_ for read bounds: every paged read whose rule hides rows reads an indexed candidate window from its
+  cursor and applies the rule to it alone (`src/domain/windows.ts`), so a hidden range costs a window per request
+  however long, and a page may be short or empty with its next link moving on by the window. A row hidden by its own
+  visibility or audience is never a candidate (`audienceSql`), so it never supplies a cursor or any other id. The
+  streams, the windows and what each may skip, and migration `0043_read_window_indexes`: docs/visibility.md "Read
+  bounds"; `test/read-windows.test.ts` checks bounds, continuation and non-disclosure. A request's own conditions that
+  no index serves are tested outside the window's `LIMIT`, at most `CONDITION_WALK` (2,000) entries within the audience
+  a page, so a range they reject costs at most that and a walk the budget cuts continues from the last candidate it
+  examined (`walkedWindow`; docs/visibility.md "Read bounds"; `test/condition-walk.test.ts`,
+  `test/condition-walk-reads.test.ts`). Home's `exclude_direct`, `exclude_reblogs`, `exclude_quotes` and
+  `exclude_replies` are not walked: they are tested by key on the candidates of home's own window, with the rule and in
+  the same statement, so the window is the one the request without them reads and `exclude_quotes` adds one `quotes` key
+  probe a candidate, at most `readWindow` (`test/home-filters.test.ts`). A status page's replies read their window from
   the partial index `statuses_public_replies` (migration `0082_public_replies`), so a status's private, direct, limited
   and withdrawn replies are never read and never a cursor, and a page reads the same rows however many there are
   (`test/web-thread.test.ts` ("seeks the public replies’ index from the cursor both ways, with stale statistics", "names
@@ -6193,29 +5759,24 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   stored only while a local account follows it, so no outside party can grow it at will; accepted;
   `test/exclude-direct-reads.test.ts`); the public timeline's request conditions (`local`, `remote`, `only_media`) and
   its reply predicate are tested inside its `LIMIT` on `statuses_public`, so on an instance whose public rows are mostly
-  remote a `local=true` or `only_media` page may walk them all.
-  _Enforced (main)_ for search: statuses pass `listableSql` before `LIMIT`, each library source reads at most 2,500 rows
-  through an index ordered by the status id it returns, a status search reads at most 2,500 originals of the author (the
-  viewer's own without `account_id`) through `statuses_account_originals`, the viewer's library windows and newest 2,500
-  vote rows (`poll_votes_account`, in its rowid order), each window applying `max_id` and `min_id` inside its `LIMIT`
-  except the vote window, which applies them outside it, and judges each candidate by at most six added key seeks (the
-  eligibility probes); a search of the viewer's own account reads its originals window alone, hashtags come from at most
-  500 entries per library source plus the newest 2,000 public statuses, and an account search matches the exact address
-  (always), at most 1,000 username-prefix candidates, the 5,000 newest accounts and the local ones, or with `following`
-  the exact address and up to 5,000 accepted follows through a partial index (pending follows are never read)
-  (`src/domain/search.ts`, `searchAccountIds` in `src/domain/accounts.ts`); `test/search.test.ts` ("filters before
-  LIMIT"), `test/search-edge.test.ts` (rows read stay flat as favourites, bookmarks, accounts and tagged statuses grow
-  fourfold, pending follows included, and with every library window full as votes and silent mentions grow fourfold;
-  `max_id` reaches past the boost, favourite and bookmark windows; an exact address outside every window is found;
-  "walks an account's originals and the viewer's newest votes by their indexes, and probes by key"),
-  `test/search-plans.test.ts` (the library windows'
-  pins beside their baseline statements). A search resolution of a URL of this instance reads the instance's domain,
+  remote a `local=true` or `only_media` page may walk them all. _Enforced (main)_ for search: statuses pass
+  `listableSql` before `LIMIT`, each library source reads at most 2,500 rows through an index ordered by the status id
+  it returns, a status search reads at most 2,500 originals of the author (the viewer's own without `account_id`)
+  through `statuses_account_originals`, the viewer's library windows and newest 2,500 vote rows (`poll_votes_account`,
+  in its rowid order), each window applying `max_id` and `min_id` inside its `LIMIT` except the vote window, which
+  applies them outside it, and judges each candidate by at most six added key seeks (the eligibility probes); a search
+  of the viewer's own account reads its originals window alone, hashtags come from at most 500 entries per library
+  source plus the newest 2,000 public statuses, and an account search matches the exact address (always), at most 1,000
+  username-prefix candidates, the 5,000 newest accounts and the local ones, or with `following` the exact address and up
+  to 5,000 accepted follows through a partial index (pending follows are never read) (`src/domain/search.ts`,
+  `searchAccountIds` in `src/domain/accounts.ts`); `test/search.test.ts` ("filters before LIMIT"),
+  `test/search-edge.test.ts` ("walks an account's originals and the viewer's newest votes by their indexes, and probes
+  by key") , `test/search-plans.test.ts` . A search resolution of a URL of this instance reads the instance's domain,
   then one status by its key (and that row again for the boost check) or one account by its address index
-  (`localSearchTarget` in `src/domain/remote-statuses.ts`).
-  _Enforced (main):_ the peers list seeks each next domain on the (domain, username) index, so it reads rows by domain
-  returned, not by account known; the public block list reads the suspend blocks in chunks of 500 from the partial index
-  `instance_domain_blocks_public` (migration `0049_instance_bounds`), so its rows read are the admitted blocks and at
-  most one chunk more, whatever the noop blocks
+  (`localSearchTarget` in `src/domain/remote-statuses.ts`). _Enforced (main):_ the peers list seeks each next domain on
+  the (domain, username) index, so it reads rows by domain returned, not by account known; the public block list reads
+  the suspend blocks in chunks of 500 from the partial index `instance_domain_blocks_public` (migration
+  `0049_instance_bounds`), so its rows read are the admitted blocks and at most one chunk more, whatever the noop blocks
   (`test/instance-reads.test.ts` ("reads the same rows whatever the noop blocks")); a tag's history reads its public
   statuses received in the last seven days only, a range of the (name, status_id) index of public hashtags cut by status
   id, so the work follows the instance's own receive volume (ids carry publication time, or receipt time where a cutover
@@ -6227,23 +5788,20 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   every window full and no two sharing a candidate (4,000), 9,000 for 10 suggestions from 1,000 own statuses of one
   hashtag each (`test/tag-history-bounds.test.ts`; _Gap:_ suggestions read every hashtag row of the newest 1,000 own
   statuses of the year, and nothing caps a status's hashtag rows (a local post holds what its 500 characters fit, an
-  import any number); a cap in the statement read more than the uncapped one for every status a local post can
-  write, so it waits for an index or a bound at the edges) and 70,000 for 20 trending hashtags
-  (`test/trends-maxima.test.ts`); the rules
-  read only their setting; familiar followers reads at most 10,000 of the viewer's accepted follows (above
-  Mastodon's default follow limit of 7,500) and checks each against the account through the pair index; suggestions
-  read fixed windows of follow ids as index ranges and judge at most 10,000 distinct candidates (docs/visibility.md,
+  import any number); a cap in the statement read more than the uncapped one for every status a local post can write, so
+  it waits for an index or a bound at the edges) and 70,000 for 20 trending hashtags (`test/trends-maxima.test.ts`); the
+  rules read only their setting; familiar followers reads at most 10,000 of the viewer's accepted follows (above
+  Mastodon's default follow limit of 7,500) and checks each against the account through the pair index; suggestions read
+  fixed windows of follow ids as index ranges and judge at most 10,000 distinct candidates (docs/visibility.md,
   "Suggestions" and "Read bounds"; `test/suggestions-bounds.test.ts`); `test/instance-reads.test.ts`,
-  `test/tags.test.ts`, `test/account-reads.test.ts` (rows read stay flat as accounts per domain, accounts known,
-  statuses outside the window, and the account's other followers grow). _Enforced (main)_ for scheduled statuses: a page
-  reads ids from the account's own index by id and each scheduled status it admits by key, with its held media, at most
-  `MAX_STATUS_MEDIA` (RES-6), through `media_attachments_scheduled` (`test/scheduled-statuses.test.ts` ("shows the
-  first 4 held media by position")), and a publication round reads the
-  due ones through the index by time, so neither
-  grows with the accounts that schedule or their scheduled statuses (`test/policy-bounds.test.ts` ("however many
-  accounts schedule")). _Enforced (main)_ for grouped notifications: a page of groups walks the viewer's notifications
-  from the cursor, as the list does, and reads at most 2,000 of them, shown or hidden (`GROUP_WALK`); each group's
-  count, samples and ends are read through the `(account_id, group_key, id)` index, at most 400 notifications per group
+  `test/tags.test.ts`, `test/account-reads.test.ts` . _Enforced (main)_ for scheduled statuses: a page reads ids from
+  the account's own index by id and each scheduled status it admits by key, with its held media, at most
+  `MAX_STATUS_MEDIA` (RES-6), through `media_attachments_scheduled` (`test/scheduled-statuses.test.ts` ("shows the first
+  4 held media by position")), and a publication round reads the due ones through the index by time, so neither grows
+  with the accounts that schedule or their scheduled statuses (`test/policy-bounds.test.ts` ("however many accounts
+  schedule")). _Enforced (main)_ for grouped notifications: a page of groups walks the viewer's notifications from the
+  cursor, as the list does, and reads at most 2,000 of them, shown or hidden (`GROUP_WALK`); each group's count, samples
+  and ends are read through the `(account_id, group_key, id)` index, at most 400 notifications per group
   (`GROUP_COUNT`); a group's accounts are paged through the same index; so none grows with the notifications of one
   group (`test/policy-bounds.test.ts` ("however many notifications a group holds")). A page's admission passes (the
   first, the re-admissions after a byte cut, and the fallback) share one work budget, charged with the candidates its
@@ -6254,200 +5812,189 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   reserve of one visit and 800 candidates, the most one visit reads (`VISIT_CANDIDATES`). A page thus reads at most
   2,000 notifications in its walk and 7,200 in its groups, and visits at most 81 groups
   (`src/domain/notification-groups.ts`; `test/notification-group-budgets.test.ts` ("grouped notifications within one
-  work budget")). Measured on a deployed instance (#1211), the Store's CPU for one such page whose first group fills
-  its answer, so that no prefix holds: about 0.3 s (median; 0.5 s at most) at the budget's visits with groups of
-  medium size, and about 0.8 s (1.1 s at most) with every status and sample account at its bounds, where presenting
-  them, not reading, dominates. Accepted ([mastodon-deviations.md](mastodon-deviations.md), "Grouped notifications"):
-  a group of more than 400 counts at most 400; a page whose walk meets more than 2,000 notifications of the groups it
-  found (in practice one group that large) ends with those groups, its Link going on from the last notification read;
-  and a page whose reads would pass its budget holds the groups its last pass admitted as far as those reads hold for
-  a page that ends there (`provenPrefix`; its statuses are matched within the filter text allowance of the requested
-  page, `MAX_FILTER_REQUEST_TEXT`), or else its first group alone, its Link going on from its last group's discovery
-  position. Clearing notifications and dismissing a group hide what they remove from every read at once and delete
-  it in bounded batches: the request records the highest id removed (migration `0023_notification_clears`) and
-  deletes at most 2,000 notifications, newest first, and each round of the notification jobs up to 2,000 more, failed
-  batches included (RES-5); every read of an account's notifications starts above its clear, and every read of one group
-  above its dismissal (`keptFloorSql` in `src/domain/audience.ts`), so neither the request, a round nor such a read
-  grows with what is hidden (`test/policy-bounds.test.ts` ("touch a bounded batch");
-  `test/notification-clears.test.ts`). _Gap:_ until the rounds have deleted a dismissed group larger than the request
-  deletes, a walk of all the account's notifications (the lists, the grouped walk, the unread counts) that reaches what
-  is left of it passes over each with a key lookup, as it passes over notifications R15 hides for other reasons (a
-  muted sender's); a clear has no such gap. Context traversal and edit history: _Enforced (main):_ a context
-  reads at most 8,192 replies of the tree (240 for an anonymous viewer), breadth first, before the list rule and the
-  order apply (`CONTEXT_LIMITS` in `src/domain/statuses.ts`), and a status keeps at most `MAX_STATUS_EDITS` (100)
-  versions, each within the status text's bound (RES-1); `test/context-work.test.ts` ("a tree several times wider costs
-  about the same", "a chain twice as deep costs about the same"), `test/statuses.test.ts` ("bounds the edit history at
-  write time"), `test/inbox-statuses-edge.test.ts` ("versions of history: the 101st replaces the newest").
-  The streaming fan-out reads a window of the journal from its position (64 events, each bound of the journal one
-  seek) and each unit's notification by key, positioned at it, so neither grows with the journal, the recipient's
-  notifications or anyone else's (`test/policy-bounds.test.ts` ("a streamed notification reads its item")).
-  _Enforced (main):_ a streamed status's checks are narrowed to it: home positioned at it
-  reads its author's window alone, the exclusive-list exclusion for that author from the viewer's lists (at most 50),
-  and the viewer's followed hashtags among the status's own by key; the mention reference is one key lookup
-  (`notifications_natural`). They read the same rows however many statuses an author has, however many accounts,
-  exclusive-list members and hashtags the viewer follows, and however many notifications they have; a delete's
-  capture reads, for each listening account, the smaller side: the status's boosts (read once, at most 2,000, each
-  booster checked against the account's follows by key), or past that the account's follows, one key lookup each
-  (`test/policy-bounds.test.ts` ("a streamed status reads its item" and "R32: a delete's capture")). A turn reads a
-  delete's units eight viewers at a time from the position, each page charged to the turn, never the whole capture.
-  _Gap:_ a status with more than 2,000 boosts costs each listening account its follows (at most 256 accounts, 212 at the
-  output allowance's derived figure (RES-6), each
-  within the follow limit). _Enforced (main):_ a feed's check is the public or the hashtag's
-  timeline positioned at the status, read by the status's key (the hashtag's by the status's row of it); the mention
-  filter reads the status's mentions by its key, each checked by key; an event's feed listeners are the `public*`
-  keys' (one range of `stream_subscriptions_key` a scan) and one seek per hashtag of the status; a tombstone reads the
-  status's hashtags by its key. They read the same rows however many statuses the author, others, the hashtag or the
-  accounts the viewer filters have (`test/policy-bounds.test.ts` ("streamed public and hashtag statuses")).
-  Quotes (R35, VIS-27): a response reads its statuses' quote rows by key in one query and the quoted statuses' in a
-  second, each over the response's ids, and embeds one level only, so a page reads the same rows however many quotes
-  its quoted statuses have and however long the chain they start (`test/policy-bounds.test.ts` ("statuses with quotes
-  are presented from their quote rows")). The quotes list reads one window of the status's accepted quotes from its
-  cursor through the partial index `quotes_accepted` (migration `0036_quotes_list`), at most `limit` + 1: the first
-  `limit` are the window, and the one past them only tells a public page's pager that a candidate lies there (never
-  shown, never a cursor). It applies the rule to the window alone, whatever the count of quotes in any state; when the
-  rule hides the window, the page is empty and its next link moves on by the window, so hidden quotes cost a request one
-  window (`test/policy-bounds.test.ts` ("the quotes list reads a window")). A client that stops at an empty page sees
-  fewer quotes than exist, as on Mastodon (accepted). The stamp endpoint is one Store call, the domain's row and the
-  quote by its id's unique index; a request's cap reads at most 100 rows of its actor; a revoke's `Reject`s read at most
-  100 rows of the quoting author by one seek of `quote_requests_instrument`, whatever other actors' requests name the
-  same instrument; quoters' reach reads the accepted quotes of the status through `quotes_accepted`, as its boosts are
-  read. _Enforced (main)_ for inbound `Flag`s (R34): at most `MAX_FLAG_OBJECTS` (151: the account, 100 statuses and 50
-  collections) object entries are read, each by key, a local collection by its route; one remote actor may have at most
-  `MAX_UNRESOLVED_REMOTE_REPORTS` (100) unresolved reports, counted by one bounded range of `reports_account_state` and
-  checked against the Flag's new reports before any is written (per actor, not per server: a server's several actors
-  each have theirs; a server-wide quota is not kept); whether the reported account has a follower on the reporter's
-  server is two probes of at most `FOLLOWER_PROBE` (1,000) rows each (its followers, the server's accounts), so a
-  private status of an account with more followers, on a server with more stored accounts, none of them in either
-  window, is not attached (accepted). The admin's list filtered by reporter and reported account reads
-  `reports_pair_state` (no residual, however many others report the account); every report (`resolved` and `unresolved`
-  both true) reads the two states' ranges of the filter's index, each cut at the limit and merged by id, so at most 2 ×
-  limit index entries and 5 × limit + 1 rows (1,001 at the cap of 200) however many reports lie around them
-  (`test/admin-reports.test.ts` ("every report reads two ranges")); and a local suspension's reach reads the account's
-  reporters a round of `REPORTER_ROUND` (250) at a time, a seek and an account read each, resumed by account id
-  (`test/inbox-flag.test.ts`, `test/policy-bounds.test.ts`, `test/admin-suspension.test.ts` ("the account's
-  reporters")).
-  _Enforced (main)_ for trends (MD-5): the round reads the newest 4,000 public originals from yesterday 00:00 UTC, at
-  most 100 hashtag rows of each and 8,000 in all, cut raw before any rule (materialized), returns at most 1,600 hashtag
-  groups (each takes 5 of the 8,000 rows), keeps the first 400 whose names are well-formed and in their own normalized
-  form, and scores at most 400 + 250 statuses; measured at saturation (100 active suspend blocks, every author on its
-  own eight-label domain with its actor id on another eight-label host (the most a walk reads; 40-label keys read the
-  same on a reduced fixture), 4,000 distinct authors or 40 authors of 100
-  statuses, every candidate quoting another, each review table at 10,000, and a status of 10,000 rejected hashtag rows)
-  and its link part at saturation (below) it reads 1,179,344 rows with distinct authors and 559,348 with repeated ones
-  (its writes' reads included), the same with 10,000 or 1,000,000 older statuses and 0 or 100,000 hidden ones in the
-  window (`test/trends-cost.test.ts`, ceiling 1,250,000). The link part reads the window's public copies and at most
-  4,000 public boosts of them since yesterday 00:00 UTC, 100 of each original, cut raw before any rule (ids and URLs
-  materialized only), groups them by an indexed representative copy, returns at most 1,600 groups (each takes 5 of the
-  8,000 contributions) and keeps the first 400 with a qualifying copy, each chosen among the link's 8 newest public
-  copies; at saturation every window status is a copy, 1,600 groups reach 5 accounts, each link's copies make the
-  check read up to 8 copies (the window's, which fail at the image, then older originals' whose authors' domain was
-  suspended after their cards were recorded, on nine-label domains (walked from their last eight), each failing at the
-  end of its availability walk,
-  then the qualifying one), the copies of each candidate and stored link then read again to choose the one it shows (the
-  first whose texts present as decoded; a link with none is excluded before the pools), all 250 trend rows are stored
-  and listed, every host has 127 labels (126 suffixes walked per review lookup) and the link and publisher review tables
-  hold 10,000 each. Inside SQLite the candidate statement materializes at most
+  work budget")). Measured on a deployed instance (#1211), the Store's CPU for one such page whose first group fills its
+  answer, so that no prefix holds: about 0.3 s (median; 0.5 s at most) at the budget's visits with groups of medium
+  size, and about 0.8 s (1.1 s at most) with every status and sample account at its bounds, where presenting them, not
+  reading, dominates. Accepted ([mastodon-deviations.md](mastodon-deviations.md), "Grouped notifications"): a group of
+  more than 400 counts at most 400; a page whose walk meets more than 2,000 notifications of the groups it found (in
+  practice one group that large) ends with those groups, its Link going on from the last notification read; and a page
+  whose reads would pass its budget holds the groups its last pass admitted as far as those reads hold for a page that
+  ends there (`provenPrefix`; its statuses are matched within the filter text allowance of the requested page,
+  `MAX_FILTER_REQUEST_TEXT`), or else its first group alone, its Link going on from its last group's discovery position.
+  Clearing notifications and dismissing a group hide what they remove from every read at once and delete it in bounded
+  batches: the request records the highest id removed (migration `0023_notification_clears`) and deletes at most 2,000
+  notifications, newest first, and each round of the notification jobs up to 2,000 more, failed batches included
+  (RES-5); every read of an account's notifications starts above its clear, and every read of one group above its
+  dismissal (`keptFloorSql` in `src/domain/audience.ts`), so neither the request, a round nor such a read grows with
+  what is hidden (`test/policy-bounds.test.ts` ("touch a bounded batch"); `test/notification-clears.test.ts`). _Gap:_
+  until the rounds have deleted a dismissed group larger than the request deletes, a walk of all the account's
+  notifications (the lists, the grouped walk, the unread counts) that reaches what is left of it passes over each with a
+  key lookup, as it passes over notifications R15 hides for other reasons (a muted sender's); a clear has no such gap.
+  Context traversal and edit history: _Enforced (main):_ a context reads at most 8,192 replies of the tree (240 for an
+  anonymous viewer), breadth first, before the list rule and the order apply (`CONTEXT_LIMITS` in
+  `src/domain/statuses.ts`), and a status keeps at most `MAX_STATUS_EDITS` (100) versions, each within the status text's
+  bound (RES-1); `test/context-work.test.ts` ("a tree several times wider costs about the same", "a chain twice as deep
+  costs about the same"), `test/statuses.test.ts` ("bounds the edit history at write time"),
+  `test/inbox-statuses-edge.test.ts` ("versions of history: the 101st replaces the newest"). The streaming fan-out reads
+  a window of the journal from its position (64 events, each bound of the journal one seek) and each unit's notification
+  by key, positioned at it, so neither grows with the journal, the recipient's notifications or anyone else's
+  (`test/policy-bounds.test.ts` ("a streamed notification reads its item")). _Enforced (main):_ a streamed status's
+  checks are narrowed to it: home positioned at it reads its author's window alone, the exclusive-list exclusion for
+  that author from the viewer's lists (at most 50), and the viewer's followed hashtags among the status's own by key;
+  the mention reference is one key lookup (`notifications_natural`). They read the same rows however many statuses an
+  author has, however many accounts, exclusive-list members and hashtags the viewer follows, and however many
+  notifications they have; a delete's capture reads, for each listening account, the smaller side: the status's boosts
+  (read once, at most 2,000, each booster checked against the account's follows by key), or past that the account's
+  follows, one key lookup each (`test/policy-bounds.test.ts` ("a streamed status reads its item" and "R32: a delete's
+  capture")). A turn reads a delete's units eight viewers at a time from the position, each page charged to the turn,
+  never the whole capture. _Gap:_ a status with more than 2,000 boosts costs each listening account its follows (at most
+  256 accounts, 212 at the output allowance's derived figure (RES-6), each within the follow limit). _Enforced (main):_
+  a feed's check is the public or the hashtag's timeline positioned at the status, read by the status's key (the
+  hashtag's by the status's row of it); the mention filter reads the status's mentions by its key, each checked by key;
+  an event's feed listeners are the `public*` keys' (one range of `stream_subscriptions_key` a scan) and one seek per
+  hashtag of the status; a tombstone reads the status's hashtags by its key. They read the same rows however many
+  statuses the author, others, the hashtag or the accounts the viewer filters have (`test/policy-bounds.test.ts`
+  ("streamed public and hashtag statuses")). Quotes (R35, VIS-27): a response reads its statuses' quote rows by key in
+  one query and the quoted statuses' in a second, each over the response's ids, and embeds one level only, so a page
+  reads the same rows however many quotes its quoted statuses have and however long the chain they start
+  (`test/policy-bounds.test.ts` ("statuses with quotes are presented from their quote rows")). The quotes list reads one
+  window of the status's accepted quotes from its cursor through the partial index `quotes_accepted` (migration
+  `0036_quotes_list`), at most `limit` + 1: the first `limit` are the window, and the one past them only tells a public
+  page's pager that a candidate lies there (never shown, never a cursor). It applies the rule to the window alone,
+  whatever the count of quotes in any state; when the rule hides the window, the page is empty and its next link moves
+  on by the window, so hidden quotes cost a request one window (`test/policy-bounds.test.ts` ("the quotes list reads a
+  window")). A client that stops at an empty page sees fewer quotes than exist, as on Mastodon (accepted). The stamp
+  endpoint is one Store call, the domain's row and the quote by its id's unique index; a request's cap reads at most 100
+  rows of its actor; a revoke's `Reject`s read at most 100 rows of the quoting author by one seek of
+  `quote_requests_instrument`, whatever other actors' requests name the same instrument; quoters' reach reads the
+  accepted quotes of the status through `quotes_accepted`, as its boosts are read. _Enforced (main)_ for inbound `Flag`s
+  (R34): at most `MAX_FLAG_OBJECTS` (151: the account, 100 statuses and 50 collections) object entries are read, each by
+  key, a local collection by its route; one remote actor may have at most `MAX_UNRESOLVED_REMOTE_REPORTS` (100)
+  unresolved reports, counted by one bounded range of `reports_account_state` and checked against the Flag's new reports
+  before any is written (per actor, not per server: a server's several actors each have theirs; a server-wide quota is
+  not kept); whether the reported account has a follower on the reporter's server is two probes of at most
+  `FOLLOWER_PROBE` (1,000) rows each (its followers, the server's accounts), so a private status of an account with more
+  followers, on a server with more stored accounts, none of them in either window, is not attached (accepted). The
+  admin's list filtered by reporter and reported account reads `reports_pair_state` (no residual, however many others
+  report the account); every report (`resolved` and `unresolved` both true) reads the two states' ranges of the filter's
+  index, each cut at the limit and merged by id, so at most 2 × limit index entries and 5 × limit + 1 rows (1,001 at the
+  cap of 200) however many reports lie around them (`test/admin-reports.test.ts` ("every report reads two ranges")); and
+  a local suspension's reach reads the account's reporters a round of `REPORTER_ROUND` (250) at a time, a seek and an
+  account read each, resumed by account id (`test/inbox-flag.test.ts`, `test/policy-bounds.test.ts`,
+  `test/admin-suspension.test.ts` ("the account's reporters")). _Enforced (main)_ for trends (MD-5): the round reads the
+  newest 4,000 public originals from yesterday 00:00 UTC, at most 100 hashtag rows of each and 8,000 in all, cut raw
+  before any rule (materialized), returns at most 1,600 hashtag groups (each takes 5 of the 8,000 rows), keeps the first
+  400 whose names are well-formed and in their own normalized form, and scores at most 400 + 250 statuses; measured at
+  saturation (100 active suspend blocks, every author on its own eight-label domain with its actor id on another
+  eight-label host (the most a walk reads; 40-label keys read the same on a reduced fixture), 4,000 distinct authors or
+  40 authors of 100 statuses, every candidate quoting another, each review table at 10,000, and a status of 10,000
+  rejected hashtag rows) and its link part at saturation (below) it reads 1,179,344 rows with distinct authors and
+  559,348 with repeated ones (its writes' reads included), the same with 10,000 or 1,000,000 older statuses and 0 or
+  100,000 hidden ones in the window (`test/trends-cost.test.ts`, ceiling 1,250,000). The link part reads the window's
+  public copies and at most 4,000 public boosts of them since yesterday 00:00 UTC, 100 of each original, cut raw before
+  any rule (ids and URLs materialized only), groups them by an indexed representative copy, returns at most 1,600 groups
+  (each takes 5 of the 8,000 contributions) and keeps the first 400 with a qualifying copy, each chosen among the link's
+  8 newest public copies; at saturation every window status is a copy, 1,600 groups reach 5 accounts, each link's copies
+  make the check read up to 8 copies (the window's, which fail at the image, then older originals' whose authors' domain
+  was suspended after their cards were recorded, on nine-label domains (walked from their last eight), each failing at
+  the end of its availability walk, then the qualifying one), the copies of each candidate and stored link then read
+  again to choose the one it shows (the first whose texts present as decoded; a link with none is excluded before the
+  pools), all 250 trend rows are stored and listed, every host has 127 labels (126 suffixes walked per review lookup)
+  and the link and publisher review tables hold 10,000 each. Inside SQLite the candidate statement materializes at most
   4,000 window ids (`w`), 4,000 copies of an id and their representative id (`o`, counted with a 2,048-byte URL each),
   4,000 rows of three ids (`ob`) and 1,600 groups of a URL, two counts and an id (`q`); its GROUP BY sorter holds at
   most 8,000 rows of two ids and a 24-byte time, its two count(DISTINCT) B-trees 8,000 ids each, and its final ORDER BY
   1,600 URLs with two counts. Counted as ephemeral records (a 9-byte header field per value and 64 bytes a record)
   doubled for page slack, all live at once, that is 39,406,256 bytes, and a link's history statement 1,203,600, each
   within a budget of 64 MiB, half of a Durable Object's memory (`test/trend-links-round.test.ts` ("SQLite’s working
-  memory")); no raw time is materialized (`test/trend-links-round.test.ts` ("imported timestamps")). workerd's
-  SQLite reports no memory high-water, so these bounds are derived, not measured. The Store isolate's peak while the
-  link part runs is derived by phase against half of its 128 MB, the memory model's figure: while the candidates are
-  read, 59,812,006 bytes (the hashtag and status parts' rows and the candidates with 25% headroom, the statement's
-  SQLite peak and 8 MB for other live Store work); while the shown copies are chosen, the links scored and written,
-  57,942,827 bytes (every row the round may read, its RowMeter cap, with 25% headroom, the candidates' and shown
-  languages' maps, the scored rows, one link's copies being judged, the writes' JSON and the same 8 MB);
-  `test/trend-links-round.test.ts` ("the Store’s memory while the round scores links"). The round keeps only each
-  shown copy's language, the copies' rows dropped once the choice is made.
-  `GET /api/v1/trends/tags` reads 64,108 rows for 20 hashtags with 201 or 10,000 public statuses each, half of
-  them by unavailable authors, on the same kind of accounts and full review tables (`test/trends-maxima.test.ts`).
-  `GET /api/v1/trends/links` reads 772,980 rows for a page of 20 links at their history caps (200 public copies of
-  the 7 days each, 20 public boosts of each copy), and the same past them, over a full trend table (250 listed links,
-  each allowance walking 126 suffixes) with every author and booster available, on its own eight-label domain (the most
-  a walk reads; 40-label keys read the same on a reduced fixture) under
-  100 active suspend blocks that cover none, so every availability walks both keys to the end (643,540 with half of
-  them deleted; `test/trends-maxima.test.ts`, ceiling 800,000). `GET /api/v1/timelines/link` reads 3,137 rows before
-  presentation (the token, the trends setting, the gate, the window and the rule over it) for a page of 40 from a
-  window of 120 public copies, the same with 10,000 older public copies and 10,000 newer unlisted ones, and for a window
-  the rule rejects whole, and 3,257 when every author of the window has moved (the target sought by key for each
-  candidate: one the presenter shows rejects the window whole, one past `DOMAIN_BYTES` lets its posts through), for a
-  viewer with blocks, mutes and domain blocks, a link whose allowance walks 126
-  suffixes among 10,000 publisher reviews, and authors on eight-label domains under 100 active suspend blocks (the same
-  with authors' keys of 40 labels)
+  memory")); no raw time is materialized (`test/trend-links-round.test.ts` ("imported timestamps")). workerd's SQLite
+  reports no memory high-water, so these bounds are derived, not measured. The Store isolate's peak while the link part
+  runs is derived by phase against half of its 128 MB, the memory model's figure: while the candidates are read,
+  59,812,006 bytes (the hashtag and status parts' rows and the candidates with 25% headroom, the statement's SQLite peak
+  and 8 MB for other live Store work); while the shown copies are chosen, the links scored and written, 57,942,827 bytes
+  (every row the round may read, its RowMeter cap, with 25% headroom, the candidates' and shown languages' maps, the
+  scored rows, one link's copies being judged, the writes' JSON and the same 8 MB); `test/trend-links-round.test.ts`
+  ("the Store’s memory while the round scores links"). The round keeps only each shown copy's language, the copies' rows
+  dropped once the choice is made. `GET /api/v1/trends/tags` reads 64,108 rows for 20 hashtags with 201 or 10,000 public
+  statuses each, half of them by unavailable authors, on the same kind of accounts and full review tables
+  (`test/trends-maxima.test.ts`). `GET /api/v1/trends/links` reads 772,980 rows for a page of 20 links at their history
+  caps (200 public copies of the 7 days each, 20 public boosts of each copy), and the same past them, over a full trend
+  table (250 listed links, each allowance walking 126 suffixes) with every author and booster available, on its own
+  eight-label domain (the most a walk reads; 40-label keys read the same on a reduced fixture) under 100 active suspend
+  blocks that cover none, so every availability walks both keys to the end (643,540 with half of them deleted;
+  `test/trends-maxima.test.ts`, ceiling 800,000). `GET /api/v1/timelines/link` reads 3,137 rows before presentation (the
+  token, the trends setting, the gate, the window and the rule over it) for a page of 40 from a window of 120 public
+  copies, the same with 10,000 older public copies and 10,000 newer unlisted ones, and for a window the rule rejects
+  whole, and 3,257 when every author of the window has moved (the target sought by key for each candidate: one the
+  presenter shows rejects the window whole, one past `DOMAIN_BYTES` lets its posts through), for a viewer with blocks,
+  mutes and domain blocks, a link whose allowance walks 126 suffixes among 10,000 publisher reviews, and authors on
+  eight-label domains under 100 active suspend blocks (the same with authors' keys of 40 labels)
   (`test/link-timeline.test.ts`, ceiling 3,500). The figure excludes presentation, which is bounded as for the other
   timelines. Each plan is of the production statement as it runs, with statistics taken before the data grew. Review
-  lookups are key
-  seeks; `coveredSql` uses `CROSS JOIN` to keep instance-block matches as domain seeks even with stale statistics.
-  _Enforced (main)_ for reads from bounded inputs: the presenter's status graph, R, its authors, polls, votes, media
-  and filter rules, the visibility rule's account lookups, status and account search candidates, relationship and
-  account batches, the presented accounts and their local rows (by id, by ids and by a profile page's username), the
-  account lists' windows (a follow by its rowid in a correlated lookup), mention resolution, media attachment, inbound
-  addressing and lane promotion drive key seeks from their inputs (`CROSS JOIN`, `INDEXED BY` on the inner side), so
-  statistics older than the Store's growth, even taken with one account and one poll, cannot turn them into scans.
-  Each witness plans the production statement on a Store grown after `ANALYZE` and checks the seek and flat rows read
-  (`test/status-rows.test.ts`, `test/filters.test.ts`, `test/search-edge.test.ts`, `test/account-relations.test.ts`,
-  `test/account-presenter-reads.test.ts`, `test/web-profile-tabs.test.ts`, `test/statuses.test.ts`,
-  `test/inbox-statuses.test.ts`, `test/deliveries.test.ts`). So do context and conversation reads, remote featured-tag
-  counts, tag history, login, outbound reach (the status, its parent, quoters and followers), the send-time check, the
-  personal-inbox fallback, receipts, inbound Flag objects and follow-answer discovery (`test/context-work.test.ts`,
-  `test/conversations.test.ts`, `test/featured-tags.test.ts`, `test/tags.test.ts`, `test/oauth.test.ts`,
-  `test/delivery-send-check.test.ts`, `test/inbox-flag.test.ts`, `test/follow-answers.test.ts`). The sweep of expired
-  retractions deletes one row a statement, the oldest by the walk of `inbound_retractions_expires`, by its whole key,
-  so it reads at most 2 · `SWEEP_BATCH` rows a sweep however many rows share an expiry or an actor (`sweep` in
-  `src/domain/inbox.ts`; `test/retraction-reads.test.ts` ("reads 2 rows a deleted row with …")). An inbound `Accept`
-  or `Reject` whose Follow names no follower finds our follow by its id as the smallest id among one `follows_pair`
-  point lookup per local account, each a scalar subquery, then reads that follow by its key: at most 2L + 1 rows for L
-  local accounts, whatever else `follows` holds, under any statistics a real `ANALYZE` takes; the `Accept`, whether its
-  follow was found by the id or by the pair, then adds its one edge to the follower's `following_count`, reading one
-  row, instead of recounting the follower's follows (`test/inbox-accept-reads.test.ts` ("an Accept under stale
-  statistics (RES-7)"), `test/relationship-edge-plans.test.ts` ("an Accept's follow by its id alone, beside main's")).
-  The followers' and
-  poll voters' readers, whole and staged, judge each inbox in their projection alone (`reachInboxSql`): beside main's
-  statements they return main's targets by main's plans, reading no more rows than main's (the staged pages as many),
-  linear in the signer's own followers or voters as main's are and flat as other accounts' grow, under singleton
-  statistics and after `ANALYZE` (`test/reach-inbox-plans.test.ts`). The presented
+  lookups are key seeks; `coveredSql` uses `CROSS JOIN` to keep instance-block matches as domain seeks even with stale
+  statistics. _Enforced (main)_ for reads from bounded inputs: the presenter's status graph, R, its authors, polls,
+  votes, media and filter rules, the visibility rule's account lookups, status and account search candidates,
+  relationship and account batches, the presented accounts and their local rows (by id, by ids and by a profile page's
+  username), the account lists' windows (a follow by its rowid in a correlated lookup), mention resolution, media
+  attachment, inbound addressing and lane promotion drive key seeks from their inputs (`CROSS JOIN`, `INDEXED BY` on the
+  inner side), so statistics older than the Store's growth, even taken with one account and one poll, cannot turn them
+  into scans. Each witness plans the production statement on a Store grown after `ANALYZE` and checks the seek and flat
+  rows read (`test/status-rows.test.ts`, `test/filters.test.ts`, `test/search-edge.test.ts`,
+  `test/account-relations.test.ts`, `test/account-presenter-reads.test.ts`, `test/web-profile-tabs.test.ts`,
+  `test/statuses.test.ts`, `test/inbox-statuses.test.ts`, `test/deliveries.test.ts`). So do context and conversation
+  reads, remote featured-tag counts, tag history, login, outbound reach (the status, its parent, quoters and followers),
+  the send-time check, the personal-inbox fallback, receipts, inbound Flag objects and follow-answer discovery
+  (`test/context-work.test.ts`, `test/conversations.test.ts`, `test/featured-tags.test.ts`, `test/tags.test.ts`,
+  `test/oauth.test.ts`, `test/delivery-send-check.test.ts`, `test/inbox-flag.test.ts`, `test/follow-answers.test.ts`).
+  The sweep of expired retractions deletes one row a statement, the oldest by the walk of `inbound_retractions_expires`,
+  by its whole key, so it reads at most 2 · `SWEEP_BATCH` rows a sweep however many rows share an expiry or an actor
+  (`sweep` in `src/domain/inbox.ts`; `test/retraction-reads.test.ts` ("reads 2 rows a deleted row with …")). An inbound
+  `Accept` or `Reject` whose Follow names no follower finds our follow by its id as the smallest id among one
+  `follows_pair` point lookup per local account, each a scalar subquery, then reads that follow by its key: at most 2L +
+  1 rows for L local accounts, whatever else `follows` holds, under any statistics a real `ANALYZE` takes; the `Accept`,
+  whether its follow was found by the id or by the pair, then adds its one edge to the follower's `following_count`,
+  reading one row, instead of recounting the follower's follows (`test/inbox-accept-reads.test.ts` ("an Accept under
+  stale statistics (RES-7)"), `test/relationship-edge-plans.test.ts` ("an Accept's follow by its id alone, beside
+  main's")). The followers' and poll voters' readers, whole and staged, judge each inbox in their projection alone
+  (`reachInboxSql`): beside main's statements they return main's targets by main's plans, reading no more rows than
+  main's (the staged pages as many), linear in the signer's own followers or voters as main's are and flat as other
+  accounts' grow, under singleton statistics and after `ANALYZE` (`test/reach-inbox-plans.test.ts`). The presented
   accounts' witnesses grow accounts, local_accounts and follows (the profile tabs' also statuses and the condition
   walk's tables) and check the access paths to those three: `a` and `l` by key, a follow by its rowid, no scan of any;
   not the status, field and cache tables the presenter also reads. The `a INDEXED BY` of the owned lists' window
   (`windowAccountIds`) and of the follow lists' window join changes no plan, so no witness fails without it. The
   credential account's `follow_requests_count` reads a window of `readWindow(FOLLOW_REQUESTS_COUNT)` (120) of the
-  account's newest pending requests by `follows_target`, then judges each requester (R1: its row, its local row and
-  its domain coverage by key) outside the window, so its read stays flat however many requests are stored
+  account's newest pending requests by `follows_target`, then judges each requester (R1: its row, its local row and its
+  domain coverage by key) outside the window, so its read stays flat however many requests are stored
   (`test/account-presenter-reads.test.ts` ("reads a window of the viewer's newest requests, flat past its cap, each
-  requester's coverage walked to its end"), ceiling 3,722 rows). Bounded
-  writes seek their targets too: a write of an INTEGER PRIMARY KEY table runs one statement per row its bounded
-  selection returns (`src/db/by-ids.ts`), a text-keyed target names its key index, and an OR of two columns is two
-  probes, each through
-  its own index. An account's moved-to accounts are read by key from the chunk's ids, a document's `movedTo` is
-  resolved through the actor id's index and the move written by the source's key, and a purge clears and checks the
-  moves to its account through `accounts_moved_to` (`test/account-moved.test.ts` ("query plans of moves"),
-  `test/status-rows.test.ts` ("reads statuses, media, votes and filters by key")). A purge, the stale-vote sweep, the
-  domain job's clearing walk and a suspension's report resolution are planned this way (`test/purge-plans.test.ts`,
-  `test/moderation-plans.test.ts`, `test/domain-job.test.ts`), each purge batch within `PURGE_BATCH` (RES-6).
-  The instance activity reads each of its 12 windows by key: the two sums by `activity_counts`' key, at most 7 rows
-  each, and at most `ACTIVITY_LOGIN_ROWS` (700) raw login rows by `activity_logins`' key before counting distinct
-  accounts, so a window reads at most 716 rows and the request that makes the day's answer 8,592, whatever the accounts
-  or the days stored. That request comes once a UTC day, and again after the setting or the publication state changes;
-  during a dump's freeze, when the answer cannot be kept, every request that finds none kept makes it. The others read
-  the one kept row (`test/instance-activity.test.ts` ("reads each window by key within 716 rows at the worst case, with
-  stale statistics")).
-  A forward's reads are pinned (`test/forward-delete.test.ts` ("plans no scan of a large table")): the kept
-  local boosts of the original by `statuses_account_reblogs_kept` from each local account, its live local quotes from
-  one window of `quotes_local_live` (`MAX_FORWARD_QUOTES` + 1 raw candidates, no received or withdrawn quote among them,
-  each candidate's status and owner by key outside the window), the job's intents by key from its `bound`, a
-  reference by key, a quoting status's own quote row by key at its deletion's barrier, and the oldest retraction still
-  staging of a pair by `outbound_activities_object`; 10,000 received and 10,000 withdrawn local quotes of the original
-  add no read.
-  _Enforced (main)_ for annual reports (R44): `state` and `generate` for the campaign year without a report read the
-  owner's year through statements that pin `statuses_account`, `follows_target`, the primary key of `status_tags` and
-  the polls index (`INDEXED BY`, `CROSS JOIN`), each inner stage a `LIMIT` subquery and every residual outside it
+  requester's coverage walked to its end"), ceiling 3,722 rows). Bounded writes seek their targets too: a write of an
+  INTEGER PRIMARY KEY table runs one statement per row its bounded selection returns (`src/db/by-ids.ts`), a text-keyed
+  target names its key index, and an OR of two columns is two probes, each through its own index. An account's moved-to
+  accounts are read by key from the chunk's ids, a document's `movedTo` is resolved through the actor id's index and the
+  move written by the source's key, and a purge clears and checks the moves to its account through `accounts_moved_to`
+  (`test/account-moved.test.ts` ("query plans of moves"), `test/status-rows.test.ts` ("reads statuses, media, votes and
+  filters by key")). A purge, the stale-vote sweep, the domain job's clearing walk and a suspension's report resolution
+  are planned this way (`test/purge-plans.test.ts`, `test/moderation-plans.test.ts`, `test/domain-job.test.ts`), each
+  purge batch within `PURGE_BATCH` (RES-6). The instance activity reads each of its 12 windows by key: the two sums by
+  `activity_counts`' key, at most 7 rows each, and at most `ACTIVITY_LOGIN_ROWS` (700) raw login rows by
+  `activity_logins`' key before counting distinct accounts, so a window reads at most 716 rows and the request that
+  makes the day's answer 8,592, whatever the accounts or the days stored. That request comes once a UTC day, and again
+  after the setting or the publication state changes; during a dump's freeze, when the answer cannot be kept, every
+  request that finds none kept makes it. The others read the one kept row (`test/instance-activity.test.ts` ("reads each
+  window by key within 716 rows at the worst case, with stale statistics")). A forward's reads are pinned
+  (`test/forward-delete.test.ts` ("plans no scan of a large table")): the kept local boosts of the original by
+  `statuses_account_reblogs_kept` from each local account, its live local quotes from one window of `quotes_local_live`
+  (`MAX_FORWARD_QUOTES` + 1 raw candidates, no received or withdrawn quote among them, each candidate's status and owner
+  by key outside the window), the job's intents by key from its `bound`, a reference by key, a quoting status's own
+  quote row by key at its deletion's barrier, and the oldest retraction still staging of a pair by
+  `outbound_activities_object`; 10,000 received and 10,000 withdrawn local quotes of the original add no read. _Enforced
+  (main)_ for annual reports (R44): `state` and `generate` for the campaign year without a report read the owner's year
+  through statements that pin `statuses_account`, `follows_target`, the primary key of `status_tags` and the polls index
+  (`INDEXED BY`, `CROSS JOIN`), each inner stage a `LIMIT` subquery and every residual outside it
   (`src/domain/annual-reports.ts`). Four caps bound them, each counted raw to cap + 1 before the rest is read, in cost
   order: `REPORT_YEAR_STATUSES` (200,000) rows of the owner's year range, boosts and withdrawn rows included;
-  `REPORT_FOLLOWERS` (200,000) accepted follows naming the owner; `REPORT_HASHTAG_USES` (200,000) tag rows of the
-  year's rows and `REPORT_HASHTAG_BYTES` (8 MiB) of their names. An account past one gets no report: `state` answers
+  `REPORT_FOLLOWERS` (200,000) accepted follows naming the owner; `REPORT_HASHTAG_USES` (200,000) tag rows of the year's
+  rows and `REPORT_HASHTAG_BYTES` (8 MiB) of their names. An account past one gets no report: `state` answers
   `ineligible`, `generate` writes nothing, and `kopje.annual_reports.capped` is logged (the "Annual reports" entry of
   `docs/mastodon-deviations.md`). Within the caps each statement reads at most its candidates times what each costs (an
   index entry, a table row, a probe), so `state` reads at most 1,200,010 rows and `generate` 2,600,049, derived from the
@@ -6455,20 +6002,20 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   report's key (and the setting, for `generate`), whatever the year holds. The top hashtag's grouping takes in at most
   the tag rows and name bytes the cap counted in the same transaction, a bound enforced at run time; its ordering keeps
   `REPORT_TAG_CANDIDATES` (32) groups, each a hex key of at most twice `TAG_NAME_BYTES` and a count, of which the first
-  name `listedTagName` admits is the report's. No memory ceiling is claimed for the grouping itself: its records'
-  layout and spill are SQLite's internals. `test/annual-report-bounds.test.ts` holds each statement to its derived
-  bound and to at least its slowest path on the all-caps witness (every input at its cap at once, every statement on
-  its slowest path, in three variants of the hashtag ranking), with statistics taken before the data grew and with
-  singleton statistics; it checks each plan, and that growing the keys around the owner's year leaves every read flat
-  and each cap passed alone stops the read there; `test/annual-reports.test.ts` ("at the cap the report is made, one
-  past it it is not, and the reason is logged", "leaves an existing report available past every cap, reading none of
-  the year"). The caps are the largest of 20,000, 50,000, 100,000 and 200,000 for which `state` and then `generate` on
-  that witness, every cap at its value, run within 1,000 ms together; measured with `test/bench/annual-report.bench.ts`
-  (three samples in a Store populated as the migration bench's: 1,000,000 accounts, 3,000,000 follows, 2,000,000
-  statuses with their hashtags; local workerd, a load average of 5 to 9), the medians are 123 ms for `state` and 431 ms
-  for `generate`, 554 ms together, reading 1,180,006 and 2,380,043 rows. These are measurements, not bounds; the
-  enforced bound is the rows-read ceiling. During the campaign an account without a report pays these reads on each
-  `state` call (accepted; Mastodon's are two `EXISTS` queries); they end once the report exists.
+  name `listedTagName` admits is the report's. No memory ceiling is claimed for the grouping itself: its records' layout
+  and spill are SQLite's internals. `test/annual-report-bounds.test.ts` holds each statement to its derived bound and to
+  at least its slowest path on the all-caps witness (every input at its cap at once, every statement on its slowest
+  path, in three variants of the hashtag ranking), with statistics taken before the data grew and with singleton
+  statistics; it checks each plan, and that growing the keys around the owner's year leaves every read flat and each cap
+  passed alone stops the read there; `test/annual-reports.test.ts` ("at the cap the report is made, one past it it is
+  not, and the reason is logged", "leaves an existing report available past every cap, reading none of the year"). The
+  caps are the largest of 20,000, 50,000, 100,000 and 200,000 for which `state` and then `generate` on that witness,
+  every cap at its value, run within 1,000 ms together; measured with `test/bench/annual-report.bench.ts` (three samples
+  in a Store populated as the migration bench's: 1,000,000 accounts, 3,000,000 follows, 2,000,000 statuses with their
+  hashtags; local workerd, a load average of 5 to 9), the medians are 123 ms for `state` and 431 ms for `generate`, 554
+  ms together, reading 1,180,006 and 2,380,043 rows. These are measurements, not bounds; the enforced bound is the
+  rows-read ceiling. During the campaign an account without a report pays these reads on each `state` call (accepted;
+  Mastodon's are two `EXISTS` queries); they end once the report exists.
 
 #### Maxima of presented units (RES-3)
 
@@ -6696,16 +6243,15 @@ a 54-byte blurhash. The witness, a restored row at those caps (params of `1e20`s
 with URLs of backslashes), presents 884,489 bytes from 5 rows.
 
 An announcement's maxima are derived from caps, not from fills: each part's conservative JSON is computed by
-`test/announcement-bounds.test.ts` (`derivedAnnouncementMaxima` in `test/announcement-helpers.ts`) from the stored and
-presented caps of its columns, each at its worst JSON escaping. Mentions: 16 entries of an 18-digit id, a 255-byte
-username (twice, also in `acct`), a 2,048-byte profile URL escaped to two bytes a byte, and a looked-up domain of
-2,040 bytes (107,329). Hashtags: 16 names of 256 three-byte code units with their percent-encoded URLs on a 253-byte
-host (53,761). Emoji: the 12,288-byte presented bound. Reactions: 8 custom emoji of 128-byte shortcodes with two
-512-byte images and a count of `Number.MAX_SAFE_INTEGER` (9,801). Content: the 65,536-byte budget. Keys, id, times and
-flags: 307. One announcement is at most 249,022 bytes (3.0% of 8 MiB), the list at most 3,984,369, a stream payload
-double-encoded at most 498,046, past the hub's 254 KiB, so an announcement at it is skipped on the stream and listed by
-`GET /api/v1/announcements` (`docs/mastodon-deviations.md`, "Streaming."). The fills in
-`test/announcement-bounds.test.ts` and `test/streaming/announcements.test.ts` exercise escaping, IDNA, NFKC expansion
+`test/announcement-bounds.test.ts` from the stored and presented caps of its columns, each at its worst JSON escaping.
+Mentions: 16 entries of an 18-digit id, a 255-byte username (twice, also in `acct`), a 2,048-byte profile URL escaped to
+two bytes a byte, and a looked-up domain of 2,040 bytes (107,329). Hashtags: 16 names of 256 three-byte code units with
+their percent-encoded URLs on a 253-byte host (53,761). Emoji: the 12,288-byte presented bound. Reactions: 8 custom
+emoji of 128-byte shortcodes with two 512-byte images and a count of `Number.MAX_SAFE_INTEGER` (9,801). Content: the
+65,536-byte budget. Keys, id, times and flags: 307. One announcement is at most 249,022 bytes (3.0% of 8 MiB), the list
+at most 3,984,369, a stream payload double-encoded at most 498,046, past the hub's 254 KiB, so an announcement at it is
+skipped on the stream and listed by `GET /api/v1/announcements` (`docs/mastodon-deviations.md`, "Streaming."). The fills
+in `test/announcement-bounds.test.ts` and `test/streaming/announcements.test.ts` exercise escaping, IDNA, NFKC expansion
 and Store RPC/stream delivery within these bounds. The rows the list reads are bounded from per-column maxima
 (`ANNOUNCEMENT_ROW_CAPS` in `src/domain/announcements.ts`, which a RowMeter enforces as they are read): 333,440 bytes
 for the list and its dismissals, held throughout, and 5,493,376 for one presentation's mention, emoji and reaction rows
@@ -7009,9 +6555,8 @@ so the Store isolate's 128 MB holds them together.
 - **DATA-4: backups leave Cloudflare only encrypted.** Dump chunks, R2 originals, media indexes and manifests are
   age-encrypted (typage, `age-encryption`) to the run's pinned recipients before upload; the identity never reaches
   Cloudflare. A media copy counts only for the bucket and recipients it was made under, so a key change re-encrypts
-  everything. _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-crypto.ts`;
-  `test/backup.test.ts` ("writes the dump, the originals the dump references": every body the bucket receives is age
-  ciphertext without plaintext markers; "abandons a run whose recipients changed").
+  everything. _Enforced (main):_ `src/jobs/backup.ts`, `src/platform/backup-crypto.ts`; `test/backup.test.ts` ("writes
+  the dump, the originals the dump references", "abandons a run whose recipients changed") .
 - **DATA-5: logs carry no secrets or content.** Log entries are structured events. They never include request bodies,
   post content, tokens, keys, Access assertions or URLs with credentials. A log entry never includes text that a request
   supplied: errors are logged by class, standard error name and known Store reason, and requests by standard method
@@ -7175,23 +6720,22 @@ so the Store isolate's 128 MB holds them together.
   file or symbolic link is followed or reused. _Enforced (main):_
   `cli/lib/cutover/sql-script.js`, `cli/lib/cutover/legacy-load.js`, `cli/lib/cutover/run.js`;
   `test-node/cutover-safety.test.ts` ("the export grammar", "outputs"), `test-node/cutover-load.test.ts`.
-- **DATA-12: a conversion is verified independently, record by record.** The expected records come from the legacy
-  data by a code path that shares no mapping with the converter (`verify-expect.js`), with audiences from the addressing
+- **DATA-12: a conversion is verified independently, record by record.** The expected records come from the legacy data
+  by a code path that shares no mapping with the converter (`verify-expect.js`), with audiences from the addressing
   captured before the bridge; the actual records come from a Kopje dump, the converted one or one taken from the Store
   after the import (`verify-actual.js`). Records are compared as exact values keyed by AP URIs: content, source, raw,
   edits, attachments, profiles, keys, recipients per status, reply links, remote proxy aliases, the notification
   counter, relationships with their preferences, list policies, settings and client scopes. Missing content, content
   rewritten to the same length, a dropped relationship, a removed or added recipient, a widened visibility, a dropped
   reply link and any count difference FAIL, as does HTML cut by the sanitizer unless accepted. The sanitizer the two
-  sides share is pinned by a hand-written expectation. _Enforced (main):_
-  `test-node/cutover-convert.test.ts` ("the check fails on damage", one tampered dump per kind),
-  `test-node/cutover-safety.test.ts` ("HTML is never cut silently"), `test/cutover-import.test.ts` (the check passes
-  on the Store's own dump after a real import).
+  sides share is pinned by a hand-written expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the
+  check fails on damage") , `test-node/cutover-safety.test.ts` ("HTML is never cut silently"),
+  `test/cutover-import.test.ts` .
 - **DATA-13: conversion reports carry aggregates only, on failure too.** What the commands print and the manifest holds
   are counts, fixed codes and messages, SHA-256 digests and table checksums; never rows, keys, emails, URIs, the domain
   (only its digest) or KEK values, which the CLI also redacts. An untrusted name (a table, an object type) appears only
   as a digest prefix, and a parser or database error only as its class. _Enforced (main):_
-  `test-node/cutover-safety.test.ts` ("failure reports carry codes, counts and digests only", through the real CLI),
+  `test-node/cutover-safety.test.ts` ("failure reports carry codes, counts and digests only") ,
   `test-node/cutover-convert.test.ts` ("runs from the real CLI under Node").
 - **DATA-16: cutover fingerprints and preflight reports are aggregate or configuration only.** A fingerprint holds,
   per table of an export, the row count and a SHA-256 over its rows' hashes, plus the notification counter;
@@ -7239,20 +6783,19 @@ so the Store isolate's 128 MB holds them together.
   which receivers relaying them would otherwise refuse under the new key. Until the rewrap has run, a DELETE of a
   public or unlisted status by an account whose key is under the previous KEK answers 503 (the procedure's
   `MAINTENANCE=readonly` refuses it first).
-- **DATA-15: the cutover never widens an audience.** A converted status is visible to exactly whom legacy Wildebeest
-  let read it (its `isVisible`), from the object's own `to`/`cc` and
-  its stored author's followers collection as exported, never from values a bridge migration filled in or rewrote (0002
-  and 0016 for outbox addressing, 0021 for the author). Addresses follow legacy's `getApId`, the author's followers
-  value is compared as legacy spells it (stopping where a normalized comparison would decide otherwise), and an address
-  legacy could not read stops the conversion. A direct status's recipients are exactly the known accounts in its `to`; a
-  followers-only status gets no recipient rows, so only an accepted follow, checked when it is read, grants access, as
-  in legacy; a Mention tag or `cc` entry outside these sets is no recipient (counted, kept in `raw`). A non-public
-  status whose author a bridge migration changed, conflicting outbox addressing, and a boost with no exported audience
-  stop the conversion instead of being guessed. Legacy `/ap/o/<uuid>` aliases answer only for what VIS-4 serves: a
-  remote proxy moves to a public original, an image shows with a servable status. _Enforced (main):_
-  `cli/lib/cutover/convert.js`, `getLegacyObject` in `src/domain/activities.ts`, `src/federation/routes.ts`;
-  `test-node/cutover-audience.test.ts` ("the audience never widens", "legacy address semantics (getApId), pinned by
-  hand"), `test-node/cutover-convert.test.ts` (recipient, author and visibility tampering, boosts included),
+- **DATA-15: the cutover never widens an audience.** A converted status is visible to exactly whom legacy Wildebeest let
+  read it (its `isVisible`), from the object's own `to`/`cc` and its stored author's followers collection as exported,
+  never from values a bridge migration filled in or rewrote (0002 and 0016 for outbox addressing, 0021 for the author).
+  Addresses follow legacy's `getApId`, the author's followers value is compared as legacy spells it (stopping where a
+  normalized comparison would decide otherwise), and an address legacy could not read stops the conversion. A direct
+  status's recipients are exactly the known accounts in its `to`; a followers-only status gets no recipient rows, so
+  only an accepted follow, checked when it is read, grants access, as in legacy; a Mention tag or `cc` entry outside
+  these sets is no recipient (counted, kept in `raw`). A non-public status whose author a bridge migration changed,
+  conflicting outbox addressing, and a boost with no exported audience stop the conversion instead of being guessed.
+  Legacy `/ap/o/<uuid>` aliases answer only for what VIS-4 serves: a remote proxy moves to a public original, an image
+  shows with a servable status. _Enforced (main):_ `cli/lib/cutover/convert.js`, `getLegacyObject` in
+  `src/domain/activities.ts`, `src/federation/routes.ts`; `test-node/cutover-audience.test.ts` ("the audience never
+  widens", "legacy address semantics (getApId), pinned by hand"), `test-node/cutover-convert.test.ts` ,
   `test/cutover-import.test.ts` ("lets a follow, checked when read, decide who reads a migrated followers-only status",
   "keeps legacy /ap/o aliases without showing more than their status").
 
@@ -7332,19 +6875,15 @@ so the Store isolate's 128 MB holds them together.
   "backup retention", "backup during an upgrade").
 
 - **OPS-4: cutover never writes the source and never goes back.** The legacy source stays read-only: every tool reads
-  files, and every route-changing step is an operator action in the runbook (`docs/cutover-runbook.md`). A write
-  barrier closes every writer of the legacy D1 before the final export (workflows and jobs, preview deployments and
-  their binding, deployment URLs, the production routes, the legacy consumer after its drain); the preflight lists the
-  writers it can see. On top of the barrier, two exports taken apart must have equal fingerprints, every row hashed
-  whole and bound to its key, `sqlite_sequence` included, and again before publication; the conversion manifest must
-  match the fingerprinted export's counts and notification counter; publication requires the independent per-row
-  verification (DATA-12) on the converted dump and on the Store's own dump. After publication, recovery uses the
-  Store, PITR and backups. _Enforced (main):_ `cli/lib/cutover/fingerprint.js`,
-  `cli/lib/cutover/preflight.js`, `docs/cutover-runbook.md`; `test-node/cutover-fingerprint.test.ts` (an insert, a
-  delete, a short value changed at the same length, values swapped between rows, two characters swapped inside a long
-  value, emptied content and a moved notification counter all FAIL; a missing counter, an incomplete manifest and
-  other counts are refused; an export with the notifications table but no sqlite_sequence is refused even when the
-  table is empty; a manifest with a missing or an extra table key fails). Gap: closing writers outside the Pages project
+  files, and every route-changing step is an operator action in the runbook (`docs/cutover-runbook.md`). A write barrier
+  closes every writer of the legacy D1 before the final export (workflows and jobs, preview deployments and their
+  binding, deployment URLs, the production routes, the legacy consumer after its drain); the preflight lists the writers
+  it can see. On top of the barrier, two exports taken apart must have equal fingerprints, every row hashed whole and
+  bound to its key, `sqlite_sequence` included, and again before publication; the conversion manifest must match the
+  fingerprinted export's counts and notification counter; publication requires the independent per-row verification
+  (DATA-12) on the converted dump and on the Store's own dump. After publication, recovery uses the Store, PITR and
+  backups. _Enforced (main):_ `cli/lib/cutover/fingerprint.js`, `cli/lib/cutover/preflight.js`,
+  `docs/cutover-runbook.md`; `test-node/cutover-fingerprint.test.ts` . Gap: closing writers outside the Pages project
   and reconciling the legacy DLQ are go/no-go checks the operator makes; the tools cannot see them.
 - **OPS-6: the maintenance worker accepts no write but the spool.** The cutover's Pages `_worker.js` answers actor and
   WebFinger GETs from its snapshot and spools every inbox POST (shared and personal) to Kopje's Queue through Kopje's
@@ -7353,32 +6892,27 @@ so the Store isolate's 128 MB holds them together.
   after the Queue accepted the message, 503 when it cannot spool. Every other request, any method, is 503 with
   `Retry-After`. It reads no legacy binding and imports no runtime module, so it runs on the legacy project's
   compatibility settings. The spooled request keeps its URL, headers and body as received and the time it arrived, so
-  Kopje's replay verifies the signature against that time (OPS-1). _Enforced (main):_
-  `src/maintenance.ts`, `scripts/build-maintenance.mjs`; `test/maintenance-worker.test.ts` ("refuses every other
-  write with 503 and touches no legacy binding", "refuses before spooling what Kopje refuses", "answers 503 rather than
-  202 when it cannot spool", "spools a signed Follow … and Kopje replays it" with the replaying clock a day later,
-  "a request altered in the spool is refused on replay", the generated file itself),
-  `test-node/cutover-maintenance.test.ts` (the bundle imports no runtime module and exports its handler only),
-  `test-node/maintenance-legacy-runtime.test.ts` (the generated file on the legacy compatibility date and flags,
-  through a real Queue). Admission: only requests with an HTTP signature naming an https key are spooled (401
-  otherwise), within an optional per-IP rate limit (429) and a backlog budget read from the Queue's metrics (503),
-  which fails closed when the backlog cannot be read; Kopje's own maintenance spool applies the same budget.
-  `test/maintenance-worker.test.ts` ("the spool admits only signed requests, within its budget", "admission fails
-  closed when the backlog cannot be read").
+  Kopje's replay verifies the signature against that time (OPS-1). _Enforced (main):_ `src/maintenance.ts`,
+  `scripts/build-maintenance.mjs`; `test/maintenance-worker.test.ts` ("refuses every other write with 503 and touches no
+  legacy binding", "refuses before spooling what Kopje refuses", "answers 503 rather than 202 when it cannot spool",
+  "spools a signed Follow … and Kopje replays it", "a request altered in the spool is refused on replay") ,
+  `test-node/cutover-maintenance.test.ts` , `test-node/maintenance-legacy-runtime.test.ts` . Admission: only requests
+  with an HTTP signature naming an https key are spooled (401 otherwise), within an optional per-IP rate limit (429) and
+  a backlog budget read from the Queue's metrics (503), which fails closed when the backlog cannot be read; Kopje's own
+  maintenance spool applies the same budget. `test/maintenance-worker.test.ts` ("the spool admits only signed requests,
+  within its budget", "admission fails closed when the backlog cannot be read").
 - **OPS-7: the maintenance snapshot serves only the real keys.** The snapshot is rendered from the converted legacy
   export by Kopje's own Store query and Fedify dispatchers, keyed as Kopje keys its snapshots, and served by Kopje's
   snapshot rule; `maintenance-worker` refuses unless one KEK unwraps every local key and verifies against its public key
   (DATA-14), and every actor document publishes exactly its legacy public key, under `<actor>#main-key`, owned by that
-  actor, at that actor's path, for every local actor. The snapshot holds no private key, no email and no instance
-  actor (its key does not exist before the import; `/actor` and its WebFinger by URI or handle are 503,
-  `src/maintenance.ts`). _Enforced (main):_ `src/maintenance-render.ts`, `cli/lib/cutover/maintenance.js`;
-  `test/maintenance-worker.test.ts` ("serves byte for byte what the Store serves after the import, keys included",
-  "answers anything it cannot tell exactly with 503"), `test-node/cutover-maintenance.test.ts` ("refuses a
-  snapshot with …": another public key, key id, owner or actor at the path; "leaves a local actor out", mixed KEKs,
-  another domain, "the snapshot is fresh when it is deployed": a profile changed or keys swapped make
-  `maintenance-worker-check` say stale).
-- **OPS-8: nothing an import brought is written or delivered before publication, and a cutover is reset only
-  before it.** A verified import leaves the Store unpublished; the kernel gate then refuses every write operation, as in
+  actor, at that actor's path, for every local actor. The snapshot holds no private key, no email and no instance actor
+  (its key does not exist before the import; `/actor` and its WebFinger by URI or handle are 503, `src/maintenance.ts`).
+  _Enforced (main):_ `src/maintenance-render.ts`, `cli/lib/cutover/maintenance.js`; `test/maintenance-worker.test.ts`
+  ("serves byte for byte what the Store serves after the import, keys included", "answers anything it cannot tell
+  exactly with 503"), `test-node/cutover-maintenance.test.ts` ("refuses a snapshot with …", "leaves a local actor out",
+  "the snapshot is fresh when it is deployed") .
+- **OPS-8: nothing an import brought is written or delivered before publication, and a cutover is reset only before
+  it.** A verified import leaves the Store unpublished; the kernel gate then refuses every write operation, as in
   readonly, whatever the env `MAINTENANCE` says: replayed inbox requests stay in the Queue, deliveries and jobs wait,
   HTTP writes get 503 (no federation side effects). An inbound request, live or replayed, is checked against the Store's
   write admission before any loader is made or anything fetched, so nothing is signed with an imported key, and it is
@@ -7390,42 +6924,36 @@ so the Store isolate's 128 MB holds them together.
   are reads, admitted in readonly, so the remaining addresses go on within the request's budget and the write answers
   503; when a Store call is refused (the instance key's creation, or `full` maintenance; reading an actor loads no
   JSON-LD context, so it makes no context-cache write) the address being resolved may finish its requests, and no later
-  address starts (`test/mention-resolution-races.test.ts`; `test/mention-resolution.test.ts` ("stops at a Store
-  refusal of the first address's actor read")). The scheduled backup's runner lease is refused in
-  its transaction, so cron makes no S3 call and takes no dump freeze (an operator's rescue dump still works). Reads and
-  sessions pass, so imported data can be read and the owner can sign in for the checks before publication. `publish` (an
-  Access admin, or `IMPORT_TOKEN` while the Store has no
-  usable admin access, so a restore without Access completes) clears that state and sets the published mark in one
-  transaction, which also records the `Update(Person)` of each local profile a cutover conversion changed (the
-  `profile_updates` row, at most 100 distinct ids, deleted with it, so a repeated publish records none;
+  address starts (`test/mention-resolution-races.test.ts`; `test/mention-resolution.test.ts` ("stops at a Store refusal
+  of the first address's actor read")). The scheduled backup's runner lease is refused in its transaction, so cron makes
+  no S3 call and takes no dump freeze (an operator's rescue dump still works). Reads and sessions pass, so imported data
+  can be read and the owner can sign in for the checks before publication. `publish` (an Access admin, or `IMPORT_TOKEN`
+  while the Store has no usable admin access, so a restore without Access completes) clears that state and sets the
+  published mark in one transaction, which also records the `Update(Person)` of each local profile a cutover conversion
+  changed (the `profile_updates` row, at most 100 distinct ids, deleted with it, so a repeated publish records none;
   `test/cutover-profile-updates.test.ts`); it is refused while a dump holds its freeze, while a drain holds its lease or
   the journal holds requests, and on a Store that never had a verified import, and an import never begins into a
-  published Store, so the two marks never coexist. `cutover reset` takes such a
-  Store back to empty through the bounded import reset, keeping its configuration: only an Access admin, only under env
-  `MAINTENANCE=full`, only while unpublished (never while the published mark exists, whatever else is set, never for a
-  Store that had no import), never during
-  an import or a dump, never while the journal holds requests; once published every rollback command is refused.
+  published Store, so the two marks never coexist. `cutover reset` takes such a Store back to empty through the bounded
+  import reset, keeping its configuration: only an Access admin, only under env `MAINTENANCE=full`, only while
+  unpublished (never while the published mark exists, whatever else is set, never for a Store that had no import), never
+  during an import or a dump, never while the journal holds requests; once published every rollback command is refused.
   One exemption, by its own operation kind (`media-rebuild` in `src/platform/store-kernel.ts`): the media rebuild's
   writes, its lease, the instance's Images transformation counter and the `meta` sizes of the row it rebuilds, pass
   readonly maintenance and an unpublished import, so the images are served at publication. They federate nothing and
   enqueue nothing, a cutover reset removes them with the rest, an import or a dump in progress still refuses them, and
-  each checks the Access admin again in its transaction (the import token and sessions are refused). The rebuild
-  writes only in those states (after a 20-minute settle for maintenance, MEDIA-2) and under its lease, which the Store
-  takes, renews and checks at its own clock, whatever time a request carries; while the lease is live the Store
-  refuses to begin or reset an import, reset a cutover, publish or leave maintenance (`rebuild-in-progress`), and every
-  media-deleting write, so the rows cannot change under a call. `test/media-rebuild.test.ts` ("admits only the
-  rebuild", "rebuilds in a Store that is unpublished or in readonly maintenance, where other writes stay refused", "is
-  refused while a dump holds the Store", "is for the Access admin only", "has the Store check the admin again", "keeps
-  the lease until it expires", "keeps its lease by the Store clock", "fences imports, resets and publication while the
-  lease is held").
-  _Enforced (main):_ `src/platform/store-flags.ts` (`admitFlags`),
-  `src/platform/store-admin.ts` (`publish`, `importBegin`, `cutoverReset`), `inboxGate` (`processInbox` in
-  `src/federation/inbox.ts`, `executeProbing` in `src/platform/store-kernel.ts`), `backupClaim` in `src/store.ts`,
-  `src/app/admin.ts`; `test/cutover-rollback.test.ts` ("the cutover reset after a completed import": publish without an
-  import, import into a published Store, both marks at once; "an import stays readonly until it is published": queue
-  replay and deliveries refused with `MAINTENANCE=off`, no fetch and no retry for a live or replayed request,
-  publication letting them through, a restore without Access, a Store without an import untouched; "a rollback in
-  progress blocks publication"), `test/backup.test.ts` ("starts nothing while a verified import is unpublished").
+  each checks the Access admin again in its transaction (the import token and sessions are refused). The rebuild writes
+  only in those states (after a 20-minute settle for maintenance, MEDIA-2) and under its lease, which the Store takes,
+  renews and checks at its own clock, whatever time a request carries; while the lease is live the Store refuses to
+  begin or reset an import, reset a cutover, publish or leave maintenance (`rebuild-in-progress`), and every
+  media-deleting write, so the rows cannot change under a call. `test/media-rebuild.test.ts` ("admits only the rebuild",
+  "rebuilds in a Store that is unpublished or in readonly maintenance, where other writes stay refused", "is refused
+  while a dump holds the Store", "is for the Access admin only", "has the Store check the admin again", "keeps the lease
+  until it expires", "keeps its lease by the Store clock", "fences imports, resets and publication while the lease is
+  held"). _Enforced (main):_ `src/platform/store-flags.ts` (`admitFlags`), `src/platform/store-admin.ts` (`publish`,
+  `importBegin`, `cutoverReset`), `inboxGate` (`processInbox` in `src/federation/inbox.ts`, `executeProbing` in
+  `src/platform/store-kernel.ts`), `backupClaim` in `src/store.ts`, `src/app/admin.ts`; `test/cutover-rollback.test.ts`
+  ("the cutover reset after a completed import", "an import stays readonly until it is published", "a rollback in
+  progress blocks publication") , `test/backup.test.ts` ("starts nothing while a verified import is unpublished").
 - **OPS-9: a rollback hands every spooled request to the legacy instance, in order, and leaves none to replay.** With
   `CUTOVER_ROLLBACK=journal` the Queue consumer keeps spooled requests in the Store's journal, keyed by the spool
   message's digest, within count and byte quotas (when full the request stays in the Queue, whose backlog bounds
