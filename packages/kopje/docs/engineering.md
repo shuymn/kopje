@@ -101,18 +101,13 @@ protocol-visible data is a departure from Mastodon, decided as [mastodon-deviati
 - **A query bound is shown by `EXPLAIN QUERY PLAN` of the production SQL** at saturation with stale statistics
   (`ANALYZE` taken before the data grew), and a regression witness crosses the real cap. A query joining a large table
   pins its join order (`CROSS JOIN`, `INDEXED BY`) wherever stale statistics could choose a scan (RES-7).
-  - The Workers suites audit every statement the domain code runs in them (`test/sql-depth-setup.ts`,
-    `test/plan-audit.ts`): planned under singleton statistics with up to three samples of the parameters the domain
-    code passed, a plan that reads a whole table or index (a scan, an automatic index, a Bloom filter, a skip-scan)
-    fails its suite unless `test/plan-audit-entries.ts` lists that scan of that statement. A listed scan a suite did not
-    show is only reported, since another suite may pass the value that scans: a change that fixes listed statements
-    removes their entries and shows the audit passes without them.
-  - A reviewed fragment allowance (`test/plan-audit-allowances.ts`) stands for the entries of every statement that
-    includes one shared fragment, with a witness that the fragment's read stays flat as its table grows;
-    `sampleViolations` in `test/plan-audit.ts` decides when a scan is the fragment's. The attribution assumes the
-    fragment is used as a predicate: a statement where the fragment's text is also a name (an implicit column name, a
-    `NATURAL JOIN` or `USING` over it), or that forces the fragment's index with `INDEXED BY`, is outside what it
-    proves.
+  - The Workers suites audit every statement the domain code runs in them (`test/plan-audit.ts`): a plan that reads a
+    whole table or index fails its suite unless `test/plan-audit-entries.ts` lists that scan of that statement. A
+    change that fixes listed statements removes their entries.
+  - A reviewed fragment allowance (`test/plan-audit-allowances.ts`) stands for every statement that includes one shared
+    fragment, with a witness that the fragment's read stays flat as its table grows. It proves nothing for a statement
+    where the fragment's text is also a name (an implicit column name, a `NATURAL JOIN` or `USING` over it), or that
+    forces the fragment's index with `INDEXED BY`.
   - The audit sees no prefix or range walk that EQP shows as a search, nor a plan only a value the suites never pass
     would choose (a partial index's condition); those keep a witness that grows under the same key. The domain SQL
     binds no LIKE or GLOB pattern.
@@ -134,16 +129,16 @@ protocol-visible data is a departure from Mastodon, decided as [mastodon-deviati
 - **A range on an optional cursor is a direct range** ([visibility.md](visibility.md), "Read bounds";
   `test-node/range-predicates.test.ts`).
 - **workerd refuses `LIKE` and `GLOB` patterns over 50 bytes**; a pattern is kept within that.
-- **SQLite 3.54.1 refuses a CTE reference resolved after too many cursors** ("VIEWs and/or subqueries nested too
-  deep"): as many tables and subqueries numbered before it as the expression depth limit (100 in workerd) less 2, less
-  3 for a recursive CTE. SQLite numbers every FROM item of a SELECT, its FROM subqueries' included, before it resolves
-  any, then expands expression subqueries in text order and compound arms right to left, and it expands a CTE's body
-  once per reference. Every statement the Workers suites run prepares at `CTE_GUARD_LIMIT` (96) on Node's 3.54.1
+- **SQLite 3.54.1 refuses a CTE reference resolved after too many cursors** ("VIEWs and/or subqueries nested too deep"):
+  as many tables and subqueries numbered before it as the expression depth limit (100 in workerd) less 2, less 3 for a
+  recursive CTE. SQLite numbers every FROM item of a SELECT, its FROM subqueries' included, before it resolves any, then
+  expands expression subqueries in text order and compound arms right to left, and it expands a CTE's body once per
+  reference. Every statement the Workers suites run prepares at `CTE_GUARD_LIMIT` (96) on Node's 3.54.1
   (`test-node/sql-depth.ts`), so a fragment holding a CTE keeps each reference within it: read rows in one pass rather
   than through a CTE referenced several times, leave out a walk a sibling term of the same `AND` already implies, or
   resolve a walk ahead of the statement's other cursors without moving where it is evaluated (`statusReads`' `hoisted`
-  in `audience.ts`, whose comment gives the mechanism). workerd from 1.20261111.1 lifts the limit; the Node guard keeps
-  it, so a statement that passes it prepares on either.
+  in `src/domain/audience.ts`). workerd from 1.20261111.1 lifts the limit; the Node guard keeps it, so a statement that
+  passes it prepares on either.
 
 ## Tests
 

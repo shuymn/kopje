@@ -104,11 +104,9 @@ so a change made only in the dashboard does not last.
 | `kopje.stream.output_closed`             | A streaming connection was closed (1013): the instance's allowance is full or a charge is unknown                                                                                                     | [threat-model.md](threat-model.md), RES-6          |
 | `kopje.stream.output_refused`            | A streaming upgrade was refused (503): the instance's allowance is full or a charge is unknown                                                                                                        | [threat-model.md](threat-model.md), RES-6          |
 
-`kopje.stream.output_near` with `scope` `instance` (warn) means held stream output passed three quarters of
-`instanceBytes`; at the allowance, connections are closed and upgrades refused. Its `closing` counts closed sockets
-whose clients still hold them. `kopje.stream.output_closed` or `output_refused` with `scope` `unknown` follows an
-upgrade: streaming stays stopped until the previous release's connections end. With `scope` `socket` (level log) they
-are one connection's normal end.
+`kopje.stream.output_near` is a warn, and its `closing` counts closed sockets whose clients still hold them.
+`kopje.stream.output_closed` or `output_refused` with `scope` `unknown` follows an upgrade: streaming stays stopped
+until the previous release's connections end. With `scope` `socket` (level log) they are one connection's normal end.
 
 `kopje.store.upgrade.start`, `step`, `done` and `rearm` (level log) trace an upgrade ([upgrade.md](upgrade.md)): `step`
 names the migration or table, `phase` is `apply` or `verify`, and the third `attempt` that does not finish is followed

@@ -75,6 +75,10 @@ and the check's state is the worst of them (`degraded`, then `provisioned`, then
 Each state carries the uploads' month's spent jobs (`spent`), their budget and the capacity slots in use (`slots`), and
 `stills` with the remote stills' spent jobs and budget. Only `degraded` fails the check.
 
+With both profiles needed, the top level carries `lastProbe` only when the check is `provisioned` (`unavailable` when
+either provisioned profile's is, else `never`), `imagesVerified` only when it is `ready` (false when either profile's
+is), and `infrastructureFailure: true` whenever a `ready` profile has one. `profiles` holds each profile's own.
+
 ## Uploads
 
 An upload's file is staged into R2 while the request is read (at most 90 MiB, `AV_UPLOAD_LIMIT`), then queued, which
@@ -83,7 +87,9 @@ charges one job of `MEDIA_UPLOAD_MONTHLY_JOBS`; a refused or abandoned upload ch
 arrival, and past it answers 503 `Media processing took too long. Try a shorter file.`, cancelling an upload still
 processing; one decided just before stays decided, a completed one unattached until the sweep deletes it a day later.
 What a refused or abandoned upload leaves (its staging, input or reservation) is removed by the sweep, the `incoming/`
-orphan pass or the bucket's lifecycle rule for incomplete multipart uploads.
+orphan pass or the bucket's lifecycle rule for incomplete multipart uploads. When the processor turns inactive after
+the reservation, a v1 request goes on as an image: after the 503 it may still deduct three units from the account's and
+the instance's Images allowances, image or not.
 
 `V1_TIME_MS` is a constant of the release, not a setting: 480 s (8 minutes, `V2_PROCESS_MS`). Elk's v1 upload in
 desktop Chrome, Firefox and WebKit held an answer 600 s and more, so the shortest measured wait less 10 % is past
@@ -188,7 +194,9 @@ started, until the processor confirms its stop ([backup.md](backup.md), "Media r
 A restore rewinds the month's spent jobs and each video's claims to the bookmark. No still is claimed until the
 restore's validation has walked the cache. A still recorded after the bookmark is deleted at the sweep's pace and made
 again under a new URL, so a viewer holding the old one gets 404; a still the restored Store names may answer 404 until
-validation reaches its video and queues it again.
+validation reaches its video and queues it again. Accepted risk: this assumes a delete outstanding at the restore
+landed or failed within the 20 minutes the cache waits after a restore; one landing later leaves the still answering
+404, with no reset.
 
 A restore to a bookmark at which a since-replaced custom thumbnail was current brings back its row and its original,
 which is kept 31 days after the replacement; its served files were deleted, so its preview answers 404 until

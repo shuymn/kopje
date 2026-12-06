@@ -79,7 +79,8 @@ ends at their longest, the site facts and one stub at its longest).
   (`{ id, url, acct, created_at }`, within the link bounds) that the frame reserved, and the list ends there with its
   continuation past the stub, so a walk always advances. The rest of the list is admitted strictly.
 - **Parent links**: each admitted reply reserves its parent link's entry at its longest (`PARENT_ENTRY_BYTES`).
-- **The Posts tab's first page** admits the account's pins (at most `PIN_LIMIT`) strictly before its list.
+- **The Posts tab's first page** admits the account's pins (at most `PIN_LIMIT`) strictly before its list: in pin
+  order, none after the first that does not fit.
 - **The hashtag page's frame** holds the normalized name, within the bound of the hashtags Kopje lists
   (`withinTagNameBound`); a longer name is not found.
 - **A follow list** and **the Featured tab** admit their members (at most `FOLLOWS_PAGE_SIZE` and
@@ -93,8 +94,9 @@ ends at their longest, the site facts and one stub at its longest).
 - **The status page's other tabs** take the Replies tab's place: the Quotes tab (at most `QUOTES_PAGE_SIZE`, 20) as a
   list, and the Boosts and Favourites tabs (at most `INTERACTORS_PAGE_SIZE`, 40) with the first account admitted
   whatever the head leaves and the rest strictly.
-- **The status page's edit history** comes last: versions newest first, each admitted whole within the lesser of what
-  the page budget leaves and `WEB_HISTORY_BYTES` (512 KiB); the page says how many there are. A converted history,
+- **The status page's edit history** comes last: versions newest first, each admitted whole while it fits the lesser
+  of what the page budget leaves and `WEB_HISTORY_BYTES` (512 KiB), and none after the first that does not; the page
+  says how many there are. A converted history,
   which `MAX_STATUS_EDITS` does not bound, costs one chunk of ids past what it admits.
 
 A page renders its read and nothing else, and its HTML is at most 5 × the read's counted bytes + the emoji allowance

@@ -164,13 +164,15 @@ legacy `focalPoint` is not carried: every media row holds no focus. To move the 
    change. `images.json` for another account hash or domain is refused (`images-file-differs`); any other error answer
    stops the run (`images-fetch-failed`, exit 1) after saving what it downloaded.
 2. `convert --images <images dir>` maps each local reference under the operator's account to a media row as Kopje's
-   upload path makes it, with its own file token (derived in `convert.js`, so the same inputs give the same dump and
-   tokens cannot be derived from public URIs), its served type and `url` at
+   upload path makes it, with its own file token, its served type and `url` at
    `https://<domain>/media/<token>/{full,small}.<png|webp>`. An avatar or header becomes the account's profile image.
    An image only earlier versions show gets an unshown row of that status. A local profile image that is one of
    legacy's defaults becomes `NULL` (`upstream`); URLs of other accounts and of remote accounts stay (`foreign`). A
    `missing` image's reference is left out. A URL under the operator's account that `images.json` does not map stops
-   the conversion (`images-unmapped`).
+   the conversion (`images-unmapped`). The token is HMAC-SHA256 under the image's secret of the row's key, base64url
+   (43 characters): `profile\n<actor URI>\n<avatar|header>`, `attachment\n<status URI>\n<position>`,
+   `image\n<Image object id>` for an unattached image, `edit\n<status URI>\n<image id>`. `convert.js` and
+   `verify-expect.js` each derive it from this key, so a token cannot be derived from public URIs without the secret.
 3. `convert` writes one original per row to `<out>/originals/<media id>`, checked against its digest
    (`images-original-mismatch`), and the operator puts them into the media bucket at `originals/<media id>` with
    Wrangler, as a backup restore does ([backup.md](backup.md)), before the import is published.

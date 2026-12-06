@@ -13,8 +13,8 @@ states the rules every page follows.
   [threat-model.md](threat-model.md).
 - **One stylesheet, served minified.** All pages share `src/web/kopje.css`, plain CSS with native nesting and
   `light-dark()` and no preprocessor, published by `scripts/build-assets.mjs` as `/assets/kopje.<hash>.css` with only
-  comments and whitespace removed. The served file's budget is 16 KiB raw and 5 KiB gzip
-  (`test-node/stylesheet.test.ts`).
+  comments and whitespace removed, so a comment explaining a rule stays in the source. The served file's budget is
+  16 KiB raw and 5 KiB gzip (`test-node/stylesheet.test.ts`).
 - **Icons and default images under `/assets`.** Every page head links the favicon (`favicon.ico`, 16, 32 and 48 px),
   `favicon-192.png` and `apple-touch-icon.png`, named in `src/platform/brand-assets.ts` with the default avatar,
   header and thumbnail and the plain video poster. There is no web manifest, since the pages' CSP has no
@@ -25,12 +25,13 @@ states the rules every page follows.
   `command="show-modal"`, without fallbacks for older browsers.
 - **English UI, ready for translation.** Kopje's own text comes from the string catalogue (`STRINGS` in
   `src/web/strings.ts`), and `lint/web-strings.js` holds `src/web/**/*.tsx` to it, except `src/web/setup-pages.tsx`; the
-  routes in `src/app/` and the setup pages are inline English. A form's validation or upload failure is shown in the
-  English of the Mastodon API's error. Text with numbers or names is a function of its arguments, and dates and numbers
-  are formatted with `Intl`. The page's `lang` is the UI language, and user-written content carries its own `lang`: a
-  post's language where it has one, and `lang=""` (unknown) where it has none, so the text does not take the UI
-  language's glyphs and hyphenation. An account records no language, so its name, bio and fields, and an edit history's
-  versions, are always `lang=""`. Remote HTML inside them keeps the `lang` its elements declare (HTML-1).
+  routes in `src/app/` are outside its scope. The setup wizard and the status page after it (`src/app/setup.tsx`) are
+  inline English. A form's validation or upload failure is shown in the English of the Mastodon API's error. Text with
+  numbers or names is a function of its arguments, and dates and numbers are formatted with `Intl`. The page's `lang` is
+  the UI language, and user-written content carries its own `lang`: a post's language where it has one, and `lang=""`
+  (unknown) where it has none, so the text does not take the UI language's glyphs and hyphenation. An account records no
+  language, so its name, bio and fields, and an edit history's versions, are always `lang=""`. Remote HTML inside them
+  keeps the `lang` its elements declare (HTML-1).
 - **No text that describes the page.** Pages do not explain what they show or leave out (for example "showing only
   …"). Headings, labels and navigation names are allowed; other UI text states an action, a result or a condition for
   acting. The edit history's notice that older versions are left out is the one exception (VIS-4).

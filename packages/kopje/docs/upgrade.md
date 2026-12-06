@@ -81,9 +81,11 @@ it with its own (both are the same script, so after the deploy both run the new 
   `verify-failed`) and logs the reason (`kopje.store.upgrade.failed`; [observability.md](observability.md) says where to
   find it). A held Store refuses every request while `schema.status` is not `current`, and is readonly once it is. The
   hold stays until the next deployment, or until you run `kopje-admin upgrade retry`, which clears it and schedules the
-  upgrade in the background (check `kopje-admin health`). A retry that clears a hold checks every table again from the
-  first, so a table whose check the CPU limit stopped stops again under the same limit: raise the limit first. Nothing
-  is lost while the Store holds: the inbox keeps spooling. Fix the cause (or roll back, below), then retry or deploy.
+  upgrade in the background (check `kopje-admin health`); without a hold, it only schedules an unfinished upgrade and
+  keeps its progress. A retry that clears a hold on an unfinished upgrade checks every table again from the first, so a
+  table whose check the CPU limit stopped stops again under the same limit: raise the limit first. On a finished upgrade
+  it answers that it is done. Nothing is lost while the Store holds: the inbox keeps spooling. Fix the cause (or roll
+  back, below), then retry or deploy.
 - **If the Store's schema has migrations the code does not know** (`schema-diverged`), for example after a rollback
   across a schema change, the Store refuses every request until the code and the schema match again.
 
@@ -181,8 +183,10 @@ The Store runs the older code from then on, and its schema still matches. Then p
 `package.json` (and close or postpone the update pull request), or the next build deploys the newer one again.
 
 Rows the newer code wrote keep their meaning where the older code reads them. One case sends more than the newer code
-would: a release without the signed `Delete` of a public or unlisted status (VIS-3) sends a staged `Delete`'s copies to
-mentioned accounts' personal inboxes rather than their servers' shared ones: more POSTs, never a wider reach.
+would: a release without the signed `Delete` of a public or unlisted status (VIS-3) ignores the envelope's
+`addressing`, so a mentioned account still staging gets its own copy at its personal inbox rather than its server's
+shared one. The body is unchanged and immutable, names nobody, and reaches no inbox outside the audience: more POSTs,
+never a wider reach.
 
 A page a browser loaded from one version and submits to the other is read by the other's rules. From 0.6.0, which
 reads a repeated parameter's last value as Rails does, the settings page writes each checkbox's hidden `false` before
@@ -209,10 +213,11 @@ days, so the bookmark must be younger than that.
    kopje-admin pitr restore <lastBookmark> --yes
    ```
 
-   The Store restarts to apply it, and the call answers `restoring`. A restore is refused while `media-rebuild` runs.
-   Once the instance serves again (step 6), run `kopje-admin media-rebuild` ([backup.md](backup.md), "Restore"): a
-   restore can bring back uploads whose files a sweep deleted after the bookmark (`original-missing` when the original
-   went too).
+   The Store restarts to apply it, and the call answers `restoring`. A restore is refused while `media-rebuild` runs;
+   after it, a media rebuild waits 20 minutes of maintenance again, and the remote media cache waits 20 minutes before
+   it checks its files again. Once the instance serves again (step 6), run `kopje-admin media-rebuild`
+   ([backup.md](backup.md), "Restore"): a restore can bring back a video or audio upload whose files a sweep deleted
+   after the bookmark, which the rebuild reports as `original-missing`.
 
 4. **Run `kopje-admin upgrade retry`.** It resumes an upgrade the restore left unfinished, whatever the restored
    alarm holds, and answers `done: true` when there is none.

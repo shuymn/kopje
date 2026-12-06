@@ -39,9 +39,8 @@ to your Kopje Worker's admin API, like the other `kopje-admin` commands.
 the whole time, so none is lost; reads and the API answer 503 with `Retry-After: 600` throughout, from the maintenance
 worker and then from Kopje.
 
-The step durations above add up to 15–35 minutes for steps 3 to 9. The rehearsal measures steps 5 and 6 on the real
-data, and step 7's allowance depends on how the domain moves (a Worker route is immediate; a custom domain waits for
-its certificate). Plan the window with the rehearsal's numbers, and keep:
+The rehearsal measures steps 5 and 6 on the real data, and step 7's allowance depends on how the domain moves (a Worker
+route is immediate; a custom domain waits for its certificate). Plan the window with the rehearsal's numbers, and keep:
 
 - the limit of 30 minutes since step 3: past it, continue only if what remains is certain to finish before 45;
 - 45 minutes or more: roll back (before step 9 only).
@@ -424,10 +423,11 @@ kopje-admin media-rebuild
 ```
 
 It works as in a restore ([backup.md](backup.md), restore step 6), and also corrects each row's sizes; an unpublished
-import needs no 20-minute wait. While it runs the Store refuses `import`, `import-reset`, `cutover reset`, `publish`
-and leaving maintenance (`rebuild-in-progress`, at most until its 10-minute lease expires); do not change `MAINTENANCE`
-meanwhile. A dump taken after it differs from the conversion in `meta` and the blurhash, which is why step 6's
-`verify-conversion` runs before it.
+import needs no 20-minute wait. Its writes are the only ones the unpublished Store admits, and only for the Access
+admin. While it runs the Store refuses `import`, `import-reset`, `cutover reset`, `publish` and leaving maintenance
+(`rebuild-in-progress`, at most until its 10-minute lease expires); do not change `MAINTENANCE` meanwhile. A dump taken
+after it differs from the conversion in `meta` and the blurhash, which is why step 6's `verify-conversion` runs before
+it.
 
 ```sh
 kopje-admin health
@@ -522,19 +522,20 @@ through Access (preparation, step 4).
 - **One at a time.** The next request goes only when the legacy Queue's backlog is empty, so nothing overtakes a
   request the legacy consumer is still retrying. A request in the legacy dead-letter queue stops the drain
   (`legacy-dlq`) until you decide, redrive or purge it.
-- **Verified, to a legacy account.** Each request is verified against the time it was spooled, by Kopje's rule, and
-  goes to a legacy local account from the maintenance worker's snapshot. One that fails for good, or lacks what Kopje's
-  inbox needs (the ActivityStreams context, a string id, a type or an actor), is kept as `unverified`; one that
-  addresses no legacy account without `--fallback <username>` is kept as `noRecipient`. Inspect them with
+- **Verified, to a legacy account.** Each request is verified against the time it was spooled, by Kopje's rule, and goes
+  to a legacy local account from the maintenance worker's snapshot. One that fails for good, or lacks what Kopje's inbox
+  needs (the ActivityStreams context, a string id, a type or an actor), is kept as `unverified`; one that addresses no
+  legacy account without `--fallback <username>` is kept as `noRecipient`. Inspect them with
   `kopje-admin sql "SELECT spool_id, spooled_at FROM inbound_spool"`, then `kopje-admin cutover discard-kept --yes`
   once decided. **Known limitation:** the drain fetches keys unsigned, so requests from a Mastodon 5.0 server in its
-  default `actors` mode are kept as `unverified`, legitimate ones included.
+  default `actors` mode are kept as `unverified`, legitimate ones included, until the drain signs its fetches.
 - **Fail closed.** An unreadable Queue backlog stops the drain (`metrics-unavailable`), and so does a key that cannot be
   fetched now (`key-unavailable`; run it again).
 - **One drain at a time, at least once.** A drain holds a 5-minute lease and stops (`lease-expiring`) when too little of
   it is left; a send not finished in 10 seconds is given up (`legacy-queue-timeout`) and sent again by a later round. A
-  request is marked before its send, so an interrupted or given-up send can reach the legacy instance twice or out of
-  order (a second Accept, a second notification).
+  request is marked before its send, and a given-up send may still reach the legacy Queue, whose consumer does not
+  deduplicate, so the legacy instance may process a request twice or out of order (a second Accept, a second
+  notification).
 - **Receipts.** A handed-off request leaves a receipt outside the Store's data, so no copy of it is journaled or
   replayed again. `kopje-admin cutover close --yes` removes the receipts once Kopje's Queue and its dead-letter queue
   are both empty, which ends the rollback.

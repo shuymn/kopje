@@ -123,7 +123,7 @@ names, and what a restored Store does with the values. A chunk past a bound is r
 CHECK's or trigger's message, unless a paragraph states another outcome. Column affinity applies before every check: a
 column declared INTEGER stores in-range numeric text and an in-range integral REAL as the integer, and one declared
 TEXT stores a number as its decimal text. What an upgrade writes into an older dump's rows is in the migration that
-adds the bound.
+adds the bound; the paragraphs state only the upgrades that delete, cut or hide data.
 
 A job's retry state is its row's `attempts` and `due_at`, in `inbound_jobs` (migration `0080_inbound_job_attempts`) and
 in `quote_revocations`, `domain_block_cleanups`, `notification_request_jobs`, `notification_clears`,
@@ -268,7 +268,7 @@ recorded) or a UTC date `YYYY-MM-DD` of 10 bytes, the latest UTC day the account
 anything else fails with `active_on_date`. An `instance_settings` row named `contact_username` holds an account's
 address, `user` or `user@domain` (ASCII letters, digits and `-._`, one `@` at most and at neither end, a username of at
 most 255 bytes, 509 UTF-8 bytes in all, text only); anything else fails with `instance_settings: a value past its stored
-bound`.
+bound`. The upgrade of a dump taken before 0059 deletes a `contact_username` row outside that bound.
 
 Account moves (migration `0060_account_moves`): `accounts.moved_to_account_id` is NULL, or the 18-digit id (text of 18
 ASCII digits) of another account, on a remote row only; anything else, the row's own id and a local row included, fails
@@ -306,7 +306,8 @@ when it passes the same rule.
 
 Scheduled statuses' params (migration `0110_scheduled_params`): besides the CHECK of `0011_scheduled_statuses` (a JSON
 object within 128 KiB), text with no NUL anywhere; a chunk that holds a BLOB or a NUL in one fails with
-`scheduled_statuses: a value past its stored bound`, refused as `chunk-failed`.
+`scheduled_statuses: a value past its stored bound`, refused as `chunk-failed`. The upgrade of a dump taken before 0110
+keeps such a row as unreadable: left out of the list, not found when shown or updated, and dropped when due.
 
 Media BlurHash (migration `0065_media_blurhash`): `media_attachments.blurhash` is NULL, or text of 6 to 54 ASCII bytes
 of base83 characters (`0-9`, `A-Z`, `a-z` and `#$%*+,-.:;=?@[]^_{|}~`) whose first character gives x and y components of
@@ -322,7 +323,8 @@ attaches or completes the upload. An emoji's upload reservation, a row with no `
 Media descriptions (migration `0105_media_description_bytes`): `media_attachments.description` is text of at most 40,000
 UTF-8 bytes and 10,000 characters as SQLite counts them (a malformed UTF-8 run counts as one); a longer one, or a BLOB,
 fails with `media_attachments: a value past its stored bound`. Malformed text within the bound is kept byte for byte,
-and presented as its first 10,000 code points once decoded.
+and presented as its first 10,000 code points once decoded. The upgrade of a dump taken before 0105 cuts a longer one
+or a BLOB to the bound, as text.
 
 Field verification (migration `0066_field_verification`): `local_accounts.links_due_at` and `links_hold_until` are NULL
 or non-negative integers (milliseconds), `links_claim` a non-negative integer and `links_attempts` an integer from 0 to
@@ -353,11 +355,13 @@ Pinned statuses (migration `0089_pin_cap`): `status_pins` holds at most 5 rows p
 NULL, which its row holds before any of its pins, whatever order a file puts other rows in) and 20 per remote one,
 whatever their statuses' visibility; a chunk that adds a pin past an account's limit fails with `status_pins: more pins
 than the account may keep`, refused as `chunk-failed` (HTTP 500 from the admin API, as a chunk that breaks any
-constraint is).
+constraint is). The upgrade of a dump taken before 0089 keeps each account's newest pins in pin order (`created_at`
+descending, then `status_id` descending) and deletes the rest.
 
 Scheduled statuses' uploads (migration `0109_scheduled_media_cap`): at most 4 `media_attachments` rows name one
 `scheduled_status_id`; a chunk that holds a fifth for one fails with `media_attachments: more media than a scheduled
-status may hold`, refused as `chunk-failed`.
+status may hold`, refused as `chunk-failed`. The upgrade of a dump taken before 0109 keeps each scheduled status's first
+four by `position`, then `id`, and detaches the rest (no scheduled status, `position` 0, `gc_at` a day later).
 
 Status cards (migration `0067_status_cards`): a `status_cards` row names its status (`status_id`, 18 ASCII digits, a
 `statuses` row it goes with) and is pending (`due_at` set, `fetched_at` NULL) or attached (`fetched_at` set, `due_at`
@@ -390,8 +394,8 @@ Card embeds (migration `0069_card_embeds`): a `status_cards` row also holds `car
 photo, video), `width` and `height` (integers from 0 to 65,535), `embed_src` (`''`, or `http://` or `https://` text of
 printable ASCII without ``"<>\^`{|}`` within 512 bytes, and within 512 once each `&` counts five) and `iframe_width` and
 `iframe_height` (NULL or integers from 0 to 65,535); a video and only a video has an `embed_src`, and a row without one
-has both iframe dimensions NULL. Anything else fails with `status_cards: a value past its stored bound`; a row of a dump
-taken before 0069 takes the defaults (a link of 0 by 0 without an embed). A `card_oembed_endpoints` row names a host
+has both iframe dimensions NULL. Anything else fails with `status_cards: a value past its stored bound`. A
+`card_oembed_endpoints` row names a host
 (`domain`, 1 to 253 bytes of `a-z`, `0-9`, `.` and `-`) with an endpoint `template` (`https://` text of 1 to 2,048 bytes
 of printable ASCII without ``"<>\^`|``, holding `{url}` after an `=` and no other brace) and `expires_at`, an integer
 from 0 to 2^53 − 1; anything else fails with `card_oembed_endpoints: a value past its stored bound`. It has no foreign
@@ -409,17 +413,14 @@ original, so it never counts. `trend_links` rows hold a `url` by the same rule, 
 and a `max_score` with 0 ≤ score ≤ max_score ≤ 1e15 and a 24-byte ISO `max_score_at`, at most 250 rows;
 `link_trend_reviews` (a `url` by the same rule) and `link_provider_reviews` (a `domain` by the same rule) hold
 `trendable` 0 or 1 and a 24-byte ISO `reviewed_at`, at most 10,000 each. They have no foreign key. Anything else fails
-with `status_cards: a value past its stored bound`, `trend_links: a value past its stored bound`, `link_trend_reviews: a
-value past its stored bound`, `link_provider_reviews: a value past its stored bound`, `trend_links: more than 250` or
-`link_trend_reviews: more than 10000` (and the same for the publishers). The rows are a snapshot: the next cron round
-works the links out again, and since a dump holds no card image, a restored copy never qualifies and a link trends again
-only from cards recorded after the restore.
+with the table's `a value past its stored bound` or `more than <limit>` message. The rows are a snapshot: the next cron
+round works the links out again, and since a dump holds no card image, a restored copy never qualifies and a link trends
+again only from cards recorded after the restore.
 
 Card attribution (migration `0098_card_attribution`): a `status_cards` row also holds `unverified_author_account_id`,
 NULL or 18 ASCII digits as text (no foreign key: a restored one may name no account, and then no viewer sees the flag),
-NULL on a pending row; anything else fails with `status_cards: a value past its stored bound`. A row of a dump taken
-before 0098 takes NULL. A restored value is presented as it was dumped; nothing judges a card again until its next
-fetch.
+NULL on a pending row; anything else fails with `status_cards: a value past its stored bound`. A restored value is
+presented as it was dumped; nothing judges a card again until its next fetch.
 
 Instance activity (migration `0072_activity_tracking`): an `activity_counts` row holds a `kind` (`statuses` or
 `registrations`), a `day` (text of exactly 10 bytes, a calendar date `YYYY-MM-DD` with no NUL) and a `value` (an integer
@@ -504,9 +505,8 @@ or accepted. A restored row is presented as it was dumped; the cron deletes a re
 
 The collections a status tags (migration `0120_tagged_collections`): a `status_collections` row names a status
 (`status_id`) and a collection (`collection_id`), the delete of either cascading to it, once per pair; a status tags at
-most 4 collections, and a collection is tagged by at most 100 statuses. Anything else fails with a `FOREIGN KEY` or
-`UNIQUE` failure, `status_collections: past the per-status bound` or `status_collections: past the per-collection
-bound`. A restored row stays as dumped until its status is next edited or updated, which writes the status's tags again.
+most 4 collections, and a collection is tagged by at most 100 statuses. A restored row stays as dumped until its status
+is next edited or updated, which writes the status's tags again.
 
 A remote account's collection sync and the checks of its collections' items (migration
 `0113_featured_collection_syncs`): `collection_syncs.collections_read` is 0 or 1, whether the read under way has read
@@ -522,8 +522,7 @@ keeps its count until that day has passed.
 `notifications.collection_item_id` and `notifications.collection_id` (migration `0107_collection_notifications`) are
 each NULL or 18 ASCII digits naming an item or a collection the dump holds: an `added_to_collection` notification names
 its item alone, a `collection_update` its collection alone, and any other type neither, with at most one notification an
-item and one `collection_update` a collection and recipient; otherwise the chunk fails with `notifications: collection
-keys past their stored bound` or a `FOREIGN KEY` or `UNIQUE` failure.
+item and one `collection_update` a collection and recipient.
 
 A report (migration `0054_remote_reports`) names any account as its reporter (`account_id`), once per `uri` and reported
 account, with `status_ids` of at most 100 ids within 2,101 UTF-8 bytes (compact JSON of 18-digit ids), a `uri` within
@@ -653,11 +652,11 @@ bytes it receives:
 
 The Store checks each import step's authority inside the transaction that writes:
 
-| Authority      | How                                                              | What it may do                                                                                                                                                                                                                          |
-| -------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Access admin   | `Cf-Access-Jwt-Assertion` of the `/admin` application            | Begin an import and continue only imports begun this way. The identity and Access binding are checked against the Store's configuration in the writing transaction                                                                      |
-| `IMPORT_TOKEN` | header `Kopje-Import-Token` (at least 32 characters)             | Only while the Store is in bootstrap, meaning admin access is not usable. It may read health, version, catalog and config, set the config, begin an import while the Store also holds no data, and abandon a stale token import (below) |
-| import session | header `Kopje-Import-Session`, the `session` that begin returned | Only the import it was issued for: chunk, finish, verify, progress and reset. The Store keeps only its SHA-256                                                                                                                          |
+| Authority      | How                                                              | What it may do                                                                                                                                                                                                                                             |
+| -------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Access admin   | `Cf-Access-Jwt-Assertion` of the `/admin` application            | Begin an import and continue only imports begun this way. The identity and Access binding are checked against the Store's configuration in the writing transaction, so a change to the admin, team or application after authentication refuses the request |
+| `IMPORT_TOKEN` | header `Kopje-Import-Token` (at least 32 characters)             | Only while the Store is in bootstrap, meaning admin access is not usable. It may read health, version, catalog and config, set the config, begin an import while the Store also holds no data, and abandon a stale token import (below)                    |
+| import session | header `Kopje-Import-Session`, the `session` that begin returned | Only the import it was issued for: chunk, finish, verify, progress and reset. The Store keeps only its SHA-256                                                                                                                                             |
 
 A request authorized for one import or mode cannot act on another. Once the import has begun, `IMPORT_TOKEN` opens
 nothing except the stale-import recovery below. The CLI keeps the session in `<file>.import.json` (mode 0600).
