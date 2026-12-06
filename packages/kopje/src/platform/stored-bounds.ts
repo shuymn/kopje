@@ -1412,6 +1412,7 @@ export const CARD_FRESH_INDEX = "status_cards_fresh";
 
 // remote_field_links: one row per remote account with a field link to verify. REMOTE_FIELD_LINK_BYTES is the longest X
 // of Mastodon's shortest anchor `<a href="X">X</a>` within Account::Field::MAX_CHARACTERS_COMPAT.
+// REMOTE_LINK_BACK_BYTES covers identity-bounds.ts ACTOR_URI_LIMIT and PROFILE_URL_LIMIT: the link back is one of those.
 export const REMOTE_FIELD_INDEXES = 16;
 export const REMOTE_VERIFIED_SHOWN = 4;
 export const REMOTE_FIELD_LINK_BYTES = 1016;
