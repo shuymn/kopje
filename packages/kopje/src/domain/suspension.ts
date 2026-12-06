@@ -181,7 +181,8 @@ export function unsuspendLocal(db: Db, accountId: string, now: number): boolean 
   return true;
 }
 
-// Unlogged, with no admin attribution.
+// A test-only suspension: unlogged, with no admin attribution. A production path passes its admin, so the suspension
+// is logged (admin-accounts.ts actOnAccount).
 export const suspendAccount = writeOperation<{ accountId: string; now: number }, { suspended: boolean }>(
   (db, { accountId, now }) => ({ suspended: suspendLocal(db, accountId, null, now) !== null }),
 );

@@ -99,8 +99,8 @@ const configSchema = v.object(
     // Images transformations link card images may start per UTC month, apart from IMAGES_MONTHLY_TRANSFORMS. 0, the
     // default, fetches and re-encodes none (docs/setup.md).
     IMAGES_CARD_MONTHLY_TRANSFORMS: v.optional(integer(0), 0),
-    // Media processor jobs uploads may start per UTC month. 0, the default, starts none. This release spends it only
-    // on the stills `kopje-admin media-rebuild` makes for video rows.
+    // Media processor jobs per UTC month for video and audio uploads and the stills `kopje-admin media-rebuild` makes
+    // for video rows. 0, the default, starts none.
     MEDIA_UPLOAD_MONTHLY_JOBS: v.optional(integer(0), 0),
     // Media processor jobs remote video stills may start per UTC month: one a claim, covering its container, its at
     // most two Images transformations and one metadata call, which IMAGES_MONTHLY_TRANSFORMS does not count. 0, the

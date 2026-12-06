@@ -489,7 +489,8 @@ export const deleteDomainBlock: ApiHandler = async (c, deps) => {
   return domainBlockResponse(result, c, {});
 };
 
-// No allow exists without limited federation mode, so the OAuth admin's list is empty.
+// Limited federation mode (an allowlist) is not built yet, until an operator needs it, so no allow exists and the
+// OAuth admin's list is empty.
 export const domainAllows: ApiHandler = async (c, deps) => {
   const input = { credential: optionalCredential(c, deps) };
   authorized(await storeCall(c, deps, (s, b) => s.adminFederationGranted(b, input)));

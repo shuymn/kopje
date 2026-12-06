@@ -483,7 +483,8 @@ export function adminAccountOperations(read: AdminDeclare, write: AdminDeclare) 
     return { status: "ok" };
   });
 
-  // AccountPolicy#unsuspend?. A remote account is not fetched again, as Mastodon's UnsuspendAccountService does.
+  // AccountPolicy#unsuspend?. Fetching a remote account again, as Mastodon's UnsuspendAccountService does, is not built
+  // yet, until a profile left stale after an unsuspension matters.
   const unsuspendAdminAccount = write<{ id: string; present: PresentInput }, AdminAccountResult>(
     ADMIN_PERMISSION.manageUsers,
     (db, { id, present }, admin) => {

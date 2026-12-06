@@ -21,6 +21,7 @@ import { FAMILY, LOGIN, MEMBER, sweepPrefix } from "./web-state";
 // oauth_tokens kept as an opaque HttpOnly cookie. The web client has no usable secret: its code is bound to the PKCE
 // challenge whose verifier only the browser's login cookie holds.
 
+// AUTH-8: fixed, not extended by use.
 export const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
 // AUTH-8

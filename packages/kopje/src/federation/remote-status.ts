@@ -440,8 +440,8 @@ function cardCandidate(anchor: RawAnchor): CardCandidate | null {
   return { raw, url: { href: url.href.length > CARD_URL_LIMIT ? null : url.href, host: url.host } };
 }
 
-// Measured as identity-bounds.ts measures a stored one. An OStatus-era `tag:` atomUri is not read
-// (docs/mastodon-deviations.md, "Retractions and edits of remote statuses").
+// Measured as identity-bounds.ts measures a stored one. An OStatus-era `tag:` atomUri, which no Mastodon makes now and
+// only converted data keeps, is not read (docs/mastodon-deviations.md, "Retractions and edits of remote statuses").
 export function statusIdentity(value: unknown): string | null {
   return typeof value === "string" && withinIdentityBound(value, STATUS_URI_LIMIT) && httpString(value) !== null
     ? value
