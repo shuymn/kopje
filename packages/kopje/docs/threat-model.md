@@ -2098,8 +2098,9 @@ list). VIS-1 to VIS-4 are authorization; VIS-5 is filtering.
   signed documents per signing key", "caches a document fetched through the retry under its signing key").
   - Expiry within 5 minutes: _Enforced (main):_ an entry carries Fedify `kvCache`'s default lifetime of 5 minutes, and
     the KV store reads an expired entry as absent (`src/federation/kv-store.ts`, `src/domain/fedify-kv.ts`);
-    `test/kv-store.test.ts` ("honors expires_at with the injected clock"). _Gap:_ no test pins the 5 minutes, Fedify's
-    default. A sweep of expired rows: _Planned (KV sweep):_ nothing deletes expired `fedify_kv` rows yet.
+    `test/kv-store.test.ts` ("honors expires_at with the injected clock"), `test/signed-fetch.test.ts` ("NET-4:
+    caches a signed document for Fedify kvCache's default 5 minutes"). A sweep of expired rows: _Planned (KV sweep):_
+    nothing deletes expired `fedify_kv` rows yet.
   - _Enforced (main)_ for the fetches of inbound processing and search: a boost's original and its author are fetched
     with the personal inbox owner's key or the instance actor's, never from the signed-document cache. Search with
     `resolve=true` fetches as the instance actor only, for a valid token with the scope that names a user (401, 403 or
