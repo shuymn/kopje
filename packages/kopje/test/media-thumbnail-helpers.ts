@@ -7,15 +7,11 @@ import { sql } from "./api-helpers";
 import { BUILD } from "./helpers";
 import { type AvWorld, fileToken, imageCompletion, type Up } from "./media-processing-helpers";
 
-// Custom thumbnails of video and audio uploads (#1828 PR6, domain/media-thumbnails.ts), as the Store's operations make
-// and link them: a thumbnail is an image upload (reserveMedia, completeMedia), linked by updateOwnerMedia or S3.
-
 export const BUDGETS = { instance: 1_000_000, account: 1_000_000 };
-// A thumbnail's preview geometry and blurhash, unlike the video still's (media-processing-helpers.ts VIDEO).
+// Unlike the video still's (media-processing-helpers.ts VIDEO).
 export const THUMB_SMALL = { width: 320, height: 240 };
 export const THUMB_BLURHASH = "L6PZfSi_.AyE_3t7t7R**0o#DgR4";
 
-// A completed image upload of `who`'s, reserved and completed at the Store's current time.
 export async function imageChild(w: AvWorld, who: "alice" | "bob" = "alice", blurhash: string | null = THUMB_BLURHASH) {
   const credential = who === "alice" ? w.alice : w.bob;
   const token = fileToken();
@@ -42,7 +38,6 @@ export async function imageChild(w: AvWorld, who: "alice" | "bob" = "alice", blu
   return { id, token };
 }
 
-// PUT /api/v1/media/:id's Store call with a thumbnail (or null), by `who`.
 export async function updateThumbnail(
   w: AvWorld,
   parent: Up,
@@ -79,14 +74,12 @@ export async function childRow(store: StoreStub, id: string): Promise<ChildRow |
   return row;
 }
 
-// The R2 objects of an upload: its original and served files.
 export async function putObjects(up: Up): Promise<void> {
   for (const key of [originalKey(up.id), fileKey(up.token, "full"), fileKey(up.token, "small")]) {
     await env.MEDIA.put(key, new Uint8Array([1, 2, 3]));
   }
 }
 
-// Which of an upload's original and served files R2 holds.
 export async function objects(up: Up): Promise<{ original: boolean; full: boolean; small: boolean }> {
   const has = async (key: string) => (await env.MEDIA.head(key)) !== null;
   return {

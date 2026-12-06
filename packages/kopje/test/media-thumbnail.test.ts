@@ -13,14 +13,13 @@ import { storeClock } from "./helpers";
 import { atStoreTime, type Attachment, bytes, mediaForm, multipartForm, TestCodec, uploaded } from "./media-helpers";
 import { community, getJson, outbound, post } from "./status-helpers";
 
-// `thumbnail` on image uploads, image updates and status edits: refused with MediaAttachment's validation error
-// (Mastodon v4.7.5 app/models/media_attachment.rb:195), before any work. A video's or audio file's thumbnail (#1828
-// PR6): on PUT and PATCH, test/media-thumbnail-put.test.ts; on upload, test/media-av-thumbnails.test.ts.
+// Mastodon v4.7.5 media_attachment.rb:195. A video's or audio file's thumbnail: test/media-thumbnail-put.test.ts and
+// test/media-av-thumbnails.test.ts.
 
 const REFUSED = { error: "Validation failed: Thumbnail must be blank" };
 const DATA_URI = `data:image/png;base64,${PNG_PLAIN}`;
 
-// A bucket that records the keys put through it (RES-6: a refused upload writes nothing).
+// RES-6: a refused upload writes nothing.
 function recordingBucket(): { bucket: R2Bucket; puts: string[] } {
   const real = env.MEDIA;
   const puts: string[] = [];
@@ -50,7 +49,7 @@ async function state(store: StoreStub): Promise<{ name: string; value: string }[
   return sql<{ name: string; value: string }>(store, "SELECT name, value FROM kopje_state ORDER BY name");
 }
 
-// A raw multipart upload: an image file, then an empty `thumbnail` file part with an empty filename (Rack drops it).
+// Rack drops a file part with an empty filename.
 function emptyFilenameUpload(): { body: Uint8Array; type: string } {
   const encoder = new TextEncoder();
   const head = encoder.encode(
@@ -78,7 +77,7 @@ describe.each(["v1", "v2"] as const)("POST /api/%s/media with a thumbnail", (ver
 
   it("refuses a thumbnail file before any transformation, budget charge or write (RES-6)", async () => {
     const h = await users();
-    // The abandon's gc_at is the Store's time: its clock at the harness's NOW.
+    // The abandon's gc_at is the Store's time.
     storeClock(NOW);
     const before = await state(h.store);
     const response = await send(
@@ -91,14 +90,12 @@ describe.each(["v1", "v2"] as const)("POST /api/%s/media with a thumbnail", (ver
     expect([response.status, await response.json()]).toEqual([422, REFUSED]);
     expect(h.codec.calls).toBe(0);
     expect(h.puts).toEqual([]);
-    // The attempt is counted, and no transformation is charged to either budget.
     const after = await state(h.store);
     const attempts = after.find((row) => row.name === `media_attempts:${h.users.alice.id}`);
     expect(JSON.parse(attempts?.value ?? "[]")).toEqual([NOW]);
     expect(after.filter((row) => row.name.startsWith("images_"))).toEqual(
       before.filter((row) => row.name.startsWith("images_")),
     );
-    // The reservation is abandoned, and the sweep takes it at once.
     expect(await sql(h.store, "SELECT processed, url, gc_at FROM media_attachments")).toEqual([
       { processed: 1, url: "", gc_at: new Date(NOW).toISOString() },
     ]);
@@ -208,8 +205,7 @@ describe.each(["v1", "v2"] as const)("POST /api/%s/media with a thumbnail", (ver
   });
 
   // MEDIA_BODY_LIMIT's allowance above IMAGE_SIZE_LIMIT holds a description of MAX_MEDIA_DESCRIPTION_LENGTH four-byte
-  // code points with its part headers: the body is read whole, the description admitted, and the thumbnail, checked
-  // after it, refused before Images is called.
+  // code points with its part headers.
   it("reads a file at the size limit beside the longest description, and then refuses the thumbnail", async () => {
     const h = await users();
     const form = multipartForm([
@@ -257,8 +253,7 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a thumbnail"
     }
   });
 
-  // #1828 PR6: a thumbnail file is read up to IMAGE_SIZE_LIMIT (an image's is then refused as must be blank); what
-  // the body holds besides it keeps the text limit plus one part header allowance (RES-1).
+  // RES-1.
   it("reads a thumbnail file up to IMAGE_SIZE_LIMIT and bounds the rest of the body (RES-1)", async () => {
     const { h, update } = await described();
     const calls = h.codec.calls;
@@ -276,7 +271,7 @@ describe.each(["PUT", "PATCH"] as const)("%s /api/v1/media/:id with a thumbnail"
     expect(h.codec.calls).toBe(calls);
   });
 
-  // MediaController: authentication, then set_media_attachment (404), then update!'s validation of the thumbnail.
+  // Mastodon's MediaController: authentication, then set_media_attachment (404), then update!'s validation.
   it("answers authentication first, and the media lookup before the thumbnail", async () => {
     const { h, update } = await described();
     const body = () => multipartForm([["thumbnail", png()]]);
