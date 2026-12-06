@@ -14,7 +14,7 @@ import { runs } from "./policy-world";
 import { community, remoteAccount } from "./status-helpers";
 
 // Model-based checks of the follow lifecycle between L and R (ID-7, NET-2, VIS-13) against test/follow-model.ts's
-// policy after every step and its Mastodon v4.7.5 peer once settled, except where an accepted risk names the generation.
+// policy after every step and its Mastodon v4.7.5 peer once settled, but where an accepted risk names it.
 
 const ORIGIN = "https://remote.example";
 const OK: DeliveryOutcome = { kind: "delivered", status: 202 };
@@ -1529,7 +1529,7 @@ describe("follow lifecycle: the blocker's own follow", () => {
 });
 
 describe("follow lifecycle kept answers", () => {
-  // NET-2: a Mastodon receiver delivers the kept Reject (remove_from_followers_service.rb:16-18), ending g (reject.rb:7).
+  // NET-2: Mastodon delivers the kept Reject (remove_from_followers_service.rb:16-18), which ends g (reject.rb:7).
   it("an older Follow keeps the Reject of a removed later follow", async () => {
     const w = await run([
       { k: "peerFollow" },

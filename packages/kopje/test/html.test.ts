@@ -21,10 +21,8 @@ import { HTML5SEC_VECTORS } from "./fixtures/html.vectors.html5sec";
 import { OWASP_VECTORS } from "./fixtures/html.vectors.owasp";
 import { SANITIZE_HTML_VECTORS } from "./fixtures/html.vectors.sanitize-html";
 
-// HTML-1: remote HTML is sanitized by allowlist. The vector suites are the ones in test/fixtures (each file
-// keeps its source's license); the oracle is parse5, the spec HTML parser, reading the output as a browser would
-// inside the <div> a client renders it in. The allowlist is Mastodon's MASTODON_STRICT, with http(s) links only
-// (HTML-3) and the rel and target every link gets, and lang on every element (`:all => %w(lang)`).
+// HTML-1: remote HTML is sanitized by allowlist (Mastodon's MASTODON_STRICT, http(s) links only per HTML-3); the
+// oracle is parse5 reading the output as a browser would inside the client's <div>.
 
 type ChildNode = DefaultTreeAdapterMap["childNode"];
 type ParentNode = DefaultTreeAdapterMap["parentNode"];
@@ -74,10 +72,8 @@ function elements(root: ParentNode | ChildNode): Element[] {
   return found;
 }
 
-// The operator's documents keep their headings, with no attributes, lang included (sanitizeDocumentHtml).
 const DOCUMENT_ALLOWED = new Map<string, readonly string[]>([...ALLOWED, ["h2", []], ["h3", []], ["h4", []]]);
 
-// Why the markup is not safe as a browser parses it, or an empty list.
 function unsafeParts(markup: string, allowlist = ALLOWED): string[] {
   const problems: string[] = [];
   for (const element of elements(parseFragment(DIV, markup, {}))) {
@@ -140,7 +136,6 @@ describe.each(SUITES)("HTML-1: XSS vectors from %s", (_, vectors) => {
     const sanitized = sanitizeRemoteHtml(payload);
     expect(unsafeParts(sanitized), sanitized).toEqual([]);
     expect(sanitizeRemoteHtml(sanitized), "sanitizing again changes the output").toBe(sanitized);
-    // An operator's document, through its own allowlist (the same, with headings).
     const document = sanitizeDocumentHtml(payload);
     expect(unsafeParts(document, DOCUMENT_ALLOWED), document).toEqual([]);
     expect(sanitizeDocumentHtml(document), "sanitizing again changes the output").toBe(document);
@@ -154,11 +149,9 @@ describe("HTML-1: an operator’s document", () => {
         '<h1 id="a" onclick="x()">One</h1><h2 class="h-x">Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><h6>Six</h6>',
       ),
     ).toBe("<h2>One</h2><h2>Two</h2><h3>Three</h3><h4>Four</h4><h4>Five</h4><h4>Six</h4>");
-    // Everything else is the remote allowlist's.
     expect(sanitizeDocumentHtml('<p>a <a href="javascript:x">b</a><img src=x></p>')).toBe(
       sanitizeRemoteHtml('<p>a <a href="javascript:x">b</a><img src=x></p>'),
     );
-    // Federated HTML still turns them into strong paragraphs.
     expect(sanitizeRemoteHtml("<h2>Two</h2>")).toBe("<p><strong>Two</strong></p>");
   });
 
@@ -260,7 +253,7 @@ describe("HTML-1: Mastodon’s MASTODON_STRICT", () => {
     expect(remotePlainText(sanitizeRemoteHtml('<p>a<br lang="en"><br>b</p>'))).toBe("a\nb");
   });
 
-  // #1586: sanitize-html lowercases tag names, so <BR> is a br like any other.
+  // sanitize-html lowercases tag names, so <BR> is a br like any other.
   it("ends a line at <BR>", () => {
     expect(sanitizeRemoteHtml("foo<BR>bar")).toBe("foo<br>bar");
     expect(remotePlainText(sanitizeRemoteHtml("foo<BR>bar"))).toBe("foo\nbar");
@@ -284,7 +277,6 @@ describe("HTML-1: Mastodon’s MASTODON_STRICT", () => {
   });
 });
 
-// The worst inputs for the sanitizer, each about `cap` code units.
 function worstCases(cap: number): [string, string][] {
   return [
     ["nested tags", "<b>".repeat(Math.floor(cap / 3))],
