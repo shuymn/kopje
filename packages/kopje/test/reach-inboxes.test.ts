@@ -25,13 +25,9 @@ import { localStatus, setup } from "./inbox-status-helpers";
 import { deliveryDeps } from "./quote-helpers";
 import { community, post, type User } from "./status-helpers";
 
-// #1733: a follower's or voter's inbox (its shared inbox, else its personal one) is judged in SQL before it is read
-// (audience.ts reachInboxSql): TEXT of 1 to REACH_INBOX_BYTES UTF-8 bytes without NUL, the rule collection reach
-// stages by (CHECK collection_reach_inbox), else none (RES-2, NET-2). Accounts' inbox columns have no stored bound, so
-// the values outside it are an import's or an older release's, set here in SQL. The recipients behind each inbox keep
-// their provenance (VIS-30): the first PROVENANCE_MAX + 1 by id and the first of each of PROVENANCE_MAX + 1 hosts.
+// RES-2, NET-2, VIS-30. Accounts' inbox columns have no stored bound, so the values outside the rule are an import's
+// or an older release's, set here in SQL.
 
-// A deliverable https inbox of exactly `bytes` UTF-8 bytes on `host`.
 function sized(host: string, bytes: number): string {
   const head = `https://${host}/`;
   return head + "a".repeat(bytes - head.length);
@@ -39,7 +35,6 @@ function sized(host: string, bytes: number): string {
 
 const sorted = (ids: readonly string[]) => JSON.stringify([...ids].toSorted());
 
-// Remote accounts, each `id` on `host` with its personal inbox there and the shared inbox `shared` (null: none).
 async function remotes(
   store: StoreStub,
   accounts: readonly { id: string; host: string; shared: string | null }[],
@@ -66,15 +61,11 @@ async function follow(store: StoreStub, target: string, ids: readonly string[]):
   );
 }
 
-// `count` accounts with ids from `base`, on `hosts(i)`, sharing the inbox `shared`.
 function group(base: bigint, count: number, shared: string, hosts: (i: number) => string) {
   return Array.from({ length: count }, (_, i) => ({ id: String(base + BigInt(i)), host: hosts(i), shared }));
 }
 
-// Inboxes outside the rule, each set in SQL as an import leaves it (`set`, over `params`), on an account of its own
-// host: a value past REACH_INBOX_BYTES (its personal inbox a deliverable one, which must not be taken instead), malformed
-// UTF-8 past it, NUL inside and at the end, a BLOB, empty and missing inboxes, and a BLOB personal inbox. (A number
-// stored in these TEXT columns is read back as TEXT, so no other type can arrive.)
+// A number stored in these TEXT columns is read back as TEXT, so no other type can arrive.
 const FF = (n: number) => new Uint8Array(n).fill(0xff).buffer;
 const OUTSIDE: readonly { name: string; set: string; params: SqlStorageValue[] }[] = [
   {
@@ -99,7 +90,6 @@ const OUTSIDE: readonly { name: string; set: string; params: SqlStorageValue[] }
   },
 ];
 
-// The accounts of OUTSIDE from `base`, each on its own host, their inboxes set.
 async function outside(store: StoreStub, base: bigint): Promise<string[]> {
   const ids = OUTSIDE.map((_, i) => String(base + BigInt(i)));
   await remotes(
@@ -125,10 +115,7 @@ function rows(store: StoreStub): Promise<Row[]> {
 
 const hostsOf = (n: number, prefix: string) => Array.from({ length: n }, (_, k) => `${prefix}${k}.example`);
 
-// alice's followers: four inboxes at the bound, of 16 accounts on one host, 17 on one host, 34 on 17 hosts (two each,
-// in host order, so the hosts after the first 17 ids are found by the host arm alone) and 35 on 16 hosts; a follower
-// whose shared inbox is empty, reached at its personal inbox; and one of each OUTSIDE. Her poll's voters: one of the
-// 16 (a follower too), one voting twice at an inbox of its own at the bound, and two outside the rule.
+// The hosts after the first 17 ids are found by the host arm alone.
 async function world() {
   const h = await community(["alice"]);
   const { alice } = h.users;
@@ -167,11 +154,8 @@ async function world() {
 }
 
 describe("followers' and voters' inboxes in SQL (#1733, RES-2)", () => {
-  // The values recipientsFor returns, by account: an inbox at the bound comes whole; every value outside the rule
-  // comes as none, its account still among the rows (so its judgement ran). Each returned value's raw bytes are read
-  // in SQL. Fails if the CASE admits REACH_INBOX_BYTES + 1 bytes (`BETWEEN 1 AND bytes + 1`), drops its NUL test
-  // (`instr(...) = 0`) or its type test (`typeof(...) = 'text'`: the BLOB comes as bytes), or takes the personal inbox
-  // when the shared one is outside the rule.
+  // Fails if the CASE admits REACH_INBOX_BYTES + 1 bytes, drops its NUL or type test, or takes the personal inbox when
+  // the shared one is outside the rule.
   it("returns no inbox outside the rule, the bound's own whole", async () => {
     const w = await world();
     const read = await runInDurableObject(w.h.store, (_instance, state) => {
@@ -218,10 +202,7 @@ describe("followers' and voters' inboxes in SQL (#1733, RES-2)", () => {
     expect(Math.max(...bytes)).toBe(REACH_INBOX_BYTES);
   });
 
-  // What staging records of the same world: a Create of the poll to the followers, then the poll's Update to the
-  // followers and voters, each at an inbox within the rule, with its recipients (VIS-30). The 16 list their accounts and
-  // host; 17 are many on one host; 34 on 17 hosts are many and list no host; 35 on 16 hosts list the 16. The voter that
-  // is a follower is one of the 16; the voter of two choices is one recipient.
+  // VIS-30: 17 on one host are many; 34 on 17 hosts are many and list no host; 35 on 16 hosts list the 16.
   it("stages the inboxes within the rule with their recipients, and none outside it", async () => {
     const w = await world();
     const create = await rows(w.h.store);
@@ -254,8 +235,6 @@ describe("followers' and voters' inboxes in SQL (#1733, RES-2)", () => {
     );
   });
 
-  // Each a control of the other: a lone follower at the bound is delivered, one a byte past it is not, and no intent
-  // is recorded for it (the guarded value reaches recipientsFor as its only follower).
   it.each([
     [REACH_INBOX_BYTES, true],
     [REACH_INBOX_BYTES + 1, false],
@@ -271,9 +250,6 @@ describe("followers' and voters' inboxes in SQL (#1733, RES-2)", () => {
 });
 
 describe("one rule with collection reach (#1733, RES-6)", () => {
-  // recipientsFor's followers and a collection job's followers round (reachFollowerInboxes) read each follower's inbox
-  // by the one fragment, and the CHECK collection_reach_inbox stores exactly the values it admits, over every OUTSIDE
-  // value, the bound's own and malformed UTF-8 at the bound (raw bytes, as SQL counts them).
   it("admits the inboxes the followers round and the staged CHECK admit", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -348,8 +324,7 @@ describe("one rule with collection reach (#1733, RES-6)", () => {
   });
 });
 
-// Drains every due row through the claim and its confirmation (VIS-30's send-time check), the type and inbox of each
-// row sent.
+// VIS-30's send-time check.
 function drain(store: StoreStub): Promise<[string, string][]> {
   return drainDeliveries(
     store,
@@ -359,9 +334,7 @@ function drain(store: StoreStub): Promise<[string, string][]> {
 }
 
 describe("the provenance behind an inbox at the bound, beside inboxes outside it (#1733, VIS-30)", () => {
-  // Every case also has alice's followers outside the rule, so their rows share recipientsFor's read. A local status's
-  // Delete is staged in steps by its own reads (deliveries.ts stageRetraction), which reach some of them: only the
-  // gateway's rows are compared.
+  // deliveries.ts stageRetraction reaches some of the followers outside the rule: only the gateway's rows are compared.
   async function gateway(accounts: readonly { id: string; host: string }[]) {
     const h = await community(["alice"]);
     const inbox = sized("gateway.example", REACH_INBOX_BYTES);
@@ -402,10 +375,8 @@ describe("the provenance behind an inbox at the bound, beside inboxes outside it
     }
   });
 
-  // 19 accounts on 16 hosts (b0 to b15), then the 17th host's only account with the highest id: the host arm of byInbox
-  // alone finds it, so the target lists no host. Once the 16 are blocked the content is still sent (the inbox's host
-  // and the 17th are not). Fails without the host arm (`OR (hn = 1 AND hr <= 17)`): the 16 hosts are listed, every one
-  // blocked, and the row is dropped.
+  // Fails without byInbox's host arm (`OR (hn = 1 AND hr <= 17)`): the 16 hosts are listed, every one blocked, and the
+  // row is dropped.
   it("keeps the host overflow its last account makes, so blocking the first 16 hosts drops nothing", async () => {
     const first = hostsOf(PROVENANCE_MAX, "b");
     const accounts = [
@@ -423,9 +394,8 @@ describe("the provenance behind an inbox at the bound, beside inboxes outside it
     expect((await drain(h.store)).map(([type, to]) => [type, to === inbox])).toEqual([["Create", true]]);
   });
 
-  // A retraction recorded whole (recordOutbound, not staged) also reaches the inbox's earlier receivers, whose
-  // recipients are unknown: the target merged from the followers' and the receipt's lists none, and is sent, though its
-  // one follower is gone.
+  // A retraction recorded whole (recordOutbound) also reaches the inbox's earlier receivers, whose recipients are
+  // unknown.
   it("records no recipients when the inbox also received the status, and sends the retraction", async () => {
     const accounts = [{ id: "810000000000000001", host: "a.example" }];
     const { h, alice, inbox } = await gateway(accounts);
@@ -462,7 +432,6 @@ describe("the provenance behind an inbox at the bound, beside inboxes outside it
 });
 
 describe("every reader of followers and voters (#1733, NET-2)", () => {
-  // The envelope's inboxes as staged, read whole after enqueueActivity.
   async function staged(store: StoreStub, signer: string, envelope: DeliveryEnvelope, withdraws = false) {
     await runInDurableObject(store, (_instance, state) =>
       state.storage.transactionSync(() =>
@@ -473,14 +442,12 @@ describe("every reader of followers and voters (#1733, NET-2)", () => {
   }
   const GOOD = "https://good.example/inbox";
 
-  // Followers of `owner`: one at GOOD and one of each OUTSIDE.
   async function followed(store: StoreStub, owner: string, base: bigint) {
     await remotes(store, [{ id: String(base), host: "good.example", shared: GOOD }]);
     const bad = await outside(store, base + 1n);
     await follow(store, owner, [String(base), ...bad]);
   }
 
-  // reachOf: another owner's audience (a stamp's Delete reaches the quoted status's), read under that owner.
   it("reads another owner's followers through reachOf by the same rule", async () => {
     const h = await community(["alice", "bob"]);
     await followed(h.store, h.users.bob.id, 810000000000000000n);
@@ -499,7 +466,6 @@ describe("every reader of followers and voters (#1733, NET-2)", () => {
     expect(await staged(h.store, h.users.alice.id, envelope)).toEqual([GOOD]);
   });
 
-  // shares: a forward whose reference resolves (alice's boost) reaches her followers.
   it("reads the forwarder's followers for a resolving share by the same rule", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -527,10 +493,7 @@ describe("every reader of followers and voters (#1733, NET-2)", () => {
     expect(await staged(h.store, alice.id, envelope)).toEqual([GOOD]);
   });
 
-  // The voters read: those of the poll's current generation, of the signer's own status, while the poll is not
-  // removed; for a retraction, whatever its visibility now. Each world has a voter within the rule (delivered) and one
-  // outside it. Fails without `pv.generation = pp.generation` (the earlier generation's voter is reached),
-  // `vs.account_id = ?2` (bob's poll's voters are) or `pp.removed = 0` (the removed poll's are).
+  // Fails without `pv.generation = pp.generation`, `vs.account_id = ?2` or `pp.removed = 0`.
   it("reads the voters of the signer's current poll alone, by the same rule", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -578,7 +541,6 @@ describe("every reader of followers and voters (#1733, NET-2)", () => {
     await sql(h.store, "DELETE FROM deliveries");
     expect(await staged(h.store, alice.id, update(others))).toEqual([]);
     expect(await staged(h.store, alice.id, update(removed))).toEqual([]);
-    // A retraction of the current poll's status reaches its voters as they are.
     await sql(h.store, "UPDATE statuses SET visibility = 'direct' WHERE id = ?", current);
     const retraction: DeliveryEnvelope = {
       activity: {
@@ -594,8 +556,7 @@ describe("every reader of followers and voters (#1733, NET-2)", () => {
 });
 
 describe("a remote vote received, then the poll's Update (#1733)", () => {
-  // The vote arrives through the inbox as any spooled activity is replayed into it, and its count's Update is recorded
-  // by the cron: it reaches the voter within the rule, not the one whose stored inbox is past it.
+  // The vote arrives as any spooled activity is replayed into the inbox, and the cron records its count's Update.
   it("reaches the voter within the rule only", async () => {
     const t = await setup();
     const bob = await mastodonActor(t.web, "bob");
@@ -632,11 +593,7 @@ describe("a remote vote received, then the poll's Update (#1733)", () => {
 });
 
 describe("a retraction staging across the upgrade (#1733, RES-6)", () => {
-  // An older release began staging a retraction and stopped in its followers: it had written two followers' inboxes
-  // by its own projection (retraction_reach), each one the rule refuses (a NUL; past REACH_INBOX_BYTES), and its cursor
-  // is past them. The rest is staged by the rule: the rows staged before are emitted as they were, the follower within
-  // the rule after the cursor is added and the one outside it is not; the staging, its rows and the intent's mark are
-  // gone at its end, and every target is sent. Nothing is left to a later call.
+  // An older release's staging (retraction_reach) stopped in its followers, past two the rule refuses.
   it("writes the rows staged before it and ends", async () => {
     const h = await community(["alice"]);
     const alice = h.users.alice.id;
@@ -673,7 +630,6 @@ describe("a retraction staging across the upgrade (#1733, RES-6)", () => {
       const intent = state.storage.transactionSync(() => beginRetraction(db, alice, envelope, NOW, 1, "bounded")!);
       const follow = (id: string) =>
         sql.exec<{ id: number }>("SELECT id FROM follows WHERE account_id = ?", id).one().id;
-      // As the older release left it.
       const staging = sql
         .exec<{ id: string }>(
           `INSERT INTO retraction_stagings (activity_id, follow_bound, phase, after_id)
@@ -720,10 +676,9 @@ describe("a retraction staging across the upgrade (#1733, RES-6)", () => {
 describe("deliveries staged before the rule (#1733, NET-2, NET-3, VIS-30)", () => {
   const ALICE_URI = "https://kopje.test/ap/users/alice";
   const NOTE = "https://kopje.test/ap/o/staged";
-  // An inbox an older release staged (no stored bound held it): a deliverable https URL past REACH_INBOX_BYTES.
+  // No stored bound held an older release's staged inbox.
   const long = (host: string) => sized(host, REACH_INBOX_BYTES + 904);
 
-  // alice's activity, recorded as an older release recorded it, and its id.
   async function recorded(store: StoreStub, alice: string, envelope: DeliveryEnvelope, object: string) {
     const [row] = await sql<{ id: string }>(
       store,
@@ -737,7 +692,7 @@ describe("deliveries staged before the rule (#1733, NET-2, NET-3, VIS-30)", () =
     return row!.id;
   }
 
-  // A row of `activity` to `inbox` in `state`, behind its recipient `account` (VIS-30's provenance).
+  // VIS-30's provenance.
   async function staged(
     store: StoreStub,
     activity: string,
@@ -761,11 +716,8 @@ describe("deliveries staged before the rule (#1733, NET-2, NET-3, VIS-30)", () =
     );
   }
 
-  // The rule judges recipients as they are read, never a row or a chunk already staged: a pending row and the queued one
-  // behind it, a given-up row the operator retries, a row whose lease ran out and a chunk not yet expanded, each to an
-  // inbox past the rule, are claimed and sent as before; the row whose one recipient is gone is dropped at the claim
-  // (VIS-30). Fails if the send-time check's recipients rule is taken out (`row.recipient_accounts !== null &&` read as
-  // false): that row is sent.
+  // VIS-30: the rule judges recipients as they are read, never a row or a chunk already staged. Fails if the send-time
+  // check's recipients rule is taken out.
   it("sends the rows and chunks staged to inboxes past the rule, under the send-time check", async () => {
     const h = await community(["alice"]);
     const alice = h.users.alice.id;
@@ -813,9 +765,8 @@ describe("deliveries staged before the rule (#1733, NET-2, NET-3, VIS-30)", () =
     expect(await sql(h.store, "SELECT count(*) AS n FROM deliveries")).toEqual([{ n: 0 }]);
   });
 
-  // The Worker's rounds: a Follow's row at the shared inbox, answered 404, moves to its recipient's personal inbox,
-  // past the rule, which the next round POSTs to after NET-3's host check of that URL. The fallback reads the
-  // recipient's stored inbox as before (personalFallback), not by the rule, which judges followers and voters only.
+  // NET-3. The fallback reads the recipient's stored inbox (personalFallback); the rule judges followers and voters
+  // only.
   it("moves a row to a personal inbox past the rule and checks its host before the POST", async () => {
     const h = await community(["alice"]);
     const alice = h.users.alice.id;

@@ -5,10 +5,7 @@ import { REFERENCING_TABLES_SQL } from "../src/platform/store-kernel";
 import { BUILD, migratedStore, testKernel, upgradeAll } from "./helpers";
 import { alarmRecorder } from "./upgrade-observe";
 
-// REFERENCING_TABLES_SQL lists the tables an upgrade without a plan checks, in the order it checks them
-// (StoreKernel.upgrade): run under a marker without a plan, the kernel's verify steps are that list, among them tables
-// whose names sort by case and '_' (byte order: 'Z' < '_' < 'a'), one whose name starts like workerd's _cf_ tables, and
-// none of a table without references.
+// Byte order: 'Z' < '_' < 'a'; one name starts like workerd's _cf_ tables.
 
 const FIXTURE = [
   "CREATE TABLE ref_parent (k TEXT PRIMARY KEY)",

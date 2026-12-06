@@ -24,12 +24,8 @@ import {
 import { ageAccount, staleAuthorWorld } from "./stale-author-helpers";
 import { HOUR, linkPosts, reviewLink, storedLink, trendStatuses } from "./trend-helpers";
 
-// #1747: a remote actor's manuallyApprovesFollowers, discoverable and indexable, read from the document by spelling as
-// Mastodon 4.7.5 casts them (federation/remote-actor.ts remoteActorInput, process_account_service.rb:252-256) and
-// stored as domain/remote-actors.ts upsertRemoteActor keeps them, on each path that stores an actor document:
-// a fetch, an unsigned Update(Person)'s embedded actor and a stale author's refresh, an LD-signed Update(Person) as
-// its compaction names its members. test/fixtures/actor-booleans.json holds Mastodon's cast of each value
-// (actor-booleans.rb captures it).
+// Mastodon 4.7.5's cast (process_account_service.rb:252-256); test/fixtures/actor-booleans.json holds it, captured by
+// actor-booleans.rb.
 
 type Json = Record<string, unknown>;
 type Column = "locked" | "discoverable" | "indexable";
@@ -40,17 +36,14 @@ const COLUMNS = booleans.columns as { column: Column; member: string; null: bool
 const MEMBERS = COLUMNS.map((c) => c.member);
 const ALL: Flags = { locked: 1, discoverable: 1, indexable: 1 };
 
-// `document` as JSON text without the three members, and with each given `text`, its JSON text as captured (none when
-// null): sent as written, so that a float keeps its spelling.
+// Sent as written, so that a float keeps its spelling.
 function withFlags(document: Json, text: string | null): string {
   const rest = JSON.stringify(Object.fromEntries(Object.entries(document).filter(([key]) => !MEMBERS.includes(key))));
   const members = text === null ? "" : MEMBERS.map((member) => `,${JSON.stringify(member)}:${text}`).join("");
   return `${rest.slice(0, -1)}${members}}`;
 }
 
-// `document` as JSON text with locked's and indexable's members sent as an empty string and discoverable as "true":
-// each NOT NULL column then keeps its own stored value (MIXED: the two differ, so a column that kept the other's value
-// would show).
+// MIXED: the two differ, so a column that kept the other's value would show.
 function withEmptyLockedAndIndexable(document: Json): string {
   const rest = JSON.stringify(Object.fromEntries(Object.entries(document).filter(([key]) => !MEMBERS.includes(key))));
   return `${rest.slice(0, -1)},"manuallyApprovesFollowers":"","discoverable":"true","indexable":""}`;
@@ -60,10 +53,8 @@ const MIXED: Flags[] = [
   { locked: 0, discoverable: 0, indexable: 1 },
 ];
 
-// What Kopje stores for `row` over `stored` (null: a new account): Rails' cast (Kopje's own where it is listed: a float
-// zero), as 0 or 1; where the cast is nil (""), NULL in a column Mastodon's schema leaves nullable (discoverable), and
-// in a NOT NULL one (locked, indexable), whose save Mastodon refuses, the stored value, or 0 for a new account
-// (docs/mastodon-deviations.md).
+// Where Rails' cast is nil, Mastodon refuses the save of a NOT NULL column; Kopje keeps the stored value, or 0 for a new
+// account (docs/mastodon-deviations.md).
 function expected(row: Row, stored: Flags | null): Flags {
   const value = row.listed ?? row.rails;
   const flags = {} as Flags;
@@ -91,7 +82,6 @@ const setFlags = (t: Setup, uri: string, flags: Flags) =>
     uri,
   );
 
-// The account as stored and as the API shows it, each matched against `flags`, and named `name` (the store ran).
 async function expectFlags(t: Setup, uri: string, name: string, flags: Flags, label: string) {
   const { id, display_name, ...stored } = await flagsOf(t, uri);
   expect([label, display_name, stored]).toEqual([label, name, flags]);
@@ -106,7 +96,6 @@ async function expectFlags(t: Setup, uri: string, name: string, flags: Flags, la
   ]);
 }
 
-// An unsigned Update(Person) of `actor` embedding `object`, its JSON text.
 function updateText(actor: TestActor, object: string): string {
   const activity = { "@context": AS, id: `${actor.uri}#updates/${nextId()}`, type: "Update", actor: actor.uri };
   return `${JSON.stringify(activity).slice(0, -1)},"object":${object}}`;
@@ -123,7 +112,7 @@ describe("a remote actor's flags, as Mastodon 4.7.5 casts them (#1747)", () => {
     const kinds = { true: 0, false: 0, nil: 0, listed: 0 };
     for (const row of booleans.rows) {
       if (row.listed !== null) {
-        // A float zero: Rails casts a Float, which JSON.parse does not tell from the integer 0.
+        // Rails casts a Float, which JSON.parse does not tell from the integer 0.
         expect([row.json, row.rails, row.listed, JSON.parse(row.json) === 0]).toEqual([row.json, true, false, true]);
         kinds.listed++;
       } else {
@@ -159,7 +148,6 @@ describe("a remote actor's flags, as Mastodon 4.7.5 casts them (#1747)", () => {
         expect([row.json, await t.post(bob, updateText(bob, object))]).toEqual([row.json, 202]);
         await expectFlags(t, bob.uri, `embedded ${n}`, expected(row, ALL), row.json ?? "absent");
       }
-      // A stored false is kept as well, and an explicit false stores false.
       const none = { locked: 0, discoverable: 0, indexable: 0 };
       await setFlags(t, bob.uri, none);
       expect(await t.post(bob, updateText(bob, withFlags({ ...bob.document, name: "kept" }, '""')))).toBe(202);
@@ -204,8 +192,7 @@ describe("a remote actor's flags, as Mastodon 4.7.5 casts them (#1747)", () => {
     }
   });
 
-  // Fedify reads a member by the IRI the document's context gives it, and read none of the three under the
-  // ActivityStreams context alone; Mastodon reads the literal member.
+  // Fedify reads a member by the IRI the document's context gives it; Mastodon reads the literal member.
   it("reads them from a document whose context does not define them", async () => {
     const t = await setup();
     const actor = await mastodonActor(t.web, "plain", {
@@ -219,9 +206,7 @@ describe("a remote actor's flags, as Mastodon 4.7.5 casts them (#1747)", () => {
   });
 });
 
-// R12 (the directory), R39 (suggestions), R41 (trends) and the link timeline (R8, LinkFeed) list an account only
-// when it is discoverable (accounts.discoverable = 1): an actor that writes "false" is listed nowhere, one that writes
-// "true" is (docs/visibility.md).
+// R8, R12, R39, R41 (docs/visibility.md).
 describe("an actor's discoverable as the lists read it (#1747)", () => {
   const LINK = "https://news.example/a";
   const listed = readOperation<{ now: number; viewer: string }, { suggested: string[]; trendable: string[] }>(
@@ -260,7 +245,6 @@ describe("an actor's discoverable as the lists read it (#1747)", () => {
     ).toEqual([{ discoverable: 0 }, { discoverable: 1 }]);
     const directory = await t.api<{ id: string }[]>("/api/v1/directory?local=false");
     expect(directory.body.map((a) => a.id).filter((id) => id === hidden || id === shown)).toEqual([shown]);
-    // A public post by each, linking LINK, which trends.
     await trendStatuses(t.store, [
       { author: hidden, published: NOW - HOUR, seq: 1 },
       { author: shown, published: NOW - HOUR, seq: 2 },
@@ -281,10 +265,7 @@ describe("an actor's discoverable as the lists read it (#1747)", () => {
   });
 });
 
-// The embedded actor of an LD-signed Update(Person) is read as Mastodon's compaction under its full context names its
-// members (federation/ld-signed-body.ts namedAsCompacted): a flag the body's context leaves undefined is written as a
-// blank node's name, and read as absent (false), as Mastodon reads it; one defined as full_context defines it is cast.
-// A context that defines it otherwise is no sender's, and rule (5) ignores the whole body.
+// federation/ld-signed-body.ts namedAsCompacted; rule (5) ignores a context that defines a flag otherwise.
 describe("an LD-signed Update(Person)'s flags (#1747)", () => {
   const TOOT = { toot: "http://joinmastodon.org/ns#", discoverable: "toot:discoverable" };
   const updateOf = (bob: TestActor, context: unknown[]) => {
@@ -323,7 +304,6 @@ describe("an LD-signed Update(Person)'s flags (#1747)", () => {
     expect(ldSignedBodyReadable(update)).toBe(false);
     expect(await t.post(bob, update)).toBe(202);
     expect((await flagsOf(t, bob.uri)).display_name).toBe("bob <b>display</b>");
-    // The same body defining it as full_context does is applied (the branch ran).
     expect(await t.post(bob, updateOf(bob, [TOOT]))).toBe(202);
     expect((await flagsOf(t, bob.uri)).display_name).toBe("Bob renamed");
   });

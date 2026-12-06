@@ -6,13 +6,9 @@ import type { StoreStub } from "../src/platform/store-client";
 import type { StoreOperation } from "../src/platform/store-kernel";
 import { type ApiHarness, type App, form, login, registerApp, sql } from "./api-helpers";
 
-// Fixtures for the read endpoints clients call at startup: tokens of limited reach, rows-read measurement (RES-7) and
-// many remote accounts.
-
 export const DAY_MS = 86_400_000;
 
-// A Tag's history written out (Mastodon's TagSerializer#history): the seven UTC days from the day of `now` back, each
-// with its [uses, accounts] in `counts` by days ago, or zeros.
+// Mastodon's TagSerializer#history.
 export function tagHistoryOf(now: number, counts: Readonly<Record<number, readonly [number, number]>> = {}) {
   const today = now - (now % DAY_MS);
   return Array.from({ length: 7 }, (_, ago) => ({
@@ -22,7 +18,6 @@ export function tagHistoryOf(now: number, counts: Readonly<Record<number, readon
   }));
 }
 
-// An app token (client_credentials) of `app`, or of an app registered for it.
 export async function appToken(h: ApiHarness, given?: App): Promise<string> {
   const app = given ?? (await registerApp(h));
   const response = await h.request(
@@ -32,7 +27,6 @@ export async function appToken(h: ApiHarness, given?: App): Promise<string> {
   return (await response.json<{ access_token: string }>()).access_token;
 }
 
-// An app token (no user) with the given scope.
 export async function appTokenWith(h: ApiHarness, scope: string): Promise<string> {
   const app = await registerApp(h, { scopes: scope });
   const response = await h.request(
@@ -42,13 +36,11 @@ export async function appTokenWith(h: ApiHarness, scope: string): Promise<string
   return (await response.json<{ access_token: string }>()).access_token;
 }
 
-// A token of alice's with only the given scope.
 export async function scopedToken(h: ApiHarness, scope: string): Promise<string> {
   const app = await registerApp(h, { scopes: scope });
   return (await login(h, { app, scope, email: "alice@example.com" })).token;
 }
 
-// Runs a read operation over a SqlStorage that counts the rows each statement reads.
 export async function rowsRead<I>(
   h: Pick<ApiHarness, "store">,
   operation: StoreOperation<I, unknown>,
@@ -57,7 +49,6 @@ export async function rowsRead<I>(
   return (await measuredRead(h, operation, input)).rows;
 }
 
-// Runs a read operation as rowsRead does: its output and the rows its statements read.
 export async function measuredRead<I, O>(
   h: Pick<ApiHarness, "store">,
   operation: StoreOperation<I, O>,
@@ -75,11 +66,9 @@ export async function measuredRead<I, O>(
   });
 }
 
-// One statement an operation ran: its SQL, the rows it read and the rows its cursor returned.
 export type MeasuredStatement = { query: string; rows: number; returned: number };
 
-// Runs an operation as measuredRead does, recording each statement on its own instead of one sum; with
-// `transaction`, in one Store transaction, as a write operation runs.
+// With `transaction`, in one Store transaction, as a write operation runs.
 export async function measuredStatements<I, O>(
   h: Pick<ApiHarness, "store">,
   operation: StoreOperation<I, O>,
@@ -105,9 +94,8 @@ export async function measuredStatements<I, O>(
   });
 }
 
-// A read of a growth witness (RES-7): the operation, its input (`manyInput` in the grown Store, where its ids differ)
-// and what it must answer in each Store, so that a read that answered nothing (a refused credential, an empty page)
-// cannot pass as flat. `extra` is rows it may add past the allowance, which the caller names the reason for.
+// RES-7. `shows` keeps a read that answered nothing from passing as flat; `extra` is rows the caller names a reason
+// for.
 export type GrownRead = {
   name: string;
   operation: StoreOperation<never, unknown>;
@@ -117,10 +105,7 @@ export type GrownRead = {
   extra?: number;
 };
 
-// Runs each read once in the `few` Store and once in the `many` one, which differ only in what the reads should not
-// walk. Every output must satisfy its read's `shows` and, with `same`, project the same in both Stores. The answer is
-// each read whose rows grew by more than `allowance` (and its `extra`), as "name: few -> many": a witness of flat reads
-// expects none.
+// The answer is each read whose rows grew by more than `allowance` (and its `extra`), as "name: few -> many".
 export async function grownReads(
   few: StoreStub,
   many: StoreStub,
@@ -165,7 +150,6 @@ export async function remoteAccounts(
   );
 }
 
-// `count` local accounts local0, local1, … with ids from `base`, each with its local_accounts row.
 export async function localAccounts(h: Pick<ApiHarness, "store">, count: number, base = 600000000000000000n) {
   await sql(
     h.store,
@@ -185,7 +169,6 @@ export async function localAccounts(h: Pick<ApiHarness, "store">, count: number,
   );
 }
 
-// `count` public statuses of `account`, ids from `base`, published at `at`.
 export const seedStatuses = (store: StoreStub, account: string, count: number, base: bigint, at: string) =>
   sql(
     store,
@@ -201,7 +184,6 @@ export const seedStatuses = (store: StoreStub, account: string, count: number, b
 
 export type ActiveAccount = { activeOn: string | null; suspendedAt?: string };
 
-// Local accounts (localAccounts) from `base` up, each with its active_on and suspended_at.
 export async function activeAccounts(store: StoreStub, rows: readonly ActiveAccount[], base = 600000000000000000n) {
   await localAccounts({ store }, rows.length, base);
   for (const [i, { activeOn, suspendedAt }] of rows.entries()) {
@@ -215,9 +197,7 @@ export async function activeAccounts(store: StoreStub, rows: readonly ActiveAcco
   }
 }
 
-// NodeInfo's active windows on ACTIVE_EDGES_DAY: one account each today, on the month's first day and the day before
-// it, on the half-year's first day and the day before it, tomorrow (an imported later day), and today but suspended
-// (suspended_at set, and empty). Users 6, activeMonth 2, activeHalfyear 4.
+// Users 6, activeMonth 2, activeHalfyear 4.
 export const ACTIVE_EDGES_DAY = "2026-06-01";
 export const ACTIVE_EDGES: readonly ActiveAccount[] = [
   { activeOn: "2026-06-01" },
@@ -232,9 +212,7 @@ export const ACTIVE_EDGES: readonly ActiveAccount[] = [
 
 export type SqlRow = Record<string, SqlStorageValue>;
 
-// A SqlStorage over `real` that hands the rows each statement returns to `observe` (with the statement), as they leave
-// SQLite: all at once for toArray and one, and once the statement is done or abandoned when Db.iterate steps it. A
-// view of the Store's handle (storeSqlView), so the domain code decides over it as it does over the Store's.
+// A view of the Store's handle (storeSqlView), so the domain code decides over it as it does over the Store's.
 export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[], query: string) => void): SqlStorage {
   return storeSqlView(real, (query, ...params) =>
     watchedCursor(
@@ -245,11 +223,8 @@ export function observedSql(real: SqlStorage, observe: (rows: readonly SqlRow[],
   );
 }
 
-// A cursor for a test's SqlStorage wrapper, over `cursor`: toArray, one (an operation that runs on the raw handle,
-// test/read-helpers.test.ts) and row-by-row iteration (Db.iterate), with `done` called once per statement after its
-// read (once a stepped statement is done or abandoned) and `seen`, when given, the rows it returned (a stepped
-// statement's buffered only then). A write's statement (Db.run, which reads only rowsWritten: workerd runs it to
-// completion at exec) is done when rowsWritten is read, so its reads (subqueries, triggers) are counted too.
+// workerd runs a write's statement to completion at exec, so it is done when rowsWritten is read and its reads
+// (subqueries, triggers) are counted too.
 export function watchedCursor(cursor: SqlStorageCursor<SqlRow>, done: () => void, seen?: (rows: SqlRow[]) => void) {
   let counted = false;
   const finished = (rows: SqlRow[]) => {
@@ -303,7 +278,6 @@ export function watchedCursor(cursor: SqlStorageCursor<SqlRow>, done: () => void
   };
 }
 
-// The longest string among `rows`' values, in UTF-16 code units.
 export function longestString(rows: readonly SqlRow[]): number {
   let most = 0;
   for (const value of rows.flatMap((row) => Object.values(row))) {
@@ -312,7 +286,6 @@ export function longestString(rows: readonly SqlRow[]): number {
   return most;
 }
 
-// The query plan of `query` with `params`, its details joined by ' | '.
 export function explainPlan(sql: SqlStorage, query: string, ...params: SqlStorageValue[]): string {
   return sql
     .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...params)
@@ -323,9 +296,6 @@ export function explainPlan(sql: SqlStorage, query: string, ...params: SqlStorag
 
 export type PlannedStatement = { query: string; params: SqlStorageValue[]; plan: string[]; rows: number };
 
-// A SqlStorage over `real` that records in `plans`, for each statement whose SQL matches `pattern`, its query plan
-// (EXPLAIN QUERY PLAN of the statement with its parameters, before it runs, or after with `explainFirst` false) and the
-// rows it reads.
 export function plannedSql(
   real: SqlStorage,
   pattern: RegExp,
@@ -349,9 +319,8 @@ export function plannedSql(
   });
 }
 
-// The scans in `plan` (EXPLAIN QUERY PLAN details) of the tables the statement names `aliases` (the caller's list:
-// a plan names a CTE and a table alike, in any scope): a search by key is not one; a scan through an index, covering or
-// not, is (RES-7).
+// RES-7: a search by key is not a scan; a scan through an index, covering or not, is. A plan names a CTE and a table
+// alike.
 export function scansOf(plan: readonly string[], aliases: readonly string[]): string[] {
   return plan.filter((detail) => {
     const scanned = /^SCAN (?:main\.)?(\S+)/.exec(detail)?.[1];
@@ -359,8 +328,6 @@ export function scansOf(plan: readonly string[], aliases: readonly string[]): st
   });
 }
 
-// Runs `operation` over plannedSql: its result and the statements matching `pattern`, each with its plan and rows read;
-// with `transaction`, in one Store transaction, as a write operation runs.
 export async function plannedRun<I, O>(
   h: Pick<ApiHarness, "store">,
   pattern: RegExp,
@@ -370,7 +337,7 @@ export async function plannedRun<I, O>(
 ): Promise<{ result: O; plans: PlannedStatement[] }> {
   return runInDurableObject(h.store, (_instance, state) => {
     const plans: PlannedStatement[] = [];
-    // The storage's savepoint, as the kernel passes it (Db.savepoint, job-attempts.ts isolated).
+    // The storage's savepoint, as the kernel passes it (Db.savepoint).
     const run = () =>
       operation.run(plannedSql(state.storage.sql, pattern, plans), input, (fn) => state.storage.transactionSync(fn));
     const result = transaction ? state.storage.transactionSync(run) : run();
@@ -378,9 +345,7 @@ export async function plannedRun<I, O>(
   });
 }
 
-// A RES-7 witness's statistics older than the Store's growth: ANALYZE the Store as the test built it (small and
-// nonempty), run `settle` (what must follow the statistics but precede the first capture), `capture` the 'before' state,
-// `grow`, and `capture` the 'after' one.
+// RES-7: `settle` runs after the statistics and before the first capture.
 export async function staleStatistics<T>(
   h: Pick<ApiHarness, "store">,
   steps: {
