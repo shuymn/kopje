@@ -107,28 +107,39 @@ import * as tagPages from "./domain/web-pages/tags";
 import * as webSession from "./domain/web-session";
 import type { OperationInput, StoreOperation } from "./platform/store-kernel";
 
-// The Store's RPC methods that run one domain operation and nothing else; the Store defines one method per entry
-// (store.ts, defineRpc). docs/engineering.md, "How a request talks to the Store".
+// The Store's RPC methods that run one domain operation and nothing else: each entry names the method and its
+// operation, and the Store defines one method per entry (store.ts), typed by StoreRpc: the caller's build, then the
+// operation's input (OperationInput: less the field the Store's clock fills), none for an operation that takes none.
+// A method with logic of its own (streams, rescue RPCs, backups, gates, retries) is written in store.ts; a name in both
+// places refuses to load (defineRpc). How a request talks to the Store, and when a call stays separate for its timing,
+// is said in docs/engineering.md, "How a request talks to the Store".
 export const STORE_RPC = {
+  // The OAuth admin's state for GET /admin/health, which shows it to Access only.
   oauthAdmin: oauthAdminStatus,
 
+  // POST /admin/accounts/email: the Access admin's repair of the OAuth admin's match (domain/admin-accounts.ts).
   setAccountEmail,
 
+  // GET and POST /admin/invitations: the Access admin's account invitations (domain/account-invitations.ts).
   listInvitations: invitations.listInvitations,
   addInvitation: invitations.addInvitation,
   removeInvitation: invitations.removeInvitation,
 
+  // GET and POST /admin/instance: the Access admin's public settings (domain/instance.ts).
   instanceAdminSettings,
   setInstanceSettings,
 
+  // POST /admin/accounts/unsuspend: the Access admin's recovery of a suspended account (domain/admin-accounts.ts).
   unsuspendAccount,
 
+  // GET /admin/reports/:id (domain/reports.ts).
   reportTargetPage: reports.reportTargetPage,
 
+  // GET /admin/moderation-log (domain/moderation-log.ts).
   moderationLog,
   setupState: setup.getSetupState,
 
-  // Each setup operation authorizes its setup session or admin itself.
+  // The /setup wizard (domain/setup.ts): each operation authorizes its setup session or admin itself.
   setupView: setup.setupView,
   beginSetupSession: setup.beginSetupSession,
   endSetupSession: setup.endSetupSession,
@@ -144,51 +155,75 @@ export const STORE_RPC = {
   chargeSetupTransform: setup.chargeSetupTransform,
   bootstrapInstance: setup.bootstrapInstance,
 
-  // Job rounds, each its own Store call and error boundary (RES-5).
+  // The families of job rounds, each its own Store call and error boundary (jobsRound in jobs/queue.ts, RES-5). A
+  // round of the inbound jobs and the quote stamp revocations (domain/inbox.ts), in one transaction.
   runInboundJobs: inbox.runInboundJobs,
   runDomainBlockCleanups: blocks.runDomainBlockCleanups,
 
+  // A round of the jobs of answered notification requests and of notification removals
+  // (domain/notification-requests.ts).
   runNotificationRequestJobs: notificationRequests.runNotificationRequestJobs,
 
+  // A round of the local and remote moderation jobs (domain/suspension.ts), in one transaction.
   runModerationJobs,
 
+  // A round of the jobs that deliver a block's collection Removes to their owners' followers
+  // (domain/collection-jobs.ts).
   runCollectionJobs,
 
-  // RES-5: a bounded number per call.
+  // POST /admin/jobs/retry (domain/job-attempts.ts, RES-5): failing jobs made fresh, a bounded number per call.
   retryParkedJobs,
 
+  // Syncs of remote accounts' collections (domain/remote-collections.ts): claimed and applied by the Worker's job
+  // rounds (federation/collections.ts).
   claimCollectionSync: remoteCollections.claimCollectionSync,
   completeCollectionRead: remoteCollections.completeCollectionRead,
   completePinFetches: remoteCollections.completePinFetches,
   completeDocumentRefresh: remoteCollections.completeDocumentRefresh,
 
+  // Checks of remote collections' members' feature authorizations (domain/collection-checks.ts): claimed and applied
+  // by the Worker's job rounds (federation/collection-checks.ts).
   claimItemChecks,
   completeItemChecks,
 
+  // Verification of received quotes (domain/quotes.ts): the work read, applied and claimed by the Worker's job rounds
+  // (federation/quotes.ts).
   quoteWork: quotes.quoteWork,
   completeQuote: quoteVerification.completeQuote,
   chargeQuote: quotes.chargeQuote,
   claimQuotes: quotes.claimQuotes,
 
+  // Walks of remote replies collections (domain/reply-walks.ts): claimed, stepped and released by the Worker's job
+  // rounds (federation/replies.ts).
   claimReplyWalk: replyWalks.claimReplyWalk,
   completeReplyStep: replyWalks.completeReplyStep,
   releaseReplyWalk: replyWalks.releaseReplyWalk,
+  // A context read's start of a refresh (mastodon/statuses.ts statusContext), and a refresh by its id
+  // (mastodon/async-refreshes.ts).
   startRepliesRefresh: replyWalks.startRepliesRefresh,
   getAsyncRefresh: replyWalks.getAsyncRefresh,
 
+  // Verification of local profile links (domain/field-links.ts): claimed, recorded and finished by the cron's round
+  // (federation/field-links.ts).
   claimFieldLinks: fieldLinks.claimFieldLinks,
   recordFieldLink: fieldLinks.recordFieldLink,
   finishFieldLinks: fieldLinks.finishFieldLinks,
 
+  // Status cards (domain/link-cards.ts): claimed and recorded by the cron's round (federation/link-cards.ts), whose
+  // hops the domain policy admits as a write (webHopRefused).
   claimCards: linkCards.claimCards,
   recordCard: linkCards.recordCard,
 
+  // Card images (domain/card-images.ts): claimed, admitted, started and recorded by the cron's round
+  // (federation/card-images.ts).
   claimCardImages: cardImages.claimCardImages,
   admitCardImage: cardImages.admitCardImage,
   startCardImage: cardImages.startCardImage,
   recordCardImage: cardImages.recordCardImage,
 
-  // At the Store's own time, so every safety window is measured on its clock.
+  // Remote media (domain/remote-media.ts): claimed, admitted and recorded by the cron's round
+  // (federation/remote-media.ts), each at the Store's own time, so every safety window (LATE_PUT_MS after a claim)
+  // is measured from a Store-recorded time. The maintenance is the Store's own method (it reads the restore marker).
   confirmRemoteMediaDeleted: remoteMedia.confirmRemoteMediaDeleted,
   remoteMediaOrphans: remoteMedia.remoteMediaOrphans,
   remoteMediaSwept: remoteMedia.remoteMediaSwept,
@@ -198,17 +233,25 @@ export const STORE_RPC = {
 
   remoteKey: inbox.getRemoteKey,
 
+  // The revision a search resolution reads before it fetches an actor's document, with that fetch's policy verdict
+  // (federation/resolve.ts).
   actorState: inbox.getActorState,
 
+  // A stored actor whose own URI answered 410 is deleted under the revision read before that fetch
+  // (federation/actor-gone.ts).
   actorGone: inbox.actorGone,
 
-  // R38: advisory, as the writes decide.
+  // The instance domain policy the Worker reads before a fetch (R38; inboxGate reads it before an inbound
+  // request is verified): advisory, as the writes decide.
   fetchRefused: instanceDomainBlocks.fetchRefused,
 
-  // NET-3: each hop of the cron's web page rounds is admitted as a write.
+  // The domain policy of each hop of the cron's web page rounds (link cards, profile link verification), admitted as a
+  // write (NET-3).
   webHopRefused: instanceDomainBlocks.webHopRefused,
   inboxOwnerExists: inbox.inboxOwnerExists,
 
+  // Federation: Fedify's KvStore, local actors and keys, collections, NodeInfo, and the rescue snapshots (their
+  // rescue read is the Store's own method, rescueSnapshot).
   kvGet,
   kvSet,
   kvDelete,
@@ -217,19 +260,22 @@ export const STORE_RPC = {
   instanceDomain: getInstanceDomain,
   localActor: getLocalActor,
 
-  // DATA-7.
+  // The signer of a fetch no Store answer prepared (DATA-7, actors.ts fetchSignerOf), on its first fetch.
   fetchSigner: getFetchSigner,
   localKey: getLocalKey,
   instanceActorKey: getInstanceActorKey,
   ensureInstanceActorKey,
   localKeys: listLocalKeys,
 
+  // The KEK rewrap (app/key-rewrap.ts), from /admin/keys/rewrap: a page of wrapped keys, and the compare-and-swap write
+  // of one rewrapped key.
   rewrapKeys: listRewrapKeys,
   rewrapKey: rewrapLocalKey,
   collection: getCollection,
   featuredTagsCollection: featuredTagsOfActor,
   nodeInfoUsage: getNodeInfoUsage,
 
+  // The federation GETs (domain/federation-reads.ts): one call a request, the setup check included.
   apSite: federationReads.apSite,
   apNodeInfo: federationReads.apNodeInfo,
   apQuoteAuthorization: federationReads.apQuoteAuthorization,
@@ -240,20 +286,24 @@ export const STORE_RPC = {
   apFeatureAuthorization: federationReads.apFeatureAuthorization,
   saveSnapshot,
 
+  // OAuth and the account and instance API.
   registerApp: oauth.registerApp,
 
-  // Protected operations validate the request's credential in their own transaction (domain/auth.ts).
+  // Protected operations take the request's credential and validate it in their own transaction (domain/auth.ts).
+  // checkCredential() only validates; checkNotSuspended() judges an anonymous route's token (mastodon/access.ts);
+  // checkAdminCredential() is the admin API's gate alone (mastodon/context.ts).
   checkCredential,
   checkNotSuspended,
   checkAdminCredential,
 
+  // After an authenticated request's response (mastodon/activity.ts): its account's active day.
   noteActivity: instanceActivity.noteActivity,
   appOfCredential: oauth.appOfCredential,
   inspectToken: oauth.inspectToken,
   introspectToken: oauth.introspectToken,
   authorizeContext: oauth.authorizeContext,
 
-  // AUTH-9.
+  // An invited identity's first sign-in (domain/account-invitations.ts, AUTH-9).
   signInState: invitations.signInState,
   createInvitedAccount: invitations.createInvitedAccount,
   issueCode: oauth.issueCode,
@@ -262,6 +312,7 @@ export const STORE_RPC = {
   revokeToken: oauth.revokeToken,
   sweepOAuth: oauth.sweepOAuth,
 
+  // The web UI: sessions of its own OAuth client, the user's authorizations, and the public pages.
   beginWebLogin: webSession.beginWebLogin,
   startWebSession: webSession.startWebSession,
   endWebSession: webSession.endWebSession,
@@ -269,6 +320,7 @@ export const STORE_RPC = {
   revokeAuthorization: webSession.revokeAuthorization,
   revokeOtherSessions: webSession.revokeOtherSessions,
 
+  // The public pages (domain/web-pages/): one call a page, the site facts included.
   webSite: sitePages.webSite,
   webAbout: sitePages.webAbout,
   webDocument: sitePages.webDocument,
@@ -287,8 +339,10 @@ export const STORE_RPC = {
   pruneActivity: instanceActivity.pruneActivity,
   instanceRules,
 
+  // GET /api/v1/instance/{extended_description,privacy_policy,terms_of_service}: sanitized (domain/instance.ts).
   instanceDocument,
 
+  // GET /api/v1/instance/domain_blocks (domain/instance-domain-blocks.ts).
   publicDomainBlocks: instanceDomainBlocks.publicDomainBlocks,
   instancePeers,
   searchPeers,
@@ -310,23 +364,27 @@ export const STORE_RPC = {
   answerFollowRequest: accountActions.answerFollowRequest,
   listFollows: accounts.listFollows,
 
+  // Accounts by id, private notes, endorsements and the removal of a follower (domain/accounts.ts,
+  // domain/endorsements.ts, domain/blocks.ts).
   getAccounts: accounts.getAccounts,
   setNote: accounts.setNote,
   createReport: reports.createReport,
 
-  // R37.
+  // The Mastodon admin API's reports (domain/reports.ts, R37).
   adminReports: reports.listAdminReports,
   adminReport: reports.getAdminReport,
   updateAdminReport: reports.updateAdminReport,
   actOnReport: reports.actOnReport,
 
-  // R37.
+  // The Mastodon admin API's accounts (domain/admin-accounts.ts, R37).
   adminAccounts: listAdminAccounts,
   adminAccount: getAdminAccount,
   actOnAdminAccount,
   adminAccountAction: actOnAccount,
   unsuspendAdminAccount,
 
+  // The Mastodon admin API's domain blocks, domain allows and metrics (domain/admin-domain-blocks.ts,
+  // domain/admin-measures.ts).
   adminDomainBlocks: adminDomainBlocks.listAdminDomainBlocks,
   adminDomainBlock: adminDomainBlocks.getAdminDomainBlock,
   createAdminDomainBlock: adminDomainBlocks.createAdminDomainBlock,
@@ -340,12 +398,15 @@ export const STORE_RPC = {
   listEndorsements: endorsements.listEndorsements,
   accountEndorsements: endorsements.accountEndorsements,
 
+  // The profile directory (domain/directory.ts).
   directory,
 
+  // Follow suggestions and their dismissals (domain/suggestions.ts).
   suggestions: suggestions.suggestions,
   dismissSuggestion: suggestions.dismissSuggestion,
   removeFromFollowers: blocks.removeFromFollowers,
 
+  // Blocks, mutes and domain blocks (domain/blocks.ts).
   block: blocks.block,
   unblock: blocks.unblock,
   mute: blocks.mute,
@@ -357,6 +418,7 @@ export const STORE_RPC = {
   unblockDomain: blocks.unblockDomain,
   previewDomainBlock: blocks.previewDomainBlock,
 
+  // Filters (domain/filters.ts), v2 and the v1 layer over them.
   listFilters: filters.listFilters,
   getFilter: filters.getFilter,
   createFilter: filters.createFilter,
@@ -377,6 +439,7 @@ export const STORE_RPC = {
   updateFilterV1: filters.updateFilterV1,
   deleteFilterV1: filters.deleteFilterV1,
 
+  // Lists (domain/lists.ts); their timeline is with the others.
   listLists: lists.listLists,
   getList: lists.getList,
   createList: lists.createList,
@@ -387,6 +450,7 @@ export const STORE_RPC = {
   removeListAccounts: lists.removeListAccounts,
   accountLists: lists.accountLists,
 
+  // Collections (domain/collections.ts); the cron's cleanup is pruneCollectionItems.
   accountCollections: collections.accountCollections,
   inCollections: collections.inCollections,
   showCollection: collections.showCollection,
@@ -400,32 +464,40 @@ export const STORE_RPC = {
   resolvedCollection: collections.resolvedCollection,
   pruneCollectionItems: collections.pruneCollectionItems,
 
+  // Conversations (domain/conversations.ts).
   listConversations: conversations.listConversations,
   markConversation: conversations.markConversation,
   deleteConversation: conversations.deleteConversation,
 
+  // Timeline markers (domain/markers.ts).
   getMarkers: markers.getMarkers,
   saveMarkers: markers.saveMarkers,
 
+  // Polls (domain/polls.ts): a read that may find the poll due for a refresh, the refresh's reservation before the
+  // Worker's fetch, and the refresh that applies what it fetched (remote-statuses.ts).
   getPoll: polls.getPoll,
   reservePollRefresh: polls.reservePollRefresh,
   refreshPoll,
   vote: polls.vote,
 
+  // The cron's round of polls (jobs/scheduled.ts): those that ended, and the Updates of counts that are due.
   pollRound: polls.pollRound,
 
+  // Annual reports (domain/annual-reports.ts).
   annualReportState: annualReports.annualReportState,
   generateAnnualReport: annualReports.generateAnnualReport,
   annualReports: annualReports.annualReports,
   annualReport: annualReports.annualReport,
   markAnnualReportRead: annualReports.markAnnualReportRead,
 
+  // Scheduled statuses (domain/scheduled-statuses.ts).
   postStatus: scheduled.postStatus,
   listScheduled: scheduled.listScheduled,
   getScheduled: scheduled.getScheduled,
   updateScheduled: scheduled.updateScheduled,
   deleteScheduled: scheduled.deleteScheduled,
 
+  // Statuses, timelines and notifications.
   editStatus: statuses.editStatus,
   editTarget: statuses.editTarget,
   updateInteractionPolicy: statuses.updateInteractionPolicy,
@@ -447,6 +519,7 @@ export const STORE_RPC = {
   interactors: statuses.interactors,
   statusQuotes: statuses.statusQuotes,
 
+  // Statuses by id, pins and conversation mutes (domain/statuses.ts, domain/status-actions.ts).
   getStatuses: statuses.getStatuses,
   pin: statusActions.pin,
   unpin: statusActions.unpin,
@@ -458,6 +531,7 @@ export const STORE_RPC = {
   tagTimeline: timelines.tagTimeline,
   linkTimeline: timelines.linkTimeline,
 
+  // Hashtags (domain/tags.ts) and featured hashtags (domain/featured-tags.ts).
   tag: tags.getTag,
   followTag: tags.followTag,
   unfollowTag: tags.unfollowTag,
@@ -477,6 +551,7 @@ export const STORE_RPC = {
   dismissNotification: notifications.dismissNotification,
   clearNotifications: notifications.clearNotifications,
 
+  // Grouped notifications (API v2) and the unread counts.
   listGroupedNotifications: notificationGroups.listGroupedNotifications,
   getNotificationGroup: notificationGroups.getNotificationGroup,
   notificationGroupAccounts: notificationGroups.notificationGroupAccounts,
@@ -484,6 +559,7 @@ export const STORE_RPC = {
   unreadNotificationCount: notificationGroups.unreadCount,
   unreadNotificationGroupCount: notificationGroups.unreadGroupCount,
 
+  // The notification policy and notification requests.
   getNotificationPolicy: notificationRequests.getNotificationPolicy,
   updateNotificationPolicy: notificationRequests.updateNotificationPolicy,
   listNotificationRequests: notificationRequests.listNotificationRequests,
@@ -494,6 +570,7 @@ export const STORE_RPC = {
   dismissNotificationRequests: notificationRequests.dismissNotificationRequests,
   notificationRequestsMerged: notificationRequests.notificationRequestsMerged,
 
+  // Web Push: the token's subscription, and the Worker's push rounds (jobs/push.ts).
   createPushSubscription: push.createPushSubscription,
   getPushSubscription: push.getPushSubscription,
   updatePushSubscription: push.updatePushSubscription,
@@ -502,6 +579,7 @@ export const STORE_RPC = {
   confirmPush: push.confirmPush,
   completePush: push.completePush,
 
+  // Media.
   completeMedia: media.completeMedia,
   abandonMedia: media.abandonMedia,
   removeProfileImage: media.removeProfileImage,
@@ -512,7 +590,9 @@ export const STORE_RPC = {
   releasedThumbnails: media.releasedThumbnails,
   forgetThumbnailFiles: media.forgetThumbnailFiles,
 
-  // At the Store's own time, so the lease and the fences that read it share one clock.
+  // The media rebuild (domain/media-rebuild.ts), from /admin/media/rebuild, its lease taken by the Store's own method
+  // (mediaRebuildLease). Each runs at the Store's own time, never a
+  // time the caller sends, so the lease and the fences that read it (store-admin.ts, store-flags.ts) share one clock.
   mediaRebuildCandidates: mediaRebuild.rebuildCandidates,
   mediaRebuildRowLive: mediaRebuild.rebuildRowLive,
   chargeMediaRebuild: mediaRebuild.chargeRebuild,
@@ -524,14 +604,18 @@ export const STORE_RPC = {
   claimMediaRebuildProbe: mediaRebuild.claimRebuildProbe,
   recordMediaRebuildProbe: mediaRebuild.recordRebuildProbe,
 
-  // At the Store's own time.
+  // The media processor's probe records and activation (domain/media-probes.ts, domain/media-processing.ts), each at
+  // the Store's own time: one claim shared by the CLI and the probe round, its fenced result, an upload's
+  // infrastructure failure, and what health and the instance endpoints read. Its upload operations are the Store's
+  // own methods (store.ts), which read the restore marker first.
   claimMediaProbe: mediaProbes.claimProbe,
   recordMediaProbeResult: mediaProbes.recordProbeResult,
   recordMediaInfrastructureFailure: mediaProbes.recordInfrastructureFailure,
   mediaProbeRecords: mediaProbes.probeRecords,
   avActivation,
 
-  // At the Store's own time, so the writer deadline is judged on one clock.
+  // Local custom emoji (domain/local-emojis.ts): the Access admin's writes from /admin/emojis, each at the Store's own
+  // time, so the writer deadline is judged on one clock; the public list and the Emoji object.
   reserveEmoji: localEmojis.reserveEmoji,
   completeEmoji: localEmojis.completeEmoji,
   abandonEmoji: localEmojis.abandonEmoji,
@@ -539,7 +623,8 @@ export const STORE_RPC = {
   adminEmojis: localEmojis.adminEmojis,
   customEmojis: localEmojis.customEmojis,
 
-  // At the Store's own time.
+  // Announcements (domain/announcements.ts): the signed-in user's list, dismissals and reactions; the Access admin's
+  // writes from /admin/announcements, each at the Store's own time, and its list; the cron's round.
   listAnnouncements: announcements.listAnnouncements,
   dismissAnnouncement: announcements.dismissAnnouncement,
   reactToAnnouncement: announcements.reactToAnnouncement,
@@ -552,11 +637,12 @@ export const STORE_RPC = {
   adminAnnouncements: announcements.adminAnnouncements,
   announcementRound: announcements.announcementRound,
 
+  // Trends (domain/trends.ts): the public lists, and the cron's round.
   trendingTags: trends.trendingTags,
   trendingStatuses: trends.trendingStatuses,
   trendingLinks: trends.trendingLinks,
 
-  // Each at the Store's own time.
+  // The Access admin's lists and reviews from /admin/trends, each at the Store's own time.
   adminTrendTags: trends.adminTrendTags,
   adminTrendStatuses: trends.adminTrendStatuses,
   reviewTrendTag: trends.reviewTrendTag,
@@ -567,25 +653,31 @@ export const STORE_RPC = {
   reviewTrendPublisher: trends.reviewTrendPublisher,
   trendsRound: trends.trendsRound,
 
+  // Search.
   search,
 
+  // Search with resolve=true: stores what the Worker fetched, as inbound activities are stored.
   resolveSearch,
 
+  // /authorize_interaction: the look-up stores what the Worker fetched as search resolution does and shows
+  // it as an anonymous viewer would; the follow goes through the follow service.
   resolveInteraction: interaction.resolveInteraction,
   webFollow: interaction.webFollow,
 
+  // Delivery: claims, confirmations and completions from the Worker's delivery round, the operator's view, and
+  // the sweep.
   claimDeliveries: deliveries.claimDeliveries,
   confirmDelivery: deliveries.confirmDelivery,
   completeDelivery: deliveries.completeDelivery,
   deliveriesReport: deliveries.deliveriesReport,
   retryDeliveries: deliveries.retryDeliveries,
   sweepDeliveries: deliveries.sweepDeliveries,
-  // RES-5.
+  // The operator's delivery hosts (RES-5): the listing, the stop with its first drain step, and the restart.
   deliveryHosts: deliveryHosts.deliveryHostsPage,
   stopDeliveryHost: deliveries.stopDeliveryHost,
   restartDeliveryHost: deliveryHosts.restartDeliveryHost,
 
-  // VIS-4.
+  // Local objects over ActivityPub (VIS-4).
   localNote: localNotes.getLocalNote,
   legacyObject: activities.getLegacyObject,
   outbox: localNotes.getOutbox,
@@ -598,9 +690,13 @@ type RpcMethod<Op extends StoreOperation<never, unknown>> = [OperationInput<Op>]
   ? (callerBuild: string) => Promise<ReturnType<Op["run"]>>
   : (callerBuild: string, input: OperationInput<Op>) => Promise<ReturnType<Op["run"]>>;
 
+// The methods STORE_RPC defines on the Store (merged into its class, store.ts).
 export type StoreRpc = { [K in keyof Registry]: RpcMethod<Registry[K]> };
 
-// Throws when a name is already a method, so an entry never shadows a hand-written method or is shadowed by one.
+// Defines one method on `prototype` for each entry of `registry`, named as the entry (the RPC name, which Durable
+// Object RPC and stack traces show), that calls `run` with the object it is called on. Throws when a name is already
+// a method of the prototype or of what it inherits, so a registry entry never shadows a hand-written method or is
+// shadowed by one.
 export function defineRpc<T extends object>(
   prototype: T,
   registry: Readonly<Record<string, StoreOperation<never, unknown>>>,

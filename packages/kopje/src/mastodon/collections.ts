@@ -27,7 +27,8 @@ function forbidden(): Response {
   return mastodonError(403, NOT_ALLOWED);
 }
 
-// collection_creation_params and collection_update_params: JSON null and a boolean sent blank are nil.
+// What a create or an update sends (collection_creation_params, collection_update_params): a field not sent is
+// undefined; JSON null is nil, as is a boolean sent blank (Rails' boolean cast); any other string stays a string.
 function collectionFields(p: Params): CollectionFields {
   const text = (name: string) => (p.sentNull(name) ? null : p.get(name));
   const flag = (name: string) => {
@@ -62,6 +63,7 @@ function collectionResponse(c: ApiContext, result: CollectionResult): Response {
 function emptyResponse(result: "ok" | "not_found" | "forbidden"): Response {
   switch (result) {
     case "ok":
+      // head 200: an empty body.
       return new Response(null, { status: 200 });
     case "not_found":
       return recordNotFound();
@@ -70,8 +72,10 @@ function emptyResponse(result: "ok" | "not_found" | "forbidden"): Response {
   }
 }
 
-// CollectionsController#next_path and #prev_path, at the /api/v1 route whatever the prefix; Kopje steps by the page's
-// limit (docs/mastodon-deviations.md, "Collections").
+// The Link header of an account's collections (CollectionsController#next_path, #prev_path), at the /api/v1 route
+// whatever the prefix: next while the page is full, prev to max(offset - limit, 0) past the first page; `limit` only
+// when sent and not nil (linkCarriesLimit). Kopje steps by the page's limit (docs/mastodon-deviations.md,
+// "Collections").
 function offsetLinks(c: ApiContext, p: Params, route: string, offset: number, limit: number, full: boolean): void {
   if (limit === 0) {
     return;
@@ -93,6 +97,7 @@ function offsetLinks(c: ApiContext, p: Params, route: string, offset: number, li
   }
 }
 
+// GET /api/v1/accounts/:account_id/collections.
 export const accountCollections: ApiHandler = withParams(async (c, deps, p) => {
   const limit = limitParam(p, COLLECTIONS_LIMIT, COLLECTIONS_MAX_LIMIT);
   const offset = Math.min(offsetParam(p), Number.MAX_SAFE_INTEGER);
@@ -112,7 +117,9 @@ export const accountCollections: ApiHandler = withParams(async (c, deps, p) => {
   return c.json({ collections: result.collections });
 });
 
-// A token is optional, a user is not: 422 without one, after the token is judged.
+// GET /api/v1/accounts/:account_id/in_collections: the viewer's own memberships (a token is optional, a user is not:
+// 422 without one, after the token is judged), paged by item id from a candidate window (domain/collections.ts); the
+// Link headers carry max_id and min_id at the /api/v1 route, `limit` only when sent and not nil (linkCarriesLimit).
 export const inCollections: ApiHandler = withParams(async (c, deps, p) => {
   const limit = limitParam(p, COLLECTIONS_LIMIT, IN_COLLECTIONS_MAX_LIMIT);
   const input = {
@@ -147,6 +154,7 @@ export const inCollections: ApiHandler = withParams(async (c, deps, p) => {
   }
 });
 
+// GET /api/v1/collections/:id: the collection with its accounts.
 export const showCollection: ApiHandler = async (c, deps) => {
   const input = {
     credential: optionalCredential(c, deps),
@@ -165,6 +173,7 @@ export const showCollection: ApiHandler = async (c, deps) => {
   }
 };
 
+// POST /api/v1/collections.
 export const createCollection: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     ...collectionFields(p),
@@ -176,6 +185,7 @@ export const createCollection: ApiHandler = withParams(async (c, deps, p) => {
   return collectionResponse(c, authorized(await storeCall(c, deps, (s, b) => s.createCollection(b, input))));
 });
 
+// PATCH and PUT /api/v1/collections/:id.
 export const updateCollection: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     ...collectionFields(p),
@@ -187,12 +197,13 @@ export const updateCollection: ApiHandler = withParams(async (c, deps, p) => {
   return collectionResponse(c, authorized(await storeCall(c, deps, (s, b) => s.updateCollection(b, input))));
 });
 
+// DELETE /api/v1/collections/:id.
 export const deleteCollection: ApiHandler = async (c, deps) => {
   const input = { id: c.req.param("id") ?? "", credential: userCredential(c, deps), now: deps.now() };
   return emptyResponse(authorized(await storeCall(c, deps, (s, b) => s.deleteCollection(b, input))));
 };
 
-// A validation error is the base handler's flat message.
+// POST /api/v1/collections/:collection_id/items: a validation error is the base handler's flat message.
 export const addCollectionItem: ApiHandler = withParams(async (c, deps, p) => {
   const input = {
     collection: c.req.param("id") ?? "",
@@ -215,6 +226,7 @@ export const addCollectionItem: ApiHandler = withParams(async (c, deps, p) => {
   }
 });
 
+// DELETE /api/v1/collections/:collection_id/items/:id.
 export const removeCollectionItem: ApiHandler = async (c, deps) => {
   const input = {
     collection: c.req.param("id") ?? "",
@@ -225,8 +237,10 @@ export const removeCollectionItem: ApiHandler = async (c, deps) => {
   return emptyResponse(authorized(await storeCall(c, deps, (s, b) => s.removeCollectionItem(b, input))));
 };
 
-// The member's Delete of its authorization is LD-signed here once; the credential is taken anew for each Store call,
-// after the signing.
+// POST /api/v1/collections/:collection_id/items/:id/revoke. An item of a remote collection has the member's Delete of
+// its authorization LD-signed here, once, with the member's key, before the Store records it with the revoke, which
+// first checks it is that Delete (collections.ts revokeCollectionItem). The credential is taken anew for each Store
+// call, after the signing.
 export const revokeCollectionItem: ApiHandler = async (c, deps) => {
   const target = { collection: c.req.param("id") ?? "", item: c.req.param("item_id") ?? "" };
   const prepared = authorized(
