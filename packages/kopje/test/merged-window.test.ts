@@ -181,4 +181,23 @@ describe("mergedWindow beside main's", () => {
       runs(30, 20_261_114),
     );
   });
+
+  it("refuses a stream whose ids are not TEXT", async () => {
+    const store = await migratedStore();
+    const thrown = await runInDurableObject(store, (_instance, state) => {
+      const db = new Db(state.storage.sql);
+      const merge = (rows: unknown[][], per: number) => () =>
+        mergedWindow(db, { streams: STREAMS, ascending: false, per, size: 5 }, JSON.stringify(rows));
+      expect(merge([[id(1), "a", 1]], 2)().candidates).toEqual([{ id: id(1), o: 1 }]);
+      return [merge([[123, "a", 1]], 2), merge([[123, "a", 1]], 1)].map((run) => {
+        try {
+          run();
+          return null;
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      });
+    });
+    expect(thrown).toEqual([expect.stringMatching(/not TEXT/), expect.stringMatching(/not TEXT/)]);
+  });
 });

@@ -238,6 +238,31 @@ describe("snapshot render order", () => {
     expect(await store.saveSnapshot(BUILD, early)).toBe(false);
     expect((await store.rescueSnapshot(BUILD, "path:/nodeinfo/2.1"))?.body).toBe(late.body);
   });
+
+  it("dates a served NodeInfo's save no later than the clock its render read", async () => {
+    const { store } = await healthyInstance();
+    const saves: Parameters<StoreStub["saveSnapshot"]>[1][] = [];
+    const recording = new Proxy(store, {
+      get(target, property, receiver) {
+        if (property === "saveSnapshot") {
+          return (build: string, input: Parameters<StoreStub["saveSnapshot"]>[1]) => {
+            saves.push(input);
+            return target.saveSnapshot(build, input);
+          };
+        }
+        return Reflect.get(target, property, receiver) as unknown;
+      },
+    });
+    let tick = 0;
+    const { request } = harness(recording, { USER_KEK: LEGACY.kek }, BUILD, offline, () => NOW + ++tick * 1000, DOMAIN);
+
+    expect((await request("/nodeinfo/2.1")).status).toBe(200);
+    const [save] = saves;
+    expect(saves).toHaveLength(1);
+    expect(save?.source.kind).toBe("nodeinfo");
+    const renderNow = save?.source.kind === "nodeinfo" ? save.source.now : Number.NaN;
+    expect(save?.renderedAt).toBeLessThanOrEqual(renderNow);
+  });
 });
 
 // The Worker's clock is the harness's `now`, and the Store's clock the faked Date.
