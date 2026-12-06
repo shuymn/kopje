@@ -967,7 +967,7 @@ const MAX_RECHECKED = 100;
 export const STAMP_HOLDER_CANDIDATES = 16;
 
 // RES-6. Past the cap only quotes accepted without a stamp's verification (the actor's own self-quotes, imported
-// rows) can stand ahead of the holder: only the actor that flooded its own stamp loses (an accepted risk).
+// rows) can stand ahead of the holder: only the actor that flooded its own stamp loses.
 export function stampHolder(
   db: Db,
   actor: { id: string },
@@ -1083,8 +1083,9 @@ type QuotedTarget = {
   allowed: number;
 };
 
-// Mastodon's ActivityPub::Activity::QuoteRequest. R36, VIS-28, ID-7 (docs/visibility.md R36). Mastodon's broadcast
-// skips the notifications (quote_request.rb:41 in v4.7.5).
+// Mastodon's ActivityPub::Activity::QuoteRequest. R36, VIS-28, ID-7 (docs/visibility.md R36). The answer is decided
+// and written in this one transaction, the inbox's final Store round; an earlier round returns `need` before any write.
+// Mastodon's broadcast skips the notifications (quote_request.rb:41 in v4.7.5).
 export function answerQuoteRequest(
   db: Db,
   actor: { id: string; uri: string },

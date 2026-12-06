@@ -1218,7 +1218,7 @@ export const relationships = userReadOperation<{ ids: string[]; withSuspended?: 
 // Mastodon's FamiliarFollowersController and FamiliarFollowersPresenter. VIS-8, RES-3, RES-7. CROSS JOIN keeps SQLite
 // to the viewer's follows first, so the work never grows with the account's other followers.
 export const MAX_FAMILIAR_FOLLOWERS_IDS = 20;
-// Above Mastodon's default follow limit (7,500): a match past it is not shown (an accepted risk).
+// Above Mastodon's default follow limit (7,500): a match past the window is not shown (an accepted risk).
 export const FAMILIAR_FOLLOWERS_WINDOW = 10_000;
 export const MAX_FAMILIAR_FOLLOWERS = 80;
 
