@@ -6524,8 +6524,9 @@ so the Store isolate's 128 MB holds them together.
   template statements with bound literals, into an empty Store with the same schema, and verification recomputes the
   digests from the imported rows. _Enforced (main):_ `src/platform/store-dump.ts`, `src/platform/store-import.ts`,
   `docs/dump-format.md`; `test/dump-import.test.ts`, `test/ops-regressions.test.ts`, `test/dump-format.test.ts`.
-- Of `kopje_state` an import restores only the names the dump declares that the Store has (`last_local_id`,
-  `profile_updates`), and of `sqlite_sequence` only the counters of tables the schema declares AUTOINCREMENT (RES-6).
+- Of `kopje_state` an import restores only the names the dump declares, and refuses any not among the Store's
+  (`last_local_id`, `profile_updates`); of `sqlite_sequence`, only the counters of tables the schema declares
+  AUTOINCREMENT (RES-6).
   _Enforced (main):_ `test/import-bounds.test.ts`.
 - Left out of dumps (`src/platform/dump-catalog.ts`), so a restored Store starts without them: media tombstones
   (`media_orphans`, which name R2 objects to delete); card images (`card_images`, which have no original; cards show
@@ -6554,10 +6555,9 @@ so the Store isolate's 128 MB holds them together.
   logged by class, standard error name and known Store reason, and requests by standard method (else `OTHER`), route
   template and status. Detail the Store produces from no request input is allowed, such as the raw SQLite or migration
   error and the schema's own migration and table names in `kopje.store.upgrade.failed` and `kopje.store.upgrade.step`.
-  The tests keep Kopje's events to this on the paths they cover, by injecting marker values and asserting them absent;
-  it does not hold by construction. _Enforced (main):_ `errorFields` in `src/platform/error-message.ts`;
-  `test/log-redaction.test.ts`; `packages/kopje/lint/log-events.js` (a syntactic check of each log call's shape and
-  fields).
+  It holds on the paths the tests cover, not by construction. _Enforced (main):_ `errorFields` in
+  `src/platform/error-message.ts`; `test/log-redaction.test.ts`; `packages/kopje/lint/log-events.js` (a syntactic check
+  of each log call's shape and fields).
 - Access failures log only jose's error code, and the CLI never prints secrets (`test/cli.test.ts`). Stream output
   events carry the scope and counts only, never an account, a token or a stream. Forward events carry a reason, sizes
   and caps, never the body or an identity. Job events carry the family, outcome, count and the error's class, never
@@ -6576,9 +6576,9 @@ so the Store isolate's 128 MB holds them together.
   until it applies it. _Enforced (main):_ `wrangler.jsonc`, `/deploy/wrangler.jsonc`;
   `test-node/wrangler-configs.test.ts` ("pins the observability block", "leaves observability out of the maintenance
   worker config").
-- **DATA-6: ids stay strings end to end.** Ids never pass through JS numbers. INTEGER ids are read with `CAST(id AS
-    TEXT)` and compared with `CAST(? AS INTEGER)`; 18-digit TEXT status ids compare as TEXT, a shorter client cursor
-  zero-padded first.
+- **DATA-6: ids stay strings end to end.** Ids never pass through JS numbers. INTEGER edge and notification ids are read
+  with `CAST(id AS TEXT)` and compared with `CAST(? AS INTEGER)`; 18-digit TEXT status ids compare as TEXT, a shorter
+  client cursor zero-padded first.
 - Edges: _Enforced (main):_ `listFollows` in `src/domain/accounts.ts`; `test/accounts.test.ts` ("edge ids beyond
   2^53", "keeps 18-digit ids exact").
 - Status cursors: _Enforced (main):_ `statusCursor` in `src/domain/windows.ts` (_Gap: untested_).
@@ -6586,11 +6586,9 @@ so the Store isolate's 128 MB holds them together.
   are 18-digit TEXT status ids. _Enforced (main):_ `recordForwards` in `src/domain/inbox.ts`;
   `test/forward-delete.test.ts` ("plans no scan of a large table", "keeps the ids as TEXT from the envelope through
   both readers").
-- The Store's other INTEGER ids, fences, epochs, generations and sequences (moderation log and reports, credential
-  epochs, push subscriptions and notifications, delivery marks, conversations and streaming, domain blocks, favourites
-  and Likes, remote media slots, polls, remote collections, invitations), ordered in the Worker by `compareIntegers`.
-  A requested key past 2^63 - 1 names no row (`isIntegerKey`), and an increment past it throws and rolls back
-  (`requireExactIncrement`), as does the trigger `conversation_statuses_removed`. _Enforced (main):_
+- The Store's other INTEGER ids, fences, epochs, generations and sequences are compared exactly in the Worker; a
+  requested key past 2^63 - 1 names no row, and an increment past it throws and rolls back, as does the trigger
+  `conversation_statuses_removed`. _Enforced (main):_
   `src/domain/ids.ts`, migration `0090_exact_conversation_seq`; `test/integer-ids.test.ts`,
   `test/streaming/integer-ids.test.ts`, `test/migrations.test.ts` ("0090_exact_conversation_seq"),
   `test/inbox-reactions.test.ts` ("DATA-6: favourite and Like ids past 2^53").
@@ -6638,11 +6636,10 @@ so the Store isolate's 128 MB holds them together.
 - **DATA-10: a backup is complete only with its manifest, and restore checks the whole restore set.** The manifest is
   written last, with the size and SHA-256 (before and after encryption) of the dump and of the run's media index, and
   the schema and Kopje versions. The index lists every original the dump references, with its object and digests or why
-  it is missing (`pending`, `absent`), and is replaced in the transaction that completes the dump, so it is exactly the
-  dump's; retention can therefore delete older backups without losing the evidence for originals they copied. _Enforced
-  (main):_ `src/jobs/backup.ts`, `src/platform/backup-state.ts`; `test/backup.test.ts` ("verifies the whole restore set
-  after retention removed the backup that copied an original", "a restarted dump replaces the membership",
-  "round-trips").
+  it is missing (`pending`, `absent`), and is exactly the dump's; retention can therefore delete older backups without
+  losing the evidence for originals they copied. _Enforced (main):_ `src/jobs/backup.ts`,
+  `src/platform/backup-state.ts`; `test/backup.test.ts` ("verifies the whole restore set after retention removed the
+  backup that copied an original", "a restarted dump replaces the membership", "round-trips").
 - Restore authenticates before it uses anything (`docs/backup.md`). Age encryption to a public key gives no
   authenticity, so the encrypted manifest's SHA-256 is recorded outside the bucket (Store state, health, Workers
   Logs). `kopje-admin backup-verify` checks the dump and the index against the manifest (the index alone before any
@@ -6675,11 +6672,13 @@ so the Store isolate's 128 MB holds them together.
 - **DATA-12: a conversion is verified independently, record by record.** The expected records come from the legacy data
   by a code path that shares no mapping with the converter (`verify-expect.js`), with audiences from the addressing
   captured before the bridge; the actual records come from a Kopje dump, the converted one or one taken from the Store
-  after the import (`verify-actual.js`). Records are compared as exact values keyed by AP URIs. Any missing, changed or
-  extra record, count or recipient FAILs, as does a widened visibility or HTML cut by the sanitizer unless accepted; the
-  shared sanitizer is pinned by a hand-written expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the
-  check fails on damage"), `test-node/cutover-safety.test.ts` ("HTML is never cut silently"),
-  `test/cutover-import.test.ts`.
+  after the import (`verify-actual.js`). Any missing, changed or extra record, count or recipient FAILs, as does a
+  widened visibility or HTML cut by the sanitizer unless accepted; the shared sanitizer is pinned by a hand-written
+  expectation. _Enforced (main):_ `test-node/cutover-convert.test.ts` ("the check fails on damage"),
+  `test-node/cutover-safety.test.ts` ("HTML is never cut silently"), `test/cutover-import.test.ts`.
+  - Records are compared as exact values keyed by AP URIs: content, source, raw, edits, attachments, profiles, keys,
+    recipients per status, reply links, remote proxy aliases, the notification counter, relationships with their
+    preferences, list policies, settings and client scopes.
 - **DATA-13: conversion reports carry aggregates only, on failure too.** What the commands print and the manifest holds
   are counts, fixed codes and messages, SHA-256 digests and table checksums; never rows, keys, emails, URIs, the domain
   (only its digest) or KEK values, which the CLI also redacts. An untrusted name (a table, an object type) appears only
@@ -6695,7 +6694,7 @@ so the Store isolate's 128 MB holds them together.
   `test-node/cutover-fingerprint.test.ts` ("holds table names, counts and digests only (DATA-16)", "through the real
   CLI"), `test-node/cutover-maintenance.test.ts` ("reports aggregates", "finds the resources from the bindings").
 - **DATA-17: the move out of Cloudflare Images keeps its token and the originals private.** `kopje-admin images-export`
-  reads the Images API token from `CF_IMAGES_TOKEN` only, sends it only to the Images API and never with a redirect,
+  reads its token from `CF_IMAGES_TOKEN` only, sends it only to the Images API and never with a redirect,
   redacts it, writes it to no file, and prints counts. The originals it downloads, and the copies `convert --images`
   writes, may carry EXIF and location data: they are created with mode 0600, go only to `originals/<media id>` in R2,
   which no route serves (MEDIA-2), and are served only re-encoded (MEDIA-3). Each is checked against the upload path's
@@ -6781,13 +6780,12 @@ so the Store isolate's 128 MB holds them together.
   `test/backup.test.ts` ("backup fencing", "backup resumption", "backup deadline", "backup destination and recipients",
   "ends the freeze as soon as the last chunk is read", "releases the freeze before it cleans up the upload", "restarts a
   dump whose freeze ended before its last step", "backup retention", "backup during an upgrade").
-  - **Freeze.** The dump freeze ends when the last chunk is read, in the Store transaction that checks the freeze lease
-    by the Store's clock and records the media membership; a dump whose lease expired is refused and taken again. On any
-    failure the freeze is released first, by the run's opId, even when `dumpStart`'s answer was lost; a dead Worker's
-    freeze ends with the 3-minute dump lease.
-  - **Fencing.** One invocation holds a run: its runner lease is taken, renewed and checked in the Store transaction on
-    every save and before every upload step, and every object it writes is named `<run>/<attempt>`, so an invocation
-    that lost the lease never writes into the backup the Store recorded.
+  - **Freeze.** The dump freeze ends when the last chunk is read; a dump whose freeze lease expired by the Store's clock
+    is refused and taken again. On any failure the freeze is released first, even when `dumpStart`'s answer was lost; a
+    dead Worker's freeze ends with the 3-minute dump lease.
+  - **Fencing.** One invocation holds a run: its runner lease is checked on every save and upload step, and every object
+    it writes is named `<run>/<attempt>`, so an invocation that lost the lease never writes into the backup the Store
+    recorded.
   - **Bindings.** A run is bound to its bucket and recipients, and abandoned when they change. A day at or before the
     last successful backup's day never starts a run.
   - **Interruptions.** An interrupted dump is restarted (age's stream state cannot be saved) and its upload aborted;
@@ -6812,12 +6810,14 @@ so the Store isolate's 128 MB holds them together.
 - **OPS-6: the maintenance worker accepts no write but the spool.** The cutover's Pages `_worker.js` answers actor and
   WebFinger GETs from its snapshot and spools every inbox POST to Kopje's Queue through Kopje's own code: the same
   refusals before spooling, message format and size limit, 202 only once the Queue accepted, 503 when it cannot spool.
-  Every other request is 503 with `Retry-After`. It reads no legacy binding and imports no runtime module. The spooled
-  request keeps its URL, headers, body and arrival time, so replay verifies against that time (OPS-1). _Enforced
-  (main):_ `src/maintenance.ts`, `src/federation/inbox-request.ts`; `test/maintenance-worker.test.ts` ("refuses every
-  other write with 503 and touches no legacy binding", "refuses before spooling what Kopje refuses", "answers 503 rather
-  than 202 when it cannot spool", "spools a signed Follow … and Kopje replays it"),
+  Every other request is 503 with `Retry-After`. It reads no legacy binding and imports no runtime module. _Enforced
+  (main):_ `src/maintenance.ts`, `src/federation/inbox-request.ts`, `scripts/build-maintenance.mjs`;
+  `test/maintenance-worker.test.ts` ("refuses every other write with 503 and touches no legacy binding", "refuses before
+  spooling what Kopje refuses", "answers 503 rather than 202 when it cannot spool"),
   `test-node/cutover-maintenance.test.ts`, `test-node/maintenance-legacy-runtime.test.ts`.
+  - Replay: the spooled request keeps its URL, headers, body and arrival time, so replay verifies against that time
+    (OPS-1). _Enforced (main):_ `test/maintenance-worker.test.ts` ("spools a signed Follow … and Kopje replays it", "a
+    request altered in the spool is refused on replay").
   - Admission: only requests with an HTTP signature naming an https key are spooled (401 otherwise), within an optional
     per-IP rate limit (429) and a backlog budget read from the Queue's metrics (503), which fails closed when the
     backlog cannot be read; Kopje's own maintenance spool applies the same budget. _Enforced (main):_
@@ -6843,7 +6843,9 @@ so the Store isolate's 128 MB holds them together.
   - An inbound request, live or replayed, is checked against write admission before any loader is made or anything
     fetched, and held as in maintenance, so nothing is signed with an imported key; the Store's gates (inbox, search
     resolution, mentions) hand over no key while writes are refused (NET-4), and the write's own transaction checks
-    again. Address resolution already under way may finish the current address's requests, and no later one starts.
+    again. A post's address resolution goes on in readonly, since its reads are admitted, and the write answers 503;
+    once a Store call is refused (the instance key's creation, `full` maintenance), the current address may finish its
+    requests and no later one starts.
     _Enforced (main):_ `processInbox` in `src/federation/inbox.ts`, `executeProbing` in `src/platform/store-kernel.ts`;
     `test/mention-resolution-races.test.ts`, `test/mention-resolution.test.ts` ("stops at a Store refusal").
   - `publish` (an Access admin, or `IMPORT_TOKEN` while the Store has no usable admin access) clears that state and sets
@@ -6856,21 +6858,20 @@ so the Store isolate's 128 MB holds them together.
     configuration: only an Access admin, under env `MAINTENANCE=full`, never once published or for a Store with no
     import, never during an import or dump, never with journaled requests. Once published every rollback command is
     refused. _Enforced (main):_ `test/cutover-rollback.test.ts` ("the cutover reset after a completed import").
-  - One exemption, by its own operation kind (`media-rebuild` in `src/platform/store-kernel.ts`): the media rebuild's
-    writes pass readonly maintenance and an unpublished import, so images are served at publication. They federate and
-    enqueue nothing, are refused during an import or dump, recheck the Access admin in their transaction, and run under
-    a lease at the Store's clock; while it is live the Store refuses import, reset, publication, leaving maintenance
-    (`rebuild-in-progress`) and every media-deleting write. _Enforced (main):_ `test/media-rebuild.test.ts` ("admits
-    only the rebuild", "is refused while a dump holds the Store", "has the Store check the admin again", "keeps its
-    lease by the Store clock", "fences imports, resets and publication while the lease is held").
+  - One exemption (`src/platform/store-kernel.ts`): the media rebuild's writes pass readonly maintenance and an
+    unpublished import, so images are served at publication. They federate and enqueue nothing, are refused during an
+    import or dump, recheck the Access admin in their transaction, and run under a lease at the Store's clock; while it
+    is live the Store refuses import, reset, publication, leaving maintenance (`rebuild-in-progress`) and every
+    media-deleting write. _Enforced (main):_ `test/media-rebuild.test.ts` ("admits only the rebuild", "is refused while
+    a dump holds the Store", "has the Store check the admin again", "keeps its lease by the Store clock", "fences
+    imports, resets and publication while the lease is held").
 - **OPS-9: a rollback hands every spooled request to the legacy instance, in order, and leaves none to replay.** With
-  `CUTOVER_ROLLBACK=journal` the Queue consumer keeps spooled requests in the Store's journal, keyed by the spool
-  message's digest, within count and byte quotas (when full, the request stays in the Queue; refused once published or
-  during an import). _Enforced (main):_ `src/app/cutover.ts`, `src/federation/legacy-inbox.ts`,
-  `src/platform/store-admin.ts`, `verifySpooledRequest` in `src/federation/inbound.ts`; `test/cutover-rollback.test.ts`
-  ("the rollback drain", "Rollback A from the first attempt", "handoff receipts outlive the journal, an import and a
-  reset", "the drain lane holds under timing faults", "a Queue holding only delayed messages is not empty"),
-  `test/queue-sim.ts`.
+  `CUTOVER_ROLLBACK=journal` the Queue consumer keeps spooled requests in the Store's journal, within count and byte
+  quotas (when full, the request stays in the Queue; refused once published or during an import). _Enforced (main):_
+  `src/app/cutover.ts`, `src/federation/legacy-inbox.ts`, `src/platform/store-admin.ts`, `verifySpooledRequest` in
+  `src/federation/inbound.ts`; `test/cutover-rollback.test.ts` ("the rollback drain", "Rollback A from the first
+  attempt", "handoff receipts outlive the journal, an import and a reset", "the drain lane holds under timing faults",
+  "a Queue holding only delayed messages is not empty"), `test/queue-sim.ts`.
   - Order: `cutover drain` sends nothing while Kopje's Queue holds any message, and the next request only once the
     legacy Queue's backlog is 0; a message in the legacy DLQ stops it. A backlog is empty only when its message and byte
     counts are both 0 (Queues leaves delayed messages out of the count), and every reading fails closed, a missing or
@@ -6879,10 +6880,9 @@ so the Store isolate's 128 MB holds them together.
     operator's snapshot, never one the request alone names; one that fails for good, or has no legacy recipient, is kept
     until the operator discards it. The drain hands on only the shared activity envelope (context, id, type, actor).
   - The drain runs alone under a Store lease; every awaited call of a round is given up at the round's deadline, after
-    which it sends nothing, and a send is given up after 10 seconds, the lease kept until it expires. A record is marked
-    before its send and sent again after a crash. A handed-off request leaves a receipt in `kopje_state`, outside
-    dumped, imported and reset data, consulted before journaling and replay until the operator closes the rollback with
-    Kopje's Queue and DLQ empty.
+    which it sends nothing, and a send is given up after 10 seconds, the lease kept until it expires. A handed-off
+    request leaves a receipt in `kopje_state`, outside dumped, imported and reset data, consulted before journaling and
+    replay until the operator closes the rollback with Kopje's Queue and DLQ empty.
   - Residuals: the legacy consumer's acceptance has no test here; delivery is at least once, and a send given up at its
     timeout may still arrive after a later drain's send, which the legacy consumer does not deduplicate; while the
     legacy routes return, spooled and direct requests can interleave; the order relies on the legacy backlog showing a
@@ -6914,23 +6914,9 @@ The negative cases each area requires, in tests named with the invariant IDs; an
   manifest; restored obsolete credentials. `test/backup.test.ts` covers egress, interrupted uploads and changed
   components; selection and credential invalidation are DATA-8, planned.
 - **Cutover:** wrong target resources, domain or keys; writes to the source; an alternate Pages route still writable;
-  unreconciled Queue or DLQ.
-  - Conversion (`test-node/cutover-*.test.ts`, `test/cutover-import.test.ts`): any widened audience (DATA-15: bridge
-    defaults, rewritten authors, odd address spellings, recipients outside `to`, conflicting or missing addressing); any
-    missing, changed, extra or same-length rewritten record, recipient, link, key, counter or setting; an image moved to
-    another owner or status; mixed KEKs; statements outside the export grammar (DATA-11); content in failure reports; an
-    existing output file or link; an oversized export; alias requests for hidden statuses and their images.
-  - Maintenance worker and fingerprints (`test/maintenance-worker.test.ts`, `test/cutover-token.test.ts`,
-    `test-node/cutover-fingerprint.test.ts`, `test-node/cutover-maintenance.test.ts`): a write through the worker;
-    refusals before spooling; an unsigned request, the rate limit, a full or unreadable backlog; a missing spool Queue;
-    a legacy binding touched; a spooled request altered or replayed a day late; a snapshot key, owner or actor not the
-    legacy one, or a stale snapshot; reuse of `IMPORT_TOKEN`; a fingerprint missing any row change; a manifest or report
-    that differs from the export or leaks data.
-  - Rollback and publication (`test/cutover-rollback.test.ts`): a reset after publication, without `MAINTENANCE=full`,
-    by the import token, during an import or with a journal; a forged or not-yet-verifiable request drained; journaling
-    or draining after publication; reordering through delays, legacy retries or dead letters; unreadable backlogs;
-    concurrent drains, crashes, late redeliveries, timeouts past the lease; quota floods and the unordered escape;
-    writes, deliveries, fetches or backups of an unpublished import; publication without an import or with both marks.
+  unreconciled Queue or DLQ. The conversion, maintenance worker, rollback and publication cases are under DATA-11 to
+  DATA-17 and OPS-4 to OPS-9, in `test-node/cutover-*.test.ts`, `test/cutover-import.test.ts`,
+  `test/maintenance-worker.test.ts`, `test/cutover-token.test.ts` and `test/cutover-rollback.test.ts`.
 
 ## IDs to check by change type
 
@@ -6947,8 +6933,8 @@ The negative cases each area requires, in tests named with the invariant IDs; an
 - **Web UI, consent or setup:** WEB-1 to WEB-6, AUTH-8, VIS-4, HTML-1 to HTML-3, SETUP-1 to SETUP-4.
 - **Media:** MEDIA-1 to MEDIA-4, NET-3, VIS-1, RES-1, RES-6.
 - **Web Push:** PUSH-1 to PUSH-3, AUTH-7, DATA-2, NET-3, VIS-10.
-- **Store operation or migration:** AUTH-1, OPS-2, OPS-3, DATA-6, ID-9 (a delete of collection rows). Migrations are
-  append-only after the first release and never recreate a parent table (that cascades deletes into child tables).
+- **Store operation or migration:** AUTH-1, OPS-2, OPS-3, DATA-6, ID-9 (a delete of collection rows); the migration
+  rules are in `/AGENTS.md`.
 - **Admin, dump, import, backup or CLI:** AUTH-4, AUTH-5, DATA-3, DATA-4, DATA-5, DATA-8, DATA-9, DATA-10, DATA-11 to
   DATA-17 (cutover), OPS-2, OPS-4 to OPS-10 (cutover), OPS-5.
 - **New dependency:** prefer a maintained, widely used library over custom security code. Record its version, age (at
@@ -6999,7 +6985,8 @@ Each risk states why it is accepted and, where one applies, what reopens it.
 - A trending link's `history` counts at most its newest 200 public copies of the 7 days and 200 of their public boosts
   (20 of each in a list, MD-5). A link is identified by its card's final URL, so a card fetched before 0071, or one
   whose final URL the stored rule refuses, never trends. **Why:** it bounds the reads (RES-7), and an identity that
-  cannot be stored fails closed. **Revisit:** a client needs the full counts.
+  cannot be stored fails closed. **Revisit:** a client needs the full counts, or an instance relies on older cards
+  trending.
 - A link whose cards' texts were imported malformed can take one of the 400 candidate places and then not be shown.
   **Why:** only an imported dump holds such text (RES-2), and the candidate read stays one bounded statement (RES-7).
   **Revisit:** such an import is seen to starve link trends.
@@ -7038,8 +7025,8 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   id order). **Why:** above Mastodon's default follow limit (7,500); a complete intersection needs maintained overlap
   data. **Revisit:** a viewer follows more than 10,000 accounts.
 - `GET /api/v1/lists/:id/accounts?limit=0`, which Mastodon answers with every member, answers the newest 1,000 and at
-  most 8 MiB, linking `next` to the rest. **Why:** the answer stays bounded within the isolate's 128 MB (RES-3).
-  **Revisit:** a list holds more than 1,000 members and a client relies on `limit=0`.
+  most 8 MiB of accounts, linking `next` to the rest. **Why:** 1,000 and 8 MiB keep it well within the isolate's 128 MB
+  (RES-3). **Revisit:** a list holds more than 1,000 members and a client relies on `limit=0`.
 - An imported account whose stored `followers_count` or `following_count` disagrees with its follows keeps the
   disagreement, and the follow limit (`followLimitError`: 7,500 or 1.1 times the stored `followers_count`) reads the
   stored value, refusing or allowing follows the real count would not. **Why:** every Kopje writer keeps counts with
@@ -7106,10 +7093,11 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   must never be shown.
 - An emoji snapshot goes stale until its object is delivered again. **Why:** each object keeps what it tagged; no global
   (shortcode, domain) registry is stored, as Mastodon keeps. **Revisit:** emoji are kept in a registry.
-- An uncached emoji's `static_url` equals `url`, as does a cached one's when no still fits 256 KiB, and a remote
-  account's `avatar_static` and `header_static` equal `avatar` and `header` likewise, so such animated images stay
-  animated where a client asked for stills. **Why:** stills are remuxed, never decoded (MEDIA-6), and a rebuild never
-  changes an account. **Revisit:** clients need stills of every image.
+- An uncached emoji's `static_url` equals `url`, as does a cached one's when no still fits 256 KiB. A remote account's
+  `avatar_static` and `header_static` equal `avatar` and `header` until its image is cached, and after when no still
+  fits the still cap; so do a local account's for images uploaded before still renditions were made. Such animated
+  images stay animated where a client asked for stills. **Why:** stills are remuxed, never decoded (MEDIA-6), and a
+  rebuild never changes an account. **Revisit:** clients need stills of every image.
 - Local emoji too have `static_url` equal to `url`, and a status's snapshot shows `visible_in_picker: true` for an
   unlisted local emoji. **Why:** Kopje makes no still rendition; the snapshot keeps two elements. **Revisit:** clients
   need still images.
@@ -7262,18 +7250,18 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   unblock a redelivery of it is accepted as new. **Why:** the block must apply whatever the actor did to its own cap;
   while it lasts its Follows are refused (VIS-13). **Revisit:** redelivered Follows are seen after unblocks.
 - Notifications written before a block, mute or domain block are hidden while it lasts, not deleted as in Mastodon, so
-  they show again after it; a follow notification the block ends is deleted. **Why:** one read-time rule hides them
-  (VIS-13 to VIS-15); deleting them would be unbounded work in the request. **Revisit:** a user expects them gone after
-  an unblock.
+  they show again after it; the `follow` and `follow_request` notifications of a follow the block ends are deleted.
+  **Why:** one read-time rule hides them (VIS-13 to VIS-15); deleting them would be unbounded work in the request.
+  **Revisit:** a user expects them gone after an unblock.
 - Deliveries queued before a block or domain block, retries included, are still sent as queued, to the blocked account's
   inboxes too. **Why:** Mastodon does not rewrite queued deliveries either; a re-check at claim cannot tell whom a
   shared inbox serves (VIS-13, VIS-15). **Revisit:** deliveries keep their recipients.
 - A follow answer whose delivery was confirmed before the follower's new `Follow` or `Undo` committed is still POSTed,
   once per lane, and a server matching answers by account pair may apply it to the new request (NET-2); Misskey
-  2026.10.0 retries an `Accept` that finds no request, so a locked account's pending renewal may be accepted there.
-  **Why:** a server's processing of a POSTed answer cannot be observed; `kopje.delivery.stale_follow_answer` with
-  `sent_in_flight` logs a possible overlap. Recovery: follow again. **Revisit:** a server offers answer correlation, or
-  a disagreement is seen.
+  2026.10.0 retries an `Accept` that finds no request, so a locked account's pending renewal may be accepted there. A
+  `Reject` of a `Follow` refused because the target blocks the follower cancels nothing. **Why:** a server's processing
+  of a POSTed answer cannot be observed; `kopje.delivery.stale_follow_answer` with `sent_in_flight` logs a possible
+  overlap. Recovery: follow again. **Revisit:** a server offers answer correlation, or a disagreement is seen.
 - A block and unblock racing a new remote `Follow`: one that arrives after the unblock but before the follower's server
   processed the `Block` is accepted, and the `Block` there drops the pending request, so Kopje keeps a follower whose
   server does not follow (VIS-13). **Why:** a Mastodon sender behaves the same (independent block and unblock
@@ -7287,11 +7275,10 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   the sides disagree (VIS-13). **Why:** Kopje sends in order but cannot order the receiver's jobs, and a Mastodon sender
   races alike. Recovery: follow, block or undo again. **Revisit:** Mastodon matches the `Undo` by its id.
 - A kept `Reject`: a `Reject` of a generation Kopje no longer holds stays queued when a later `Follow` of the pair
-  arrives, and a server matching by account pair ends the new follow while Kopje holds it, when the follower followed
-  again without an `Undo` that committed before confirmation (NET-2); a held `Reject` (VIS-30) behaves alike
-  (`test/reject-replays.test.ts`). **Why:** Mastodon parity (its removal or block `Reject` is a job nothing cancels);
-  cancelling it would strand the ended generation when the late `Follow` is older. Recovery: follow again. **Revisit:**
-  a server offers answer correlation, or a disagreement is seen.
+  arrives, so a server matching by account pair may end the new follow while Kopje holds it (NET-2); a held `Reject`
+  (VIS-30) behaves alike (`test/reject-replays.test.ts`). **Why:** Mastodon parity (its removal or block `Reject` is a
+  job nothing cancels); cancelling it would strand the ended generation when the late `Follow` is older. Recovery:
+  follow again. **Revisit:** a server offers answer correlation, or a disagreement is seen.
 - A refused refollow: a remote account that blocks a local one and follows it drops the follow on its server when
   Mastodon refollows (`RefollowWorker` sends no `Undo`) and refuses the new `Follow`, so Kopje keeps a follower whose
   server no longer follows. **Why:** Kopje cannot learn of a silently dropped follow; a Mastodon receiver keeps it too.
@@ -7347,12 +7334,13 @@ Each risk states why it is accepted and, where one applies, what reopens it.
   verbatim but a few the platform masks, so a streaming subprotocol token (VIS-26) and paths such as
   `/media/<token>/<file>` are readable for 7 days by every member and API token with Workers Observability access, a
   wider audience than VIS-1's; copies outlive retention. **Why:** taken only by an operator who opts in, trusting every
-  such principal with users' tokens and media capabilities (DATA-5). **Revisit:** Cloudflare offers header and path
-  redaction.
+  such principal (members and API tokens with Workers Observability or broader permission) with users' tokens and media
+  capabilities; account membership or holding the Worker's secrets is not enough (DATA-5). **Revisit:** Cloudflare
+  offers header and path redaction.
 - With Workers traces turned on (off as shipped), spans record every SQL statement's text (the admin SQL route's queries
   verbatim), R2 keys (media capability tokens), Web Push endpoint URLs (capabilities, RFC 8030 section 8) and outbound
   URLs, readable alike for 7 days. **Why:** taken only by an operator who opts in, trusting every such principal with
-  that data (DATA-5). **Revisit:** Cloudflare offers span attribute redaction.
+  that data, on the same condition (DATA-5). **Revisit:** Cloudflare offers span attribute redaction.
 - Fedify's own fetch-failure logs include response headers, silent only because logtape is unconfigured. **Why:** Kopje
   configures no logtape sink (DATA-5), and a sink without redaction must not be added. **Revisit:** Kopje configures
   logtape.
@@ -7371,6 +7359,6 @@ Each risk states why it is accepted and, where one applies, what reopens it.
 
 - **PRs** list the invariant IDs they touch, and the status changes they make to this file.
 - **Reviews:** the security lens of a Codex or human review checks the IDs listed for the change type above, plus
-  anything this model is missing. The other lenses (correctness, design, tests) use their own criteria.
+  anything this model is missing.
 - **Tests** name the invariant in the test name or a comment where practical (for example `// VIS-4`), so `grep -rn
   'VIS-4' packages/kopje/test` shows its coverage.
