@@ -26,13 +26,11 @@ import { avComplete, MAX_AV_BUILDS_PER_CALL, metadataOf, rebuildAv } from "./med
 
 // Rebuilds the served files of local media from their originals (domain/media-rebuild.ts), one bounded call at a time
 // from /admin/media/rebuild; the CLI (`kopje-admin media-rebuild`) follows the cursor to the end. A row whose two files
-// exist is skipped, so running it again resumes, and a finished run changes nothing; except, for an image row, when
-// its `small` carries the facts a rebuild wrote with it (smallMetadata, #1835) and the row's preview facts disagree
-// with them (RebuildRow.preview): the row then takes them in the Store (recordRebuildSmall, counted `built`), with no
-// Images call, charge or R2 write, and the next call skips it. A `small` whose metadata is not a valid set
-// (readPreview) is built as a missing file is, charged; so is a row whose meta cannot take the facts in place
-// (recordRebuildSmall's `meta`: not an object, more than one `small` member, or past MEDIA_META_BYTES), whose
-// recordRebuild writes a whole fresh meta. Each counts once toward MAX_BUILDS_PER_CALL.
+// exist is skipped, so running it again resumes; except an image row whose `small` carries smallMetadata facts that
+// disagree with the row (RebuildRow.preview): the row takes them in the Store (recordRebuildSmall, counted `built`),
+// with no Images call, charge or R2 write. A `small` whose metadata is not a valid set (readPreview), or a row whose
+// meta cannot take the facts in place (recordRebuildSmall's `meta`), is built as a missing file is, charged. Each
+// counts once toward MAX_BUILDS_PER_CALL.
 //
 // A call that writes runs only while nothing can delete media (the Store unpublished after a verified import, or in
 // readonly maintenance that began at least REBUILD_SETTLE_MS ago; otherwise `rebuild-needs-readonly` or
@@ -44,86 +42,59 @@ import { avComplete, MAX_AV_BUILDS_PER_CALL, metadataOf, rebuildAv } from "./med
 // The lease (REBUILD_LEASE_MS, at the Store's clock) is renewed before each row. Within a row, steps without a lasting
 // effect (R2 reads, Images, Store calls, whose writes check the lease again) are given up LEASE_MARGIN_MS before the
 // renewed lease would end; R2 writes and deletes are never given up: each is awaited to completion while a heartbeat
-// renews the lease every REBUILD_HEARTBEAT_MS, so while the call and its heartbeats run the lease does not end under a
-// write it started. Every renewal, confirmation and the release name the generation the Store gave the call's take, and
-// succeed only while that generation is the live lease: a renewal that arrives late (after the release, or after
-// another call took an expired lease) changes nothing. Each heartbeat is given up after REBUILD_HEARTBEAT_STALL_MS,
-// which says nothing of the lease, and the next one is sent on time whatever the earlier one does. Each write or delete
-// starts only after the heartbeats in flight have answered or been given up and the Store confirms the lease is still
-// this call's with at least LEASE_MARGIN_MS of its grant left as this call's clock reads it after the reply; once a
-// renewal or that check fails, the call starts no further write, reports `lease-overrun` and does not release the
-// lease.
+// renews the lease every REBUILD_HEARTBEAT_MS, so the lease does not end under a write the call started. Every renewal,
+// confirmation and the release name the generation of the call's take, and succeed only while that generation is the
+// live lease, so a late renewal changes nothing. Each heartbeat is given up after REBUILD_HEARTBEAT_STALL_MS, which
+// says nothing of the lease, and the next one is sent on time. Each write or delete starts only after the heartbeats in
+// flight have settled and the Store confirms the lease is still this call's with at least LEASE_MARGIN_MS of its grant
+// left as this call's clock reads it after the reply; once a renewal or that check fails, the call starts no further
+// write, reports `lease-overrun` and does not release the lease. A call that gave up a step keeps the lease until it
+// expires.
 //
-// The accepted limit: R2 cannot check a generation, so a write already pending when its call's lease ended (its
-// heartbeats all delayed, or its Worker stopped) can land after a newer holder's write of the same key. Every such
-// write passes the checks, and what an overlap leaves differs by file:
-//   - a video's or audio's `full`: every write is a byte-identical copy of the original the verifier accepted;
-//   - a video's `small`: two writes may differ, each carrying its own {width, height, blurhash} metadata; the next
-//     rebuild that processes the preview adopts the object stored last and brings the row's metadata into agreement,
-//     or gives the row the poster when that object's size does not fit the row's metadata (media-rebuild-av.ts), and a
-//     row left with the poster is processed again only by `--stills`;
-//   - an image's `small`: carries its own {width, height, blurhash} (smallMetadata); the first call that handles the
-//     row once every put has landed records the facts of the one stored last, where they disagree with the row, and
-//     every later call skips it. A blurhash is recorded only where one was measured from that `small`, so after an
-//     overlap in which it was not, the row keeps the hash it had, a preview's of the same original. A `small` without
-//     the metadata is skipped whatever the row says: an upload's (its puts settle before the row is complete, so
-//     nothing overlaps them), one written before #1835, or by an older version during the deploy; and a row whose
-//     `full` was missing beside such a `small`, where a call that recorded the row lost its lease with its `full` put
-//     pending, which then landed: nothing put the `small` the row describes;
-//   - an image's `full`: a re-encode of the same original through the same checks, whose recorded size and animated
-//     flag can be left disagreeing with it.
-// A call that gave up a step keeps the lease until it expires. The bound: per row, at most two R2 reads, seven Images
-// calls (an emoji's: the preflight info() and processImage's five; any other row's: processImage's six, its preview's
-// RGBA included, or seven for a header made again as a still, of which three are outputs) and five Store calls, each
-// given up within the lease, then at most three R2 writes, each awaited; for a row whose preview facts are recorded
-// from its `small`, two R2 heads, an emoji's ranged read and info() (existingEmoji), and two Store calls (the renewal
-// and recordRebuildSmall), then the build's when its meta cannot take them.
+// Accepted limit (docs/threat-model.md MEDIA-2): R2 cannot check a generation, so a write already pending when its
+// call's lease ended can land after a newer holder's write of the same key; what an overlap leaves per file is stated
+// there. An image's `small` carries its own facts (smallMetadata) so the next call can converge the row on the one
+// stored last; a blurhash is recorded only where one was measured from that `small`.
 //
-// Each row that lacks a file: its original is read from originals/<id>; the original's type must be served as the
-// row's content_type (its URLs name that type, so a mismatch is reported and left alone, never rewritten); the
-// instance's transformation budget is charged, as the row's writer charged it (domain/media-rebuild.ts chargeRebuild);
-// processImage re-encodes it as an upload does (MEDIA-3: metadata stripped, long edge capped, a preview, for a row its
-// own account names as its avatar or header that image's shape (RebuildRow.role; an emoji's row has none), and for a
-// row that is not an emoji's the preview's blurhash, its RGBA output given up with the row's other steps or
-// RGBA_CALL_MS after it starts, platform/images.ts); the Store records the real sizes in meta and the blurhash,
-// keeping the stored one when there is none; only then are
-// files/<token>/{full,small} written; and once both writes have completed the Store finishes the row
-// (domain/media-rebuild.ts finishRebuild): if it is still live, its account's statics for the images that name it are
-// set as an upload sets them, and if it is not, the files are deleted again (defence in depth: nothing deletes rows
-// while the rebuild may run). Images refusing for quota (9422) or the monthly budget being spent stops the call; a 9422 from the preview's
-// RGBA output stops it after the row is built without a new blurhash, and the RGBA output given up gives up the row as
-// any other in-row step.
+// Per row: at most two R2 reads, seven Images calls (an emoji's: the preflight info() and processImage's five; any
+// other row's: processImage's six, its preview's RGBA included, or seven for a header made again as a still) and five
+// Store calls, each given up within the lease, then at most three R2 writes, each awaited; for a row whose preview
+// facts are recorded from its `small`, two R2 heads, an emoji's ranged read and info() (existingEmoji), and two Store
+// calls, then the build's when its meta cannot take them.
 //
-// A custom emoji's image (RebuildRow.emoji) is held to the emoji limits of platform/emoji-image.ts, each a per-row
-// `failed` problem that retains the row and writes nothing: existing files past their byte limits (emoji-too-large)
-// or, in a real run, a served image whose actual edges or type are not an emoji's (emoji-actual, existingEmoji); an
-// original past the input size or not an input type (emoji-input, before any charge, a dry run included); its edges
-// read by the free info() (emoji-input, before the charge); and the re-encoded files (emoji-output, after the charge,
-// which stays spent). A dry run is a size and signature preflight only: its would-build certifies neither the edges
-// nor the encoded output.
+// A row that lacks a file: its original is read from originals/<id>; its type must be the row's content_type (its URLs
+// name that type, so a mismatch is reported, never rewritten); the instance's transformation budget is charged
+// (domain/media-rebuild.ts chargeRebuild); processImage re-encodes it as an upload does (MEDIA-3), in its avatar or
+// header shape where its own account names it (RebuildRow.role), with a blurhash for a non-emoji row (its RGBA output
+// given up with the row's other steps or after RGBA_CALL_MS); the Store records the real sizes and the blurhash,
+// keeping the stored one when there is none; only then are files/<token>/{full,small} written; and once both writes
+// have completed finishRebuild sets the account's statics if the row is still live, or the files are deleted again
+// (defence in depth: nothing deletes rows while the rebuild may run). Images refusing for quota (9422) or the monthly
+// budget being spent stops the call; a 9422 from the RGBA output stops it after the row is built without a new
+// blurhash.
 //
-// A video or audio row (#1828) is rebuilt by mastodon/media-rebuild-av.ts within this call's lease and fences: its
-// `full` copied from the original through the output verifier, a video's `small` adopted or made by the media
-// processor (the StillMaker the app wiring passes, null without the processor) or the row's preview cleared (the
-// fallback, counted as `fallback`). `stills` (`kopje-admin media-rebuild --stills`) also gives a still to video rows
-// that have none.
+// A custom emoji's image (RebuildRow.emoji) is held to the limits of platform/emoji-image.ts, each a per-row `failed`
+// problem that retains the row and writes nothing: existing files past their byte limits (emoji-too-large) or, in a
+// real run, a served image whose actual edges or type are not an emoji's (emoji-actual); an original past the input
+// size or not an input type (emoji-input, before any charge, a dry run included); its edges by the free info()
+// (emoji-input, before the charge); and the re-encoded files (emoji-output, after the charge, which stays spent). A dry
+// run is a size and signature preflight only.
+//
+// A video or audio row is rebuilt by mastodon/media-rebuild-av.ts within this call's lease and fences. `stills`
+// (`kopje-admin media-rebuild --stills`) also gives a still to video rows that have none.
 //
 // Bounds per call: one listing (at most SCAN_WINDOW rows scanned, REBUILD_PAGE candidates) and at most
-// MAX_BUILDS_PER_CALL build attempts (`builds`: a row admitted to build, whatever its outcome), one at a time (an image
-// original is at most 16 MB), of which at most MAX_AV_BUILDS_PER_CALL are video or audio rows (each streamed, within
-// REBUILD_AV_MS), so a call stays within a request's subrequests and memory. The time budget: once the call has moved
-// its cursor past a row (any row handled: built, failed, refused before the build, a video's fallback, files found
-// existing, an emoji's files validated), no further row is looked at after REBUILD_CALL_BUDGET_MS of the call. The
-// check comes first in each row's turn, before the lease renewal and any R2 or Images call, and the call answers with
-// `next` at the last row handled, from which the next call goes on. A row already started runs to its end under the
-// lease, so a call normally answers within the budget and one row (an image row, or at most REBUILD_AV_MS for a video
-// or audio row), inside the 300 seconds Node's fetch waits for response headers by default (undici's headersTimeout),
-// which is how kopje-admin posts it.
+// MAX_BUILDS_PER_CALL build attempts, one at a time (an image original is at most 16 MB), of which at most
+// MAX_AV_BUILDS_PER_CALL are video or audio rows (each within REBUILD_AV_MS), so a call stays within a request's
+// subrequests and memory. Once the call has moved its cursor past a row, no further row is looked at after
+// REBUILD_CALL_BUDGET_MS; the check comes first in each row's turn, and the call answers with `next` at the last row
+// handled. A row already started runs to its end, so a call answers within the budget and one row, inside the 300
+// seconds Node's fetch waits for response headers by default (undici's headersTimeout), which kopje-admin uses.
 
 export const MAX_BUILDS_PER_CALL = 10;
 export const REBUILD_CALL_BUDGET_MS = 120_000;
 
-// What a row leaves of its renewed lease unused, against clock differences between the Worker and the Store.
+// Against clock differences between the Worker and the Store.
 const LEASE_MARGIN_MS = 60_000;
 const REBUILD_HEARTBEAT_MS = 60_000;
 const REBUILD_HEARTBEAT_STALL_MS = 30_000;
@@ -138,7 +109,6 @@ type RebuildOutcome =
   | "fallback"
   | "gone";
 
-// Rows an operator has to look at: the original is missing, its type does not match the row, or re-encoding failed.
 type RebuildProblem = { id: string; outcome: "original-missing" | "type-mismatch" | "failed"; detail?: string };
 
 export type RebuildStep =
@@ -146,15 +116,11 @@ export type RebuildStep =
       ok: true;
       counts: RebuildCounts;
       problems: RebuildProblem[];
-      // True when the call reached the last row; otherwise the next call continues after `next` (null: from the
-      // start).
+      // `next` null: from the start.
       done: boolean;
       next: string | null;
-      // quota: Images refused (9422); budget: IMAGES_MONTHLY_TRANSFORMS is spent this month; deadline: a step was
-      // given up (the lease is kept until it expires); lease-overrun: the lease could not be renewed while a write
-      // was pending (it is not released).
-      // retry: the media processor or Images failed in a way a later call may not (busy, unavailable, a transient
-      // failure); the row it stopped at is the next call's first.
+      // deadline: the lease is kept until it expires; lease-overrun: it is not released. retry: a failure a later call
+      // may not see (busy, unavailable, transient); the row it stopped at is the next call's first.
       stopped: "quota" | "budget" | "retry" | "deadline" | "lease-overrun" | null;
     }
   | {
@@ -172,10 +138,9 @@ export type RebuildDeps = {
   now: () => number;
   authority: ImportAuthority;
   monthlyTransforms: number;
-  // MEDIA_UPLOAD_MONTHLY_JOBS, and the media processor's stills (null without its binding): video rows' stills.
+  // `stills` is null without the media processor's binding.
   monthlyUploads?: number;
   stills?: Omit<StillMaker, "remote"> | null;
-  // The lease holder of this call (a fresh id by default), and the heartbeat while a write is pending.
   holder?: string;
   heartbeatMs?: number;
   heartbeatStallMs?: number;
@@ -193,7 +158,7 @@ class Refused extends Error {
   }
 }
 
-// `fallback` is counted only once a video falls back, so an answer with no video or audio row is the image-only one.
+// Counted only once a video falls back, so an answer with no video or audio row is the image-only one.
 type RebuildCounts = Record<Exclude<RebuildOutcome, "fallback">, number> & { fallback?: number };
 
 function emptyCounts(): RebuildCounts {
@@ -208,10 +173,9 @@ function emptyCounts(): RebuildCounts {
   };
 }
 
-// The facts a rebuilt image's `small` carries in its R2 metadata (#1835): its own edges, and the blurhash measured from
-// it (processImage's, of the RGBA output of the same input and transformation) as storedBlurhash keeps it, "" when none
-// was (an emoji's, a failed or 9422 RGBA output): never the row's stored hash, which nothing measured from these bytes.
-// A change of this format makes an older version build every tagged row once (readPreview's "invalid").
+// Its own edges and the blurhash measured from it, "" when none was (an emoji's, a failed or 9422 RGBA output): never
+// the row's stored hash, which nothing measured from these bytes. A change of this format makes an older version build
+// every tagged row once (readPreview's "invalid").
 export function smallMetadata(
   preview: { width: number; height: number },
   measured: string | null,
@@ -223,9 +187,8 @@ type PreviewFacts = { width: number; height: number; blurhash: string | null };
 
 const EDGE = /^[1-9][0-9]{0,5}$/;
 
-// The facts a served `small` carries: "none" when it has none of smallMetadata's keys (an upload's, a thumbnail's, an
-// emoji upload's or a rebuild's before #1835); the facts when all three are there, the edges decimal integers from 1
-// and the blurhash "" (none) or one storedBlurhash keeps as it is; any other set is "invalid".
+// "none" when it has none of smallMetadata's keys (an upload's, a thumbnail's, an emoji upload's); the facts when all
+// three are valid (edges decimal integers from 1, blurhash "" or one storedBlurhash keeps as it is); else "invalid".
 function readPreview(object: R2Object): "none" | "invalid" | PreviewFacts {
   const { width, height, blurhash } = object.customMetadata ?? {};
   if (width === undefined && height === undefined && blurhash === undefined) {
@@ -253,7 +216,6 @@ function agrees(row: RebuildRow["preview"], served: PreviewFacts): boolean {
   );
 }
 
-// The longest signature sniffImageType reads.
 const SIGNATURE_BYTES = 16;
 
 export async function rebuildMedia(
@@ -297,7 +259,6 @@ export async function rebuildMedia(
     case "ok":
       break;
   }
-  // This take's generation: every later lease call names it.
   const { generation } = taken;
   const lease = async (release: boolean): Promise<RebuildLeaseResult> =>
     await store.mediaRebuildLease(build, { authority: deps.authority, holder, generation, release });
@@ -315,8 +276,8 @@ export async function rebuildMedia(
   }
 }
 
-// `renewals`: the heartbeats in flight, each given up after REBUILD_HEARTBEAT_STALL_MS; the next write's confirmation
-// waits for them, so a renewal that fails is seen before any further write starts.
+// `renewals`: the heartbeats in flight; the next write's confirmation waits for them, so a renewal that fails is seen
+// before any further write starts.
 type Lease = {
   holder: string;
   lease: (release: boolean) => Promise<RebuildLeaseResult>;
@@ -324,11 +285,10 @@ type Lease = {
   renewals: Set<Promise<void>>;
 };
 
-// Why an emoji whose two files exist may not stay published, or null: its files' sizes past the emoji limits
-// (emoji-too-large); and, in a real run, its served image as it actually is, read within EMOJI_IMAGE_LIMIT bytes (the
-// range is the backstop of the size its head gave) and judged by the free info(): edges past EMOJI_EDGE_LIMIT, or a
-// type that is not the row's (emoji-actual). The trigger of 0055 holds only the recorded edges (meta.original), which
-// an import may misstate. Nothing is charged, rewritten or deleted; quota stops the call. A dry run checks sizes only.
+// Why an emoji whose two files exist may not stay published, or null. In a real run its served image is read within
+// EMOJI_IMAGE_LIMIT bytes and judged by the free info(): the trigger of 0055 holds only the recorded edges
+// (meta.original), which an import may misstate. Nothing is charged, rewritten or deleted; quota stops the call. A dry
+// run checks sizes only.
 async function existingEmoji(
   deps: RebuildDeps,
   row: RebuildRow,
@@ -372,7 +332,7 @@ async function pass(
   const started = now();
   let deadline = started + REBUILD_LEASE_MS - LEASE_MARGIN_MS;
   const bounded = <T>(work: () => Promise<T>) => within(work, deadline, now);
-  // Renews the lease (a row then has the whole lease); the deadline follows the time the Store grants.
+  // The deadline follows the time the Store grants.
   const renew = async (): Promise<number> => {
     const asked = now();
     const renewed = await within(() => control!.lease(false), deadline, now);
@@ -382,14 +342,13 @@ async function pass(
     deadline = asked + renewed.remainingMs - LEASE_MARGIN_MS;
     return renewed.remainingMs;
   };
-  // An R2 write or delete: started only while the Store confirms this call holds the lease (none once a renewal
-  // failed), then never given up. The lease is renewed meanwhile; a failed renewal marks it lost.
+  // Started only while the Store confirms this call holds the lease, then never given up; a failed renewal meanwhile
+  // marks it lost.
   const settled = async <T>(start: () => Promise<T>): Promise<T> => {
     if (control === null) {
       return start();
     }
     // Heartbeats of an earlier write may still be in flight: their answers count before this write's confirmation.
-    // Each settles by its stall bound.
     if (control.renewals.size > 0) {
       await within(() => Promise.all(control.renewals), deadline, now);
     }
@@ -398,19 +357,18 @@ async function pass(
     }
     const asked = now();
     const owned = await within(() => control.lease(false), deadline, now);
-    // The grant ran from no earlier than `asked`: a reply that arrives with less than LEASE_MARGIN_MS of it left, as
-    // this call's clock reads it after the await, may be of a lease that has ended since, so it starts nothing.
+    // The grant ran from no earlier than `asked`: a reply with less than LEASE_MARGIN_MS of it left, as this call's
+    // clock reads it after the await, may be of a lease that has ended since.
     if (owned.status !== "ok" || asked + owned.remainingMs - now() < LEASE_MARGIN_MS) {
       control.lost = true;
     }
-    // Checked again after the confirmation: a renewal that failed meanwhile stops the write too.
+    // A renewal that failed during the confirmation stops the write too.
     if (control.lost) {
       throw new Overrun();
     }
     const work = start();
     const stall = deps.heartbeatStallMs ?? REBUILD_HEARTBEAT_STALL_MS;
-    // A heartbeat on every tick, whatever the ones before it do. One given up (DeadlinePassed) says nothing of the
-    // lease; one the Store refuses, or that fails, marks it lost.
+    // One given up (DeadlinePassed) says nothing of the lease; one the Store refuses, or that fails, marks it lost.
     const timer = setInterval(() => {
       const renewal: Promise<void> = within(() => control.lease(false), now() + stall, now)
         .then(
@@ -442,7 +400,7 @@ async function pass(
   let avBuilds = 0;
   // Images answered 9422 to a row's RGBA output: the call stops once that row is handled.
   let quota = false;
-  // The last row handled; a stop leaves the row it stopped at for the next call.
+  // A stop leaves the row it stopped at for the next call.
   let handled = input.after;
   const step = (
     stopped: "quota" | "budget" | "retry" | "deadline" | "lease-overrun" | null,
@@ -466,7 +424,6 @@ async function pass(
         return step("quota", false);
       }
       if (control !== null) {
-        // The time budget (header).
         if (handled !== input.after && now() - started >= REBUILD_CALL_BUDGET_MS) {
           return step(null, false);
         }
@@ -560,8 +517,7 @@ async function pass(
           handled = row.id;
           continue;
         }
-        // A valid tag that disagrees with the row: the row takes the served preview's facts (Store only). An invalid
-        // one is built as a row missing a file.
+        // A valid tag that disagrees with the row: Store only. An invalid one is built as a row missing a file.
         if (tagged !== "invalid") {
           if (control === null) {
             counts["would-build"]++;
@@ -591,7 +547,6 @@ async function pass(
           // `meta`: the row's meta cannot take the facts in place, so the row is built below, counted there once.
           if (recorded.status !== "meta") {
             builds++;
-            // `gone`: nothing was written, so nothing is deleted.
             counts[recorded.status === "ok" ? "built" : "gone"]++;
             handled = row.id;
             continue;
@@ -612,7 +567,7 @@ async function pass(
         handled = row.id;
         continue;
       }
-      // The object's size, also for a ranged read: a dry run reports what the real run would.
+      // Also for a ranged read: a dry run reports what the real run would.
       if (original.size > IMAGE_SIZE_LIMIT) {
         await original.body.cancel();
         report({ id: row.id, outcome: "failed", detail: "too_large" });
@@ -626,7 +581,7 @@ async function pass(
         handled = row.id;
         continue;
       }
-      // An emoji's original by its size and signature, before anything is charged; a dry run stops here.
+      // Before anything is charged; a dry run stops here.
       if (row.emoji && emojiInputSizeProblem(original.size, type) !== null) {
         report({ id: row.id, outcome: "failed", detail: "emoji-input" });
         handled = row.id;
@@ -643,8 +598,7 @@ async function pass(
         continue;
       }
       builds++;
-      // An emoji's edges and type, read by the free info() before anything is charged (its codec errors classified
-      // as processImage classifies them).
+      // Before anything is charged (its codec errors classified as processImage classifies them).
       if (row.emoji) {
         const inspected = await bounded(() => inspectImage(deps.images, bytes));
         if (!inspected.ok && inspected.reason === "quota") {
@@ -692,8 +646,7 @@ async function pass(
       if (processed.blurhashStop === "deadline") {
         throw new DeadlinePassed();
       }
-      // A 9422 from the preview's RGBA output: this row goes on without a new blurhash, and the call stops after it, so
-      // no further row is charged.
+      // The call stops after this row, so no further row is charged.
       quota = processed.blurhashStop === "quota";
       const { full: built, small: preview } = processed.image;
       if (built.contentType !== row.contentType || preview.contentType !== row.contentType) {
@@ -701,7 +654,7 @@ async function pass(
         handled = row.id;
         continue;
       }
-      // The published files of an emoji, judged before any write; the charge is spent.
+      // Judged before any write; the charge is spent.
       if (row.emoji && emojiOutputProblem(processed.image) !== null) {
         report({ id: row.id, outcome: "failed", detail: "emoji-output" });
         handled = row.id;
@@ -740,8 +693,7 @@ async function pass(
           customMetadata: smallMetadata(preview, processed.image.blurhash),
         }),
       );
-      // Defence in depth: nothing deletes rows while a rebuild holds the lease, but if the row went while the files
-      // were written, they are deleted again so nothing serves them. A live row's account takes its statics now.
+      // If the row went while the files were written, they are deleted again so nothing serves them.
       const finished = await bounded<RebuildFinish>(
         async () =>
           await store.finishMediaRebuild(build, {
