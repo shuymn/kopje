@@ -11,10 +11,7 @@ import { reservationOf } from "./remote-media";
 // exact or refused (422), never an undercount; docs/mastodon-deviations.md ("Admin measures and retention") has where
 // they depart. Ranges follow base_measure.rb:95-105 (DateTime#to_date keeps the offset), and instance_* series count
 // the domain itself only, as account_domain_sql's LIKE has no wildcard (query_helper.rb:26-32).
-// The walks (RES-7) take raw candidates in an inner query capped at MEASURE_ROWS + 1 and judge them outside it, so no
-// residual predicate reads past the cap; CROSS JOIN fixes the loop order and INDEXED BY the index. The follow walks'
-// indexes are not partial and the inner query has no term on follows but the join, so SQLite builds no Bloom filter
-// on follows.
+// The walks: RES-7 and docs/visibility.md ("The admin measures").
 
 export const MEASURE_ROWS = 20_000;
 export const MEASURE_DOMAINS = 10_000;

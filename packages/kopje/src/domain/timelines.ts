@@ -700,8 +700,8 @@ export type LinkTimelineInput = { url: string | null; page: PageQuery; present: 
 // Mastodon's LinkFeed.
 const LINK_FEED_SQL = `${publicConditions(false, false, false)} AND ${linkFeedAuthorSql("s")}`;
 
-// Api::V1::Timelines::LinkController: null (404) while trends are off (MD-5). Read through status_cards_public_link,
-// so unlisted copies never take a public one's place.
+// Api::V1::Timelines::LinkController: null (404) while trends are off (MD-5); the list rule, R8. Read through
+// status_cards_public_link, so unlisted copies never take a public one's place.
 export const linkTimeline = optionalUserReadOperation<LinkTimelineInput, Page<Status> | null>((db, input, viewer) => {
   if (
     input.url === null ||

@@ -62,8 +62,8 @@ export type RemoteActorInput = {
   showFeatured: boolean | null;
   showMedia: boolean | null;
   showRepliesInMedia: boolean | null;
-  // null for an empty string, where Mastodon assigns nil: its NOT NULL columns refuse it, so the stored value is kept
-  // (docs/mastodon-deviations.md).
+  // null for an empty string, where Mastodon assigns nil: discoverable stores it; locked and indexable keep the stored
+  // value, as Mastodon's NOT NULL columns refuse it (docs/mastodon-deviations.md).
   locked: boolean | null;
   discoverable: boolean | null;
   indexable: boolean | null;
@@ -251,6 +251,7 @@ export function refreshRouting(
   );
 }
 
+// R1, R38.
 export function unavailableRemote(db: Db, uri: string): RemoteRow | undefined {
   return db.first<RemoteRow>(
     `SELECT a.id, a.uri, a.domain FROM accounts a WHERE a.uri = ? AND a.domain IS NOT NULL AND NOT ${availableSql("a.id")}`,
@@ -491,9 +492,8 @@ export function moveTarget(db: Db, id: string | null, self: string): string | nu
 type SubpolicyBits = { unsupported_policy: number; public: number; followers: number; following: number };
 
 // Mastodon's StatusParser#quote_subpolicy (status_parser.rb:179-196) and InteractionPolicyParser#subpolicy
-// (interaction_policy_parser.rb:22-40), including its traps: `||` deletes only the first public spelling, and
-// Array#delete matches no string with a null. From the first collection Kopje cannot read as Mastodon stores it
-// (UNREADABLE), strings left over add nothing, so no one is granted more than Mastodon grants.
+// (interaction_policy_parser.rb:22-40), traps included: `||` deletes only the first public spelling; Array#delete
+// matches no string with a null. Past UNREADABLE, leftover strings grant nothing.
 export function subpolicyReader(
   db: Db,
   account: { id: string; uri: string },

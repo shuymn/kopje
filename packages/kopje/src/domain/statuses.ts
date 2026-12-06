@@ -187,8 +187,7 @@ export type Viewed<T> = { status: "ok"; value: T } | { status: "not_found" };
 
 export type Acted<T> = Viewed<T> | { status: "forbidden" } | { status: "invalid"; error: string };
 
-// StatusLengthValidator's error. The Store counts a blank text's length (its warning may become the text) and
-// re-checks the raw bound, so no caller can make it parse more.
+// StatusLengthValidator's error.
 export const TOO_LONG = `Validation failed: Text character limit of ${MAX_STATUS_CHARACTERS} exceeded`;
 
 // RES-2. Text within MAX_RAW_LENGTH renders past STATUS_CONTENT_BYTES only through hundreds of long mentions; such a
@@ -1019,8 +1018,8 @@ function ownStatus(db: Db, accountId: string, id: string): OwnStatus | null {
   );
 }
 
-// An imported snapshot may hold any text, so each part is judged again as decoded. A withheld entry (#1560: a domain
-// block's reject_media rules its owner) is decided by the current attachment only for an id kept whole (proxy_id 1);
+// An imported snapshot may hold any text, so each part is judged again as decoded. A withheld entry (a domain block's
+// reject_media rules its owner) is decided by the current attachment only for an id kept whole (proxy_id 1);
 // a cut id may name one it is not. proxy_id is never presented.
 function snapshotMedia(
   json: string,

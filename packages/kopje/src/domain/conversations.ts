@@ -9,10 +9,8 @@ import { isIntegerKey, requireExactIncrement } from "./ids";
 import { presentation, type Status, statusStream } from "./status-presenter";
 import { statusCursor } from "./windows";
 
-// Conversations (Mastodon's AccountConversation), written when a direct status is stored, never worked out when read:
-// a local author's own (deliver_to_conversation!) and, under R15, a mentioned local account's
-// (NotifyService#push_to_conversation!). The last status is shown only under R2 and when not a boost, otherwise null as
-// Mastodon shows one it cannot load (RES-3).
+// Conversations (Mastodon's AccountConversation), written when a direct status is stored (R15); the last status is
+// shown under R2 and RES-3.
 
 // Mastodon presents every participant; this keeps one conversation within its share of an answer (docs/threat-model.md,
 // "Maxima of presented units").

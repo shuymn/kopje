@@ -245,6 +245,7 @@ export function pollOptionsJson(db: Db, statusId: string): string | null {
   );
 }
 
+// R3.
 function viewablePoll(db: Db, viewerId: string | null, id: string): string | null {
   const statusId = resolveApiId(db, "statuses", id);
   return statusId === null ? null : viewableStatusId(db, viewerId, statusId);

@@ -32,12 +32,7 @@ export function accessAdmin(
     : { ok: false, code: "wrong-authority", message: refused ?? refusal };
 }
 
-// Why there is, or is not, an OAuth admin:
-//   ok        exactly one local account's email matches admin_email, and it is not suspended
-//   unset     admin_email is missing or empty
-//   none      no local account's email matches
-//   suspended the one match is suspended
-//   ambiguous two or more local accounts match (local_accounts.email is unique only byte for byte)
+// ambiguous: two local accounts can match, as local_accounts.email is unique only byte for byte.
 type OAuthAdminStatus = "ok" | "unset" | "none" | "suspended" | "ambiguous";
 
 export type OAuthAdmin = {

@@ -68,7 +68,7 @@ function shownCountSql(untrusted: string, own: string): string {
 }
 
 // in_reply_to_id and in_reply_to_account_id are shown as Mastodon shows them, even when the viewer may not see the
-// parent: the reply's object carries inReplyTo to every recipient anyway (RES-2).
+// parent: the reply's object carries inReplyTo to every recipient anyway. Stored and read bounds: RES-2.
 export const STATUS_COLUMN_MAP = {
   id: "s.id",
   uri: statusUriSql("s.uri"),

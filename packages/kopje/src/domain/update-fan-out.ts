@@ -2,8 +2,6 @@ import { LOCAL_ACCOUNTS_ID_INDEX, QUOTES_STATUS_INDEX, STATUSES_ID_INDEX } from 
 import type { Db } from "../db/sql";
 import { notify } from "./notifications";
 
-// Imports only notifications.ts, so its callers import it without a cycle.
-
 // RES-7.
 const LOCAL_BOOSTERS_SQL = `SELECT l.account_id FROM local_accounts l
 	CROSS JOIN statuses r INDEXED BY statuses_account_reblogs_kept
