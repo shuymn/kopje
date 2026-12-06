@@ -70,15 +70,9 @@ import {
 import { jsonValues, mastodonCompaction, patch, safeForForwarding } from "./ld-compaction";
 import { quoteAccept, quoteRequest, quoting } from "./quote-helpers";
 
-// Activities that carry a Linked Data signature, read as received where Mastodon 4.7 reads them as their compaction
-// under its full_context, patched back toward the body as received (docs/mastodon-deviations.md, "Reading inbound
-// activities"; ID-1, VIS-1, RES-2). The fixtures (fixtures/ld-signed/, with the scripts that wrote them) hold each body
-// as its sender wrote it and Mastodon's own reading of it: the corpus is what Mastodon 4.6.11, 4.7.5, 4.7.7 and 5.0.0
-// and Fedify 2.4.5 and 2.4.6 send; the forms are the bodies whose readings could differ, with what Mastodon's readers
-// applied from each (effects.json). Mastodon's reading is also parsed by Kopje's reader: what Kopje would apply had it
-// read that form. Each body is read by Mastodon 5.0.0, which no longer patches the compaction, and by 4.7.7 where that
-// reading differs (a row of its own); Kopje reads as 4.7 does, and the tests at the end of the file name each
-// difference from 5.0's reading.
+// ID-1, VIS-1, RES-2; docs/mastodon-deviations.md, "Reading inbound activities". Mastodon 4.7 reads an LD-signed body
+// as its compaction under full_context, patched back toward the body as received; 5.0.0 no longer patches. The fixtures
+// (fixtures/ld-signed/) hold each body and Mastodon's own reading; Kopje reads as 4.7 does.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const MASTODON_50 = "mastodon-5.0.0";
@@ -100,13 +94,11 @@ type Effect = { name: string; reference: string; error?: string; effect: Json & 
 
 const corpusRows = corpusFixture as unknown as Entry[];
 const formRows = formsFixture as unknown as Entry[];
-// Mastodon 5.0's reading of each body.
 const corpus50 = corpusRows.filter((entry) => entry.reference === MASTODON_50);
 const forms50 = new Map(
   formRows.filter((entry) => entry.reference === MASTODON_50).map((entry) => [entry.name, entry]),
 );
-// Mastodon 4.7's: its own row where it differs from 5.0's, and 5.0's otherwise (equal there; checked below by the
-// patch's copy).
+// 4.7.7's own row where it differs from 5.0's, else 5.0's.
 const reading477 = (rows: Entry[], entry: Entry) =>
   rows.find((row) => row.reference === MASTODON_477 && row.sender === entry.sender && row.name === entry.name) ?? entry;
 const corpus = corpus50.map((entry) => reading477(corpusRows, entry));
@@ -128,20 +120,14 @@ function form(name: string): Entry {
   return entry;
 }
 
-// #1717, form 4 (ld-signed-body.ts mastodonCompacts): bob's Undo of his block typed as absolute IRIs, in a body of each
-// shape beyond the closed one, and beside it one Mastodon reads as received; and of those Mastodon compacts, the ones
-// Kopje does not show it compacts, whose types it reads as given, so that it applies nothing (less than Mastodon, where
-// Mastodon lifts the block).
+// Form 4 (ld-signed-body.ts mastodonCompacts): where Kopje cannot show Mastodon compacts, it reads the types as given
+// and applies nothing, where Mastodon lifts the block.
 const FORM_4 = [...forms.keys()].filter((name) => name.startsWith("Undo of a block, both typed as absolute IRIs, "));
 const FORM_4_AS_GIVEN = [
-  // A list of lists, which Kopje does not show the compaction writes as JSON-LD 1.1 does.
   "Undo of a block, both typed as absolute IRIs, with an array in an array under a list",
-  // An actor Mastodon's compaction writes under its IRI, so that it applies the activity for the request's signer, and
-  // a block's object, so that it seeks no account to unblock.
+  // Mastodon's compaction writes the actor under its IRI and applies the activity for the request's signer.
   "Undo of a block, both typed as absolute IRIs, with a number as its actor",
   "Undo of a block, both typed as absolute IRIs, with a number as its block's object",
-  // An id the compaction drops, or writes under another label; a number or a node under a language map name, which the
-  // shape leaves out; and the ones jsonld.js writes otherwise (FORM_4_PARTED).
   "Undo of a block, both typed as absolute IRIs, with a keyword-like id",
   "Undo of a block, both typed as absolute IRIs, with a blank node of no label",
   "Undo of a block, both typed as absolute IRIs, with a blank node whose label holds _:",
@@ -157,23 +143,18 @@ const FORM_4_AS_GIVEN = [
   "Undo of a block, both typed as absolute IRIs, with a language map of a tag to an array in an array",
   "Undo of a block, both typed as absolute IRIs, with a language map of an upper-case tag to an array",
 ];
-// Of those Kopje shows Mastodon compacts, the ones whose id ID-6 refuses where Mastodon's undo.rb reads none: the
-// activity's, which is on no origin, and the undone Block's, by which Kopje's Undo finds it, a relative reference.
+// ID-6 refuses these ids, where Mastodon's undo.rb reads none.
 const FORM_4_ID_6 = [
   "Undo of a block, both typed as absolute IRIs, with an id of another scheme",
   "Undo of a block, both typed as absolute IRIs, with a relative reference as its block's id",
 ];
-// Of those Kopje shows Mastodon compacts, the ones it refuses where undo.rb reads neither member: the Block's actor and
-// its id after the patch's stop, which the compaction writes as compact IRIs, where Kopje's readers read them as given
-// (patchedAsMastodon).
+// Refused where undo.rb reads neither member.
 const FORM_4_REFUSED = [
   "Undo of a block, both typed as absolute IRIs, with its block's actor under the toot namespace in an array after a stop",
   "Undo of a block, both typed as absolute IRIs, with its block's id under the ActivityStreams namespace after a stop",
 ];
-// Of the first, the ones jsonld.js reads otherwise than Mastodon's JSON-LD library: a datatype given as a compact IRI
-// over a prefix of the ActivityStreams context, which Mastodon's refuses and jsonld.js takes; a blank node Ruby's
-// json-ld labels anew; an id jsonld.js resolves against an empty base; and a language map's tag given an array, which
-// jsonld.js refuses holding an array, and whose tag it lower-cases.
+// jsonld.js parts from Mastodon's JSON-LD library on a datatype as a compact IRI over a prefix of the ActivityStreams
+// context, a relabelled blank node, an id against an empty base, and a language map's tag given an array.
 const FORM_4_PARTED = [
   "Undo of a block, both typed as absolute IRIs, under an inline definition no sender writes",
   "Undo of a block, both typed as absolute IRIs, with a blank node of no label",
@@ -189,9 +170,8 @@ const FORM_4_PARTED = [
   "Undo of a block, both typed as absolute IRIs, with a relative reference of a double-dot segment before a query",
 ];
 
-// Mastodon 4.7's patched compaction of a form (JsonLdHelper#compact, its signature put back, patch_for_forwarding!),
-// before safe_for_forwarding? may drop the signature from what its handler reads and before different_actor? may return
-// with none: 5.0.0's compaction, patched by the copy of 4.7's patch. Undefined where Mastodon reads the body as received.
+// Mastodon 4.7's JsonLdHelper#compact and patch_for_forwarding!: 5.0.0's compaction, patched by the copy of 4.7's
+// patch. Undefined where Mastodon reads the body as received.
 function patchedCompaction(name: string): Json | undefined {
   const entry = forms50.get(name)!;
   if (entry.fallback !== undefined) {
@@ -205,9 +185,8 @@ function patchedCompaction(name: string): Json | undefined {
   return reading;
 }
 
-// Whether Mastodon's reading of a form 4 body lifts bob's block (undo.rb): an Undo of a Block whose object names
-// alice, as undo_block seeks the account by it, or of an untyped activity whose id is the block's, as
-// handle_reference seeks a block by it (try_undo_block).
+// undo.rb: undo_block seeks the account by the Block's object; handle_reference seeks a block by the id
+// (try_undo_block).
 function lifts(entry: Entry): boolean {
   const reading = entry.fallback === undefined ? entry.mastodon! : undefined;
   const block = reading?.object as Json | undefined;
@@ -217,7 +196,6 @@ function lifts(entry: Entry): boolean {
       (block?.type == null && block?.id === "https://mastodon.example/users/bob/blocks/1"))
   );
 }
-// Of form 4, the bodies Mastodon 5.0's reading lifts the block of and 4.7's does not.
 const LIFTED_BY_50 = [
   "Undo of a block, both typed as absolute IRIs, with its block's object as an array in an array",
   "Undo of a block, both typed as absolute IRIs, with its block's object as a one-element array",
@@ -225,8 +203,7 @@ const LIFTED_BY_50 = [
   "Undo of a block, both typed as absolute IRIs, with its block's type in a one-element array",
 ];
 
-// What Mastodon 4.7.7 (applied) or 5.0.0 (applied50) applied from a form with its own readers (effects.rb): what bob's
-// activity left, and the error its job raised, if any.
+// effects.rb's capture.
 function appliedBy(rows: Map<string, Effect>, name: string): Omit<Effect, "reference"> {
   const effect = rows.get(name);
   if (effect === undefined) {
@@ -245,10 +222,8 @@ function without(json: Json, key: string): Json {
   return rest;
 }
 
-// Mastodon's reading of a body (ActivityPub::ProcessActivityService#call): its compaction, the signature put back and
-// patched toward the body as received (patch_for_forwarding!: under each key both have, a one-element array is an array
-// again and as:Public the public collection's IRI), or, where the JSON-LD limits or the compaction refused it, the body
-// as received without its signature.
+// Mastodon's ActivityPub::ProcessActivityService#call: the compaction with patch_for_forwarding!, or the body as
+// received without its signature where the JSON-LD limits or the compaction refused it.
 function mastodonReading(entry: Entry): Json {
   if (entry.fallback !== undefined) {
     return without(entry.received, "signature");
@@ -257,7 +232,7 @@ function mastodonReading(entry: Entry): Json {
   return entry.mastodon!;
 }
 
-// A body without its @context and its null members, which Mastodon reads as absent and the compaction leaves out.
+// Mastodon reads null members as absent, and the compaction leaves them out.
 function members(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(members);
@@ -272,15 +247,12 @@ function members(value: unknown): unknown {
   return value;
 }
 
-// Whether Mastodon's reading of the entry is the body as received.
 const asReceived = (entry: Entry) =>
   JSON.stringify(members(mastodonReading(entry))) === JSON.stringify(members(entry.received));
 
 type Reading = { ok: false; reason: string } | { ok: true; actor: string; activity: Json; target: string | null };
 
-// What Kopje's reader applies from a body: the parsed activity without the body and raw text it keeps, every string of
-// a to or cc read through isPublicCollection, so the public collection's spellings read as one. A Delete's `signed`
-// is left out: it marks an author proof, which is checked on the received bytes whatever the reading (author-proof.ts).
+// A Delete's `signed` is left out: an author proof is checked on the received bytes whatever the reading.
 async function read(body: Json, rules: Rules = {}): Promise<Reading> {
   const parsed = await parseActivity(bytes(body), rules);
   if (!parsed.ok) {
@@ -311,12 +283,10 @@ async function read(body: Json, rules: Rules = {}): Promise<Reading> {
 }
 
 const kopje = (entry: Entry) => read(entry.received);
-// Kopje's reading under the rules but (5), the layer under it (ldSignedReading): the forms of D1 hold that layer, and
-// "rule (5)" below which of them rule (5) refuses before it.
+// The layer under rule (5) (ldSignedReading).
 const SECOND_LAYER: Rules = { senderShapes: false };
 const layered = (entry: Entry) => read(entry.received, SECOND_LAYER);
-// Mastodon's reading as Kopje's reader applies it. Its signature is not read: it is only verified, and only for a
-// relayed activity.
+// Its signature is only verified, and only for a relayed activity.
 const mastodon = (entry: Entry) => read(without(mastodonReading(entry), "signature"));
 
 function accepted(reading: Reading): Json {
@@ -359,16 +329,13 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     for (const entry of corpus50) {
       expect(entry.received.signature).toMatchObject({ type: "RsaSignature2017" });
     }
-    // Every row is 5.0.0's reading or 4.7.7's, and each 4.7.7 row reads a body 5.0.0 read too.
     expect(corpusRows).toHaveLength(
       corpus50.length + corpus.filter((entry) => entry.reference === MASTODON_477).length,
     );
     expect(corpusRows.filter((entry) => entry.reference === MASTODON_477)).toHaveLength(64);
   });
 
-  // The Update(Person) whose featuredCollections the reading renames, the sender's context leaving it undefined: Kopje
-  // reads it as Mastodon does but for the accepted departure (docs/mastodon-deviations.md): the renamed member dropped,
-  // and the Store told to keep the collections URL it has (keepsCollections).
+  // The accepted departure: docs/mastodon-deviations.md (keepsCollections).
   const KEEPS_COLLECTIONS = new Set(["mastodon-4.7.5 Update(Person)", "mastodon-4.6.11 Update(Person)"]);
   async function mastodonKept(entry: Entry): Promise<Reading> {
     const reading = await mastodon(entry);
@@ -385,9 +352,8 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     expect(await kopje(entry)).toEqual(await mastodonKept(entry));
   });
 
-  // Mastodon 5.0 reads the compaction as it is (no patch_for_forwarding!), where Kopje reads as 4.7 does (above): of
-  // every real payload, they differ only in an actor's interactionPolicy.canFeature.automaticApproval of one IRI, which
-  // Mastodon writes as a one-element array, 5.0 reads as the IRI and Kopje as the array (the same policy).
+  // Mastodon 5.0 does not patch: of every real payload, only a one-IRI canFeature.automaticApproval differs (5.0 reads
+  // the IRI, Kopje the array).
   it("reads every real payload as Mastodon 5.0 does, but for the shape of a one-IRI canFeature", async () => {
     const shaped: string[] = [];
     for (const entry of corpus50) {
@@ -411,8 +377,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     ]);
   });
 
-  // Fedify's two RSA-only bodies name what their contexts define otherwise than full_context, and Mastodon 4.7.5's and
-  // 4.6.11's Update(Person) one full_context defines that their context leaves undefined, each pinned below.
+  // Each pinned below.
   const DEFINED_OTHERWISE = new Set([
     "fedify-2.4.5 Create(Question), RSA",
     "fedify-2.4.5 EmojiReact, RSA",
@@ -431,10 +396,8 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     }
   });
 
-  // A name the body's context defines otherwise than full_context is read where the compaction writes it so
-  // (ldSignedReading): Fedify types votersCount xsd:nonNegativeInteger, which full_context leaves untyped, so the
-  // compaction keeps a value object (which the patch leaves, and neither reads as a count); and it defines EmojiReact
-  // as litepub's, which full_context leaves undefined, so the compaction writes it as its IRI (a type neither reads).
+  // Fedify types votersCount xsd:nonNegativeInteger, which full_context leaves untyped, and defines EmojiReact as
+  // litepub's, which full_context leaves undefined.
   it("Fedify's votersCount and EmojiReact, defined otherwise than full_context: read as Mastodon reads them", async () => {
     for (const sender of FEDIFY_SENDERS) {
       const question = corpus.find((e) => e.sender === sender && e.name === "Create(Question), RSA")!;
@@ -449,9 +412,8 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     }
   });
 
-  // Mastodon 4.6.12, 4.7.6 and 5.0 define featuredCollections in an actor's context (mastodon#41728), and full_context
-  // defines it since; an earlier release's Update(Person) leaves it undefined, so the compaction writes it as a blank
-  // node's name, which neither reads (namedAsCompacted). The Store keeps the stored collections URL then (Q4).
+  // Mastodon 4.6.12, 4.7.6 and 5.0 define featuredCollections (mastodon#41728); an earlier release's Update(Person)
+  // leaves it undefined, so the compaction writes it as a blank node's name.
   it("Mastodon 4.7.5's and 4.6.11's featuredCollections, left undefined: read as a blank node's, as Mastodon reads it", async () => {
     for (const sender of ["mastodon-4.7.5", "mastodon-4.6.11"]) {
       const update = corpus.find((e) => e.sender === sender && e.name === "Update(Person)")!;
@@ -467,9 +429,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     expect(asReceived(current)).toBe(true);
   });
 
-  // With a proof in the data-integrity context, Mastodon reads the same bodies as received (its JSON-LD limits refuse
-  // the compaction's @graph), and so does Kopje: the count, and the reaction as a favourite (LIKE_TYPES), where
-  // Mastodon has no reader for an EmojiReact.
+  // Mastodon's JSON-LD limits refuse the compaction's @graph, so it reads the body as received.
   it("Fedify's votersCount and EmojiReact with a proof: read as received, as Mastodon reads them", async () => {
     for (const sender of FEDIFY_SENDERS) {
       const question = corpus.find((e) => e.sender === sender && e.name === "Create(Question), RSA and Ed25519")!;
@@ -483,15 +443,14 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
     }
   });
 
-  // AR-T2 (ID-6, #1693): Mastodon's Add and Remove carry no id, and are read without one (the Store applies them as
-  // one with an id); a FeatureRequest carries no actor.
+  // ID-6: Mastodon's Add and Remove carry no id; a FeatureRequest carries no actor.
   it("reads Mastodon's Add and Remove, and FeatureRequest (no actor) only as its signer's, in both forms", async () => {
     const entries = corpus.filter((e) => /^(Add|Remove)\(Hashtag\)$|^FeatureRequest$/.test(e.name));
     expect(entries.length).toBeGreaterThan(0);
     for (const entry of entries) {
       const name = `${entry.sender} ${entry.name}`;
       if (entry.name === "FeatureRequest") {
-        // Without a signature's key id it has no actor; with one, the key id's actor is its actor (#1589's D24).
+        // Without a signature's key id it has no actor; with one, the key id's actor is its actor.
         expect(await kopje(entry), name).toEqual({ ok: false, reason: "incomplete" });
         expect(await mastodon(entry)).toEqual({ ok: false, reason: "incomplete" });
         const signer = `${new URL(String(entry.received.id)).origin}/users/owner`;
@@ -524,9 +483,7 @@ describe("D2: real LD-signed payloads read as Mastodon reads them", () => {
   });
 });
 
-// Each form beside what Mastodon 4.7.7 applied from it with its own readers (effects.json). Mastodon reads a form as
-// received when the patch puts back what the compaction changed (asReceived): the difference is then each reader's,
-// as it is for the same body unsigned.
+// Mastodon reads a form as received when the patch puts back what the compaction changed (asReceived).
 describe("D1: forms whose readings differ, each named by its class", () => {
   const LIKED = { favourites: ["https://kopje.test/ap/o/local-1"] };
   // Mastodon's job raises on an array where its reader wants a string or an object, and applies nothing.
@@ -607,8 +564,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
   });
 
   describe("the same effect as Mastodon", () => {
-    // Read as received, its value as each reads it unsigned: Mastodon's boolean column takes an array as true, and so
-    // does Kopje (railsBoolean).
+    // Mastodon's boolean column takes an array as true, and so does Kopje (railsBoolean).
     it("sensitive as a one-element array: marked", async () => {
       const name = "sensitive as a one-element array";
       expect(asReceived(form(name))).toBe(true);
@@ -616,9 +572,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(applied(name).effect.statuses).toMatchObject([{ sensitive: true, media: 1 }]);
     });
 
-    // The compaction writes a type given as an IRI as the vocabulary's name, and the patch leaves it so: Kopje reads
-    // the activity's type and its embedded object's so (ldSignedReading), and a retraction ends what Mastodon's
-    // ends.
+    // The compaction writes a type given as an IRI as the vocabulary's name, and the patch leaves it so.
     it.each([
       ["type as a compact IRI", LIKED],
       ["type as an absolute IRI", LIKED],
@@ -668,9 +622,8 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(applied(name)).toEqual({ name, effect });
     });
 
-    // A name full_context defines that the body's context leaves undefined, as a type or as a member, is a blank
-    // node's name in Mastodon's reading (`_:QuoteRequest`), which neither reader reads (ldSignedReading); each beside
-    // the same body with the name defined, which both read.
+    // A name full_context defines that the body's context leaves undefined is a blank node's name in Mastodon's reading
+    // (`_:QuoteRequest`), which neither reader reads.
     it.each([
       "QuoteRequest, its type",
       "Accept of our quote request, its object's type",
@@ -695,9 +648,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       },
     );
 
-    // The context defines the name, but otherwise than full_context does: untyped where full_context types it @id, or
-    // a name full_context leaves to ActivityStreams' @vocab given an IRI of its own. Mastodon's reading keeps the value
-    // only under a key it does not read, which the patch leaves; Kopje reads no quote either (ldSignedReading).
+    // Mastodon's reading keeps the value only under a key it does not read, which the patch leaves.
     it.each([
       ["quote untyped", "https://w3id.org/fep/044f#quote"],
       ["quoteUrl defined", "as:quoteUrl"],
@@ -711,10 +662,8 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       },
     );
 
-    // A value of a shape the name's type does not take, the compaction writes under the name's IRI, which neither reads
-    // (ldSignedReading): a boolean where a quote is an IRI, so the quote is a legacy one (Mastodon's
-    // StatusParser#legacy_quote? asks for a quote key); true in an approval list, so no policy; an object where a
-    // poll's closing is a time, so the poll stays open (Mastodon's PollParser closes it for any object).
+    // The compaction writes such a value under the name's IRI. Mastodon's StatusParser#legacy_quote? asks for a quote key;
+    // its PollParser closes a poll for any object.
     it.each([
       ["Note, its quote given as true", (r: Reading) => (statusOf(r).quote as Json).legacy, true],
       [
@@ -729,9 +678,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(await layered(form(name))).toEqual(await mastodon(form(name)));
     });
 
-    // sensitive typed otherwise than full_context, which leaves it untyped, is written under the name all the same: an
-    // IRI as a node, a value of a datatype as a typed value, either an object Mastodon takes as true; false as false.
-    // Kopje reads it as Mastodon marks the status (ldSignedReading).
+    // full_context leaves sensitive untyped; an IRI or a typed value is an object, which Mastodon takes as true.
     it.each([
       ["typed @id, given an IRI", true],
       ["typed @id, given false", false],
@@ -743,13 +690,8 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(applied(name).effect.statuses).toMatchObject([{ sensitive: marked, media: 1 }]);
     });
 
-    // The same for each definition of `sensitive` the rules admit, given each shape of value (sensitive-shapes.json,
-    // Mastodon's reading and the status it creates): a list is written as a @list object, an array, an empty one too,
-    // as an array, each true, and so is a float 0 (0.0), which JSON parses as 0. Kopje marks the status wherever
-    // Mastodon does, and also where the value is an integer 0 typed @id, where Mastodon's json-ld refuses a datatype
-    // given as xsd: (it reads `false`, `0` or `"false"` as received) or keeps one of two equal values typed @id (the
-    // patch then stops at the array of one, and the compaction's false stands). Mastodon 5.0, which no longer patches,
-    // reads a one-element array of false typed @id as the compaction's false: Kopje marks those two too, as 4.7 does.
+    // sensitive-shapes.json: a list, an array (empty too) and a float 0 are true to Mastodon. Mastodon's json-ld refuses a
+    // datatype given as xsd:, and 5.0 reads a one-element array of false typed @id as false; Kopje marks those, as 4.7 does.
     const MARKED_BY_47 = [
       "typed @id, given 0",
       "typed @id, given [false, false]",
@@ -785,10 +727,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       },
     );
 
-    // A proof in the data-integrity context, a @graph container: Mastodon reads the body as received only where
-    // JSON-LD's expansion leaves something of the proof (its compaction's @graph key the limits refuse); of one that
-    // expands to nothing it reads the compaction, the QuoteRequest left undefined a blank node's type, and so does
-    // Kopje (ldSignedReading).
+    // Mastodon reads the body as received only where JSON-LD's expansion leaves something of the proof.
     it.each([
       ["a null value", false],
       ["a language alone", false],
@@ -805,9 +744,6 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       },
     );
 
-    // A body Kopje can show Mastodon reads as received, by the refusals captured above (too many values as received, a
-    // @graph key, a proof the data-integrity context makes a @graph), it reads as received too: the names its context
-    // leaves undefined as written (ldSignedReading).
     it.each([
       [
         "past the value limit as received",
@@ -833,7 +769,6 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(statusOf(await read(changed))).toEqual(statusOf(await read(without(changed, "signature"))));
     });
 
-    // What Kopje reads from each, beside what Mastodon applied from it: the same, left undefined or defined.
     const status = (reading: Reading) => {
       const object = statusOf(reading);
       const media = object.media as Json[];
@@ -904,9 +839,8 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(applied(name)).toEqual({ name, effect: {} });
     });
 
-    // #1717, form 4: jsonld.js, with the preloaded contexts, compacts each body under full_context as Mastodon's
-    // JSON-LD library does, within check_jsonld_limits! and patched as patch_for_forwarding! patches it
-    // (ld-compaction.ts), and refuses each Mastodon reads as received; where the two part, Kopje reads it as received.
+    // jsonld.js, with the preloaded contexts, compacts under full_context as Mastodon's JSON-LD library does, within
+    // check_jsonld_limits! and patched as patch_for_forwarding! patches it (ld-compaction.ts).
     it("jsonld.js compacts each retraction body of form 4 as Mastodon does", async () => {
       const fullContext = form("type as an absolute IRI").mastodon!["@context"];
       const isMap = (value: unknown): value is Json =>
@@ -917,8 +851,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
           : isMap(value)
             ? Object.fromEntries(
                 Object.keys(value)
-                  // A null member as absent, as Mastodon's readers read it: Ruby's json-ld writes an empty list of
-                  // types as null, where jsonld.js leaves it out.
+                  // Ruby's json-ld writes an empty list of types as null, where jsonld.js leaves it out.
                   .filter((key) => value[key] !== null)
                   .toSorted()
                   .map((key) => [key, sorted(value[key])]),
@@ -946,9 +879,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       }
     });
 
-    // The bound mastodonCompacts holds a retraction's compaction to (form 4, retractionWritten) is at least the values
-    // of Mastodon's compaction of each captured LD-signed retraction, patched, and past 1,000 where Mastodon's limits
-    // refuse the compaction of a body within them as received.
+    // Past 1,000 values Mastodon's limits refuse the compaction.
     it("bounds the values of Mastodon's compaction of each captured retraction", () => {
       let compacted = 0;
       let refused = 0;
@@ -966,8 +897,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(compacted).toBeGreaterThanOrEqual(60);
     });
 
-    // At the boundary: a value a name typed @id does not take (a number) is written under the name's IRI as given, its
-    // own count, so that the bound is Ruby's count where three for each would pass 1,000, and the Undo applies.
+    // A number under a name typed @id is written under the name's IRI as given, its own count.
     it("bounds 400 numbers where an IRI is expected at the values of Mastodon's compaction", () => {
       const name = "Undo of a block, both typed as absolute IRIs, with 400 numbers where an IRI is expected";
       expect(jsonValues(patchedCompaction(name))).toBe(508);
@@ -1021,9 +951,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect(undo.object).toMatchObject({ type: "as:Follow" });
     });
 
-    // Mastodon renames a type given as an IRI only in a body it compacts; where it gives the compaction up it reads the
-    // body as received. Kopje renames one only where it can tell Mastodon compacts the body: never in a body Mastodon
-    // read as received, and in each it can tell of, as the compaction names it.
+    // Mastodon renames a type given as an IRI only in a body it compacts.
     it("renames a type given as an IRI only in a body Mastodon compacts, as the compaction names it", async () => {
       const renamed: string[] = [];
       const kept = new Set<string>();
@@ -1034,7 +962,6 @@ describe("D1: forms whose readings differ, each named by its class", () => {
         if (ours === null) {
           continue;
         }
-        // The body as Kopje reads it: a name its context leaves undefined named as the compaction names it.
         const { readType, body: named } = ours;
         const label = entry.name ?? entry.reference;
         const compacts = readType("as:Like") === "Like";
@@ -1051,8 +978,6 @@ describe("D1: forms whose readings differ, each named by its class", () => {
             continue;
           }
           if (!given.includes(":")) {
-            // A name keeps its meaning (D4), or is a blank node's where the context leaves it undefined, but one
-            // outside the vocabulary (EmojiReact, read as a favourite).
             if (ACTIVITY_VOCABULARY.has(given)) {
               expect(readType(name as string), label).toBe(read);
               names++;
@@ -1070,9 +995,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       }
       expect(names).toBeGreaterThanOrEqual(150);
       expect(renamed.length).toBe(110);
-      // Bodies Mastodon compacts outside the shape Kopje shows it compacts (an inline context, an array in an array,
-      // a proof, a number where an IRI is expected, an id it writes otherwise or jsonld.js does, a language map of
-      // another shape): their types are read as given, so such an activity applies less than Mastodon's.
+      // Such an activity applies less than Mastodon's.
       expect([...kept]).toEqual([
         "Note type as an IRI",
         "Undo of a block, both typed as IRIs, under an inline context",
@@ -1096,12 +1019,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       ]);
     });
 
-    // The shape's bounds on the same body, where no capture varies them: an object with no id or type is a node like
-    // any other, and a null among IRIs is dropped (as in the captured `to: [null]` forms); an id over a prefix only
-    // full_context defines (as the captured `cc` and type ones), a number under a language map name and a map whose
-    // key is no language tag are outside it; a blank node, an http(s) IRI whose scheme is upper-case or not followed by
-    // `//`, a boolean where an IRI is expected, and a tag given an array of strings are inside a retraction's
-    // (form 4), but a `//` elsewhere than right after a scheme that is no name of full_context.
+    // The shape's bounds where no capture varies them.
     it.each([
       { added: { instrument: { name: "client" } }, read: "Undo" },
       { added: { cc: [null] }, read: "Undo" },
@@ -1121,8 +1039,7 @@ describe("D1: forms whose readings differ, each named by its class", () => {
       expect((await ldSignedReading(body, SECOND_LAYER))?.readType("as:Undo")).toBe(read);
     });
 
-    // Form 4 widens the shape for a retraction only: another activity's body of each of its shapes has its types read
-    // as given.
+    // Form 4 widens the shape for a retraction only.
     it.each([
       { shape: "nothing beyond the closed shape", added: {}, read: "Like" },
       {
@@ -1241,9 +1158,6 @@ describe("D1: forms whose readings differ, each named by its class", () => {
   });
 });
 
-// One case per activity type through the inbox (D2): the stored outcome of the body as received, beside what Mastodon
-// applied from it, and, where Mastodon's reading is not the body as received, that reading written plainly, which
-// Kopje applies.
 describe("D1 through the inbox: what the received form stores", () => {
   const LOCAL_STATUS = "https://kopje.test/ap/o/local-1";
 
@@ -1255,8 +1169,6 @@ describe("D1 through the inbox: what the received form stores", () => {
     return { t, bob, status };
   }
 
-  // A body with the world's local status in place of LOCAL_STATUS, its activity ids and, unless `statuses` is false,
-  // its own status ids made distinct with `tag`.
   function placed(json: Json, status: { uri: string }, tag: string, statuses = true): Json {
     let text = JSON.stringify(json)
       .replaceAll(LOCAL_STATUS, status.uri)
@@ -1267,14 +1179,13 @@ describe("D1 through the inbox: what the received form stores", () => {
     return JSON.parse(text) as Json;
   }
 
-  // The form's received body.
   const body = (name: string, status: { uri: string }) => placed(form(name).received, status, "");
 
-  // The body Mastodon reads, written as Kopje reads it (without the signature): Kopje applies it.
+  // The body Mastodon reads, written without the signature: Kopje applies it.
   const plain = (name: string, status: { uri: string }) =>
     placed(without(mastodonReading(form(name)), "signature"), status, "plain-");
 
-  // bob's follows of alice (followed() has bob follow dave).
+  // followed() has bob follow dave.
   const follows = (t: Setup) =>
     sql<{ state: string }>(
       t.store,
@@ -1300,8 +1211,6 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied("type as a compact IRI").effect).toEqual({ favourites: [LOCAL_STATUS] });
   });
 
-  // alice's accepted follow of bob, under the id the forms name, and bob's followers-only status, which mentions no
-  // one: alice reads it while she follows him.
   async function followersOnly(t: Setup, bob: TestActor): Promise<string> {
     await sql(
       t.store,
@@ -1327,7 +1236,7 @@ describe("D1 through the inbox: what the received form stores", () => {
 
   it.each([
     "Reject of an accepted follow, its object's type the absolute IRI",
-    // Our follow by its id, whatever its type (D6), unsigned or under a QuoteRequest's type.
+    // Our follow by its id, whatever its type.
     "Reject of an accepted follow, its object's type as:Follow, unsigned",
     "Reject of an accepted follow, its object typed as the QuoteRequest IRI",
     "Reject of an accepted follow, its object typed QuoteRequest",
@@ -1341,7 +1250,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied(name).effect).toMatchObject({ local_follows_removed: 1 });
   });
 
-  // A type given as a compact IRI, which rule (5) refuses: Kopje applies nothing (reads less).
+  // Rule (5) refuses a type given as a compact IRI.
   it.each([
     "Reject of an accepted follow, its object's type as:Follow",
     "Reject typed as:Reject, of an accepted follow",
@@ -1374,7 +1283,6 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied(name).effect).toEqual({ local_requests_removed: 1, local_follows: ["alice"] });
   });
 
-  // bob's block of alice (blocks/1, as the forms name it), which hides his public status from her.
   async function blockedStatus(t: Setup, bob: TestActor): Promise<string> {
     const note = mastodonNote(bob);
     expect(await t.post(bob, create(bob, note))).toBe(202);
@@ -1397,8 +1305,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied(name)).toEqual({ name, effect: {} });
   });
 
-  // The same Undo with both types given as absolute IRIs, which JSON-LD expands to the same IRIs as the compact ones, so
-  // that Mastodon's compaction names them alike: Kopje reads its types as the compaction names them (D5), and lifts it.
+  // JSON-LD expands absolute and compact IRIs alike, so Mastodon's compaction names them alike.
   const absolute = (json: Json) =>
     JSON.parse(
       JSON.stringify(json).replaceAll('"as:Undo"', `"${AS}#Undo"`).replaceAll('"as:Block"', `"${AS}#Block"`),
@@ -1411,16 +1318,9 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(200);
   });
 
-  // #1717, form 4: the same Undo in a body of each shape beyond the closed one lifts the block where Mastodon's reading
-  // of it does (forms.json): an Undo of a Block whose object names alice, whatever its actor, as undo.rb undo_block
-  // seeks the account by the Block's object and lifts the request's signer's block of it (and raises on an object the
-  // patch makes an array, which Kopje refuses), and an Undo of an untyped activity whose id is the block's, as
-  // handle_reference seeks a block by it (try_undo_block). It leaves the block where Mastodon reads the body as
-  // received, so that its types stay IRIs no handler reads, where its reading has a type undo.rb does not take (an
-  // array), and where Kopje does not show it compacts or refuses it (reads less), or where ID-6 refuses an id Mastodon
-  // does not read.
-  // alice's read of bob's blocked status after bob sends the form `name`: 200 where the block is lifted, 404 where it
-  // stays.
+  // undo.rb undo_block seeks the account by the Block's object and lifts the signer's block (raising on an object the
+  // patch makes an array); handle_reference seeks a block by the id (try_undo_block). 200 where the block is lifted, 404
+  // where it stays.
   async function seenAfter(name: string): Promise<number> {
     const { t, bob, status } = await world();
     const id = await blockedStatus(t, bob);
@@ -1435,19 +1335,14 @@ describe("D1 through the inbox: what the received form stores", () => {
     );
   });
 
-  // Mastodon 5.0's reading of these lifts the block (its compaction makes the Block's one-element array an item, which
-  // undo.rb reads); Kopje refuses each, as 4.7 raises on them, so that the block stays and alice still cannot see bob's
-  // status (404), as Kopje answers without the 5.0 capture.
+  // Mastodon 5.0's compaction makes the Block's one-element array an item, which undo.rb reads; 4.7 raises.
   it.each(LIFTED_BY_50)("%s: leaves the block that Mastodon 5.0 lifts", async (name) => {
     expect(lifts(forms50.get(name)!)).toBe(true);
     expect(lifts(form(name))).toBe(false);
     expect(await seenAfter(name)).toBe(404);
   });
 
-  // #1717: an Undo whose undone Block Kopje's readers read as Mastodon's compaction writes it lifts a block stored
-  // without its id (an imported one), which Kopje's Undo finds by the account it names, as undo.rb undo_block finds it
-  // by that account: the Block's type given as an array of one after the patch's stop, which the compaction writes as
-  // `Block`. Where the patch puts back its object as an array (before the stop), undo.rb raises, and Kopje refuses it.
+  // undo.rb undo_block finds a block stored without its id (an imported one) by the account.
   it.each([
     ["its block's type in an array after a stop", 200],
     ["its block's object as a one-element array before a stop and its type in an array after it", 404],
@@ -1498,7 +1393,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(404);
   });
 
-  // The spool's replay reads each body through the same envelope as the inbox.
+  // OPS-1: the spool's replay reads each body through the same envelope as the inbox.
   it("on replay too, an Undo of a block typed as IRIs lifts it only where Kopje reads it so", async () => {
     const { t, bob, status } = await world();
     const id = await blockedStatus(t, bob);
@@ -1519,16 +1414,13 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(404);
     await replay(undo("Undo of a block, both typed as IRIs, with a null type in a language map array"));
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(404);
-    // As compact IRIs, which rule (5) refuses; then as absolute ones.
+    // Rule (5) refuses compact IRIs.
     await replay(body("Undo of a block, both typed as IRIs", status));
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(404);
     await replay(undo("Undo of a block, both typed as IRIs"));
     expect((await t.api(`/api/v1/statuses/${id}`, "alice")).status).toBe(200);
   });
 
-  // #1717, form 4: the replay reads a retraction of a further shape as the inbox does, and one past Mastodon's limits
-  // once compacted as received; it refuses one holding after the patch's stop a value the compaction writes as
-  // as:Public, or one whose type it writes as `Block` after the object the patch puts back as an array.
   it("on replay too, an Undo of a block typed as IRIs in a body of form 4 lifts it", async () => {
     const { t, bob, status } = await world();
     const id = await blockedStatus(t, bob);
@@ -1566,7 +1458,7 @@ describe("D1 through the inbox: what the received form stores", () => {
 
   it.each([
     ["Undo object type as the absolute IRI", []],
-    // A type given as a compact IRI, which rule (5) refuses (reads less).
+    // Rule (5) refuses a type given as a compact IRI.
     ["Undo typed as:Undo", [{ state: "accepted" }]],
   ])("%s: bob's follow of alice is then %j, where Mastodon ends it", async (name, left) => {
     const { t, bob, status } = await world();
@@ -1590,10 +1482,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied("Delete typed as:Delete").effect).toEqual({ removed_statuses: [deleted] });
   });
 
-  // A name full_context defines that the body's context leaves undefined, as a type or as a member, is read as
-  // Mastodon's compaction names it, a blank node's: what Mastodon's readers do not read applies nothing here either,
-  // and the same body with the name defined applies it in both (ldSignedReading).
-  // bob's status quoting alice's, its quote pending, and the state of that quote.
+  // A name the body's context leaves undefined is a blank node's in Mastodon's compaction: neither reader reads it.
   async function bobsQuote(t: Setup, bob: TestActor, status: { uri: string }): Promise<() => Promise<unknown>> {
     const uri = "https://mastodon.example/users/bob/statuses/quoting";
     expect(await t.post(bob, create(bob, quoting(bob, status.uri, null, { id: uri, atomUri: uri })))).toBe(202);
@@ -1607,12 +1496,12 @@ describe("D1 through the inbox: what the received form stores", () => {
   it.each([
     ["QuoteRequest, its type left undefined", "pending"],
     ["QuoteRequest, its type defined", "accepted"],
-    // Under the data-integrity context, with a proof that expands to nothing: read as the compaction names it.
+    // A proof that expands to nothing: read as the compaction names it.
     ["QuoteRequest, its type left undefined, with a proof of a null value", "pending"],
     ["QuoteRequest, its type left undefined, with a proof of a language alone", "pending"],
     ["QuoteRequest, its type left undefined, with a proof of an empty set", "pending"],
     ["QuoteRequest, its type left undefined, with a proof of an array of a null value", "pending"],
-    // With one that leaves a node: read as received, as Mastodon's limits refuse the compaction's @graph.
+    // Mastodon's limits refuse the compaction's @graph.
     ["QuoteRequest, its type left undefined, with a proof of plain names", "accepted"],
   ])("a %s leaves bob's quote of alice's status %s, as in Mastodon", async (name, state) => {
     const { t, bob, status } = await world();
@@ -1623,10 +1512,8 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied(name).effect).toEqual(state === "pending" ? {} : { quote_changes: [{ status: uri, state }] });
   });
 
-  // A proof of a @language beside members that expand to nothing leaves nothing, as one of @language alone does, so
-  // Mastodon reads the compaction, whose `_:QuoteRequest` approves nothing (proof-shapes.json is its reading of each
-  // proof here); one that keeps something has the body read as received. Rule (5) refuses each but the proof as Fedify
-  // writes one, which Mastodon keeps, so that Kopje approves the quote only there.
+  // A proof of a @language beside members that expand to nothing leaves nothing (proof-shapes.json). Rule (5) refuses
+  // each but Fedify's proof.
   let shapes: ReturnType<typeof proofShapes> | undefined;
   it.each(LANGUAGE_PROOFS.map((shape) => [`${shape.context} ${JSON.stringify(shape.proof)}`, shape] as const))(
     "a QuoteRequest left undefined, its proof %s, approves bob's quote only where rule (5) reads it and Mastodon keeps the proof",
@@ -1644,7 +1531,6 @@ describe("D1 through the inbox: what the received form stores", () => {
     },
   );
 
-  // An edge shape's body and Mastodon's reading of it (edge-shapes.json).
   let edges: ReturnType<typeof edgeShapes> | undefined;
   function edge(name: string): { body: Json; reading: string | undefined } {
     edges ??= edgeShapes();
@@ -1653,9 +1539,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     return { body: edges[index]!.body, reading: edgeShapesFixture.readings[index] };
   }
 
-  // A proof of a @language beside a key that starts with @ but is no keyword of a node (one of contexts or frames):
-  // Mastodon's json-ld drops the key, so that the proof keeps nothing and Mastodon reads the compaction, where jsonld.js
-  // keeps it as a member. Kopje does not compare such a proof, and reads the body as named.
+  // Mastodon's json-ld drops a key that starts with @ but is no keyword of a node, where jsonld.js keeps it.
   it.each(KEYWORD_PROOFS.map((shape) => `${shape.context} ${JSON.stringify(shape.proof)}`))(
     "a QuoteRequest left undefined, its proof %s, leaves bob's quote pending, as in Mastodon",
     async (name) => {
@@ -1668,10 +1552,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     },
   );
 
-  // A name with a line shaped like a keyword, defined in the body's context, beside a @language in a proof: Ruby's
-  // json-ld drops the name before it reads its definition, so that the proof keeps nothing and Mastodon reads the
-  // compaction, where jsonld.js expands it to its IRI. Rule (5) refuses such a key, and the layer under it does not
-  // compare the proof (comparableProof).
+  // Ruby's json-ld drops a name with a line shaped like a keyword before it reads its definition; jsonld.js expands it.
   it.each([
     '"x\\n@abc" defined, beside a @language',
     '"x\\n@version" defined, nested',
@@ -1688,8 +1569,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     },
   );
 
-  // A @set beside a type in a proof: Ruby's json-ld keeps the node and raises a NoMethodError, and Mastodon's job applies
-  // nothing. Rule (5) refuses the proof, and the layer under it the body (typesSortable).
+  // Ruby's json-ld raises a NoMethodError on a @set beside a type.
   it.each(["type beside @set null", "nested: type beside @set null", '@type beside @set {"@value":null}'])(
     "a QuoteRequest left undefined, its proof's %s, leaves bob's quote pending, as in Mastodon",
     async (name) => {
@@ -1702,10 +1582,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     },
   );
 
-  // A type array of two values or more one of which is not a string or has a line shaped like a keyword (`type` and
-  // `@type` of a node taken together): Mastodon's json-ld sorts it and raises, and its job applies nothing, so Kopje
-  // refuses the body (rule 5, and typesSortable under it). Given one type, the QuoteRequest (its type defined) approves
-  // bob's quote in both.
+  // Mastodon's json-ld sorts a type array and raises on a non-string or keyword-shaped line.
   it.each([
     ["the instrument's type: [null, type]", "pending"],
     ["a node's type under an undefined name: [type, null]", "pending"],
@@ -1743,7 +1620,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect((await statusRow(t.store, deleted)) !== undefined).toBe(stays);
   });
 
-  // Mastodon's Accept seeks our quote by the object's id whatever its type (Accept#quote_request_from_object).
+  // Mastodon's Accept#quote_request_from_object seeks our quote whatever the object's type.
   it.each(["left undefined", "defined"])(
     "an Accept of our quote request, its object's type %s, accepts it, as in Mastodon",
     async (variant) => {
@@ -1762,8 +1639,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     },
   );
 
-  // A quote under a context that types it otherwise than full_context is no quote in Mastodon's reading, so no
-  // QuoteRequest can approve it there (Mastodon's raises on the instrument's missing quote); unsigned, both read it.
+  // Mastodon raises on the instrument's missing quote.
   it.each([
     ["signed", "no quote", undefined],
     ["unsigned", "an accepted quote", "accepted"],
@@ -1831,10 +1707,8 @@ describe("D1 through the inbox: what the received form stores", () => {
     },
   );
 
-  // A list, an empty array typed @id and a float 0 typed @id: Mastodon's compaction writes a @list object, an empty
-  // array and 0.0 under the name, each of which its boolean column takes as true (sensitive-shapes.json). The body is
-  // posted as its text, which keeps the float. Its definition of sensitive is no sender's, so rule (5) refuses it; the
-  // layer under it marks each (the sweep above).
+  // Mastodon's boolean column takes a @list, an empty array and 0.0 as true (sensitive-shapes.json). The body is posted
+  // as text to keep the float.
   it.each(["a list, given false", "typed @id, given []", "typed @id, given 0.0"])(
     "a Note, its sensitive %s, is ignored (rule 5), where Mastodon shows it sensitive",
     async (name) => {
@@ -1861,10 +1735,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied(name).effect).toEqual(stays ? {} : { removed_statuses: [deleted] });
   });
 
-  // Under the data-integrity context, with a proof that keeps nothing (a @language beside a null member, beside a
-  // keyword of contexts, or beside a name with a line shaped like a keyword the body's context defines, each of which
-  // Mastodon compacts: LANGUAGE_PROOFS, KEYWORD_PROOFS, edge-shapes.json), the atomUri is still read as the compaction
-  // names it, or the body refused (rule 5).
+  // LANGUAGE_PROOFS, KEYWORD_PROOFS, edge-shapes.json: proofs that keep nothing, which Mastodon compacts.
   it.each([
     ["a null member", () => proofShapeBody(LANGUAGE_PROOFS[0]!)],
     ["@version", () => proofShapeBody(KEYWORD_PROOFS[0]!)],
@@ -1993,9 +1864,7 @@ describe("D1 through the inbox: what the received form stores", () => {
     expect(applied("Delete object as a one-element array").effect).toEqual({});
   });
 
-  // #1896, C8: `width` and `height` are untyped terms of full_context and `duration` the ActivityStreams term typed
-  // xsd:duration, so Mastodon's compaction writes each under its name, the duration as its string, and Kopje reads them
-  // as it reads an unsigned body.
+  // full_context leaves `width` and `height` untyped and types `duration` xsd:duration.
   it("reads an LD-signed Mastodon Document's width, height and duration", async () => {
     const { t, bob } = await world();
     const document = (n: number, facts: Record<string, unknown>) => ({
@@ -2028,11 +1897,7 @@ describe("D1 through the inbox: what the received form stores", () => {
   });
 });
 
-// Rule (5): an LD-signed body outside what real senders write is refused (ldSignedBodyReadable), before the second
-// layer reads it: a key with a control character or a line break, a key that starts with @ but a keyword of JSON-LD
-// 1.1, an inline definition neither Mastodon nor Fedify writes, a type that is neither a plain term nor an absolute IRI,
-// or a proof other than Fedify's (a @context and names given strings). Such a body applies nothing, where Mastodon may
-// apply it (docs/mastodon-deviations.md lists the forms).
+// docs/mastodon-deviations.md lists the forms rule (5) refuses.
 describe("rule (5): an LD-signed activity outside what real senders write is ignored", () => {
   const LD_CONTEXT = { ok: false, reason: "ld-context" };
 
@@ -2042,8 +1907,6 @@ describe("rule (5): an LD-signed activity outside what real senders write is ign
     }
   });
 
-  // The forms rules (1-4) read that rule (5) refuses, by what it refuses, and whether Mastodon's reading applies
-  // anything (Kopje's reader accepts it): every other form it reads as they do.
   const REFUSED: Record<string, string[]> = {
     "a type given as a compact IRI": [
       "type as a compact IRI",
@@ -2128,7 +1991,6 @@ describe("rule (5): an LD-signed activity outside what real senders write is ign
       }
     }
     expect(refused.toSorted()).toEqual(Object.values(REFUSED).flat().toSorted());
-    // Of those, the ones Mastodon's reading applies anything of, where Kopje now applies nothing (reads less).
     expect(applies).toEqual([
       "type as a compact IRI",
       "Undo object type as an IRI",
@@ -2159,7 +2021,7 @@ describe("rule (5): an LD-signed activity outside what real senders write is ign
     ]);
   });
 
-  // A body Mastodon 4.7.5 itself wrote (corpus.json), changed by one form of each: each refused by rule (5) alone.
+  // A body Mastodon 4.7.5 itself wrote (corpus.json).
   const note = () =>
     structuredClone(corpus.find((e) => e.sender === "mastodon-4.7.5" && e.name === "Create(Note) plain")!.received);
   const object = (body: Json) => body.object as Json;
@@ -2192,9 +2054,8 @@ describe("rule (5): an LD-signed activity outside what real senders write is ign
     expect(ldSignedBodyReadable(body, SECOND_LAYER)).toBe(true);
   });
 
-  // The names Mastodon's actor serializer defines inline (actor_serializer.rb's context_extensions, and those of the
-  // tag, emoji and image it nests), as each release's map defines them (context-maps.json): 3.5.0 to 4.2.29 name the
-  // olm extension, so that each of their LD-signed Update(Person) defines its names (MASTODON_OLM_TERMS).
+  // Mastodon's actor_serializer.rb context_extensions per release (context-maps.json): 3.5.0 to 4.2.29 name the olm
+  // extension.
   const ACTOR_EXTENSIONS = [
     "manuallyApprovesFollowers",
     "toot",
@@ -2241,11 +2102,9 @@ describe("rule (5): an LD-signed activity outside what real senders write is ign
   });
 });
 
-// D4: an LD-signed body is read only in the vocabulary Mastodon reads it in (ldSignedBodyReadable); any other is
-// ignored before the gate (202, ld-context), on the inbox, its spool replay and the cutover rollback's drain alike.
 describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", () => {
   const LD_CONTEXT = { ok: false, reason: "ld-context" };
-  // Kopje's reading of the body had it no signature: the literal reading D4 keeps from an LD-signed body.
+  // The literal reading D4 keeps.
   const literal = (entry: Entry) => read(without(entry.received, "signature"));
 
   describe("forms whose literal reading would grant what Mastodon's does not", () => {
@@ -2254,7 +2113,7 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       async (name) => {
         const entry = form(name);
         expect(await kopje(entry)).toEqual(LD_CONTEXT);
-        // Literally public; Mastodon reads it addressed to https://other.example/Public, a direct status.
+        // Mastodon reads it addressed to https://other.example/Public, a direct status.
         expect(statusOf(await literal(entry))).toMatchObject({ to: [PUBLIC] });
         expect(statusOf(await mastodon(entry))).toMatchObject({ to: ["https://other.example/Public"] });
         expect(applied(name).effect.statuses).toMatchObject([{ visibility: "direct" }]);
@@ -2266,7 +2125,7 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       for (const name of twoTypes) {
         expect(await kopje(form(name)), name).toEqual(LD_CONTEXT);
         expect(accepted(await literal(form(name))), name).toMatchObject({ type: "Like" });
-        // Two types: Mastodon's factory applies nothing.
+        // Mastodon's factory applies nothing for two types.
         expect(mastodonReading(form(name)).type, name).toEqual(["Like", "Create"]);
         expect(applied(name), name).toEqual({ name, effect: {} });
       }
@@ -2310,7 +2169,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
     ])("ignores an LD-signed activity whose context changes a name's meaning: %s", async (name, renamed) => {
       expect(await kopje(form(name))).toEqual(LD_CONTEXT);
       expect((await literal(form(name))).ok).toBe(true);
-      // Mastodon reads the member renamed, dropped or under another type.
       expect(renamed(mastodonReading(form(name)))).toBe(true);
     });
   });
@@ -2338,8 +2196,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       expect((await mastodon(form(name))).ok).toBe(true);
     });
 
-    // #1717: a retraction's object given as {"@id": …} is read as its IRI, as Mastodon reads it, where Kopje shows the
-    // compaction succeeds; a Follow's still is not (above).
     it("reads @id in an Undo's object as Mastodon does", async () => {
       expect(await kopje(form("@id in an Undo's object"))).toMatchObject({ ok: true, activity: { type: "Undo" } });
       expect(await kopje(form("@id in an Undo's object"))).toEqual(await mastodon(form("@id in an Undo's object")));
@@ -2369,8 +2225,7 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       expect(await kopje(form(name))).toEqual(await mastodon(form(name)));
     });
 
-    // Inline definitions neither Mastodon nor Fedify writes (Misskey's: Key, featured untyped, its _misskey_ names,
-    // freeText and vcard), which rule (5) refuses; the rules under it read each as Mastodon does.
+    // Misskey's inline definitions, which rule (5) refuses.
     it.each([
       "Misskey's context",
       "a name outside the vocabulary with a key of its own",
@@ -2411,8 +2266,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
   });
 
   it("Kopje's activity types are names of the vocabulary or ones Mastodon does not read", () => {
-    // The types activityOf dispatches on, the status, converted and actor types, and the tag types tagsOf and
-    // emojiCandidates read.
     const dispatched = ["Follow", "Block", "Accept", "Reject", "Undo", "Move", "QuoteRequest", "Create", "Update"];
     const more = ["Delete", "Add", "Remove", "Flag", "Announce", "Mention", "Hashtag", "Emoji", "Tombstone"];
     const read = [...LIKE_TYPES, ...dispatched, ...more, ...STATUS_TYPES, ...CONVERTED_TYPES, ...ACTOR_TYPES];
@@ -2441,7 +2294,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
         expect(await statusRow(t.store, id)).toBeUndefined();
         const timeline = await t.api<{ uri: string }[]>("/api/v1/timelines/public", null);
         expect(timeline.body.map((s) => s.uri)).not.toContain(id);
-        // The same body without its signature is read as received: public, as Mastodon reads it.
         expect(await t.post(bob, without(received, "signature"))).toBe(202);
         expect(await statusRow(t.store, id)).toMatchObject({ visibility: "public" });
         const after = await t.api<{ uri: string }[]>("/api/v1/timelines/public", null);
@@ -2503,19 +2355,17 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       await maintenance.queue.deliver((batch) =>
         handleQueue(batch, { ...maintenance.env, MAINTENANCE: "off" } as Env, deps),
       );
-      // Only the unsigned copy, read as received, favourites.
       expect(await sql(t.store, "SELECT l.uri FROM favourite_likes l")).toEqual([
         { uri: `${received.id as string}/unsigned` },
       ]);
     });
   });
 
-  // RES-2: the check runs before verification, for any sender, so its witnesses go through the real gate unsigned.
+  // RES-2: the check runs before verification, so its witnesses go through the real gate unsigned.
   describe("checks an LD-signed body at the JSON bounds within a generous time", () => {
     const GENEROUS_MS = 1_000;
     const SIGNATURE = { type: "RsaSignature2017", creator: "https://mastodon.example/users/bob#main-key" };
 
-    // The largest `count` for which build(count) stays within the JSON bounds, and that body.
     function filled(build: (count: number) => Json): Json {
       let low = 0;
       let high = MAX_JSON_NODES;
@@ -2543,8 +2393,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       ...extra,
     });
 
-    // A chain whose innermost object is at MAX_JSON_DEPTH (the body at 1, `chain` at 2), then plain keys up to
-    // MAX_JSON_NODES in one object.
     const deep = (count: number) => {
       let chain: Json = {};
       for (let depth = 0; depth < MAX_JSON_DEPTH - 2; depth++) {
@@ -2553,10 +2401,9 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       const wide = Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, i]));
       return activity("https://www.w3.org/ns/activitystreams", { chain, wide });
     };
-    // The deepest value's depth as withinJsonBounds counts it: the document at 1, each member one deeper.
+    // As withinJsonBounds counts it: the document at 1, each member one deeper.
     const depthOf = (value: unknown): number =>
       typeof value === "object" && value !== null ? 1 + Math.max(0, ...Object.values(value).map(depthOf)) : 1;
-    // An inline context of as many definitions as fit, each a compact IRI over one inline prefix.
     const definitions = (count: number) =>
       activity(
         [
@@ -2568,8 +2415,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
         ],
         {},
       );
-    // Every ActivityStreams term rule (2) admits defined again as ActivityStreams defines it, then filled as
-    // `definitions` is.
     const ASDefinitions = (preloadedContexts["https://www.w3.org/ns/activitystreams"] as { "@context": Json })[
       "@context"
     ];
@@ -2593,8 +2438,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
         {},
       );
 
-    // Every context URL a body may name and, in one inline object, every definition Mastodon and Fedify write, then
-    // plain keys to the node bound: the most of a context rule (5) reads in one object.
     const urls = (position: string) => [...SIGNED_CONTEXT_URLS].filter(([, at]) => at === position).map(([url]) => url);
     const ANYWHERE = urls("anywhere");
     const SENDER_CONTEXT = [
@@ -2609,9 +2452,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
     ];
     const names = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, `v${i}`]));
     const senderDefinitions = (count: number) => activity(SENDER_CONTEXT, { wide: names(count) });
-    // Rule (5) reads no context URL twice, but an inline object as often as the node bound leaves: every definition
-    // real senders write, again and again after every URL once, in the body's context, and in each of four proofs
-    // (MAX_PROOFS), whose contexts are read before any is counted against PROOF_CONTEXT_LIMIT.
     const repeated = (count: number) => Array.from({ length: count }, () => SENDER_CONTEXT.at(-1));
     const repeatedDefinitions = (count: number) => activity([AS, ...ANYWHERE, ...repeated(count)], {});
     const fourProofs = (count: number) =>
@@ -2622,8 +2462,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
           proofValue: "z",
         })),
       });
-    // What rule (5) refuses before any context is read: a context URL repeated, in the body's context or a proof's, and
-    // more proofs than MAX_PROOFS.
     const repeatedUrl = (count: number) =>
       activity(
         Array.from({ length: count + 1 }, () => AS),
@@ -2649,12 +2487,11 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       ["every definition real senders write", senderDefinitions, {}],
       ["every definition real senders write, in inline objects to the node bound", repeatedDefinitions, {}],
       ["four proofs, each under every context URL and every definition real senders write", fourProofs, {}],
-      // Rules (1, 2) read these, and rule (5) refuses their definitions.
       ["inline definitions", definitions, SECOND_LAYER],
       ["ActivityStreams' own definitions", terms, SECOND_LAYER],
     ] as [string, (count: number) => Json, Rules][])("%s", async (_, build, rules) => {
       const body = filled(build);
-      // The body passes the check (the slow path: every value visited), so only the signature refuses it.
+      // The slow path: every value visited.
       expect(ldSignedBodyReadable(body, rules)).toBe(true);
       const t = await setup();
       const started = performance.now();
@@ -2688,14 +2525,12 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       expect(elapsed).toBeLessThan(GENEROUS_MS);
     });
 
-    // Values as Mastodon's JSON-LD limits count them (each object, array and scalar): past 1,000 it reads a body as
-    // received, and Kopje expands no proof, so a proof is expanded only within them.
+    // Mastodon's JSON-LD limits count each object, array and scalar.
     const values = (value: unknown): number =>
       1 +
       (typeof value === "object" && value !== null
         ? Object.values(value).reduce<number>((sum, member) => sum + values(member), 0)
         : 0);
-    // The largest `count` for which build(count) has at most 1,000 values, and that body.
     function filledToValues(build: (count: number) => Json): Json {
       let low = 0;
       let high = 1_000;
@@ -2719,9 +2554,8 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
         ],
         { proof },
       );
-    // Nodes nested `depth` deep, each with a type whose context applies in it, the innermost holding plain names: 28
-    // are as many as a body and its proof may give (the body's three contexts and its type take four of 32,
-    // PROOF_CONTEXT_LIMIT).
+    // 28 are as many as a body and its proof may give: the body's three contexts and its type take four of
+    // PROOF_CONTEXT_LIMIT.
     const typedNodes = (depth: number, count: number) => {
       let proof: Json = { type: "DataIntegrityProof", ...names(count) };
       for (let level = 1; level < depth; level++) {
@@ -2729,10 +2563,8 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       }
       return dataIntegrity(proof);
     };
-    // The other paths by which a context applies in a proof: a key whose definition has a context (property-scoped:
-    // `service` under cid/v1, which the proof names and which takes one more of 32, and the data-integrity contexts'
-    // DataIntegrityProof), `depth` deep around plain names, and nodes with a context in an array under a language
-    // map's name (its items are values and nodes, not a language map), the last holding plain names.
+    // Other paths by which a context applies in a proof: property-scoped (`service` under cid/v1), DataIntegrityProof, and
+    // nodes in an array under a language map's name.
     const wrapped = (depth: number, count: number, wrap: (inner: Json) => Json, outer: Json = {}) => {
       let proof: Json = names(count);
       for (let level = 0; level < depth; level++) {
@@ -2744,7 +2576,7 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       wrapped(depth, count, (inner) => ({ service: inner }), { "@context": "https://www.w3.org/ns/cid/v1" });
     const dataIntegrityKeys = (depth: number, count: number) =>
       wrapped(depth, count, (inner) => ({ DataIntegrityProof: inner }));
-    // proofPurpose, defined with a context of its own in DataIntegrityProof's: two of 32 for each typed node.
+    // proofPurpose has a context of its own in DataIntegrityProof's: two contexts for each typed node.
     const proofPurposes = (depth: number, count: number) =>
       wrapped(depth, count, (inner) => ({ type: "DataIntegrityProof", proofPurpose: inner }));
     const languageMapNodes = (nodes: number, count: number) =>
@@ -2754,15 +2586,11 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
           ...(i === nodes - 1 ? names(count) : {}),
         })),
       });
-    // Objects in an array under a key in a typed node: under a key whose definition has a context, which applies to
-    // each value, each reverting the type's context first, each takes one of 32; under a plain name none does, and
-    // jsonld.js still processes the type's context again in each.
+    // jsonld.js processes the type's context again in each object.
     const objectsUnder = (key: string, objects: number, outer: Json = {}) =>
       dataIntegrity({ ...outer, type: "DataIntegrityProof", [key]: Array.from({ length: objects }, () => ({})) });
     const CID = { "@context": "https://www.w3.org/ns/cid/v1" };
 
-    // The layer under rule (5), which reads a proof only as Fedify writes one and so refuses each of these: a proof
-    // within PROOF_CONTEXT_LIMIT is expanded, one past it not, and the body is read as named.
     it.each([
       ["typed nodes", typedNodes(29, 1)],
       ["`service` keys", serviceKeys(28, 1)],
@@ -2804,12 +2632,8 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
       expect(elapsed).toBeLessThan(GENEROUS_MS);
     });
 
-    // Proofs as Fedify writes them, which rule (5) reads, filled to Mastodon's values: of plain names given strings,
-    // and under every context URL a body may name and every definition real senders write, with as many contexts as
-    // PROOF_CONTEXT_LIMIT leaves. jsonld.js fetches at most 11 context URLs for one @context (each once an expansion),
-    // and data-integrity/v1 redefines terms v2 protects: past either the expansion raises, and the body is read as
-    // named. So the body names ten URLs after ActivityStreams, and the proof every one but data-integrity/v1 and then
-    // every definition real senders write, again, to the limit (no URL twice). Each is expanded.
+    // jsonld.js fetches at most 11 context URLs for one @context, and data-integrity/v1 redefines terms v2 protects: past
+    // either the expansion raises.
     const proofOfNames = (count: number) => dataIntegrity({ type: "DataIntegrityProof", ...names(count) });
     const EXPANDABLE = ANYWHERE.filter((url) => url !== "https://w3id.org/security/data-integrity/v1");
     const proofUnderEveryContext = (count: number) => {
@@ -2849,10 +2673,6 @@ describe("D4: an LD-signed activity outside Mastodon's vocabulary is ignored", (
   });
 });
 
-// #1717: an LD-signed retraction in a form Mastodon 4.7.5 applies, read as its compaction writes it where Kopje shows
-// the compaction succeeds (ld-signed-body.ts RETRACTIONS), beside what Mastodon's ProcessActivityService handed on
-// (retractions.json), and through the inbox: the relationship Mastodon's handler ends, the reading that ends with it,
-// and every other relationship left.
 describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
   const BOB = "https://mastodon.example/users/bob";
   type Handled = Json | null;
@@ -2865,18 +2685,13 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
   };
   const capturedBy = (fixture: { readings: unknown[] }) =>
     new Map((fixture.readings as Captured[]).map((entry) => [entry.name, entry]));
-  // Mastodon 4.7.7's capture, which Kopje's reading is held to, and 5.0.0's.
+  // Kopje's reading is held to 4.7.7's capture.
   const captured = capturedBy(retractions477);
   const captured50 = capturedBy(retractionsFixture);
 
-  // What Mastodon's handler reads of an entry (delete.rb, block.rb, undo.rb, reject.rb), or null where it applies
-  // nothing: its inbox answered 500 before the service ran, its job raised, it took the body as relayed (a placeholder
-  // signature verifies nothing), it handed nothing on, the object it handed on has no IRI (value_or_id of {"@id": …} as
-  // received), which each handler seeks nothing by, or it undoes a Follow, a Block or a Like that names no object, which
-  // undo.rb seeks what to end by (target_uri) and returns without. The inbox's check is captured beside the service's
-  // reading (retractions.rb `inbox`): inboxes_controller.rb unknown_affected_account? reads the object of a Delete or
-  // an Update typed by its plain name whose actor is present with value_or_id, which raises on an array and answers
-  // 500, each time it is sent again.
+  // Mastodon's handlers (delete.rb, block.rb, undo.rb, reject.rb) apply nothing when the inbox answered 500, the job
+  // raised, the body was taken as relayed, the object has no IRI, or an undone Follow, Block or Like names no object
+  // (target_uri). inboxes_controller.rb unknown_affected_account? raises on an array object (retractions.rb `inbox`).
   const UNDONE_BY_TARGET = new Set(["Follow", "Block", "Like"]);
   function mastodonHandles(name: string, from = captured): Handled {
     const entry = from.get(name);
@@ -2903,9 +2718,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       : { type, object };
   }
 
-  // The same of Kopje's reading of a body bob sends: null where it ignores the body, reads another actor (a relay,
-  // which applies none of these forms; LR-g), or reads an Undo or a Reject that names no object, which its handlers
-  // ignore (domain/inbox.ts undo, reject).
   async function kopjeHandles(body: Json): Promise<Handled> {
     const parsed = await parseActivity(bytes(body));
     if (!parsed.ok || parsed.actor !== BOB) {
@@ -2930,25 +2742,10 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       : { type: activity.type, object: typeof activity.object === "string" ? activity.object : null };
   }
 
-  // The controls Mastodon applies and Kopje does not (it reads less, docs/mastodon-deviations.md): an actor of [null],
-  // which Mastodon's compaction writes as [] (no actor, so not a relay) and applies as the signer's, and one of [],
-  // whose Delete's array object Mastodon's inbox does not read (it reads only a present actor's); a Delete's object
-  // of {"@id": …} beside its type, and one under a name not typed @id, which rule (3) refuses; one of an IRI the
-  // compaction writes as a compact IRI (as:Public); one in a body of more values than Kopje shows the compaction keeps
-  // within Mastodon's 1,000 (its estimate of three for each); an object after the patch's stop in an object holding a
-  // key shaped like an array index, whose order Kopje cannot tell from Ruby's; a Create, which keeps the reading as
-  // received; and the bodies rules (3) and (5) refuse whatever the forms read.
-  // What the forms change of the readings of the fixtures' bodies (LR-f): the retractions in them, and the one of
-  // forms.json, each a retraction (carol's actor is a relay's, which applies none; an object array reads nothing; a
-  // member the patch stops at is read as the compaction writes it, `actor: []`, which applies nothing more; an actor
-  // of two values, and a member read where Kopje does not tell whether the patch stopped, are refused, where the
-  // reading as received applied nothing either), but a Delete whose object is an array Mastodon's inbox raises on,
-  // which is read as before.
-  // Mastodon's inbox raises on a Delete typed by its plain name whose object is an array (retractions.rb `inbox`).
+  // The controls Mastodon applies and Kopje does not (docs/mastodon-deviations.md). Mastodon's inbox raises on a Delete
+  // typed by its plain name whose object is an array (retractions.rb `inbox`).
   const inboxRaises = (name: string) => captured.get(name)?.inbox !== undefined;
-  // Of form 4's, one in the closed shape whose patch stops nowhere, read alike without the forms (its block's empty
-  // type is not: the forms read it as none, as the compaction writes null, #1773); and the actors given as an array of
-  // an IRI Kopje does not show the compaction writes as given, which the forms refuse.
+  // The forms read the block's empty type as none, as the compaction writes null.
   const PUT_BACK = [
     "Undo of a block, both typed as absolute IRIs, with its block's actor as a one-element array after an array of an IRI",
   ];
@@ -3001,8 +2798,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     "Delete(status), object as an IRI in an array beside a null, actor as an empty array",
   ];
 
-  // Kopje applies nothing Mastodon does not: a Delete whose object is an array its patch reads as an IRI (at the stop
-  // or after it) is refused where Mastodon's inbox raises on it, and applied where it is typed as an IRI, as both do.
+  // Kopje applies nothing Mastodon does not.
   it("reads each retraction as Mastodon reads it, but where it reads less", async () => {
     const entries = retractionEntries();
     expect(retractions477.reference).toBe(MASTODON_477);
@@ -3031,9 +2827,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     expect(more).toEqual([]);
   });
 
-  // Of the Deletes whose object is an array, Mastodon 5.0's run gives a reading where 4.7.7's raised (in the service or
-  // in the reads of what it handed on: retractions.rb records either as `error`); its inbox still raises on each
-  // before the job, so that each applies nothing, and every retraction is handled as 4.7.7 handles it.
+  // Mastodon 5.0's inbox still raises on each before the job.
   it("Mastodon 5.0 handles each retraction as 4.7.7 does", () => {
     expect(captured50.size).toBe(captured.size);
     expect(retractionsFixture.reference).toBe(MASTODON_50);
@@ -3057,10 +2851,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     }
   });
 
-  // LR-f (1): the forms change the reading of no other body (D4). Over every LD-signed body of the fixtures, the
-  // reading with them and without them (the reading before #1717) differ only for the retractions below, the bodies
-  // they were added for; and every other activity's object is the received body's, so that parseActivity, which takes
-  // the object from the body read, takes every other activity's as it took it before.
+  // D4: the forms change the reading of no other body.
   it("change the reading of no other body of the fixtures", async () => {
     const signed = (body: unknown) => typeof (body as Json).signature === "object" && (body as Json).signature !== null;
     const bodies = [
@@ -3097,13 +2888,8 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     expect(changed).toEqual(CHANGED);
   });
 
-  // A value the compaction writes otherwise than as given is left as received where Kopje reads the compaction's
-  // values and no reader reads it (forms.json): a type after the patch's stop, which it writes as the name full_context
-  // gives its IRI. The body is read as the compaction writes it otherwise (its types named, its stop at `to` read).
-  // One Kopje's readers read is refused: an actor given as an array of an IRI Kopje does not show the compaction writes
-  // as given (under a namespace of full_context's prefixes, which it writes as a compact IRI; in a scheme of mixed
-  // case, or a namespace's own IRI, which it writes as given), where Mastodon reads it as another actor than the signer
-  // and applies nothing (its LD signature, a placeholder, verifies none).
+  // An actor given as an array of an IRI Kopje does not show the compaction writes as given is refused, where Mastodon
+  // reads another actor than the signer and applies nothing.
   it("leaves as received a value no reader reads after a stop, and refuses an actor it does not show", async () => {
     const typed = form("Undo of a block, both typed as absolute IRIs, with a type in an array after a stop");
     const block = (body: Json) => body.object as Json;
@@ -3139,8 +2925,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     };
     const CAROL_ORIGIN = "https://fans.example";
 
-    // alice follows bob (mastodon.example) and carol (fans.example), each stored by a Follow of dave, and has a public
-    // status.
     async function world(): Promise<World> {
       const t = await setup();
       const bob = await mastodonActor(t.web, "bob");
@@ -3161,7 +2945,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     const read = async (t: Setup, id: string, as: "alice" | "dave" = "alice") =>
       (await t.api(`/api/v1/statuses/${id}`, as)).status;
 
-    // The inboxes a new followers-only status of alice's is delivered to.
     async function deliveredTo(t: Setup): Promise<string[]> {
       const posted = await localStatus(t, { status: "followers", visibility: "private" });
       await settleDeliveries(t.store);
@@ -3174,7 +2957,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       return rows.map((row) => row.inbox_url);
     }
 
-    // bob's Note, stored: public unless `extra` says otherwise.
     async function bobsNote(w: World, extra: Json = {}, actor = w.bob): Promise<string> {
       const note = mastodonNote(actor, extra);
       expect(await w.t.post(actor, create(actor, note))).toBe(202);
@@ -3190,12 +2972,10 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
     });
     const block = (actor: TestActor, id: string) => ({ ...follow(actor, id), type: "Block" });
 
-    // For each retraction (the effects of Mastodon's handlers, delete.rb, block.rb, undo.rb and reject.rb): the world
-    // it ends something in, what is observed of it, and what the retraction leaves of that (the rest unchanged).
+    // Mastodon's handlers: delete.rb, block.rb, undo.rb and reject.rb.
     type Scenario = (w: World) => Promise<{ observe: () => Promise<Json>; ended: Json }>;
     const SCENARIOS: Record<Retraction, Scenario> = {
-      // bob's follow of alice: the delivery of her followers-only statuses to him ends (Kopje serves none to a remote
-      // fetch, visibility.md R4); carol's follow of her, and alice's of bob, stay.
+      // R4: Kopje serves no followers-only status to a remote fetch.
       "Undo(Follow)": async ({ t, bob, carol, bobId, carolId }) => {
         expect(await t.post(bob, follow(bob, BOB_FOLLOW))).toBe(202);
         expect(await t.post(carol, follow(carol, `${carol.uri}/follows/1`))).toBe(202);
@@ -3209,7 +2989,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           ended: { bobFollows: [], deliveredTo: [`${CAROL_ORIGIN}/inbox`] },
         };
       },
-      // alice's follow of bob (OUR_FOLLOW): her reading of his followers-only status ends; dave's follow of him stays.
       "Reject(Follow)": async (w) => {
         const { t, bobId } = w;
         await sql(
@@ -3236,7 +3015,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           ended: { aliceFollows: [], aliceReads: 404 },
         };
       },
-      // bob's favourite of alice's status, its count and its notification; carol's stay.
       "Undo(Like)": async ({ t, bob, carol, status }) => {
         expect(await t.post(bob, like(bob, status.uri, { id: BOB_LIKE }))).toBe(202);
         expect(await t.post(carol, like(carol, status.uri))).toBe(202);
@@ -3256,7 +3034,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           },
         };
       },
-      // bob's boost of alice's status and its count; carol's stays.
       "Undo(Announce)": async ({ t, bob, carol, status }) => {
         expect(await t.post(bob, announce(bob, status.uri, { id: BOB_BOOST }))).toBe(202);
         expect(await t.post(carol, announce(carol, status.uri))).toBe(202);
@@ -3272,8 +3049,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           ended: { count: 1, boosters: [{ account_id: await accountId(t.store, carol.uri) }] },
         };
       },
-      // bob blocks alice: both follows between them end, and her reading of his followers-only status; carol's
-      // follows of and by alice stay.
       Block: async (w) => {
         const { t, bob, carol, bobId, carolId } = w;
         expect(await t.post(bob, follow(bob, BOB_FOLLOW))).toBe(202);
@@ -3291,7 +3066,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           ended: { bobFollows: [], aliceFollowsBob: [], bobBlocks: [{ target: ALICE }], aliceReads: 404 },
         };
       },
-      // bob's block of alice, which hides his status from her; carol's block of her stays.
       "Undo(Block)": async (w) => {
         const { t, bob, carol, bobId, carolId } = w;
         const bobs = await bobsNote(w);
@@ -3308,7 +3082,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           ended: { bobBlocks: [], aliceReadsBob: 200 },
         };
       },
-      // One of bob's statuses; his other stays.
       "Delete(status)": async (w) => {
         const deleted = await bobsNote(w, { id: BOB_STATUS, atomUri: BOB_STATUS });
         const kept = await bobsNote(w);
@@ -3317,8 +3090,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
           ended: { deleted: 404 },
         };
       },
-      // bob's account and both his statuses, then their rows once the purge has run; carol's status and her follow of
-      // alice stay.
       "Delete(actor)": async (w) => {
         const { t, carol, bobId, carolId } = w;
         const [first, second] = [await bobsNote(w), await bobsNote(w)];
@@ -3342,7 +3113,6 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       },
     };
 
-    // `body` (bob's, the world's status in place of the fixture's), delivered by bob: what it ends.
     async function delivered(
       name: Retraction,
       body: (w: World) => Json,
@@ -3374,8 +3144,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       30_000,
     );
 
-    // The spool's replay reads each body through the same envelope as the inbox (OPS-1): it ends the status where the
-    // inbox does, and not where Mastodon's inbox raises.
+    // OPS-1.
     it.each(Object.keys(FORMS) as Form[])(
       "on replay too: Delete(status), %s, ends what the inbox ends",
       async (form) => {
@@ -3399,9 +3168,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       },
     );
 
-    // Mastodon gives up the compaction of the same body with another node whose id is null (JSON::LD's
-    // InvalidIdValue) and reads it as received, where its handler raises on the array (retractions.json): Kopje, which
-    // cannot show that compaction succeeds, reads it as received too, and ends nothing.
+    // Mastodon gives the compaction up on another node whose id is null (JSON::LD's InvalidIdValue).
     it.each(Object.keys(FORMS) as Form[])(
       "Delete(status), %s, with a target whose id is null: ends nothing",
       async (form) => {
@@ -3413,10 +3180,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       },
     );
 
-    // Mastodon's JSON-LD limits count the values of the body as received (check_jsonld_limits!), its references given
-    // as {"@id": …} too: past 1,000 it reads the body as received, its object as no IRI, and ends nothing; Kopje, which
-    // shows the compaction only within them, ends nothing either (retractions.json). At 493 the body is within them as
-    // received (999 values) and once compacted (594), and both end it: only the values as received part 493 from 494.
+    // Mastodon's check_jsonld_limits! counts the body as received: at 493 it holds 999 values (594 compacted).
     it.each([
       [10, "ends it"],
       [493, "ends it"],
@@ -3426,19 +3190,13 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       expect(after).toEqual(outcome === "ends it" ? { ...before, ...ended } : before);
     });
 
-    // The rollback drain hands on what the inbox reads (ldSignedBodyReadable, in the envelope both check): the body with
-    // 493 references, read as its candidate, and not the one with 494, whose references rule (3) then refuses as keys.
+    // Rule (3) refuses the 494 references as keys.
     it("the drain's check reads the Delete with 493 references in cc, and not the one with 494", () => {
       expect(ldSignedBodyReadable(referencesDelete(493))).toBe(true);
       expect(ldSignedBodyReadable(referencesDelete(494))).toBe(false);
     });
 
-    // A reference in an embedded node, under a name typed @id or not, is read as its IRI, as the compaction writes it;
-    // one in a language map is not, as JSON-LD refuses the map and Mastodon reads the body as received, its object as
-    // no IRI; and a two-element array after the patch's stop stays an array, which Mastodon's handler raises on
-    // (retractions.json). An object as an IRI in an array beside a null, which the patch stops at, leaving the
-    // compaction's IRI, ends the status where the Delete is typed as an IRI, and nothing where it is typed by its plain
-    // name, whose array Mastodon's inbox raises on (`inbox`).
+    // JSON-LD refuses a language map holding a reference; Mastodon's inbox raises on a plain-named Delete's array (`inbox`).
     const entry = (name: string) => retractionEntries().find((other) => other.name === name)!.body;
     it.each([
       ["Undo(Follow)", 'Undo(Follow), its Follow\'s object as {"@id": its id}'],
@@ -3457,9 +3215,7 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
       expect(after).toEqual(before);
     });
 
-    // D4 under the forms (LR-f): rule (3) refuses a keyword as a key, and rule (5) a type as a compact IRI and an inline
-    // definition no sender writes, where Mastodon ends the follow (retractions.json); the same Undo as Mastodon sends it
-    // ends it (above).
+    // D4.
     it.each([
       "Undo(Follow), its Follow typed by @type",
       "Undo(Follow) typed as a compact IRI",
@@ -3472,16 +3228,12 @@ describe("#1717: LD-signed retractions in the forms Mastodon compacts", () => {
   });
 });
 
-// Mastodon 5.0.0's reading of each fixture body, beside 4.7.7's that Kopje follows (docs/mastodon-deviations.md,
-// "Reading inbound activities"): 5.0 removed patch_for_forwarding!, so that its handlers read the compaction as it is,
-// and it forwards an author's own signed body as received (process_activity_service.rb:73-74, forwardable_json).
+// docs/mastodon-deviations.md, "Reading inbound activities". 5.0 removed patch_for_forwarding! and forwards an
+// author's own signed body as received (process_activity_service.rb:73-74).
 describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
   const rows = [...corpus50, ...forms50.values()];
 
-  // What 4.7.7's handler reads (the 4.7.7 rows, and the 5.0.0 rows that stand for 4.7.7's) is 5.0.0's: the compaction
-  // patched by 4.7's patch_for_forwarding! (its copy, patch), its signature then dropped unless safe_for_forwarding?
-  // holds (its copy, safeForForwarding; process_activity_service.rb:64-76 at v4.7.7), or, where the service took the
-  // body as relayed and returned before both, the same body as 5.0's.
+  // process_activity_service.rb:64-76 at v4.7.7; patch and safeForForwarding are copies.
   it("4.7.7's handler reads 5.0.0's compaction, patched, its signature kept only where safe", () => {
     const kept = { patched: 0, dropped: 0, checked: 0, rows: 0 };
     for (const entry of rows) {
@@ -3501,10 +3253,8 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
       }
       const reading = structuredClone(entry.mastodon!);
       patch(entry.received, reading);
-      // The patch leaves the signature the compaction put back as received.
       expect(reading.signature, label).toEqual(entry.received.signature);
-      // The patch alone: 4.7.7's body but its signature (a blank node's label, which Ruby's json-ld numbers anew in
-      // each run, aside).
+      // Ruby's json-ld numbers blank node labels anew in each run.
       const unlabelled = (json: Json) => JSON.parse(JSON.stringify(json).replaceAll(/"_:g\d+"/g, '"_:g"')) as Json;
       expect(unlabelled(without(reading, "signature")), label).toEqual(
         unlabelled(without(theirs.mastodon!, "signature")),
@@ -3512,7 +3262,6 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
       if (JSON.stringify(without(reading, "signature")) !== JSON.stringify(without(entry.mastodon!, "signature"))) {
         kept.patched++;
       }
-      // Then the signature, kept only where the patched compaction is safe to forward.
       const safe = safeForForwarding(entry.received, reading);
       expect(theirs.mastodon!.signature, label).toEqual(safe ? entry.received.signature : undefined);
       kept.dropped += safe ? 0 : 1;
@@ -3521,10 +3270,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(kept).toEqual({ patched: 146, dropped: 160, checked: 285, rows: 64 + 188 });
   });
 
-  // The patch's copy against Ruby's, run once in the v4.7.7 image (json_ld_helper.rb:208-228 at v4.7.7): a
-  // one-element array the compaction wrote as its value is the array again, false included, and the patch stops at an
-  // array whose length the compaction changed, leaving what follows; safe_for_forwarding? then fails on that member.
-  // A member the compaction lacks is nil, whatever its name.
+  // json_ld_helper.rb:208-228 at v4.7.7, run once in that image.
   it("the patch's copy writes what Mastodon 4.7.7's patch_for_forwarding! writes", () => {
     const cases: [Json, Json, Json, boolean][] = [
       [{ object: { sensitive: [false] } }, { object: { sensitive: false } }, { object: { sensitive: [false] } }, true],
@@ -3534,8 +3280,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
         { to: [`${AS}#Public`], cc: false },
         false,
       ],
-      // A member named as one an object inherits, null as received and absent from the compaction: Ruby reads it as
-      // nil on both sides.
+      // Ruby reads a member named as one an object inherits as nil.
       [JSON.parse('{"constructor":null}') as Json, {}, {}, true],
       [JSON.parse('{"__proto__":null}') as Json, {}, {}, true],
       [JSON.parse('{"toString":null,"a":[1]}') as Json, { a: 1 }, { a: [1] }, true],
@@ -3547,12 +3292,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     }
   });
 
-  // Each body here is sent by its signer: one whose compaction names another actor (four forms of an Undo of a block,
-  // whose actor is a one-element array of an IRI the compaction writes otherwise) Mastodon takes as relayed, and with
-  // its placeholder signature and no proof verifying, it hands no handler the activity and forwards nothing
-  // (process_activity_service.rb:42-79 at v5.0.0); 4.7.7 does the same. 5.0 forwards every other one that carries a
-  // signature or a proof as received, whatever its handler reads (the compaction, or the body without its signature
-  // where the compaction failed), and none of the unsigned forms.
+  // process_activity_service.rb:42-79 at v5.0.0: a body whose compaction names another actor is taken as relayed.
   it("forwards each signed body its own actor sends as received, and no relayed or unsigned one", () => {
     let signed = 0;
     const relayed: string[] = [];
@@ -3588,9 +3328,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(rows.some((entry) => entry.fallback !== undefined && entry.forwarded?.signature !== undefined)).toBe(true);
   });
 
-  // Where 5.0's compaction makes a one-element array its item, its handlers apply what 4.7.7's did not: its job raised
-  // where a handler read the array 4.7's patch put back, and an array of one type matched no handler. Kopje refuses
-  // each, as 4.7 applies none.
+  // Kopje refuses each, as 4.7 applies none.
   const APPLIED_BY_50: [string, Json][] = [
     ["type as a one-element array", { favourites: ["https://kopje.test/ap/o/local-1"] }],
     ["Follow object as a one-element array", { follows: ["alice"] }],
@@ -3628,9 +3366,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     }
   });
 
-  // A Delete typed by its plain name whose object is an array: 5.0's job would remove the status, but its inbox reads
-  // the object first (inboxes_controller.rb unknown_affected_account?: value_or_id of an array raises), answers 500 and
-  // queues nothing, so that nothing is applied, as with Kopje's refusal.
+  // Mastodon's inboxes_controller.rb unknown_affected_account? raises on an array first.
   it("5.0's job applies a Delete whose object is a one-element array, which its inbox raises on first", async () => {
     const name = "Delete object as a one-element array";
     expect(applied50(name)).toEqual({
@@ -3641,8 +3377,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(await layered(form(name))).toMatchObject({ ok: false });
   });
 
-  // A Move whose target is a one-element array: 5.0 reads the target and fetches it (activity/move.rb), which the
-  // capture serves no answer to, so that the move it would make is not observed; Kopje reads no target.
+  // activity/move.rb fetches the target, which the capture does not serve.
   it("5.0 reads a Move's target of a one-element array and fetches it, Kopje reads none", async () => {
     const name = "Move target as a one-element array";
     expect(applied50(name)).toEqual({
@@ -3675,8 +3410,6 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(statusOf(await layered(form(name)))).toMatchObject({ inReplyTo: null });
   });
 
-  // The reverse: 5.0's compaction makes the one option an object where its poll reader wants an array, and its job
-  // raises; Kopje stores the poll, as 4.7 does.
   it("a poll with one option: Kopje stores it, where 5.0's job raises", async () => {
     const name = "Question with one option";
     expect(applied50(name)).toEqual({ name, error: expect.stringMatching(/^TypeError/), effect: {} });
@@ -3684,8 +3417,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(statusOf(await layered(form(name))).poll).toMatchObject({ options: ["Only"] });
   });
 
-  // What a row applied, and the error its job raised (its class alone where a handler fetched, whose connection error
-  // names the capture's refusal): the URLs 5.0's handlers fetched and its inbox's check are compared on their own above.
+  // A handler that fetched raises a connection error naming the capture's refusal: its class alone.
   const outcome = (effect: Omit<Effect, "reference"> & { inbox?: string; fetched?: string[] }) =>
     JSON.stringify({
       error: effect.fetched === undefined ? effect.error : effect.error?.split(":")[0],
@@ -3707,14 +3439,11 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
         "Question with one option",
       ].toSorted(),
     );
-    // Of all the forms, only that Delete's body makes 5.0's inbox raise.
     expect([...effects50.values()].filter((effect) => "inbox" in effect).map((effect) => effect.name)).toEqual([
       "Delete object as a one-element array",
     ]);
   });
 
-  // Form 4: the Undos of bob's block whose reading lifts the block under 5.0 and not under 4.7 (a one-element array
-  // the patch put back, on which undo.rb raises); Kopje leaves the block, as 4.7 does (through the inbox, below).
   it("names each Undo of a block 5.0 lifts and 4.7 does not", () => {
     expect(FORM_4.filter((name) => lifts(forms50.get(name)!) && !lifts(form(name)))).toEqual(LIFTED_BY_50);
     for (const name of LIFTED_BY_50) {
