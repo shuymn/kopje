@@ -122,7 +122,6 @@ export const resolveInteraction = userWriteOperation.atStoreTime("storeNow")<Res
 
 export type FollowOutcome = "followed" | "requested" | "already_requested" | "refused" | "pending" | "not_found";
 
-// The outcome, and the account it is about as the Store knows it (null when there is none to name).
 export type WebFollowResult = { outcome: FollowOutcome; account: Account | null };
 
 export type WebFollowInput = { target: string; now: number; present: ResolveInput["present"] };

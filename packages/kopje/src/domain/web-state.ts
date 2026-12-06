@@ -26,7 +26,6 @@ export const LOGIN = "web_login:";
 export const FAMILY = "web_family:";
 export const MEMBER = "web_session:";
 
-// Removes expired entries of one kind, at most `limit`.
 export function sweepPrefix(db: Db, prefix: string, now: number, limit: number): number {
   return db.all(
     `DELETE FROM kopje_state WHERE name IN (SELECT name FROM kopje_state

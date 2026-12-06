@@ -59,7 +59,7 @@ export type StoredEdge = { table: "follows" | "blocks"; id: string };
 type EdgeForm = "none" | "other" | "long" | "text";
 export type SeekedEdge = { id: string; form: EdgeForm; uri: string | null };
 
-// The pair seek's columns of the edge's uri (#1779): `form`, and `uri` only for TEXT within `limit` raw bytes (SQLite
+// The pair seek's columns of the edge's uri: `form`, and `uri` only for TEXT within `limit` raw bytes (SQLite
 // reads a value's type and size from the record header, so a longer one is not read). Its bytes stay in SQL: the
 // comparison (edgeSameSql), the capacity check and the retraction (StoredEdge) read the row.
 export function edgeUriSql(limit: string): string {

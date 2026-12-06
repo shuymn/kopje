@@ -15,7 +15,6 @@
 // none. The receive path (federation/remote-status.ts) and the backfill (conversationSql) check the same.
 export const MAX_CONVERSATION_BYTES = 4096;
 
-// Whether `conversation` is an identifier a status's thread may take.
 export function isConversationId(conversation: unknown): conversation is string {
   if (typeof conversation !== "string") {
     return false;

@@ -20,8 +20,7 @@ export type FeaturedPage =
   | {
       status: "ok";
       account: Account;
-      // The account's featured hashtags, at most MAX_FEATURED_TAGS, as GET /api/v1/accounts/:id/featured_tags lists
-      // them.
+      // At most MAX_FEATURED_TAGS, as GET /api/v1/accounts/:id/featured_tags lists them.
       tags: FeaturedTagLink[];
       // The accounts it endorses that R28 lists, by account id, newest first.
       accounts: Account[];
@@ -38,10 +37,10 @@ export const webFeaturedPage = pageRead<FeaturedInput, FeaturedPage>((db, input,
   featuredPageWithin(db, input, site, WEB_PAGE_BYTES),
 );
 
-// The read, within `answerBytes` (WEB_PAGE_BYTES; tests pass less to cut pages by bytes). The account
-// and its hashtags are the head; the endorsed accounts are admitted strictly. The frame, the account, MAX_FEATURED_TAGS
-// hashtags and one account, each at its maximum, fit WEB_PAGE_BYTES (test/web-featured-page.test.ts), so every page
-// admits its first account, and a page cut by bytes continues from its last.
+// Within `answerBytes` (WEB_PAGE_BYTES; tests pass less to cut pages by bytes). The account and its hashtags are the
+// head; the endorsed accounts are admitted strictly. The frame, the account, MAX_FEATURED_TAGS hashtags and one
+// account, each at its maximum, fit WEB_PAGE_BYTES, so every page admits its first account, and a page cut by bytes
+// continues from its last.
 export function featuredPageWithin(db: Db, input: FeaturedInput, site: Site, answerBytes: number): FeaturedPage {
   const { handle, cursor } = input;
   const username = localUsername(handle, site.domain);

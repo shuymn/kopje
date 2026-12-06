@@ -15,14 +15,13 @@ export function instanceDomainOf(db: Db): string | null {
 }
 
 // The domain /setup fixed, as configuredDomain read it in the Store (null before setup), which decides where a
-// collection is (#1589's D3) and serves a whole resolution from one read. It is read from the Store's own SQLite alone
-// (storeDomainRow, #1815): over any other handle configuredDomain throws a TypeError, and no override of a Db's methods,
-// nor a meter or savepoint callback the caller supplies, changes the name it reads. An instance of a class this
-// module does not export, with no public member: its name is in an ECMAScript private field, which only the class's
-// static block reads and writes, through `named` and `nameOf`, two functions of this module. So no other module makes
-// one that has a name: a literal, a spread or a cast object has no such field (no ConfiguredDomain to the type checker,
-// and onConfiguredDomain throws a TypeError on reading it), and the constructor, reachable from a real one, makes one
-// with none, which is on no domain.
+// collection is and serves a whole resolution from one read. It is read from the Store's own SQLite alone
+// (storeDomainRow): over any other handle configuredDomain throws a TypeError, and no override of a Db's methods, nor a
+// meter or savepoint callback the caller supplies, changes the name it reads. The name is in an ECMAScript private
+// field of an unexported class, read and written only by its static block through `named` and `nameOf`, so no other
+// module makes one that has a name: a literal, a spread or a cast object has no such field (no ConfiguredDomain to the
+// type checker, and onConfiguredDomain throws a TypeError on reading it), and the constructor, reachable from a real
+// one, makes one with none, which is on no domain.
 let named: (name: string | null) => Configured;
 let nameOf: (domain: Configured) => string | null;
 

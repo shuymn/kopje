@@ -6,7 +6,7 @@ import { recordItemAdd } from "./collection-documents";
 import { storableUrl } from "./collection-presenter";
 import { isRetracted } from "./retractions";
 
-// A remote member's answer to Kopje's FeatureRequest (#1589's D23, Mastodon 4.7.5's Accept#accept_feature_request! and
+// A remote member's answer to Kopje's FeatureRequest (Mastodon 4.7.5's Accept#accept_feature_request! and
 // Reject#reject_feature_request!). The request is the pending item collections.ts insertItem wrote, named by its
 // activity_uri; only the item's own account answers it (ID-6). An Accept changes only a pending item whose earlier
 // answer awaits no check (no candidate_approval_uri). Its result R ends the item revoked, with nothing sent, when the

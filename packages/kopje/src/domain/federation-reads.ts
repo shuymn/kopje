@@ -20,7 +20,6 @@ type NotSetUp = { status: "not_set_up" };
 
 type FederationAnswer<O> = NotSetUp | (O & { status: "ok"; domain: string });
 
-// A federation read: `run` gets the stored domain.
 function federationRead<I, O extends object>(run: (db: Db, input: I, domain: string) => O) {
   return readOperation<I, FederationAnswer<O>>((db, input) => {
     const domain = instanceDomainOf(db);

@@ -6,8 +6,7 @@ export type EndedFollow = { id: string; uri: string | null; state: string };
 
 // Ends a local account's follow of a remote account in either state, with its follow notifications, and records its
 // Undo there (Mastodon's UnfollowService). A migrated edge without a uri is named as this instance would have named it
-// (a remote server matches an Undo by actor and object as well). Returns the removed edge, undefined without one; the
-// caller keeps the local counts, by its own strategy.
+// (a remote server matches an Undo by actor and object as well). The caller keeps the local counts.
 export function unfollowRemote(
   db: Db,
   follower: { id: string; uri: string },

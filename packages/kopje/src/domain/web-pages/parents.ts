@@ -11,7 +11,6 @@ import { charge, linkAcct, linkUrl, type PageBudget, PARENT_ENTRY_BYTES, replyOf
 
 export type ParentLink = StatusLink;
 
-// The parent of a status, if the anonymous viewer may see it.
 export function parentLink(db: Db, parentId: string | null): ParentLink | null {
   return parentId === null ? null : (parentLinks(db, [parentId]).get(parentId) ?? null);
 }
@@ -28,9 +27,9 @@ function parentLinks(db: Db, parentIds: readonly string[]): Map<string, ParentLi
   return links;
 }
 
-// The parent links of a page's admitted statuses, by the parent's id: one batched rule check and one projection. Each
-// admitted reply reserved PARENT_ENTRY_BYTES (budget.ts statusItemBytes). Each entry is measured and kept only within
-// that reservation, and what the entries do not use goes back to the budget.
+// The parent links of a page's admitted statuses: one batched rule check and one projection. Each admitted reply
+// reserved PARENT_ENTRY_BYTES (budget.ts statusItemBytes); an entry is kept only within that reservation, and what the
+// entries do not use goes back to the budget.
 export function listParents(db: Db, budget: PageBudget, statuses: readonly Status[]): Record<string, ParentLink> {
   const replies = statuses.flatMap((status) => replyOf(status) ?? []);
   const links = parentLinks(db, replies);

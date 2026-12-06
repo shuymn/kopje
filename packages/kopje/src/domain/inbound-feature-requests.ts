@@ -20,19 +20,19 @@ import {
 } from "./remote-featured-collections";
 import { isRetracted } from "./retractions";
 
-// An owner's FeatureRequest for a local account (#1589's D24, Mastodon 4.7.5's
-// ActivityPub::Activity::FeatureRequest): its actor (the verified HTTP signer when the request names none,
-// federation/inbound.ts), its id on that actor's origin (inbox.ts receive), its object a local account available to
-// every read (a suspended member cannot consent and issues nothing: the request is ignored, nothing fetched, as a
-// Follow to a suspended account is, R38), and its instrument the actor's collection: one Kopje stores, or one fetched
-// once on the actor's origin. The fetched one is applied only when Kopje still stores no collection of that uri when
-// the fetch returns (otherwise the stored one decides, as it is, and the fetched listing is unused), the owner has not
-// retracted it by its Remove (ID-7: then nothing is fetched or stored, and the request is ignored, as Mastodon's owner
-// has deleted the item), and it is the owner's (remote-featured-collections.ts applyFeaturedCollection, admitted up to
-// MAX_STORED_COLLECTIONS of the owner's: past them the request is refused, with no collection or row). Storing it is a
-// change of the owner's collections that a read under way does not hold (markCollectionsChanged, in the application).
-// The member's row in that collection (at most one: collection_items_member) decides the answer, which names the
-// request it answers (feature-answers.ts answerRequest):
+// An owner's FeatureRequest for a local account (Mastodon 4.7.5's ActivityPub::Activity::FeatureRequest): its actor
+// (the verified HTTP signer when the request names none, federation/inbound.ts), its id on that actor's origin
+// (inbox.ts receive), its object a local account available to every read (a suspended member cannot consent and issues
+// nothing: the request is ignored, nothing fetched, as a Follow to a suspended account is, R38), and its instrument the
+// actor's collection: one Kopje stores, or one fetched once on the actor's origin. The fetched one is applied only when
+// Kopje still stores no collection of that uri when the fetch returns (otherwise the stored one decides, as it is, and
+// the fetched listing is unused), the owner has not retracted it by its Remove (ID-7: then nothing is fetched or
+// stored, and the request is ignored, as Mastodon's owner has deleted the item), and it is the owner's
+// (remote-featured-collections.ts applyFeaturedCollection, admitted up to MAX_STORED_COLLECTIONS of the owner's: past
+// them the request is refused, with no collection or row). Storing it is a change of the owner's collections that a
+// read under way does not hold (markCollectionsChanged, in the application). The member's row in that collection (at
+// most one: collection_items_member) decides the answer, which names the request it answers (feature-answers.ts
+// answerRequest):
 //   - no row: the consent rule (R45, mayFeatureSql) → an accepted row (activity_uri the request), the member notified
 //     added_to_collection, and an Accept granting its authorization; refused → a Reject and no row. The new row takes a
 //     live slot (takeSlot): at COLLECTION_MAX_ITEMS live items the last-positioned remote member's item is deleted (a
@@ -161,7 +161,6 @@ export function answerFeatureRequest(
   return answered("feature-reaccepted");
 }
 
-// The Accept of `request` granting the row's authorization.
 function accept(
   db: Db,
   member: { id: string; uri: string },

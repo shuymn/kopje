@@ -33,10 +33,9 @@ export const webFollowsPage = pageRead<FollowsInput, FollowsPage>((db, input, si
   followsPageWithin(db, input, site, WEB_PAGE_BYTES),
 );
 
-// The read, within `answerBytes` (WEB_PAGE_BYTES; tests pass less to cut pages by bytes). Admission is strict: the
-// frame, the account and one member, each at the account maximum ("Maxima of presented units"), fit WEB_PAGE_BYTES
-// (test/web-follow-lists.test.ts), so every page admits its first member, and a page cut by bytes continues from its
-// last.
+// Within `answerBytes` (WEB_PAGE_BYTES; tests pass less to cut pages by bytes). Admission is strict: the frame, the
+// account and one member, each at the account maximum ("Maxima of presented units"), fit WEB_PAGE_BYTES, so every page
+// admits its first member, and a page cut by bytes continues from its last.
 export function followsPageWithin(db: Db, input: FollowsInput, site: Site, answerBytes: number): FollowsPage {
   const { handle, direction, cursor, now } = input;
   const username = localUsername(handle, site.domain);

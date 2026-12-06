@@ -4,8 +4,6 @@ import { storedTimeSql } from "./account-columns";
 import { type Account, accountsOf, presentFor, type PresentInput } from "./accounts";
 import { EVERYONE_ROLE, OWNER_ROLE, type Role } from "./auth";
 
-// The Admin::Account entity, for admin-accounts.ts and the reports it is nested in (reports.ts).
-
 // REST::Admin::AccountSerializer (app/serializers/rest/admin/account_serializer.rb:3-87), in its order. Kopje has no
 // sign-ups, approvals, disabling, silencing, sensitizing, invites or recorded IPs:
 //   - a local account (a User in Mastodon): its email; confirmed and approved; not disabled, silenced or sensitized;
