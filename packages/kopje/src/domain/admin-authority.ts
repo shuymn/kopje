@@ -6,9 +6,8 @@ import { loginEmailMatchSql } from "../platform/login-email";
 import type { ImportAuthority } from "../platform/store-admin";
 import { readOperation } from "./operation";
 
-// The Access admin, checked against the saved configuration, as the Worker verified it, in the transaction of an admin
-// operation that writes (the media rebuild, the key rewrap). IMPORT_TOKEN and import sessions are refused with
-// `refusal`: these operations run through Access only. null when the admin may go on.
+// Checked in the transaction of an Access-only admin write (the media rebuild, the key rewrap): IMPORT_TOKEN and import
+// sessions are refused with `refusal`. null when the admin may go on.
 export function accessAdminRefusal(db: Db, authority: ImportAuthority, refusal: string): string | null {
   if (authority.kind !== "access") {
     return refusal;
@@ -21,7 +20,6 @@ export function accessAdminRefusal(db: Db, authority: ImportAuthority, refusal: 
   return accessRefusal(settingsFromRows(rows), authority);
 }
 
-// accessAdminRefusal as an admin operation's guard: the Access actor it may log as, or its wrong-authority refusal.
 export function accessAdmin(
   db: Db,
   authority: ImportAuthority,
@@ -45,16 +43,14 @@ type OAuthAdminStatus = "ok" | "unset" | "none" | "suspended" | "ambiguous";
 
 export type OAuthAdmin = {
   status: OAuthAdminStatus;
-  // The matched account's username (ok, suspended); null otherwise, so nothing is picked when the match is ambiguous.
+  // null unless ok or suspended, so nothing is picked when the match is ambiguous.
   username: string | null;
   // The admin's account id, only when status is ok.
   accountId: string | null;
 };
 
-// oauthAdmin's two reads by the maps their columns come from, which also give their row heap (OAUTH_ADMIN_HEAP_SQL):
-// admin_email's setting row, and the local accounts whose email matches it (compared in SQL, so the email is not read),
-// with their usernames. Each account is sought by its key from the local scan, so statistics older than the Store's
-// growth cannot make the read a scan of accounts (RES-7).
+// Their maps also give the row heap (OAUTH_ADMIN_HEAP_SQL). The email is compared in SQL, never read. Each account is
+// sought by its key from the local scan, so stale statistics cannot make the read a scan of accounts (RES-7).
 export const ADMIN_EMAIL_COLUMNS = { value: "i.value" } as const satisfies ColumnMap;
 const ADMIN_EMAIL_FROM = "instance_settings i";
 export const LOCAL_EMAIL_COLUMNS = {
@@ -64,22 +60,18 @@ export const LOCAL_EMAIL_COLUMNS = {
 } as const satisfies ColumnMap;
 const LOCAL_EMAIL_FROM = `local_accounts l CROSS JOIN accounts a INDEXED BY ${ACCOUNTS_ID_INDEX} ON a.id = l.account_id`;
 
-// The row heap (rowHeapSql) oauthAdmin reads at most, as one SQL expression: the setting row, and every local account's
-// row (of which it reads at most two, the matches) unless admin_email is missing or '' (a value only JavaScript's trim()
-// blanks counts, so it never undercounts).
-// Presentation reads it at most once per operation (adminAccountIdOnce), which status-rows.ts counts for each item
-// containing a local author.
+// At most: the setting row, and every local account's row (of which at most two are read) unless admin_email is missing
+// or '' (a value only JavaScript's trim() blanks counts, so it never undercounts). Presentation reads it at most once
+// per operation (adminAccountIdOnce), which status-rows.ts counts for each item with a local author.
 export const OAUTH_ADMIN_HEAP_SQL = `(coalesce((SELECT ${rowHeapSql(ADMIN_EMAIL_COLUMNS)} FROM ${ADMIN_EMAIL_FROM}
 		WHERE i.name = '${ACCESS_SETTINGS.adminEmail}'), 0)
 	+ CASE WHEN EXISTS (SELECT 1 FROM ${ADMIN_EMAIL_FROM}
 			WHERE i.name = '${ACCESS_SETTINGS.adminEmail}' AND i.value <> '')
 		THEN coalesce((SELECT sum(${rowHeapSql(LOCAL_EMAIL_COLUMNS)}) FROM ${LOCAL_EMAIL_FROM}), 0) ELSE 0 END)`;
 
-// OAuth admin for the Mastodon API and post-bootstrap setup; see OAuthAdminStatus for fail-closed outcomes.
-// admin_email names local accounts by the sign-in's rule (login-email.ts loginEmailMatchSql, AUTH-9), in SQL, so the admin
-// is an account its Access identity signs in to; a blank admin_email is unset before any match. Re-read in each
-// operation's transaction so tokens follow changes. Full local_accounts scan assumes an operator-sized deployment
-// (about 10 accounts).
+// Fail-closed outcomes: OAuthAdminStatus. admin_email names local accounts by the sign-in's rule (loginEmailMatchSql,
+// AUTH-9), so the admin is an account its Access identity signs in to. Re-read in each operation's transaction so
+// tokens follow changes. The full local_accounts scan assumes an operator-sized deployment (about 10 accounts).
 export function oauthAdmin(db: Db): OAuthAdmin {
   const email = db.first<{ value: string }>(
     `SELECT ${selectSql(ADMIN_EMAIL_COLUMNS)} FROM ${ADMIN_EMAIL_FROM} WHERE i.name = ?`,
@@ -111,12 +103,10 @@ export function adminAccountId(db: Db): string | null {
 
 const onceByDb = new WeakMap<Db, string | null>();
 
-// adminAccountId read once per operation until forgotten, null included: each operation runs on its own Db in one
-// transaction (operation.ts), and its metered views share its root (sql.ts), so one lookup serves the whole operation
-// (R37's admin.report reads, pushes, the Owner role of presented accounts). A writer of what the match reads
-// (admin_email, a local account's email or suspension) forgets it right after its write in the same operation:
-// setAccountEmail, suspendLocal, unsuspendLocal and bootstrapInstance. StoreAdmin.setConfig, import and reset,
-// migrations and the cutover write with no operation Db that outlives the write, so they need not.
+// Cached per operation, null included: each operation runs on its own Db in one transaction (operation.ts), and its
+// metered views share its root (sql.ts). A writer of what the match reads (admin_email, a local account's email or
+// suspension) must call forgetAdminAccountId right after its write in the same operation. StoreAdmin.setConfig, import
+// and reset, migrations and the cutover have no operation Db that outlives the write, so they need not.
 export function adminAccountIdOnce(db: Db): string | null {
   if (!onceByDb.has(db.root)) {
     onceByDb.set(db.root, adminAccountId(db));
@@ -124,12 +114,11 @@ export function adminAccountIdOnce(db: Db): string | null {
   return onceByDb.get(db.root) ?? null;
 }
 
-// After a write that may change the OAuth admin, so the operation's next adminAccountIdOnce reads it again.
 export function forgetAdminAccountId(db: Db): void {
   onceByDb.delete(db.root);
 }
 
-// The OAuth admin's state for GET /admin/health (Access only), so the operator sees why there is no admin.
+// GET /admin/health (Access only), so the operator sees why there is no admin.
 export const oauthAdminStatus = readOperation<void, Omit<OAuthAdmin, "accountId">>((db) => {
   const { status, username } = oauthAdmin(db);
   return { status, username };

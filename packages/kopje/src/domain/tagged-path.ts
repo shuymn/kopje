@@ -1,25 +1,21 @@
 import { MAX_HASHTAG_NAME_LENGTH } from "./status-text";
 
-// The path of an account's statuses with the hashtag `tag` (Mastodon's short_account_tag_url): /@acct/tagged/:tag,
-// `acct` as the caller gives it and the hashtag percent-encoded. The profile's tagged tab, the Featured tab's links and
-// the API's featured tag url (featured-tags.ts taggedUrl) are built by it.
+// Mastodon's short_account_tag_url: /@acct/tagged/:tag, the hashtag percent-encoded.
 export function taggedPath(acct: string, tag: string): string {
   return `/@${acct}/tagged/${encodeURIComponent(tag)}`;
 }
 
-// Whether a requested hashtag segment is within the bound the tagged route and the hashtag page share: at most
-// MAX_HASHTAG_NAME_LENGTH UTF-16 code units of the segment as requested, not its normalized key. The tagged route
-// serves any segment within it, as Mastodon does (config/routes.rb:167); its page repeats the segment as typed in its
-// heading and four links, which stay within the markup allowance only for a bounded segment
-// (test/web-page-maxima.test.ts). The hashtag page applies its own rule on top (tag-page-name.ts).
+// At most MAX_HASHTAG_NAME_LENGTH UTF-16 code units of the segment as requested, not its normalized key. The page
+// repeats the segment in its heading and four links, which stay within the markup allowance only for a bounded segment
+// (test/web-page-maxima.test.ts). Mastodon serves any segment (config/routes.rb:167); the hashtag page adds its own
+// rule (tag-page-name.ts).
 export function taggedSegmentServes(segment: string): boolean {
   return segment.length <= MAX_HASHTAG_NAME_LENGTH;
 }
 
-// The URL of taggedPath(acct, tag) on `origin` when a URL parser reads it back as the tagged route of `acct`, else
-// undefined: `acct` non-empty and without a `/` (taggedPath percent-encodes one in the hashtag, so the path keeps its
-// four segments), and a pathname that parses back unchanged. A stored username such as `u/../v` or one holding `?` or
-// `#`, or a hashtag `.` or `..` (a dot segment), fails it.
+// Undefined unless a URL parser reads the URL back as the tagged route of `acct`: `acct` non-empty without `/`, and a
+// pathname that parses back unchanged. Refuses a stored username such as `u/../v` or one holding `?` or `#`, and a
+// hashtag `.` or `..`.
 export function taggedRouteUrl(origin: string, acct: string, tag: string): string | undefined {
   if (acct === "" || acct.includes("/")) {
     return undefined;

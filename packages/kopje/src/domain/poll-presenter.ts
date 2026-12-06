@@ -6,10 +6,9 @@ import { presentedMediaRejectedSql } from "./audience";
 import { type CustomEmoji, emojiCacheOf, pollEmojis, presentEmojis } from "./custom-emojis";
 import { currentVotesSql, OWN_VOTE_COLUMNS, POLL_COLUMN_MAP } from "./status-rows";
 
-// Polls as status-presenter.ts and polls.ts present them: only counts and the viewer's own votes (R27), never who
-// voted.
+// Only counts and the viewer's own votes (R27), never who voted.
 
-// The Poll entity (REST::PollSerializer). voted and own_votes are shown to a signed-in viewer only.
+// REST::PollSerializer. voted and own_votes are shown to a signed-in viewer only.
 export type Poll = {
   id: string;
   expires_at: string | null;
@@ -18,8 +17,7 @@ export type Poll = {
   votes_count: number;
   voters_count: number | null;
   options: { title: string; votes_count: number | null }[];
-  // The status's emojis its choices reference: set by the status presenter, which has read the status, and by
-  // presentPoll for a poll shown alone.
+  // Set by the status presenter, which has read the status, or by presentPoll for a poll shown alone.
   emojis: CustomEmoji[];
   voted?: boolean;
   own_votes?: number[];
@@ -60,9 +58,7 @@ function presentPollRow(row: PollRow, viewer: { id: string | null; votes: number
   };
 }
 
-// The polls of `statusIds` (statuses the caller may show the viewer), by status id, as the viewer sees them at `now`
-// (an ISO time): one read of the polls and one of the viewer's own votes in them, so a page reads its polls' rows and
-// nothing per vote.
+// One read of the polls and one of the viewer's votes, so a page reads nothing per vote.
 export function presentPolls(
   db: Db,
   statusIds: readonly string[],
@@ -85,8 +81,7 @@ export function presentPolls(
   }
   const votes = new Map<string, number[]>();
   if (viewerId !== null) {
-    // The viewer's votes of each poll's current generation only, in the order they were cast. The sort holds ids
-    // and choices only, no payload.
+    // The current generation only, in cast order. The sort holds ids and choices only.
     for (const vote of db.all<{ poll_id: string; choice: number }>(
       `SELECT ${selectSql(OWN_VOTE_COLUMNS.columns)} FROM json_each(?2) j
 				CROSS JOIN polls p INDEXED BY ${POLLS_STATUS_INDEX} ON p.status_id = j.value
@@ -106,8 +101,7 @@ export function presentPolls(
   );
 }
 
-// The poll of `statusId` as shown alone (GET /api/v1/polls/:id, a vote's answer), with its status's emojis, their
-// cached copies on `origin` as the status shows them.
+// Shown alone (GET /api/v1/polls/:id, a vote's answer), with its status's emojis as the status shows them.
 export function presentPoll(
   db: Db,
   statusId: string,
@@ -119,7 +113,7 @@ export function presentPoll(
   if (poll === undefined) {
     return null;
   }
-  // #1560: no emoji while a domain block's reject_media withholds the author's media, as in the status.
+  // No emoji while a domain block's reject_media withholds the author's media, as in the status.
   const stored = db.first<{ emojis: string | null; emoji_cache: string | null; rejected: number }>(
     `SELECT CASE WHEN s.reblog_of_id IS NULL THEN s.emojis END AS emojis,
 			CASE WHEN s.reblog_of_id IS NULL THEN ${emojiCacheSql("s.emojis", "au.domain")} END AS emoji_cache,
@@ -134,7 +128,6 @@ export function presentPoll(
   return withStatusEmojis(poll, emojis);
 }
 
-// `poll` with the emojis of its status (`emojis`) its choices reference (custom-emojis.ts pollEmojis).
 export function withStatusEmojis(poll: Poll, emojis: readonly CustomEmoji[]): Poll {
   return {
     ...poll,
@@ -145,8 +138,7 @@ export function withStatusEmojis(poll: Poll, emojis: readonly CustomEmoji[]): Po
   };
 }
 
-// Expireable#expired?: a poll has ended once its end has passed (expires_at < now), the boundary every read, vote and
-// round uses.
+// Expireable#expired?: expires_at < now, the boundary every read, vote and round uses.
 export function hasEnded(expiresAt: string | null, now: string): boolean {
   return expiresAt !== null && expiresAt < now;
 }
