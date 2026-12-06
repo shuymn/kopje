@@ -33,18 +33,9 @@ import {
 } from "./status-delete-model";
 import { community, remoteAccount, seedReceipts } from "./status-helpers";
 
-// Model-based checks of a remote author's statuses and their deletion (ID-7, ID-6, RES-6, VIS-1 and VIS-3 in
-// docs/threat-model.md). Generated sequences of the author R's Create, Update and Delete (through a Mastodon v4.7.5
-// sender, delivered in any order and again), L's favourites and boosts of R's status, Kopje's job rounds and its
-// delivery steps run through the Store and the API; after every step the Store's projection and each answer must equal
-// the policy's (test/status-delete-model.ts), and once everything has settled Kopje must hold the author's final
-// state, except where an accepted risk names the messages that differ (`exception`). Every status is a poll, whose
-// votes the author's server sends as Updates from a job 3 minutes later (`race` puts an edit between one and its
-// delivery), L searches R's statuses, which R's server serves from its render cache, and reads their polls, each
-// read that refreshes one a reservation, its fetch and, as a later step or never, its refresh, and syncs of R's
-// featured collection, which lists the whole pool, fetch each listed status from it. A second property sends what
-// Mastodon would not: forgeries, stale, version-less and future Updates, the retraction cap and replays across the
-// retraction TTL.
+// ID-6, ID-7, RES-6, VIS-1, VIS-3: model-based checks against test/status-delete-model.ts, with a Mastodon v4.7.5
+// sender delivering in any order and again; at quiescence Kopje holds the author's final state except where an accepted
+// risk names the messages that differ (`exception`). A second property sends what Mastodon would not.
 
 const AS = "https://www.w3.org/ns/activitystreams";
 const PUBLIC = `${AS}#Public`;
@@ -57,7 +48,6 @@ const S1 = `${R}/statuses/1`;
 const S2 = `${R}/statuses/2`;
 const S3 = `${R}/statuses/3`;
 const POOL = [S1, S2, S3] as const;
-// Fresh uris of R's origin for F's positive controls: nobody deleted them.
 const FRESH = `${R_ORIGIN}/users/f/statuses/fresh`;
 const PARENTS = new Map([[S2, S1]]);
 const MEDIA = `${R_ORIGIN}/media/1.png`;
@@ -69,7 +59,6 @@ const DAY = 24 * HOUR;
 
 type Phase = "claimed" | "confirmed" | "done";
 type Attempt = { token: string; delivery: string; lane: Lane; phase: Phase };
-// A body Kopje confirmed, as the identity of its intent, in a lane, at a step.
 type SentBody = { lane: Lane; identity: string; seq: number; id: string; body: string; step: number };
 
 export type Stats = Record<string, number>;
@@ -80,10 +69,9 @@ const tally = (stats: Stats, key: string, n = 1) => {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
-// Each lane's recipient inbox: R's server's shared inbox (R, and the receipts of L's boost), and FAN's server's.
+// R's server's shared inbox (R, and the receipts of L's boost), and FAN's server's.
 const INBOX: Record<Lane, string> = { remote: `${R_ORIGIN}/inbox`, fans: "https://fans.example/inbox" };
-// The lane of a delivery Kopje claimed, by its exact inbox, or of a deliveries row, by its lane (the inbox's origin);
-// any other recipient fails the run.
+// Any other recipient fails the run.
 const laneOf = (inbox: string): Lane => {
   const lane = LANES.find((l) => INBOX[l] === inbox || new URL(INBOX[l]).origin === inbox);
   if (lane === undefined) {
@@ -91,7 +79,6 @@ const laneOf = (inbox: string): Lane => {
   }
   return lane;
 };
-// A Store snapshot as the projection shows it: the media as the exact list of remote urls.
 const shown = (snapshot: Snapshot) => ({ ...snapshot, media: snapshot.media ? [MEDIA] : [] });
 type Shown = ReturnType<typeof shown>;
 
@@ -115,8 +102,8 @@ async function setup() {
     await remoteAccount(store, "x", "other.example"),
     await remoteAccount(store, "fan", "fans.example"),
   ];
-  // L follows R, so R's public statuses concern this instance (relatedToLocal); FAN follows L, so L's boost reaches
-  // fans.example and a proven Delete of a status L boosted is forwarded there.
+  // L follows R, so R's public statuses concern this instance; FAN follows L, so a proven Delete of a status L boosted is
+  // forwarded to fans.example.
   await sql(store, "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')", l.id, r);
   await sql(store, "INSERT INTO follows (account_id, target_account_id, state) VALUES (?, ?, 'accepted')", fan, l.id);
   const world = {
@@ -136,21 +123,15 @@ async function setup() {
     peer: new Peer(R, POOL, PARENTS),
     attempts: [] as Attempt[],
     sent: [] as SentBody[],
-    // Every status id the Store has shown, with its uri (a remote status) or its symbol (one of L's boosts).
     ids: new Map<string, string>(),
-    // The Like ids and the boost uris Kopje chose, by the policy's symbols, and back.
     symbolOf: new Map<string, string>(),
-    // Notification ids bound to the policy's symbols, and back.
     noteSym: new Map<string, string>(),
     noteId: new Map<string, string>(),
-    // Uris Kopje stored at some point, and every answer each message got.
     everStored: new Set<string>(),
     answers: new Map<string, string[]>(),
     proven: new Map<string, Record<string, unknown>>(),
-    // The id each intent (by the policy's sequence) went out with, and back (activityIdentity).
     activityIds: new Map<number, string>(),
     intentOfId: new Map<string, number>(),
-    // L's poll reads whose refresh has not run: the policy's reservation, the Store's, and what R's server served.
     reservations: [] as { policy: PollReservation; statusId: string; revision: string; served: Obj | "gone" }[],
     trace: [] as string[],
     stats: {} as Stats,
@@ -160,10 +141,6 @@ async function setup() {
 }
 
 type World = Awaited<ReturnType<typeof setup>>;
-
-// ---------------------------------------------------------------------------------------------------------------
-// The Store's projection, and the policy's
-// ---------------------------------------------------------------------------------------------------------------
 
 const letter = (content: string) => content.replace(/^<p>(.*)<\/p>$/, "$1") as Snapshot["content"];
 
@@ -255,7 +232,7 @@ async function project(w: World) {
   for (const b of raw.boosts) {
     w.ids.set(b.id, w.symbolOf.get(b.uri) ?? `unbound boost ${b.uri}`);
   }
-  // Each policy job is bound to its row (by the id of what it removes) the first time the Store shows it.
+  // Each policy job is bound to its row the first time the Store shows it.
   for (const job of w.policy.jobs) {
     const row = raw.jobs.find((j) => w.ids.get(j.key) === job.ref && !w.policy.jobs.some((o) => o.key === j.key));
     if (job.key === null && row !== undefined) {
@@ -319,7 +296,6 @@ async function project(w: World) {
   };
 }
 
-// The identity of an outbound activity: its type and the policy's symbol of what it names.
 function identity(w: World, type: string, object: string | null): string {
   if (type === "Delete") {
     return `Forward ${object?.replace(/^forward /, "")}`;
@@ -334,8 +310,7 @@ function identity(w: World, type: string, object: string | null): string {
   return `${type} ${sym}`;
 }
 
-// Kopje's notification ids are its own: each policy notification is bound to the first unbound row of its kind, and
-// a row keeps its symbol, so a replaced notification (a new id) shows as a new symbol and one left in place does not.
+// Kopje's notification ids are its own: a replaced notification (a new id) shows as a new symbol.
 function bindNotifications(w: World, rows: { id: string; type: string; status: string | null; from: string }[]) {
   for (const n of w.policy.notifications) {
     if (w.noteId.has(n.sym)) {
@@ -425,10 +400,6 @@ const log = (w: World, line: string) => {
   w.trace.push(`${w.step} ${line}`);
 };
 
-// ---------------------------------------------------------------------------------------------------------------
-// Remote messages
-// ---------------------------------------------------------------------------------------------------------------
-
 function input(o: Obj): RemoteStatusInput {
   const author = o.attributedTo ?? R;
   return {
@@ -476,8 +447,7 @@ function input(o: Obj): RemoteStatusInput {
   };
 }
 
-// The Delete as the author sends it; a proven one is passed with its body, as the Worker passes it once it has
-// verified the author proof (the proof and its need-proof round stay with test/forward-delete.test.ts).
+// The author proof and its need-proof round stay with test/forward-delete.test.ts.
 function proof(actor: string, msg: Msg & { type: "Delete" }): Record<string, unknown> {
   return {
     "@context": AS,
@@ -512,7 +482,7 @@ async function receive(w: World, actor: string, msg: Msg, label: string): Promis
   const held = msg.type === "Update" ? w.policy.statuses.get(msg.object.uri) : undefined;
   if (msg.type === "Update" && msg.object.updated === null && held !== undefined && held.editedAt !== null) {
     tally(w.stats, "Update without a version of an edited status");
-    // Only older counts show whether it was refused (an implicit update of equal counts changes nothing either).
+    // Only older counts show whether it was refused.
     if (msg.object.tally !== held.tally) {
       tally(w.stats, "Update without a version of an edited status, other counts");
     }
@@ -532,8 +502,7 @@ async function receive(w: World, actor: string, msg: Msg, label: string): Promis
   return predicted;
 }
 
-// R's actor as a search fetches it. Its revision never holds (null: no stored row expected), so the Store keeps R's
-// stored row (storeResolved's superseded document) and the search tests only the status.
+// Its revision never holds, so the Store keeps R's stored row and the search tests only the status.
 const R_ACTOR: RemoteActorInput = {
   ...actorDefaults(),
   uri: R,
@@ -543,9 +512,6 @@ const R_ACTOR: RemoteActorInput = {
   inboxUrl: null,
 };
 
-// L's search of `uri` with resolve=true, through the Store's resolution (the Worker's fetch replaced by what R's
-// server serves now, parsed as `input` stands for): a 404 fetches nothing (`none`). Its answer and the Store must
-// agree with the policy's refetch.
 async function search(w: World, uri: string): Promise<void> {
   const served = w.peer.serve(uri, w.clock);
   const cached =
@@ -580,10 +546,7 @@ async function search(w: World, uri: string): Promise<void> {
   await check(w, { actual, predicted: w.policy.shown(uri) ? [uri] : [] });
 }
 
-// L's read of the poll of `uri` (GET /api/v1/polls/:id) as the Worker makes it, through the Store: the read, and for a
-// due poll its reservation and the fetch of what R's server serves now. The refresh is its own action (`refresh`), so
-// any step may come between a reservation and its refresh, or none (a Worker that stopped). Each answer and the Store
-// must agree with the policy.
+// The refresh is its own action, so any step may come between a reservation and its refresh, or none.
 async function readPoll(w: World, uri: string): Promise<void> {
   const id = (await sql<{ id: string }>(w.store, "SELECT id FROM statuses WHERE uri = ?", uri))[0]?.id;
   log(w, `L reads the poll of ${uri} at +${w.clock - NOW}`);
@@ -620,9 +583,6 @@ async function readPoll(w: World, uri: string): Promise<void> {
   await check(w, { actual: reserved.value !== null, predicted: reservation !== null });
 }
 
-// The refresh of a poll read's reservation, with the document its fetch got: nothing for a 404, else the Store applies
-// it only while nothing has written the poll since. Its answer (the poll's count as L sees it, or none) and the Store
-// must agree with the policy.
 async function refreshPoll(w: World, i: number): Promise<void> {
   if (w.reservations.length === 0) {
     return;
@@ -658,8 +618,7 @@ async function refreshPoll(w: World, i: number): Promise<void> {
   await check(w, { actual, predicted });
 }
 
-// A sync of R's featured collection reads it (phase 1), through the Store as the Worker's round hands it back
-// (federation/collections.ts): the round's claim of a sync asked for now, then its end with the whole pool listed.
+// As the Worker's round hands it back (federation/collections.ts).
 async function pinRead(w: World): Promise<void> {
   log(w, "a sync reads R's featured collection");
   const account = w.accounts[R]!;
@@ -686,11 +645,8 @@ async function pinRead(w: World): Promise<void> {
   await check(w);
 }
 
-// The sync's fetch of `uri` (phase 2), its document what R's server serves now, its cache included, and a status it
-// no longer serves answering `gone` (404 or 410) at its own URI, handed back as the Worker's round hands it
-// (federation/collections.ts pinFetched). A uri the open sync holds no row of is read first (a new sync). The harness
-// makes the sync due with fresh attempts before each claim, so its rounds' schedule, which this model does not check,
-// never drops it.
+// The harness makes the sync due with fresh attempts before each claim, so its schedule, which this model does not
+// check, never drops it.
 async function pinFetch(w: World, uri: string, gone: 404 | 410 = 404): Promise<void> {
   if (!w.policy.pinRows.has(uri)) {
     await pinRead(w);
@@ -722,11 +678,7 @@ async function pinFetch(w: World, uri: string, gone: 404 | 410 = 404): Promise<v
   await check(w, { actual: result.jobsPending, predicted: started });
 }
 
-// A replies walk of s1 with one fetch, through the Store as the Worker's round hands it back (federation/replies.ts):
-// the walk started as a context read starts one, then claimed, handing out s1's own status step (`root`) or a node of
-// s2, s1's reply, stored or not, after s1's (`item`), completed with what R's server serves now: its document, or, for
-// a status it no longer serves, a 404 at its own URI (`gone`, as the Worker reads it with goneAt). R's document is kept
-// fresh, so no step needs its author. A walk whose root is not a walk root is finished at its claim, fetching nothing.
+// R's document is kept fresh, so no step needs its author.
 async function walkFetch(w: World, which: "root" | "item"): Promise<void> {
   const uri = which === "root" ? S1 : S2;
   const root = (await sql<{ id: string }>(w.store, "SELECT id FROM statuses WHERE uri = ?", S1))[0]?.id;
@@ -790,7 +742,6 @@ async function walkFetch(w: World, which: "root" | "item"): Promise<void> {
   await check(w, { actual: answer.jobsPending, predicted: started });
 }
 
-// What R's server renders for `uri` now (its cache aside).
 function current(w: World, uri: string): Obj {
   const status = w.peer.statuses.get(uri)!;
   if (status.state !== "posted") {
@@ -807,10 +758,6 @@ function current(w: World, uri: string): Obj {
     inReplyTo: PARENTS.get(uri) ?? null,
   };
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// L's API actions on s1
-// ---------------------------------------------------------------------------------------------------------------
 
 async function s1Id(w: World): Promise<string> {
   const rows = await sql<{ id: string }>(w.store, "SELECT id FROM statuses WHERE uri = ?", S1);
@@ -875,10 +822,6 @@ async function local(w: World, kind: LocalKind): Promise<void> {
   await check(w, { actual: status, predicted });
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Kopje's work: job rounds and delivery steps
-// ---------------------------------------------------------------------------------------------------------------
-
 async function runJobs(w: World): Promise<void> {
   log(w, "jobs round");
   await runStoreJobs(w.store, BUILD, { now: w.clock });
@@ -917,7 +860,7 @@ async function claim(w: World): Promise<Attempt[]> {
     })),
   );
   w.trace.push(`  -> ${JSON.stringify(claimed)}`);
-  // NET-2: L's activities go to each lane's recipient inbox, signed by L.
+  // NET-2.
   await check(w, {
     actual: claimed.toSorted((a, b) => a.lane.localeCompare(b.lane)),
     predicted: predicted.leased.map((l) => ({
@@ -944,9 +887,7 @@ type Body = {
   object: string | { id: string; type: string; actor?: string; object?: string };
 };
 
-// The parts of a body the receiver acts on: its kind and what it names by the policy's symbols, its own id through
-// activityIdentity, its actor, and the actor and status an Undo's embedded activity names; a forward as received, byte
-// for byte (VIS-3, docs/mastodon-deviations.md).
+// A forward is compared byte for byte (VIS-3, docs/mastodon-deviations.md).
 function bodyShape(w: World, body: string, intent: Intent | null) {
   const json = JSON.parse(body) as Body;
   if (json.type === "Delete") {
@@ -972,9 +913,7 @@ function bodyShape(w: World, body: string, intent: Intent | null) {
   return { identity: `${json.type} ${sym}`, id, actor: json.actor, object: json.object };
 }
 
-// ID-7: an activity Kopje sends keeps its id across its attempts (each lane, a POST again after its lease), no two
-// activities share one, and each is on L's origin (as test/follow-lifecycle.test.ts). The identity is the policy's
-// intent while the id holds to that.
+// ID-7: an activity keeps its id across its attempts, no two share one, and each is on L's origin.
 function activityIdentity(w: World, id: string, intent: Intent | null): string {
   if (intent === null) {
     return id;
@@ -995,12 +934,11 @@ function activityIdentity(w: World, id: string, intent: Intent | null): string {
   return `intent ${intent.seq}`;
 }
 
-// The body the policy's intent stands for, in bodyShape's terms: each of L's reactions names s1.
 function predictedShape(intent: Intent) {
   const identity = `${intent.type} ${intent.ref}`;
   switch (intent.type) {
     case "Forward":
-      // A forward goes as received: the author's own Delete.
+      // A forward goes as received.
       return { identity, actor: R, exact: true };
     case "UndoLike":
     case "UndoAnnounce":
@@ -1061,10 +999,6 @@ async function complete(w: World, attempt: Attempt): Promise<void> {
 
 const open = (w: World, phases: Phase[]) => w.attempts.filter((a) => phases.includes(a.phase));
 
-// ---------------------------------------------------------------------------------------------------------------
-// The realistic property's actions
-// ---------------------------------------------------------------------------------------------------------------
-
 type Action =
   | { k: "post"; s: number; snapshot: Snapshot }
   | { k: "edit"; s: number; snapshot: Snapshot }
@@ -1092,7 +1026,6 @@ const indexed = <K extends string>(k: K, weight: number) => ({
   weight,
 });
 
-// s1, which L reacts to, most often.
 const statusArb = fc.constantFrom(0, 0, 0, 1, 2);
 
 const actionArb: fc.Arbitrary<Action> = fc.oneof(
@@ -1233,8 +1166,7 @@ async function act(w: World, a: Action): Promise<void> {
       return;
     }
     case "tick":
-      // Mastodon retries a message for about 3.1 days at most: no undelivered one is held longer. The poll Updates due
-      // meanwhile run at their time.
+      // Mastodon retries a message for about 3.1 days at most.
       if (peer.oldest(w.clock + a.ms) <= RETRY_WINDOW_MS) {
         distribute(w, w.clock + a.ms);
         w.clock += a.ms;
@@ -1244,10 +1176,7 @@ async function act(w: World, a: Action): Promise<void> {
   }
 }
 
-// The D14 ordering with counts that differ (ID-7): a vote whose Update R's poll job writes while the status is
-// unedited (no `updated`), then another vote and an edit, whose Update (with the newer counts) is delivered at once; the
-// job's Update, delivered later, names no version of an edited status and older counts. Each step is R's as the actions
-// take it, so a status not posted, a tick past the retry window or an edit refused leaves the rest as it falls.
+// ID-7: the poll job's Update, written before an edit and delivered after it, names no version and older counts.
 async function race(w: World, s: number): Promise<void> {
   const uri = POOL[s]!;
   const status = w.peer.statuses.get(uri)!;
@@ -1268,7 +1197,7 @@ async function race(w: World, s: number): Promise<void> {
   }
 }
 
-// R's server runs the poll Updates due by `until` (Peer.distribute).
+// Peer.distribute.
 function distribute(w: World, until: number): void {
   const before = w.peer.sent.length;
   w.peer.distribute(until);
@@ -1296,7 +1225,6 @@ async function deliverSent(w: World, msg: Msg, label: string): Promise<void> {
   }
 }
 
-// Finishes every open attempt, then runs job rounds and delivery rounds until nothing is left for Kopje to do.
 async function settleKopje(w: World): Promise<void> {
   for (let round = 0; round < SETTLE_STEPS; round++) {
     for (const attempt of open(w, ["claimed", "confirmed"])) {
@@ -1324,15 +1252,7 @@ async function settleKopje(w: World): Promise<void> {
   throw new Error(`settlement did not finish in ${SETTLE_STEPS} rounds\n${w.trace.join("\n")}`);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Quiescence: Kopje against the author
-// ---------------------------------------------------------------------------------------------------------------
-
-// The accepted risk of an Update that reaches Kopje before its Create, more than 24 hours after publication
-// (Mastodon parity: update.rb:36 drops it through object_too_old?): Kopje dropped it as `unknown-object` and stored the
-// earlier version the Create carried. Allowed only for that status, while every message sent later with a newer version
-// of it (an edit, or a vote's Update naming the edit) was answered `unknown-object` each time it arrived, and the
-// version Kopje holds is one the author sent.
+// The accepted risk of an Update before its Create, past 24 hours (Mastodon parity: update.rb:36 object_too_old?).
 function updateBeforeCreate(w: World, uri: string, held: { snapshot: Shown; version: string | null }): boolean {
   const versions = w.peer.sent.filter((s) => s.msg.type !== "Delete" && s.msg.object.uri === uri);
   const mine = versions.find(
@@ -1363,8 +1283,7 @@ async function quiescence(w: World): Promise<void> {
     const status = w.peer.statuses.get(uri)!;
     const held = state.statuses.find((s) => s.uri === uri);
     if (status.state === "deleted") {
-      // Each deleted status is gone and stays retracted; `*` too once its Delete found it stored (a pin sync's 404
-      // that removed it first recorded nothing, and its Delete then found no row).
+      // A pin sync's 404 that removed a status first recorded nothing, so `*` is retracted only once its Delete found it.
       expect({ uri, held: held ?? null, own: live(R, uri), any: live(ANY, uri) }, context).toEqual({
         uri,
         held: null,
@@ -1381,7 +1300,6 @@ async function quiescence(w: World): Promise<void> {
     const theirs =
       final === null ? null : { author: R, withdrawn: false, snapshot: shown(final.snapshot), version: final.version };
     if (mine !== null && JSON.stringify(mine) !== JSON.stringify(theirs) && updateBeforeCreate(w, uri, mine)) {
-      // Only the version differs: the status is still R's, and shown.
       expect({ uri, author: mine.author, withdrawn: mine.withdrawn }, context).toEqual({
         uri,
         author: R,
@@ -1392,8 +1310,7 @@ async function quiescence(w: World): Promise<void> {
     }
     expect({ uri, status: mine }, context).toEqual({ uri, status: theirs });
   }
-  // The forward and the Undo(Announce) of each boost kept when the proven Delete was accepted: one activity id each per
-  // lane, the forward first, byte for byte the same in every lane (docs/mastodon-deviations.md:669-670).
+  // docs/mastodon-deviations.md: one activity id each per lane, the forward first, byte for byte the same.
   const forwards = w.sent.filter((s) => s.identity.startsWith("Forward "));
   if (w.policy.keptAtForward.length > 0) {
     for (const lane of LANES) {
@@ -1410,7 +1327,7 @@ async function quiescence(w: World): Promise<void> {
   } else {
     expect(forwards, context).toEqual([]);
   }
-  // Decision (d): every Like sent stays sent; one Undo(Like) per favourite an explicit unfavourite removed, none other.
+  // Decision (d), test/status-delete-model.ts.
   const undoLikes = new Map<string, Set<string>>();
   for (const s of w.sent.filter((s) => s.identity.startsWith("UndoLike "))) {
     const sym = s.identity.slice("UndoLike ".length);
@@ -1429,8 +1346,6 @@ async function run(actions: readonly Action[], order: readonly number[] = []): P
     await act(w, a);
   }
   w.trace.push("-- settle");
-  // The poll Updates still scheduled run, and every message the author sent is delivered at least once, in a
-  // generated order.
   distribute(w, Number.POSITIVE_INFINITY);
   for (let k = 0; w.peer.outbox.length > 0; k++) {
     await deliverSent(w, w.peer.take((order[k] ?? 0) % w.peer.outbox.length).msg, "deliver");
@@ -1458,7 +1373,6 @@ describe("status deletes: Kopje against its policy and a Mastodon author", () =>
         fc.array(actionArb, { minLength: 12, maxLength: 20 }),
         fc.array(fc.nat(7), { maxLength: 12 }),
         async (boosted, actions, order) => {
-          // R's s1 reaches Kopje first, and L may have boosted it: the start most of the transitions need.
           const start: Action[] = [
             { k: "post", s: 0, snapshot: A },
             { k: "deliver", i: 0 },
@@ -1474,9 +1388,7 @@ describe("status deletes: Kopje against its policy and a Mastodon author", () =>
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// What Mastodon would not send (policy only): forgeries by F (same origin) and X (another origin), stale, version-less
-// and future Updates, Updates of unknown statuses, the retraction cap, and replays across the retraction TTL, checked
-// after every step.
+// What Mastodon would not send (policy only), checked after every step.
 // ---------------------------------------------------------------------------------------------------------------
 
 const ACTORS = [R, F, X] as const;
@@ -1487,7 +1399,6 @@ type InAction =
       actor: number;
       type: "Create" | "Update" | "Delete";
       s: number;
-      // attributedTo: the actor itself, or R.
       own: boolean;
       snapshot: Snapshot;
       tally: number;
@@ -1571,8 +1482,7 @@ async function inbound(w: World, a: InAction, received: { actor: string; msg: Ms
   }
 }
 
-// R's live retractions short of the cap by `k`, fillers of its origin expiring at `expires` (as retractionsAtCap in
-// test/inbox-status-helpers.ts).
+// As retractionsAtCap in test/inbox-status-helpers.ts.
 async function seedCap(w: World, k: number, expires: number): Promise<void> {
   const count = MAX_RETRACTIONS_PER_ACTOR - k;
   await sql(
@@ -1622,11 +1532,6 @@ describe("status deletes: what Mastodon would not send, against the policy", () 
   }, 300_000);
 });
 
-// ---------------------------------------------------------------------------------------------------------------
-// Deterministic witnesses: each transition the properties count, each accepted divergence and each boundary, through
-// the same harness (every step checked against the policy, and a realistic run's settled state against the author).
-// ---------------------------------------------------------------------------------------------------------------
-
 const deliver = (i = 0) => ({ k: "deliver", i }) as const;
 const at = (i: number) => ({ i });
 const answersOf = (w: World, type: Msg["type"], uri: string) =>
@@ -1652,8 +1557,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Create", S3)).toEqual(["duplicate"]);
   });
 
-  // Exception 1, Mastodon parity (update.rb:36, OBJECT_AGE_THRESHOLD = 1.day): the Update is dropped and the Create
-  // that follows stores the earlier version, until the next edit.
+  // Mastodon parity: update.rb:36, OBJECT_AGE_THRESHOLD = 1.day.
   it("an Update before its Create, past 24 hours, leaves the earlier version (an accepted risk)", async () => {
     const w = await run([
       { k: "post", s: 2, snapshot: A },
@@ -1665,7 +1569,6 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Update", S3)).toEqual(["unknown-object"]);
     expect(w.stats["exception update-before-create"]).toBe(1);
     expect((await project(w)).statuses.find((s) => s.uri === S3)?.snapshot).toEqual(shown(A));
-    // A later edit retires it.
     const later = await run([
       { k: "post", s: 2, snapshot: A },
       { k: "tick", ms: 25 * HOUR },
@@ -1677,9 +1580,8 @@ describe("status deletes: the author's orders", () => {
     expect(later.stats["exception update-before-create"]).toBeUndefined();
   });
 
-  // Decision (c): Kopje's watermark moves on every accepted Update, so the obsolete B, older than the final A, is
-  // ignored. Mastodon's edited_at moves only on a significant change (process_status_update_service.rb:189,443-445),
-  // so the final A, no change against A, leaves it, and B then applies there.
+  // Decision (c): Kopje's watermark moves on every accepted Update; Mastodon's edited_at moves only on a significant
+  // change (process_status_update_service.rb:189, 443-445).
   it("the author's A, B, A with the final A delivered before B", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1693,9 +1595,7 @@ describe("status deletes: the author's orders", () => {
     expect((await project(w)).statuses.find((s) => s.uri === S1)?.snapshot).toEqual(shown(A));
   });
 
-  // ID-7: a vote's Update names no version while the status was never edited, and refreshes the counts; one its job
-  // wrote before the edit and delivered after it changes nothing (Kopje holds the newer counts a later vote's Update
-  // carried, which names the edit's version). Each job runs 3 minutes after its vote (the ticks).
+  // ID-7.
   it("a vote's Update without a version: applied before any edit, not after one", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1718,10 +1618,7 @@ describe("status deletes: the author's orders", () => {
     expect((await project(w)).statuses.find((s) => s.uri === S1)?.tally).toBe(4);
   });
 
-  // VoteService schedules the poll's Update 3 minutes after the vote (vote_service.rb:48), and the job writes it from
-  // the status as it is when it runs (distribute_poll_update_worker.rb:9-22): an edit within the 3 minutes is in it, a
-  // vote while it waits adds only its count (the job's lock, :7), an edit after it is not in it, and a status deleted
-  // before it runs sends nothing.
+  // Mastodon's vote_service.rb:48 and distribute_poll_update_worker.rb:7-22.
   it("a vote's Update is written when its job runs, 3 minutes after the vote", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1744,17 +1641,14 @@ describe("status deletes: the author's orders", () => {
         ? [{ uri: s.msg.object.uri, content: s.msg.object.snapshot.content, tally: s.msg.object.tally, at: s.at }]
         : [],
     );
-    // The first vote is R's write after both Creates; its job runs 3 minutes later.
+    // Its job runs 3 minutes later.
     const voted = w.peer.sent[1]!.at + 1000;
     expect(votes).toEqual([{ uri: S1, content: "B", tally: 2, at: voted + 3 * MINUTE }]);
     expect(edit.msg.type === "Update" && edit.msg.object.updated).toBe(edit.at);
-    // The edit B carried the same counts: the job's Update changes nothing.
     expect(answersOf(w, "Update", S1)).toEqual(["edited", "stale", "edited"]);
   });
 
-  // ID-7: L searches s1 (R's server renders it, unedited, and caches it), a vote and R's edit follow and the edit's
-  // Update is delivered; a search within the cache window reads the cached copy (no `updated`, no votes), which changes
-  // nothing; one after the window reads the current version, the same Kopje holds.
+  // ID-7: R's server caches its render.
   it("a search of a cached copy from before the delivered edit and a vote", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1773,8 +1667,7 @@ describe("status deletes: the author's orders", () => {
     expect((await project(w)).statuses.find((s) => s.uri === S1)).toMatchObject({ snapshot: shown(B), tally: 1 });
   });
 
-  // ID-7: a search reads R's edit before its Update arrives, and applies it with its history; the Update then names
-  // the version Kopje holds.
+  // ID-7.
   it("a search applies an edit its Update has not brought", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1787,7 +1680,6 @@ describe("status deletes: the author's orders", () => {
     expect((await project(w)).statuses.find((s) => s.uri === S1)?.history).toHaveLength(2);
   });
 
-  // A search finds a status before its Create and stores it; R's deleted status answers 404 and stays as Kopje holds it.
   it("a search stores a status before its Create, and a 404 changes nothing", async () => {
     const w = await run([
       { k: "post", s: 2, snapshot: A },
@@ -1801,10 +1693,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Create", S3)).toEqual(["duplicate"]);
   });
 
-  // ID-7 and RES-6: L's read of s1's poll reserves its refresh and fetches the counts R's server renders then; R's vote
-  // Update is delivered before the refresh, and a read finds the poll not due. The refresh then applies nothing, since
-  // the Update wrote the poll after the reservation; a read two minutes after the Update refreshes it with the newer
-  // count.
+  // ID-7, RES-6.
   it("a poll refresh after a delivered Update applies nothing", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1829,9 +1718,7 @@ describe("status deletes: the author's orders", () => {
     expect((await project(w)).statuses.find((s) => s.uri === S1)).toMatchObject({ tally: 2 });
   });
 
-  // ID-7: a pin sync's read leaves s1 pending; R deletes s1, and its delayed Create arrives before the sync's fetch,
-  // which answers 404: the status stored then is removed with no retraction, so R's Delete finds no row and is recorded
-  // as an unknown object's.
+  // ID-7.
   it("a pending pin, its delayed Create, then its 404", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1847,8 +1734,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Delete", S1)).toEqual(["retraction-recorded"]);
   });
 
-  // ID-7: a refresh row's 404 removes s1 with no retraction; R's Create delivered again once the removal ended stores
-  // it again, and R's Delete then removes it.
+  // ID-7.
   it("a refetch's 404 before a delayed Create retry", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1865,8 +1751,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Delete", S1)).toEqual(["status-deleted"]);
   });
 
-  // ID-7: a refresh row's 410 removes nothing (Mastodon's fetch_status acts on a 404 only): s1 stays until R's Delete
-  // removes it.
+  // ID-7: Mastodon's fetch_status acts on a 404 only.
   it("a refetch's 410 before the Delete", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1880,9 +1765,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Delete", S1)).toEqual(["status-deleted"]);
   });
 
-  // ID-7: R's edit and its proven Delete of s1, which L boosted, delivered while a pin sync's 404 removes s1 and after
-  // the removal ended: the edit applies to the hidden row (which notifies no booster, VIS-1) and goes with it; delivered
-  // again after the removal, it creates s1 anew (no retraction kept it out), which the Delete then removes.
+  // ID-7, VIS-1.
   it("an Update and the Delete while a 404's removal runs, and after it", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1904,9 +1787,7 @@ describe("status deletes: the author's orders", () => {
     ]);
   });
 
-  // ID-7: a walk of s1 reads R's edit of it before its Update arrives, as its author's Update; once R deleted s1, the
-  // walk's fetch of its root answers 404 and removes nothing (the root's body goes to FetchReplyWorker), and R's Delete
-  // then removes it.
+  // ID-7: the root's body goes to FetchReplyWorker.
   it("a walk applies its root's edit, and its root's 404 removes nothing", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1922,9 +1803,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Delete", S1)).toEqual(["status-deleted"]);
   });
 
-  // ID-7: s2, s1's reply, is stored; R deletes it, and a walk of s1 fetches it: the 404 removes it with no retraction,
-  // so R's Delete finds no row and is recorded as an unknown object's, and its Create delivered again once the removal
-  // ended stores it again, which the recorded Delete refuses.
+  // ID-7.
   it("a walk's 404 of a stored reply before its Delete and a Create retry", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1942,8 +1821,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Create", S2)).toEqual(["created", "retracted"]);
   });
 
-  // ID-7: a walk of s1 fetches s2 before its Create: stored as fetched, linked under s1; the Create then is a
-  // duplicate.
+  // ID-7.
   it("a walk stores a reply before its Create", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -1956,9 +1834,7 @@ describe("status deletes: the author's orders", () => {
     expect(answersOf(w, "Create", S2)).toEqual(["duplicate"]);
   });
 
-  // ID-7: s2, s1's reply, is stored and linked; R deletes it, and a pin sync's fetch of it answers 404: the hide counts
-  // it off s1's replies at once (Mastodon's RemoveStatusService decrements it), before the removal's batch, whose
-  // recount of s1 sets the same count.
+  // ID-7: Mastodon's RemoveStatusService decrements the parent's count.
   it("a pin sync's 404 of a stored reply counts it off its parent at once", async () => {
     const w = await run([
       { k: "post", s: 0, snapshot: A },
@@ -2017,7 +1893,6 @@ describe("status deletes: the author's orders", () => {
     ]);
     expect(w.policy.keptAtForward).toHaveLength(1);
     expect(w.stats["proven Delete forwarded through a kept boost"]).toBe(1);
-    // Two boost generations, each withdrawn with one Undo in each lane.
     const undos = w.sent.filter((s) => s.identity.startsWith("UndoAnnounce "));
     expect(new Set(undos.map((u) => u.id)).size).toBe(2);
     expect(undos).toHaveLength(4);
@@ -2033,7 +1908,6 @@ describe("status deletes: the author's orders", () => {
       deliver(),
       { k: "confirm", ...at(0) },
     ]);
-    // One in each lane: the second at settlement.
     expect(w.stats["confirmation dropped an Announce whose original is gone"]).toBe(2);
     expect(w.sent.filter((s) => s.identity.startsWith("Announce "))).toEqual([]);
   });
@@ -2054,7 +1928,7 @@ describe("status deletes: the author's orders", () => {
     expect(w.stats["unboost 404 while the removal runs"]).toBe(1);
     expect(w.stats["unfavourite 404 with its Undo(Like)"]).toBe(1);
     expect(w.sent.filter((s) => s.identity.startsWith("UndoLike "))).toHaveLength(1);
-    // The Like sent before stays sent (decision d): no Undo(Like) follows the Delete by itself.
+    // Decision (d).
     expect(w.sent.filter((s) => s.identity.startsWith("Like "))).toHaveLength(1);
   });
 
@@ -2088,8 +1962,7 @@ describe("status deletes: the author's orders", () => {
     }
   });
 
-  // RES-6: a job round runs at most JOB_BATCHES_PER_ROUND batches. Five unboosts' jobs take two rounds; after the first
-  // the policy and the Store agree on the job left (the step's check), and settlement finishes it.
+  // RES-6.
   it("five unboosts' jobs take two rounds", async () => {
     const cycles = Array.from({ length: 5 }, () => [{ k: "reblog" }, { k: "unreblog" }] as const).flat();
     const w = await run([{ k: "post", s: 0, snapshot: A }, deliver(), ...cycles, { k: "jobs" }]);
@@ -2098,7 +1971,7 @@ describe("status deletes: the author's orders", () => {
   });
 });
 
-// The checker's own sensitivity: bodies Kopje did not send, which the confirmation's check must reject.
+// So the body check is not vacuous.
 describe("status deletes: the body check", () => {
   it("rejects an Undo(Like) that names another status, or reuses an earlier generation's id", async () => {
     const w = await run([
@@ -2123,14 +1996,11 @@ describe("status deletes: the body check", () => {
       superseded: false,
       stage: "expanded",
     };
-    // The body Kopje sent passes.
     expect(bodyShape(w, second.body, intent)).toEqual(predictedShape(intent));
-    // Its embedded Like names s2 instead of s1.
     const json = JSON.parse(second.body) as { id: string; object: { object: string } };
     const elsewhere = bodyShape(w, JSON.stringify({ ...json, object: { ...json.object, object: S2 } }), intent);
     expect(elsewhere).not.toEqual(predictedShape(intent));
     expect(elsewhere).toMatchObject({ object: { actor: L, object: S2 } });
-    // The second generation's Undo with the first's id, as its first confirmation would see it.
     w.activityIds.delete(second.seq);
     w.intentOfId.delete(second.id);
     const reused = bodyShape(w, JSON.stringify({ ...json, id: first.id }), intent);
@@ -2139,7 +2009,6 @@ describe("status deletes: the body check", () => {
   });
 });
 
-// A step through the inbound harness, by actor.
 const inbox = (
   actor: number,
   type: "Create" | "Update" | "Delete",
@@ -2170,9 +2039,7 @@ describe("status deletes: forgeries and the retraction's scope", () => {
     expect((await project(w)).retractions).toEqual([]);
   });
 
-  // Mastodon 4.5.21 refuses a Create whose object names another account's stored status (create.rb:36-38,
-  // mastodon#39916), where it used to try to create it again. Kopje's lookup by id refuses it the same way; the
-  // lookup by atomUri is not made.
+  // Mastodon 4.5.21's create.rb:36-38 (mastodon#39916).
   it("a Create by F (same origin) of R's stored status changes nothing", async () => {
     const w = await inRun([inbox(0, "Create", 0), inbox(1, "Create", 0)]);
     expect(reasons(w)).toEqual(["created", "not-author"]);
@@ -2181,8 +2048,7 @@ describe("status deletes: forgeries and the retraction's scope", () => {
     ]);
   });
 
-  // ID-7, ID-6: a stored status R deleted is created again by nobody (`*`), while R's Delete of a uri never seen
-  // here is R's own (deviation 3: Mastodon's Tombstone of it refuses every account, create.rb:488).
+  // ID-7, ID-6. Mastodon's Tombstone of an unknown uri refuses every account (create.rb:488): a listed deviation.
   it("F's Create of R's deleted uri is refused; of R's unknown-deleted uri it is taken", async () => {
     const w = await inRun([
       inbox(0, "Create", 0),
@@ -2195,7 +2061,6 @@ describe("status deletes: forgeries and the retraction's scope", () => {
     expect((await project(w)).statuses.map((s) => [s.uri, s.author])).toEqual([[S3, F]]);
   });
 
-  // The positive control of the wildcard: F's valid Create of a uri nobody deleted is taken.
   it("F's Create of a fresh uri of its origin is created", async () => {
     const w = await setup();
     const msg: Msg = {
@@ -2220,13 +2085,13 @@ describe("status deletes: the cap and the TTL", () => {
     expect(state.retractions).toEqual([]);
   });
 
-  // Deviation 2: the retraction lasts 30 days (decision b); Mastodon's Tombstone never expires by age.
+  // A listed deviation: the retraction lasts 30 days; Mastodon's Tombstone never expires by age.
   it("a Create replayed after the TTL is created again", async () => {
     const w = await inRun([inbox(0, "Create", 0), inbox(0, "Delete", 0), tick(31 * DAY), { k: "replay", i: 0 }]);
     expect(lastAnswer(w)).toBe('{"applied":true,"reason":"created"}');
   });
 
-  // Decision (a): a Delete delivered again after the removal finds no row and renews only R's own retraction.
+  // Decision (a), test/status-delete-model.ts.
   it("a redelivered Delete after the removal leaves `*` its earlier deadline", async () => {
     const w = await inRun([inbox(0, "Create", 0), inbox(0, "Delete", 0), tick(2 * HOUR), { k: "replay", i: 1 }]);
     expect(lastAnswer(w)).toBe('{"applied":true,"reason":"retraction-recorded"}');
@@ -2270,17 +2135,14 @@ describe("status deletes: the cap and the TTL", () => {
     expect(w.stats["Update stale"]).toBe(2);
   });
 
-  // RES-6 (D2): the retraction lapses while the removal still runs. A late Update rewrites the hidden row (checked
-  // against the policy). The removal's first round takes L's mention while the row stays (the receipts of L's boost
-  // hold it past the round), so a late Create to L's personal inbox gives the mention back as a silent one
-  // (`audience-extended`); the row stays withdrawn, L still cannot see it (VIS-1), and the cleanup then leaves no row.
+  // RES-6, VIS-1.
   it("a retraction that lapses while the removal runs", async () => {
     const w = await setup();
     for (const a of [{ k: "post", s: 0, snapshot: A }, deliver(), { k: "reblog" }] as const) {
       await act(w, a);
     }
     const id = await s1Id(w);
-    // Receipts are not in the projection: the policy still holds.
+    // Receipts are not in the projection.
     const boost = (await sql<{ id: string }>(w.store, "SELECT id FROM statuses WHERE reblog_of_id = ?", id))[0]!;
     await seedReceipts(w.store, boost.id, w.l.id, 4 * STAGING_READ, NOW);
     for (const a of [{ k: "delete", s: 0, proven: true }, deliver(), { k: "tick", ms: RETRACTION_TTL_MS }] as const) {
@@ -2302,7 +2164,7 @@ describe("status deletes: the cap and the TTL", () => {
       sql(w.store, "SELECT silent FROM status_mentions WHERE status_id = ? AND account_id = ?", id, w.l.id);
     const withdrawn = () => sql(w.store, "SELECT withdrawn FROM statuses WHERE id = ?", id);
     expect(await mention()).toEqual([{ silent: 0 }]);
-    // From here the Store runs alone: the policy finishes a removal in one batch.
+    // The policy finishes a removal in one batch.
     expect((await runStoreJobs(w.store, BUILD, { now: w.clock })).pending).toBe(true);
     expect(await mention()).toEqual([]);
     expect(await withdrawn()).toEqual([{ withdrawn: 1 }]);
@@ -2328,7 +2190,6 @@ describe("status deletes: the cap and the TTL", () => {
   }, 120_000);
 });
 
-// Every delivery Kopje has, claimed, confirmed and completed until none is left: the ids of the bodies it sent.
 function deliverAll(w: World): Promise<string[]> {
   return drainDeliveries(w.store, ({ body }) => (JSON.parse(body) as { id: string }).id, {
     now: w.clock,
@@ -2338,7 +2199,7 @@ function deliverAll(w: World): Promise<string[]> {
   });
 }
 
-// R's s1 stored, L's boost of it with receipts beyond the staging budget (STAGING_READ): the boost's row.
+// Receipts beyond STAGING_READ.
 async function boostedWithReceipts(w: World): Promise<{ original: string; boost: { id: string; uri: string } }> {
   const create: Msg = {
     type: "Create",
@@ -2357,8 +2218,7 @@ async function boostedWithReceipts(w: World): Promise<{ original: string; boost:
   return { original, boost };
 }
 
-// RES-6, ID-7, NET-2, VIS-3: the removal crosses the staging budget (receipts beyond STAGING_READ) while the boost's
-// Undo is staged and delivered, then the author's Delete arrives again: no second Undo(Announce) is recorded or sent.
+// RES-6, ID-7, NET-2, VIS-3.
 describe("status deletes: the production cleanup", () => {
   it("records and sends one Undo(Announce) across staging, delivery, a redelivered Delete and the rest", async () => {
     const w = await setup();
@@ -2371,16 +2231,13 @@ describe("status deletes: the production cleanup", () => {
         "SELECT id, staged FROM outbound_activities WHERE object_uri = ? AND retracts = 1",
         boost.uri,
       );
-    // Job batches stage the Undo; the withdrawn boost remains while its receipts go.
     for (let round = 0; round < 20 && (await undos())[0]?.staged !== null; round++) {
       await runStoreJobs(w.store, BUILD, { now: NOW });
     }
     expect((await undos()).map((u) => u.staged)).toEqual([null]);
     expect(await sql(w.store, "SELECT withdrawn FROM statuses WHERE id = ?", boost.id)).toEqual([{ withdrawn: 1 }]);
-    // Kopje delivers the Undo everywhere.
     const undoIds = new Set((await deliverAll(w)).filter((s) => s.endsWith("/undo")));
     expect(undoIds.size).toBe(1);
-    // R's Delete again, then the cleanup to its end.
     await storeReceive(w.store, R, activityOf(R, remove), NOW);
     for (let round = 0; round < 100; round++) {
       if (!(await runStoreJobs(w.store, BUILD, { now: NOW })).pending) {
@@ -2395,9 +2252,7 @@ describe("status deletes: the production cleanup", () => {
     ).toEqual([]);
   }, 120_000);
 
-  // ID-7: a boost is withdrawn once. L's unboost withdrew it and its Undo went out while the boost's row stays (its
-  // receipts not yet deleted); R's Delete then starts the original's removal, whose job reaches the withdrawn boost
-  // with no cursor of its own: it records no second Undo(Announce) and sends none.
+  // ID-7: a boost is withdrawn once.
   it("an original's removal records no Undo of a boost its booster withdrew", async () => {
     const w = await setup();
     const { original, boost } = await boostedWithReceipts(w);
@@ -2416,7 +2271,6 @@ describe("status deletes: the production cleanup", () => {
     expect((await undos()).map((u) => u.staged)).toEqual([null]);
     const undoIds = new Set((await deliverAll(w)).filter((s) => s.endsWith("/undo")));
     expect(undoIds.size).toBe(1);
-    // Delivered: its intent is gone, while the boost's row stays, withdrawn.
     expect(await undos()).toEqual([]);
     expect(await sql(w.store, "SELECT withdrawn FROM statuses WHERE id = ?", boost.id)).toEqual([{ withdrawn: 1 }]);
     const remove: Msg = { type: "Delete", id: `${S1}#delete`, object: S1, proven: false };

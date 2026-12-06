@@ -21,9 +21,7 @@ import {
   type Status,
 } from "./status-helpers";
 
-// The remaining status actions of Mastodon 4.5: pins (Api::V1::Statuses::PinsController) with the actor's featured
-// collection and its Add and Remove, conversation mutes (Statuses::MutesController) and their effect on notifications
-// (NotifyService#conversation_muted?), several statuses by id (StatusesController#index) and PATCH as an edit.
+// As Mastodon 4.5 has them; NotifyService#conversation_muted?.
 
 const AP = { headers: { accept: "application/activity+json" } };
 
@@ -45,10 +43,10 @@ describe("pins", () => {
     expect(pinned.status).toBe(200);
     expect(await pinned.json()).toMatchObject({ id: second.id, pinned: true });
     await act(h, alice, `/api/v1/statuses/${first.id}/pin`);
-    // The test clock stands still: the later pin is made later.
+    // The test clock stands still, so the later pin is dated by hand.
     await sql(h.store, "UPDATE status_pins SET created_at = '2026-10-12T00:00:01.000Z' WHERE status_id = ?", first.id);
     expect((await statusOf(h, first.id, alice.token)).body.pinned).toBe(true);
-    // Newest pin first, as Account#pinned_statuses orders them; the other filters still apply.
+    // As Account#pinned_statuses orders them.
     expect(await ids(h, `/api/v1/accounts/${alice.id}/statuses?pinned=true`, alice.token)).toEqual([
       first.id,
       second.id,
@@ -67,12 +65,11 @@ describe("pins", () => {
     expect(unpinned.status).toBe(200);
     expect(await unpinned.json()).toMatchObject({ id: first.id, pinned: false });
     expect(await ids(h, `/api/v1/accounts/${alice.id}/statuses?pinned=true`)).toEqual([second.id]);
-    // Unpinning what is not pinned changes nothing.
     expect((await act(h, alice, `/api/v1/statuses/${first.id}/unpin`)).status).toBe(200);
     expect(await ids(h, `/api/v1/accounts/${alice.id}/statuses?pinned=true`)).toEqual([second.id]);
   });
 
-  // The pins' statement and the condition walk share accountConditionsSql (timelines.ts).
+  // Pins and the condition walk share accountConditionsSql (timelines.ts).
   it("applies tagged and exclude_replies to pins", async () => {
     const h = await community(["alice", "bob"]);
     const { alice, bob } = h.users;
@@ -84,7 +81,6 @@ describe("pins", () => {
     for (const status of [tagged, untagged, toBob, toSelf]) {
       expect((await act(h, alice, `/api/v1/statuses/${status.id}/pin`)).status).toBe(200);
     }
-    // By status id, newest first.
     const pinned = (query: string) => ids(h, `/api/v1/accounts/${alice.id}/statuses?pinned=true&${query}&min_id=0`);
     expect(await pinned("tagged=cats")).toEqual([tagged.id]);
     expect(await pinned("exclude_replies=true")).toEqual([toSelf.id, untagged.id, tagged.id]);
@@ -112,7 +108,6 @@ describe("pins", () => {
     expect(await pin(direct.id)).toEqual(refused(PIN_ERRORS.direct));
     // A limited status, shown as private, is a direct one with silent recipients.
     expect(await pin(limited.id)).toEqual(refused(PIN_ERRORS.direct));
-    // Bob's boost of Alice's direct status cannot exist; his boost of her public one is both a boost and his.
     const mine = await post(h, alice, { status: "mine" });
     const bobsBoost = await (await act(h, bob, `/api/v1/statuses/${mine.id}/reblog`)).json<Status>();
     expect(await pin(bobsBoost.id)).toEqual(refused(PIN_ERRORS.reblog, PIN_ERRORS.ownership));
@@ -129,7 +124,6 @@ describe("pins", () => {
     await act(h, alice, `/api/v1/statuses/${kept[1]}/unpin`);
     expect(await pin(kept[0]!)).toEqual({ status: 422, body: { error: "Duplicate record" } });
     expect(await sql(h.store, "SELECT count(*) AS n FROM status_pins")).toEqual([{ n: 4 }]);
-    // A status the viewer may not see is not found.
     const hidden = await post(h, bob, { status: "followers only", visibility: "private" });
     expect((await pin(hidden.id)).status).toBe(404);
     expect((await act(h, alice, `/api/v1/statuses/${hidden.id}/unpin`)).status).toBe(404);
@@ -149,14 +143,12 @@ describe("pins", () => {
     expect(await pins(bob.token)).toEqual([closed.id, open.id]);
     expect(await pins(carol.token)).toEqual([open.id]);
     expect(await pins()).toEqual([open.id]);
-    // Nobody else is told whether a status is pinned; the author is, on a pinnable status only.
     expect((await statusOf(h, open.id, bob.token)).body).not.toHaveProperty("pinned");
     const direct = await post(h, alice, { status: "@bob hi", visibility: "direct" });
     expect((await statusOf(h, direct.id, alice.token)).body).not.toHaveProperty("pinned");
     const boost = await (await act(h, alice, `/api/v1/statuses/${open.id}/reblog`)).json<Status>();
     expect(boost).not.toHaveProperty("pinned");
     expect(boost.reblog).toMatchObject({ pinned: true });
-    // A block hides them all from the blocked.
     await sql(h.store, "INSERT INTO blocks (account_id, target_account_id) VALUES (?, ?)", alice.id, carol.id);
     expect(await pins(carol.token)).toEqual([]);
   });
@@ -192,7 +184,6 @@ describe("pins", () => {
         audience: { followers: true, accounts: [] },
       });
     }
-    // Each goes to the follower's shared inbox.
     const targets = await sql<{ type: string; inbox: string }>(
       h.store,
       `SELECT json_extract(o.body, '$.activity.type') AS type, d.inbox_url AS inbox
@@ -203,7 +194,7 @@ describe("pins", () => {
       ["Add", "Add", "Remove", "Add"].map((type) => ({ type, inbox: "https://fans.example/inbox" })),
     );
 
-    // The test clock stands still: the last pin is made later.
+    // The test clock stands still, so the last pin is dated by hand.
     await sql(h.store, "UPDATE status_pins SET created_at = '2026-10-12T00:00:01.000Z' WHERE status_id = ?", open.id);
     const response = await h.request("/ap/users/alice/collections/featured", AP);
     expect(response.status).toBe(200);
@@ -213,7 +204,7 @@ describe("pins", () => {
       totalItems: number;
       orderedItems: unknown[];
     }>();
-    // Newest pin first: a public status as its Note, any other by its uri.
+    // A public status as its Note, any other by its uri.
     expect(collection).toMatchObject({ id: featured, type: "OrderedCollection", totalItems: 2 });
     expect(collection.orderedItems).toHaveLength(2);
     expect(collection.orderedItems[0]).toMatchObject({ id: open.uri, type: "Note", attributedTo: actor });
@@ -235,10 +226,9 @@ describe("pins", () => {
     const fan = await remoteAccount(h.store, "fan", "fans.example");
     await remoteFollows(h.store, fan, alice.id);
     const status = await post(h, alice, { status: "pin me" });
-    // The actor's featured collection is known already, so only Adds and Removes are sent.
+    // So only Adds and Removes are sent.
     await sql(h.store, "UPDATE local_accounts SET featured_announced = 1 WHERE account_id = ?", alice.id);
     let at = NOW;
-    // Delivers every due row of the pins, the first with `first` and the rest as sent.
     const deliver = async (first: DeliveryOutcome) => {
       at += 1000;
       const { deliveries } = await h.store.claimDeliveries(BUILD, { now: at, leaseToken: `t${at}` });
@@ -256,14 +246,12 @@ describe("pins", () => {
     const GONE: DeliveryOutcome = { kind: "failed", status: 410, error: "HTTP 410", permanent: true };
     const OK: DeliveryOutcome = { kind: "delivered", status: 202 };
     await deliver(OK);
-    // An Add that gave up, then a Remove that arrived: retrying everything sends no Add.
     await act(h, alice, `/api/v1/statuses/${status.id}/pin`);
     await deliver(GONE);
     await act(h, alice, `/api/v1/statuses/${status.id}/unpin`);
     await deliver(OK);
     expect(await h.store.retryDeliveries(BUILD, { ids: "all", now: at + 1 })).toMatchObject({ ok: true, retried: 0 });
     expect((await states()).filter((r) => r.state !== "delivered" && r.state !== "gave_up")).toEqual([]);
-    // The inverse: a Remove that gave up, then an Add that arrived.
     await act(h, alice, `/api/v1/statuses/${status.id}/pin`);
     await deliver(OK);
     await act(h, alice, `/api/v1/statuses/${status.id}/unpin`);
@@ -272,7 +260,6 @@ describe("pins", () => {
     await deliver(OK);
     expect(await h.store.retryDeliveries(BUILD, { ids: "all", now: at + 1 })).toMatchObject({ ok: true, retried: 0 });
     expect((await states()).filter((r) => r.state !== "delivered" && r.state !== "gave_up")).toEqual([]);
-    // Each keeps its own id.
     const sent = (await outbound(h.store)).filter((o) => o.activity.type === "Add" || o.activity.type === "Remove");
     expect(new Set(sent.map((o) => o.activity.id)).size).toBe(sent.length);
   });
@@ -306,7 +293,7 @@ describe("pins", () => {
       bearer(alice.token, json({ display_name: "Alice" }, { method: "PATCH" })),
     );
     expect(edit.status).toBe(200);
-    // Everything is delivered, so nothing waits that a later Update could replace.
+    // So nothing waits that a later Update could replace.
     const { deliveries } = await h.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "drain" });
     for (const d of deliveries) {
       await h.store.completeDelivery(BUILD, {
@@ -344,15 +331,12 @@ describe("conversation mutes", () => {
     expect(await muted.json()).toMatchObject({ id: reply.id, muted: true });
     expect((await statusOf(h, root.id, alice.token)).body.muted).toBe(true);
     expect((await statusOf(h, other.id, alice.token)).body.muted).toBe(false);
-    // Bob's view is his own.
     expect((await statusOf(h, root.id, bob.token)).body.muted).toBe(false);
-    // Muting again changes nothing.
     expect((await act(h, alice, `/api/v1/statuses/${root.id}/mute`)).status).toBe(200);
     expect(await sql(h.store, "SELECT count(*) AS n FROM conversation_mutes")).toEqual([{ n: 1 }]);
     const unmuted = await act(h, alice, `/api/v1/statuses/${root.id}/unmute`);
     expect(await unmuted.json()).toMatchObject({ id: root.id, muted: false });
     expect((await statusOf(h, reply.id, alice.token)).body.muted).toBe(false);
-    // A status the viewer may not see is not found.
     const hidden = await post(h, bob, { status: "followers only", visibility: "private" });
     expect((await act(h, alice, `/api/v1/statuses/${hidden.id}/mute`)).status).toBe(404);
     expect((await act(h, alice, `/api/v1/statuses/${hidden.id}/unmute`)).status).toBe(404);
@@ -372,14 +356,12 @@ describe("conversation mutes", () => {
       ]);
     const before = await types();
     expect(before).toHaveLength(1);
-    // A reply, a favourite and a boost of a status of the thread notify nothing; elsewhere they do.
     const reply = await post(h, carol, { status: "@alice muted", in_reply_to_id: root.id });
     await act(h, bob, `/api/v1/statuses/${root.id}/favourite`);
     await act(h, bob, `/api/v1/statuses/${root.id}/reblog`);
     await act(h, carol, `/api/v1/statuses/${elsewhere.id}/favourite`);
     await follow(h, carol, alice.id);
     expect(await types()).toEqual([["follow", null], ["favourite", elsewhere.id], ...before]);
-    // The muter's own conversation list gets nothing of a direct reply in the thread either.
     await post(h, carol, { status: "@alice direct", visibility: "direct", in_reply_to_id: reply.id });
     expect((await getJson<unknown[]>(h, "/api/v1/conversations", alice.token)).body).toEqual([]);
     await act(h, alice, `/api/v1/statuses/${root.id}/unmute`);
@@ -402,7 +384,6 @@ describe("conversation mutes", () => {
     await act(h, bob, `/api/v1/statuses/${status.id}/mute`);
     expect((await edit("v3")).status).toBe(200);
     expect(await updates()).toEqual(before);
-    // Unmuted, the next edit replaces it.
     await act(h, bob, `/api/v1/statuses/${status.id}/unmute`);
     await edit("v4");
     const after = await updates();
@@ -451,7 +432,6 @@ describe("GET /api/v1/statuses?id[]=", () => {
     expect(status).toBe(200);
     expect(body.map((s) => s.id)).toEqual([b.id, a.id, theirs]);
     expect(body[1]).toEqual((await statusOf(h, a.id, alice.token)).body);
-    // Anonymous: no viewer's filter, public statuses only.
     expect(await ids(h, `/api/v1/statuses?${query}`)).toEqual([b.id, a.id, quiet.id, theirs]);
     expect(await ids(h, "/api/v1/statuses")).toEqual([]);
   });
@@ -476,7 +456,6 @@ describe("GET /api/v1/statuses?id[]=", () => {
     expect(await ids(h, `/api/v1/statuses?id[]=${a.id}`)).toEqual([a.id]);
     expect(await ids(h, `/api/v1/statuses?id=${a.id}`)).toEqual([]);
     expect(await ids(h, `/api/v1/statuses?id=${a.id}&id=${b.id}`)).toEqual([]);
-    // Nor do they count towards the limit.
     const scalars = Array.from({ length: MAX_STATUSES_BY_ID + 1 }, (_, i) => `id=${100000000000000000n + BigInt(i)}`);
     expect(await getJson(h, `/api/v1/statuses?${scalars.join("&")}`)).toEqual({ status: 200, body: [] });
   });
