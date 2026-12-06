@@ -76,7 +76,6 @@ const FAIL: DeliveryOutcome = { kind: "failed", status: 503, error: "HTTP 503", 
 const GONE: DeliveryOutcome = { kind: "failed", status: 410, error: "HTTP 410", permanent: true };
 const MISSING: DeliveryOutcome = { kind: "failed", status: 404, error: "HTTP 404", permanent: true };
 
-// Followers on two servers (two sharing fans.example's shared inbox), plus accounts that must not receive anything.
 async function audience() {
   const h = await community(["alice", "bob"]);
   const { alice, bob } = h.users;
@@ -88,7 +87,6 @@ async function audience() {
   for (const follower of [fan1, fan2, other]) {
     await remoteFollows(h.store, follower, alice.id);
   }
-  // A local follower reads the Store; a pending one is not a follower; one alice follows is not her audience.
   await act(h, bob, `/api/v1/accounts/${alice.id}/follow`);
   await sql(
     h.store,
@@ -111,7 +109,6 @@ describe("expansion (NET-2, VIS-3)", () => {
     const { h, alice } = await audience();
     await post(h, alice, { status: "hello" });
     const delivered = await rows(h.store);
-    // Duplicate inboxes: fan1 and fan2 share https://fans.example/inbox, so it gets one row.
     expect(delivered.map((r) => [r.type, r.inbox_url, r.state])).toEqual([
       ["Create", "https://fans.example/inbox", "pending"],
       ["Create", "https://other.example/inbox", "pending"],
@@ -127,7 +124,6 @@ describe("expansion (NET-2, VIS-3)", () => {
     expect(delivered.map((r) => [r.type, r.inbox_url])).toEqual([
       ["Create", "https://fans.example/inbox"],
       ["Create", "https://other.example/inbox"],
-      // The direct status goes to carol only: no follower, pending follower or followed account.
       ["Create", "https://carol.example/inbox"],
     ]);
     const inboxes = delivered.map((r) => r.inbox_url).join(" ");
@@ -141,10 +137,8 @@ describe("expansion (NET-2, VIS-3)", () => {
     const { alice } = h.users;
     await remoteAccount(h.store, "carol", "carol.example");
     const direct = await post(h, alice, { status: "@carol@carol.example psst", visibility: "direct" });
-    // The Create is in flight when the edit comes: it may give up, so the server gets the current Create and the
-    // Update after it (the edit fan-out pair), each a copy of its own at the personal inbox.
     await h.store.claimDeliveries(BUILD, { now: NOW, leaseToken: "in-flight" });
-    // The edit removes the mention; carol stays addressed as a silent recipient (VIS-11).
+    // VIS-11: carol stays addressed as a silent recipient.
     await h.request(
       `/api/v1/statuses/${direct.id}`,
       bearer(alice.token, json({ status: "edited" }, { method: "PUT" })),
@@ -213,7 +207,6 @@ describe("expansion (NET-2, VIS-3)", () => {
       ["Delete", "https://other.example/inbox"],
     ]);
     expect(JSON.parse(deleted[0]?.body ?? "{}")).toMatchObject({ object: { type: "Tombstone", id: status.uri } });
-    // The evidence now lives in the Delete's own rows.
     expect(await sql(h.store, "SELECT status_id FROM outbound_receipts")).toEqual([]);
   });
 });
@@ -232,7 +225,6 @@ describe("lanes, claims and leases (NET-2, OPS-3)", () => {
     ]);
     const first = await claim(h.store, NOW, "a");
     expect(first.deliveries.map((d) => d.id)).toEqual([before[0]?.id, before[1]?.id]);
-    // Nothing else is due while the heads are leased.
     expect((await claim(h.store, NOW, "b")).deliveries).toEqual([]);
     await complete(h.store, before[0]?.id ?? "", "a", NOW + 1, OK);
     const next = await claim(h.store, NOW + 1, "c");
@@ -247,11 +239,9 @@ describe("lanes, claims and leases (NET-2, OPS-3)", () => {
     const first = await claim(h.store, NOW, "old");
     const id = first.deliveries[0]?.id ?? "";
     expect(first.leaseUntil).toBe(NOW + LEASE_MS);
-    // Before the lease ends, nobody else gets the row.
     expect((await claim(h.store, NOW + LEASE_MS - 1, "early")).deliveries).toEqual([]);
     const second = await claim(h.store, NOW + LEASE_MS, "new");
     expect(second.deliveries.map((d) => d.id)).toContain(id);
-    // The completion of the first claim arrives late: it may not acknowledge the second claim.
     expect(await complete(h.store, id, "old", NOW + LEASE_MS + 1, OK)).toMatchObject({ status: "stale" });
     expect(await complete(h.store, id, "old", NOW + LEASE_MS + 1, GONE)).toMatchObject({ status: "stale" });
     const row = (await rows(h.store)).find((r) => r.id === id);
@@ -267,8 +257,7 @@ describe("lanes, claims and leases (NET-2, OPS-3)", () => {
     expect((await claim(h.store, NOW + 1, "other")).deliveries).toEqual([]);
     const again = await claim(h.store, NOW + LEASE_MS, "again");
     expect(again.deliveries).toHaveLength(2);
-    // The completion committed, its response was lost, and the Worker sends it again: the second is stale and
-    // records nothing twice.
+    // The completion's response was lost and the Worker sends it again: the second is stale.
     const id = again.deliveries[0]?.id ?? "";
     expect(await complete(h.store, id, "again", NOW + LEASE_MS, OK)).toMatchObject({ status: "delivered" });
     expect(await complete(h.store, id, "again", NOW + LEASE_MS, OK)).toMatchObject({ status: "stale" });
@@ -314,7 +303,6 @@ describe("retries and giving up (RES-5)", () => {
         expect(result).toMatchObject({ status: "gave_up" });
       }
     }
-    // About 2.7 days in all (15 attempts).
     expect(total / 86_400_000).toBeCloseTo(2.71, 1);
     expect(await rows(h.store)).toMatchObject([{ state: "gave_up", attempts: MAX_ATTEMPTS, last_status: 503 }]);
   });
@@ -356,7 +344,6 @@ describe("retries and giving up (RES-5)", () => {
       ["alice", "https://fans.example/inbox", "Create", 410],
     ]);
     const fans = report.gaveUp[1]?.id ?? "";
-    // The lane already has a pending row, so the retried one queues behind it... and goes first, being older.
     expect(await h.store.retryDeliveries(BUILD, { ids: [fans], now: NOW + 1 })).toEqual({
       ok: true,
       retried: 1,
@@ -404,11 +391,9 @@ describe("follows toward remote accounts", () => {
     );
     const actor = "https://kopje.test/ap/users/alice";
     expect(edge).toEqual({ id: expect.any(String), state: "pending", uri: followUri(actor, edge?.id ?? "") });
-    // Following again changes options only: no second Follow.
     await act(h, alice, `/api/v1/accounts/${dave}/follow`, { reblogs: false });
     await act(h, alice, `/api/v1/accounts/${dave}/unfollow`);
     const sent = await rows(h.store);
-    // Neither has to: both go to dave's shared inbox, in one lane, in order.
     expect(sent.map((r) => [r.type, r.inbox_url, r.state])).toEqual([
       ["Follow", "https://remote.example/inbox", "pending"],
       ["Undo", "https://remote.example/inbox", "queued"],
@@ -506,7 +491,6 @@ describe("follows toward remote accounts", () => {
       status: "retry",
       retryAt: NOW,
     });
-    // The same row, still first in the lane, its failed attempt counted, with the shared inbox's answer recorded.
     expect((await rows(h.store)).map((r) => [r.id, r.type, r.inbox_url, r.state, r.attempts, r.last_status])).toEqual([
       [follow.deliveries[0]?.id, "Follow", personal, "pending", 1, 404],
       [expect.any(String), "Undo", shared, "queued", 0, null],
@@ -582,7 +566,6 @@ describe("follows toward remote accounts", () => {
       expect(round.deliveries).toHaveLength(1);
       posts++;
       completion = await complete(h.store, round.deliveries[0]?.id ?? "", `t${posts - 1}`, NOW, MISSING);
-      // An actor Update makes the inbox just tried its shared inbox again.
       await sql(
         h.store,
         "UPDATE accounts SET inbox_url = shared_inbox_url, shared_inbox_url = inbox_url WHERE id = ?",
@@ -669,7 +652,6 @@ describe("lane promotion with stale statistics (RES-7)", () => {
       },
       capture: (phase) => settle(leased!.deliveries[phase === "before" ? 0 : 1]!.id),
       grow: async () => {
-        // The pending heads of many other lanes of alice's, and given-up rows of the lane itself.
         await sql(
           h.store,
           `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 10000 - 1)
@@ -693,7 +675,6 @@ describe("lane promotion with stale statistics (RES-7)", () => {
     expect(plan.filter((detail) => detail.includes("deliveries_lane (account_id=? AND lane=?)"))).toHaveLength(2);
     expect(scansOf(plan, ["deliveries"])).toEqual([]);
     expect(rows).toBe(before.plans[0]!.rows);
-    // Each lane's next row is pending, the others still queued.
     expect(
       (
         await sql<{ state: string; inbox_url: string }>(
@@ -708,8 +689,6 @@ describe("lane promotion with stale statistics (RES-7)", () => {
 });
 
 describe("outbound reach with stale statistics (RES-7)", () => {
-  // A status's reach as its activity is recorded, its followers' and quoters' inboxes, and whether a remote account
-  // has local followers (inbound).
   const reach = readOperation<{ statusId: string; signer: string; remote: string }, unknown>(
     (db, { statusId, signer, remote }) => {
       const of = statusReach(db, statusId, noteQuote);
@@ -746,7 +725,6 @@ describe("outbound reach with stale statistics (RES-7)", () => {
     const { before, after } = await staleStatistics(h, {
       capture: () => run(),
       grow: async () => {
-        // Other accounts following each other, their statuses and accepted quotes of them.
         await remoteAccounts(h, 100, 200);
         await sql(
           h.store,
@@ -779,8 +757,6 @@ describe("outbound reach with stale statistics (RES-7)", () => {
     });
     const plans = after.plans.map(({ query, plan, rows }, i) => ({ query, plan, rows, was: before.plans[i]!.rows }));
     const seeks = (detail: string) => plans.filter(({ plan }) => plan.includes(detail)).length;
-    // The status's owner and its parent; its quoters, read for the facts and for the reach; its followers; the remote
-    // account's local followers.
     expect(seeks("SEARCH s USING INDEX sqlite_autoindex_statuses_1 (id=?)")).toBeGreaterThanOrEqual(4);
     expect(seeks("SEARCH p USING INDEX sqlite_autoindex_statuses_1 (id=?)")).toBe(1);
     expect(seeks("SEARCH f USING INDEX follows_target (target_account_id=? AND state=?)")).toBe(2);
@@ -791,49 +767,28 @@ describe("outbound reach with stale statistics (RES-7)", () => {
         scansOf(plan, ["s", "p", "r", "f", "q", "a", "l", "m", "statuses", "media_attachments", "polls"]),
         name,
       ).toEqual([]);
-      // One index entry past a range at most.
       expect(rows - was, name).toBeLessThanOrEqual(1);
     }
   }, 60_000);
 });
 
-// A row's provenance as stored (recipient_accounts), read by every reader within its written bound (rowProvenanceSql):
-// a value an import leaves (the column has no CHECK) that is not TEXT of at most PROVENANCE_BYTES bytes holding a JSON
-// array of at most PROVENANCE_MAX values reads as a row without provenance (NET-2, VIS-30, RES-7).
-// EP-T8's stored values (below).
-// The rows availableSql (audience.ts) reads of one remote candidate with every branch at its cap: the
-// accounts_suspended entry and row of an account a domain block's job marked, which availability passes (2; one it
-// makes unavailable ends the rule there, with fewer); and, while a suspend block exists, its coverage: its row by key
-// and the selectors of its two keys (3), then the walk of both keys, one row to start and at most MAX_BLOCK_LABELS - 1
-// a key: a key of more dots is walked from its last MAX_BLOCK_LABELS labels (audience.ts ruledSql).
+// NET-2, VIS-30, RES-7: a stored provenance a reader does not admit (rowProvenanceSql) reads as none.
+// availableSql's rows for one remote candidate with every branch at its cap: accounts_suspended's entry and row (2),
+// a suspend block's row and its two keys' selectors (3), then each key's walk from its last MAX_BLOCK_LABELS labels.
 const EP_AVAILABLE_CEILING = 2 + 3 + 1 + 2 * (MAX_BLOCK_LABELS - 1);
-// The values the audience check reads for one entry of the provenance: it walks the activity's audience accounts, at
-// most FALLBACK_AUDIENCE_MAX of them however many are stored, up to the entry's, reading the one at each place before
-// it: at most FALLBACK_AUDIENCE_MAX - 1, for the account at the last place. The provenance may name an id more than
-// once (rowProvenanceSql admits it), so every entry may be that one. An id not among those places reads all
-// FALLBACK_AUDIENCE_MAX and no account.
+// The audience check reads at most FALLBACK_AUDIENCE_MAX - 1 values an entry, for the account at the last place.
 const EP_AUDIENCE_READS = FALLBACK_AUDIENCE_MAX - 1;
-// The rows personalFallback's provenance candidates read with every input at its cap (RES-7; the witness below): for
-// each of the provenance's PROVENANCE_MAX entries, its account, the activity's rows (one per audience inbox of a Flag,
-// at most 1 + MAX_REPORT_STATUSES) and one index entry past them, its chunk and one past it, the chunk's
-// TARGET_CHUNK_SIZE targets, its availability and the audience check's values; and 4 for the row, its activity and the
-// ends of their reads. The statement's check that a suspend block exists adds no row it counts: the witness reads
-// exactly this with and without the block.
+// RES-7: the rows personalFallback's provenance candidates read with every input at its cap (the witness below).
 const EP_CANDIDATES_CEILING =
   PROVENANCE_MAX *
     (1 + (1 + MAX_REPORT_STATUSES + 1) + 2 + TARGET_CHUNK_SIZE + EP_AVAILABLE_CEILING + EP_AUDIENCE_READS) +
   4;
-// Ids no account holds, of an account id's 18 digits.
 const absent = (n: number) => Array.from({ length: n }, (_, i) => String(900_000_000_000_000_001n + BigInt(i)));
-// A JSON array of `id` and an astral string, `bytes` UTF-8 bytes long (`["id","…"]`, each astral 4 bytes).
 const astral = (id: string, bytes: number) => {
   const pad = bytes - (2 + 18 + 3 + 2);
   return JSON.stringify([id, "\u{1F600}".repeat(Math.floor(pad / 4)) + "x".repeat(pad % 4)]);
 };
-// Each stored value, as an SQL expression over its parameter, naming `id` among absent ones; `admitted`: whether the
-// readers take it. The sharp ones pass every test but one, and name `id` as a string, as an account id is stored
-// (an unquoted integer matches no TEXT id): 338 bytes of 16 values (bytes), 17 values in 54 bytes (count), an object
-// (array), unterminated JSON (JSON), a BLOB of an array's text (TEXT).
+// Each sharp case passes every test but one: 338 bytes of 16 values, 17 values in 54 bytes, an object, bad JSON, a BLOB.
 function epT8Cases(id: string): { name: string; sql: string; value: string | null; admitted: boolean }[] {
   const sixteen = [id, ...absent(15)];
   return [
@@ -874,8 +829,7 @@ describe("a row's stored provenance is read within its written bound (EP-T8)", (
     expect((JSON.parse(byName["16 ids, 338 bytes"]!) as unknown[]).length).toBe(PROVENANCE_MAX);
   });
 
-  // The send-time check (VIS-30) reads the row's provenance from the due-row read: a row naming only an unavailable
-  // recipient is dropped when admitted, and checked by its inbox host only (sent) otherwise.
+  // VIS-30: the send-time check reads the provenance from the due-row read.
   it("is the send-time check's provenance only when admitted", async () => {
     for (const c of epT8Cases("")) {
       const h = await community(["alice"]);
@@ -895,7 +849,6 @@ describe("a row's stored provenance is read within its written bound (EP-T8)", (
     }
   });
 
-  // A forward's row (Audience.shares) moves only by an admitted provenance naming one account behind its inbox.
   it("is a forward's fallback provenance only when admitted", async () => {
     for (const c of epT8Cases("")) {
       const h = await community(["alice"]);
@@ -912,8 +865,6 @@ describe("a row's stored provenance is read within its written bound (EP-T8)", (
     }
   });
 
-  // The bound is the writers': expansion over PROVENANCE_MAX accounts behind one shared inbox writes PROVENANCE_BYTES
-  // bytes, which the readers admit; one more account writes recipients_many instead.
   it("holds what expansion writes", async () => {
     for (const [count, many] of [
       [PROVENANCE_MAX, false],
@@ -947,17 +898,13 @@ describe("a row's stored provenance is read within its written bound (EP-T8)", (
   });
 });
 
-// NET-2's shared-inbox fallback by the row's provenance: a row that recorded its recipients moves to the personal inbox
-// of one it names, whatever shared inbox that recipient names since (an actor document read again under #1686 may name
-// none: here its stored shared inbox is cleared, as upsertRemoteActor stores what remoteActorInput reads); a row
-// without provenance moves by today's rule alone.
+// NET-2: a row with provenance moves to the personal inbox of one it names, whatever shared inbox that names since.
 describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () => {
   const SHARED = "https://remote.example/inbox";
   const personal = (name: string) => `https://remote.example/users/${name}/inbox`;
   const unshare = (h: { store: StoreStub }, id: string) =>
     sql(h.store, "UPDATE accounts SET shared_inbox_url = NULL WHERE id = ?", id);
   const provenance = (ids: readonly string[]) => ({ sql: "?", value: JSON.stringify(ids) });
-  // A Follow of `target` by alice, leased at the shared inbox under token "a", its provenance as expansion wrote it.
   async function leasedFollow(h: Awaited<ReturnType<typeof community>>, target: string) {
     await act(h, h.users.alice!, `/api/v1/accounts/${target}/follow`);
     const round = await claim(h.store, NOW, "a");
@@ -967,7 +914,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
   const failed = (h: { store: StoreStub }, id: string) => complete(h.store, id, "a", NOW, MISSING);
   const state = async (h: { store: StoreStub }) => (await rows(h.store)).map((r) => [r.type, r.inbox_url, r.state]);
 
-  // EP-T6: rows queued before the actor's shared inbox changed.
   it("moves a Follow whose provenance names the recipient, though it names no shared inbox since (EP-T6)", async () => {
     const h = await community(["alice"]);
     const dave = await remoteAccount(h.store, "dave", "remote.example");
@@ -1022,8 +968,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     expect(await state(h)).toEqual([["Delete", personal("dave"), "pending"]]);
   });
 
-  // A row with provenance moves by its recipient whatever inbox it was written to: one sent to the personal inbox the
-  // recipient has since moved on the same origin follows it there; one the recipient moved to another origin gives up.
   it("moves a row sent to a personal inbox its recipient moved on the same origin, and not to another (EP-T6)", async () => {
     for (const [moved, status] of [
       ["https://remote.example/users/dave/inbox2", "retry"],
@@ -1043,10 +987,7 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     }
   });
 
-  // Only an account the activity's audience names is a candidate, as without provenance: a row of an activity without
-  // to that reaches followers (a pin's Add: audience followers, no accounts) never moves, though its provenance names
-  // the followers behind the inbox. Moved to one of them, it would serve that follower alone, and the pin's later
-  // Remove would wait behind it in the lane.
+  // Moved to one follower, a pin's Add would serve that follower alone, and the later Remove would wait behind it.
   it("moves no row of a pin's Add, whose provenance names followers its audience does not (NET-2)", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -1055,7 +996,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       await remoteFollows(h.store, fan, alice.id);
     }
     const status = await post(h, alice, { status: "pin me" });
-    // The actor's featured collection is known already, so the pin sends its Add alone.
     await sql(h.store, "UPDATE local_accounts SET featured_announced = 1 WHERE account_id = ?", alice.id);
     const create = await claim(h.store, NOW, "c");
     expect(await complete(h.store, create.deliveries[0]!.id, "c", NOW, OK)).toMatchObject({ status: "delivered" });
@@ -1069,8 +1009,7 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     expect(await state(h)).toEqual([["Add", SHARED, "gave_up"]]);
   });
 
-  // A retraction moves to its first candidate whether or not that one is available, as the send-time check never
-  // refuses one (VIS-30): an Undo still reaches a recipient suspended since it was queued.
+  // VIS-30: the send-time check never refuses a retraction.
   it("moves an Undo to the personal inbox of a recipient unavailable since", async () => {
     const h = await community(["alice"]);
     const dave = await remoteAccount(h.store, "dave", "remote.example");
@@ -1093,11 +1032,8 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     expect(again.deliveries.map((d) => d.inbox)).toEqual([personal("dave")]);
   });
 
-  // The candidate's host check (inboxCovered of its actor id): availability judges an account's stored domain and its
-  // actor id's host as stored, the check that host as the URL parser reads it. They differ for an actor the cutover's
-  // conversion keeps with a non-ASCII host and a port: its domain is the URL's host with the port, its id stays as
-  // written (cli/lib/cutover/convert.js), and the Store's import takes both, so a block of the host's punycode form
-  // covers neither key and only the check keeps the row from that server's account.
+  // The cutover keeps an actor with a non-ASCII host and a port (cli/lib/cutover/convert.js): a block of the host's
+  // punycode covers neither stored key, so only the candidate's host check keeps the row from it.
   it("moves no row to an imported account of a server blocked under its punycode form", async () => {
     const source = await community(["alice"]);
     const uri = "https://bücher.example:8443/users/dave";
@@ -1127,7 +1063,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     expect(await state({ store })).toEqual([["Flag", SHARED, "gave_up"]]);
   });
 
-  // EP-T7: what still keeps a row from moving.
   it("moves no row to another origin, an inbox the activity has, two recipients, or one its provenance does not name (EP-T7)", async () => {
     const cases: [string, (h: Awaited<ReturnType<typeof community>>) => Promise<string>][] = [
       [
@@ -1213,8 +1148,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     }
   });
 
-  // EP-T8, the personal fallback: a stored value it does not admit, or recipients_many, reads as no provenance (today's
-  // rule: dave, re-read to no shared inbox, is no candidate), and an admitted one moves the row to dave.
   it("reads the row's provenance within its written bound (EP-T8)", async () => {
     const values = [...EP_T8_NAMES.map((name) => ({ name, many: false })), { name: "16 ids, 337 bytes", many: true }];
     for (const { name, many } of values) {
@@ -1233,15 +1166,8 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
     }
   });
 
-  // RES-7: the provenance's candidates, every input at its cap at once: the provenance at PROVENANCE_MAX ids in
-  // PROVENANCE_BYTES bytes, each a candidate that reaches both checks; the activity (a Flag) at its audience's cap (1 +
-  // MAX_REPORT_STATUSES accounts), with a row at each audience inbox and an unexpanded chunk of TARGET_CHUNK_SIZE
-  // targets, none at a candidate's inbox, so each check walks them all. The provenance is the audience's last
-  // PROVENANCE_MAX accounts, or its last one PROVENANCE_MAX times (the ceiling: the audience check reads the most for
-  // each); behind 1,000 other ids, as only an import stores, they are past the accounts the check reads, so none is a
-  // candidate and the row gives up. After ANALYZE, other activities' rows and chunks and other accounts grow; the
-  // statement reads the same rows, by key. The candidates' keys are of the most dots within DNS_NAME_UTF8_BYTES, or of
-  // MAX_BLOCK_LABELS or 40 labels, which their walks read alike.
+  // RES-7: the provenance's candidates with every input at its cap at once; after ANALYZE other rows grow and the
+  // statement reads the same rows, by key.
   it.each([
     ["distinct, at the audience's end", "distinct", "retry", "dots"],
     ["one repeated, the audience's last", "repeated", "retry", "dots"],
@@ -1267,15 +1193,7 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       ).map((r) => r.id);
       const named = kind === "repeated" ? Array<string>(PROVENANCE_MAX).fill(ids.at(-1)!) : ids.slice(-PROVENANCE_MAX);
       expect(JSON.stringify(named)).toHaveLength(PROVENANCE_BYTES);
-      // The audience as stored: a Flag's (distinct, in id order), or one only an import holds, past
-      // FALLBACK_AUDIENCE_MAX.
       const stored = kind === "long" ? [...absent(1000), ...ids] : ids;
-      // Every branch of each candidate's availability (availableSql) at its cap: a suspend block of none of their keys,
-      // so each coverage walk runs to its end; two distinct keys of each candidate (its stored domain and its actor
-      // id's host), each of DNS_NAME_UTF8_BYTES bytes with a dot at every byte but its last, or of MAX_BLOCK_LABELS or
-      // 40 labels, each walked through MAX_BLOCK_LABELS - 1 suffixes; each candidate marked by a domain block's job, an
-      // accounts_suspended entry availability reads and passes; and the deleting and the instance-suspended accounts'
-      // indexes holding other accounts.
       await blockDomain(h.store, "unrelated.example");
       const labels = { eight: MAX_BLOCK_LABELS, forty: 40 };
       const key = (last: string) =>
@@ -1322,8 +1240,7 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       expect(
         await sql(h.store, "SELECT count(*) AS rows FROM deliveries WHERE activity_id = CAST(? AS INTEGER)", activity),
       ).toEqual([{ rows: audience }]);
-      // A newer activity with a row and a chunk, so each range the candidates walk ends at an entry of another activity
-      // from the start (one index entry past each range), as it would among the neighbours grown below.
+      // A newer activity's row and chunk end each range the candidates walk, as among the grown neighbours.
       const newer = await queuedRow(h.store, h.users.alice.id, { sql: "NULL", value: null }, { kind: "flag" });
       await sql(h.store, "UPDATE deliveries SET state = 'gave_up' WHERE activity_id = CAST(? AS INTEGER)", newer);
       await sql(
@@ -1343,7 +1260,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
             storeNow: NOW,
             outcome: MISSING,
           });
-          // Put the row back as it was, leased at the shared inbox.
           await sql(
             h.store,
             `UPDATE deliveries SET state = 'leased', lease_token = 'a', inbox_url = ?2, recipient_accounts = ?3
@@ -1389,7 +1305,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       for (const [phase, run] of Object.entries({ before, after })) {
         expect(run.result, phase).toMatchObject({ status });
         expect(run.plans, phase).toHaveLength(1);
-        // d and o are the row and its activity, one each, read by key.
         expect(
           scansOf(run.plans[0]!.plan, ["a", "e", "c", "deliveries", "outbound_activities", "accounts"]),
           phase,
@@ -1405,12 +1320,8 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
       expect(EP_CANDIDATES_CEILING).toBe(5_204); // The figure docs/threat-model.md (NET-2) states.
       expect(rows).toBeLessThanOrEqual(EP_CANDIDATES_CEILING);
       if (kind === "long") {
-        // Each entry reads the first FALLBACK_AUDIENCE_MAX values, none of them a candidate, and no account.
         expect(rows).toBe(PROVENANCE_MAX * FALLBACK_AUDIENCE_MAX + 4);
       } else {
-        // The ceiling: every entry the audience's last account, read at the last place the walk reads; distinct ones
-        // read 15, 14, ... 0 values fewer. Each candidate walks the activity's rows, its chunk's targets and both its
-        // keys.
         expect(rows).toBe(
           EP_CANDIDATES_CEILING - (kind === "distinct" ? (PROVENANCE_MAX * (PROVENANCE_MAX - 1)) / 2 : 0),
         );
@@ -1421,9 +1332,6 @@ describe("the shared-inbox fallback by the row's provenance (#1686, NET-2)", () 
   );
 });
 
-// A pending row of `account` to remote.example's shared inbox, its provenance stored as `value` is: a forward's (a
-// forwarded Delete: Audience.shares, a retraction, so the send-time check passes it), or a Flag's (no `to`, as
-// reports.ts writes it, its audience `accounts`). Returns the activity's id.
 async function queuedRow(
   store: StoreStub,
   account: string,

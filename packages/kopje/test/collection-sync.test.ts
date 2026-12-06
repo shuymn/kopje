@@ -1194,7 +1194,7 @@ describe("a local member's reads at their caps, on statistics from before the gr
       ),
     ).toEqual([true, true]);
     const grown = [...many].flatMap(([query, { rows, runs }]) => {
-      // A collection walk grows by at most its stored rows, twice where it joins members; a new row by its two triggers'
+      // A collection walk grows by at most its stored rows, twice where it joins members; a new row by its triggers'
       // counts; the deletion of unlisted ones by the owner's collections and twice each walked one's rows.
       const bound = query.startsWith("DELETE FROM collections")
         ? MAX_STORED_COLLECTIONS + 2 * 2 * MAX_STORED_ITEMS
