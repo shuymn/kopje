@@ -38,8 +38,6 @@
 # Run in the v4.7.7 image instead, it gives 4.7.7's reading. corpus.json is this over capture.rb's output from each
 # Mastodon release and fedify.mjs's; forms.json over forms.mjs's. Writes nothing.
 
-include JsonLdHelper
-
 # The error the service's compaction or limits check raises, which its own rescue then reads the body as received for.
 ActivityPub::ProcessActivityService.prepend(Module.new do
   def compact(...)

@@ -7,10 +7,9 @@
 # error to the input's declaration. Stubbed around the service: the signer's account (a remote one, not suspended),
 # the Linked Data signature's and the FEP-8b32 proof's verification (a placeholder never verifies; the first records
 # that the service judged the body relayed), the logger (production's, which evaluates no debug block), Mastodon's
-# JSON-LD error classes, ActivityPub::TagManager::CONTEXT, a configuration that gives Mastodon::Version no prerelease or
-# build metadata, and Activity.factory, which records the activity and the options it is handed (the handler's body,
-# and 5.0's forwardable_json) instead of performing it. Arguments: the script to run, then its input. Run as each
-# script says.
+# JSON-LD error classes, ActivityPub::TagManager::CONTEXT, and Activity.factory, which records the activity and the
+# options it is handed (the handler's body, and 5.0's forwardable_json) instead of performing it. The inbox's check is
+# inbox-check.rb's. Arguments: the script to run, then its input. Run as each script says.
 
 require 'bundler/setup'
 require 'json'
@@ -30,7 +29,6 @@ module Rails
   end
 
   def self.logger = Logger.new
-  def self.configuration = Struct.new(:x).new(Struct.new(:mastodon).new(Struct.new(:version, :source).new({}, {})))
 end
 module ActivityPub
   class TagManager
@@ -88,17 +86,8 @@ class ActivityPub::Activity
   def handed_options = @options
 end
 
-# The request's check before the job: the controller's own method over the body it parses.
-class InboxCheck
-  include JsonLdHelper
-
-  CONTROLLER = File.read('/opt/mastodon/app/controllers/activitypub/inboxes_controller.rb')
-  class_eval(CONTROLLER[/^  def unknown_affected_account\?\n.*?^  end\n/m] || raise('no unknown_affected_account?'))
-
-  attr_reader :parsed_body
-
-  def initialize(body) = (@parsed_body = JSON.parse(body))
-end
+load File.join(__dir__, 'inbox-check.rb')
+InboxCheck.read_from('/opt/mastodon/app/controllers/activitypub/inboxes_controller.rb')
 
 RELEASE = "mastodon-#{Mastodon::Version.to_a.join('.')}"
 load ARGV.fetch(0)

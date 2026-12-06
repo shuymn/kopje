@@ -15,8 +15,8 @@
 # json-ld keeps the contexts it parsed in a weak cache, which the garbage collector may empty between two bodies; the
 # caches are made strong, so that each context is parsed once from the copy served.
 # A URL the input lists in `absent` fails to load, as a fetch of a URL that serves no context does. Any other URL
-# neither carried nor absent fails to load too and is recorded in CarriedContexts.uncarried, which each script checks
-# after its run: it then exits with an error instead of writing readings that depend on a document it did not carry.
+# neither carried nor absent fails to load too and is recorded, and CarriedContexts.check!, which each script calls
+# after its run, then exits with an error instead of writing readings that depend on a document it did not carry.
 
 require 'set'
 
@@ -26,8 +26,6 @@ module CarriedContexts
   @uncarried = Set.new
 
   class << self
-    attr_reader :uncarried
-
     def install(contexts, absent = [])
       @contexts = contexts
       @absent = absent.to_set

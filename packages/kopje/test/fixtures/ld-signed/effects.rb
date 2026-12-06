@@ -3,12 +3,12 @@
 # What Mastodon applies from each entry, with its readers: ActivityPub::ProcessActivityService#call (compaction, 4.7's
 # patch_for_forwarding! where the release has it, ActivityPub::Activity.factory and #perform) run in the reference
 # release's web container on the body as received, from a remote `bob` (the entries' actor) to a local account named on
-# the command line. Its input is compact-in.mjs's output over forms.mjs's entries, and carried-contexts.rb and
-# expectations.rb run before it, so that each context Mastodon would fetch is served from the copy the input carries
-# and none is fetched or cached. Every HTTP request a handler makes (Request#perform) fails as a connection error,
+# the command line. Its input is compact-in.mjs's output over forms.mjs's entries, and carried-contexts.rb,
+# expectations.rb and inbox-check.rb run before it, so that each context Mastodon would fetch is served from the copy
+# the input carries and none is fetched or cached. Every HTTP request a handler makes (Request#perform) fails as a connection error,
 # with no network use, and is recorded as the entry's `fetched` URLs. Each error the job raises (stage effects), each
 # error Mastodon's inbox raises on the body before it would queue the job (effects-inbox, recorded as `inbox`:
-# inboxes_controller.rb unknown_affected_account?, read from the controller's source), and each entry's fetches
+# inbox-check.rb), and each entry's fetches
 # (effects-fetch) are held to expected-errors.json; a mismatch, or a context asked for that the input does not carry,
 # makes the run exit 1 with no JSON. The runner's output is written to a file first, so that its exit status is the
 # command's, and the JSON is taken from it after (it starts at the first line that is `[`: Sidekiq may log its
@@ -18,7 +18,8 @@
 #   node test/fixtures/ld-signed/compact-in.mjs effects --signer https://mastodon.example/users/bob forms-in.json \
 #     > effects-in.json
 #   docker exec -i kmv-m2-web-1 bin/rails runner "$(cat test/fixtures/ld-signed/carried-contexts.rb \
-#     test/fixtures/ld-signed/expectations.rb test/fixtures/ld-signed/effects.rb)" <username> \
+#     test/fixtures/ld-signed/expectations.rb test/fixtures/ld-signed/inbox-check.rb \
+#     test/fixtures/ld-signed/effects.rb)" <username> \
 #     < effects-in.json > effects-run.txt && sed -n '/^\[$/,$p' effects-run.txt > effects-read.json
 #
 # No record is kept: each entry runs in its own transaction, rolled back, with Sidekiq's jobs held in memory and dropped
@@ -56,17 +57,7 @@ Request.prepend(Module.new do
   end
 end)
 
-# The request's check before the job: the controller's own method over the body it parses.
-class InboxCheck
-  include JsonLdHelper
-
-  CONTROLLER = Rails.root.join('app/controllers/activitypub/inboxes_controller.rb').read
-  class_eval(CONTROLLER[/^  def unknown_affected_account\?\n.*?^  end\n/m] || raise('no unknown_affected_account?'))
-
-  attr_reader :parsed_body
-
-  def initialize(body) = (@parsed_body = JSON.parse(body))
-end
+InboxCheck.read_from(Rails.root.join('app/controllers/activitypub/inboxes_controller.rb').to_s)
 
 # The emojis Mastodon's readers take from a tag (Create#process_emoji, ProcessAccountService#process_emoji), recorded
 # as each sets its image, which then fails to download here, so none is stored.
