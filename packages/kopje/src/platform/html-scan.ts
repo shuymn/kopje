@@ -95,9 +95,8 @@ export const NOSCRIPT_CHARS = 4096;
 // relTokens tokens of at most relTokenChars each.
 export const REL_CHARS = 2048;
 
-// The most UTF-16 code units a scan returns in its strings, from SCAN_LIMITS (a test recomputes it):
-// relMe 32 × 2,048 + links 64 × (2,048 + 128 + 16 × 64) + metas 128 × (128 + 128 + 2,048) + title 2,048 + lang 64 +
-// jsonLd 4 × 32,768 = 698,432. At most 3 UTF-8 bytes and 6 JSON-escaped bytes per unit.
+// The most UTF-16 code units a scan returns in its strings (698,432 for SCAN_LIMITS; a test recomputes it). At most 3
+// UTF-8 bytes and 6 JSON-escaped bytes per unit.
 export function outputMaxUnits(limits: ScanLimits = SCAN_LIMITS): number {
   return (
     limits.relMe * limits.valueChars +
@@ -938,15 +937,15 @@ const ALTERNATE_CONTEXTS = ["noscript", "select", "template", "table", "svg", "m
 // or REL_CHARS decoded units, or the page's <frameset> bytes.
 type AlternateRefusal = (typeof ALTERNATE_CONTEXTS)[number] | "long-rel" | "frameset";
 
-// The page's alternate link for search resolution, as Mastodon's FetchResourceService#process_html selects it: the
-// first HTML <link> in document order whose rel holds the token "alternate" (split on ASCII whitespace,
+// The page's alternate link for search resolution, as Mastodon's FetchResourceService#process_html selects it
+// (v4.7.5): the first HTML <link> in document order whose rel holds the token "alternate" (split on ASCII whitespace,
 // ASCII-lowercased, decoded up to REL_CHARS units) and whose decoded type equals one of `types` exactly. `link` is that
 // match, its href decoded (null when absent or past RAW_VALUE_CHARS raw or SCAN_LIMITS.valueChars decoded units), or
-// null. The first of duplicate attributes wins. Where lol-html cannot place a <link> as Nokogiri's HTML5 tree does,
-// nothing is taken and `refused` names why: at or after the first ALTERNATE_CONTEXTS start tag (in any namespace) or a
-// <link> whose rel is too long, and on a page with <frameset> bytes; so Kopje may resolve nothing where Mastodon
-// resolves, never a different link. No link-count cap: the caller's 1 MiB body and the rewriter's 3 MiB budget bound
-// the scan, which fails whole as scanHtml does.
+// null. The first of duplicate attributes wins. Where lol-html cannot place a <link> as Nokogiri's HTML5 tree does
+// (scripting off), nothing is taken and `refused` names why: at or after the first ALTERNATE_CONTEXTS start tag (in
+// any namespace) or a <link> whose rel is too long, and on a page with <frameset> bytes; so Kopje may resolve nothing
+// where Mastodon resolves, never a different link. No link-count cap: the caller's 1 MiB body and the rewriter's 3 MiB
+// budget bound the scan, which fails whole as scanHtml does.
 export type AlternateScan = { link: { href: string | null } | null; refused: AlternateRefusal | null };
 
 export async function scanAlternate(

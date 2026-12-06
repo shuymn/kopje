@@ -18,6 +18,8 @@ export const SEQUENCE_TABLE = "sqlite_sequence";
 
 // The local accounts whose avatar or header a cutover conversion changed: a JSON array of account ids, which
 // publication announces with an Update each, in one transaction, and then deletes. Only a converted dump holds it.
+// MAX_PROFILE_UPDATES bounds that transaction, far above the local accounts of the small instance Kopje is for; the
+// converter (cli/lib/cutover/convert.js) refuses more.
 export const PROFILE_UPDATES = "profile_updates";
 export const MAX_PROFILE_UPDATES = 100;
 

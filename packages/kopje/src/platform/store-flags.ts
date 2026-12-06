@@ -5,17 +5,9 @@ import type { VerifyReport } from "./store-import";
 import type { OperationKind } from "./store-kernel";
 
 // Operator state kept in kopje_state. None of it is part of a dump (dump-catalog.ts), and all of it rewinds with a
-// PITR restore, which is why PITR is done under the env MAINTENANCE=full instead.
-//
-//   maintenance : set by the admin; readonly (reads and sessions pass, other writes are refused)
-//   dump        : a dump in progress; while its lease is valid only reads pass (sessions and alarm work too wait)
-//   import      : an import in progress; nothing passes until it is verified
-//   import_receipt : the outcome of the last verified import, kept for a client whose response was lost (no effect)
-//   import_reset   : the id of the last completed reset, for the same reason (no effect)
-//   unpublished    : a verified import that the operator has not published yet; the Store is readonly meanwhile
-//                    (reads and sessions pass, writes are refused), whatever the env says, so nothing is written or
-//                    delivered before publication; only `publish` clears it
-//   published      : set by `publish`; a cutover can no longer be rolled back (docs/cutover-runbook.md)
+// PITR restore, which is why PITR is done under the env MAINTENANCE=full instead. import_receipt and import_reset only
+// answer a client whose response was lost. unpublished keeps the Store readonly, whatever the env says, until
+// `publish`, so nothing is written or delivered before publication.
 
 type MaintenanceFlag = { mode: "readonly"; at: number };
 

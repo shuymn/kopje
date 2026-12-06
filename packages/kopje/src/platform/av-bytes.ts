@@ -1,8 +1,7 @@
-// Byte-level checks of video and audio (MEDIA-3, MEDIA-4, RES-2): sniffAvUpload gives an upload's provisional kind
-// from its signature, never from the client's Content-Type or file name; avVerifier (verifyMp4, verifyMp3) reads the
-// media processor's output once as a stream, every container field fixed, bounded or derived, so a file is published
-// only as the shipped image writes it at ffmpeg n9.0.2; verifyStill checks its PNG still. Written apart from the
-// container's own code (container/server/mp4strip.go): only an independent walker found what ffmpeg leaves behind.
+// Byte-level checks of video and audio (MEDIA-3, MEDIA-4, RES-2). An upload's kind comes from its signature, never from
+// the client's Content-Type or file name; the processor's output passes only with every container field fixed, bounded
+// or derived, as the shipped image writes it at ffmpeg n9.0.2. Written apart from the container's own code
+// (container/server/mp4strip.go): only an independent walker found what ffmpeg leaves behind.
 //
 // avVerifier passes the bytes through and settles `verdict` at the end, or errors the stream at the first refusal, so a
 // caller can tee them into an R2 multipart upload and complete it only on acceptance. It holds at most the moov

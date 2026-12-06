@@ -86,8 +86,8 @@ export type ProbeVerdict =
   | { outcome: "pass"; imagesVerified: boolean }
   | { outcome: "fail" | "no-verdict"; reason: string };
 
-// The processor as the dispatch round, the probe round and the probe command reach it: an upload's `run` (on the object
-// u:<id>:<token>), and the activation probe on the profile's object of a copy of `probeInput` at `key`.
+// An upload's `run` (on the object u:<id>:<token>), and the activation probe on the profile's object of a copy of
+// `probeInput` at `key`.
 export type UploadProcessor = {
   run(id: string, token: string, teardownId: string): Promise<void>;
   probeNormalize(key: string): Promise<ProbeVerdict & { image: string | null }>;
@@ -138,9 +138,9 @@ export type StillOutcome =
 // The most a still call is given, readiness included; the processor's object clamps every still call to it.
 export const STILL_CALL_MS = 75_000;
 
-// What the media rebuild, the remote stills' round and the still probe use of the processor. Each runs on standard-1 in
-// the caller's invocation, streams its one input key from the media bucket once as the request body, and destroys the
-// container before it answers. `ms` bounds the call from its start on the object's clock.
+// The processor's stills. Each runs on standard-1 in the caller's invocation, streams its one input key from the media
+// bucket once as the request body, and destroys the container before it answers. `ms` bounds the call from its start
+// on the object's clock.
 export type StillMaker = {
   // On a fresh object (rb:<nonce>), input originals/<id>.
   still(key: string, ms: number): Promise<StillOutcome>;

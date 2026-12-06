@@ -363,8 +363,8 @@ export async function inspectImage(
 export type BlurhashStop = "quota" | "deadline" | "failed" | null;
 
 // The preview's blurhash from Images' RGBA output of the preview's own input and transformation, as Mastodon's
-// BlurhashTranscoder hashes the small style. Any failure keeps the image without one (docs/mastodon-deviations.md,
-// "Media").
+// BlurhashTranscoder hashes the small style (app/models/media_attachment.rb:71-81, 330, v4.5.11). Any failure keeps
+// the image without one (docs/mastodon-deviations.md, "Media").
 async function previewBlurhash(
   codec: ImageCodec,
   input: Uint8Array,
@@ -392,13 +392,9 @@ async function previewBlurhash(
   }
 }
 
-// The long edge the full image of an input of `size` (as info() reads it, before Images applies its orientation) and
-// `role` is scaled to, asked for as a square box (null: not resized). Images applies the orientation before it
-// resizes, so a square bounds the long edge whichever way the image turns, and scale-down keeps the aspect:
-//   - an avatar: AVATAR_EDGE, with cover (cropped around the centre, a smaller image enlarged);
-//   - a header past HEADER_PIXELS: the long edge of Mastodon's box (PixelGeometryParser, vips_lazy_thumbnail.rb:13-19,
-//     sqrt(pixels × long / short) rounded), at most FULL_EDGE;
-//   - otherwise: FULL_EDGE when the long edge passes it, else none.
+// The long edge the full image is scaled to, asked for as a square box (null: not resized): Images applies the
+// orientation before it resizes, so a square bounds the long edge whichever way the image turns. A header's box is
+// Mastodon's (PixelGeometryParser, vips_lazy_thumbnail.rb:13-19).
 function fullEdge(size: Size, role: ImageRole | undefined): number | null {
   if (role === "avatar") {
     return AVATAR_EDGE;

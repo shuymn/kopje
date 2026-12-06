@@ -3,9 +3,10 @@ import { encode } from "blurhash";
 import { storedBlurhash } from "./stored-bounds";
 
 // The blurhash of a card image or a local upload's preview from Images' RGBA output, as Mastodon's BlurhashTranscoder
-// computes one: fitted within BLURHASH_EDGE pixels, RGB only, BLURHASH_COMPONENTS × BLURHASH_COMPONENTS components, by
-// woltapp's reference encoder. The fit averages each target pixel's box of source pixels where vips resamples
-// (docs/mastodon-deviations.md, "Link previews" and "Media").
+// computes one (lib/paperclip/blurhash_transcoder.rb:6-12, 21-24, v4.5.11): fitted within BLURHASH_EDGE pixels, RGB
+// only (woltapp's encoder reads no alpha), BLURHASH_COMPONENTS × BLURHASH_COMPONENTS components, by woltapp's reference
+// encoder. The fit averages each target pixel's box of source pixels where vips resamples (docs/mastodon-deviations.md,
+// "Link previews" and "Media").
 
 // Row-major pixels, 4 bytes each (R, G, B, alpha).
 export type Rgba = { data: Uint8ClampedArray; width: number; height: number };

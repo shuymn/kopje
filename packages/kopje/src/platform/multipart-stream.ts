@@ -2,11 +2,8 @@
 // own form parser (so a name and a file are read exactly as `Request#formData` reads them), and its body buffered (a
 // text field) or handed on in chunks (the file a video or audio upload streams to R2). Nothing is held beyond the part
 // being read and the bytes that may begin the delimiter.
-//
-// Every byte pulled from the body is counted (`pulled`), and each pull is refused past the reader's ceiling (`limit`),
-// which the caller moves as the request goes on (the prefix bound before the sniff, the upload's cap after it). Until
-// `replay` is asked for, every raw chunk pulled is also kept, so a request handed back to the whole-body path is read
-// there byte for byte as sent: the chunks kept, then the rest of the body.
+// Until `replay` is asked for, every raw chunk pulled is kept, so a request handed back to the whole-body path is read
+// there byte for byte as sent.
 
 const CR = 13;
 const LF = 10;

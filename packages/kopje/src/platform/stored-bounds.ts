@@ -10,9 +10,6 @@
 //
 // No relative imports: the cutover runs it from the sources on Node (cli/lib/cutover/kopje-runtime.js), so the JSON
 // bounds of security/html.ts and the limits of identity-bounds.ts are repeated here (a test pins them equal).
-//
-// Each *PastBoundSql predicate (true when a row breaks the bound) judges in docs/engineering.md's order: storage class,
-// raw bytes, NUL, then structure.
 
 export const DISPLAY_NAME_LIMIT = 2048;
 // In UTF-8 bytes; a serialized URL is ASCII.
@@ -1413,12 +1410,8 @@ export const CARD_FRESH_INDEX = "status_cards_fresh";
 
 // ---- Remote field verification: migration 0068_remote_field_verification
 
-// remote_field_links: one row per remote account with a field link to verify.
-// - REMOTE_FIELD_INDEXES: account-columns.ts MAX_REMOTE_FIELDS;
-// - REMOTE_FIELD_LINK_BYTES: the longest X of Mastodon's shortest anchor `<a href="X">X</a>` within
-//   Account::Field::MAX_CHARACTERS_COMPAT, floor((2047 - 15) / 2);
-// - REMOTE_LINK_BACK_BYTES: identity-bounds.ts ACTOR_URI_LIMIT and PROFILE_URL_LIMIT, which the link back is one of;
-// - REMOTE_FIELD_LINKS_BYTES: 1 + 4 × 1,052 + 3 + 1, an entry at most [15,"<1016 bytes>","<24 bytes>",1].
+// remote_field_links: one row per remote account with a field link to verify. REMOTE_FIELD_LINK_BYTES is the longest X
+// of Mastodon's shortest anchor `<a href="X">X</a>` within Account::Field::MAX_CHARACTERS_COMPAT.
 export const REMOTE_FIELD_INDEXES = 16;
 export const REMOTE_VERIFIED_SHOWN = 4;
 export const REMOTE_FIELD_LINK_BYTES = 1016;
@@ -1934,8 +1927,8 @@ const TIME_FORMAT_BYTES = 64;
 
 // `column` must be a column, not an expression: octet_length is answered from the record header without loading the
 // value (a test reads the bytecode), so a long imported value costs no more than a short one. The calendar date prefix
-// is required because strftime reads a bare number as a Julian day; '+0 seconds' carries an hour of 24 into the next
-// day.
+// is required because strftime reads a bare number as a Julian day. strftime applies a zone offset, rounds a longer
+// fraction to milliseconds (never past .999), and its '+0 seconds' carries an hour of 24 into the next day.
 function storedTimeOfSql(column: string): string {
   return `CASE WHEN octet_length(${column}) > ${TIME_FORMAT_BYTES} THEN NULL
 	WHEN ${isoTimeAcceptedSql(column)} THEN ${column}

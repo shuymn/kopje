@@ -3,10 +3,11 @@
 // significant, insignificant zeros stripped, no delimiter, "%n %u", the units Byte, Bytes, KB, MB, GB, TB, PB, EB, ZB.
 //
 // The unit is the largest power of 1024 at most `bytes`, chosen before rounding (1023.95 KB is "1020 KB"). Rails takes
-// it from log(n) / log(1024) in floating point, which agrees with the integer comparison here below 1024^4 (past it,
-// 1024^5 − 1 is "1 PB" to Rails, "1020 TB" here). The quotient by a power of two is the same double in both languages,
-// written as its shortest decimal string, which Rails rounds half up as a BigDecimal; toPrecision would round the
-// binary value instead ((999.5).toPrecision(3) is "1.00e+3", where Rails writes "1000 KB").
+// it from log(n) / log(1024) in floating point, which agrees with the integer comparison here below 1024^4, above the
+// largest instance_media_attachments total (about 0.8 × 1024^4); past it, 1024^5 − 1 is "1 PB" to Rails, "1020 TB"
+// here. The quotient by a power of two is the same double in both languages, written as its shortest decimal string,
+// which Rails rounds half up as a BigDecimal; toPrecision would round the binary value instead ((999.5).toPrecision(3)
+// is "1.00e+3", where Rails writes "1000 KB").
 
 const UNITS = ["KB", "MB", "GB", "TB", "PB", "EB", "ZB"] as const;
 const SIGNIFICANT = 3;

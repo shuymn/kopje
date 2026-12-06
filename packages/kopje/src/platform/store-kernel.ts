@@ -26,14 +26,9 @@ export type Migration = {
   readonly foreignKeys?: "unchanged";
 };
 
-// What an operation does, so the Store can apply the maintenance table itself:
-//   read    : reads only
-//   session : login and Web Push registration writes, which readonly still lets through
-//   write   : any other write
-//   media-delete : a write that dooms or deletes media or picks R2 objects to delete, also refused while the media
-//             rebuild's lease is live
-//   media-rebuild : the media rebuild's writes only, which the operator gate (store-flags.ts admitFlags) lets through
-//             in readonly maintenance and while a verified import is unpublished
+// What an operation does, so the Store can apply the maintenance table itself (store-flags.ts admitFlags). `session`
+// is login and Web Push registration writes; `media-delete` a write that dooms or deletes media or picks R2 objects to
+// delete; `media-rebuild` the media rebuild's writes only.
 export type OperationKind = "read" | "session" | "write" | "media-delete" | "media-rebuild";
 
 // What a held or upgrading Store whose schema is current admits: reads and sessions, and no write, the media rebuild
@@ -115,9 +110,7 @@ type KernelState = { schema: SchemaState; hold: Hold | null; upgrading: UpgradeM
 // Upgrade phases, in order. A failure in each is reported with its own reason.
 export type UpgradePhase = "bookmark" | "apply" | "verify";
 
-// Where a test may inject a fault into an upgrade step: inside a phase's transaction ("bookmark" before the bookmark is
-// asked for), after a reservation's transaction and its recovery wake-up ("reserved"), after a step's transaction and
-// its successor or deletion of the alarm ("step-end"), and before a hold is recorded ("hold").
+// Where a test may inject a fault into an upgrade step.
 export type UpgradeInjection = UpgradePhase | "reserved" | "step-end" | "hold";
 
 const PHASE_REASON: Record<UpgradePhase, MaintenanceReason> = {

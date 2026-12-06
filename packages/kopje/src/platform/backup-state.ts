@@ -2,10 +2,8 @@
 // the media index in backup_media. Nothing here is secret: object keys, upload ids, fingerprints, sizes and digests
 // (DATA-9). Neither is part of a dump.
 //
-// One invocation at a time holds the runner lease. The lease is taken and checked inside the Store transaction, and
-// every write below is refused unless the caller still holds it, so an invocation that lost the lease learns so at its
-// next step. Its S3 requests already in flight cannot be stopped; they write only objects named for that invocation
-// (OPS-5), never the ones another invocation records.
+// Every write below is refused unless the caller still holds the runner lease. S3 requests already in flight write
+// only objects named for their invocation (OPS-5), never the ones another invocation records.
 
 type Failure = { id: string | null; at: number; stage: string | null; reason: string };
 

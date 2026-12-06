@@ -1,6 +1,6 @@
-// Static check of the admin's read-only SQL. It is the first of three layers (see StoreAdmin.query): this check, the
-// statement's rowsWritten, and a transaction that is always rolled back. The platform's own authorizer refuses
-// ATTACH and transaction statements as a fourth.
+// Static check of the admin's read-only SQL, the first of four layers: this check, then in StoreAdmin.query a
+// transaction always rolled back and a refusal of rowsWritten > 0, and the platform's authorizer (ATTACH, transaction
+// statements).
 //
 // Accepted: exactly one statement that starts with SELECT or WITH, optionally followed by one ';'. Comments, string
 // literals and quoted identifiers are skipped when looking for keywords, so a keyword inside them is harmless, and a

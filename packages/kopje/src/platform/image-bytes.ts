@@ -88,13 +88,8 @@ export type JpegPiece =
   | { kind: "marker"; marker: number; start: number; end: number; dataStart: number }
   | { kind: "entropy" | "fill"; start: number; end: number };
 
-// Walks a JPEG from SOI to EOI (ITU-T T.81 B.1): its marker segments, and after each SOS its entropy-coded data, where
-// FF00 is stuffing, FFD0-FFD7 are restart markers (with any fill bytes before them) and any other marker ends the
-// scan; the markers between and after scans (DHT, DQT, DRI, DNL, further SOS) are walked the same way up to EOI.
-// Calls `visit` with every piece and stops with the first value it returns. MALFORMED when there is no SOI, a second
-// SOI, a byte outside a scan that starts no marker, a segment past the file's end or no EOI; otherwise the offset just
-// past EOI (what follows it is not walked). Each byte is looked at a bounded number of times (the scan's search is
-// indexOf), so the work is linear (RES-2).
+// Walks a JPEG from SOI to EOI (ITU-T T.81 B.1), calling `visit` with every piece until it returns a value; otherwise
+// MALFORMED or the offset just past EOI. The work is linear (RES-2).
 export function walkJpeg<T>(
   bytes: Uint8Array,
   visit: (piece: JpegPiece) => T | undefined,

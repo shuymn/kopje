@@ -146,7 +146,9 @@ const MAX_QUERY_BYTES = 4 * 1024 * 1024;
 const STALE_IMPORT_MS = 15 * 60 * 1000;
 const RESET_BATCH_ROWS = 2000;
 const RESET_STEPS = 20;
-// Keys of the cutover's rollback journal in inbound_spool, by state (docs/cutover-runbook.md).
+// Key prefixes of the cutover's rollback journal in inbound_spool, by state: pending, being sent, kept after a failed
+// verification, kept with no legacy recipient, handed off. The rest of the key is the spool message's digest, the same
+// across requeues and redeliveries, so a redelivered request is journaled once.
 const JOURNAL = { pending: "j:", sending: "s:", unverified: "u:", noRecipient: "n:", done: "d:" } as const;
 // The journal's hard quota (an operator may set lower ones): what it holds that is not handed off yet.
 export const JOURNAL_MAX_ENTRIES = 10_000;
@@ -313,12 +315,7 @@ export class StoreAdmin {
     return { maintenance: on };
   }
 
-  // ---- read-only SQL
-  //
-  // Guarantee, in layers: (1) readOnlyProblem accepts only one SELECT/WITH statement with no write keyword outside
-  // literals and comments; (2) the statement runs inside transactionSync and the transaction is always rolled back
-  // by throwing, so even a write that slipped through cannot persist; (3) a statement that reports rowsWritten > 0
-  // is refused; (4) the platform's authorizer refuses ATTACH and transaction control.
+  // ---- read-only SQL (its layers: readonly-sql.ts)
   async query(text: string, limit = 100): Promise<Result<QueryResult>> {
     const problem = readOnlyProblem(text);
     if (problem !== null) {
@@ -589,12 +586,9 @@ export class StoreAdmin {
 
   // ---- import
   //
-  // Every import mutation names its authority, and the Store checks it inside the transaction that writes:
-  //   access          an Access admin (verified by the Worker); continues only imports begun that way
-  //   import-token    IMPORT_TOKEN (verified by the Worker); only begins an import, and only while the Store is in
-  //                   bootstrap (admin access not usable) and holds no data
-  //   import-session  the credential begin returned for a token import; continues only that import
-  // So a request authorized for one import or mode cannot act on another, however late it arrives.
+  // The Store checks each mutation's authority in the transaction that writes: IMPORT_TOKEN only begins an import, in
+  // bootstrap on an empty Store; Access and a token import's session continue only imports begun their way. So a
+  // request authorized for one import or mode cannot act on another, however late it arrives.
 
   // What a dump for this Store must declare: its applied migrations and its table catalog.
   async catalog(): Promise<{ migrations: MigrationRecord[]; tables: TableSpec[] }> {
