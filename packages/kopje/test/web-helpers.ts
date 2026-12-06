@@ -5,12 +5,11 @@ import { type ApiHarness } from "./api-helpers";
 import { countingStore } from "./app-helpers";
 import { community } from "./status-helpers";
 
-// Driving the web UI as a browser would: the sign-in through /login, the consent page behind Access and the callback,
-// with cookies carried by hand. ORIGIN is the instance origin the harness serves.
+// Cookies are carried by hand.
 
 export const ORIGIN = "https://kopje.test";
 
-// The icon links every page head carries (components/layout.tsx), as the page writes them, and those a page has.
+// components/layout.tsx.
 export const ICON_LINKS = [
   '<link rel="icon" href="/assets/favicon.ico" sizes="16x16 32x32 48x48"/>',
   '<link rel="icon" href="/assets/favicon-192.png" type="image/png" sizes="192x192"/>',
@@ -20,7 +19,6 @@ export const iconLinksOf = (html: string): string[] => html.match(/<link rel="(?
 
 export type Browser = { session: string; cookie: string };
 
-// Name and value of each cookie a response sets, and the raw Set-Cookie lines.
 export function setCookies(response: Response): { values: Map<string, string>; lines: string[] } {
   // Workers keeps each Set-Cookie line apart under getAll.
   const lines = response.headers.getAll("set-cookie");
@@ -49,12 +47,10 @@ export type SignIn = {
   consent: Response;
   approved: Response;
   callback: URL;
-  // Submits the consent form again: a second code for the same sign-in attempt.
   approveAgain: () => Promise<URL>;
 };
 
-// /login, then the consent page and its approval as the given Access identity, up to (not including) the callback.
-// `browser` is the session the browser already has, which /login sees as its cookie.
+// `browser` is the session /login sees as its cookie.
 export function startSignIn(
   h: ApiHarness,
   email = "alice@example.com",
@@ -69,7 +65,6 @@ export function startSignIn(
   );
 }
 
-// The same from a sign-in path as a page or redirect names it (its query included).
 export async function startSignInAt(
   h: ApiHarness,
   loginPath: string,
@@ -114,7 +109,6 @@ export function callback(h: ApiHarness, url: URL, cookies: Record<string, string
   return h.request(`${url.pathname}${url.search}`, { headers: { cookie: cookieHeader(cookies) } });
 }
 
-// A signed-in browser: the session cookie's value and the Cookie header that carries it.
 export async function signIn(h: ApiHarness, email = "alice@example.com"): Promise<Browser> {
   const started = await startSignIn(h, email);
   const response = await callback(h, started.callback, { [LOGIN]: started.loginCookie });
@@ -125,7 +119,6 @@ export async function signIn(h: ApiHarness, email = "alice@example.com"): Promis
   return { session, cookie: cookieHeader({ [SESSION]: session }) };
 }
 
-// The anti-forgery token of the settings page this browser sees.
 export async function csrfOf(h: ApiHarness, browser: Browser): Promise<string> {
   const page = await h.request("/settings", { headers: { cookie: browser.cookie } });
   const token = /name="csrf" value="([^"]+)"/.exec(await page.text())?.[1];
@@ -135,7 +128,7 @@ export async function csrfOf(h: ApiHarness, browser: Browser): Promise<string> {
   return token;
 }
 
-// A form post from a page of this origin (override origin to test WEB-1; null leaves the header out).
+// WEB-1: override origin; null leaves the header out.
 export function postForm(
   h: ApiHarness,
   browser: Browser,
@@ -153,7 +146,6 @@ export function postForm(
   return h.request(path, { method: "POST", headers, body: new URLSearchParams(fields).toString() });
 }
 
-// The input of a profile read of the Posts tab older than `maxId`, or of its first page.
 export function postsTab(
   handle: string,
   maxId: string | null,
@@ -162,13 +154,10 @@ export function postsTab(
   return { handle, tab: { kind: "posts" }, cursor: maxId === null ? null : { maxId }, now };
 }
 
-// The older page's max_id a profile read offers: its oldest end, when more lies past it.
 export function olderOf(page: { paging: Paging }): string | null {
   return page.paging.more ? page.paging.oldest : null;
 }
 
-// A harness whose app calls the Store through a counter: `calls` makes a request, drains its body and answers its
-// status and the Store methods it called, counted from before it.
 export async function countedHarness<const N extends string>(names: readonly N[]) {
   let counter: ReturnType<typeof countingStore> | undefined;
   const h = await community(names, "read write follow", {

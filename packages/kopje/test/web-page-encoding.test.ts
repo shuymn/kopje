@@ -11,8 +11,7 @@ import {
   type WebPageDeps,
 } from "../src/federation/web-page";
 
-// Compressed web pages through workerd's fetch path, served with exact bytes from Node
-// (test-node/web-page-fixtures.ts).
+// Served with exact bytes from Node (test-node/web-page-fixtures.ts).
 
 const fixtures = (env as unknown as { WEB_PAGE_FIXTURES: Fetcher }).WEB_PAGE_FIXTURES;
 
@@ -82,7 +81,7 @@ describe("workerd Content-Encoding facts", () => {
 });
 
 const deps: WebPageDeps = {
-  // For the suite only: production deps.fetch is the global fetch (federation/web-page.ts).
+  // Production deps.fetch is the global fetch (federation/web-page.ts).
   fetch: (input: RequestInfo | URL, init?: RequestInit) => fixtures.fetch(new Request(input, init)),
   checkHost: () => Promise.resolve(),
   refusesHost: () => Promise.resolve(false),
@@ -100,14 +99,14 @@ describe("web page sink over compressed bodies", () => {
         scan: { title: "compressed", relMe: ["https://actor.example/u/a"] },
       });
     }
-    // 16 MiB of zeros in about 16 KiB of gzip: read up to the cap and one byte, decoded.
+    // 16 MiB of zeros in about 16 KiB of gzip.
     expect(await fetchWebPage("https://fixtures.example/bomb", deps)).toMatchObject({
       ok: true,
       limitReached: true,
       cost: { bytes: WEB_PAGE_BODY_LIMIT + 1 },
       scan: { relMe: ["https://actor.example/u/a"] },
     });
-    // A body that never ends: cancelled at the cap, which closes the upstream connection.
+    // Cancelling at the cap closes the upstream connection.
     const id = crypto.randomUUID();
     expect(await fetchWebPage(`https://fixtures.example/stall?id=${id}`, deps, { maxBytes: 4096 })).toMatchObject({
       ok: true,
@@ -181,7 +180,7 @@ describe("web page sink: the media mode over compressed bodies", () => {
     }
     expect(streamed.length).toBe(MEDIA.length);
     expect(new Uint8Array(await new Response(streamed.body).arrayBuffer())).toEqual(MEDIA);
-    // The whole mode keeps workerd's negotiation, and the same origin answers it with gzip, decoded.
+    // The whole mode keeps workerd's negotiation.
     const whole = await fetchWebMedia("https://fixtures.example/negotiate", deps, { maxBytes: 1024 * 1024 });
     expect(whole).toMatchObject({ ok: true });
     expect(whole.ok && whole.bytes).toEqual(MEDIA);
@@ -193,7 +192,6 @@ describe("web page sink: the media mode over compressed bodies", () => {
       kind: "encoding",
       transient: false,
     });
-    // The whole mode reads the same answer decoded.
     const whole = await fetchWebMedia("https://fixtures.example/media-gzip", deps, { maxBytes: 1024 * 1024 });
     expect(whole.ok && whole.bytes).toEqual(MEDIA);
   });
