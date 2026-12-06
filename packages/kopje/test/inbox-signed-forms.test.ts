@@ -3480,7 +3480,7 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
   // holds (its copy, safeForForwarding; process_activity_service.rb:64-76 at v4.7.7), or, where the service took the
   // body as relayed and returned before both, the same body as 5.0's.
   it("4.7.7's handler reads 5.0.0's compaction, patched, its signature kept only where safe", () => {
-    const kept = { patched: 0, dropped: 0, rows: 0 };
+    const kept = { patched: 0, dropped: 0, checked: 0, rows: 0 };
     for (const entry of rows) {
       const label = `${entry.sender ?? ""} ${entry.name}`;
       const theirs = reading477(entry.sender === undefined ? formRows : corpusRows, entry);
@@ -3498,6 +3498,8 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
       }
       const reading = structuredClone(entry.mastodon!);
       patch(entry.received, reading);
+      // The patch leaves the signature the compaction put back as received.
+      expect(reading.signature, label).toEqual(entry.received.signature);
       // The patch alone: 4.7.7's body but its signature (a blank node's label, which Ruby's json-ld numbers anew in
       // each run, aside).
       const unlabelled = (json: Json) => JSON.parse(JSON.stringify(json).replaceAll(/"_:g\d+"/g, '"_:g"')) as Json;
@@ -3511,13 +3513,15 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
       const safe = safeForForwarding(entry.received, reading);
       expect(theirs.mastodon!.signature, label).toEqual(safe ? entry.received.signature : undefined);
       kept.dropped += safe ? 0 : 1;
+      kept.checked++;
     }
-    expect(kept).toEqual({ patched: 146, dropped: 160, rows: 64 + 188 });
+    expect(kept).toEqual({ patched: 146, dropped: 160, checked: 285, rows: 64 + 188 });
   });
 
   // The patch's copy against Ruby's, run once in the v4.7.7 image (json_ld_helper.rb:208-228 at v4.7.7): a
   // one-element array the compaction wrote as its value is the array again, false included, and the patch stops at an
   // array whose length the compaction changed, leaving what follows; safe_for_forwarding? then fails on that member.
+  // A member the compaction lacks is nil, whatever its name.
   it("the patch's copy writes what Mastodon 4.7.7's patch_for_forwarding! writes", () => {
     const cases: [Json, Json, Json, boolean][] = [
       [{ object: { sensitive: [false] } }, { object: { sensitive: false } }, { object: { sensitive: [false] } }, true],
@@ -3527,6 +3531,11 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
         { to: [`${AS}#Public`], cc: false },
         false,
       ],
+      // A member named as one an object inherits, null as received and absent from the compaction: Ruby reads it as
+      // nil on both sides.
+      [JSON.parse('{"constructor":null}') as Json, {}, {}, true],
+      [JSON.parse('{"__proto__":null}') as Json, {}, {}, true],
+      [JSON.parse('{"toString":null,"a":[1]}') as Json, { a: 1 }, { a: [1] }, true],
     ];
     for (const [received, compacted, ruby, safe] of cases) {
       patch(received, compacted);
@@ -3672,10 +3681,13 @@ describe("Mastodon 5.0's reading, beside 4.7's that Kopje follows", () => {
     expect(statusOf(await layered(form(name))).poll).toMatchObject({ options: ["Only"] });
   });
 
-  // What a row applied, and the class of the error its job raised: the URLs 5.0's handlers fetched and its inbox's
-  // check are compared on their own above.
+  // What a row applied, and the error its job raised (its class alone where a handler fetched, whose connection error
+  // names the capture's refusal): the URLs 5.0's handlers fetched and its inbox's check are compared on their own above.
   const outcome = (effect: Omit<Effect, "reference"> & { inbox?: string; fetched?: string[] }) =>
-    JSON.stringify({ error: effect.error?.split(":")[0], effect: effect.effect });
+    JSON.stringify({
+      error: effect.fetched === undefined ? effect.error : effect.error?.split(":")[0],
+      effect: effect.effect,
+    });
   it("names every form whose effect 5.0 changed", () => {
     const changed = [...effects.keys()].filter((name) => outcome(applied(name)) !== outcome(applied50(name)));
     expect(changed.toSorted()).toEqual(

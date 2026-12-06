@@ -20,6 +20,7 @@
 input = JSON.parse(File.read(ARGV.fetch(1)))
 CarriedContexts.install(input['contexts'], input.fetch('absent'))
 Expected.install(input, RELEASE)
+Expected.select('retractions', 'retractions-inbox')
 
 class ActivityPub::Activity
   # What the handlers read (delete.rb, block.rb, undo.rb, reject.rb).

@@ -150,6 +150,7 @@ input = JSON.parse($stdin.read)
 CarriedContexts.install(input['contexts'], input.fetch('absent'))
 RELEASE = "mastodon-#{Mastodon::Version}"
 Expected.install(input, RELEASE)
+Expected.select('effects', 'effects-inbox', 'effects-fetch')
 entries = input['entries']
 results = entries.map do |entry|
   result = { name: entry['name'], sender: entry['sender'], reference: RELEASE }.compact

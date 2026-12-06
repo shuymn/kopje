@@ -91,14 +91,18 @@ const rubyEqual = (a: unknown, b: unknown): boolean =>
 
 // safe_for_forwarding? (Mastodon 4.7; 5.0 removed it): whether every member of the body as received but @context and
 // signature is the patched compaction's, of the same class and equal, an object into an object and an array element by
-// element (Ruby's zip, the compaction's missing elements nil). Where it is not, 4.7 drops the signature from what its
-// handler reads.
+// element (Ruby's zip, the compaction's missing elements nil, as a member the compaction lacks is nil: an own member
+// only, so that `constructor` or `__proto__` reads nothing inherited). Where it is not, 4.7 drops the signature from
+// what its handler reads. Its limit: numbers are compared as JavaScript reads them, so that 1 and 1.0 are one Integer
+// and two integers past 2^53 that parse to the same double are equal, where Ruby tells both apart; Ruby's own
+// safe_for_forwarding? decided every pair of the fixtures alike (285 of 285, each checked in
+// inbox-signed-forms.test.ts).
 export function safeForForwarding(received: Json, compacted: Json): boolean {
   return Object.entries(received).every(([key, value]) => {
     if (key === "@context" || key === "signature") {
       return true;
     }
-    const written = compacted[key];
+    const written = Object.hasOwn(compacted, key) ? compacted[key] : undefined;
     if (rubyClass(value) !== rubyClass(written)) {
       return false;
     }
@@ -107,9 +111,10 @@ export function safeForForwarding(received: Json, compacted: Json): boolean {
     }
     if (Array.isArray(value)) {
       const items = written as unknown[];
-      return value.every((item, at) =>
-        isMap(item) ? isMap(items[at]) && safeForForwarding(item, items[at]) : rubyEqual(item, items[at]),
-      );
+      return value.every((item, at) => {
+        const given = at < items.length ? items[at] : undefined;
+        return isMap(item) ? isMap(given) && safeForForwarding(item, given) : rubyEqual(item, given);
+      });
     }
     return rubyEqual(value, written);
   });

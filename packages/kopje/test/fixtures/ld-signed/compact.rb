@@ -5,7 +5,9 @@
 # (Activity.factory):
 # - The service checks the JSON-LD limits, compacts a body whose signature is an object under full_context and checks
 #   the limits again; where the limits or json-ld refuse it, it reads the body as received without its signature
-#   (:23-38 at v4.7.7 and v5.0.0). The entry then gains `fallback` (the error, from the same steps run here).
+#   (:23-38 at v4.7.7 and v5.0.0). The entry then gains `fallback`, the error its compaction or limits check raised
+#   there (recorded as it passes out of JsonLdHelper#compact or #check_jsonld_limits! on its way to the service's
+#   rescue).
 # - Where the compaction's actor is not the signer, the service takes the body as relayed (different_actor?): it
 #   verifies the Linked Data signature and the FEP-8b32 proof, which here are placeholders that never verify, so it
 #   drops the signature and returns before any handler (:42-79 at v5.0.0, :42-62 at v4.7.7). The entry gains
@@ -38,10 +40,28 @@
 
 include JsonLdHelper
 
+# The error the service's compaction or limits check raises, which its own rescue then reads the body as received for.
+ActivityPub::ProcessActivityService.prepend(Module.new do
+  def compact(...)
+    super
+  rescue StandardError => e
+    $compaction_error ||= e
+    raise
+  end
+
+  def check_jsonld_limits!(...)
+    super
+  rescue StandardError => e
+    $compaction_error ||= e
+    raise
+  end
+end)
+
 input = JSON.parse(File.read(ARGV.fetch(1)))
 CarriedContexts.install(input.fetch('contexts'), input.fetch('absent'))
 Expected.install(input, RELEASE)
 stage = input.fetch('stage')
+Expected.select(stage)
 failures = []
 
 entries = input.fetch('entries')
@@ -51,19 +71,9 @@ entries.each do |entry|
   row = [entry['sender'], entry['name']].compact.join(' ')
   entry['reference'] = RELEASE
 
-  begin
-    json = received
-    if json['signature'].is_a?(Hash)
-      check_jsonld_limits!(json)
-      json = compact(json)
-    end
-    check_jsonld_limits!(json)
-  rescue Mastodon::InvalidJsonLdError, JSON::LD::JsonLdError => e
-    entry['fallback'] = "#{e.class}: #{e.message}"
-  end
-
   $handed = nil
   $relayed = false
+  $compaction_error = nil
   service = ActivityPub::ProcessActivityService.new
   error = nil
   begin
@@ -74,8 +84,12 @@ entries.each do |entry|
   Expected.check(stage, row, error)
 
   read = $handed ? $handed.handed_json : service.instance_variable_get(:@json)
-  if entry.key?('fallback')
+  fallback = $compaction_error
+  if fallback.is_a?(Mastodon::InvalidJsonLdError) || fallback.is_a?(JSON::LD::JsonLdError)
+    entry['fallback'] = "#{fallback.class}: #{fallback.message}"
     failures << "#{row}: the service read a fallback otherwise" unless read == received.without('signature')
+  elsif fallback
+    failures << "#{row}: the compaction raised #{fallback.class}: #{fallback.message}"
   else
     entry['mastodon'] = read
   end

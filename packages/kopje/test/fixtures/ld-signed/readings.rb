@@ -8,11 +8,12 @@
 # carried-contexts.rb), so it runs with no network. Writes { reference, readings }, one letter per body in order: `c`
 # compacted, `k` compacted and then refused by the limits (a @graph the compaction wrote: a proof kept something), `r`
 # refused by JSON::LD (Mastodon reads both of those as received, without the signature), `e` an error Mastodon's job
-# raises (a type array json-ld cannot sort: it applies nothing). Each error is held to expected-errors.json by the
-# body's name (expectations.rb), and a mismatch, or a context asked for that the input does not carry, makes the run
-# write nothing and exit 1. With `sensitive`, also { sensitive }, one letter per body: `t` where the status Mastodon
-# creates from the object it reads is sensitive (Create#process_status, create.rb:115: the object's `sensitive` or
-# false, as its boolean column casts it), `f` where not. Run as each generator says.
+# raises (a type array json-ld cannot sort: it applies nothing), each only from the step that gives it (the limits, the
+# compaction). Each error is held to expected-errors.json by the body's name (expectations.rb), and a mismatch, an
+# error from another step, or a context asked for that the input does not carry, makes the run write nothing and exit
+# 1. With `sensitive`, also { sensitive }, one letter per body: `t` where the status Mastodon creates from the object
+# it reads is sensitive (Create#process_status, create.rb:115: the object's `sensitive` or false, as its boolean column
+# casts it), `f` where not. Run as each generator says.
 
 require 'bundler/setup'
 require 'json'
@@ -46,27 +47,46 @@ PATCHES = JsonLdHelper.method_defined?(:patch_for_forwarding!)
 class Reader
   include JsonLdHelper
 
-  # The reading's letter, the body Mastodon reads, and the error its job raises.
+  # The reading's letter, the body Mastodon reads, and the error its job raises. The service's rescues cover its
+  # limits checks and its compaction only (process_activity_service.rb:23-38): the patch and safe_for_forwarding?
+  # (4.7) run after them, so that an error there raises out of the run.
   def reading(received)
-    check_jsonld_limits!(received)
-    json = compact(received)
-    check_jsonld_limits!(json)
-    if PATCHES && json['signature'].present?
+    letter, json, error = compaction(received)
+    if letter == 'c' && PATCHES && json['signature'].present?
       patch_for_forwarding!(received, json)
       json.delete('signature') unless safe_for_forwarding?(received, json)
     end
+    [letter, json, error]
+  end
+
+  # Each outcome only from the phase that gives it: `k` from the limits (Mastodon::InvalidJsonLdError), `r` from the
+  # compaction (JSON::LD::JsonLdError), `e` from the compaction (another error json-ld raises); any other raises out.
+  def compaction(received)
+    phase = :limits
+    check_jsonld_limits!(received)
+    phase = :compaction
+    json = compact(received)
+    phase = :limits
+    check_jsonld_limits!(json)
     ['c', json, nil]
   rescue Mastodon::InvalidJsonLdError
+    raise unless phase == :limits
+
     ['k', received.without('signature'), nil]
   rescue JSON::LD::JsonLdError
+    raise unless phase == :compaction
+
     ['r', received.without('signature'), nil]
   rescue StandardError => e
+    raise unless phase == :compaction
+
     ['e', nil, e]
   end
 end
 
 reader = Reader.new
 names = input.fetch('names')
+Expected.select(STAGE)
 readings = input['bodies'].each_with_index.map do |body, at|
   letter, json, error = reader.reading(body)
   Expected.check(STAGE, names.fetch(at), error)
