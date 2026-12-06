@@ -5,8 +5,7 @@ import { limitParam, readParams } from "../src/mastodon/params";
 import { bearer, setSetting, userToken } from "./api-helpers";
 import { community, post, remoteAccount } from "./status-helpers";
 
-// The paging parameters of Mastodon API lists as Kopje reads them (#1734, #1759): `limit` sent without a value, and
-// the cursors (docs/mastodon-deviations.md, "Request parameters").
+// The paging parameters of Mastodon API lists (docs/mastodon-deviations.md, "Request parameters").
 
 async function page(
   h: { request: (path: string, init?: RequestInit) => Promise<Response> },
@@ -106,8 +105,6 @@ describe("Link after a limit sent without a value", () => {
 });
 
 describe("cursors", () => {
-  // pagination.ts's CURSOR: `max_id`, `since_id` and `min_id` are each the last value sent, read only as 1 to 19
-  // decimal digits; anything else is absent, and a 19-digit value past a signed 64-bit integer is a cursor like any.
   it("reads 1 to 19 decimal digits as a cursor and anything else as absent", async () => {
     const h = await community(["alice"]);
     const { alice } = h.users;
@@ -130,16 +127,13 @@ describe("cursors", () => {
         expect((await statuses(query)).ids, query).toEqual(all);
       }
     }
-    // Past 2^63 - 1 and still 19 digits: a cursor, with no range refusal of its own.
     expect((await statuses("max_id=9999999999999999999")).ids).toEqual(all);
     expect((await statuses("since_id=9999999999999999999")).ids).toEqual([]);
-    // The Link continues from the page, replacing a cursor that was not read.
     const { link } = await statuses(`max_id=${c}abc&limit=2`);
     expect(link).toContain(`max_id=${b}>; rel="next"`);
     expect(link).not.toContain("abc");
   });
 
-  // The admin lists read their cursors by the same rule.
   it("reads an admin list's cursors by the same rule", async () => {
     const h = await community(["owner"]);
     await setSetting(h.store, "admin_email", "owner@example.com");
