@@ -9,14 +9,10 @@ import { deferred } from "./helpers";
 import { TestCodec } from "./media-helpers";
 import { type AvWorld, avWorld, clock } from "./media-processing-helpers";
 
-// The upload route's world (mastodon/media-av.ts, #1828 PR4-4): avWorld with the processor bound (a client recording
-// each `run`), MEDIA_UPLOAD_MONTHLY_JOBS set, the route's waits held by RouteTimers, and Store calls the test may hold
-// or drop by name. The Store's clock is Date (clock()); the route's is Date plus `skew`.
+// The upload route's world (mastodon/media-av.ts): the Store's clock is Date (clock()); the route's is Date plus `skew`.
 
 export type Run = { id: string; token: string; teardownId: string };
 
-// The route's waits (deps.wait), each due at the route's time it was asked at plus its duration, resolved only when the
-// test moves the clocks past it (advance).
 export class RouteTimers {
   readonly #waits: { at: number; resolve: () => void }[] = [];
   readonly #listeners: ((ms: number) => void)[] = [];
@@ -38,7 +34,6 @@ export class RouteTimers {
       }
     });
 
-  // Resolves when the route next asks for a wait of exactly `ms` (the v1 poll's V1_POLL_MS).
   async waitFor(ms: number): Promise<void> {
     for (;;) {
       const asked = await new Promise<number>((resolve) => this.#listeners.push(resolve));
@@ -48,12 +43,10 @@ export class RouteTimers {
     }
   }
 
-  // The due times of the waits not yet fired, on the route's clock.
   get pending(): number[] {
     return this.#waits.map((w) => w.at).toSorted((a, b) => a - b);
   }
 
-  // Fires the waits due at the route's time now.
   fire(): void {
     const now = this.now();
     for (let i = this.#waits.length - 1; i >= 0; i--) {
@@ -66,7 +59,6 @@ export class RouteTimers {
   }
 }
 
-// The Store calls of the upload route a test may gate.
 const GATED = new Set([
   "reserveMedia",
   "takeAvSlot",
@@ -84,8 +76,6 @@ const GATED = new Set([
   "expiredMedia",
 ]);
 
-// A Store whose calls by name can be held (each call awaits the test's release, before or after the Store answers) or
-// have their reply dropped (the Store commits, the caller gets an error) or fail before the Store is called.
 export class StoreGate {
   readonly holds = new Map<
     string,
@@ -101,15 +91,12 @@ export class StoreGate {
   readonly calls: string[] = [];
   readonly #reached = new Map<string, PromiseWithResolvers<void>>();
 
-  // Holds a call of `name` (the next, or the one after `skip` more) before the Store runs it (`before`) or after it
-  // answered (`after`).
   hold(name: string, at: "before" | "after" = "before", skip = 0): PromiseWithResolvers<void> {
     const gate = deferred();
     this.holds.set(name, { ...this.holds.get(name), [at]: gate, skip });
     return gate;
   }
 
-  // Resolves when a call of `name` reaches its gate.
   reached(name: string): Promise<void> {
     const reached = this.#reached.get(name) ?? deferred();
     this.#reached.set(name, reached);
@@ -176,9 +163,7 @@ export type RouteWorld = AvWorld & {
   timers: RouteTimers;
   gate: StoreGate;
   codec: TestCodec;
-  // The route's clock less the Store's.
   skew: { ms: number };
-  // Moves the Store's clock to `at` (the route's to `at` + skew) and fires the route's waits due then.
   advance(at: number): Promise<void>;
 };
 
@@ -225,13 +210,10 @@ export async function routeWorld(
   return { ...w, runs, timers, gate, codec, skew, advance };
 }
 
-// ---- Bodies
-
 export type Part = { name: string; data: Uint8Array | string; filename?: string; type?: string };
 
 const BOUNDARY = "kopje-route-boundary";
 
-// A multipart body of `parts` in order, as a browser sends one.
 export function multipartBody(parts: readonly Part[]): { body: Uint8Array; contentType: string } {
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
@@ -256,7 +238,6 @@ export function mp4(size = 4096): Uint8Array {
   return bytes;
 }
 
-// An MP3 (ID3) of `size` bytes: audio.
 export function mp3(size = 4096): Uint8Array {
   const bytes = new Uint8Array(size).fill(5);
   bytes.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
@@ -267,8 +248,6 @@ export function videoPart(data: Uint8Array = mp4()): Part {
   return { name: "file", data, filename: "clip.mp4", type: "video/mp4" };
 }
 
-// A body sent in chunks of `chunk` bytes, which stops after `holdAt` bytes until `release` (or never ends: `open`),
-// counting what was pulled.
 export class SlowBody {
   pulled = 0;
   readonly #bytes: Uint8Array;
@@ -316,7 +295,6 @@ export class SlowBody {
   }
 }
 
-// POST /api/{version}/media as alice (or `who`) with `body` (bytes or a stream).
 export function postMedia(
   w: RouteWorld,
   body: { body: Uint8Array | ReadableStream<Uint8Array>; contentType: string },
@@ -334,15 +312,13 @@ export async function answerOf<T = unknown>(response: Response): Promise<{ statu
   return { status: response.status, body: await response.json<T>() };
 }
 
-// The staged input of upload `id`, or null.
 export async function input(id: string): Promise<Uint8Array | null> {
   const object = await env.MEDIA.get(incomingKey(id));
   return object === null ? null : new Uint8Array(await object.arrayBuffer());
 }
 
-// Deletes every staged input in the media bucket. The bucket is emptied once a suite (test/storage-setup.ts), and every
-// world allocates its ids at T0 (avWorld), so a test's id can equal one an earlier test of the suite staged under
-// (#1883): a suite that reads `input` of its own ids empties them before each test.
+// The bucket is emptied once a suite and every world allocates its ids at T0, so a test's id can equal one an
+// earlier test staged under: a suite that reads `input` of its own ids empties them before each test.
 export async function emptyIncoming(): Promise<void> {
   let cursor: string | undefined;
   do {
@@ -354,7 +330,6 @@ export async function emptyIncoming(): Promise<void> {
   } while (cursor !== undefined);
 }
 
-// The id of `who`'s latest reservation.
 export async function lastUpload(w: RouteWorld, who: "alice" | "bob" = "alice"): Promise<string> {
   const [row] = await sql<{ id: string }>(
     w.store,
@@ -440,8 +415,6 @@ export function hookedBucket(hooks: BucketHooks): {
   return { bucket, counts, partReached: partReached.promise };
 }
 
-// POST like postMedia, also giving the response as it is sent (before the background work it leaves settles) and the
-// number of waitUntil registrations made so far.
 export function postWatched(
   w: RouteWorld,
   body: { body: Uint8Array | ReadableStream<Uint8Array>; contentType: string },

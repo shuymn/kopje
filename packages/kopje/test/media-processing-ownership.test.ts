@@ -22,10 +22,7 @@ import {
   queue,
 } from "./media-processing-helpers";
 
-// Table 1.1 of the PR4 plan, the Store's side: who may clean up or free each resource in each phase. Only S2's
-// `released` and S3's `refused_cleanup_yours` hand the route its input, and only for the staging row of that
-// staged_at; a processing slot goes only by S8 with its teardown_id (after completion, a purge, a start whose reply was
-// lost) or by time past its bound; the teardown_id authorizes S8 alone.
+// Who may clean up or free each media processing resource in each phase, the Store's side.
 
 afterEach(() => {
   vi.useRealTimers();
