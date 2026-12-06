@@ -64,8 +64,8 @@ Some things cannot be done from the wizard. Do these in the Cloudflare dashboard
    `MEDIA_UPLOAD_MONTHLY_JOBS` (a plain-text variable, default 0) is how many media processor jobs uploads may start
    each UTC month. Above 0, with the processor's block and a passed probe, the instance takes video and audio uploads,
    each spending one job when it is queued ([media-processor.md](media-processor.md), "Uploads", which gives what a job
-   costs); `kopje-admin media-rebuild` spends one, and three Images transformations, for each still of a restored
-   video. At 0, or without the processor's block, video and audio uploads are refused and a rebuilt video shows the
+   costs); `kopje-admin media-rebuild` spends one, and three Images transformations of `IMAGES_MONTHLY_TRANSFORMS`, for
+   each still of a restored video. At 0, or without the processor's block, video and audio uploads are refused and a rebuilt video shows the
    plain poster instead ([backup.md](backup.md), "Restore").
 
    `MEDIA_STILL_MONTHLY_JOBS` (a plain-text variable, default 0) is how many still frames of cached remote videos the
