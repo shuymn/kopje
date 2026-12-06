@@ -14,9 +14,7 @@ import { type MaintenanceReason, toStoreUnavailable } from "../src/platform/stor
 import type { OperationKind, SchemaState, StoreKernel, StoreOperation } from "../src/platform/store-kernel";
 import fixture from "./fixtures/upgrade-phases.json";
 
-// What the Store admits in each state its health reports, as test/fixtures/upgrade-phases.json states it (docs/upgrade.md,
-// "What the Store serves in each state"), and how a test observes a kernel against it: test/upgrade-phases.test.ts and
-// test/upgrade-steps.test.ts.
+// What the Store admits in each state, as test/fixtures/upgrade-phases.json states it (docs/upgrade.md).
 
 export type Status = SchemaState["status"];
 export type Key = { schema: Status; hold: MaintenanceReason | null; upgrading: boolean };
@@ -36,7 +34,6 @@ export const EXAMPLES = FIXTURE.examples;
 
 export const keyOf = ({ schema, hold, upgrading }: Key): Key => ({ schema, hold, upgrading });
 
-// What the one rule a state matches says the Store admits in it.
 export function ruled(key: Key): { refusals: Refusals; readonly: boolean } {
   const matched = RULES.filter(
     (r) =>
@@ -70,8 +67,6 @@ const OPERATIONS: Record<OperationKind, StoreOperation<void, unknown>> = {
 };
 const KINDS = Object.keys(OPERATIONS) as OperationKind[];
 
-// The reason the kernel refuses an operation of this kind from a caller of its own build, or null once the operation
-// ran: the read answered the count, and a write left its row. A refused operation leaves none.
 async function admission(k: StoreKernel, sql: SqlStorage, kind: OperationKind): Promise<MaintenanceReason | null> {
   const before = sql.exec<{ n: number }>("SELECT count(*) AS n FROM instance_settings").one().n;
   const after = () => sql.exec<{ n: number }>("SELECT count(*) AS n FROM instance_settings").one().n;
@@ -90,7 +85,6 @@ async function admission(k: StoreKernel, sql: SqlStorage, kind: OperationKind): 
   }
 }
 
-// What a kernel reports in health, and what it admits.
 export async function observe(
   k: StoreKernel,
   sql: SqlStorage,
@@ -106,7 +100,6 @@ export async function observe(
   };
 }
 
-// A stand-in for the Store's state whose storage has the members `overrides` gives, and the platform's otherwise.
 export function overriding(state: DurableObjectState, overrides: Record<string, unknown>): DurableObjectState {
   const storage = new Proxy(state.storage, {
     get: (target, key) => (typeof key === "string" && key in overrides ? overrides[key] : member(target, key)),
@@ -127,8 +120,6 @@ const ALARM_SHIFT_MS = 3_600_000;
 
 export type AlarmWrite = { set: number } | "delete";
 
-// The alarm members of `storage` that record every write (the time asked for, or a deletion) and set the real slot
-// ALARM_SHIFT_MS later; reading the slot gives the time asked for.
 function shiftedAlarms(storage: DurableObjectStorage, writes: AlarmWrite[]) {
   const set = storage.setAlarm.bind(storage);
   const remove = storage.deleteAlarm.bind(storage);
@@ -149,14 +140,11 @@ function shiftedAlarms(storage: DurableObjectStorage, writes: AlarmWrite[]) {
   };
 }
 
-// A stand-in for the Store's state whose alarm writes are recorded and shifted (shiftedAlarms).
 export function alarmRecorder(state: DurableObjectState): { state: DurableObjectState; writes: AlarmWrite[] } {
   const writes: AlarmWrite[] = [];
   return { writes, state: overriding(state, shiftedAlarms(state.storage, writes)) };
 }
 
-// Records the alarm writes of the Store object itself (its own kernel's, the alarm handler's, and those of every kernel a
-// test makes over its state) as alarmRecorder does, until the object restarts.
 export async function recordStoreAlarms(store: StoreStub): Promise<AlarmWrite[]> {
   const writes: AlarmWrite[] = [];
   await runInDurableObject(store, (_instance, state) => {

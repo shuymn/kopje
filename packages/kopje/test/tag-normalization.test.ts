@@ -42,8 +42,7 @@ describe("normalizeTag", () => {
   });
 });
 
-// Names whose single pass is no fixed point (#1257): a character dropped, or marks sorted, leave two that compose. Each
-// with the key normalizeTag gives it.
+// Names whose single pass is no fixed point: a character dropped, or marks sorted, leave two that compose.
 const FIXED_POINTS: [string, string][] = [
   ["\u1100\u0301\u1161", "\uAC00"],
   ["\u1100-\u1161-\u11A8", "\uAC01"],
@@ -58,10 +57,7 @@ const FIXED_POINTS: [string, string][] = [
   [`${"a".repeat(255)}\u1100\u0301\u1161`, `${"a".repeat(255)}\uAC00`],
 ];
 
-// Characters NFC composes or reorders after a pass drops what stood between them, separators a pass drops, and
-// capitals: Hangul jamo; Greek vowels and the marks they take with U+0345; alef, waw, yeh and heh with U+0653 to
-// U+0655; Indic and Myanmar vowels of two parts; Alphabetic marks with a class (Hebrew points, Arabic harakat, Thai,
-// Tibetan and Telugu vowel signs); -, space, U+0301, U+0F39 and U+200D; capitals.
+// Characters NFC composes or reorders after a pass drops what stood between them, separators a pass drops, capitals.
 const TARGETED = [
   ...range(0x1100, 0x1112),
   ...range(0x1161, 0x1175),
@@ -197,7 +193,6 @@ describe("one hashtag for the spellings Mastodon takes as one", () => {
     expect(await followed.json()).toMatchObject({ name: "cafe", following: true });
     const status = await post(h, bob, { status: "open late #cafe" });
     expect(await ids(h, "/api/v1/timelines/home", alice.token)).toEqual([status.id]);
-    // Following another spelling changes nothing.
     expect((await act(h, alice, "/api/v1/tags/CAFE/follow")).status).toBe(200);
     expect(await sql(h.store, "SELECT name FROM tag_follows")).toEqual([{ name: "cafe" }]);
   });

@@ -172,7 +172,7 @@ describe("suggestions read their windows as ranges (RES-7)", () => {
     await sql(fresh, "ANALYZE");
     expectRanges((await plan(fresh)).plan);
     expectCandidateByKey((await plan(fresh)).plan);
-    // Statistics of a small Store, then one source grows to 100,001 follows: at most three rows an edge, whatever its size.
+    // Statistics of a small Store, then one source grows to 100,001 follows: three rows an edge at most.
     const stale = await store(graph(0, 3, 5));
     await sql(stale, "ANALYZE");
     expect((await sql(stale, "SELECT stat FROM sqlite_stat1 WHERE idx = 'follows_following'")).length).toBe(1);

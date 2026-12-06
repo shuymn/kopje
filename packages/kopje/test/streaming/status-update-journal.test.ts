@@ -349,7 +349,7 @@ describe("journalStatusUpdate", () => {
   });
 });
 
-// Only a row past the head read before the write, the journal's newest `edit` of that status, is rewritten; one at most.
+// Only a row past the head read before the write (the journal's newest `edit` of the status) is rewritten.
 describe("quietJournaledEdit", () => {
   it("rewrites only the newest row past the head, an edit of the status, and never an older one", async () => {
     const h = await community(["alice"]);
