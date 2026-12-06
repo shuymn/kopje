@@ -9,6 +9,7 @@ import { guardFixtures, inventoryDiff, ownerOf, parse, sources, walk, type Sourc
 // local account, or a status in the same function that calls allocateLocalId; such a writer then needs a witness of
 // its own. A status insert whose local id comes from another function (a caller, or around a savepoint callback) is
 // not seen.
+// Registration witnesses: test/setup.test.ts (SETUP-3) and test/account-invitations.test.ts.
 
 const SOURCES = sources("src");
 

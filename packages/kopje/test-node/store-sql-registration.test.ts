@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { storeSqlRegistration } from "../lint/store-sql-registration.js";
 import { lintProbe } from "./lint-probe.js";
 
+// VIS-33: lint/store-sql-registration.js.
 RuleTester.describe = describe;
 RuleTester.it = it;
 
