@@ -5,6 +5,7 @@ import { selectSql } from "../src/db/columns";
 import { Db, RowMeter } from "../src/db/sql";
 import { type Account, credentialAccount, presentAccountById } from "../src/domain/accounts";
 import { adminAccountIdOnce, LOCAL_EMAIL_COLUMNS } from "../src/domain/admin-authority";
+import { insertLocalAccount } from "../src/domain/setup";
 import { suspendLocal, unsuspendLocal } from "../src/domain/suspension";
 import { ACTOR_URI_LIMIT } from "../src/platform/identity-bounds";
 import { seedAccount, setSetting, sql } from "./api-helpers";
@@ -146,5 +147,25 @@ describe("the Owner role within one operation", () => {
       whileSuspended: [],
       after: OWNER,
     });
+  });
+
+  it("VIS-29: is the new account after an account with the admin email is created, in the same operation", async () => {
+    const { h } = await fixture();
+    await setSetting(h.store, "admin_email", "owner@example.com");
+    const result = await runInDurableObject(h.store, (_instance, state) =>
+      state.storage.transactionSync(() => {
+        const db = new Db(state.storage.sql);
+        const warm = adminAccountIdOnce(db);
+        const id = insertLocalAccount(db, {
+          domain: "kopje.test",
+          username: "owner",
+          email: "owner@example.com",
+          key: { privkey: new Uint8Array([1]), salt: new Uint8Array([2]), pubkey: "k" },
+          now: NOW,
+        });
+        return { warm, id, owner: adminAccountIdOnce(db) };
+      }),
+    );
+    expect(result).toEqual({ warm: null, id: expect.any(String), owner: result.id });
   });
 });

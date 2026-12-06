@@ -144,4 +144,30 @@ describe("a local attachment's Document (P16, #1565)", () => {
       expect.objectContaining({ width: 640, height: 360, duration: "PT2.5S" }),
     ]);
   });
+
+  it("publishes no attachment whose stored URL is not http(s) (HTML-3)", async () => {
+    const w = await avWorld();
+    await remoteFollows(w.store, await remoteAccount(w.store, "fan"), w.h.users.alice.id);
+    const shown = await imageUpload(w);
+    const legacy = await imageUpload(w);
+    await sql(w.store, "UPDATE media_attachments SET url = 'javascript:alert(1)' WHERE id = ?", legacy);
+    clock(T0 + 5 * SECOND);
+    const posted = await postAs(w, { status: "two pictures", media_ids: [shown, legacy] });
+    expect(posted.status).toBe(200);
+    const media = (posted.body as { media_attachments: { id: string; url: string | null }[] }).media_attachments;
+    expect(media.map((m) => [m.id, m.url])).toEqual([
+      [shown, `https://kopje.test/media/${shown}.png`],
+      [legacy, null],
+    ]);
+    expect(JSON.stringify(posted.body)).not.toContain("javascript:");
+    const expected = [
+      { type: "Document", mediaType: "image/png", url: `https://kopje.test/media/${shown}.png`, name: null },
+    ];
+    const [create] = await outbound(w.store);
+    expect((create!.activity.object as { attachment: unknown[] }).attachment).toEqual(expected);
+    const { uri } = posted.body as { uri: string };
+    const response = await w.h.request(new URL(uri).pathname, { headers: { accept: "application/activity+json" } });
+    expect(response.status).toBe(200);
+    expect((await response.json<{ attachment: unknown[] }>()).attachment).toEqual(expected);
+  });
 });

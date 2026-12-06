@@ -30,7 +30,7 @@ import { LOCAL, mastodonActor, RemoteWeb, signedInit } from "./inbox-helpers";
 const DOMAIN = "social.example";
 const NOTE = "https://remote.example/notes/1";
 
-async function setup(contentType = "application/activity+json", refuseCavage?: number) {
+async function setup(contentType = "application/activity+json", refuseCavage?: number, now = () => NOW) {
   const store = await migratedStore();
   await setDomain(store, DOMAIN);
   await seedLocalAccount(store, DOMAIN, { id: "111111111111111111", username: "Alice" });
@@ -50,7 +50,7 @@ async function setup(contentType = "application/activity+json", refuseCavage?: n
       build: BUILD,
       store: () => store,
       kek: LEGACY.kek,
-      now: () => NOW,
+      now,
       keygen: fixtureKeyGen,
       loader: { fetch, checkHost: () => Promise.resolve() },
     },
@@ -100,6 +100,30 @@ describe("signed fetches", () => {
         ["_fedify", "signedRemoteDocument", "v3", "https://social.example/ap/users/Alice#main-key", NOTE],
       ]),
     );
+  });
+
+  it("NET-4: caches a signed document for Fedify kvCache's default 5 minutes", async () => {
+    const clock = { now: NOW };
+    const { store, requests, ctx } = await setup(undefined, undefined, () => clock.now);
+    const alice = await ctx.getDocumentLoader({ identifier: "Alice" });
+    await alice(NOTE);
+    const key = JSON.stringify([
+      "_fedify",
+      "signedRemoteDocument",
+      "v3",
+      "https://social.example/ap/users/Alice#main-key",
+      NOTE,
+    ]);
+    expect(await sql<{ expires_at: number }>(store, "SELECT expires_at FROM fedify_kv WHERE key = ?", key)).toEqual([
+      { expires_at: NOW + 300_000 },
+    ]);
+
+    clock.now = NOW + 300_000 - 1;
+    await alice(NOTE);
+    expect(requests).toHaveLength(1);
+    clock.now = NOW + 300_000;
+    await alice(NOTE);
+    expect(requests).toHaveLength(2);
   });
 
   it("has key pairs for local actors and the instance actor only", async () => {

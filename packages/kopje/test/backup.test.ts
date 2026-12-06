@@ -468,6 +468,35 @@ describe("backup run", () => {
     expect(next.index[0]!.key).toBe(index[0]!.key);
   });
 
+  it("keeps the run state's record the same size however many originals a run copies", async () => {
+    // The largest 'backup' row in UTF-8 bytes across a run's saves, and the originals it copied.
+    async function largestRecord(originals: number): Promise<{ bytes: number; copied: number }> {
+      const h = await harness();
+      for (let n = 0; n < originals; n++) {
+        await addMedia(h.store, snowflake(NOW - 2 * DAY, n), new Uint8Array([n % 256]));
+      }
+      let bytes = 0;
+      const store = wrapStore(h.store, async (name, call) => {
+        const result = await call();
+        if (name === "backupSave") {
+          const [row] = await sql<{ bytes: number }>(
+            h.store,
+            "SELECT length(CAST(value AS BLOB)) AS bytes FROM kopje_state WHERE name = 'backup'",
+          );
+          bytes = Math.max(bytes, row!.bytes);
+        }
+        return result;
+      });
+      expect(await h.run({ store: () => store })).toBe("done");
+      return { bytes, copied: (await backupState(h.store)).lastSuccess!.coverage.copied };
+    }
+    const few = await largestRecord(2);
+    const many = await largestRecord(200);
+    expect([few.copied, many.copied]).toEqual([2, 200]);
+    expect(Math.abs(many.bytes - few.bytes)).toBeLessThan(64);
+    expect(many.bytes).toBeLessThan(32 * 1024);
+  }, 30_000);
+
   it("waits for BACKUP_HOUR_UTC, and never reuses a day that already has a backup when the clock goes back", async () => {
     const h = await harness({ env: backupEnv({ BACKUP_HOUR_UTC: "4" }) });
     expect(await h.run()).toBe("not-due");

@@ -85,6 +85,27 @@ describe("admin authentication", () => {
     expect(team.fetch).toHaveBeenCalledOnce();
   });
 
+  it("WEB-3: sends /admin no CORS headers for a foreign Origin, on a request or a preflight", async () => {
+    const { request, as } = adminHarness(await configuredStore(), team);
+    const origin = { origin: "https://evil.test" };
+    const corsHeaders = (response: Response) =>
+      [...response.headers.keys()].filter((name) => name.startsWith("access-control-"));
+    expect(corsHeaders(await request("/api/v1/instance", { headers: origin }))).toContain(
+      "access-control-allow-origin",
+    );
+    const allowed = await as(adminClaims(), "/admin/version", { headers: origin });
+    expect(allowed.status).toBe(200);
+    expect(corsHeaders(allowed)).toEqual([]);
+    const refused = await request("/admin/version", { headers: origin });
+    expect(refused.status).toBe(401);
+    expect(corsHeaders(refused)).toEqual([]);
+    const preflight = await request("/admin/maintenance", {
+      method: "OPTIONS",
+      headers: { ...origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+    });
+    expect(corsHeaders(preflight)).toEqual([]);
+  });
+
   it("shares the team domain setting with /oauth/authorize", () => {
     expect(ACCESS_SETTINGS.teamDomain).toBe(ACCESS_TEAM_DOMAIN);
   });

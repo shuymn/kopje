@@ -194,6 +194,35 @@ describe("the round, its calls and budgets", () => {
     await w.exact();
   }, 60_000);
 
+  it("claims nothing in a new round while a put a previous round gave up still runs", async () => {
+    const w = await mediaWorld();
+    const first = await w.remote();
+    const gate = deferred();
+    const { bucket, puts } = heldBucket(async () => {
+      if (puts.length === 1) {
+        w.clock.now += PUT_MS + 1;
+        await gate.promise;
+      }
+    });
+    w.serve(first.avatar!, PNG);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await w.round({ bucket: () => bucket })).toMatchObject({ claimed: 1, failed: 1 });
+      expect(outstandingRemoteMediaCalls()).toBeGreaterThan(0);
+
+      const second = await w.remote();
+      w.serve(second.avatar!, PNG);
+      expect(await w.round({ bucket: () => bucket })).toMatchObject({ claimed: 0, stopped: true });
+      expect(w.requests).not.toContain(`GET ${second.avatar}`);
+      expect(puts).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+      gate.resolve();
+      await settle(() => outstandingRemoteMediaCalls() === 0);
+    }
+    await w.exact();
+  }, 60_000);
+
   it("starts no operation whose budget does not fit what is left of its allocation", () => {
     const start = 1_000_000;
     const end = start + MAINTENANCE_MS;

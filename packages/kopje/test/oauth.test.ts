@@ -771,6 +771,58 @@ describe("Access assertion", () => {
     const { response } = await attempt({}, undefined, false);
     expect(response.status).toBe(403);
   });
+
+  // DATA-5: Access failures log only jose's error code.
+  it("logs a refused assertion by its kind only, never a claim value", async () => {
+    const marked = { email: "kopje-marker@x.test", sub: "kopje-marker-sub", common_name: "kopje-marker-cn" };
+    const refusals: { claims: Record<string, unknown>; key?: (team: AccessTeam) => JsonWebKey; header?: false }[] = [
+      { claims: { ...marked, aud: ["kopje-marker-aud"] } },
+      { claims: { ...marked, iss: "https://kopje-marker.cloudflareaccess.com" } },
+      { claims: { ...marked, exp: Math.floor(NOW / 1000) - 3600 } },
+      { claims: { ...marked, exp: undefined } },
+      { claims: { ...marked, nbf: Math.floor(NOW / 1000) + 3600 } },
+      { claims: { ...marked, email: undefined } },
+      { claims: marked, key: (team) => team.otherKey },
+      { claims: marked, header: false },
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const { claims, key, header } of refusals) {
+        warn.mockClear();
+        const { response } = await attempt(claims, key, header ?? true);
+        expect(response.status).toBe(403);
+        expect(await response.text()).not.toContain("kopje-marker");
+        expect(warn).toHaveBeenCalledOnce();
+        const [entry] = warn.mock.calls[0] as [{ event: string; reason: string }];
+        expect(Object.keys(entry).toSorted()).toEqual(["event", "reason"]);
+        expect(entry.event).toBe("kopje.authorize.access-denied");
+        expect(entry.reason).toMatch(/^(ERR_[A-Z_]+|unavailable|missing assertion|no email)$/);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("kopje-marker");
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // DATA-5: a failure that is not jose's logs no message either.
+  it("logs a key fetch that fails outside jose as unavailable, without its message", async () => {
+    const h = await withAlice();
+    const app = await registerApp(h);
+    h.team.fetch.mockImplementation(() => Promise.reject(new Error("kopje-marker-net")));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await consentPage(h, app);
+      expect(response.status).toBe(403);
+      expect(h.team.fetch).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledOnce();
+      const [entry] = warn.mock.calls[0] as [{ event: string; reason: string }];
+      expect(entry.reason).toBe("unavailable");
+      expect(entry).toEqual({ event: "kopje.authorize.access-denied", reason: "unavailable" });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("kopje-marker");
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe("PKCE", () => {
