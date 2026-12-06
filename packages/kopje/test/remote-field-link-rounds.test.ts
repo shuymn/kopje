@@ -27,9 +27,7 @@ import { BUILD, deferred } from "./helpers";
 import { actorDefaults, confirmedAs } from "./inbox-helpers";
 import { plannedRun, scansOf, staleStatistics } from "./read-helpers";
 
-// The verification half of remote field links (domain/remote-field-links.ts) in the shared field-links round
-// (domain/field-links.ts, federation/field-links.ts): claimed after local accounts, fenced by the row's generation and
-// availability, expired after a day.
+// The verification half of remote field links (domain/remote-field-links.ts) in the shared field-links round.
 
 const ORIGIN = "https://kopje.test";
 const URI = "https://remote.example/users/a";
@@ -125,8 +123,6 @@ async function world() {
 
 type World = Awaited<ReturnType<typeof world>>;
 
-// `n` remote accounts with one row each, armed at `armedAt` and due at `due`, with `extra` columns set by SQL (a
-// fixture: imported or long-lived rows).
 async function seedRows(w: World, n: number, armedAt: number, due: number, extra = "") {
   await sql(
     w.h.store,
@@ -265,14 +261,12 @@ describe("remote field verification fences", () => {
     });
     await w.put(actor([A, B]));
     const running = w.round();
-    // A's negative record has committed once B's GET is reached.
     await reached.promise;
     w.clock.t += 1000;
     await w.put(actor([A, B]));
     gate.resolve();
     expect(await running).toMatchObject({ claimed: true, verified: 0, unchecked: 0, finished: true });
     expect(await w.row()).toMatchObject({ due_at: null, checked_at: NOW + 1000 });
-    // Not retried before a day has passed since the last negative check, at a store or a round.
     w.clock.t = NOW + REMOTE_LINK_RECHECK_MS - 1;
     await w.put(actor([A, B]));
     expect(await w.row()).toMatchObject({ due_at: null });
@@ -328,7 +322,6 @@ describe("remote field verification bounds", () => {
 
   it("expires rows whose hold is NULL, and keeps an expired due row with an open hold and its claim", async () => {
     const w = await world();
-    // 500 oldest rows with an attempt and no hold (trigger-valid), then one more expired row.
     await seedRows(
       w,
       REMOTE_LINK_EXPIRE_BATCH + 1,
@@ -343,7 +336,6 @@ describe("remote field verification bounds", () => {
     expect(await w.op(claimFieldLinks, { now: w.clock.t })).toMatchObject({ expired: REMOTE_LINK_EXPIRE_BATCH });
     expect(await w.op(claimFieldLinks, { now: w.clock.t })).toMatchObject({ expired: 1 });
     expect(await armed(w)).toBe(0);
-    // An expired, due row whose claim is open: kept by the batch, rescheduled to its hold's end by the walk.
     await w.put(actor([A]));
     await sql(
       w.h.store,
@@ -361,7 +353,6 @@ describe("remote field verification bounds", () => {
     for (let i = 0; i < FIELD_LINK_CLAIM_WALK + 1; i++) {
       await seedAccount(w.h.store, { username: `l${i}` });
     }
-    // 64 local rows due with nothing to verify, then a 65th claimable one; a remote row due, and an expired one.
     await sql(w.h.store, "UPDATE local_accounts SET links_due_at = ?", NOW);
     const last = (
       await sql<{ id: string }>(
@@ -389,7 +380,6 @@ describe("remote field verification bounds", () => {
   it("reads at most REMOTE_LINK_CLAIM_WALK due rows a claim, each making progress", { timeout: 60_000 }, async () => {
     const w = await world();
     await seedRows(w, REMOTE_LINK_CLAIM_WALK + 6, NOW, NOW);
-    // Nothing left to check: each row read is disarmed.
     await sql(w.h.store, `UPDATE remote_field_links SET links = '[[0,"https://a.example/",null,1]]'`);
     expect(await w.op(claimFieldLinks, { now: w.clock.t })).toEqual({ kind: "none", givenUp: 0, expired: 0 });
     expect(await armed(w)).toBe(6);
@@ -412,7 +402,6 @@ describe("remote field verification bounds", () => {
           );
           return (await plannedRun(w.h, /remote_field_links/, claimFieldLinks, { now: w.clock.t })).plans;
         },
-        // Many rows armed later and many expired ones with open holds the expiry skips.
         grow: () =>
           seedRows(
             w,
@@ -437,7 +426,6 @@ describe("remote field verification bounds", () => {
         )!;
         expect(walk.plan.join("\n")).toMatch(/remote_field_links_due/);
       }
-      // The claimed row came first in the walk, before the grown rows.
       expect(await w.row()).toMatchObject({ attempts: 1 });
     },
   );

@@ -8,8 +8,7 @@ import { create, followed, mastodonNote } from "./inbox-status-helpers";
 import { scansOf, staleStatistics } from "./read-helpers";
 import { emojiTag, mediaWorld, noteEmoji, snapshot } from "./remote-media-helpers";
 
-// The presented custom emoji over the cache (custom-emojis.ts emojiCacheOf and presentEmojis, platform/stored-bounds.ts
-// emojiCacheSql): the cached copies of a row's first entries, read with the row, and the remote URLs of the rest.
+// The presented custom emoji over the cache (custom-emojis.ts emojiCacheOf, presentEmojis).
 
 const ORIGIN = "https://kopje.test";
 
@@ -23,7 +22,6 @@ describe("the presented emoji", () => {
     const content = `<p>${names.map((name) => `:${name}:`).join(" ")}</p>`;
     const posted = mastodonNote(bob, { content, tag: tags });
     expect(await w.t.post(bob, create(bob, posted))).toBe(202);
-    // Every emoji cached but the second.
     await sql(
       w.t.store,
       `UPDATE remote_media SET token = lower(hex(randomblob(32))), ext = 'gif', still_ext = 'png', stored_at = 1,
@@ -110,7 +108,6 @@ describe("the presented emoji", () => {
     );
     const plain = presentEmojis(stored, 2_000);
     const cached = presentEmojis(stored, 2_000, cache);
-    // The local URLs are longer, so fewer entries fit the same bound.
     expect(cached.length).toBeLessThan(plain.length);
     expect(JSON.stringify(cached).length).toBeLessThanOrEqual(2_000);
     expect(JSON.stringify(presentEmojis(stored, STATUS_EMOJIS_BYTES, cache)).length).toBeLessThanOrEqual(
@@ -153,7 +150,6 @@ describe("the presented emoji", () => {
       const { before, after } = await staleStatistics(w.t, {
         capture,
         grow: () =>
-          // 20,000 emoji slots of other domains, stored.
           sql(
             w.t.store,
             `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
@@ -166,7 +162,6 @@ describe("the presented emoji", () => {
       for (const { plan, cache } of [before, after]) {
         expect(scansOf(plan, ["ce", "remote_media"]), plan.join("\n")).toEqual([]);
         expect(plan.join("\n")).toContain("remote_media_emoji");
-        // The first EMOJI_CACHE_LIMIT entries only, in snapshot order.
         expect(cache.map(([index]) => index)).toEqual(Array.from({ length: EMOJI_CACHE_LIMIT }, (_, i) => i));
       }
     },
