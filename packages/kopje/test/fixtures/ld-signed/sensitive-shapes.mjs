@@ -1,8 +1,6 @@
-// LD-signed Notes with a picture whose context defines `sensitive` otherwise than full_context (which leaves it
-// untyped), each given each shape of value: the compaction writes it under the name all the same where the definition
-// takes it, and Mastodon marks the status sensitive by what its boolean column makes of it
-// (inbox-signed-forms.test.ts). sensitive-shapes.json holds Mastodon 5.0.0's reading of each, in this order, and
-// sensitive-shapes-4.7.7.json 4.7.7's (the same command with the v4.7.7 image). To capture it, from packages/kopje:
+// LD-signed Notes whose context defines `sensitive` otherwise than full_context (inbox-signed-forms.test.ts).
+// sensitive-shapes.json holds Mastodon 5.0.0's reading of each, in this order, and sensitive-shapes-4.7.7.json 4.7.7's
+// (the same command with the v4.7.7 image). To capture it, from packages/kopje:
 //
 //   node test/fixtures/ld-signed/sensitive-shapes-in.mjs > sensitive-shapes-in.json
 //   docker run --rm --network none -v "$PWD/test/fixtures/ld-signed:/f:ro" -v "$PWD:/w" --entrypoint bundle \
@@ -14,8 +12,6 @@ const SEC = "https://w3id.org/security/v1";
 const BOB = "https://mastodon.example/users/bob";
 const XSD = "http://www.w3.org/2001/XMLSchema#";
 
-// Each definition of `sensitive` the rules (ld-signed-body.ts) admit that gives it full_context's IRI and another
-// meaning.
 const DEFINITIONS = {
   "typed @id": { "@id": "as:sensitive", "@type": "@id" },
   "typed @id, a set": { "@id": "as:sensitive", "@type": "@id", "@container": "@set" },
@@ -31,8 +27,8 @@ const DEFINITIONS = {
 /** @typedef {keyof typeof DEFINITIONS} SensitiveDefinition */
 /** @typedef {{ definition: SensitiveDefinition, value: string, name: string, given: unknown }} SensitiveShape */
 
-// A float 0, which Mastodon's boolean column takes as true and an integer 0 as false: JSON.stringify writes no float
-// 0, so the value is given as this marker and written as 0.0 in the body's text (sensitiveShapeText).
+// Mastodon's boolean column takes a float 0 as true and an integer 0 as false. JSON.stringify writes no float 0, so
+// sensitiveShapeText writes this marker as 0.0.
 const FLOAT_ZERO = "float zero, written 0.0";
 
 /** @type {[string, unknown][]} */
@@ -53,7 +49,7 @@ const VALUES = [
   ["[false, false]", [false, false]],
 ];
 
-// Every shape, as { definition, value, name, given }, in the order of sensitive-shapes.json.
+// In the order of sensitive-shapes.json.
 /** @returns {SensitiveShape[]} */
 export function sensitiveShapes() {
   return /** @type {SensitiveDefinition[]} */ (Object.keys(DEFINITIONS)).flatMap((definition) =>
@@ -66,13 +62,11 @@ export function sensitiveShapes() {
   );
 }
 
-// The body's text, as it is posted and captured.
 /** @param {SensitiveShape} shape */
 export function sensitiveShapeText(shape) {
   return JSON.stringify(shapeBody(shape)).replace(JSON.stringify(FLOAT_ZERO), "0.0");
 }
 
-// The body as its text parses (a float 0 as 0).
 /** @param {SensitiveShape} shape */
 export function sensitiveShapeBody(shape) {
   return /** @type {Record<string, unknown>} */ (JSON.parse(sensitiveShapeText(shape)));

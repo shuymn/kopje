@@ -19,8 +19,8 @@ import {
   type User,
 } from "./status-helpers";
 
-// Followed hashtags (Mastodon 4.5's TagsController#follow and #unfollow, FollowedTagsController) and what they add to
-// home (FanOutOnWriteService#deliver_to_hashtag_followers!, FeedManager#filter_from_tags?).
+// Mastodon 4.5's TagsController#follow and #unfollow, FollowedTagsController, FanOutOnWriteService
+// #deliver_to_hashtag_followers!, FeedManager#filter_from_tags?.
 
 type Tag = { name: string; url: string; history: unknown[]; following?: boolean; featuring?: boolean };
 
@@ -47,13 +47,11 @@ describe("followed hashtags", () => {
     });
     expect(tag.history).toHaveLength(7);
     expect((await getJson<Tag>(h, "/api/v1/tags/cats", alice.token)).body.following).toBe(true);
-    // Following again changes nothing.
     expect((await (await followTag(h, alice, "cats")).json<Tag>()).following).toBe(true);
     expect(await sql(h.store, "SELECT name FROM tag_follows")).toEqual([{ name: "cats" }]);
 
     const unfollowed = await act(h, alice, "/api/v1/tags/cats/unfollow");
     expect((await unfollowed.json<Tag>()).following).toBe(false);
-    // Unfollowing a hashtag not followed answers the Tag too.
     expect((await act(h, alice, "/api/v1/tags/dogs/unfollow")).status).toBe(200);
     expect(await sql(h.store, "SELECT name FROM tag_follows")).toEqual([]);
   });
@@ -162,7 +160,6 @@ describe("followed hashtags", () => {
       422,
       { error: "Validation failed: You have reached the maximum number of followed hashtags" },
     ]);
-    // One already followed still answers.
     expect((await followTag(h, alice, "t1")).status).toBe(200);
   });
 
@@ -195,20 +192,18 @@ describe("home and followed hashtags", () => {
     const privately = await post(h, bob, { status: "c #cats", visibility: "private" });
     const remote = await seedStatus(h.store, { accountId: carol, visibility: "public", tags: ["cats"] });
     const other = await post(h, bob, { status: "d #dogs", visibility: "public" });
-    // A reply to someone the viewer does not follow, which home would leave out of a followed account's statuses.
+    // Home would leave this reply out of a followed account's statuses.
     const reply = await post(h, bob, { status: "e #cats", visibility: "public", in_reply_to_id: remote });
     expect(await home(h, alice)).toEqual([]);
 
     await followTag(h, alice, "cats");
     expect(await home(h, alice)).toEqual([reply.id, remote, shown.id]);
-    // A boost of a tagged status: the original is there, the boost is not.
     await act(h, h.users.bob, `/api/v1/statuses/${shown.id}/reblog`);
     expect(await home(h, alice)).toEqual([reply.id, remote, shown.id]);
     expect(await home(h, alice)).not.toContain(unlisted.id);
     expect(await home(h, alice)).not.toContain(privately.id);
     expect(await home(h, alice)).not.toContain(other.id);
 
-    // Unfollowing takes them out of home at once.
     await act(h, alice, "/api/v1/tags/cats/unfollow");
     expect(await home(h, alice)).toEqual([]);
   });

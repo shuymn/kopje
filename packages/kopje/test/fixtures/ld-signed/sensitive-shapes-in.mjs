@@ -1,5 +1,4 @@
-// The input of readings.rb for sensitive-shapes.json: every sensitive shape's body and name, Fedify's preloaded copy of
-// each context the bodies name, the stage and expected-errors.json. Run as sensitive-shapes.mjs says.
+// The input of readings.rb for sensitive-shapes.json. Run as sensitive-shapes.mjs says.
 
 import { preloadedContexts } from "@fedify/fedify";
 
