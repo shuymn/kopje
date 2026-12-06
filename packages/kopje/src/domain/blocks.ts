@@ -25,27 +25,23 @@ import { retractFollow } from "./retractions";
 import { type EndedFollow, unfollowRemote } from "./unfollow";
 import { edgeRangeSql } from "./windows";
 
-// Blocks, mutes and domain blocks of local users (Mastodon 4.5's BlockService, UnblockService, MuteService,
-// UnmuteService, AccountDomainBlocksController and AfterBlockDomainFromAccountService). Their effect on what a user
-// sees and is notified of is applied where those are read and written (audience.ts, notifications.ts, timelines.ts);
-// here they are recorded, and the relationships they end are ended:
+// Blocks, mutes and domain blocks of local users (Mastodon's BlockService, UnblockService, MuteService, UnmuteService,
+// AfterBlockDomainFromAccountService). Their effect on what a user sees and is notified of is applied where those are
+// read and written (audience.ts, notifications.ts, timelines.ts); here they are recorded and the relationships they end
+// are ended:
 //
 //   - A block ends the follows between the two accounts, either way and in either state, and the blocker's
-//     conversations with the blocked account (AfterBlockService#clear_conversations!). Our follow of a remote
-//     account is undone there (Undo Follow), and a remote account's follow of us is answered with a Reject; a remote
-//     target is sent the Block, and an unblock its Undo. A local block always applies: the ended Follow's id is
-//     recorded as retracted (ID-7) only within the remote actor's retraction cap, since the block itself refuses that
-//     actor's Follows while it lasts.
+//     conversations with the blocked account. A remote target is sent the Block, and an unblock its Undo. The ended
+//     Follow's id is recorded as retracted (ID-7) only within the remote actor's retraction cap, since the block itself
+//     refuses that actor's Follows while it lasts.
 //   - A mute is local only. It hides notifications too unless notifications=false, and expires after duration seconds
 //     (0: never); an expired mute stops applying at its time (activeMuteSql) and is swept later.
-//   - A domain block hides every account of that domain (inDomainSql: its stored domain or its actor's host,
-//     exactly, as Mastodon's AccountDomainBlock matches), and ends the user's follows to and from accounts there, in
-//     either state (AfterBlockDomainFromAccountService: a Reject to each follower, an Undo of each of our follows).
-//     That is a durable cleanup (domain_block_cleanups) done in batches that each scan DOMAIN_BLOCK_WINDOW follows by
-//     id (RES-6, RES-7): the first in the request, the rest by runDomainBlockCleanups, which the Queue and the cron
-//     run with the inbound jobs. Meanwhile followers there get nothing that carries content recorded after the block
-//     (recipientsFor in audience.ts).
-//     An unblock deletes the cleanup with the block: what was removed stays removed, and the rest stays.
+//   - A domain block hides every account of that domain (inDomainSql: its stored domain or its actor's host, exactly,
+//     as AccountDomainBlock matches), and ends the user's follows to and from accounts there, in either state. That is
+//     a durable cleanup (domain_block_cleanups) in batches that each scan DOMAIN_BLOCK_WINDOW follows by id (RES-6,
+//     RES-7): the first in the request, the rest by runDomainBlockCleanups with the inbound jobs. Meanwhile followers
+//     there get nothing that carries content recorded after the block (recipientsFor). An unblock deletes the cleanup
+//     with the block: what was removed stays removed.
 
 // Follows rows one cleanup batch scans, and batches one runDomainBlockCleanups call does at most.
 export const DOMAIN_BLOCK_WINDOW = 500;
@@ -57,15 +53,13 @@ function party(db: Db, id: string): Party | undefined {
   return db.first<Party>("SELECT id, uri, domain IS NULL AS local FROM accounts WHERE id = ?", id);
 }
 
-// Ends the follow of `follower` to `target` in either state, with its follow notifications, as UnfollowService and
-// RejectFollowService do: a local follower's follow of a remote target is undone there, and a remote follower of a
-// local target is sent a Reject (one that withdraws the follow if it had been accepted, deliveries.ts). The local
-// sides' counts lose the removed edge if it was accepted (a remote account's counts are its server's). Returns
-// whether an activity was recorded. severing (R38): a remote follower's request (pending; only a domain mode severs
-// one) is deleted without a Reject, as Mastodon's DeleteAccountService purges a covered account's requests; an
-// accepted follow's Reject goes to the follower's current personal inbox alone (audienceOnly, personalInbox), as
-// Mastodon's reject_remote_follows! sends it to inbox_url, never to the earlier receivers of the Accepts it withdraws,
-// so recording it costs a constant.
+// As UnfollowService and RejectFollowService, with its follow notifications: a local follower's follow of a remote
+// target is undone there, and a remote follower of a local target is sent a Reject (withdrawing an accepted follow,
+// deliveries.ts). Local counts lose the edge if it was accepted. Returns whether an activity was recorded. severing
+// (R38): a remote follower's pending request is deleted without a Reject, as DeleteAccountService purges a covered
+// account's requests; an accepted follow's Reject goes to the follower's current personal inbox alone (audienceOnly,
+// personalInbox), as reject_remote_follows! sends to inbox_url, never to the earlier receivers of the Accepts it
+// withdraws, so it costs a constant.
 function endFollow(db: Db, follower: Party, target: Party, now: number, severing = false): boolean {
   const undone = follower.local === 1 && target.local === 0;
   const edge = undone
@@ -120,8 +114,7 @@ function endFollow(db: Db, follower: Party, target: Party, now: number, severing
   return false;
 }
 
-// R38's severing (remote-suspension.ts) of a follow between a remote and a local account, either way; see endFollow
-// for the Reject/Undo rules. Returns whether an activity was recorded.
+// R38's severing (remote-suspension.ts), either way.
 export function severFollow(db: Db, followerId: string, targetId: string, now: number): boolean {
   const follower = party(db, followerId);
   const target = party(db, targetId);
@@ -130,8 +123,7 @@ export function severFollow(db: Db, followerId: string, targetId: string, now: n
 
 type Target = { status: "ok"; viewer: Party; target: Party } | { status: "not_found" } | { status: "forbidden" };
 
-// The account a block or mute names (routeAccountId). Any account found may be blocked or muted, a suspended one
-// included; nobody blocks or mutes themselves.
+// Any account found may be blocked or muted, a suspended one included; nobody blocks or mutes themselves.
 function relationTarget(db: Db, viewerId: string, id: string): Target {
   const resolved = routeAccountId(db, id);
   const target = resolved === null ? undefined : party(db, resolved);
@@ -145,9 +137,8 @@ function relationTarget(db: Db, viewerId: string, id: string): Target {
 export type RelationInput = { target: string; now: number };
 type BlockResult = RelationshipResult & { jobsPending?: true };
 
-// BlockService: the follows either way end, then the block is recorded, and a remote target is sent the Block. Blocking
-// an account already blocked changes nothing. jobsPending: the block took items out of local collections, whose
-// Removes a collection job delivers to their owners' followers (collection-jobs.ts).
+// Blocking an account already blocked changes nothing. jobsPending: items were taken out of local collections, whose
+// Removes a collection job delivers (collection-jobs.ts).
 export const block = userWriteOperation<RelationInput, BlockResult>((db, input, { accountId }) => {
   const found = relationTarget(db, accountId, input.target);
   if (found.status !== "ok") {
@@ -164,10 +155,9 @@ export const block = userWriteOperation<RelationInput, BlockResult>((db, input, 
     endFollow(db, viewer, target, input.now);
     endFollow(db, target, viewer, input.now);
     leaveConversationsWith(db, viewer.id, target.id);
-    // AfterBlockService#clear_notification_requests!: the request of the blocked account's filtered mentions goes.
+    // AfterBlockService#clear_notification_requests!.
     db.run("DELETE FROM notification_requests WHERE account_id = ? AND from_account_id = ?", viewer.id, target.id);
-    // BlockService#call: a permission given to the account by accepting its request goes too, so after an unblock its
-    // notifications meet the policy again.
+    // BlockService#call: a permission from an accepted request goes too, so after an unblock the policy applies again.
     db.run("DELETE FROM notification_permissions WHERE account_id = ? AND from_account_id = ?", viewer.id, target.id);
     jobsPending = severCollections(db, viewer.id, target.id, input.now);
     const edge = db.first<{ id: string }>(
@@ -192,8 +182,7 @@ export const block = userWriteOperation<RelationInput, BlockResult>((db, input, 
   return jobsPending ? { ...result, jobsPending: true } : result;
 });
 
-// UnblockService: the block goes, and a remote target is sent its Undo. A migrated block without a uri is named as
-// this instance would have named it.
+// A migrated block without a uri is named as this instance would have named it.
 export const unblock = userWriteOperation<RelationInput, RelationshipResult>((db, input, { accountId }) => {
   const found = relationTarget(db, accountId, input.target);
   if (found.status !== "ok") {
@@ -221,10 +210,8 @@ export const unblock = userWriteOperation<RelationInput, RelationshipResult>((db
   return relationshipResult(db, viewer.id, target.id, input.now);
 });
 
-// POST /api/v1/accounts/:id/remove_from_followers (RemoveFromFollowersService): the account's accepted follow of the
-// viewer ends as a block ends it (endFollow): a remote follower is sent the Reject that withdraws it, a local one's
-// follow simply ends. A pending request is left alone (the service reads passive_relationships, accepted follows only),
-// and so is everything else for any other stored account, the viewer included.
+// RemoveFromFollowersService: the account's accepted follow of the viewer ends as a block ends it (endFollow). A
+// pending request is left alone (the service reads accepted follows only), and so is everything else.
 export const removeFromFollowers = userWriteOperation<RelationInput, RelationshipResult>((db, input, { accountId }) => {
   const resolved = routeAccountId(db, input.target);
   const follower = resolved === null ? undefined : party(db, resolved);
@@ -278,7 +265,7 @@ export const unmute = userWriteOperation<RelationInput, RelationshipResult>((db,
 
 export type MutedAccount = Account & { mute_expires_at: string | null };
 
-// Keyset pages over an edge table's INTEGER id (the cursor), newest first, as listFollows pages.
+// Over an edge table's INTEGER id (the cursor), newest first, as listFollows pages.
 function edgePage<R extends { cursor: string }, T>(rows: R[], ascending: boolean, item: (row: R) => T): Page<T> {
   const read = edgeRows(rows, ascending);
   return { ...read, items: read.rows.map(item) };
@@ -291,7 +278,7 @@ function edgeRows<R extends { cursor: string }>(rows: R[], ascending: boolean) {
   return { rows, newest: rows[0]?.cursor ?? null, oldest: rows.at(-1)?.cursor ?? null };
 }
 
-// GET /api/v1/blocks: the accounts the viewer blocks, by the block's id, within ANSWER_BYTES (accountPage).
+// By the block's id, within ANSWER_BYTES.
 export const listBlocks = userReadOperation<{ page: PageQuery; present: PresentInput }, Page<Account>>(
   (db, { page, present }, { accountId }) => {
     const ascending = page.minId !== undefined;
@@ -308,9 +295,8 @@ export const listBlocks = userReadOperation<{ page: PageQuery; present: PresentI
   },
 );
 
-// GET /api/v1/mutes: the accounts the viewer mutes now, by the mute's id, each with its expiry (Mastodon's
-// REST::MutedAccountSerializer), within ANSWER_BYTES: admitted in traversal order, a page cut there continuing from
-// its last admitted account (admittedPage).
+// REST::MutedAccountSerializer, by the mute's id, within ANSWER_BYTES: admitted in traversal order, a page cut there
+// continuing from its last admitted account.
 export const listMutes = userReadOperation<{ page: PageQuery; present: PresentInput }, Page<MutedAccount>>(
   (db, { page, present }, _viewer, { accountId, now }) => {
     const ascending = page.minId !== undefined;
@@ -347,7 +333,6 @@ export const listMutes = userReadOperation<{ page: PageQuery; present: PresentIn
   },
 );
 
-// GET /api/v1/domain_blocks: the domains the viewer blocks, by the block's id.
 export const listDomainBlocks = userReadOperation<{ page: PageQuery }, Page<string>>((db, { page }, { accountId }) => {
   const ascending = page.minId !== undefined;
   const rows = db.all<{ cursor: string; domain: string }>(
@@ -365,18 +350,16 @@ export const listDomainBlocks = userReadOperation<{ page: PageQuery }, Page<stri
 
 export type DomainBlockResult = { status: "ok" } | { status: "local" };
 
-// This instance's own domain cannot be blocked: its accounts are local, and no domain block applies to them.
+// Its accounts are local, and no domain block applies to them.
 function isLocalDomain(db: Db, domain: string): boolean {
   const own = db.first<{ value: string }>("SELECT value FROM instance_settings WHERE name = 'domain'")?.value;
   return own !== undefined && own.toLowerCase() === domain;
 }
 
-// The block's id, the bound and the cursor (follows ids): read as TEXT and bound back with CAST, compared in SQL (DATA-6:
-// an imported id may pass 2^53).
+// Read as TEXT and bound back with CAST, compared in SQL (DATA-6: an imported id may pass 2^53).
 type Cleanup = { domain_block_id: string; account_id: string; domain: string; bound: string; cursor: string };
 
-// One batch of a cleanup: the next DOMAIN_BLOCK_WINDOW follows by id (whoever's they are, so the rows read are bounded
-// however few match), of which the user's follows to and from accounts of the domain end. The cleanup is done when
+// The next DOMAIN_BLOCK_WINDOW follows by id, whoever's they are, so rows read are bounded however few match. Done when
 // the scan reaches its bound. Returns whether an activity was recorded.
 function cleanupBatch(db: Db, cleanup: Cleanup, now: number): boolean {
   const window = db.first<{ last: string | null; done: number }>(
@@ -420,7 +403,6 @@ function cleanupBatch(db: Db, cleanup: Cleanup, now: number): boolean {
   return recorded;
 }
 
-// One batch of `cleanup` (runJobItem, RES-5). Returns whether an activity was recorded.
 function cleanupItem(db: Db, cleanup: Cleanup & { attempts: number }, now: number): boolean {
   const ran = runJobItem(db, DOMAIN_BLOCK_CLEANUPS, [cleanup.domain_block_id], cleanup.attempts, now, () =>
     cleanupBatch(db, cleanup, now),
@@ -428,8 +410,7 @@ function cleanupItem(db: Db, cleanup: Cleanup & { attempts: number }, now: numbe
   return ran.ok && ran.value;
 }
 
-// The cleanup that may run a batch now (job-attempts.ts nextJob: its first due retry, else the oldest fresh one), with
-// its block, read by key.
+// Via nextJob, with its block, read by key.
 function nextCleanup(db: Db, now: number): (Cleanup & { attempts: number }) | undefined {
   const next = nextJob<{ domain_block_id: string }>(db, DOMAIN_BLOCK_CLEANUPS, now);
   return next === undefined
@@ -443,9 +424,8 @@ function nextCleanup(db: Db, now: number): (Cleanup & { attempts: number }) | un
       );
 }
 
-// The cleanups' next batches, at most DOMAIN_BLOCK_BATCHES_PER_RUN, failed ones included, each of the cleanup that may
-// run now (nextCleanup), so one cleanup's failure holds back no other (the Queue and the cron run it as a family of its
-// own, src/jobs/queue.ts). pending: a cleanup may run a batch now; delivers: activities were recorded.
+// At most DOMAIN_BLOCK_BATCHES_PER_RUN batches, failed ones included, each of the cleanup that may run now, so one
+// cleanup's failure holds back no other (a family of its own in src/jobs/queue.ts).
 export const runDomainBlockCleanups = writeOperation<{ now: number }, { pending: boolean; delivers: boolean }>(
   (db, { now }) => {
     let delivers = false;
@@ -460,10 +440,8 @@ export const runDomainBlockCleanups = writeOperation<{ now: number }, { pending:
   },
 );
 
-// POST /api/v1/domain_blocks (Account#block_domain! and AfterBlockDomainFromAccountService): records the block and
-// its cleanup, and does the cleanup's first batch, in its own savepoint (cleanupItem): a failure leaves the block and
-// its cleanup recorded, the cleanup backing off. `domain` is normalized by the caller. Blocking a domain already
-// blocked changes nothing.
+// Account#block_domain! and AfterBlockDomainFromAccountService: the first batch runs in its own savepoint, so a failure
+// leaves the block and cleanup recorded, backing off. `domain` is normalized by the caller.
 export const blockDomain = userWriteOperation<{ domain: string; now: number }, DomainBlockResult>(
   (db, { domain, now }, { accountId }) => {
     if (isLocalDomain(db, domain)) {
@@ -492,7 +470,7 @@ export const blockDomain = userWriteOperation<{ domain: string; now: number }, D
   },
 );
 
-// DELETE /api/v1/domain_blocks: nothing that the block removed comes back.
+// Nothing that the block removed comes back.
 export const unblockDomain = userWriteOperation<{ domain: string | null }, null>((db, { domain }, { accountId }) => {
   if (domain !== null) {
     db.run("DELETE FROM domain_blocks WHERE account_id = ? AND domain = ?", accountId, domain);
@@ -500,8 +478,7 @@ export const unblockDomain = userWriteOperation<{ domain: string | null }, null>
   return null;
 });
 
-// GET /api/v1/domain_blocks/preview (DomainBlockPreviewPresenter): how many of the user's accepted follows and
-// followers a block of the domain would concern.
+// DomainBlockPreviewPresenter: the user's accepted follows and followers a block of the domain would concern.
 export const previewDomainBlock = userReadOperation<
   { domain: string },
   { following_count: number; followers_count: number }
